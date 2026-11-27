@@ -2823,7 +2823,7 @@ function makeHostCtx() {
   const unesc48 = (s) => s.replace(/\\u([0-9A-Fa-f]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
   check(
     'search: 没给 level 的零命中老话在（0.2.168 起默认范围含 user：fact/lesson/topic/rules/user，点名的只剩 soul 与 project）',
-    /hits\.length === 0 && !explicitLevels && !statusDead(?: && !gate\.fired)? \? `\$\{BASE_NOTE\}/.test(meowIndex48) &&
+    /const (?:plain|plainNote) = hits\.length === 0 && !explicitLevels && !statusDead(?: && !gate\.fired)?\s*\?\s*`\$\{BASE_NOTE\}/.test(meowIndex48) &&
       unesc48(meowIndex48).includes('本次零命中：默认检索范围是 fact/lesson/topic/rules/user') &&
       unesc48(meowIndex48).includes('soul 与 project 层不参与关键词检索'),
     '原有默认支',
@@ -2848,7 +2848,7 @@ function makeHostCtx() {
       fusion48.includes('AH2 层名一个都不认识时说「这次一条都没查」') &&
       fusion48.includes('AH3 部分层名不认识时点名') &&
       fusion48.includes('AH4 显式限定层却零命中时说') &&
-      fusion48.includes('AH5 没给 level 时仍是原来那句') &&
+      fusion48.includes('AH5 没给 level 时说') &&
       fusion48.includes('AH6 子插件一个字都不给时'),
     'probe-fusion',
   )
@@ -3376,7 +3376,7 @@ function makeHostCtx() {
   )
   check(
     'search: 状态值全错时不许再报「本次零命中：默认检索范围…」（两件事别混）',
-    /const plain = hits\.length === 0 && !explicitLevels && !statusDead(?: && !gate\.fired)? \?/.test(meow56),
+    /const (?:plain|plainNote) = hits\.length === 0 && !explicitLevels && !statusDead(?: && !gate\.fired)?\s*\?/.test(meow56),
     'plain',
   )
   check(
@@ -6455,11 +6455,12 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   // 0.2.171：历史补录整段是三十行真逻辑，106,000 → 110,000（实测 108,705）；再涨就该拆工具。
   // 0.4.0 P4：星图加实体层 + 动态跳数（nebula_recall 多两个参数、回执多两行），110,000 → 112,000（实测 110,452）。
   // 0.9.2 W1：分档可见，memory_search 的 render 多一个 bandTag 与一处拼接，112,000 → 116,000（实测 114,486）。schema 两项没抬。
+  // 0.9.2 W1 后半段：三种「不知道」，出口多三个 note 常量 + verdictOn 守卫 + 非枚举 _verdict，116,000 → 120,000（实测 118,355）。
   check(
-    '脚本: 体积判据量的是 schema（24,000 + 单项 7,500），整字面量另有粗胖线 116,000',
+    '脚本: 体积判据量的是 schema（24,000 + 单项 7,500），整字面量另有粗胖线 120,000',
     probeSrc.includes('const BUDGET_BYTES = 24000') &&
       probeSrc.includes('const TOOL_BUDGET = { memory_search: 7500 }') &&
-      probeSrc.includes('const LITERAL_CEIL = 116000') &&
+      probeSrc.includes('const LITERAL_CEIL = 120000') &&
       probeSrc.includes('ok(sum <= BUDGET_BYTES') &&
       probeSrc.includes("'体积：单项 schema ' + name + ' 没有膨胀'"),
   )

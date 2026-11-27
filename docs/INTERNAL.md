@@ -15213,3 +15213,52 @@ B0–B6 是 0.6.19 就有的「定档账」（把 `RAWK_SHIFT` 段当纯函数�
 **读数（2026-11-27 实测）**：`probe-band` **27/27**、`mutate-probe` **19/19 全抓（漏网 0、跳过 0）**、`probe-floor` **37/37**、`probe-hydrate` **6/6**、`probe-rhythm` **56/56**、`probe-toolsize` ALL PASS、`probe-tools` ALL PASS（归类 101 个脚本 = check-all 78 + 手动账本 13 + 仅被 import 10）、`verify` **ALL PASS**、`doctor` **ALL PASS**（302 个文件字节一致，重跑 `make-vendor-manifest` 后 vendor 账本 `44/2233168/bbd61d17cb512807`）。
 
 文件：`vendor/meow-memory/lib/index.js`（727,132 B）、`tools/probe-band.mjs`（23,163 B，27 条）、`tools/mutate-probe.mjs`（12,239 B，19 条）、`tools/probe-toolsize.mjs`（11,474 B）、`verify.mjs`（995,943 B）。
+
+### 9.295 0.9.2 W1 后半段：三种「不知道」——空手也要说得出是哪一种
+
+| 决定 | 结论 | 为什么 |
+| --- | --- | --- |
+| 三种空手放哪一层算 | **引擎算，contract.js 只认**。判据住在 verdictOf()，文案住在 memory_search 出口，contract.js 只留三个「认得出」的常量 | contract.js 是纯文本分类器，它拿到的只有已经拼好的 note 字符串；要在那里判「库里有几条 / 词出现过没有」就得重跑一遍检索。反过来：能判的只有引擎，能翻译成人话的只有回执层 |
+| 判据要不要重扫全库 | **不扫**。全部由这次检索已经算出来的量推：docs.length、命中的 _bandOut、问句实词的 df | memory_search 每次都在算这些。为一句空手话再扫一遍全库，等于给「最没结果的查询」加最重的成本 |
+| 「有但没排上来」怎么定义 | 命中全在弱档 **或** 有候选被上游折掉 | 计划书的原文是「有命中但全在三档以下」。实测真库造不出「全弱档」（见坑 3），所以判据必须同时收下「词找到了、候选也有、但一条都没进回执」 |
+| 命中条目缺档号时判什么 | 判 ok，**不判** notRanked | 档号缺失只说明这次没算档（bandize 在候选 <2 时直接返回），不是「很弱」。把「不知道强弱」说成「弱」等于凭空贬低一次正常命中 |
+| 参数写错 / 闸门触发时挂不挂 verdict | **不挂** | 层名写错、状态值写错时，读者该看见的是「你参数打错了」——那是可操作的下一步。挂一句「这条记忆不存在」会把参数错误包装成数据问题 |
+| 三种空手与四态参数错误的先后 | 参数错误在前 | 同上。一次回执只说一句话，先说那句能让人立刻动手的 |
+
+**这一版做了什么**（vendor/meow-memory/lib/index.js + lib/macro/contract.js）
+
+1. 新增 verdictOf(docs, query, hits, opts)（bandLabelOf 之后）：回 { kind, docCount, found, dropped, bandCounts, dfSeen, dfTotal }，kind ∈ { emptyLib, noSuchWord, notRanked, ok }。noSuchWord 且 dfTotal > 0 时附 terms（前 4 个实词）；opts.explain === true 时附 seenTerms。
+2. memory_search 出口：const verdictOn = !explicitLevels && !statusDead && !gate.fired && levelBad.length === 0;，verdict = verdictOn ? verdictOf(docs, query, reordered, { dropped: Number(ranked.trimmed) || 0 }) : null。
+3. 三句文案 emptyLibNote / noSuchWordNote / notRankedNote：各自带一句「该做什么」（写一条 / 换词 / 放宽门槛），并让原来的 plain 零命中文案**让位**——三句里有一句成立时 plain 置空，避免一次回执说两句互相矛盾的「没找到」。
+4. note 数组把这三种排在 plain 之后、gateNote 之前。
+5. 回执对象上挂**不可枚举** _verdict（Object.defineProperty），序列化看不见它。
+6. contract.js 新增 SEARCH_EMPTY_LIB_MARK / SEARCH_NO_SUCH_WORD_MARK / SEARCH_NOT_RANKED_MARK，searchAnswerKind() 增 emptyLib / noSuchWord / notRanked 三态（排在四态参数错误之后）。
+7. 导出表加 verdictOf（探针要能亲手喂边界输入）。
+
+**判据（tools/probe-verdict.mjs，39 条：V0–V6）**
+
+- V0a–V0f 形状：verdictOf 存在 / 导出 / _verdict 非枚举 / 三句各有常量 / plain 让位守卫 / 运行时拿得到函数。
+- V1a–V1f 纯函数四条路 + dfSeen + weak 计数。
+- V2a–V2f 判据顺序：库空优先于一切（空库 + 给命中 → 仍 emptyLib）、有候选但全被折掉 → notRanked、found/dropped 记账、词出现过却零命中 → notRanked、缺档号不编档（none=2 且不判 notRanked）、纯虚词问句 dfTotal=0。
+- V3a–V3i 真库端到端：空库说「还没有记忆」且**不许**教人换词、词不在库里说「一次都没出现过」且**不许**说「还没有记忆」、第三种四种子路 + 反向（同库同词只要有一条强档就必须 ok，证明 notRanked 不是常量）、正常命中三句一句不出现。
+- V4a–V4d 不串味：一次最多说一种空手、层名写错时说「层名没对上」且不挂 verdict、状态值写错同理。
+- V5a–V5c 不泄漏：_verdict / bandCounts / dfSeen 都不进序列化回执；正常回执里没有空手文案的指纹。
+- V6a–V6b 契约层：三个常量在位、searchAnswerKind 真认这三态。
+
+**变异（tools/mutate-probe.mjs，23 条变异 23/23 全抓）**
+
+新增 M20–M23，全部指向 tools/probe-verdict.mjs：M20 库空与「词没出现过」对调；M21 把「没算档」判成「很弱」；M22 候选被折掉时不记账（found 不算 dropped）；M23 弱档那一支返 noSuchWord（判据还在，但两句话共用，用户读到的是同一句）。
+
+顺带把 probeOf 从「按文件查一条」改成「变异条目自带 probe 优先」——同一个引擎现在被两支探针守护（probe-band 钉档位、probe-verdict 钉三种「不知道」），TARGETS 里一个文件只能登记一行，不改就永远只跑第一个。
+
+**五个坑（都是本轮真踩的）**
+
+1. **判据顺序比判据本身难写。** verdictOf 的分派连改四版，每版都被探针抓到：漏「有候选但全被折掉」→ notRanked 变 ok；把「没算档」当「很弱」→ 正常命中被贬低；只认 weak>0 → 无档条目落进末尾 else。**七条输入画一张真值表再写**，比边改边猜快得多。
+2. **verdictOn 一度写成「只在 hits.length === 0 时算」。** 于是正常命中时 _verdict 恒 null——而第三种空手（有命中全弱 / 有候选被折掉）本来就可能带命中，只在空手时才算等于永远算不出来。V3i 抓到的。
+3. **「全弱档」在真库里物理上造不出来。** bandize 第一行 if (total < 2) return hits;（单条候选根本不定档），≥2 条时 setBandsByThreshold / setBandsBySort 按 raw 从高到低扫，**第一条非指认命中必然是档号 0**；trimByBand 里 sameBand 数的是 !(h._band > 0)，k ≥ 1 时有 sameBand ≥ 1 → keep ≥ 1，dropped 也就不可能为正。min_rel 调多大都只会留下榜首那一条。所以第三种只能在这一层用**真库现算的量**证明路径接得上（V3g 注释里写清了三条理由，别再试着造语料）。
+4. **探针里删掉变量会静默留坑。** 我把 V3g 重写成四小条时删了 rn，V4a 还在引它 → ReferenceError，但前半截断言已经打完，看起来像「就差一条」。改完跑一遍全文 grep 旧变量名。
+5. **PowerShell 反引号会吃掉模板串。** 用 $s.Replace() 替换含反引号与 ${} 的 JS 模板面时，反引号被 PowerShell 当成转义符，表达式报「缺少 )」。批量改 JS / 写文档用 write 工具直接落盘，别在 PowerShell 里拼。
+
+**读数（2026-11-27 实测）**：probe-verdict **39/39 exit=0**、mutate-probe **23/23 全抓（漏网 0、跳过 0）**、check-all --only=probe-verdict 1/1 通过（0.7s / 180s 预算）。check-all 支数 79 → **80**。
+
+文件：lib/macro/contract.js（+3 常量、searchAnswerKind 三态）、tools/probe-verdict.mjs（新建，39 条）、tools/mutate-probe.mjs（23 条变异，probeOf 支持多探针）、tools/check-all.mjs（STEPS 加一行）。

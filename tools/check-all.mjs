@@ -122,6 +122,7 @@ const STEPS = [
   ['tools/probe-ci.mjs', 'CI 矩阵（PLAN §16 / P2-6）：两个 workflow 在位、矩阵是三个平台 × Node 主版本且满足 engines、有 steps 的 job 都设了 timeout 且测试 job 有 checkout 与 setup-node、ci.yml 里没有 publish（发版只在 release.yml 且由 tag 触发）、ci.yml 可被复用 workflow_call、没有 continue-on-error 且 mac 上的 SEA 用 runner.os 守卫、publish 依赖 test（全绿才发版）、tag 与 package.json 版本必须同号、凭据只从 secrets 取且没有凭据时明说这次不发、两个 npm 包都发且 Release 附件带 SHA256SUMS、失败时上传日志、旧仓库名仍能解析（301）、ci.yml 的 --only 名单每个名字都能在 check-all 的 STEPS 里找到、YAML 形状没有 tab 与行尾空格且缩进是 2 的倍数'],
   ['tools/probe-homebrew.mjs', 'Homebrew tap（PLAN §11.4 / P2-5）：formula 在位且 class/desc/homepage/license 齐、四个平台块都有 url 与 sha256、version 就是根 package.json 的版本、正文里没有 depends_on node（装的是单文件产物）、test do 里有 --version 与 --help、formula 的四个平台都被 build-sea 认（build-sea 多出的 Windows 两份 brew 不管）、owner/repo 跟随 package.json、生成器 --apply 才写且不发包且缺产物时保留占位、真喂四个平台的假 SHA256SUMS 四个哈希都进报告、不带 --apply 只读且明说体检模式、README 里有那条 brew 安装命令'],
   ['tools/probe-share.mjs', '归属账与隔离（多 agent 共用一个库，PLAN P1-2 / U6）：A 写的 B 读到带 [agent:A]、自己搜到自己带 [self]、改内容不动主人只换 last_editor、没有归属记录的老条目不乱标、scope 三层默认值、正文里的同形 8 位串不误标、别人的 private 搜不到也读不到（明说「不给你看」而不是「查不到」）、owner 为空的老条目不被误藏、归属表坏掉记忆照旧写入'],
+  ['tools/probe-verdict.mjs', '三种「不知道」（0.9.2 · W1）：空手要分得清是哪一种——库空说「还没有记忆」并教人怎么写、词没出现过说「一次都没出现过」并指换词、词在库里却没排上来的说「找到 N 条弱匹配」并给放宽门槛的出口；三句互斥不串味、参数写错与闸门触发不挂 verdict、_verdict 与记账字段都不进 JSON、真库里第三种只能由纯函数层钉住（bandize 把第一名固定成 0 档，物理上造不出全弱档，理由写在 V3g 注释里）'],
   ['tools/doctor.mjs', '体检：两棵树同步 + 加载面 + 注入长度 + 队列 + 备份'],
 ]
 

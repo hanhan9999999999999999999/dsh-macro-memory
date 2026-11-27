@@ -33,6 +33,8 @@ const TARGETS = [
   // 分档字段（§9 W1）横跨两条路：档号由引擎算、人话由工具回执翻译、标记由 render 打。
   // 三处都得被 `tools/probe-band.mjs` 钉住，所以引擎也登记进 TARGETS。
   { file: 'vendor/meow-memory/lib/index.js', probe: 'tools/probe-band.mjs' },
+  // 同一个引擎，另一支守卫：三种「不知道」的判据在 `verdictOf` 里（§9 W1 后半段）。
+  { file: 'vendor/meow-memory/lib/index.js', probe: 'tools/probe-verdict.mjs' },
 ]
 
 /**
@@ -185,6 +187,41 @@ const MUTANTS = [
     find: '  if (band <= 0) return "强";\n  if (band === 1) return "中";',
     repl: '  if (band <= 1) return "强";\n  if (band === 1) return "中";',
   },
+  // ── 三种「不知道」（0.9.2 · W1 后半段）───────────────────────────────
+  // 这一组变异专挑判据最容易写歪的地方：库空与「词没出现过」对调、把「没算档」当成「很弱」、
+  // 把「候选被折掉」读成「没出现过」。每一条都必须让 probe-verdict 红，否则那半句文案就是装饰。
+  {
+    id: 'M20',
+    file: 'vendor/meow-memory/lib/index.js',
+    probe: 'tools/probe-verdict.mjs',
+    why: '库空与「词在库里没出现过」对调（空库教人换词、有库却教人先写一条——两边都说错话）',
+    find: '  if (docCount === 0) kind = "emptyLib";\n  else if (found === 0 && dfSeen === 0) kind = "noSuchWord";',
+    repl: '  if (docCount === 0) kind = "noSuchWord";\n  else if (found === 0 && dfSeen === 0) kind = "emptyLib";',
+  },
+  {
+    id: 'M21',
+    file: 'vendor/meow-memory/lib/index.js',
+    probe: 'tools/probe-verdict.mjs',
+    why: '把「命中条目没算档」当成「很弱」（没档 = 判不了强弱，判成 notRanked 等于凭空贬低一次正常命中）',
+    find: '  else if (bandCounts.none > 0) kind = "ok";',
+    repl: '  else if (bandCounts.none > 0) kind = "notRanked";',
+  },
+  {
+    id: 'M22',
+    file: 'vendor/meow-memory/lib/index.js',
+    probe: 'tools/probe-verdict.mjs',
+    why: '候选被上游折掉时不记账（found 不算 dropped，「找到过但全被折掉」被说成「一条都没找到」）',
+    find: '  const found = list.length + (dropped > 0 ? dropped : 0);',
+    repl: '  const found = list.length;',
+  },
+  {
+    id: 'M23',
+    file: 'vendor/meow-memory/lib/index.js',
+    probe: 'tools/probe-verdict.mjs',
+    why: '同一句空手文案被两种原因共用（判据还在，但用户读到的是同一句话——三种「不知道」等于退化回一种）',
+    find: '  else if (bandCounts.weak > 0) kind = "notRanked";',
+    repl: '  else if (bandCounts.weak > 0) kind = "noSuchWord";',
+  },
 ]
 
 if (LIST) {
@@ -203,15 +240,21 @@ const results = []
 let missed = 0
 
 /** 按 file 查出该用它哪个探针（变异条目自己不带 probe，由 TARGETS 统一登记）。 */
-const probeOf = (file) => {
-  const t = TARGETS.find((x) => x.file === file)
-  if (!t) throw new Error(`变异指向了未登记的文件：${file}。先在 TARGETS 里登记它的探针。`)
+const probeOf = (m) => {
+  // 同一个文件可能被多支探针守护（引擎既被 probe-band 钉档位、又被 probe-verdict 钉三种「不知道」）：
+  // 变异条目自己写了 probe 就以它为准，没写才回落到 TARGETS——TARGETS 里一个文件只能登记一行。
+  if (m.probe) {
+    if (!TARGETS.some((x) => x.probe === m.probe)) throw new Error(`变异的 probe 没在 TARGETS 里登记：${m.probe}`)
+    return m.probe
+  }
+  const t = TARGETS.find((x) => x.file === m.file)
+  if (!t) throw new Error(`变异指向了未登记的文件：${m.file}。先在 TARGETS 里登记它的探针。`)
   return t.probe
 }
 
 for (const m of picked) {
   const srcPath = join(root, m.file)
-  const probePath = join(root, probeOf(m.file))
+  const probePath = join(root, probeOf(m))
   const original = readFileSync(srcPath, 'utf8')
   if (original.indexOf(m.find) < 0) {
     results.push({ id: m.id, verdict: 'SKIP', detail: '锚点没命中（原文片段不存在）', why: m.why })

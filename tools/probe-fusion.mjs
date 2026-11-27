@@ -3670,11 +3670,18 @@ try {
   )
 
   // 不显式给 level 的那条老话不能被顶掉
+  //
+  // [0.9.2] 这里改了口径：词一次都没出现过时，先说「这个词在库里一次都没出现过」（那是更
+  // 准的一句话——换词就能解决），老话「本次零命中：默认检索范围是 …」不再出场：
+  // 一次回执只说一句「没查到」，两句并排读者还得自己判断哪句算数。判据因此改成「换了、且换对了」。
+  // 老话本身没丢——词真的出现过却零命中时它还在说（V2/V3 那一路，见 probe-verdict）。
   const ahDefault = String(await run('memory_search', { query: '绝对不存在的词-0251-x' }))
   check(
-    'AH5 没给 level 时仍是原来那句「本次零命中：默认检索范围是 fact/lesson/topic/rules」',
-    contractAH.searchAnswerKind(ahDefault) === 'ok' && ahDefault.includes('本次零命中'),
-    ahDefault.slice(0, 60),
+    'AH5 没给 level 时说「这个词一次都没出现过」，老话「本次零命中：默认检索范围是 …」让位',
+    contractAH.searchAnswerKind(ahDefault) === 'noSuchWord' &&
+      ahDefault.includes('一次都没出现过') &&
+      !ahDefault.includes('本次零命中'),
+    `${contractAH.searchAnswerKind(ahDefault)}：${ahDefault.slice(0, 60)}`,
   )
 
   // 兜底：上游一个字都不给时，融合层自己说话
@@ -3744,12 +3751,14 @@ try {
     amCm.slice(0, 80),
   )
 
-  // 参数都合法时不许冒出这些提示（否则天天喊狼来了）。用查不到的词，避免命中正文里自带这些字
+  // 参数都合法时不许冒出这些提示（否则天天喊狼来了）。用查不到的词，避免命中正文里自带这些字。
+  // [0.9.2] 这里也只验「参数提示一条都不加」：查不到的词必然带一句「这个词一次都没出现过」，
+  // 那是检索结论不是参数抱怨，不该被这条判据算进去。
   const amOk = String(await run('memory_search', { query: '绝对不存在的词-0256-ok', status: 'active', days: 30, k: 5, content_max: 100 }))
   const amOkBad = ['状态值没对上', '这几个状态值没生效', 'days 给的是', 'k 给的是', 'content_max 给的是'].filter((m) => amOk.includes(m))
   check(
     'AM7 参数都合法时一条提示都不加（老口径原样）',
-    amOkBad.length === 0 && amOk.includes('本次零命中'),
+    amOkBad.length === 0 && amOk.includes('一次都没出现过'),
     amOkBad.length === 0 ? 'ok' : amOkBad.join(','),
   )
 }
@@ -6249,8 +6258,13 @@ check(
 {
   const P = '融合窗口探针'
   const tailOf = (t) => t.split('\n').filter((l) => l.trim() !== '').slice(-1)[0]
+  // [0.9.2] 「几点集合」这一条要够长：CT6 靠它把本地正文顶过预算地板（BUDGET_MIN = 80），
+  // 短正文下 80 以上的预算都装得下、80 以下整体作废，中间没有缝能落进「先关窗口」。
+  // 但也别太长——长到「压到最小一份仍装不下」就走到另一支去了（那是「装不下」不是「先关窗口」）：
+  // 关掉窗口之后必须装得下，这一支才走得到。
+  const FILLER = '这一条本身要够长，才能让带窗口的那份明显超过预算地板：'.repeat(2)
   await run('memory_remember', { content: '融合探针：Alice 说明天去看鲸鱼。', project: P, keywords: ['鲸鱼', '融合前'], importance: 2, level: 'fact' })
-  await run('memory_remember', { content: '融合探针：Bob 问几点集合？', project: P, keywords: ['鲸鱼', '融合中'], importance: 2, level: 'fact' })
+  await run('memory_remember', { content: `融合探针：Bob 问几点集合？${FILLER}`, project: P, keywords: ['鲸鱼', '融合中'], importance: 2, level: 'fact' })
   await run('memory_remember', { content: '融合探针：Alice 说七点码头见。', project: P, keywords: ['鲸鱼', '融合后'], importance: 2, level: 'fact' })
 
   const plain = text(await run('memory_search', { query: '几点集合', k: 1, project: P }))
@@ -6264,10 +6278,17 @@ check(
   )
 
   // 预算紧到装不下带窗口的那一份：先关窗口，不砍字、不砍条数。
+  //
+  // [0.9.2] 这条以前用 120 token 预算就能测到关窗口；现在测不到了，原因不是回执变长，
+  // 而是**预算地板抬起来了**：`BUDGET_MIN = 80`（lib/macro/tokencost.js）——比它小的预算
+  // 一律「按不限额给」并说明原因。这个用例原来的本地正文 ≈84 token，正好贴着地板：
+  // 80 以上的预算都装得下，80 以下整体作废，中间没有缝能落进「先关窗口」。
+  // 所以让它的本地正文明显超过地板：预算是收缩本地这一段的，只要本地那份够长，
+  // 关窗口之后还能装下，「先关窗口」这条路就走到了——而且全程走的仍是统一工具。
   const tight = text(await run('memory_search', { query: '几点集合', k: 1, context: 1, project: P, budget: 120 }))
   check(
     'CT6 融合层：装不下时先关窗口（context 1→0），字和条数一个没动',
-    tailOf(tight).includes('context 1→0') && !tight.includes('\u2191'),
+    tailOf(tight).includes('context 1→0') && !tight.includes('\u2191') && tight.includes(FILLER),
     tailOf(tight).slice(0, 90),
   )
 }

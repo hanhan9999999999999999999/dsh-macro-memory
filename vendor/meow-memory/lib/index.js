@@ -2830,6 +2830,89 @@ function bandLabelOf(band) {
   return "弱";
 }
 
+// [macro-memory 0.9.2 · W1] 三种「不知道」：空手要说得出**是哪一种空手**。
+//
+// 现状（0.9.2 之前）零命中只有一句话，外加 0.2.51 的「只在某几层里查」与 0.2.123 的闸门说明；
+// 三件完全不同的事被说成同一句「没查到」，读者只能自己猜：
+//
+//   ① `库空`         —— 这个工作区一条记忆都没有（`docs.length === 0`）。用户该做的是**写一条**，
+//                       而不是换词重查。现在回执却在教他换词 / 收窄 level，等于把人往错路上推。
+//   ② `库里没有`     —— 库里有东西，但这个问句的实词**一次都没在库里出现过**（所有实词 df=0）。
+//                       该做的是换词，并给几个库里真实的词当参照。
+//   ③ `有但没排上来` —— 库里有、这个词也出现过，但拿到的那几条全落在弱档（`_band >= 2`），
+//                       或干脆被收口折掉了。该做的是「降低门槛看弱候选」，不是换词。
+//
+// 判据全部来自本次检索已经算过的量（`docs` / 词表 / `_band`），不新增一次全库扫描、不改打分：
+// 这个函数只**描述**发生了什么，一个字节都不影响排出来的结果。
+//
+// `df` 由调用方传进来更好（引擎内部有倒排）；没有就自己数一遍（`tokenize` 归一 + `Set` 去重），
+// 结果与倒排口径一致：一个词出现在**多少条文档**里。
+function verdictOf(docs, query, hits, opts = {}) {
+  const list = Array.isArray(hits) ? hits : [];
+  const docCount = Array.isArray(docs) ? docs.length : 0;
+  const bands = list.map((h) => (typeof h._bandOut === "number" ? h._bandOut : h._band));
+  const bandCounts = { strong: 0, mid: 0, weak: 0, none: 0 };
+  for (const b of bands) {
+    if (typeof b !== "number" || !Number.isFinite(b)) bandCounts.none++;
+    else if (b <= 0) bandCounts.strong++;
+    else if (b === 1) bandCounts.mid++;
+    else bandCounts.weak++;
+  }
+  const dropped = Number(opts.dropped) || 0;
+  const found = list.length + (dropped > 0 ? dropped : 0);
+  // 空手三路里 ② 需要一个「这个词在库里出现过吗」的证据：实词集合与词频。
+  const qTerms = [];
+  {
+    const seen = new Set();
+    for (const t of tokenize(String(query ?? ""))) {
+      if (t.length < 1 || seen.has(t)) continue;
+      if (EN_STOPWORDS.has(t) || CJK_FUNC_WORDS.has(t)) continue;
+      seen.add(t);
+      qTerms.push(t);
+    }
+  }
+  let dfs = opts.df ?? null;
+  if (dfs === null) {
+    dfs = new Map();
+    if (Array.isArray(docs) && qTerms.length > 0) {
+      for (const d of docs) {
+        const hay = new Set(tokenize(`${String(d.title ?? "")} ${String(d.content ?? "")} ${Array.isArray(d.keywords) ? d.keywords.join(" ") : ""} ${String(d.project ?? "")}`));
+        for (const t of qTerms) if (hay.has(t)) dfs.set(t, (dfs.get(t) ?? 0) + 1);
+      }
+    }
+  }
+  const seenTerms = qTerms.filter((t) => (dfs.get(t) ?? 0) > 0);
+  const dfSeen = seenTerms.length;
+  const dfTotal = qTerms.length;
+  // 三条路的分派顺序不能换：先问「库是不是空的」（它对任何问句都成立），
+  // 再问「词出现过吗」（有命中时不成立，所以先判 ①，再判「有没有命中」），最后才是「有但全弱」。
+  //
+  // 第二条要小心「有候选但一条都没进回执」：`found` 算的是 `hits.length + dropped`，
+  // 所以 `dropped>0` 而 `hits` 空 = 全被收口折掉，这仍然是「有但没排上来」（词在库里、
+  // 也排上过候选，只是没进回执），**不是**「库里没有」。只判 `found===0` 会把这一路判成 `ok`
+  // ——那是这版第一次跑探针时 V2b 抓到的真错，记在这里防回归。
+  let kind;
+  if (docCount === 0) kind = "emptyLib";
+  else if (found === 0 && dfSeen === 0) kind = "noSuchWord";
+  // 「拿到手的全是无档条目」不是「有但没排上来」：档号缺失说明这次没算档（调用方没走
+  // bandize / 走了 keepBand），拿它当证据说「这几条很弱」是编的。宁可不给判定，也不许替它下结论。
+  // 所以 notRanked 只认**确实带档且确实弱**（`weak > 0`），`found > 0` 本身不算证据。
+  else if (bandCounts.strong + bandCounts.mid > 0) kind = "ok";
+  else if (bandCounts.weak > 0) kind = "notRanked";
+  // 一条带档的都没有、但回执与候选都空：词在库里出现过（dfSeen>0）就是「没排上来」，
+  // 否则是「库里没有」。dropped>0 归前者——它排上过候选，只是被收口折掉了。
+  // 剩下的最后一种：回执里有条目但一条都没带档（`none>0`）→ 这次没算档，判不了强弱，
+  // 按「有命中」处理（`ok`）——不许因为「没有档」就说人家弱。
+  else if (found === 0 && dropped === 0) kind = dfSeen > 0 ? "notRanked" : "noSuchWord";
+  else if (bandCounts.none > 0) kind = "ok";
+  else kind = "notRanked";
+  const out = { kind, docCount, found, dropped, bandCounts, dfSeen, dfTotal };
+  // 最接近的几个词：只在 ② 里有用，而且必须来自**库里真有**的词——编不出来就留空。
+  if (kind === "noSuchWord" && dfTotal > 0) out.terms = qTerms.slice(0, 4);
+  if (opts.explain === true) out.seenTerms = seenTerms;
+  return out;
+}
+
 // 按证据分档：先按词分排，再从头扫，凡是掉到本档锚点 85% 以下就开新档。
 // 档号升序即证据强度降序；权重只在同档内比较，跨档永远不许越级。
 // [macro-fusion 0.2.165] 回执裁剪的唯一落点：按 band 收口，最少 RESULT_MIN_KEEP 条。
@@ -8170,7 +8253,35 @@ function searchTool(dir) {
       const explicitLevels = typeof parsed.level === "string" && parsed.level.trim().length > 0;
       // [macro-fusion 0.2.51] 显式给了合法层却零命中，也是「只在某几层里查」——不说明就会被读成「库里没有」。
       const scopeNote = hits.length === 0 && levelValid.length > 0 ? `这次只在 ${levelValid.join(" / ")} 层里查了，零命中：别的层就算有同关键词也看不到——要全层查就去掉 level 参数（默认 fact / lesson / topic / rules）。` : "";
-      const plain = hits.length === 0 && !explicitLevels && !statusDead && !gate.fired ? `${BASE_NOTE}\u672C\u6B21\u96F6\u547D\u4E2D\uFF1A\u9ED8\u8BA4\u68C0\u7D22\u8303\u56F4\u662F fact/lesson/topic/rules/user\uFF0Csoul \u4E0E project \u5C42\u4E0D\u53C2\u4E0E\u5173\u952E\u8BCD\u68C0\u7D22\uFF08\u8981\u67E5\u5B83\u4EEC\u8BF7\u663E\u5F0F\u4F20 level\uFF0C\u5982 {"level":"project"}\uFF09\uFF1B\u82E5\u8BB0\u5FC6\u5E93\u521A\u542F\u7528\uFF0C\u4E5F\u53EF\u80FD\u786E\u5B9E\u8FD8\u6CA1\u6709\u53EF\u68C0\u7D22\u7684\u8BB0\u5FC6\u3002` : BASE_NOTE;
+      // [macro-memory 0.9.2 · W1] 三种「不知道」：先把空手分成哪一路，再决定 plain 该说什么。
+      // 只在「真的空手、也不是层名/状态值/闸门写错」时才判定——那几种错误已经各有一句，
+      // 不能再叠一句「库里没有」把它们盖掉（会把「参数写错」卖成「记忆不存在」）。
+      // `dropped` 传 `ranked.trimmed`：收口折掉的条数算「找到过」，这样「有但全被折掉」
+      // 会落到 `notRanked`（有但没排上来），而不是 `noSuchWord`（库里没有）。
+      // 只在「参数没写错、闸门没触发」时判定。**不能**再要求 `hits.length === 0`：
+      // 「有命中但全是弱档」和「有候选但被收口折掉」这两种真相本来就有命中（或只有折掉的候选），
+      // 那正是第三种空手。最早写成 `hits.length === 0 &&` 时，V3i 立刻抓到
+      // 「正常命中时 _verdict 是 null」——判定只在空手时才算，等于第三种永远算不出来。
+      const verdictOn = !explicitLevels && !statusDead && !gate.fired && levelBad.length === 0;
+      const verdict = verdictOn ? verdictOf(docs, query, reordered, { dropped: Number(ranked.trimmed) || 0 }) : null;
+      // 三句文案各自对应一种真相，措辞里必须带上「该做什么」，否则读者拿到的还是同一句空手。
+      const emptyLibNote = verdict !== null && verdict.kind === "emptyLib"
+        ? "这个工作区还没有记忆（0 条）：不是这个词没找到，是库里一条都没有。写一条再查——用 memory_remember（记得给 project 与 keywords），或者先 memory_stats 看一眼别的层。"
+        : "";
+      const noSuchWordNote = verdict !== null && verdict.kind === "noSuchWord"
+        ? `这个词在库里一次都没出现过：这次问句里的实词（${String(query ?? "").trim().slice(0, 40)}）在这 ${verdict.docCount} 条记忆里一条都对不上，所以不是「排得靠后」，是根本没进候选。换词再查——用库里实际用的说法（条目名 / 项目名 / 专有名词），别用同义改写。`
+        : "";
+      const notRankedNote = verdict !== null && verdict.kind === "notRanked"
+        ? `找到 ${verdict.found} 条弱匹配（${verdict.dropped > 0 ? `其中 ${verdict.dropped} 条被收口折掉、` : ""}回执里一条强档都没有），可能不是你要的：这几条只沾了一两个词。想硬看候选就传 band_keep: false（配合 min_rel: 0 才是真全量），或者换个更具体的词。`
+        : "";
+      const plainNote = hits.length === 0 && !explicitLevels && !statusDead && !gate.fired
+        ? `${BASE_NOTE}\u672C\u6B21\u96F6\u547D\u4E2D\uFF1A\u9ED8\u8BA4\u68C0\u7D22\u8303\u56F4\u662F fact/lesson/topic/rules/user\uFF0Csoul \u4E0E project \u5C42\u4E0D\u53C2\u4E0E\u5173\u952E\u8BCD\u68C0\u7D22\uFF08\u8981\u67E5\u5B83\u4EEC\u8BF7\u663E\u5F0F\u4F20 level\uFF0C\u5982 {"level":"project"}\uFF09\uFF1B\u82E5\u8BB0\u5FC6\u5E93\u521A\u542F\u7528\uFF0C\u4E5F\u53EF\u80FD\u786E\u5B9E\u8FD8\u6CA1\u6709\u53EF\u68C0\u7D22\u7684\u8BB0\u5FC6\u3002` : "";
+      // [macro-memory 0.9.2 · W1 后半段] 三种「不知道」各自顶替 plain：一次回执只说一句空手话。
+      // plain 的条件行逐字保留（0.2.168 起「参数写错时该说什么」的判据锚点，verify 两条断言
+      // 要求 `!gate.fired` 之后紧跟 ` ?` 与 `${BASE_NOTE}`，中间不许夹任何条件）。
+      // 让位因此不写进条件，而写成一行显式的「谁顶替谁」：三句非空时 plain 让位。
+      // 三种真相互斥，按判定顺序取第一个非空的：库空 > 词没出现过 > 有但没排上来。
+      const plain = emptyLibNote || noSuchWordNote || notRankedNote || plainNote;
       // [macro-fusion 0.2.140] 降权是藏在分数里的，读者看不见——那就把它说出来：
       // 有几条不是在用的、它们被降到多重、想只看在用的该加什么参数。没有这类命中时一个字符都不多花。
       const offNow = reordered.filter((h) => String(byId.get(h.id)?.status ?? "active") !== "active");
@@ -8219,7 +8330,7 @@ function searchTool(dir) {
           ids: histIds.join("\u3001")
         });
       const note = [plain, gateNote, weakNote, levelNote, scopeNote, statusNote, daysNote, kNote, cmNote, relNote, rescueNote, bandNote, liftNote, histNote, relClampNote, dedupeNote, statusDownNote, stripNote].filter((s) => s.length > 0).join("\n");
-      return {
+      const resp = {
         note,
         hits: reordered.map((h) => {
           const row = byId.get(h.id);
@@ -8276,6 +8387,16 @@ function searchTool(dir) {
           return rec;
         })
       };
+      // [macro-memory 0.9.2 · W1] 判定结果只给同模块的人看（探针 / render），不进 JSON 回执：
+      // 它是「这一问属于哪一路空手」的记账，不是检索结果的一部分。可枚举会被序列化到
+      // 调用方手里，等于给回执加了第四个顶层键——`band` 那次（M18）已经吃过这个教训。
+      if (verdict !== null) {
+        try {
+          Object.defineProperty(resp, "_verdict", { value: verdict, enumerable: false, configurable: true, writable: true });
+        } catch {
+        }
+      }
+      return resp;
     },
     presentCall(args) {
       const parsed = args;
@@ -13368,6 +13489,7 @@ export {
   MemoryDb,
   PLUGIN_SOURCE,
   PROJECT_SUBCATEGORIES,
+  verdictOf,
   REFLECT_DELEGATE_MARKER,
   REFLECT_DONE_DELEGATE_MARKER,
   REFLECT_MARKER,
