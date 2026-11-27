@@ -15262,3 +15262,187 @@ B0–B6 是 0.6.19 就有的「定档账」（把 `RAWK_SHIFT` 段当纯函数�
 **读数（2026-11-27 实测）**：probe-verdict **39/39 exit=0**、mutate-probe **23/23 全抓（漏网 0、跳过 0）**、check-all --only=probe-verdict 1/1 通过（0.7s / 180s 预算）。check-all 支数 79 → **80**。
 
 文件：lib/macro/contract.js（+3 常量、searchAnswerKind 三态）、tools/probe-verdict.mjs（新建，39 条）、tools/mutate-probe.mjs（23 条变异，probeOf 支持多探针）、tools/check-all.mjs（STEPS 加一行）。
+
+### 9.296 0.9.3 W7 / F16：注入层索引化——两道闸，三种病
+
+| 决定 | 结论 | 为什么 |
+| --- | --- | --- |
+| 上限是什么 | **两个**：`injectIndexLineCap = 200` 行、`injectIndexByteCap = 25600` 字节（25 KB） | 行数与字节是两个独立的量纲，任一个单独都会漏。只有行数闸：60 条各 900 字的长记忆压成一行行之后行数达标、字节仍是 54 KB；只有字节闸：4,000 条极短记忆字节达标、行数 4,000。两条闸各守一头 |
+| 超了怎么办 | 换成「一条一行：`[level] [id] 标题 摘要`」，**不截断、不丢条** | 丢条用户看不见（少了哪条永远不知道）；截断会把一条记忆的尾巴吃掉却仍显示为完整。索引化至少每条都还在，想要全文用 `memory_read` |
+| 怎么保证不亏 | 索引化之后**必须真的更短**才接管：`if (totalLines < nowLines || totalBytes < nowBytes)` | 极端输入（条目极短、标题极长）下索引行可能比原渲染更长——那时接管就是纯损失。这条守卫是整个功能的成本闸 |
+| 关闸的面 | `0` = 关；`1e9` = 等同关 | 探针要能证明「关掉之后逐字同旧渲染器」——不能只证明「变短了」。0 和 1e9 两条关法必须都能逐字回去（I3a–I3c） |
+| 只剩一道闸时按谁办 | 按**开着的那道**办 | 变异 M28 想验证这条，最初写的 `\|\| → &&` 抓不住：因为测试里另一道闸设成 `1e9` 仍 > 0，`&&` 照样成立。真正能破的是「把另一道闸关成 0」——补了 I4g（只开行数闸）与 I4h（只开字节闸）才立住 |
+| 摘要怎么取 | 一句一行；优先取**最合问句**的句子与**含硬信息**（数字 / 反引号 / 斜杠 / 箭头）的句子，宽度上限 `INJECT_INDEX_SENT = 60` | 注入层的价值是「这轮要不要去读全文」。问句相关的句子是判断依据，含硬信息的句子是「不看就写错」的依据，其余都可以省。装不下时**剪一段塞进去**而不是整句跳过——跳过会让某些条目只剩标题 |
+
+**这一版做了什么**（vendor/meow-memory/lib/index.js，745,484 B）
+
+1. `CONFIG_DEFAULTS` 加 `injectIndexLineCap: 200` / `injectIndexByteCap: 25600`（L1273–1274）。
+2. 四个常量集中定义（L5838 起）：`INJECT_INDEX_LINE_CAP_DEF = 200`、`INJECT_INDEX_BYTE_CAP_DEF = 25600`、`INJECT_INDEX_SENT = 60`、`INJECT_INDEX_HARD = 24`；`INJECT_HARD_RE`（数字 / 反引号 / 斜杠 / 箭头任一即算硬信息）、`INJECT_SENT_SPLIT`（按 。！？；!?;\n 切句）。
+3. 五处注册：`DEFAULT_OPTS`（L5851）、schema 两条（L11429–11430）、`validateConfig` 两条（L11530–11531）、`resolveConfig` 两条（L11626–11627）、`LIVE_CONFIG_KEYS`（L11799）——少任何一处，开关就会「写了不生效」。
+4. 调用点（L12434–12435）把两个值传给 `buildHitInjection`。
+5. `renderHitEntries(entries, o, query)` 开头做坏值兜底（`Number.isFinite` 不过就当默认值），末尾加**最后一道闸**：量 `nowLines` / `nowBytes`，超了就用 `renderIndexLines` 重渲染，只在新文本真更短时接管，返回时带上 `index: true, indexLines, indexed, indexFrom: { lines, bytes }`。
+6. 新函数 `renderIndexLines(entries, heads, qTerms)`（一条一行）与 `indexOneLine(raw, terms)`（选句 + 宽度裁剪）。
+
+**判据（tools/probe-inject-index.mjs，32 条：I0–I6）**
+
+- I0a–I0g 六处接线的正则核对 + 渲染器自身坏值兜底（坏值必须落回默认值，不能变成 `NaN` 或有闸等于没闸）。
+- I1a–I1d 条数守恒：60 条 400 字记忆 → `dropped = 0`、60 个 `[eNNN]` 都在、modes 全 `index`、`indexFrom.lines = 241`。
+- I2a–I2d 上下限：242 行 → 62 行、4,449 B（≤ 25,600）、200 条 → 202 行。
+- I3a–I3c 关闸逐字同：`0/0` 与 `1e9/1e9` 都是 11,739 B / 241 行，与旧渲染器逐字相等。
+- I4a–I4h 守卫：只有真更短才接管；只超行数（150）、只超字节（6,000）、**只开行数闸**（I4g）、**只开字节闸**（I4h）各一条。
+- I5a–I5d 硬信息：索引正文 75 字 < 102 字，三个含数字/反引号/斜杠的句子 3/3 保住（比的是去掉头行后的正文）。
+- I6a–I6b 不越界：cap=4000 没超线 → 不索引、78 行、预算尾巴还在。
+
+**变异（tools/mutate-probe.mjs，本版新增 M24–M28，全量 28/28 全抓）**
+
+M24 索引回执谎报 `dropped`；M25 守卫改成 `if (true)`（不管更短没更短都接管）；M26 一条拆成两行（`blocks.push(head, line, '')`，条数守恒立刻崩）；M27 硬信息选句恒 `-1`（不再优先取含数字的句子）；M28 两道闸改成「都在才生效」。
+
+**五个坑（都是本轮真踩的）**
+
+1. **`git checkout --` 把整版引擎改动冲掉了。** 为了回退一个 `一份临时锚点脚本` 的多余改动跑了 `git checkout -- vendor/meow-memory/lib/index.js`，引擎从 736,343 B 掉回 506,153 B，`INJECT_INDEX` 全没。镜像树的 git 历史停在 **0.5.0**，工作树是 0.9.2 —— 这里的 `git checkout` / `git restore` / `git clean` 都是在销毁未提交的工作。回退只能手工改或从备份目录取。
+2. **M28 第一版抓不住。** `\|\| → &&` 不红，因为两条测试把另一道闸设成 `1e9`（仍 > 0），`&&` 照样成立。要模拟「只剩一道闸」必须把另一道设成 `0`，这才有了 I4g / I4h。
+3. **`terms` 是有序数组不是 `Set`。** `indexOneLine` 第一版直接 `qTerms.has(...)` → TypeError。保留顺序是因为「最合问句」的选句要按问句里的先后看，Set 会丢顺序。
+4. **`findIndex((s) => ...)` 里的形参名撞了。** 第二版把形参写成 `s`，而外层已经有一个 `s`（句子串），`s.findIndex` 直接崩。改成 `x`。
+5. **调试变异必须换文件名。** `mutate-probe.mjs` 是「改真文件 → 跑探针 → 改回来」，所以手工调试变异行为时要在**同目录新文件名**上做并另起进程——`import` 缓存按真实路径算，改回原文后同进程再 import 拿到的是旧模块。
+
+**读数（2026-11-27 实测）**：probe-inject-index **32/32 exit=0**、mutate-probe **28/28 全抓（漏网 0、跳过 0）**、check-all --only=probe-inject-index 1/1 通过（0.4s / 30s 预算）。check-all 支数 80 → **81**。
+
+文件：vendor/meow-memory/lib/index.js（+12 处接线、+2 函数）、tools/probe-inject-index.mjs（新建，32 条）、tools/mutate-probe.mjs（+5 条变异）、tools/check-all.mjs（STEPS 加一行）。
+
+### 9.297 0.9.3 W7 / F17：整理不许涨——用同一把尺子量两次
+
+| 决定 | 结论 | 为什么 |
+| --- | --- | --- |
+| 量什么 | 两层：先 `dreamStoreScale(db)`（条数），再加 `dreamStoreChars(db)`（`SUM(LENGTH(content))`） | 条数会骗人：封存 3 条、把 3 条压成 200 字，条数不减反增，而库其实胖了。字数也会骗人：压短一条却新增两条，字数降了而库更乱。两个都要 |
+| 用什么 SQL 量 | `WHERE status = 'active'` | 归档/失效条目不该算进「库有多大」——它们是历史，不是当前负担。**引擎这把尺子必须与探针那把逐字相同**（F0b 钉住），否则读数对不上时永远分不清是引擎错了还是探针错了 |
+| 什么时候取 | 开工时取一次、收尾时取一次，两个都在**同一处调用链里** | 晚一行取会撞上别的会话的写入（单写者服务也有别的 agent 在排队）。F0c 钉住「同刻取」 |
+| 报表说什么 | 两句：`dream.plan.shrunk`（chars=N rows=N）与 `dream.plan.grew`，按 `charsDelta > 0` 选 | 计划书说要「新增 N / 压掉 M」两行。实现上只差一个符号，用同一个标签槽分两句，读者看到的永远是「这次净涨了还是净掉了多少」 |
+| 光靠回执够不够 | 不够，**日志也要印** | 回执会被压缩、会被折叠；日志是出事之后唯一能回看的东西。F3d 用一条整行正则钉 `plan rows=${plan.rows}…${storeNote}${charsNote}` 的顺序 |
+
+**这一版做了什么**（vendor/meow-memory/lib/index.js）
+
+1. 新函数 `dreamStoreChars(db)`（放在「回执那句话：四个数字全部来自上面那份摘要」注释之前）：遍历 `LEVELS`，每层 `SELECT COUNT(*) AS n, COALESCE(SUM(LENGTH(content)), 0) AS c FROM <table> WHERE status = 'active'`，累加成 `{ chars, rows }`；表不存在按 0。
+2. 开工处 `digest.store = dreamStoreScale(db);` 之后紧跟 `digest.storeChars = dreamStoreChars(db);`。
+3. 收尾处 `plan.storeEnd = dreamStoreScale(db);` 之后加 `const charsEnd = dreamStoreChars(db); plan.storeCharsEnd = charsEnd;` 与 `plan.charsDelta / plan.rowsDelta`。
+4. 日志新增 `charsNote`，`planNote` 结尾从 `${storeNote}` 改成 `${storeNote}${charsNote}`。
+5. 回执 `dreamReceipt(digest)` 多一段 `grow`，返回 `[head, miss, conf, grow]`。
+6. 三语 `labels.md`（zh / en / pt-br）在 `- dream.plan.conflicts:` 之后各加 `dream.plan.grew` / `dream.plan.shrunk` 两行。
+
+**判据（tools/probe-dream-slim.mjs，16 条：F0–F3）**
+
+- F0a–F0d 形状：函数存在、同一把尺子（`WHERE status = 'active'` 两边逐字同）、同刻取、收尾算差额。
+- F1a–F1c 只增不减：`charsDelta > 0`、引擎尺子与 SQL 直接对得上、`rows` 也对。
+- F2a–F2c 压短：差额为负、**归档不计入**（`status` 改了就不算）、归档使 `rows - 1`。
+- F3a–F3d 回执：分两句、三语都有 `{chars}` / `{rows}`、只在收尾出现一次、日志同时印条数与字数。
+
+探针不再「另写一份 SQL 去猜引擎怎么算」：它用 `loadStoreChars()` 从引擎源码里把 `dreamStoreChars` 的**执行体挖出来**（括号配平 + `new Function`），在 `new MemoryDb(':memory:')` 上跑真尺子。这样「两边量的是同一个东西」不是靠人眼对，是靠同一段代码。
+
+**变异（tools/mutate-probe.mjs，本版新增 M29–M32，全量 32/32 全抓）**
+
+M29 字数 SQL 去掉 `WHERE status = 'active'`（归档也算进库）；M30 开工处的取数改名成 `digest.storeCharsLater`（等于没取）；M31 回执恒取 `shrunk`（涨了也说压掉了）；M32 日志把 `${charsNote}` 丢掉。
+
+M32 第一次**没红**：原来的断言只查「`${storeNote}` 与 `${charsNote}` 两个片段都出现在文件里」——它们在 `charsNote` 的定义里本来就有。改成一条整行正则扣住 `plan rows=${plan.rows}…${storeNote}${charsNote}` 之后才抓住。
+
+**四个坑**
+
+1. **`fact` 层没有 `level` 列。** 探针第一版查 `WHERE level = ...` 直接报 no such column。层名就是表名（`fact` / `lesson` / …），列是 id,title,content,importance,keywords,status,source_session,hit_count,read_count,created_at,updated_at,last_accessed_at,project。
+2. **断言查片段存在 ≠ 查接线。** 见上面 M32。凡是「A 拼到 B 后面」这类接线，判据必须扣住拼接那一行，不能分头查 A 和 B 各自存在。
+3. **`new MemoryDb(':memory:')` 是唯一能安全跑真尺子的地方。** 活库不能写（单写者 + 别人的会话在用），所以探针全程内存库。
+4. **驱动「引擎自己的实现」比自己重写一份更有价值。** 第一版探针自己拼 SQL，被 `WHERE status` 与列名两处咬；改成挖执行体之后，引擎改了口径探针自动跟着变，只有改错才红。
+
+**读数（2026-11-27 实测）**：probe-dream-slim **16/16 exit=0**、mutate-probe **32/32 全抓**、check-all --only=probe-dream-slim 1/1（0.3s / 30s）。check-all 支数 81 → **82**。
+
+文件：vendor/meow-memory/lib/index.js（+1 函数、+5 处接线）、lib/prompts/{zh,en,pt-br}/labels.md（各 +2 行）、tools/probe-dream-slim.mjs（新建，16 条）、tools/mutate-probe.mjs（+4 条变异）、tools/check-all.mjs（STEPS 加一行）。
+
+### 9.298 0.9.3 W7 / F18：死链二次 pass——「查不出来」不是「查着了没有」
+
+| 决定 | 结论 | 为什么 |
+| --- | --- | --- |
+| 怎么找接手者 | 读**正文里的取代句**（`已被取代[：:]` 后面那个 id），不做库级扫描 | 引擎里 `registerMemoryTools` 只注册 remember / search / findSimilar / read / update / project / home——**没有 `memory_list`**。想「列出全库」这条路根本不存在，只能用 `memory_read` 一条条读。队列上限 `PENDING_MAX = 500`，代价可控 |
+| id 形状要不要管 | 管：`/^[0-9a-z]{8,}$/i` 不过就直接判 `unknown` | 星图节点 id 与记忆 id 长得很像。形状不对时说「这条记忆没了」是假话，说「不知道」是真话 |
+| 查不出目标时怎么办 | 归 `unsure`，**绝不摘除** | 这是本版最要紧的一条。「查不出来」和「查着了、没有」是两件事。把查不出来当成没有，等于每次库连不上就批量删用户的欠账 |
+| 改指的条件 | 恰好**一条**接手者，且 `a→heir` 这一对不在队列里 | 两条接手者说明有歧义，猜哪条都可能错；已经在队列里的不加第二条（否则每次跑都多一条） |
+| 用户写的 note 怎么办 | 保留，把说明**括在后面**：`${from.note}（${mark}）` | 第一版是 `${from.note}（原目标…改指到…）` 直接顶掉原注——那是用户当初写的「为什么连这条」，比我们的流水账值钱 |
+| 挂在哪个动作上 | `memory_admin(action="links")` 的新动作 `fixDebt` | 计划书说「dream 末尾自动跑一遍」。做成显式动作而不是隐式副作用：用户看不到的删除是最坏的一类删除 |
+
+**这一版做了什么**（lib/macro/links.js 25,126 B、lib/macro/linkflow.js 26,420 B、lib/macro/defs/link.js 26,142 B）
+
+1. `links.js` 新增 `planFixDebts(list, supersededBy, exists)` → `{ retarget, drop, wait, unsure, total }`；`exists` 上可挂 `exists.unknown(id)`，为真即进 `unsure`。纯函数，不碰磁盘。
+2. `links.js` 新增 `retargetPending(retarget)`（先 `dropPending(from.a, from.b)` 再 `queuePending(from.a, to, note, PENDING_REASONS.deferred)`）与 `dropDeadPending(drop)`。
+3. `linkflow.js` 新增 `supersededIndex(id, exec)`（`heirCache` 缓存，`resolveIdDetail` + `memory_read` 读正文，正则 `/已被取代[：:]\s*([0-9a-z]{4,})/gi`，口径对齐引擎 `chainMarkOf` 的 `/^\s*([0-9a-z]{4,})/`——**不许收紧成十六进制**）、`supersededBy(id, exec)`、`resolveKnownId(id, exec)`；三者挂在 `createLinkFlow({})` 的实例上。
+4. `defs/link.js`：`LINK_ACTIONS` 加 `'fixDebt'`、`LINK_ACTION_LABELS.fixDebt = '扫一遍死链'`、schema enum / description / `presentCall`（`cardTitle('星图连线','扫一遍死链')`、`kind: 'write'`）齐全；`execute` 在 `linkActionOf(args)` 之后、缺参校验之前早退到 `runFixDebt(flow, exec)`。
+5. `runFixDebt` 输出 `死链二次 pass：队列 N 条 → 改指 N 条 · 摘除 N 条 · 再等 N 条 · 没查成 N 条`，末尾两句分开说「再等的目标都在（星图还没建到，不是记忆的问题）」与「另有 N 条这次查不了（记忆库没接上），一条都没动」。
+
+**判据（tools/probe-debt-fix.mjs，33 条：F0–F5）**
+
+- F0a–F0c 形状：四堆返回、两个落盘入口、改指走 `queuePending`。
+- F1a–F1f 规矩：活着 → `wait`；唯一接手者 → `retarget`；两个接手者 → `drop`；无接手者 → `drop`；`total` 按队列实长；无 unknown 时 `unsure` 为空数组。
+- F2a–F2b `exists.unknown(id)` 为真 ⇒ 只进 `unsure`，不摘不改指。
+- F3a–F3i 落盘：先在沙箱 `DSH_HOME` 里 `queuePending` 三条 note='原注'，**再对真队列重算计划**（F1 的计划是内存假数据算的，`from.note` 为空，验不出原注保留）；改指后「原注」在「已被取代」之前、旧对消失、`a ≠ b`；`drop` 只摘一条；幂等按「对与条数都不变」判。
+- F4a–F4h 接线：白名单、中文名、schema enum 与白名单**逐项相等**、execute 独立分支且 `runLink(flow, action, args, exec)` 四参不变、四个数都报、`/这次查不了[^。]{0,30}一条都没动/`。
+- F5a–F5d 实例层：`supersededBy` / `resolveKnownId` 是函数、正则 `[0-9a-z]{4,}`、形状闸在位。
+
+**变异（tools/mutate-probe.mjs，本版新增 M33–M37，全量 37/37 全抓）**
+
+M33 `exists.unknown` 分支恒 `false`（查不出来就当没有 → 批量删账）；M34 note 改回只剩 mark（顶掉用户原注）；M35 `heirs.length !== 1` 改 `=== 0`（两条接手者也改指）；M36 `fixDebt` 早退删掉（落到 `runLink` 里缺参报错）；M37 `if (exists(e.b)) { wait.push(e); continue }` 恒 `false`（活着的目标也进摘除堆）。
+
+**五个坑**
+
+1. **没有 `memory_list`。** 整版设计的第一天就撞上：想「列出全库建取代索引」时，工具根本不存在。回执里那句「这次查不了」就是这次撞墙的产物——它把限制变成了用户能读懂的句子。
+2. **`createLinkFlow` 是工厂，不是实例。** 探针第一版直接在模块命名空间上找 `supersededBy`，拿到 `undefined`。要 `createLinkFlow({})` 之后从实例上取。
+3. **探针必须在 import 任何 `lib/macro` 模块之前设 `process.env.DSH_HOME`。** `platform.js` 的 `resolveMacroHome` 在模块加载时就把它读定了，之后再设等于没设 → 探针会往真库的 `pending-links.jsonl` 里写。改成在文件第一行（所有 import 之前）设成本地临时目录，末尾再 `rmSync`。
+4. **幂等判据不能按条数判。** 第二遍跑时改指的那条已经不存在了，条数必然少一条——按条数判会恒红。改成「剩下的对集合完全相同」。
+5. **`runLink` 的四参签名不能动。** verify 的 A56 钉着它，改签名会让 `fixDebt` 的接线看起来「顺手」，实则撞断既有契约。走的是「在 `execute` 顶部早退」这条旁路。
+
+**读数（2026-11-27 实测）**：probe-debt-fix **33/33 exit=0**、mutate-probe **37/37 全抓**、check-all --only=probe-debt-fix 1/1（0.1s / 30s）。check-all 支数 82 → **83**。
+
+文件：lib/macro/links.js（+3 函数）、lib/macro/linkflow.js（+3 函数）、lib/macro/defs/link.js（+1 动作 +1 分支）、tools/probe-debt-fix.mjs（新建，33 条）、tools/mutate-probe.mjs（+5 条变异）、tools/check-all.mjs（STEPS 加一行）、tools/criteria.mjs 与 verify.mjs（白名单与清单条数同步）。
+
+### 9.299 0.9.3 W7 / F19：写入端 salience 自检——给提示，不给规则
+
+| 决定 | 结论 | 为什么 |
+| --- | --- | --- |
+| 为什么不加规则 | 只加一句**可忽略**的提示 | Anthropic 实测「只记失败」这类固定写入规则会把记忆增益打成**负数**（Opus 5 −0.234、Opus 4.7 −0.150、Sonnet 4.6 −0.020）。规则替用户做了判断，而判断该由用户做（D13） |
+| 多长才说话 | `SALIENCE_MIN_CHARS = 200`，**严格小于**才静（200 整也出声） | 计划书原文「正文 ≥200 字」。短条写入是高频动作，每条多一段话等于把回执变成噪音 |
+| 数什么 | 码点（`[...text.trim()].length`），不是字节 | 这条规则的原型是「人读起来有多长」，UTF-8 字节数对着中文会翻三倍；25 KB 那套口径是给注入层算成本的，不能拿来量长度 |
+| 什么时候不说 | 没真拿到 id 的时候（`said` 为空那条路） | 那条路已经在说「这不是『已经记住了』」。此时再催用户「想想这是结论还是过程」，等于催一个根本没写进去的人整理 |
+| 放在哪 | 回执**最后一段** | 前半截是「写进了哪一层、id 是多少」——那是事实。提示是附言，事实在前 |
+| 开关怎么写错 | 写错的值当 `off` | 与 `consolidate` / `autoSupersede` 同一纪律：开关拼错时该静下来，不该每条都多一段话 |
+| 会不会变成废话 | 提示里带具体数字（「这条 325 字」）与两个可执行的分岔（值钱的提升成 fact/lesson、通篇是过程的下次先想一句） | 只说「想想值不值得」是空话；带着字数、给出两条不同的下一步，读者才知道要拿它做什么 |
+
+**这一版做了什么**（lib/macro/defs/remember.js 27,054 B、lib/index.js 25,883 B）
+
+1. `remember.js` 新增 `SALIENCE_MIN_CHARS = 200` / `SALIENCE_MAX_CHARS = 600`。
+2. `export function salienceLengthOf(text)`：非字符串当 0，否则 `[...text.trim()].length`。
+3. `export function salienceHintOf({ content, mode, min })`：`mode !== 'on'` 或 `len < floor` 时返回空串；否则返回四行（可忽略声明 / 「这条 N 字，算长条：它是**结论**还是**过程**？」/ 只有一句会被用到时的出路 / 通篇是过程时的下一次）。
+4. `export function salienceMode(config)`：没配 → `'on'`；`'on'` / `'off'` 原样；写错 → `'off'`。
+5. `execute` 末尾（`consolidateAfterWrite` 之后、`return out.join('\n\n')` 之前）：`if (newId) { … out.push(hint) }`。
+6. `lib/index.js` 三处注册：`MACRO_DEFAULTS.salienceHint = 'on'`、`MACRO_KEYS` 加 `'salienceHint'`、`Config` 加 `salienceHint: z.string().default(MACRO_DEFAULTS.salienceHint)`。
+
+**判据（tools/probe-salience.mjs，26 条：F0–F6）**
+
+- F0a–F0c 纯函数：码点计数、`trim()` 后计数、非字符串当 0。
+- F1a–F1d 阈值三连：199 字静、200 字出声且含「结论」「过程」、38 字静、提示里报了字数。
+- F2a–F2c 开关：off 静、写错当 off、没配是 on。
+- F3a–F3e execute 层：长条带提示、短条不带、提示在最后一段、off 档与短条逐字同构、**顺序**（`已写入` 在 `顺手自检一句` 之前）。
+- F4a–F4c 上游空回执：说「这不是「已经记住了」」、**不**贴提示且回执只有一段、只发了一次 `memory_remember`。
+- F5a–F5d 三处同值：`MACRO_DEFAULTS` / `MACRO_KEYS`（实测 16 个键）/ schema 行 / schema 默认值引用同上。
+- F6a–F6d 文案：含「可以忽略」「已经写完」；问「结论 / 过程」且含「下次真会用到」；**不**出现 `/只记失败|只记结论|必须只记/`；长度 ≤ 600（实测 157 B）。
+
+**变异（tools/mutate-probe.mjs，本版新增 M38–M42，全量 42/42 全抓）**
+
+M38 门槛从 `<` 改成 `<=`（200 字整不出声）；M39 空回执不再提前收口（没写进库也贴提示）；M40 开关写错值当 on；M41 `MACRO_KEYS` 漏键（设置页写了不生效且不报错）；M42 提示抢在回执前面。
+
+M39 与 M42 **第一版都漏网**，原因不同：M39 写成 `if (newId) → if (true)` 不红，因为 `said` 为空时在更早处就 `return` 了，那一段根本走不到——要模拟的是「空回执那条路也贴提示」，得把提前 `return` 拆掉；M42 不红是因为 F3c 只判了结尾（`endsWith('再动笔。')`），提示放在最前面也满足，补了 F3e 的顺序判据才抓住。
+
+**五个坑**
+
+1. **探针造语料必须自己数码点。** 第一版 `LONG` 写成 `pad(80)`，实际只有 105 码点 → F3a / F3c 假红（回执 16 B）。改成 `pad(300)`（325 码点）。别心算「80 + 20 应该够」。
+2. **`**` 加粗会让 `includes` 永远 false。** 提示里写的是两段加粗的「结论」「过程」，所以 `text.includes('结论还是过程')` 恒 false（F3e 第一次就是这个假红：`已写入@2 / 自检@-1`）。判据别拿带排版的整句去比，锚 `顺手自检一句` 这种不含标记的片段。
+3. **「结尾对」不代表「顺序对」。** 见 M42。凡是「A 在 B 之后」的需求，判 `indexOf(A) < indexOf(B)`，不要只判 `endsWith(B)`。
+4. **`if (newId) → if (true)` 这种变异可能什么都没碰。** 变异必须落在「当前控制流真会走到」的位置；先想清楚哪条路径能观测到，再挑变异点（M39 的两次写法差别就在这）。
+5. **`**` 在终端不渲染、在字符串里是真字符。** 写断言时既不能省掉它，也不能指望「看起来一样」的字符串相等。
+
+**读数（2026-11-27 实测）**：probe-salience **26/26 exit=0**、mutate-probe **42/42 全抓（漏网 0、跳过 0）**、check-all --only=probe-salience 1/1（0.1s / 30s）、`node verify.mjs` **ALL PASS / 4,978 条断言**。check-all 支数 83 → **84**。
+
+文件：lib/macro/defs/remember.js（+3 函数、+2 常量、+1 接线）、lib/index.js（+3 处注册）、tools/probe-salience.mjs（新建，26 条）、tools/mutate-probe.mjs（+5 条变异）、tools/check-all.mjs（STEPS 加一行）、docs/EVAL-CLAIMS.md（断言总数 4,953 → 4,978）。

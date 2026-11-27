@@ -35,6 +35,15 @@ const TARGETS = [
   { file: 'vendor/meow-memory/lib/index.js', probe: 'tools/probe-band.mjs' },
   // 同一个引擎，另一支守卫：三种「不知道」的判据在 `verdictOf` 里（§9 W1 后半段）。
   { file: 'vendor/meow-memory/lib/index.js', probe: 'tools/probe-verdict.mjs' },
+  // 第三支守卫：注入层的两道闸 + 索引渲染（0.9.3 · W7 / D10）。
+  { file: 'vendor/meow-memory/lib/index.js', probe: 'tools/probe-inject-index.mjs' },
+  { file: 'vendor/meow-memory/lib/index.js', probe: 'tools/probe-dream-slim.mjs' },
+  // 第四支守卫：死链二次 pass 的规矩是纯函数（links.js），接线在 defs/link.js（0.9.3 · W7 / F18）。
+  { file: 'lib/macro/links.js', probe: 'tools/probe-debt-fix.mjs' },
+  { file: 'lib/macro/defs/link.js', probe: 'tools/probe-debt-fix.mjs' },
+  // 第五支守卫：写入端 salience 自检的文案与阈值都在 defs/remember.js，开关注册在 lib/index.js（0.9.3 · W7 / F19）。
+  { file: 'lib/macro/defs/remember.js', probe: 'tools/probe-salience.mjs' },
+  { file: 'lib/index.js', probe: 'tools/probe-salience.mjs' },
 ]
 
 /**
@@ -221,6 +230,177 @@ const MUTANTS = [
     why: '同一句空手文案被两种原因共用（判据还在，但用户读到的是同一句话——三种「不知道」等于退化回一种）',
     find: '  else if (bandCounts.weak > 0) kind = "notRanked";',
     repl: '  else if (bandCounts.weak > 0) kind = "noSuchWord";',
+  },
+  // ── 注入层索引化（0.9.3 · W7 / D10）──────────────────────────────────
+  // 这一组挑的是「说了上限、但还是会少说」的几个典型走样：超线仍旧丢条、不管更短没更短
+  // 都换成索引版、一行一改回三行一组、压句时把硬信息丢掉、两道闸写成「都要超才动」。
+  {
+    id: 'M24',
+    file: 'vendor/meow-memory/lib/index.js',
+    probe: 'tools/probe-inject-index.mjs',
+    why: '索引化时仍按老的「装不下就丢」结账（dropped 留着断点值）——条数守恒当场破功',
+    find: 'index: true, indexLines: totalLines,',
+    repl: 'index: true, indexLines: totalLines, dropped: dropped + 1,',
+  },
+  {
+    id: 'M25',
+    file: 'vendor/meow-memory/lib/index.js',
+    probe: 'tools/probe-inject-index.mjs',
+    why: '不量就换：索引版比原文还长也照样接管（「必要时才压」退化成「总是压」）',
+    find: '    if (totalLines < nowLines || totalBytes < nowBytes) {',
+    repl: '    if (true) {',
+  },
+  {
+    id: 'M26',
+    file: 'vendor/meow-memory/lib/index.js',
+    probe: 'tools/probe-inject-index.mjs',
+    why: '索引渲染退回三行一组（头行+正文+空行）——200 条又变成 600 行，闸门形同虚设',
+    find: "    blocks.push(line === '' ? head : `${head} ${line}`)",
+    repl: "    blocks.push(head, line, '')",
+  },
+  {
+    id: 'M27',
+    file: 'vendor/meow-memory/lib/index.js',
+    probe: 'tools/probe-inject-index.mjs',
+    why: '压句只留首句（硬信息句的 pick 被拿掉）——压完答不了，阈值/路径/版本号全丢',
+    find: '  const hardIdx = sents.findIndex((x) => INJECT_HARD_RE.test(x))',
+    repl: '  const hardIdx = -1',
+  },
+  {
+    id: 'M28',
+    file: 'vendor/meow-memory/lib/index.js',
+    probe: 'tools/probe-inject-index.mjs',
+    // 变异体必须让「两道闸各管各的病」这条判据变红：只超行数时不许换成索引版。
+    // 第一版写 `|| → &&` 是不红的——因为直接把 byteCap 设成 1e9 时「&&」照样成立
+    // （两边都 > 0），真正能破的是「关掉另一道闸」（=0），那才等价于「只留一道」。
+    why: '只剩一道闸时必须按它办：把「任一道超就动」写成「两道都超才动」，关掉一道就等于没闸',
+    find: '  if (lineCap > 0 || byteCap > 0) {',
+    repl: '  if ((lineCap > 0 ? 1 : 0) + (byteCap > 0 ? 1 : 0) > 1) {',
+  },
+  {
+    id: 'M29',
+    file: 'vendor/meow-memory/lib/index.js',
+    probe: 'tools/probe-dream-slim.mjs',
+    why: '字数尺子不再只数 active：归档条目的字也算进库大小，「压缩」永远看不出来',
+    find: "WHERE status = 'active'`).get()\n      chars += Number(r?.c) || 0",
+    repl: '`).get()\n      chars += Number(r?.c) || 0',
+  },
+  {
+    id: 'M30',
+    file: 'vendor/meow-memory/lib/index.js',
+    probe: 'tools/probe-dream-slim.mjs',
+    why: '两个观测点不在同一刻取：开工字数晚于条数，差额就没有解释力',
+    find: '  digest.storeChars = dreamStoreChars(db);\n',
+    repl: '  digest.storeCharsLater = dreamStoreChars;\n',
+  },
+  {
+    id: 'M31',
+    file: 'vendor/meow-memory/lib/index.js',
+    probe: 'tools/probe-dream-slim.mjs',
+    why: '回执不分符号、只说一句「变了」：净增被藏进语气里，就不会有人去看',
+    find: 'lbl4(digest.charsDelta > 0 ? "dream.plan.grew" : "dream.plan.shrunk", {',
+    repl: 'lbl4("dream.plan.shrunk", {',
+  },
+  {
+    id: 'M32',
+    file: 'vendor/meow-memory/lib/index.js',
+    probe: 'tools/probe-dream-slim.mjs',
+    why: '日志只印条数不印字数：条数不动时字数翻倍这件事从此无从发现',
+    find: '${storeNote}${charsNote}`;',
+    repl: '${storeNote}`;',
+  },
+  // ── 0.9.3 · W7 / F18：死链二次 pass ────────────────────────────────────────
+  {
+    id: 'M33',
+    file: 'lib/macro/links.js',
+    probe: 'tools/probe-debt-fix.mjs',
+    // 这是这一段里代价最大的错：bridge 抖一下（读没读成）就把用户写过的连线判成死链摘掉。
+    why: '「查不出来」被当成「查着了、没有」：unknown 通道不再挡住摘除',
+    find: "    if (typeof exists.unknown === 'function' && exists.unknown(e.b) === true) {",
+    repl: '    if (false) {',
+  },
+  {
+    id: 'M34',
+    file: 'lib/macro/links.js',
+    probe: 'tools/probe-debt-fix.mjs',
+    why: '改指时把用户当初写的 note 顶掉（替用户改了他写过的话）',
+    find: '    const note = from.note && from.note !== \'\' ? `${from.note}（${mark}）` : mark',
+    repl: '    const note = mark',
+  },
+  {
+    id: 'M35',
+    file: 'lib/macro/links.js',
+    probe: 'tools/probe-debt-fix.mjs',
+    why: '两个接手者也照改指（改指谁都是猜，等于编出一条用户没写过的关系）',
+    find: '    if (heirs.length !== 1 || seen.has(`${e.a}\\u0000${heirs[0]}`)) {',
+    repl: '    if (heirs.length === 0 || seen.has(`${e.a}\\u0000${heirs[0]}`)) {',
+  },
+  {
+    id: 'M36',
+    file: 'lib/macro/defs/link.js',
+    probe: 'tools/probe-debt-fix.mjs',
+    // 少了这个分支，fixDebt 会被当成缺参：走 runLink 的缺 a/b 早退，一个死链都扫不到，
+    // 面板还会说「没给 action 的两端」——用户看到的是「我明明点了扫一遍」。
+    why: 'fixDebt 掉进缺参分支（扫一遍死链变成「缺 a/b」的一句抱怨）',
+    find: "      if (act0.name === 'fixDebt') return runFixDebt(flow, exec)",
+    repl: '      if (false) return runFixDebt(flow, exec)',
+  },
+  {
+    id: 'M37',
+    file: 'lib/macro/links.js',
+    probe: 'tools/probe-debt-fix.mjs',
+    why: '活着的目标也被判成死链（还能补的连线被提前摘掉）',
+    find: '    if (exists(e.b)) { wait.push(e); continue }',
+    repl: '    if (false) { wait.push(e); continue }',
+  },
+  // ── 0.9.3 · W7 / F19：写入端 salience 自检 ──────────────────────────────────
+  {
+    id: 'M38',
+    file: 'lib/macro/defs/remember.js',
+    probe: 'tools/probe-salience.mjs',
+    // 门槛从 >= 变成 >：200 字整好卡在线上，「刚要长到值得一问」的那一档永远不出声。
+    // 这是最容易写错也最难被发现的偏差——差一个码点，读数看起来完全正常。
+    why: '门槛差一个码点：200 字整条不出声（>= 写成 >）',
+    find: '  if (len < floor) return \'\'',
+    repl: '  if (len <= floor) return \'\'',
+  },
+  {
+    id: 'M39',
+    file: 'lib/macro/defs/remember.js',
+    probe: 'tools/probe-salience.mjs',
+    // 不挂 newId：上游没回执的那条路（「这不是已经记住了」）也会跟着催人下判断。
+    // 第一版写成 if (newId) → if (true)：不红。因为 said 为空时早就 return 了，那一段根本走不到——
+    // 要模拟的是「空回执那条路也把提示贴出去」，也就是把提前 return 拆掉，让 out 带着提示往下走。
+    why: '空回执不再提前收口：没写进库的那条路也会贴一句「结论还是过程」',
+    find: '        return `写入这次没有任何回执（既没说写进了哪一层，也没说为什么没写）——这不是「已经记住了」：先 memory_search 查一眼这条内容在不在库里，再决定要不要重试。${skip}`',
+    repl: '        out0 = `写入这次没有任何回执（既没说写进了哪一层，也没说为什么没写）——这不是「已经记住了」：先 memory_search 查一眼这条内容在不在库里，再决定要不要重试。${skip}`',
+  },
+  {
+    id: 'M40',
+    file: 'lib/macro/defs/remember.js',
+    probe: 'tools/probe-salience.mjs',
+    why: '开关写错值当 on（拼错一个字就变成每条都多一段话，与 consolidate/autoSupersede 的纪律相反）',
+    find: "  return mode === 'on' || mode === 'off' ? mode : 'off'",
+    repl: "  return mode === 'off' ? 'off' : 'on'",
+  },
+  {
+    id: 'M41',
+    file: 'lib/index.js',
+    probe: 'tools/probe-salience.mjs',
+    // 白名单漏一个键：schema 与默认值都对，但 resolveConfig 根本不把用户值搬进 macro 段——
+    // 设置页写了不生效，而且不报错。这种「配了没用」比配错更难查。
+    why: 'MACRO_KEYS 漏了 salienceHint：设置页写了不生效，且不报错',
+    find: "  'salienceHint',\n]",
+    repl: ']',
+  },
+  {
+    id: 'M42',
+    file: 'lib/macro/defs/remember.js',
+    probe: 'tools/probe-salience.mjs',
+    // 提示挪到最前面：读起来像我写完先判了它一句，再报「已写入」。
+    why: '提示插在回执最前面（先判决、再报写入顺序反了）',
+    find: "      const out = [said]",
+    repl: "      const out = [salienceHintOf({ content: typeof args.content === 'string' ? args.content : '', mode: salienceMode(config) }), said]",
   },
 ]
 

@@ -123,6 +123,10 @@ const STEPS = [
   ['tools/probe-homebrew.mjs', 'Homebrew tap（PLAN §11.4 / P2-5）：formula 在位且 class/desc/homepage/license 齐、四个平台块都有 url 与 sha256、version 就是根 package.json 的版本、正文里没有 depends_on node（装的是单文件产物）、test do 里有 --version 与 --help、formula 的四个平台都被 build-sea 认（build-sea 多出的 Windows 两份 brew 不管）、owner/repo 跟随 package.json、生成器 --apply 才写且不发包且缺产物时保留占位、真喂四个平台的假 SHA256SUMS 四个哈希都进报告、不带 --apply 只读且明说体检模式、README 里有那条 brew 安装命令'],
   ['tools/probe-share.mjs', '归属账与隔离（多 agent 共用一个库，PLAN P1-2 / U6）：A 写的 B 读到带 [agent:A]、自己搜到自己带 [self]、改内容不动主人只换 last_editor、没有归属记录的老条目不乱标、scope 三层默认值、正文里的同形 8 位串不误标、别人的 private 搜不到也读不到（明说「不给你看」而不是「查不到」）、owner 为空的老条目不被误藏、归属表坏掉记忆照旧写入'],
   ['tools/probe-verdict.mjs', '三种「不知道」（0.9.2 · W1）：空手要分得清是哪一种——库空说「还没有记忆」并教人怎么写、词没出现过说「一次都没出现过」并指换词、词在库里却没排上来的说「找到 N 条弱匹配」并给放宽门槛的出口；三句互斥不串味、参数写错与闸门触发不挂 verdict、_verdict 与记账字段都不进 JSON、真库里第三种只能由纯函数层钉住（bandize 把第一名固定成 0 档，物理上造不出全弱档，理由写在 V3g 注释里）'],
+  ['tools/probe-inject-index.mjs', '注入层索引化（0.9.3 · W7 / D10）：超线了要「说全」不是「少说」——两项闸（200 行 / 25,600 字节）在六处接线都到位、60 条超线后仍是 60 条且 id 一个不少、242 行落到 62 行、200 条不再 ×4、0/0 与 1e9/1e9 逐字相同（这是回滚面）、索引版必须真的更短才接管且尺寸是量出来的不是估的、长条目压成一句时阈值/路径/版本号优先保住、有 cap 但没超线时不插手（两种病各记各的账）'],
+  ['tools/probe-dream-slim.mjs', '整理不许涨（0.9.3 · W7 / F17）：dream 收尾要能点数「这一轮把库变重了还是变轻了」——条数与字数两个量纲都在同一刻取、只数 active、差额写进留痕与回执（净增与净减各一句，三语齐），压掉的字能看见'],
+  ['tools/probe-debt-fix.mjs', '死链二次 pass（0.9.3 · W7 / F18）：queue 里指向不存在目标的连线要能自己收拾——活着的进「再等」、查不出来的进「没查成」一条都不动（读没读成 ≠ 目标没了）、唯一接手者就改指并留着用户原话、没接手者或两个接手者才摘除；改指与摘除都幂等、落盘返回真条数；fixDebt 是独立动作（不需要 a/b、不进 runLink 的四参签名）、坏动作提示里也教它'],
+  ['tools/probe-salience.mjs', '写入端 salience 自检（0.9.3 · W7 / F19）：长条才问「结论还是过程」——199 字一个字都不加、200 字恰好在门槛上就出声、40 字不打扰；提示排在回执最后一段、上游没回执时不贴（不催人给没落库的东西下判断）；开关 on/off 三处同值且写错退 off；文案里不许出现「只记失败」这类硬规则（Anthropic 实测会把记忆增益打成负值）'],
   ['tools/doctor.mjs', '体检：两棵树同步 + 加载面 + 注入长度 + 队列 + 备份'],
 ]
 

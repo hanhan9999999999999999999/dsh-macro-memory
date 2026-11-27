@@ -2,7 +2,7 @@
 
 **给任何 agent 的本地记忆层。**
 
-一套引擎管住一个 agent 的全部记忆：8 个工具、常驻注入只占 **1,266 字符**、检索 **2.9 毫秒**。记得住事，也记得住分寸——该进的进来，不该进的写明为什么。
+一套引擎管住一个 agent 的全部记忆：8 个工具、常驻注入只占 **1,280 字符**、检索 **2.9 毫秒**。记得住事，也记得住分寸——该进的进来，不该进的写明为什么。
 
 接得上 DSH、Codex、Claude Code、Cursor，以及任何说 MCP 的宿主（[能力矩阵](#一张表看清适配到哪一步)把每一格都标了证据）。**库只有一份**：谁接进来，读的都是它。
 
@@ -31,7 +31,7 @@
 | 你遇到的 | 它怎么答 |
 | --- | --- |
 | 聊到第三轮，它忘了第一轮说好的端口和路径 | 七层库里按关键词 × 重要度 × 时间打分，够格的一律进上下文；隔久了还会主动「放回」老条目 |
-| 一开记忆插件，每轮先烧一万多 token 讲「怎么用记忆」 | 常驻手册压到 1,266 字符，命中条目按你给的额度整句挤压，长句咬断接上 |
+| 一开记忆插件，每轮先烧一万多 token 讲「怎么用记忆」 | 常驻手册压到 1,280 字符，命中条目按你给的额度整句挤压，长句咬断接上 |
 | 它这次没提那条，你也不知道为什么 | 每一轮都落账：进了哪几条、各多少字、谁被挡、挡在哪道闸、最近分数多少 |
 | 库一坏，几万条记忆变成 4 KB 空壳 | 自动快照 + 退之前先只读比一次：会丢几条、能找回几条，说清楚才让你换 |
 | 记忆插件装了两三个，指令互相打架 | 8 个统一工具、一份手册；旧名字与旧工具不再漏进宿主 |
@@ -151,7 +151,7 @@ memory_update({ id: '0mww…', patch: [{ find: '600 秒', replace: '十分钟' }
 }
 ```
 
-接上之后发生的事：`initialize` 阶段就把那段 1,266 字符的 L0 手册塞进 `instructions`（客户端不用自己拼提示词），`tools/list` 给出八个 `memory_*` 及完整 schema，`tools/call` 走同一套四道闸。**在 DSH 里记的东西，Codex 当场就查得到**——因为两边算的是同一个路径：workspace 库 `<工作区>/.dsh-meow/memory.db`、全局库 `~/.dsh-meow`（装了 DSH 就是 `$DSH_HOME/storages/meow-memory`）。平台数据目录（Windows `%APPDATA%\macro-memory`、mac `~/Library/Application Support/macro-memory`、linux `$XDG_DATA_HOME/macro-memory`）只放配置、注入块与日志，**不放记忆正文**。
+接上之后发生的事：`initialize` 阶段就把那段 1,280 字符的 L0 手册塞进 `instructions`（客户端不用自己拼提示词），`tools/list` 给出八个 `memory_*` 及完整 schema，`tools/call` 走同一套四道闸。**在 DSH 里记的东西，Codex 当场就查得到**——因为两边算的是同一个路径：workspace 库 `<工作区>/.dsh-meow/memory.db`、全局库 `~/.dsh-meow`（装了 DSH 就是 `$DSH_HOME/storages/meow-memory`）。平台数据目录（Windows `%APPDATA%\macro-memory`、mac `~/Library/Application Support/macro-memory`、linux `$XDG_DATA_HOME/macro-memory`）只放配置、注入块与日志，**不放记忆正文**。
 
 **信任门也搬到了命令行这一侧。** meow 有个 #64 的保护：工作区里躺着一个不是本机创建的记忆库时（clone 了别人的仓库），默认关掉读写，免得被塞一嘴别人的「记忆」。DSH 里的解法是手打 `/meow-trust`；MCP / CLI 没有斜杠命令，所以 core 复刻了**完全同一张表**（`<全局目录>/trusted-workspaces/<sha256(规范化路径)>.json`）。放进来的库（目录里有不是本插件产生的文件）一律不自动信任，只回一段能直接粘的命令：
 
@@ -201,7 +201,7 @@ mac / Linux 目前只做到「路径 + 探针就绪」，Windows 是真机跑过
 
 7. **两个名字，一份代码。** 同一个包要同时讨好两类人：DSH 里装的是插件（要 `cordis.patch.yml`、要 `dsh` 字段），而 Codex / Claude Code / Cursor 只想 `npx -y macro-memory mcp` 一条命令。所以 npm 上有两个名字——`macro-memory`（通用入口：MCP / CLI / core / ui）与 `dsh-macro-memory`（DSH 插件与市场条目）——但**仓库里只有一份 `lib/`、`bin/`、`vendor/`**。通用包由 `tools/build-dual.mjs` 从同一份源现长出来：按白名单复制、把根的版本号灌进 `packages/macro-memory/package.json` 这份模板（模板里写的是 `0.0.0`，手填就会漂），然后**逐字节验** `lib` / `bin` / `vendor` 三棵树一致，再各打一次 tarball 确认不带自检家底。`probe-dual` 12 条盯着这件事，其中两条是这一刀真正的价值：**「装上去 `import 'macro-memory/core'` 真解析得了」**（exports 写错了要等到用户装完才发现），和**「脚本里没有 publish 调用」**——发包要有凭据、要有人看着版本号，这一步不该被脚本代劳。
 
-8. **接得上，才算适配。** 前面七条都是「我们这边做对了」，MCP 这一面得反过来证：**别的宿主接进来，真的读写同一份库**。`probe-mcp` 11 条不造假：真起一个子进程跑 `macro-memory mcp`，用 stdio 发 JSON-RPC——`initialize` 回来的名字与版本跟根 `package.json` 同一个号，`instructions` 就是那段 1,266 字符的 L0 正文（宿主不用自己拼提示词），`tools/list` 的 8 个 schema 与引擎 IR 逐字段一致（不是另抄一份）；接着 `tools/call memory_remember` 写一条，**另一个引擎实例当场检索得到**，库里记的 owner 是客户端自报的名字。另外还有三条防「看起来能用」的：stdout 上只准出现 JSON-RPC 报文（一行杂音就够客户端把连接判死）、坏报文回 -32700 / 未知方法 -32601 / 未知工具 -32602 且列出可选项、工具自己出错走 `result.isError` 而不炸协议层。
+8. **接得上，才算适配。** 前面七条都是「我们这边做对了」，MCP 这一面得反过来证：**别的宿主接进来，真的读写同一份库**。`probe-mcp` 11 条不造假：真起一个子进程跑 `macro-memory mcp`，用 stdio 发 JSON-RPC——`initialize` 回来的名字与版本跟根 `package.json` 同一个号，`instructions` 就是那段 1,280 字符的 L0 正文（宿主不用自己拼提示词），`tools/list` 的 8 个 schema 与引擎 IR 逐字段一致（不是另抄一份）；接着 `tools/call memory_remember` 写一条，**另一个引擎实例当场检索得到**，库里记的 owner 是客户端自报的名字。另外还有三条防「看起来能用」的：stdout 上只准出现 JSON-RPC 报文（一行杂音就够客户端把连接判死）、坏报文回 -32700 / 未知方法 -32601 / 未知工具 -32602 且列出可选项、工具自己出错走 `result.isError` 而不炸协议层。
 
 9. **一个文件，双击就跑。** 上面八条都假设机器上有 Node、有 npm、能联网。`tools/build-sea.mjs` 把 `package.json` + `bin/` + `lib/` + `vendor/` 打进一个自定义容器（`MMB1`），交给 Node 的 SEA 塞进一份 node 可执行文件：产物是一个 92 MB 的 `macro-memory-win-x64.exe`，没有 npm、没有先装依赖，`--version` 报版本、`mcp` 直接能被 Codex / Claude Code 接上。**打进去的就是仓库里那份**——`probe-sea` 把包解开，185 个文件逐个与源比 sha256，一个字节都没被改写；包里也不许有 `tools/`、`docs/`，自检家底不该发给用户。CJS 引导器（`tools/sea-entry.cjs`）运行时把包解到临时目录（按包哈希分目录，同一版只解一次），并**抹平 SEA 的 argv 怪癖**（那里 `argv[1]` 就是 exe 自己，直接 `slice(2)` 会吃掉第一个参数）。mac 的签名与公证是单独一步 `tools/sign-mac.sh`（`codesign --options runtime` → 自验 → `notarytool submit --wait` → `stapler staple` → `spctl -a -vv`），因为那一步只能在 mac 上跑、要 Apple 开发者账号——**没有账号照样能跑，只是别人第一次打开要右键「打开」**。判据只验到「脚本四步齐全」这一层，`spctl` 通不通只有真机能答。
 
@@ -215,14 +215,14 @@ mac / Linux 目前只做到「路径 + 探针就绪」，Windows 是真机跑过
 
 ```bash
 npx -y macro-memory doctor
-# 版本 0.9.2 / 数据目录 … / 工作区 … / 库 … / 信任：已信任
-# 引擎 meow=就绪 nebula=就绪 / 子工具 17 / 注入 L0 1266 字符
+# 版本 0.9.3 / 数据目录 … / 工作区 … / 库 … / 信任：已信任
+# 引擎 meow=就绪 nebula=就绪 / 子工具 17 / 注入 L0 1280 字符
 # 结果：一切正常
 ```
 
 边界说在前面：0.8.x 交付的是「同一个引擎能被别的 agent 用起来」这一层地基；**0.9 把地基上的房子都盖了**——三档模式（`standalone` / `shared` / `readonly`）、每条记忆的 `owner` / `scope` / `visibility`、单写者 `serve` 写队列、七页本地 UI、双包 `macro-memory` + `dsh-macro-memory`、MCP 面的真机自证、能双击跑的单文件二进制、`brew install` 的 formula、三平台 CI 与「全绿才发版」，**每一件都有一支自检盯着**（见上面十一条）。还没做的都在 [`docs/PLAN-UNIVERSAL.md`](docs/PLAN-UNIVERSAL.md) 里明码写着：`serve` 的 `--install-agent`（装成 LaunchAgent / 计划任务）、dream 的定时接管、mac 产物的真机签名与公证与 tap 仓库推送、CI 的第一次真实运行记录——这几件这一版没做就是没做。
 
-**0.8.1 把这条路的地基补实了**：0.8.0 发到 npm 后 `npx` 其实起不来——两处断点。第一处是名字：npm 包叫 `dsh-macro-memory`、bin 叫 `macro-memory`，`npx -y macro-memory …` 会被当成「找一个叫 macro-memory 的包」，而那个包当时不存在，于是报 `'macro-memory' is not recognized`；0.8.1 的正确写法是 `npx -y -p dsh-macro-memory macro-memory mcp`（0.9 起通用包 `macro-memory` 自己上架，直接 `npx -y macro-memory mcp` 即可，本页其余命令已按 0.9 的写法）。第二处更深：`vendor/meow-memory` 里有 4 处裸名 `import` 伸进 DSH 的私有包（`@deepseek-ai/dsh-llm` × 3、`@deepseek-ai/schemastery` × 1），在本仓能跑只是因为 Node 向上解析撞见了 DSH 的 `node_modules`。0.8.1 把它们换成自带实现（`lib/core/compat/dsh-llm.js`，约 75 行）与自带整包（`vendor/schemastery` + `vendor/cosmokit`），于是**没有 node_modules 也能跑**。判据不是「本机通过」，而是裸包：把 `bin` / `lib` / `vendor` 照 `files` 白名单复制到一个空目录跑 `doctor`，引擎照样两个就绪、八个工具照样在、L0 照样 1,266 字符——这条已经钉进自检（`probe-core` 的 `C11` 与 `C12`）。0.8.0 在 npm 上已标 `deprecated`，请用 0.8.1。
+**0.8.1 把这条路的地基补实了**：0.8.0 发到 npm 后 `npx` 其实起不来——两处断点。第一处是名字：npm 包叫 `dsh-macro-memory`、bin 叫 `macro-memory`，`npx -y macro-memory …` 会被当成「找一个叫 macro-memory 的包」，而那个包当时不存在，于是报 `'macro-memory' is not recognized`；0.8.1 的正确写法是 `npx -y -p dsh-macro-memory macro-memory mcp`（0.9 起通用包 `macro-memory` 自己上架，直接 `npx -y macro-memory mcp` 即可，本页其余命令已按 0.9 的写法）。第二处更深：`vendor/meow-memory` 里有 4 处裸名 `import` 伸进 DSH 的私有包（`@deepseek-ai/dsh-llm` × 3、`@deepseek-ai/schemastery` × 1），在本仓能跑只是因为 Node 向上解析撞见了 DSH 的 `node_modules`。0.8.1 把它们换成自带实现（`lib/core/compat/dsh-llm.js`，约 75 行）与自带整包（`vendor/schemastery` + `vendor/cosmokit`），于是**没有 node_modules 也能跑**。判据不是「本机通过」，而是裸包：把 `bin` / `lib` / `vendor` 照 `files` 白名单复制到一个空目录跑 `doctor`，引擎照样两个就绪、八个工具照样在、L0 照样 1,280 字符——这条已经钉进自检（`probe-core` 的 `C11` 与 `C12`）。0.8.0 在 npm 上已标 `deprecated`，请用 0.8.1。
 
 ---
 
@@ -271,8 +271,8 @@ Windows、macOS、Linux 装的是同一份包、同一套代码：**没有原生
 
 | 项 | 0.2.x | 现在 | 怎么量的 |
 | --- | --- | --- | --- |
-| 常驻注入（每轮模型都要看的全部手册） | 4,085 字符 | **1,266 字符**（−69%） | `probe-cost` 逐字计字符，含标题与空行 |
-| 8 个工具 schema | 56,759 B | **15,153 B**（−74.5%） | 序列化 `ctx.tools` 的定义后计字节 |
+| 常驻注入（每轮模型都要看的全部手册） | 4,085 字符 | **1,280 字符**（−69%） | `probe-cost` 逐字计字符，含标题与空行 |
+| 8 个工具 schema | 56,759 B | **15,228 B**（−73.2%） | 序列化 `ctx.tools` 的定义后计字节 |
 | 每轮固定开销 | ≈ 2.2K token | **≈ 0.4K token** | 上面的字符数 ÷ 3 估 token |
 | 检索延迟（1,200 条库，p50） | 6.1 ms | **2.9 ms** | 本机 Windows 11，热问句不重拼索引 |
 
@@ -340,10 +340,10 @@ Windows、macOS、Linux 装的是同一份包、同一套代码：**没有原生
 
 | 项 | 现在 |
 | --- | --- |
-| 版本 | 0.9.2 |
-| 自证规模 | **80 支自检 / 4,872 条可执行断言** |
-| 常驻注入 | 1,266 字符（模型每轮看到的全部手册） |
-| 工具 schema | 8 个，合计 15,153 B |
+| 版本 | 0.9.3 |
+| 自证规模 | **84 支自检 / 4,979 条可执行断言** |
+| 常驻注入 | 1,280 字符（模型每轮看到的全部手册） |
+| 工具 schema | 8 个，合计 15,228 B |
 | 检索 | 2.9 ms（p50，1,200 条库；热问句不重拼索引） |
 | 每轮固定开销 | 约 0.4K token |
 | 对外检索口径 | gold 宽池 146 条：照抄 1.000 / 换说法 1.000 / 时间锚 0.889 |

@@ -623,7 +623,8 @@ export function contractChecklist({
       id: 'link-action-and-ends',
       label: '连线的动作名与两端 id 缺了先挡住（不许冒充「已排队」），参数给错动作要说清没用上',
       ok:
-        linkDefSrcL.includes("const LINK_ACTIONS = ['link', 'unlink', 'mute', 'unmute', 'path']") &&
+        // [0.9.3 · W7 / F18] 清单里多了 fixDebt（扫死链），名字顺序不许动——原来那五个是用户写熟的
+        linkDefSrcL.includes("const LINK_ACTIONS = ['link', 'unlink', 'mute', 'unmute', 'path', 'fixDebt']") &&
         /function linkActionOf\(args\)/.test(linkDefSrcL) &&
         /raw\.trim\(\)\.toLowerCase\(\)/.test(linkDefSrcL) &&
         linkDefSrcL.includes('没给 action') &&
@@ -991,7 +992,7 @@ export function readAnswerKind(text) { return 'ok' }`,
         'const k = pathAnswerKind(t)',
         'await flow.resolveIdDetail(args.a, exec)',
         '这不是「这条记忆不存在」',
-        "const LINK_ACTIONS = ['link', 'unlink', 'mute', 'unmute', 'path']",
+        "const LINK_ACTIONS = ['link', 'unlink', 'mute', 'unmute', 'path', 'fixDebt']",
         'function linkActionOf(args) {',
         'raw.trim().toLowerCase()',
         '没给 action',
@@ -1183,7 +1184,12 @@ export function readAnswerKind(text) { return 'ok' }`,
     },
     'link-action-and-ends': {
       ...good,
-      sources: { ...good.sources, 'defs/link.js': 'const k = pathAnswerKind(t)\nawait flow.resolveIdDetail(args.a, exec)' },
+      sources: {
+        ...good.sources,
+        // 0.9.3 起白名单多了 fixDebt：只把清单换回旧五条已经打不红了（其余断言仍全绿），
+        // 所以这里改成「同时把文案里的对应关系删掉」，两处一起坏才是真坏。
+        'defs/link.js': good.sources['defs/link.js'].replace("'path', 'fixDebt']", "'path']"),
+      },
     },
     'admin-limit-zero': {
       ...good,

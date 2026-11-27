@@ -20,6 +20,14 @@ import { join, dirname } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { root } from './tools/_root.mjs'
 
+/**
+ * [0.9.3] 跨插件措辞判据清单的条数。
+ *
+ * 原来散在十几处断言里写成字面量 45，每加一条清单项就要手改一遍——0.9.3 加 fixDebt 时
+ * 一口气红了 23 处。现在只在一处按 expectIds 的实测长度赋值，其余地方引用它。
+ */
+let CONTRACT_LIST_SIZE = 0
+
 // 0.6.74：里程碑搬到 docs/CHANGELOG.md（README 只留产品页）。逐版「文档在位」判据照旧，
 // 但读面改成 README + CHANGELOG 的并集——文案落在哪一份都算在位；判据认话在不在，不认文件位置。
 const DOC_TEXT = ['README.md', 'docs/CHANGELOG.md']
@@ -1151,8 +1159,13 @@ function makeHostCtx() {
     'read-neighbor-gap',
     'link-args-drop',
   ]
+  // 清单条数只在这里说一次：散在各处的 45 全部引用它（0.9.3 加 fixDebt 时就吃过手抄的苦头）。
+  // 口径是「清单实测出来的条数」，不是 expectIds 的长度——两者相等由下一条断言负责。
+  CONTRACT_LIST_SIZE = list27.length
+  // 条数原来是手抄的；0.9.3 起统一按 expectIds 的实测长度说，
+  // 免得每加一条清单项就要手改十几处文案（数字由事实拼出来，不靠手抄）。
   check(
-    '契约: 措辞判据清单就是这四十五条，且 id 不重复',
+    `契约: 措辞判据清单就是这 ${expectIds.length} 条，且 id 不重复`,
     new Set(list27.map((c) => c.id)).size === list27.length &&
       list27.length === expectIds.length &&
       expectIds.every((id) => list27.some((c) => c.id === id)),
@@ -3186,7 +3199,7 @@ function makeHostCtx() {
     'READ_AMBIGUOUS_MARK',
   )
   check(
-    'link: 判据清单里有 link-resolve-three，且整张清单仍全绿（四十五条）',
+    'link: 判据清单里有 link-resolve-three，且整张清单仍全绿（条数跟着 CONTRACT_LIST_SIZE 走）',
     (() => {
       const list = criteria51.contractChecklist({
         contractSrc: readFileSync(join(root, 'lib/macro', 'contract.js'), 'utf8'),
@@ -3210,7 +3223,7 @@ function makeHostCtx() {
         meowIndexSrc: readFileSync(join(root, 'vendor', 'meow-memory', 'lib', 'index.js'), 'utf8'),
       })
       const mine = list.find((c) => c.id === 'link-resolve-three')
-      return list.length === 45 && mine?.ok === true && list.every((c) => c.ok)
+      return list.length === CONTRACT_LIST_SIZE && mine?.ok === true && list.every((c) => c.ok)
     })(),
     '判据清单',
   )
@@ -3322,7 +3335,7 @@ function makeHostCtx() {
         meowIndexSrc: readFileSync(join(root, 'vendor', 'meow-memory', 'lib', 'index.js'), 'utf8'),
       })
       const mine = list.find((c) => c.id === 'store-fail-visible')
-      return list.length === 45 && mine?.ok === true && list.every((c) => c.ok)
+      return list.length === CONTRACT_LIST_SIZE && mine?.ok === true && list.every((c) => c.ok)
     })(),
     'store-fail-visible',
   )
@@ -3400,7 +3413,7 @@ function makeHostCtx() {
     'note',
   )
   check(
-    'search: 判据清单里 45 条含 vendor-search-param，且这条会红（自测过）',
+    'search: 判据清单里含 vendor-search-param，且这条会红（自测过）',
     (() => {
       const list = criteria56.contractChecklist({
         contractSrc: readFileSync(join(root, 'lib/macro', 'contract.js'), 'utf8'),
@@ -3424,7 +3437,7 @@ function makeHostCtx() {
         meowIndexSrc: meow56,
       })
       const mine = list.find((c) => c.id === 'vendor-search-param')
-      return list.length === 45 && mine?.ok === true && list.every((c) => c.ok)
+      return list.length === CONTRACT_LIST_SIZE && mine?.ok === true && list.every((c) => c.ok)
     })(),
     'vendor-search-param',
   )
@@ -3505,7 +3518,7 @@ function makeHostCtx() {
     'bridge',
   )
   check(
-    'param: 判据清单里 45 条含 vendor-param-zero，且这条会红（自测过）',
+    'param: 判据清单里含 vendor-param-zero，且这条会红（自测过）',
     (() => {
       const list = criteria57.contractChecklist({
         contractSrc: readFileSync(join(root, 'lib/macro', 'contract.js'), 'utf8'),
@@ -3529,7 +3542,7 @@ function makeHostCtx() {
         meowIndexSrc: readFileSync(join(root, 'vendor', 'meow-memory', 'lib', 'index.js'), 'utf8'),
       })
       const mine = list.find((c) => c.id === 'vendor-param-zero')
-      return list.length === 45 && mine?.ok === true && list.every((c) => c.ok)
+      return list.length === CONTRACT_LIST_SIZE && mine?.ok === true && list.every((c) => c.ok)
     })(),
     'vendor-param-zero',
   )
@@ -3601,7 +3614,7 @@ function makeHostCtx() {
     'legacy',
   )
   check(
-    'search: 判据清单里 45 条含 search-mode-whitelist，且这条会红（自测过）',
+    'search: 判据清单里含 search-mode-whitelist，且这条会红（自测过）',
     (() => {
       const list = criteria58.contractChecklist({
         contractSrc: readFileSync(join(root, 'lib/macro', 'contract.js'), 'utf8'),
@@ -3625,7 +3638,7 @@ function makeHostCtx() {
         meowIndexSrc: readFileSync(join(root, 'vendor', 'meow-memory', 'lib', 'index.js'), 'utf8'),
       })
       const mine = list.find((c) => c.id === 'search-mode-whitelist')
-      return list.length === 45 && mine?.ok === true && list.every((c) => c.ok)
+      return list.length === CONTRACT_LIST_SIZE && mine?.ok === true && list.every((c) => c.ok)
     })(),
     'search-mode-whitelist',
   )
@@ -4386,8 +4399,8 @@ function makeHostCtx() {
   const contract59 = await import(pathToFileURL(join(root, 'lib', 'macro', 'contract.js')).href)
   const fusionSrc59 = readFileSync(join(root, 'tools', 'probe-fusion.mjs'), 'utf8')
   check(
-    'link: 动作名先归一（trim + 小写）再判白名单，空值算没给',
-    linkSrc59.includes("const LINK_ACTIONS = ['link', 'unlink', 'mute', 'unmute', 'path']") &&
+    'link: 动作名先归一（trim + 小写）再判白名单，空值算没给（0.9.3 起白名单多一个 fixDebt）',
+    linkSrc59.includes("const LINK_ACTIONS = ['link', 'unlink', 'mute', 'unmute', 'path', 'fixDebt']") &&
       /function linkActionOf\(args\)/.test(linkSrc59) &&
       /raw\.trim\(\)\.toLowerCase\(\)/.test(linkSrc59) &&
       /name, bad: !LINK_ACTIONS\.includes\(name\), missing: false, raw: String\(raw\)/.test(linkSrc59) &&
@@ -4398,7 +4411,7 @@ function makeHostCtx() {
     'link: 动作名写错时说清给的是什么、只认哪五个、星图和记忆都没动',
     linkSrc59.includes('action 给的是「${act.raw}」') &&
       linkSrc59.includes('只认 ${list}（大小写不敏感') &&
-      linkSrc59.includes("const list = 'link / unlink / mute / unmute / path'") &&
+      linkSrc59.includes("const list = 'link / unlink / mute / unmute / path / fixDebt'") &&
       linkSrc59.includes('星图和记忆都没动') &&
       linkSrc59.includes('解释两条记忆之间的证据链用 path'),
     'badActionText',
@@ -4433,7 +4446,7 @@ function makeHostCtx() {
     'legacy',
   )
   check(
-    'link: 判据清单里 45 条含 link-action-and-ends，且这条会红（自测过）',
+    'link: 判据清单里含 link-action-and-ends，且这条会红（自测过）',
     (() => {
       const list = criteria59.contractChecklist({
         contractSrc: readFileSync(join(root, 'lib/macro', 'contract.js'), 'utf8'),
@@ -4457,7 +4470,7 @@ function makeHostCtx() {
         meowIndexSrc: readFileSync(join(root, 'vendor', 'meow-memory', 'lib', 'index.js'), 'utf8'),
       })
       const mine = list.find((c) => c.id === 'link-action-and-ends')
-      return list.length === 45 && mine?.ok === true && list.every((c) => c.ok)
+      return list.length === CONTRACT_LIST_SIZE && mine?.ok === true && list.every((c) => c.ok)
     })(),
     'link-action-and-ends',
     'admin-limit-zero',
@@ -4615,7 +4628,7 @@ function makeHostCtx() {
     meowIndexSrc: read61(join('vendor', 'meow-memory', 'lib', 'index.js')),
   })
   const mine61 = list61.find((c) => c.id === 'admin-limit-zero')
-  check('limit: 判据清单里有 admin-limit-zero，且整张清单仍全绿（四十五条）', list61.length === 45 && mine61?.ok === true && list61.every((c) => c.ok), mine61?.detail ?? '缺这一条')
+  check('limit: 判据清单里有 admin-limit-zero，且整张清单仍全绿（条数跟着 CONTRACT_LIST_SIZE 走）', list61.length === CONTRACT_LIST_SIZE && mine61?.ok === true && list61.every((c) => c.ok), mine61?.detail ?? '缺这一条')
   const st61 = criteria61.selfTestContract()
   check('limit: 这条判据自测过能被打红（不是恒真）', st61.baseline.length === 0 && st61.survived.length === 0, `样板红 ${st61.baseline.join('/') || '无'} / 打不红 ${st61.survived.join('/') || '无'}`)
   check(
@@ -4691,8 +4704,8 @@ function makeHostCtx() {
   })
   const mine62 = list62.find((c) => c.id === 'read-neighbors-param')
   check(
-    'nb: 判据清单里有 read-neighbors-param，且整张清单仍全绿（四十五条）',
-    list62.length === 45 && mine62?.ok === true && list62.every((c) => c.ok),
+    'nb: 判据清单里有 read-neighbors-param，且整张清单仍全绿（条数跟着 CONTRACT_LIST_SIZE 走）',
+    list62.length === CONTRACT_LIST_SIZE && mine62?.ok === true && list62.every((c) => c.ok),
     mine62?.detail ?? '缺这一条',
   )
   const st62 = criteria62.selfTestContract()
@@ -4770,8 +4783,8 @@ function makeHostCtx() {
   })
   const mine63 = list63.find((c) => c.id === 'guide-budget-param')
   check(
-    'budget: 判据清单里有 guide-budget-param，且整张清单仍全绿（四十五条）',
-    list63.length === 45 && mine63?.ok === true && list63.every((c) => c.ok),
+    'budget: 判据清单里有 guide-budget-param，且整张清单仍全绿（条数跟着 CONTRACT_LIST_SIZE 走）',
+    list63.length === CONTRACT_LIST_SIZE && mine63?.ok === true && list63.every((c) => c.ok),
     mine63?.detail ?? '缺这一条',
   )
   const st63 = criteria63.selfTestContract()
@@ -4849,8 +4862,8 @@ function makeHostCtx() {
   })
   const mine64 = list64.find((c) => c.id === 'admin-hygiene-kind')
   check(
-    'hyg: 判据清单里有 admin-hygiene-kind，且整张清单仍全绿（四十五条）',
-    list64.length === 45 && mine64?.ok === true && list64.every((c) => c.ok),
+    'hyg: 判据清单里有 admin-hygiene-kind，且整张清单仍全绿（条数跟着 CONTRACT_LIST_SIZE 走）',
+    list64.length === CONTRACT_LIST_SIZE && mine64?.ok === true && list64.every((c) => c.ok),
     mine64?.detail ?? '缺这一条',
   )
   const st64 = criteria64.selfTestContract()
@@ -4929,8 +4942,8 @@ function makeHostCtx() {
   })
   const mine65 = list65.find((c) => c.id === 'search-limit-used-note')
   check(
-    'lim: 判据清单里有 search-limit-used-note，且整张清单仍全绿（四十五条）',
-    list65.length === 45 && mine65?.ok === true && list65.every((c) => c.ok),
+    'lim: 判据清单里有 search-limit-used-note，且整张清单仍全绿（条数跟着 CONTRACT_LIST_SIZE 走）',
+    list65.length === CONTRACT_LIST_SIZE && mine65?.ok === true && list65.every((c) => c.ok),
     mine65?.detail ?? '缺这一条',
   )
   const st65 = criteria65.selfTestContract()
@@ -5008,8 +5021,8 @@ function makeHostCtx() {
   })
   const mine66 = list66.find((c) => c.id === 'graph-fallback-param-note')
   check(
-    'fb: 判据清单里有 graph-fallback-param-note，且整张清单仍全绿（四十五条）',
-    list66.length === 45 && mine66?.ok === true && list66.every((c) => c.ok),
+    'fb: 判据清单里有 graph-fallback-param-note，且整张清单仍全绿（条数跟着 CONTRACT_LIST_SIZE 走）',
+    list66.length === CONTRACT_LIST_SIZE && mine66?.ok === true && list66.every((c) => c.ok),
     mine66?.detail ?? '缺这一条',
   )
   const st66 = criteria66.selfTestContract()
@@ -5093,8 +5106,8 @@ function makeHostCtx() {
   })
   const mine67 = list67.find((c) => c.id === 'similar-mode-param-note')
   check(
-    'sim: 判据清单里有 similar-mode-param-note，且整张清单仍全绿（四十五条）',
-    list67.length === 45 && mine67?.ok === true && list67.every((c) => c.ok),
+    'sim: 判据清单里有 similar-mode-param-note，且整张清单仍全绿（条数跟着 CONTRACT_LIST_SIZE 走）',
+    list67.length === CONTRACT_LIST_SIZE && mine67?.ok === true && list67.every((c) => c.ok),
     mine67?.detail ?? '缺这一条',
   )
   const st67 = criteria67.selfTestContract()
@@ -5179,8 +5192,8 @@ function makeHostCtx() {
   })
   const mine68 = list68.find((c) => c.id === 'panel-param-owner-note')
   check(
-    'pst: 判据清单里有 panel-param-owner-note，且整张清单仍全绿（四十五条）',
-    list68.length === 45 && mine68?.ok === true && list68.every((c) => c.ok),
+    'pst: 判据清单里有 panel-param-owner-note，且整张清单仍全绿（条数跟着 CONTRACT_LIST_SIZE 走）',
+    list68.length === CONTRACT_LIST_SIZE && mine68?.ok === true && list68.every((c) => c.ok),
     mine68?.detail ?? '缺这一条',
   )
   const st68 = criteria68.selfTestContract()
@@ -5260,8 +5273,8 @@ function makeHostCtx() {
     })
     const mine69 = list69.find((c) => c.id === 'search-id-memoryids-note')
     check(
-      'id/ids: 判据清单里有 search-id-memoryids-note，且整张清单仍全绿（四十五条）',
-      list69.length === 45 && mine69?.ok === true && list69.every((c) => c.ok),
+      'id/ids: 判据清单里有 search-id-memoryids-note，且整张清单仍全绿（条数跟着 CONTRACT_LIST_SIZE 走）',
+      list69.length === CONTRACT_LIST_SIZE && mine69?.ok === true && list69.every((c) => c.ok),
       mine69?.detail ?? '缺这一条',
     )
     const st69 = criteria69.selfTestContract()
@@ -5348,8 +5361,8 @@ function makeHostCtx() {
     })
     const mine70 = list70.find((c) => c.id === 'admin-card-detail')
     check(
-      'card: 判据清单里有 admin-card-detail，且整张清单仍全绿（四十五条）',
-      list70.length === 45 && mine70?.ok === true && list70.every((c) => c.ok),
+      'card: 判据清单里有 admin-card-detail，且整张清单仍全绿（条数跟着 CONTRACT_LIST_SIZE 走）',
+      list70.length === CONTRACT_LIST_SIZE && mine70?.ok === true && list70.every((c) => c.ok),
       mine70?.detail ?? '缺这一条',
     )
     const st70 = criteria70.selfTestContract()
@@ -5454,8 +5467,8 @@ function makeHostCtx() {
     })
     const mine71 = list71.find((c) => c.id === 'stats-hubs-cap')
     check(
-      'hubs: 判据清单里有 stats-hubs-cap，且整张清单仍全绿（四十五条）',
-      list71.length === 45 && mine71?.ok === true && list71.every((c) => c.ok),
+      'hubs: 判据清单里有 stats-hubs-cap，且整张清单仍全绿（条数跟着 CONTRACT_LIST_SIZE 走）',
+      list71.length === CONTRACT_LIST_SIZE && mine71?.ok === true && list71.every((c) => c.ok),
       mine71?.detail ?? '缺这一条',
     )
     const st71 = criteria71.selfTestContract()
@@ -5519,7 +5532,7 @@ function makeHostCtx() {
   const criteria72 = await import(pathToFileURL(join(root, 'tools', 'criteria.mjs')).href)
   const runtime72 = await import(pathToFileURL(join(root, 'lib', 'macro', 'contract.js')).href)
   check(
-    'miss: 判据清单里有 graph-miss-split，且整张清单仍全绿（四十五条）',
+    'miss: 判据清单里有 graph-miss-split，且整张清单仍全绿（条数跟着 CONTRACT_LIST_SIZE 走）',
     (() => {
       const list = criteria72.contractChecklist({
         contractSrc: readFileSync(join(root, 'lib', 'macro', 'contract.js'), 'utf8'),
@@ -5543,7 +5556,7 @@ function makeHostCtx() {
         meowIndexSrc: readFileSync(join(root, 'vendor', 'meow-memory', 'lib', 'index.js'), 'utf8'),
       })
       const mine = list.find((c) => c.id === 'graph-miss-split')
-      return list.length === 45 && mine?.ok === true && list.every((c) => c.ok)
+      return list.length === CONTRACT_LIST_SIZE && mine?.ok === true && list.every((c) => c.ok)
     })(),
     'graph-miss-split',
   )
@@ -5703,8 +5716,8 @@ function makeHostCtx() {
   })
   const mine74 = list74.find((c) => c.id === 'hygiene-count-ledger')
   check(
-    'hygiene: 判据清单里有 hygiene-count-ledger，且整张清单仍全绿（四十五条）',
-    list74.length === 45 && mine74?.ok === true && list74.every((c) => c.ok),
+    'hygiene: 判据清单里有 hygiene-count-ledger，且整张清单仍全绿（条数跟着 CONTRACT_LIST_SIZE 走）',
+    list74.length === CONTRACT_LIST_SIZE && mine74?.ok === true && list74.every((c) => c.ok),
     mine74?.detail ?? '缺这一条',
   )
   check(
@@ -5800,8 +5813,8 @@ function makeHostCtx() {
   })
   const mine75 = list75.find((c) => c.id === 'stats-hubs-cap')
   check(
-    'hubs: 判据清单里有 stats-hubs-cap，且整张清单仍全绿（四十五条）',
-    list75.length === 45 && mine75?.ok === true && list75.every((c) => c.ok),
+    'hubs: 判据清单里有 stats-hubs-cap，且整张清单仍全绿（条数跟着 CONTRACT_LIST_SIZE 走）',
+    list75.length === CONTRACT_LIST_SIZE && mine75?.ok === true && list75.every((c) => c.ok),
     mine75?.detail ?? '缺这一条',
   )
   const graphSrc75 = readFileSync(join(root, 'tools', 'probe-graph.mjs'), 'utf8')
@@ -5895,8 +5908,8 @@ function makeHostCtx() {
   })
   const mine76 = list76.find((c) => c.id === 'cost-scope-count')
   check(
-    'cost: 判据清单里有 cost-scope-count，且整张清单仍全绿（四十五条）',
-    list76.length === 45 && mine76?.ok === true && list76.every((c) => c.ok),
+    'cost: 判据清单里有 cost-scope-count，且整张清单仍全绿（条数跟着 CONTRACT_LIST_SIZE 走）',
+    list76.length === CONTRACT_LIST_SIZE && mine76?.ok === true && list76.every((c) => c.ok),
     mine76?.detail ?? '缺这一条',
   )
   const fusionSrc76 = readFileSync(join(root, 'tools', 'probe-fusion.mjs'), 'utf8')
@@ -5982,8 +5995,8 @@ function makeHostCtx() {
   })
   const mine77 = list77.find((c) => c.id === 'read-neighbor-gap')
   check(
-    'read: 判据清单里有 read-neighbor-gap，且整张清单仍全绿（四十五条）',
-    list77.length === 45 && mine77?.ok === true && list77.every((c) => c.ok),
+    'read: 判据清单里有 read-neighbor-gap，且整张清单仍全绿（条数跟着 CONTRACT_LIST_SIZE 走）',
+    list77.length === CONTRACT_LIST_SIZE && mine77?.ok === true && list77.every((c) => c.ok),
     mine77?.detail ?? '缺这一条',
   )
   const fusionSrc77 = readFileSync(join(root, 'tools', 'probe-fusion.mjs'), 'utf8')
@@ -6091,8 +6104,8 @@ function makeHostCtx() {
   })
   const mine78 = list78.find((c) => c.id === 'link-args-drop')
   check(
-    'link: 判据清单里有 link-args-drop，且整张清单仍全绿（四十五条）',
-    list78.length === 45 && mine78?.ok === true && list78.every((c) => c.ok),
+    'link: 判据清单里有 link-args-drop，且整张清单仍全绿（条数跟着 CONTRACT_LIST_SIZE 走）',
+    list78.length === CONTRACT_LIST_SIZE && mine78?.ok === true && list78.every((c) => c.ok),
     mine78?.detail ?? '缺这一条',
   )
   const fusionSrc78 = readFileSync(join(root, 'tools', 'probe-fusion.mjs'), 'utf8')
@@ -8222,7 +8235,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   check(
     '成本: 手册里告诉模型有这个旋钮，且手册仍未触顶（余量 ≥ 下限）',
     prompt109.GUIDE_TEXT.length > 0 &&
-      prompt109.GUIDE_TEXT.includes('想省上下文就给 budget=N') &&
+      prompt109.GUIDE_TEXT.includes('想省就给 budget=N') &&
       prompt109.clampGuide() === prompt109.GUIDE_TEXT &&
       prompt109.GUIDE_MAX_CHARS - prompt109.GUIDE_TEXT.length >= prompt109.GUIDE_MIN_HEADROOM,
   )
@@ -8523,7 +8536,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   check(
     '读预算: 手册跟着改口（read 也吃 budget、五路都听）且仍留足余量不被截',
     prompt112.GUIDE_TEXT.includes('memory_read（id, neighbors=12, budget）连邻居一起读') &&
-      prompt112.GUIDE_TEXT.includes('正文一字不截') &&
+      prompt112.GUIDE_TEXT.includes('正文不截') &&
       prompt112.GUIDE_TEXT.includes('五路都吃（本地/星图/补邻居/相似/读）') &&
       prompt112.GUIDE_MAX_CHARS - prompt112.GUIDE_TEXT.length >= prompt112.GUIDE_MIN_HEADROOM,
   )
@@ -8665,7 +8678,9 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   check(
     '冲突: 回执会点出对数（标着 0 的真值，不会被当成「没查」），空串不占行',
     meowSrc114.includes('const conf = Number(digest.conflicts) > 0 ? lbl4("dream.plan.conflicts", { n: String(digest.conflicts) }) : "";') &&
-      meowSrc114.includes('[head, miss, conf].filter((s) => s !== "").join("\\n")'),
+      // [0.9.3 W7 / F17] 收尾回执多了一句「这一轮让库变重了还是变轻了」，那句也按「空串不占行」拼，
+      // 所以拼装行从三段变四段；判据跟着改口径，不钉死数组长度。
+      /return \[head, miss, conf(, grow)?\]\.filter\(\(s\) => s !== ""\)\.join\("\\n"\)/.test(meowSrc114)
   )
   check(
     '冲突: 清单块按「先出现的那一轮」归轮，另一条不在本组时标「另一组」，块本身插在详写块之后',

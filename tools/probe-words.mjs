@@ -93,7 +93,9 @@ ok(actionsInGuide === actionKeys, '手册：memory_admin 的 action 枚举与动
 ok(Object.values(ACTIONS).every((a) => typeof a.label === 'string' && a.label.length > 0) && new Set(Object.values(ACTIONS).map((a) => a.label)).size === Object.keys(ACTIONS).length, '手册：动作表的中文标签唯一且非空（面板抬头只有一套名字）', Object.keys(ACTIONS).length + ' 个')
 
 const linkEnum = byName.memory_link.parameters.properties.action.enum.join('|')
-const linkInGuide = (GUIDE_TEXT.match(/memory_link（action=([a-z|]+)）/) ?? [])[1] ?? ''
+// 字符类要含大写：0.9.3 的 fixDebt 是第一个驼峰动作名，
+// 原来写成 [a-z|] 会让匹配停在 fix 上、整条正则返 false（判据假红）
+const linkInGuide = (GUIDE_TEXT.match(/memory_link（action=([A-Za-z|]+)）/) ?? [])[1] ?? ''
 ok(linkEnum === linkInGuide, '手册：memory_link 的 action 与 schema 枚举一致', linkEnum)
 
 const modeEnum = byName.memory_search.parameters.properties.mode.enum

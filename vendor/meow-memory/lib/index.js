@@ -1270,6 +1270,8 @@ var CONFIG_DEFAULTS = {
   // [macro-fusion 0.6.41] 单条正文上限（0 = 不限，逐位等同 0.6.40 的整条注入）。
   // 同样写死字面值：本对象求值早于 INJECT_BODY_MAX_DEF 那一行。
   injectBodyMax: 240,
+  injectIndexLineCap: 200,
+  injectIndexByteCap: 25600,
   // [macro-fusion 0.6.44] 会话累计预算（字；0 = 不限）：整个会话里命中注入一共允许多少字。
   // 与 injectMaxChars 是两层账——那个管「这一次注入多大」，这个管「一整个会话一共花多少」。
   injectSessionBudget: 0,
@@ -5829,6 +5831,15 @@ var INJECT_QUESTION_FLOOR_RATIO = 0.6;
 // 0.6.41 只是把它从「预算耗尽时才生效」提升成独立常开的第三条闸。真库标定读数：
 // A 组 9 问 7,337 → 5,485 字（省 25.2%，只摘要最长的 12 条），B 组 13 问 8,272 → 5,926 字。
 var INJECT_BODY_MAX_DEF = 240;
+// [macro-memory 0.9.3 W7 / D10] 注入层的两道「说话上限」：行数与字节。
+// 为什么另起两道闸而不是压 injectBodyMax：注入层有两种病，压字数只能治「一条太长」，
+// 治不了「条数太多」——60 条各给一句，行数照样能到 240 行。行数闸管条数与骨架，
+// 字节闸管体积，两道各管各的病，任一条超了就换索引版（关掉任意一道 = 0 即为回滚面）。
+var INJECT_INDEX_LINE_CAP_DEF = 200;
+var INJECT_INDEX_BYTE_CAP_DEF = 25600;
+// 索引化后一条占多宽：默认一句 60 字，硬信息再给 24 字余量（数字/路径/版本号通常在这些字里）。
+var INJECT_INDEX_SENT = 60;
+var INJECT_INDEX_HARD = 24;
 // [macro-fusion 0.6.49] 会话内「给过的条目」隔多少轮之后可以重新进候选（0 = 永不，逐位回到 0.6.48）。
 // 病根：hitQuery 里一行 `!seenState.injected.includes(r.id)` 把本会话注入过的条目**永久**拉黑。
 // 短会话看不出问题；长会话里话题绕回来时，最贴问的那条明明还是它，却再也进不了候选，
@@ -5837,7 +5848,7 @@ var INJECT_BODY_MAX_DEF = 240;
 // （+3.3%）、整轮空 3 轮、只给 1 条 0 轮。12 轮大致是一个话题的来回长度：过了它再被问到，
 // 宁可再给一遍，也不要空着——旧条目还在历史里，重复一遍只是多花字，不给是直接丢能力。
 var INJECT_REINJECT_TURNS_DEF = 12;
-var DEFAULT_OPTS = { hitTopK: 2, titleMax: 40, injectMaxChars: 0, injectFloor: INJECT_FLOOR_DEF, injectBodyMax: INJECT_BODY_MAX_DEF, injectSessionBudget: 0, injectRepeatSim: INJECT_REPEAT_SIM_DEF, injectReinjectTurns: INJECT_REINJECT_TURNS_DEF, injectQuestionFloor: INJECT_QUESTION_FLOOR_RATIO, injectMarginRatio: INJECT_MARGIN_RATIO_DEF };
+var DEFAULT_OPTS = { hitTopK: 2, titleMax: 40, injectMaxChars: 0, injectFloor: INJECT_FLOOR_DEF, injectBodyMax: INJECT_BODY_MAX_DEF, injectIndexLineCap: INJECT_INDEX_LINE_CAP_DEF, injectIndexByteCap: INJECT_INDEX_BYTE_CAP_DEF, injectSessionBudget: 0, injectRepeatSim: INJECT_REPEAT_SIM_DEF, injectReinjectTurns: INJECT_REINJECT_TURNS_DEF, injectQuestionFloor: INJECT_QUESTION_FLOOR_RATIO, injectMarginRatio: INJECT_MARGIN_RATIO_DEF };
 function sessionsFile(workspace, sessionId, dir = ".dsh-meow") {
   const safe = sessionId.replace(/[^A-Za-z0-9._-]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`);
   return join6(workspace, dir, "sessions", `${safe}.json`);
@@ -6736,6 +6747,12 @@ function renderHitEntries(entries, o, query) {
   // 只剩一条指路行」的条目——那是比整条灌进来更坏的结果。
   const bodyMaxRaw = Number.isFinite(o.injectBodyMax) ? Math.floor(o.injectBodyMax) : INJECT_BODY_MAX_DEF
   const bodyMax = bodyMaxRaw > 0 ? bodyMaxRaw : 0
+  // [macro-memory 0.9.3 W7 / D10] 两道上限同样要在这里兜一遍底（理由同上）：
+  // 非数字 → 默认；负数 / 0 → 0（= 显式关，等于回滚到老行为）。
+  const lineCapRaw = Number.isFinite(o.injectIndexLineCap) ? Math.floor(o.injectIndexLineCap) : INJECT_INDEX_LINE_CAP_DEF
+  const byteCapRaw = Number.isFinite(o.injectIndexByteCap) ? Math.floor(o.injectIndexByteCap) : INJECT_INDEX_BYTE_CAP_DEF
+  const lineCap = lineCapRaw > 0 ? lineCapRaw : 0
+  const byteCap = byteCapRaw > 0 ? byteCapRaw : 0
   const header = keyedValue('labels', 'inject.hitHeader')
   const boundary = lbl2('inject.boundary')
   const headLines = []
@@ -6925,7 +6942,89 @@ function renderHitEntries(entries, o, query) {
     if (squeezed + heads > 0) lines.push(pick('inject.budgetTailShort', 'inject.budgetTail', { cap, squeezed, heads, dropped, id: String(firstId ?? '') }))
     else if (dropped > 0) lines.push(pick('inject.budgetTailDropOnlyShort', 'inject.budgetTailDropOnly', { cap, dropped }))
   }
+  // [macro-memory 0.9.3 W7 / D10] 最后一道闸：行数与字节。
+  // 它必须放在**所有**既有压缩之后（squeeze / head / budget 都已经跑完），因为要量的是
+  // 「真正要发出去的那份东西」有多长；也不能只看 kept，那已经是预算砍剩的条数了。
+  // 超线时换成索引版：**一条一行**，条数一条不少——这就是「说全」而不是「少说」。
+  if (lineCap > 0 || byteCap > 0) {
+    const joined = lines.join('\n').trimEnd()
+    const nowLines = joined.split('\n').length
+    const nowBytes = Buffer.byteLength(joined, 'utf8')
+    const overLines = lineCap > 0 && nowLines > lineCap
+    const overBytes = byteCap > 0 && nowBytes > byteCap
+    if (overLines || overBytes) {
+      // ① 逐条压成一句（复现头行三档，索引化不改「这条是谁」）。
+      const idx = renderIndexLines(entries, { headLines, headLean, headLeanest }, injectTermsOf(query))
+      const indexText = [header, ...idx.blocks, boundary].join('\n').trimEnd()
+      // ② 尺寸必须**量**：第一版按「每条 3 行」估，200 条时误判「不更短」而放弃，
+      //   结果闸门形同虚设（读数 602 行）。只有真比现在短才接管——不为了改而改。
+      const totalLines = indexText.split('\n').length
+      const totalBytes = Buffer.byteLength(indexText, 'utf8')
+      if (totalLines < nowLines || totalBytes < nowBytes) {
+        return { text: indexText, modes: idx.modes, sizes: idx.sizes, dropped: 0, squeezed: 0, heads: 0, bodyCut: entries.length, bodyMax,
+          index: true, indexLines: totalLines, indexed: entries.length, indexedLines: idx.sizes.map((n) => n),
+          indexFrom: { lines: nowLines, bytes: nowBytes } }
+      }
+    }
+  }
   return { text: lines.join('\n').trimEnd(), modes, sizes, dropped, squeezed, heads, bodyCut, bodyMax }
+}
+
+/**
+ * [macro-memory 0.9.3 W7 / D10] 索引渲染：一条一行，条数守恒。
+ * 为什么一行而不是「头行+正文+空行」：一组三行的话，200 条仍是 600 行，闸门等于没装。
+ * 头行沿用 headLeanest（不带档位）——这一档本来就是为了「省成一行」而存在。
+ */
+function renderIndexLines(entries, heads, qTerms) {
+  const blocks = []
+  const modes = []
+  const sizes = []
+  for (let i = 0; i < entries.length; i += 1) {
+    const e = entries[i]
+    const head = heads.headLeanest[i] ?? heads.headLines[i] ?? `[${e.level}] [${e.id}]`
+    const line = indexOneLine(String(e.content ?? ''), qTerms)
+    blocks.push(line === '' ? head : `${head} ${line}`)
+    modes.push('index')
+    sizes.push(line.length)
+  }
+  return { blocks, lines: blocks.length, modes, sizes }
+}
+
+/**
+ * [macro-memory 0.9.3 W7 / D10] 把一条正文压成「一行里还能答」的摘要。
+ * 选句三档：① 首句（结论通常在最前）；② 与问句词面最合的一句；③ 首个带硬信息
+ * （数字 / 路径 / 版本号 / 反引号）的句子——压完还答得出，全靠这一句。
+ * 宽度预算 INJECT_INDEX_SENT + INJECT_INDEX_HARD，超出一个句子的宽度时剪一段进去
+ * 而不是整句跳过：硬信息句往往比首句长，整句跳过就等于把它丢了。
+ */
+function indexOneLine(raw, terms) {
+  const text = raw.replace(/\s+/g, ' ').trim()
+  if (text === '') return ''
+  const sents = text.split(INJECT_SENT_SPLIT).map((x) => x.trim()).filter((x) => x !== '')
+  if (sents.length <= 1) return clipChars(text, INJECT_INDEX_SENT)
+  const termSet = terms instanceof Set ? terms : new Set(Array.isArray(terms) ? terms : [])
+  const pick = [0]
+  let best = -1
+  let bestScore = 0
+  for (let i = 1; i < sents.length; i += 1) {
+    let sc = 0
+    for (const t of termSet) if (t !== '' && sents[i].includes(t)) sc += 1
+    if (sc > bestScore) { bestScore = sc; best = i }
+  }
+  if (best >= 0) pick.push(best)
+  const hardIdx = sents.findIndex((x) => INJECT_HARD_RE.test(x))
+  if (hardIdx >= 0) pick.push(hardIdx)
+  const out = []
+  let used = 0
+  for (const i of [...new Set(pick)]) {
+    const one = sents[i]
+    const room = INJECT_INDEX_SENT + INJECT_INDEX_HARD - used
+    if (room < INJECT_INDEX_HARD) break
+    out.push(one.length <= room ? one : clipChars(one, room))
+    used += Math.min(one.length, room)
+    if (used >= INJECT_INDEX_SENT) break
+  }
+  return out.join('')
 }
 
 function hitQuery(db, workspace, sessionId, userText, o, dir) {
@@ -9747,6 +9846,24 @@ function dreamStoreScale(db) {
   if (Object.keys(byProject).length > 0) out.byProject = byProject;
   return out;
 }
+// [macro-memory 0.9.3 W7 / F17] 库的「字数」这一格：与 dreamStoreScale 同一把尺子（只数 active），
+// 但量的是 content 的总字符数。为什么条数不够：dream 天然只增不减，一条 40 字的碎话与一条
+// 400 字的来龙去脉都算「1 条」，条数不动时字数可能已经翻倍——Anthropic 那边的 wiki 膨胀反例
+// （203 KB 对应原文 115 KB = 1.77 倍）正是「条数没涨、字数炸了」。所以判据要有两个量纲。
+function dreamStoreChars(db) {
+  let chars = 0
+  let rows = 0
+  for (const level of LEVELS) {
+    try {
+      const r = db.p(`SELECT COUNT(*) AS n, COALESCE(SUM(LENGTH(content)), 0) AS c FROM ${level} WHERE status = 'active'`).get()
+      chars += Number(r?.c) || 0
+      rows += Number(r?.n) || 0
+    } catch {
+      // 表还没建（全新的库）→ 当作 0，不抛
+    }
+  }
+  return { chars, rows }
+}
 // 回执那句话：四个数字全部来自上面那份摘要，一个也不手写；只有真有字要补时才加第二句。
 function dreamReceipt(digest) {
   if (digest === void 0 || digest === null || typeof digest !== "object") return "";
@@ -9761,7 +9878,13 @@ function dreamReceipt(digest) {
   // [macro-fusion 0.2.114] 疑似冲突也进回执：这是「这次整理同时发现了两种说法的记忆」，
   // 与「合并会丢 N 个词」一样属于该立刻被看见、而不是要展开账才看见的东西。
   const conf = Number(digest.conflicts) > 0 ? lbl4("dream.plan.conflicts", { n: String(digest.conflicts) }) : "";
-  return [head, miss, conf].filter((s) => s !== "").join("\n");
+  // [macro-memory 0.9.3 W7 / F17] 收尾回执要说「这一轮让库变重了还是变轻了」。
+  // 只在收尾那次有 storeCharsEnd（开工回执只说开工时的形状），没有就一个字不加。
+  const grow = digest.storeCharsEnd === void 0 ? "" : lbl4(digest.charsDelta > 0 ? "dream.plan.grew" : "dream.plan.shrunk", {
+    chars: String(digest.charsDelta ?? 0),
+    rows: String(digest.rowsDelta ?? 0)
+  });
+  return [head, miss, conf, grow].filter((s) => s !== "").join("\n");
 }
 function buildDreamMessage(db, sessionId, T2, rounds, idx) {
   const round = rounds[idx];
@@ -9970,6 +10093,9 @@ function startWindowDream(ctx, agent, workspace, dir = ".dsh-meow", onDreamState
   const digest = dreamPlanDigest(rounds);
   // [macro-fusion 0.2.103] 库规模只在这一刻取一次：再晚模型就已经动手改库了，取到的就不是「整理前」。
   digest.store = dreamStoreScale(db);
+  // [macro-memory 0.9.3 W7 / F17] 字数在**同一刻**取：晚一行取就可能撞上别的会话正在写，
+  // 那样「开工」与「收尾」两个点量的不是同一件事，差额也就没法解释。
+  digest.storeChars = dreamStoreChars(db);
   db.setDreamMeta(`dreamdigest:${sessionId}`, JSON.stringify(digest));
   if (trace !== void 0 && trace !== null) trace.digest = digest;
   // [macro-fusion 0.2.99] 开始整理时把规模一起广播出去：月亮图标在整理过程中就能说
@@ -10053,9 +10179,21 @@ function finalizeDream(db, sessionId, workspace, dir, T2, reason, groupsCount, o
       plan.storeEnd = dreamStoreScale(db);
       const before = Number(plan.store?.active);
       if (Number.isFinite(before) && before >= 0) plan.storeDelta = plan.storeEnd.active - before;
+      // [macro-memory 0.9.3 W7 / F17] 字数差额与条数差额同列：两个量纲一起看，
+      // 「条数没涨但字数涨了」这种膨胀才看得见。
+      const charsEnd = dreamStoreChars(db);
+      plan.storeCharsEnd = charsEnd;
+      const charsBefore = Number(plan.storeChars?.chars);
+      if (Number.isFinite(charsBefore) && charsBefore >= 0) {
+        plan.charsDelta = charsEnd.chars - charsBefore;
+        plan.rowsDelta = charsEnd.rows - (Number(plan.storeChars?.rows) || 0);
+      }
     }
     const storeNote = plan === void 0 || plan.storeEnd === void 0 ? "" : ` store=${plan.store?.active ?? "?"}->${plan.storeEnd.active}`;
-    const planNote = plan === void 0 ? "" : ` plan rows=${plan.rows} dup=${plan.dup} cover=${plan.cover} missing=${plan.missing}${storeNote}`;
+    // [macro-memory 0.9.3 W7 / F17] 字数同列：dream 日志从此能回答「这一轮把库变轻还是变重」，
+    // 而不只是「变多了还是变少了条」。差额为负是好事（压掉了），正数要有人看见。
+    const charsNote = plan === void 0 || plan.storeCharsEnd === void 0 ? "" : ` chars=${plan.storeChars?.chars ?? "?"}->${plan.storeCharsEnd.chars}${Number.isFinite(plan.charsDelta) ? `(${plan.charsDelta >= 0 ? "+" : ""}${plan.charsDelta})` : ""}`;
+    const planNote = plan === void 0 ? "" : ` plan rows=${plan.rows} dup=${plan.dup} cover=${plan.cover} missing=${plan.missing}${storeNote}${charsNote}`;
     // [macro-fusion 0.2.107] 中断的账把分数也印进 summary：`groups=1/2` 一眼看出走完几组、本来几组，
     // 不必展开 changes 才知道这一轮本来要处理几组。分子是「已走完」，分母是「本来几组」。
     const groupsText = reason === "aborted" && groupsTotal > 0 ? `${Math.max(0, groupsCount - 1)}/${groupsTotal}` : `${groupsCount}`;
@@ -11413,6 +11551,10 @@ var config = z.object({
    *  所以只动最长的大约一半条目，短条目逐字不动。
    *  设 0 = 整条给（逐位回到 0.6.40）；与 injectMaxChars 同时生效时单条取两者较小者。 */
   injectBodyMax: z.number().min(0).default(INJECT_BODY_MAX_DEF),
+  // 注入层的两道上限（0.9.3 · D10）。0 = 关，等于回滚到「只管字数不管行数」的老行为。
+  // 默认 200 行 / 25,600 字节：行数照 Claude Code 的 MEMORY.md 200 行口径，字节给到 25 KB。
+  injectIndexLineCap: z.number().min(0).default(INJECT_INDEX_LINE_CAP_DEF),
+  injectIndexByteCap: z.number().min(0).default(INJECT_INDEX_BYTE_CAP_DEF),
   /** [macro-fusion 0.6.44] 会话累计预算：一整个会话里命中注入一共允许多少字（0 = 不限，默认）。
    *  与 injectMaxChars 是两层账——那个管「一次注入多大」，这个管「一次会话一共花多少」。
    *  到顶之后不再注入（模型仍可 memory_search）。用户拍板的方向：
@@ -11512,6 +11654,8 @@ function validateConfigUserLayer(value) {
   reqNum("injectMaxChars");
   reqNum("injectFloor");
   reqNum("injectBodyMax");
+  reqNum("injectIndexLineCap");
+  reqNum("injectIndexByteCap");
   reqNum("injectSessionBudget");
   reqNum("injectRepeatSim");
   reqNum("injectMarginRatio");
@@ -11606,6 +11750,8 @@ function resolveConfig(config2) {
     // [macro-fusion 0.6.41] 单条正文上限是整数字数，取整后夹到非负：
     // 非数字 → 回默认 240（配置读坏了不许变成「整条灌进来」）；负数 → 夹成 0 = 不限。
     injectBodyMax: Number.isFinite(c.injectBodyMax) ? Math.max(0, Math.floor(c.injectBodyMax)) : INJECT_BODY_MAX_DEF,
+  injectIndexLineCap: Number.isFinite(c.injectIndexLineCap) ? Math.max(0, Math.floor(c.injectIndexLineCap)) : INJECT_INDEX_LINE_CAP_DEF,
+  injectIndexByteCap: Number.isFinite(c.injectIndexByteCap) ? Math.max(0, Math.floor(c.injectIndexByteCap)) : INJECT_INDEX_BYTE_CAP_DEF,
     // [macro-fusion 0.6.44] 两层新账。坏值待遇与 injectBodyMax 一致：非数字回默认，
     // 负数夹成 0（会话预算 0 = 不限）。injectRepeatSim 是 0–1 的比例，夹到 [0,1]，
     // 大于 1 视为关（buildHitInjection 里 `sim <= 1` 才启用）。
@@ -11777,7 +11923,7 @@ function settingsDiag(line) {
   } catch {
   }
 }
-var LIVE_CONFIG_KEYS = ["hitTopK", "titleMax", "injectMaxChars", "injectFloor", "injectQuestionFloor", "injectBodyMax", "injectSessionBudget", "injectRepeatSim", "injectMarginRatio", "injectReinjectTurns", "reflect", "reflectTurns", "autoMigrate", "promptLang", "disabledWorkspaces"];
+var LIVE_CONFIG_KEYS = ["hitTopK", "titleMax", "injectMaxChars", "injectFloor", "injectQuestionFloor", "injectBodyMax", "injectIndexLineCap", "injectIndexByteCap", "injectSessionBudget", "injectRepeatSim", "injectMarginRatio", "injectReinjectTurns", "reflect", "reflectTurns", "autoMigrate", "promptLang", "disabledWorkspaces"];
 var LIVE_DREAM_KEYS = ["enabled", "idleMinutes", "suppressWindows", "suppressLeadMinutes", "checkMinutes", "timeZone", "rulesReviewDays"];
 function workspaceDisabledMatch(list, ws) {
   const n = normalizeWorkspacePath(ws);
@@ -12412,6 +12558,8 @@ ${e.stack ?? ""}` : String(e)}
           injectFloor: resolved.injectFloor,
           injectQuestionFloor: resolved.injectQuestionFloor,
           injectBodyMax: resolved.injectBodyMax,
+          injectIndexLineCap: resolved.injectIndexLineCap,
+          injectIndexByteCap: resolved.injectIndexByteCap,
           injectSessionBudget: resolved.injectSessionBudget,
           injectRepeatSim: resolved.injectRepeatSim,
           injectMarginRatio: resolved.injectMarginRatio
