@@ -15103,3 +15103,113 @@ P2-5。单文件二进制做出来之后，mac 与 Linux 上就有了第三条�
 6. **判据要制造条件，别等条件自己出现。** 撞车是时序竞态：本机快、Linux 慢的概率分布不同，靠「跑一遍看红不红」验不了。`probe-share` 新增的 `S13` 用**独立内存库 + 手工构造两条同前缀 id**（一条 private、一条 global）把三种处置钉死：完整 id 命中那一条、撞车且 scope 不同 → 不标、撞车但 owner/scope 相同 → 照标。判据从此不依赖「这台机器跑多快」。
 
 文件：`lib/core/engine.js`（`newIdOf` 两条正则）、`lib/core/owner.js`（`ownersOf` 前缀 LIKE、`tagOwners` 的 `find` 与 `LINE_ID`）、`vendor/meow-memory/lib/index.js`（回执印完整 id）、`tools/probe-share.mjs`（正则 + S12/S13，现 23 条）、`tools/probe-rrf.mjs`、`tools/probe-core.mjs`、`tools/cost-baseline.mjs`、`tools/wire-profile.mjs`。
+
+### 9.293 W0：量尺自己得先被量 —— `bench-locomo` 九维读数与它的能红证明
+
+| 决定 | 结论 | 为什么 |
+| --- | --- | --- |
+| 「逐位相同」算不算验收 | 不算。改成「不许更差」：hit@20 / recall@20 / MRR 各降 ≤0.005 | 逐位相同证明的是**确定性**，不是正确性。一个恒返回同一串数字的脚本也逐位相同。而「新功能一个字节都不许影响老读数」这类断言，会把任何真实改善都判成红 |
+| 九维读数的判据放哪 | 新建 `tools/probe-locomo-bench.mjs`，零数据集、零网络、零 LLM，内建 3 段假对话 | 真数据集 `locomo10.json` 有 2.8 MB、在仓库外，探针拿不到；就算拿得到，跑一次 25 s 也进不了冒烟。**判据要测的是尺子的算术，不是引擎的检索**——所以假语料就够 |
+| 变异测试怎么固化 | 新建 `tools/mutate-probe.mjs`：改真文件 → 跑探针 → `finally` 还原 → 再读一次确认字节一致（不一致 `exit(2)`） | 手工敲「把桶并掉试试」不会留下证据，第二次也没人复现。固化成脚本之后，「这批判据能红」从一句话变成一个可重跑的命令 |
+| 探针进不进自动冒烟 | 进（`smoke: true`，约 20 s，零外部依赖） | 尺子坏了是静默的：它照样出数，只是数是错的。这类判据必须每趟都跑，不能等人想起来 |
+| 变异驱动进不进自动冒烟 | 不进（`smoke: false`） | 它要改仓库里的被测文件、串行 10 个变异约 3 min。**会改文件的脚本不该混进只读冒烟**，否则两个探针并行跑就互相踩 |
+
+**这一版做了什么**
+
+1. `tools/bench-locomo.mjs` 从 7,471 B / 155 行扩到 17,353 B，新增 `--depth`（默认 = K）/ `--curve` / `--cat5` / `--dump-hard=<out.json>`。九维读数：取回空位浪费、溢出率、首命中名次四桶（`#1` / `#2-5` / `#6-k` / `miss`）、k 曲线、时间切片（early/mid/late）、跨 session vs 单 session、跳数分层（h1 / h2 / h3+ 各报「命中任一」与「全部命中」）、cat5 空手率。
+2. `--depth != --k` 时 stderr 打 `(诊断口径)`，且所有依赖取回条数的读数行首也带这个标——**同一个数字在两种口径下不能长得一样**。
+3. `tools/probe-locomo-bench.mjs`：26 条断言全 PASS，两套口径（`{k:5, depth:8}` 小、`{k:20, depth:24}` 大）。
+4. `tools/mutate-probe.mjs`：10 条变异 **10/10 全抓**，漏网 0、跳过 0，退出码 0。
+
+**九维全部复现历史读数（9/9，逐位相同）**：数据集指纹 `79fa87e90f04`，k=20，单次运行。
+
+```
+hit@1 0.3932  hit@5 0.6192  hit@10 0.6924  hit@20 0.7511  MRR 0.4958  recall@20 0.6322
+平均取回 17.8  空回 0.0000
+空位浪费 0.1100  溢出 0.0000
+首命中 #1 602 / #2-5 346 / #6-19 202 / 未中 381（和 = 1531 ✓）
+slice  early .7268(637)  mid .7698(443)  late .7672(451)
+cross  n=328 hit .7317 recall .2753  |  single n=1203 hit .7564 recall .7295
+hops1 n=1122 hit .7567 all .7567 / hops2 n=228 hit .7281 all .3377 / hops3+ n=181 hit .7459 all .0884
+allHitAtK .6153 · cat5 空手率 0.0000（446 题，平均取回 18.1）
+```
+
+**六个坑（都是本轮真踩的）**
+
+1. **数学前提写错，判据就成了假绿。** 第一条 waste 断言写的是 `waste + overflow == |1 - avgRetrieved/K|`。左侧是「逐题绝对偏差的平均」，右侧是「先平均再取绝对值」——有的题溢出、有的题没填满时，Jensen 不等式下两侧必然不等（实测 0.1111 + 0.4741 = 0.5852，右侧 0.3620）。改成三条方向断言：非负 / waste > 0 ⟺ 存在取回不足 / depth > k 时 avgRetrieved > k 且 overflow > 0。
+2. **「四桶之和等于 n」证明不了分桶没写错。** 变异 M1 把 `#2-5` 桶整个删掉并入邻桶，四桶之和照样等于 n，判据照样绿——因为假语料里 24 题全落 `#1`、3 题落 `miss`，另外两桶样本为 0，**那段切片代码根本没被走到**。修法两条：断言改成「可能非空的桶都得有样本」（按 K 算哪几个桶可能非空），并给假语料补 12 道「模糊题」把金标推进 `#2..#k`。
+3. **空变异不可能被抓住。** M7（把 `best >= K` 写成 `best >= 0`）在 `depth == k` 时恒为假——`hits.length ≤ K`，`best` 永远 < K，这个变异改了等于没改。要抓它必须让金标名次**恰好落在 `[K, depth)`**：新造「超远未中题」，`ultRank = BIG.k + 1 = 21` 条轮、前 20 条各塞 5 遍、金标只塞 1 遍，金标排第 20（0 基）。第一次尝试用了 26 条共享轮，金标排第 26 > depth=24，`rankOf` 返回 -1，变异后判据仍为假——**同一个坑跌了两次**。
+4. **`ReadAllText` / `WriteAllText` 编码不一致，会让「替换没落盘」被报成「已修复」。** 一次 `-ne` 比较判成功，实际第 175 行还是 `else if (false)`，探针红了一整轮。修法：读一律 `[Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes(p))`，写一律 `New-Object Text.UTF8Encoding($false)`。
+5. **`Resolve-Path` 返回的是 PathInfo 对象，不是字符串。** 用它当 `WriteAllText` 的路径，第一次看着没写、第二次再写就重复了一段规则（`.gitignore` 里出现两份 `_bench/`）。修法：`Join-Path (Get-Location).Path '.gitignore'`，写完立刻读回来核长度。**「写成功」要有读回来的证据，不能靠脚本自己报。**
+6. **镜像树会静默落后。** `doctor` 报 `4 个漂移`：`tools/bench-locomo.mjs`、`tools/manual-tools.mjs` 内容不同，`tools/mutate-probe.mjs`、`tools/probe-locomo-bench.mjs` 在 profile 树里根本不存在。**vendor 改了不等于装好的那份改了**——两处部署是本仓最容易出的错。
+7. **「功能实现了」不等于「功能有判据」。** V4 的 `(诊断口径)` 标记写完之后，我以为它就守住了；去数变异表才发现 10 条变异**全是算术维度**（桶 / 曲线 / slice / hops），没有一条管那个标记——标记被删掉时读数照出、表格照抄，探针仍全绿。补 C13a/C13b/C13c 三条（a：`depth>k` 时至少 3 行带标记；b：口径行同时写出 `depth=` 与 `k=`；c：`depth==k` 时**不许**出现标记）与变异 M11（`pre` 恒置空串）/ M12（反向恒打标记）之后，这条判据才算存在。**写完一个功能要回头数一遍变异表覆盖了哪几条**，覆盖不到的那几条就是「只有一句承诺」。
+
+文件：`tools/bench-locomo.mjs`（17,353 B）、`tools/probe-locomo-bench.mjs`（23,019 B，**29 条**断言）、`tools/mutate-probe.mjs`（8,512 B，**12 条**变异，12/12 全抓）、`tools/analyze-recoverable.mjs`（V3 可救题分档）、`tools/manual-tools.mjs`（两支新脚本登记）、`.gitignore`（`_bench/` 忽略 + README 例外）、`_bench/locomo/README.md`（数据身份说明书）。
+
+**V4 收口（2026-11-28 追加）**：取了「加标记」而不是「报错退出」——`--curve` 本身就要靠 `depth>k` 才量得到溢出档，报错等于把诊断功能删了。判据见上面第 7 条。
+
+**V3 的可救题分析：`tools/analyze-recoverable.mjs`**
+
+用途：把「恒失败题里哪些其实救得回来」从一次性算完就丢，变成可重跑的产物。读 `--dump-hard` 导出的 `hard-cases.json` 与 LoCoMo 原始数据，按「问句**稀有词**（全库文档频率 ≤ 中位数，实测为 **2**）被 gold 行覆盖的比例」分三档，写 `_bench/locomo/recoverable.json`。
+
+为什么换掉旧口径：原稿的「可救 129 题」用「gold 行里至少出现一个问句实词」判定，**实测 127/381 全过**——问句里有 the、那行里也有 the 就算可救，等于没判。换口径后分布是两极的：**全覆盖 178 道（46.7%）**、**部分覆盖 0 道**、**无覆盖 203 道（53.3%）**。两极说明这不是「阈值调得准不准」的问题，是两类题在结构上不同：一类答案词就在那一行里、只是没排进前 k（可救，属排序问题）；另一类答案词根本不在那一行（多跳 / 世界知识 / 否定判断，检索救不回来，属写入或推理问题）。
+
+纪律：`recoverable.json` 与 `hard-cases.json` 同命运——都是**某一版引擎的快照**，引擎一改就腐坏。任何拿它做论证的地方必须写明生成命令与当时的引擎版本。
+
+
+### 9.294 0.9.2 W1：分档可见 —— 一个字段要穿过五层才活得到回执上
+
+| 决定 | 结论 | 为什么 |
+| --- | --- | --- |
+| 计划书写「`trimByBand` 出口不再删 `_band`」，照做行不行 | **不行**。`_band` 在整条回执路径上活不下来，另开 `_bandOut` 这条不参与裁剪的出口 | 实测四路：`search(keepBand:true)` 有 `_band`；`keepBand:false`、`searchHybrid(dense:false)` 全 `undef`；连 `searchHybrid(explain:true)` 的 `_band` 也是 `undef`（只有 `explain.band` 活着）。原因是 `searchHybrid` 拿了 lex 之后四条分支都要过一遍 `trimByBand`，`:2839` 那个 `delete h._band` 是**唯一出口**。计划书写的是意图，代码走的是另一条路 |
+| 值域按计划书固定 `1|2|3` | **不改内部档号，翻译在出口做**。内部仍是 `0`（与榜首同档）/`1`/`2`/…，`-1` 是「指认·主体命中」特例，上限无界 | 实测档号 `{d0:0,d1:1,d2:1,d3:2,d4:3}`。把内部值域压成 1/2/3 要动 `setBandsByThreshold` / `setBandsBySort` / `trimByBand:2833 if (!(h._band > 0)) sameBand++` 三处语义，风险远大于收益。**翻译放在最外层（`bandLabelOf`），内部口径一个字节都不动** |
+| 档号怎么带到工具回执 | 回执对象上挂**不可枚举** `_band`（`Object.defineProperty(..., { enumerable: false })`），对外字段仍是人话 `band: "强"` | `bandLabelOf` 的入参是档号（`typeof band !== "number"` → `""`），`h.band` 已是人话，喂进去恒空。要让人话与档号同时在场。可枚举版本被 D6f 当场抓到（`_band` 漏进 JSON）——这就是计划书 A.4 说的「序列化断言会红」 |
+| 注入路径带不带档位 | **不带** | 注入路径每轮都进上下文，每条多一个「·强」是常驻开销，而注入路径不做强弱推荐（那是 `memory_search` 的职责）。判据是 `probe-floor` 的 F3：关闸后正文必须与旧渲染器逐字相同（带了就是 len 210 vs 202） |
+| 两条渲染路径要不要一起改 | 要，但**只改一条**。注入路径 `renderHitEntries` 读调用方显式给的 `band`，工具路径 `searchTool.render` 读 `h._band` | 引擎里有两处独立的渲染器，长得像但不是同一份代码。先只改了 `renderHitEntries`，工具回执一直画不出档位——`grep '关于：'` 全文件只有一条注释命中，就是因为找对了字找错了路 |
+
+**这一版做了什么**（全部在 `vendor/meow-memory/lib/index.js`，727,132 B / sha256_12 `142E3DC95E2A`）
+
+1. `bandize` 末尾：`h._bandOut = h._band;`（`_` 前缀保证不漏进对外回执，且不在 `trimByBand` 的删除清单里）。
+2. `matHitOf`（瘦对象整条重铺的那一层）带上 `_bandOut`——**每加一个字段都得在这里显式写一次，漏写不报错、只会静默变 `undefined`**。
+3. `keywordHitScore` 的清理循环补一次 `h._bandOut = h._band`（另一个整条重铺点，见坑 2）。
+4. `search()` 的**快路**（`fastDone`）两条 `hits.push(...)` 里就地挂 `_bandOut: hband[q]`——这条路径根本不调 `bandize`，不补就永远 `undefined`（见坑 4）。
+5. 新增 `bandLabelOf(band)`：非有限 → `""`；`<= 0` → `"强"`；`=== 1` → `"中"`；其余 → `"弱"`。兜住 `-1`（指认）与 `> 2`（无界上限）。
+6. `memory_search` 回执：`const bandRaw = h._bandOut === void 0 ? h.band : h._bandOut;`，字段写成 `...bandLabelOf(bandRaw) === "" ? {} : { band: bandLabelOf(bandRaw) }`——**零命中时这个键整个不出现**，不是 `band: ""`。
+7. `searchTool.render`：抬头画成 `[项目 : fact · 强]`，档位标记只在档号可译时出现。
+8. 导出表加 `searchTool`（理由：`execute()` 只回 `{note, hits}`，文本层在 `tool.output.render`，探针要判文本必须能亲手调）。
+
+**判据（`tools/probe-band.mjs`，23,163 B，B0–B6 + D0–D6f 共 27 条）**
+
+B0–B6 是 0.6.19 就有的「定档账」（把 `RAWK_SHIFT` 段当纯函数跑：与全量排序 500 组逐位对拍、桶宽 ≥ `IMP_BAND`、退化语料、定档含指认 `-1`、复用缓冲不串味）。这次在原文件尾部**追加** D 系列，一条旧断言都没动：
+
+- D0 前置 8 条全写入；D1a 命中 ≥3（**先证明后面不是在空跑**）；D1b 每条都带 `band`；D1c 值只在 `强/中/弱`。
+- D2 档位与分数同向：`强` 不许排在 `弱` 后面。
+- D3a 全不沾边的问句零命中；D3b 零命中时一条 `band` 都没有；D3c 零命中时序列化回执里连 `"band"` 这个键都不出现。
+- D4a `band_keep:false` 时 ≥4 条；D4b **档位不是常量**（至少两种档）——只测「有 band」的断言，一个恒返回 `"强"` 的实现照样绿。
+- D5a `_bandOut` / D5b `_bandTmp` / D5c `_raw`·`_di`·`_ident` / D5d `"_band"` **都不许漏进序列化回执**。
+- D6a 能拿到 render；D6b 拿到的是文本段；D6c 文本里出现档位标记；D6d 文本里的档位数与 hits 带档条数一致；D6e 无 `undefined`/`NaN`；D6f 文本档位与 hits 档位**逐条同序同值**。
+
+**变异（`tools/mutate-probe.mjs`，12,239 B，19 条变异 19/19 全抓）**
+
+新增 `TARGETS` 项 `{ file: 'vendor/meow-memory/lib/index.js', probe: 'tools/probe-band.mjs' }`，M13–M19：M13 `bandLabelOf` 恒返「强」；M14 回执不认 `_bandOut`（`const bandRaw = h.band`）；M15 `h._bandOut = void 0`；M16 render 改回 `bandLabelOf(h.band)`（**活的 bug 原样复现**）；M17 `bandTag` 恒 `" · 强"`；M18 `_band` 改 `enumerable: true`；M19 阈值 `<= 0` 改成 `<= 1`。`--only=M13,…,M19` 实测 **7/7 RED-OK**。
+
+**六个坑（都是本轮真踩的）**
+
+1. **计划书写的位置 ≠ 代码里的位置。** 计划书说「`trimByBand` 出口不再删 `_band`」，实测那个 `_band` 在 `searchHybrid` 里连 `trimByBand` 都到不了就已经不是原值了。改前先用 `node -e` 把值在每一层的存活情况打一遍，别照计划书下单。
+2. **有 N 处「整条重建对象」，就有 N 处要显式补字段。** `matHitOf`、`keywordHitScore` 的 `.map()`、`hitQueryOf` 的 `.map()`、`bandize` 的收尾——每一处都是 `return { ... 手写字段表 }`。漏一处不会报错，只会静默 `undefined`，表现是「回执里有时有档有时没有」。修的时候按「谁会重铺对象」数，不按「谁会用到档位」数。
+3. **`searchTool.render` 与 `renderHitEntries` 是两份代码。** 长得几乎一样（都是 `[k] [项目 : level] [id] [时间] 关于：…`），但一个给工具回执用、一个给上下文注入用。我在错的那份里加了 `bandTag`，然后花了一整轮找「为什么文本里没有」。**判据要能分辨两条路**（D6 系列盯工具路径，F3 盯注入路径回到逐字相同）。
+4. **快路不调 `bandize`。** `search()` 里有一条 `fastDone` 快路：档位是「定档」一步直接算进 `hband[]` 缓冲、物化时挂上对象，**从不进 `bandize`**。所以在 `bandize` 末尾加一句对快路完全无效。而且补的时候要用 `q`（这条对象自己的下标）不能用 `hi`（排序后的位置）——用错一次实测档位串位：瘦路 `[1,0,1]` / explain 路 `[0,1,1]`，`verify` 的 OR077「瘦路与 explain 路逐字节相同」当场红。**这类「同一个函数有两套实现」的地方，改一处必须去另一处确认。**
+5. **`export { }` 块里不许出现花括号。** 我把一段含 `` `{note, hits}` `` 的注释写进了导出块内部，`verify` 的正则 `/[^}]*\bsearchTool\b/` 被那个 `}` 提前截断，四件导出全报 `false`（HEAD 时全 `true`）。注释挪到块外上方就好了。**注释也是代码，会被正则吃到。**
+6. **探针文件的「我以为它是新的」。** 我按新文件名写 `tools/probe-band.mjs`，整篇覆盖了 git HEAD 里 0.6.19 就存在的「定档账」（11,095 字符 / 14,200 B，早就在 `tools/check-all.mjs:88` 登记）。恢复靠 `git show HEAD:tools/probe-band.mjs` + **node 的 `fs.writeFileSync`** 精确写回——PowerShell 的 `Set-Content` 会带 BOM 或改行尾，写完长度 11,387 ≠ 11,095。然后才把 D 系列**追加**到尾部。**「新建一个探针」之前先 `git ls-files tools/ | grep 名字`。**
+
+**顺带修掉的三处既有红（都不是 W1 引入的，但都被 W1 撞出来了）**
+
+| 位置 | 症状 | 修法 |
+| --- | --- | --- |
+| `tools/probe-toolsize.mjs` | `memory_search` schema 7,150 → 8,726 B（上限 7,500） | 先删注释把 schema 压回 **7,394 B**（`schemaOf` 用 `cutObject` 从 `name: "memory_search"` 往前找 `{`，**连 render 闭包里的注释都算进体积**）；整字面量从 114,486 抬线到 **`LITERAL_CEIL = 116000`**，**schema 两项不抬**——它们紧贴实测值，抬了等于作废「不许悄悄长胖」 |
+| `tools/probe-floor.mjs` F3 | 关闸后正文 len **210 vs 202** | 注入路径 `hitQueryOf` 的 `.map()` 曾把 `band: h._bandOut` 灌进去 → 去掉，注入路径不带档位 |
+| `verify.mjs` DY 序号 | 断言硬编码 `` `[${proj}]` `` | 已改成 `` `[${proj}${bandTag}]` `` |
+
+**读数（2026-11-27 实测）**：`probe-band` **27/27**、`mutate-probe` **19/19 全抓（漏网 0、跳过 0）**、`probe-floor` **37/37**、`probe-hydrate` **6/6**、`probe-rhythm` **56/56**、`probe-toolsize` ALL PASS、`probe-tools` ALL PASS（归类 101 个脚本 = check-all 78 + 手动账本 13 + 仅被 import 10）、`verify` **ALL PASS**、`doctor` **ALL PASS**（302 个文件字节一致，重跑 `make-vendor-manifest` 后 vendor 账本 `44/2233168/bbd61d17cb512807`）。
+
+文件：`vendor/meow-memory/lib/index.js`（727,132 B）、`tools/probe-band.mjs`（23,163 B，27 条）、`tools/mutate-probe.mjs`（12,239 B，19 条）、`tools/probe-toolsize.mjs`（11,474 B）、`verify.mjs`（995,943 B）。

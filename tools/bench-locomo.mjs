@@ -18,10 +18,31 @@
  *   node tools/bench-locomo.mjs --data=E:\Temp\omni\OmniMemEval-main\data\locomo\locomo10.json
  *   node tools/bench-locomo.mjs --data=... --k=20 --json
  *   node tools/bench-locomo.mjs --data=... --limit=200 --verbose   # 抽样快跑 / 逐题看漏在哪
+ *   node tools/bench-locomo.mjs --data=... --curve                 # 加跑九维加层（见下）
+ *   node tools/bench-locomo.mjs --data=... --dump-hard=<out.json>  # 导出恒失败题
  *
  * 输出：一行总计 + 按 category / 按金标条数的分档；`--json` 给机器读的版本（贴进 REPORT 用）。
+ *
+ * ── v2 九维加层（2026-11-27）──────────────────────────────────────────────
+ * 六个老读数默认逐位不变，新维度用 `--curve` 打开（或 `--json` 时全带）。九个维度：
+ *   1. 空位浪费 wasteRate    —— `retrieved < k` 的位没填满。只算 `< k`（**不看 `> k` 溢出**）；
+ *   2. 溢出 overflowRate     —— `retrieved > k` 交了比 k 多（v1 的 `hit@k` 只按名次截断，不受影响）；
+ *   3. 首命中桶 firstRank    —— `#1` / `#2-5` / `#6-(k-1)` / `未中` 四桶，数之和恒等于 n；
+ *   4. k 曲线曲线 kCurve     —— k ∈ {1,5,10,20,50} 的 hit；
+ *   5. 时间切片 slice        —— 最早一条金标所在 session / 总会话数，三档 `early/mid/late`；
+ *   6. 跨 session 题 crossSession —— 金标落在 ≥2 个 session 的题，hit 与 recall 分开报；
+ *   7. 跳数分层 hops         —— 金标条数 1 / 2 / 3+，hit 与「全命中」分开报；
+ *   8. gold2+ 全命中 allHit  —— 多条金标全部进前 k 的比例（与 hit 的差距就是「凑齐能力」）；
+ *   9. cat5 空手率           —— `--dump-hard` 之外单独跑 cat5，报空手率与平均取回（默认不跑，`--cat5` 打开）。
+ *
+ * 口径铁律：
+ *   - `k`（评测截止位）与 `depth`（向引擎要多少条）**是两个参数**，默认相等。
+ *     `depth !== k` 时依赖取回条数的读数（`recall@k` / `平均取回` / `空位浪费` / `溢出`）
+ *     **行首加 `(诊断口径)`**，因为「交了 50 条所以前 20 位凑得多」不等于引擎变好。
+ *   - `wasteRate` 与 `overflowRate` 分开记，不合成一个可能为负的「浪费率」。
+ *   - 默认不加层 = v1 逐位相同；只有显式 `--curve` / `--depth` / `--cat5` 才改口径。
  */
-import { readFileSync, existsSync } from 'node:fs'
+import { readFileSync, existsSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
@@ -40,14 +61,24 @@ const flag = (name, dflt) => {
 }
 const DATA = flag('data', '')
 const K = Number(flag('k', 20))
+const DEPTH = Number(flag('depth', K))
 const LIMIT = Number(flag('limit', 0))
 const JSON_OUT = flag('json', false) === true
 const VERBOSE = flag('verbose', false) === true
+const CURVE = flag('curve', false) === true
+const CAT5 = flag('cat5', false) === true
+const DUMP_HARD = flag('dump-hard', '')
+const DIAG = DEPTH !== K
 
 if (!DATA || !existsSync(DATA)) {
   console.error('需要数据集：node tools/bench-locomo.mjs --data=<locomo10.json>')
   console.error('  数据集从 OmniMemEval 仓库拿（data/locomo/locomo10.json），本仓不内置。')
   process.exit(2)
+}
+if (DIAG) {
+  console.error(
+    `(诊断口径) depth=${DEPTH} ≠ k=${K}：recall@k / 平均取回 / 空位浪费 / 溢出 这四个读数不可与 k=depth 的读数互比。`,
+  )
 }
 
 const raw = readFileSync(DATA, 'utf8')
@@ -74,22 +105,58 @@ const pct = (n, d) => (d > 0 ? n / d : 0)
 const f4 = (x) => x.toFixed(4)
 
 const ks = [1, 5, 10, K].filter((k, i, a) => k > 0 && a.indexOf(k) === i).sort((a, b) => a - b)
-const agg = { n: 0, docs: 0, hit: Object.fromEntries(ks.map((k) => [k, 0])), mrr: 0, recall: 0, retrieved: 0, empty: 0 }
+const agg = {
+  n: 0,
+  docs: 0,
+  hit: Object.fromEntries(ks.map((k) => [k, 0])),
+  mrr: 0,
+  recall: 0,
+  retrieved: 0,
+  empty: 0,
+  // v2 加层
+  waste: 0,
+  overflow: 0,
+  firstRank: { 1: 0, '2-5': 0, '6-k': 0, miss: 0 },
+  kCurve: {},
+  slice: { early: { n: 0, hit: 0, rec: 0 }, mid: { n: 0, hit: 0, rec: 0 }, late: { n: 0, hit: 0, rec: 0 } },
+  cross: { n: 0, hit: 0, rec: 0 },
+  single: { n: 0, hit: 0, rec: 0 },
+  hops: { h1: { n: 0, hit: 0, all: 0 }, h2: { n: 0, hit: 0, all: 0 }, h3: { n: 0, hit: 0, all: 0 } },
+  allHit: 0,
+}
 const byCat = new Map()
 const byGold = new Map()
 const bySize = new Map()
+const curveKs = [1, 5, 10, 20, 50].filter((k) => k > 0)
+const CURVE_KS = [...new Set([...curveKs, K])].sort((a, b) => a - b)
+for (const k of CURVE_KS) agg.kCurve[k] = 0
 
+const hardCases = []
 let sampleSeen = 0
 for (const sample of data) {
   const docs = turnsOf(sample)
   agg.docs += docs.length
   const goldIds = new Set(docs.map((d) => d.id))
-  const qs = (sample.qa ?? []).filter((q) => Number(q.category) !== 5)
-  for (const q of qs) {
+  const sidOf = new Map(docs.map((d) => [d.id, d.session]))
+  const allSessionNos = Object.keys(sample.conversation ?? {})
+    .filter((key) => /^session_\d+$/.test(key))
+    .map((key) => Number(key.slice('session_'.length)))
+  const maxSess = allSessionNos.length > 0 ? Math.max(...allSessionNos) : 0
+  const rows = (sample.qa ?? []).filter((q) => (CAT5 ? Number(q.category) === 5 : Number(q.category) !== 5))
+  for (const q of rows) {
     if (LIMIT > 0 && agg.n >= LIMIT) break
-    const gold = [...new Set((q.evidence ?? []).filter((e) => goldIds.has(e)))]
-    if (gold.length === 0) continue
-    const hits = Meow.search(String(q.question ?? ''), docs, { k: Math.max(K, 1), bandKeep: false })
+    let gold
+    let goldAll
+    if (CAT5) {
+      // cat5 没有可解析证据：整题参与「空手率」统计，不参与 hit
+      gold = []
+      goldAll = []
+    } else {
+      goldAll = [...new Set((q.evidence ?? []).filter((e) => goldIds.has(e)))]
+      if (goldAll.length === 0) continue
+      gold = goldAll
+    }
+    const hits = Meow.search(String(q.question ?? ''), docs, { k: Math.max(DEPTH, 1), bandKeep: false })
     let best = -1
     for (const g of gold) {
       const r = rankOf(hits, g)
@@ -98,11 +165,68 @@ for (const sample of data) {
     agg.n += 1
     agg.retrieved += hits.length
     if (hits.length === 0) agg.empty += 1
+
+    // 九维：空位浪费 / 溢出（两个方向分开）
+    if (hits.length < K) agg.waste += (K - hits.length) / K
+    if (hits.length > K) agg.overflow += (hits.length - K) / K
+
+    // 九维：首命中四桶
+    if (best === 0) agg.firstRank[1] += 1
+    else if (best > 0 && best < 5) agg.firstRank['2-5'] += 1
+    else if (best >= 5 && best < K) agg.firstRank['6-k'] += 1
+    else agg.firstRank.miss += 1
+
+    // 九维：k 曲线（用同一批 hits 按名次截断，不再多跑一遍引擎）
+    for (const ck of CURVE_KS) if (best >= 0 && best < ck) agg.kCurve[ck] += 1
+
     for (const k of ks) if (best >= 0 && best < k) agg.hit[k] += 1
     if (best >= 0) {
       agg.mrr += 1 / (best + 1)
       agg.recall += 1 / gold.length
     }
+
+    // 九维：多条金标「全命中」
+    if (gold.length > 0) {
+      const allIn = gold.every((g) => {
+        const r = rankOf(hits, g)
+        return r >= 0 && r < K
+      })
+      if (allIn) agg.allHit += 1
+    }
+
+    // 九维：跳数分层（按金标条数）
+    if (gold.length > 0) {
+      const hk = gold.length === 1 ? 'h1' : gold.length === 2 ? 'h2' : 'h3'
+      agg.hops[hk].n += 1
+      if (best >= 0 && best < K) agg.hops[hk].hit += 1
+      const allIn = gold.every((g) => {
+        const r = rankOf(hits, g)
+        return r >= 0 && r < K
+      })
+      if (allIn) agg.hops[hk].all += 1
+    }
+
+    // 九维：跨 session + 时间切片（金标最早出现在第几个 session）
+    if (gold.length > 0) {
+      const sessSet = new Set(gold.map((g) => sidOf.get(g)))
+      const recVal = best >= 0 ? 1 / gold.length : 0
+      if (sessSet.size > 1) {
+        agg.cross.n += 1
+        if (best >= 0 && best < K) agg.cross.hit += 1
+        agg.cross.rec += recVal
+      } else {
+        agg.single.n += 1
+        if (best >= 0 && best < K) agg.single.hit += 1
+        agg.single.rec += recVal
+      }
+      const earliest = Math.min(...gold.map((g) => Number(String(sidOf.get(g)).slice('session_'.length))))
+      const pos = maxSess > 0 ? (earliest - 1) / maxSess : 0
+      const band = pos < 1 / 3 ? 'early' : pos < 2 / 3 ? 'mid' : 'late'
+      agg.slice[band].n += 1
+      if (best >= 0 && best < K) agg.slice[band].hit += 1
+      agg.slice[band].rec += recVal
+    }
+
     const cat = `cat${q.category ?? '?'}`
     const a = byCat.get(cat) ?? { n: 0, hitK: 0, hit1: 0 }
     a.n += 1
@@ -120,36 +244,154 @@ for (const sample of data) {
     s.n += 1
     if (best >= 0 && best < K) s.hitK += 1
     bySize.set(sizeKey, s)
-    if (VERBOSE && best !== 0) console.log(`  ${best < 0 ? '未命中' : '#' + (best + 1)}  ${q.question}`)
+    if (VERBOSE && !CAT5 && best !== 0) console.log(`  ${best < 0 ? '未命中' : '#' + (best + 1)}  ${q.question}`)
+    if (DUMP_HARD && !CAT5 && best < 0) {
+      hardCases.push({
+        sample: sample.sample_id,
+        question: q.question,
+        category: q.category,
+        gold_dia_ids: gold,
+        answer: q.answer,
+      })
+    }
   }
   sampleSeen += 1
   if (LIMIT > 0 && agg.n >= LIMIT) break
 }
 
+const N = agg.n
+const withCurve = CURVE || JSON_OUT || CAT5
 const result = {
   tool: 'bench-locomo',
+  version: 2,
   dataset: { path: DATA, sha256_12: dataSha, samples: sampleSeen, docs: agg.docs },
-  params: { k: K },
+  params: { k: K, depth: DEPTH, diagnosticGauge: DIAG, cat5: CAT5 },
   total: {
-    n: agg.n,
-    hitAt: Object.fromEntries(ks.map((k) => [k, Number(f4(pct(agg.hit[k], agg.n)))])),
-    mrr: Number(f4(pct(agg.mrr, agg.n))),
-    [`recallAt${K}`]: Number(f4(pct(agg.recall, agg.n))),
-    avgRetrieved: Number((pct(agg.retrieved, agg.n)).toFixed(2)),
-    emptyRate: Number(f4(pct(agg.empty, agg.n))),
+    n: N,
+    hitAt: Object.fromEntries(ks.map((k) => [k, Number(f4(pct(agg.hit[k], N)))])),
+    mrr: Number(f4(pct(agg.mrr, N))),
+    [`recallAt${K}`]: Number(f4(pct(agg.recall, N))),
+    avgRetrieved: Number(pct(agg.retrieved, N).toFixed(2)),
+    emptyRate: Number(f4(pct(agg.empty, N))),
   },
-  byCategory: Object.fromEntries([...byCat].sort().map(([c, a]) => [c, { n: a.n, hitAt1: Number(f4(pct(a.hit1, a.n))), [`hitAt${K}`]: Number(f4(pct(a.hitK, a.n))) }])),
-  byGoldCount: Object.fromEntries([...byGold].sort().map(([c, a]) => [c, { n: a.n, [`hitAt${K}`]: Number(f4(pct(a.hitK, a.n))), [`recallAt${K}`]: Number(f4(pct(a.recall, a.n))) }])),
-  byCorpusSize: Object.fromEntries([...bySize].sort().map(([c, a]) => [c, { n: a.n, [`hitAt${K}`]: Number(f4(pct(a.hitK, a.n))) }])),
+  byCategory: Object.fromEntries(
+    [...byCat].sort().map(([c, a]) => [
+      c,
+      { n: a.n, hitAt1: Number(f4(pct(a.hit1, a.n))), [`hitAt${K}`]: Number(f4(pct(a.hitK, a.n))) },
+    ]),
+  ),
+  byGoldCount: Object.fromEntries(
+    [...byGold].sort().map(([c, a]) => [
+      c,
+      { n: a.n, [`hitAt${K}`]: Number(f4(pct(a.hitK, a.n))), [`recallAt${K}`]: Number(f4(pct(a.recall, a.n))) },
+    ]),
+  ),
+  byCorpusSize: Object.fromEntries(
+    [...bySize].sort().map(([c, a]) => [c, { n: a.n, [`hitAt${K}`]: Number(f4(pct(a.hitK, a.n))) }]),
+  ),
+  nineDims: withCurve
+    ? {
+        wasteRate: Number(f4(pct(agg.waste, N))),
+        overflowRate: Number(f4(pct(agg.overflow, N))),
+        firstRank: {
+          '1': agg.firstRank[1],
+          '2-5': agg.firstRank['2-5'],
+          '6-k': agg.firstRank['6-k'],
+          miss: agg.firstRank.miss,
+          sumCheck: agg.firstRank[1] + agg.firstRank['2-5'] + agg.firstRank['6-k'] + agg.firstRank.miss,
+        },
+        kCurve: Object.fromEntries(CURVE_KS.map((k) => [k, Number(f4(pct(agg.kCurve[k], N)))])),
+        slice: Object.fromEntries(
+          ['early', 'mid', 'late'].map((b) => [
+            b,
+            {
+              n: agg.slice[b].n,
+              hitAtK: Number(f4(pct(agg.slice[b].hit, agg.slice[b].n))),
+              [`recallAt${K}`]: Number(f4(pct(agg.slice[b].rec, agg.slice[b].n))),
+            },
+          ]),
+        ),
+        crossSession: {
+          n: agg.cross.n,
+          hitAtK: Number(f4(pct(agg.cross.hit, agg.cross.n))),
+          [`recallAt${K}`]: Number(f4(pct(agg.cross.rec, agg.cross.n))),
+          singleN: agg.single.n,
+          singleHitAtK: Number(f4(pct(agg.single.hit, agg.single.n))),
+          [`singleRecallAt${K}`]: Number(f4(pct(agg.single.rec, agg.single.n))),
+        },
+        hops: Object.fromEntries(
+          ['h1', 'h2', 'h3'].map((h) => [
+            h,
+            {
+              n: agg.hops[h].n,
+              hitAtK: Number(f4(pct(agg.hops[h].hit, agg.hops[h].n))),
+              allHitAtK: Number(f4(pct(agg.hops[h].all, agg.hops[h].n))),
+            },
+          ]),
+        ),
+        allHitAtK: Number(f4(pct(agg.allHit, N))),
+      }
+    : undefined,
+}
+
+if (DUMP_HARD && hardCases.length > 0) {
+  writeFileSync(
+    String(DUMP_HARD),
+    JSON.stringify(
+      {
+        tool: 'bench-locomo',
+        exportedAt: new Date().toISOString(),
+        datasetSha: dataSha,
+        k: K,
+        engine: readFileSync(here + '../package.json', 'utf8').match(/"version"\s*:\s*"([^"]+)"/)?.[1] ?? '?',
+        note: '某一刻的恒失败快照，不是事实来源；引擎一改就可能腐坏，用同一条命令重新生成。',
+        count: hardCases.length,
+        cases: hardCases,
+      },
+      null,
+      2,
+    ),
+  )
+  console.error(`已导出 ${hardCases.length} 道恒失败题 → ${DUMP_HARD}`)
 }
 
 if (JSON_OUT) {
   console.log(JSON.stringify(result, null, 2))
 } else {
   const t = result.total
-  console.log(`数据集 ${dataSha} · ${sampleSeen} 段对话 / ${agg.docs} 条对话轮 / ${agg.n} 问（剔 cat5）· k=${K}`)
-  console.log(`  hit@1 ${f4(t.hitAt['1'])}  hit@5 ${f4(t.hitAt['5'] ?? 0)}  hit@10 ${f4(t.hitAt['10'] ?? 0)}  hit@${K} ${f4(t.hitAt[String(K)])}  MRR ${f4(t.mrr)}  recall@${K} ${f4(t[`recallAt${K}`])}  平均取回 ${t.avgRetrieved}  空回 ${f4(t.emptyRate)}`)
-  for (const [c, a] of Object.entries(result.byCategory)) console.log(`  ${c} n=${a.n} hit@1 ${a.hitAt1} hit@${K} ${a[`hitAt${K}`]}`)
-  for (const [c, a] of Object.entries(result.byGoldCount)) console.log(`  ${c} n=${a.n} hit@${K} ${a[`hitAt${K}`]} recall@${K} ${a[`recallAt${K}`]}`)
+  const pre = DIAG ? '(诊断口径) ' : ''
+  console.log(
+    `数据集 ${dataSha} · ${sampleSeen} 段对话 / ${agg.docs} 条对话轮 / ${N} 问（剔 cat5${CAT5 ? '；本次只跑 cat5' : ''}）· k=${K}${DIAG ? ` depth=${DEPTH}` : ''}`,
+  )
+  console.log(
+    `  hit@1 ${f4(t.hitAt['1'])}  hit@5 ${f4(t.hitAt['5'] ?? 0)}  hit@10 ${f4(t.hitAt['10'] ?? 0)}  hit@${K} ${f4(t.hitAt[String(K)])}  MRR ${f4(t.mrr)}  ${pre}recall@${K} ${f4(t[`recallAt${K}`])}  ${pre}平均取回 ${t.avgRetrieved}  空回 ${f4(t.emptyRate)}`,
+  )
+  for (const [c, a] of Object.entries(result.byCategory))
+    console.log(`  ${c} n=${a.n} hit@1 ${a.hitAt1} hit@${K} ${a[`hitAt${K}`]}`)
+  for (const [c, a] of Object.entries(result.byGoldCount))
+    console.log(`  ${c} n=${a.n} hit@${K} ${a[`hitAt${K}`]} ${pre}recall@${K} ${a[`recallAt${K}`]}`)
   for (const [c, a] of Object.entries(result.byCorpusSize)) console.log(`  ${c} n=${a.n} hit@${K} ${a[`hitAt${K}`]}`)
+
+  if (withCurve) {
+    const d = result.nineDims
+    console.log(`  ── 九维（v2）──`)
+    console.log(`  ${pre}空位浪费 ${f4(d.wasteRate)}  ${pre}溢出 ${f4(d.overflowRate)}`)
+    const fr = d.firstRank
+    console.log(
+      `  首命中 #1 ${fr['1']} / #2-5 ${fr['2-5']} / #6-${K - 1} ${fr['6-k']} / 未中 ${fr.miss}  (和=${fr.sumCheck} n=${N}${fr.sumCheck === N ? ' ✓' : ' ✗'})`,
+    )
+    console.log(
+      `  k 曲线 ${CURVE_KS.map((k) => `@${k} ${d.kCurve[k]}`).join('  ')}`,
+    )
+    console.log(
+      `  时间切片 early ${d.slice.early.hitAtK}(n=${d.slice.early.n})  mid ${d.slice.mid.hitAtK}(n=${d.slice.mid.n})  late ${d.slice.late.hitAtK}(n=${d.slice.late.n})`,
+    )
+    console.log(
+      `  跨 session n=${d.crossSession.n} hit ${d.crossSession.hitAtK} ${pre}recall ${d.crossSession[`recallAt${K}`]}  |  单一 n=${d.crossSession.singleN} hit ${d.crossSession.singleHitAtK} ${pre}recall ${d.crossSession[`singleRecallAt${K}`]}`,
+    )
+    console.log(
+      `  跳数 hops1 ${d.hops.h1.hitAtK}(n=${d.hops.h1.n})  hops2 ${d.hops.h2.hitAtK}(n=${d.hops.h2.n})  hops3+ ${d.hops.h3.hitAtK}(n=${d.hops.h3.n})  |  全命中 @${K} ${d.allHitAtK}`,
+    )
+    if (CAT5) console.log(`  cat5 空手率 ${f4(t.emptyRate)} ${pre}平均取回 ${t.avgRetrieved}（n=${N}）`)
+  }
 }

@@ -66,8 +66,24 @@ export const MANUAL_TOOLS = [
     why: '英文独立量尺：数据集（LoCoMo locomo10.json）在仓库外，没有 --data 时按设计 exit=2 打用法——自动冒烟必然报「跑不起来」，与脚本好坏无关',
   },
   {
+    file: 'tools/probe-locomo-bench.mjs',
+    smoke: true,
+    args: [],
+    why: '守尺子的探针：造 3 段假对话（形状同 locomo10.json）喂 bench-locomo，断言九维读数的内部一致性。零数据集、零网络、零 LLM，约 20s，随时可跑',
+  },
+  {
+    file: 'tools/mutate-probe.mjs',
+    smoke: false,
+    why: '变异测试驱动器：证明 probe 的判据「改坏了会红」，不是只会绿。要改仓库里的被测文件（改完必还原），且串行跑 12 个变异约 3 分钟，不进自动冒烟；换探针或改判据后手动跑一次（--only=M1,M7 可只跑几条）',
+  },
+  {
     file: 'tools/restore-live-db.mjs',
     smoke: false,
     why: '把快照库覆盖回活动库并清掉 -wal/-shm：宿主在跑时会拒绝，真跑一次就改写用户的库，只能主人点名跑（--dry-run 可先看）',
+  },
+  {
+    file: 'tools/analyze-recoverable.mjs',
+    smoke: false,
+    why: '把「恒失败题里哪些其实救得回来」算成 recoverable.json 的一次性分析（§9 V3）：要读仓库外的 LoCoMo 数据集与 --dump-hard 导出的快照，没有数据就无事可做；引擎一改快照就腐坏，须与 hard-cases 同批重跑，不进自动冒烟',
   },
 ]

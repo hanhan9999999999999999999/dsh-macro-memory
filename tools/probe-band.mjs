@@ -287,5 +287,137 @@ const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
   );
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// [macro-memory 0.9.2 · W1] D 系列：档位要真的送到人眼前
+//
+// 上面 B0–B6 管的是「档怎么算」（`setBandsByThreshold` 的桶链与全量排序逐位相同）。
+// 这一组管的是另一件事，**算对了也不代表看得见**：档号在 `bandize` 里算出来以后，
+// 要穿过 `trimByBand` 的删除清单、`matHitOf` 的整条重铺、`rescueByDense` 的新建对象、
+// `rankScoped` 的 RRF spread 四道关，最后还要被 `memory_search` 的逐字段回执重新组装一次，
+// 再过 render 才变成用户读到的那一行。任何一道漏了，回执上就是一片 undefined——
+// 而**只断言「字段存在」的话，一条 hit 都不返回也照样绿**。
+//
+// 所以每条都必须在「有命中」的前提下才成立，并且把「零命中时不许有」单独钉一条；
+// 恒返回「强」这种最省事的假实现必须红。零网络、零数据集、零 LLM。
+// ─────────────────────────────────────────────────────────────────────────────
+{
+  const { mkdtempSync, mkdirSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const Meow = await import('../vendor/meow-memory/lib/index.js');
+
+  const home = mkdtempSync(join(tmpdir(), 'probe-band-out-'));
+  const ws = join(home, 'ws');
+  mkdirSync(ws, { recursive: true });
+  const T = new Map();
+  Meow.registerMemoryTools((t) => T.set(t.name, t), '.dsh-meow');
+  Meow.getDb(ws, '.dsh-meow');
+  const exec = { agent: { session: { header: { cwd: ws, id: 'sess-band-out' } } } };
+  const run = (name, args) => T.get(name).execute(args, exec);
+
+  try {
+    // 语料陷阱（踩过一次）：所有条目的 keywords 都写成一样 → 匹配面相同 → 分数只差在
+    // 更新时间的毫秒上 → 全部落进同一档，回执只剩 1 条。每条只填**自己内容里真实存在**
+    // 的关键词，匹配面才会真的分层。
+    const CORPUS = [
+      ['翡翠 折光率 一点六六 折射仪 校准 记录', ['翡翠', '折光率']],
+      ['翡翠 折光率 一点六六 折射仪 保养', ['翡翠', '折光率']],
+      ['翡翠 折光率 折射仪 借出 登记', ['翡翠', '折光率']],
+      ['翡翠 折射仪 归还 日期', ['翡翠', '折射仪']],
+      ['折射仪 读数 偏差', ['折射仪']],
+      ['翡翠 单独 一条', ['翡翠']],
+      ['潮汐表 月相 完全无关的内容甲', ['潮汐']],
+      ['岩层 化石 完全无关的内容乙', ['岩层']],
+    ];
+    let wrote = 0;
+    for (const [content, keywords] of CORPUS) {
+      await run('memory_remember', { content, level: 'fact', project: '分档测试', keywords, importance: 2 });
+      wrote += 1;
+    }
+    ok('D0 前置：假语料全部写入成功', wrote === CORPUS.length, `${wrote}/${CORPUS.length}`);
+
+    // D1 主路径
+    const r1 = await run('memory_search', { query: '翡翠 折光率 折射仪 校准', k: 8, content_max: 40 });
+    const hits1 = Array.isArray(r1.hits) ? r1.hits : [];
+    ok('D1a 主路径确实有命中（否则后面的断言全在空跑）', hits1.length >= 3, `hits=${hits1.length}`);
+    const withBand = hits1.filter((h) => typeof h.band === 'string');
+    ok('D1b 每条命中都带 band（不是只有榜首带）', withBand.length === hits1.length && hits1.length > 0, `${withBand.length}/${hits1.length}`);
+    const LEGAL = new Set(['强', '中', '弱']);
+    ok('D1c band 值只可能是 强/中/弱 三档之一', withBand.every((h) => LEGAL.has(h.band)), withBand.map((h) => h.band).join(','));
+
+    // D2 单调：档是分数的粗粒度化，不能反着来
+    const RANK_OF = { 强: 0, 中: 1, 弱: 2 };
+    let mono = true;
+    let monoWhy = '';
+    for (let i = 1; i < hits1.length; i += 1) {
+      const prev = RANK_OF[hits1[i - 1].band] ?? 99;
+      const cur = RANK_OF[hits1[i].band] ?? 99;
+      if (cur < prev) {
+        mono = false;
+        monoWhy = `第 ${i + 1} 条 ${hits1[i].band}(${hits1[i].score}) 排在 ${hits1[i - 1].band}(${hits1[i - 1].score}) 之后`;
+        break;
+      }
+    }
+    ok('D2 档位与分数同向（强不会排在弱后面）', mono, monoWhy);
+
+    // D3 零命中：不许凭空给出证据强度
+    const r2 = await run('memory_search', { query: 'zzzz这个词汇库里一次都没有出现过zzzz', k: 6 });
+    const hits2 = Array.isArray(r2.hits) ? r2.hits : [];
+    ok('D3a 全不沾边的问句零命中（判据的地基）', hits2.length === 0, `hits=${hits2.length}`);
+    ok('D3b 零命中时一条 band 都不许有', hits2.every((h) => h.band === undefined), JSON.stringify(hits2.map((h) => h.band)));
+    // D3b 只查「命中对象上没有 band」，零命中时 hits 是空数组、循环一次都不执行，恒真。
+    // 真正该钉的是**整份回执**：没有命中时序列化结果里不许出现 band 键。
+    ok('D3c 零命中时序列化回执里没有 band 键', !JSON.stringify(r2).includes('"band"'), JSON.stringify(r2).slice(0, 120));
+
+    // D4 阴性对照：档位不许是常量
+    const r3 = await run('memory_search', { query: '折射仪', k: 8, content_max: 40, band_keep: false });
+    const hits3 = Array.isArray(r3.hits) ? r3.hits : [];
+    const labels3 = new Set(hits3.map((h) => h.band).filter((b) => typeof b === 'string'));
+    ok('D4a band_keep=false 时也能拿到全量（≥4 条）', hits3.length >= 4, `hits=${hits3.length}`);
+    ok('D4b 档位不是常量：弱查询下至少出现两种档', labels3.size >= 2, [...labels3].join(','));
+
+    // D5 内部字段不许漏进对外回执
+    const serialized = JSON.stringify(r1);
+    ok('D5a _bandOut 不出现在序列化回执里', !serialized.includes('_bandOut'), serialized.slice(0, 120));
+    ok('D5b _bandTmp 不出现在序列化回执里', !serialized.includes('_bandTmp'));
+    ok('D5c 其余内部字段也没漏（_raw / _di / _ident）', !serialized.includes('_raw') && !serialized.includes('"_di"') && !serialized.includes('_ident'));
+    ok('D5d 档号本体 _band 没漏进序列化回执', !serialized.includes('"_band"'), serialized.slice(0, 120));
+
+    // D6 文本层：用户读的是 render 出来的那一行
+    // 踩过的坑：`execute()` 只回 {note, hits} 没有 text；render 挂在 tool.output.render 上；
+    // 返回的是分段数组 [{type:'text', text}]，String() 会得到 [object Object]。
+    const toolObj = T.get('memory_search');
+    const renderFn = typeof toolObj?.output?.render === 'function' ? toolObj.output.render : null;
+    ok('D6a 能拿到 render（拿不到就没法判文本层）', typeof renderFn === 'function', typeof renderFn);
+    const raw = typeof renderFn === 'function' ? renderFn({ query: '翡翠 折光率', content_max: 40 }, r1) : '';
+    const rendered = Array.isArray(raw)
+      ? raw.map((seg) => (typeof seg === 'string' ? seg : String(seg?.text ?? ''))).join('\n')
+      : String(raw ?? '');
+    ok('D6b render 出来的确实是文本段（不是一串空对象）', rendered.trim().length > 20, rendered.slice(0, 120));
+    ok('D6c 回执文本里出现档位标记', /强|中|弱/.test(rendered), rendered.slice(0, 160));
+    const tagCount = (rendered.match(/ · (强|中|弱)\]/g) ?? []).length;
+    ok('D6d 文本里的档位数与 hits 里带档的条数一致', tagCount === withBand.length, `${tagCount} vs ${withBand.length}`);
+    ok('D6e 文本里不含乱码（不出现 undefined / NaN）', !/undefined|NaN/.test(rendered), rendered.slice(0, 160));
+    // 真实事故：`searchTool.render` 当初写成 `bandLabelOf(h.band)`——而 bandLabelOf 吃的是
+    // **档号**（0/1/2），不是人话；回执上的 band 已经是「强/中/弱」，喂进去被
+    // `typeof !== 'number'` 吞成空串 → 档位恒不显示（注入那条路传的是档号，所以一直正常）。
+    // 只数个数（D6d）挡不住「恒强」，必须逐条对位。
+    {
+      const lines = rendered.split('\n').filter((l) => /^\[\d+\] /.test(l));
+      const tagsInText = lines.map((l) => (l.match(/ · (强|中|弱)\]/) ?? ['', ''])[1]);
+      const tagsInHits = withBand.map((h) => h.band);
+      const same = tagsInText.length === tagsInHits.length && tagsInText.every((t, i) => t === tagsInHits[i]);
+      ok('D6f 文本里的档位与 hits 里的档位逐条同序同值（不许串位、不许恒强）', same, `文本=${tagsInText.join(',')} hits=${tagsInHits.join(',')}`);
+    }
+  } finally {
+    try {
+      rmSync(home, { recursive: true, force: true });
+    } catch {
+      /* 临时目录删不掉不影响判据 */
+    }
+  }
+}
+
+
 console.log(`\n${fail === 0 ? 'ALL PASS' : 'FAILED'} · probe-band ${pass}/${pass + fail}`);
 process.exit(fail === 0 ? 0 : 1);

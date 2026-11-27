@@ -6454,11 +6454,12 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   // 0.2.170：疑问框架剥离在 explain 里要说清改过什么，整字面量 105,000 → 106,000（实测 105,156）。
   // 0.2.171：历史补录整段是三十行真逻辑，106,000 → 110,000（实测 108,705）；再涨就该拆工具。
   // 0.4.0 P4：星图加实体层 + 动态跳数（nebula_recall 多两个参数、回执多两行），110,000 → 112,000（实测 110,452）。
+  // 0.9.2 W1：分档可见，memory_search 的 render 多一个 bandTag 与一处拼接，112,000 → 116,000（实测 114,486）。schema 两项没抬。
   check(
-    '脚本: 体积判据量的是 schema（24,000 + 单项 7,500），整字面量另有粗胖线 112,000',
+    '脚本: 体积判据量的是 schema（24,000 + 单项 7,500），整字面量另有粗胖线 116,000',
     probeSrc.includes('const BUDGET_BYTES = 24000') &&
       probeSrc.includes('const TOOL_BUDGET = { memory_search: 7500 }') &&
-      probeSrc.includes('const LITERAL_CEIL = 112000') &&
+      probeSrc.includes('const LITERAL_CEIL = 116000') &&
       probeSrc.includes('ok(sum <= BUDGET_BYTES') &&
       probeSrc.includes("'体积：单项 schema ' + name + ' 没有膨胀'"),
   )
@@ -9613,7 +9614,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   check(
     'DY 序号: 命中抬头带 [k]，与时间轴编号同一套（没有序号的时间轴只值 +0.8pt）',
     meowSrc129.includes('hits.forEach((h, hi) => {') &&
-      meowSrc129.includes('`[${String(hi + 1)}] [${proj}] [${String(h.id ?? "")}] [${rel}${day}]'),
+      meowSrc129.includes('`[${String(hi + 1)}] [${proj}${bandTag}] [${String(h.id ?? "")}] [${rel}${day}]'),
   )
   check(
     'DY 时间轴: 三语 prompt 都写了 out.timeline',

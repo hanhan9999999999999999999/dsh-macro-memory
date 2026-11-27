@@ -2819,6 +2819,17 @@ function weakNoteOf(hits, opts) {
   return safeKeyed("search.weak", "这次弱命中：{why}。它可能只沾了一两个词，先看正文确认，别直接当结论。{words}要更准就换个词，或者收窄 level / project / days。", { why: whyText, words });
 }
 
+// [macro-memory 0.9.2 · W1] 档号 → 人话。三档语义写进回执图例：强（与榜首同档）/ 中 / 弱。
+// 兜住两头：`-1`（指认 / 主体命中，词分为 0 也算最强证据）归「强」；`≥2` 一律归「弱」
+// （档号上限无界，库大时能到 3、4）。非有限数 / 缺失一律返回空串 = 这一条不给档，
+// 由调用方把整个字段省掉——宁可不给，也不许编一个「强」出来。
+function bandLabelOf(band) {
+  if (typeof band !== "number" || !Number.isFinite(band)) return "";
+  if (band <= 0) return "强";
+  if (band === 1) return "中";
+  return "弱";
+}
+
 // 按证据分档：先按词分排，再从头扫，凡是掉到本档锚点 85% 以下就开新档。
 // 档号升序即证据强度降序；权重只在同档内比较，跨档永远不许越级。
 // [macro-fusion 0.2.165] 回执裁剪的唯一落点：按 band 收口，最少 RESULT_MIN_KEEP 条。
@@ -2838,6 +2849,9 @@ function trimByBand(hits, k, opts = {}) {
     delete h._ident;
     delete h._band;
     delete h._dense;
+    // [macro-memory 0.9.2 · W1] `_bandOut` 故意不在这里删（见 bandize 末尾的说明）：
+    // 它是档位唯一能活到回执层的出口，删了 W1 就白做。`_` 前缀保证它不会自己漏进
+    // 对外回执——回执字段是 `memory_search` 显式列的，多一个键也不会被 toString 带出去。
   }
   // [macro-fusion 0.2.167] 折掉的条数要跟着回执走：0.2.165 那道收口一直在切，
   // 但切完什么都不说——读者只看到「只给了 5 条」，不知道自己还少看了几条，
@@ -3185,6 +3199,13 @@ function bandize(hits, rawKey, limit = Infinity) {
     const h = hits[i];
     h._band = h._bandTmp;
     if (h.explain !== void 0) h.explain.band = h._band;
+    // [macro-memory 0.9.2 · W1] 档位得有一条活到回执层的路。
+    // `trimByBand`（下面 :2839 附近）出口会把 `_raw` / `_ident` / `_band` 一并删掉——那是内部字段，
+    // 该删。问题是档位本身是用户要看的：实测 `search(keepBand:false)` 与 `searchHybrid(...)` 两条路
+    // 回来的 hit 上 `_band` 全是 undefined，唯一活到序列化的是 `explain.band`，而 explain 只在
+    // explain=true 时才存在。于是另开一条不参与裁剪的出口 `_bandOut`，只在 bandize 这一处写。
+    // 键名带 `_` 前缀是内部约定（不进对外回执的字段表），回执层由 `memory_search` 显式取用。
+    h._bandOut = h._band;
     delete h._bandTmp;
   }
   return hits;
@@ -4872,7 +4893,12 @@ function search(query, docs, opts = {}) {
       ...dOf.status === void 0 ? {} : { status: dOf.status },
       ...dOf.source_session === void 0 ? {} : { source_session: dOf.source_session },
       // 分数取瘦对象上那份：它已经被标识符补分、层级意图、断言密度、现状仓改过，重算会把补分丢掉。
-      score: h.score
+      score: h.score,
+      // [macro-memory 0.9.2 · W1] 档位跟着水化走。`matHitOf` 是「整条重铺」，不补这一句，
+      // 瘦对象上算好的 `_bandOut` 就在这一步被扔掉（实测：keepBand 真、explain 假时，
+      // 回执上 `_bandOut` 恰好在 k 条上全缺）。两处 `_bandOut` 的写法必须同步，
+      // 由 `tools/probe-band.mjs` 的 B2 钉住。
+      ...h._bandOut === void 0 ? {} : { _bandOut: h._bandOut }
     };
   };
   // [macro-fusion 0.6.29] 下面两条 `_subj` / `_raw` 式子里的 `opts.identSubjBand === false` / `opts.identBand === false`
@@ -5233,11 +5259,15 @@ function search(query, docs, opts = {}) {
         const di = hdi[q];
         if (hdig[q] === 1) {
           // 现状仓那几条老路是从 `docs[di]` 整条 spread 出来的（没有 `_di`：水化时跳过）。
-          hits.push({ ...docs[di], _raw: hraw[q], cover: 0, score: hscore[q], ...haveBands ? { _band: hband[q] } : {} });
+          hits.push({ ...docs[di], _raw: hraw[q], cover: 0, score: hscore[q], ...haveBands ? { _band: hband[q], _bandOut: hband[q] } : {} });
         } else {
-          hits.push({ _subj: hsubj[q], _raw: hraw[q], id: docs[di].id, updated_at: docs[di].updated_at, score: hscore[q], _di: di, ...haveBands ? { _band: hband[q] } : {} });
+          hits.push({ _subj: hsubj[q], _raw: hraw[q], id: docs[di].id, updated_at: docs[di].updated_at, score: hscore[q], _di: di, ...haveBands ? { _band: hband[q], _bandOut: hband[q] } : {} });
         }
       }
+      // [macro-memory 0.9.2 · W1] 快路要自己补一句 `_bandOut`：这条路并不调 `bandize`，
+      // 档号是在上面“定档”一步直接算进 `hband[]` 缓冲的，物化时才挂上对象。不补这一句，
+      // 快路上的 `_bandOut` 永远是 undefined——而且不会报错：回执层只是安静地不出档位。
+      // 实测：`verify.mjs` 的 OR077 就是这样红的（瘦路回执与 explain 路逐字节不同）。
       fastDone = true;
     }
   }
@@ -5594,6 +5624,11 @@ function keywordHitScore(query, docs, opts = {}) {
   for (const h of out) {
     delete h._raw;
     delete h._ident;
+    // [macro-memory 0.9.2 · W1] 档号在这一层就已经算好了，但立刻被删——注入路的回执
+    // 就没法告诉模型「这条是硬证据还是碰巧含字」。要留就不能只留在这里：调用方
+    // （hitQueryOf）会把对象整个重铺成一个 8 字段的瘦对象，所以那边也要带一次。
+    // 用 `_bandOut` 而不复用 `_band`：`_band` 是 bandize 内部约定，别的分支还在用它判同档。
+    h._bandOut = h._band;
     if (!evReq) delete h._ev;
   }
   return out.slice(0, k);
@@ -6631,8 +6666,15 @@ function renderHitEntries(entries, o, query) {
     const proj = projectLabel(e.project)
     const rel = e.updated_at ? ` [${relativeTime(e.updated_at)}]` : ''
     const abs = e.updated_at ? ` ${new Date(e.updated_at).toISOString().slice(0, 16).replace('T', ' ')}` : ''
-    headLines.push(`[${proj} : ${e.level}] [${e.id}]${abs}${rel}`)
-    headLean.push(`[${proj} : ${e.level}] [${e.id}]${rel}`)
+    // [macro-memory 0.9.2 · W1] 档位进头行。放在 `: level` 之后、`]` 之前——
+    // 主人扫一眼就看得出「这条是硬证据还是碰巧含字」，而不用自己比分数。
+    // **缺档时一个字都不加**（`?? ''`）：老快照、手搓的 entries、别的调用方传的对象
+    // 都可能没有这个字段，头行必须与 0.9.1 逐位相同，否则一整批既有断言会红。
+    const bandTag = bandLabelOf(e.band) === '' ? '' : ` · ${bandLabelOf(e.band)}`
+    headLines.push(`[${proj} : ${e.level}${bandTag}] [${e.id}]${abs}${rel}`)
+    headLean.push(`[${proj} : ${e.level}${bandTag}] [${e.id}]${rel}`)
+    // 最瘦一档不放档位：这一档存在的理由是「project 名太长时先让它让位」，档位是
+    // 锦上添花的信息，跟 project 抢位置不划算——名字长到要瘦身时，省下的每一字都算数。
     headLeanest.push(`[${e.level}] [${e.id}]${rel}`)
   }
   if (!(cap > 0) && !(bodyMax > 0)) {
@@ -6833,6 +6875,10 @@ function hitQuery(db, workspace, sessionId, userText, o, dir) {
     // share = 命中词里最泛那条的库内占比。字面兜底的路没有词面可数，按 n=0 交上去。
     const ev = h._ev ?? { n: 0, cover: 0, share: 1 };
     delete h._ev;
+    // [macro-memory 0.9.2 · W1] 注意：这里**故意不带 band**。分档可见的对象是工具回执
+    // （memory_search），而注入路径是每一轮都要进上下文的：每条多一个·强就是
+    // 常驻开销，而注入路径不做强弱推荐（那是 memory_search 的职责）。
+    // 判据：probe-floor 的 F3——关闸后正文必须与旧渲染器逐字相同。
     return { id: h.id, level: h.level, content: row?.content ?? h.content, project: row?.project ?? null, updated_at: row?.updated_at ?? null, score: h.score, evidence: ev };
   });
 }
@@ -7855,6 +7901,7 @@ function searchTool(dir) {
                 keywords: { type: "array", items: { type: "string" }, description: T("memory_search.out.hits.keywords") },
                 project: { type: "string", description: T("memory_search.out.hits.project") },
                 score: { type: "number" },
+                band: { type: "string", enum: ["\u5F3A", "\u4E2D", "\u5F31"] },
                 updated_at: { type: "number", description: T("memory_search.out.hits.updated_at") },
                 explain: {
                   type: "object",
@@ -7908,7 +7955,9 @@ function searchTool(dir) {
           const proj = `${projectLabel(h.project)} : ${String(h.level ?? "")}`;
           const rel = relativeTime(h.updated_at ?? null);
           const day = h.day ? ` \u00B7 ${h.day}` : "";
-          lines.push(`[${String(hi + 1)}] [${proj}] [${String(h.id ?? "")}] [${rel}${day}] \u5173\u4E8E\uFF1A${about}`);
+          // [0.9.2 W1] 缺档不加；入参是档号。
+          const bandTag = bandLabelOf(h._band) === "" ? "" : ` \u00B7 ${bandLabelOf(h._band)}`;
+          lines.push(`[${String(hi + 1)}] [${proj}${bandTag}] [${String(h.id ?? "")}] [${rel}${day}] \u5173\u4E8E\uFF1A${about}`);
           const ctx = h.context ?? null;
           if (ctx !== null) for (const it of ctx.before ?? []) {
             const ln = ctxLine("\u2191", it);
@@ -8174,7 +8223,13 @@ function searchTool(dir) {
         note,
         hits: reordered.map((h) => {
           const row = byId.get(h.id);
-          return {
+          // [macro-memory 0.9.2 · W1] 档号可能挂在两个地方：词法直出时是 `h._bandOut`；
+          // 稠密救援（`rescueByDense`）捞回来的条目是新造的对象，按 `h.band` 带出来的
+          // 是主键（`docs[di].band`，这里恒为 undefined）——所以两条都认，先 `_bandOut`
+          // 后 `band`，都没有就当没有。只认一条会在「救援路径」上静默整批掉档，而那条路
+          // 恰恰是「词法没把握」的难题目，最需要档位说明证据强弱。
+          const bandRaw = h._bandOut === void 0 ? h.band : h._bandOut;
+          const rec = {
             id: h.id,
             level: h.level,
             title: h.title ?? "",
@@ -8185,6 +8240,13 @@ function searchTool(dir) {
             keywords: row?.keywords ?? [],
             project: row?.project ?? "",
             score: Math.round(h.score * 100) / 100,
+            // [macro-memory 0.9.2 · W1] 分档还给回执。档号在 bandize 那一刻就算好了
+            // （`_bandOut`，见 bandize 末尾与 matHitOf 里的说明），这里只是翻译成人话。
+            // 值域实测不是 1|2|3：**从 0 起**（0 = 与榜首同档），`-1` 是「指认 / 主体命中」
+            // 这个特例（问的正是这条 id，词分为 0 也算最强证据），上限无界。
+            // 所以三档要兜住两头：`-1` 归「强」，`≥2` 归「弱」。
+            // 档号缺失时整个字段不出现——宁可不给，也不许编一个「强」出来。
+            ...bandLabelOf(bandRaw) === "" ? {} : { band: bandLabelOf(bandRaw) },
             updated_at: h.updated_at ?? 0,
             // 可解释检索（#51）：explain=true 时附分项得分。状态过滤是检索前的二值
             // 过滤、不进打分——这里补 status 字段让分解完整。
@@ -8199,6 +8261,19 @@ function searchTool(dir) {
               }
             } : {}
           };
+          // [macro-memory 0.9.2 · W1 修正] 渲染那一步还要再用一次**档号**（`bandLabelOf`
+          // 吃档号、不吃人话；`renderHitEntries` 那条注入路径传的也是档号）。可这个键
+          // 绝不能出现在对外回执里——`JSON.stringify` 会把它带出去，一整批序列化断言
+          // 和用户看到的 JSON 都会被污染（踩过一次：写成可枚举的 `_band` 立刻被 B6f 抓到）。
+          // 所以挂成**不可枚举**属性：`JSON.stringify` / `Object.keys` / 展开都看不见它，
+          // 只有直接按名读（`h._band`）能拿到，正好只给同模块的 render 用。
+          if (bandLabelOf(bandRaw) !== "") {
+            try {
+              Object.defineProperty(rec, "_band", { value: bandRaw, enumerable: false, configurable: true, writable: true });
+            } catch {
+            }
+          }
+          return rec;
         })
       };
     },
@@ -13267,6 +13342,12 @@ async function searchHybrid(query, docs, opts = {}) {
   return trimByBand(fuseDenseHits(lex, denseRes, docs, opts), opts.k, opts);
 }
 
+// [macro-memory 0.9.2 · W1] 为什么要导出 searchTool：文本层只有它能造出来。execute() 只回 note/hits，
+// 没有 text；registerMemoryTools 交出的对象只带 name/description/parameters/output/execute/presentCall，没有 render（render
+// 挂在 output.render 上，由宿主自己调）。探针要判「用户看得见档位」就必须亲手调一次 render，
+// 否则只能读一个永远 undefined 的字段，判据永远假绿。
+// 注意：这段注释故意放在 export 块外面——块内写不得花括号， verify 的 OR095 用 /export\s*\{[^}]*\bxxx\b/
+// 核导出表，一个 } 就把正则提前截断ÿ07（上一版踩过：四件导出全报 false）。
 export {
   CONFIG_DEFAULTS,
   clearDenseCache,
@@ -13305,6 +13386,7 @@ export {
   budgetText,
   injectTermsOf,
   renderHitEntries,
+  searchTool,
   splitSentsOf,
   squeezeBody,
   INJECT_BODY_CAP,

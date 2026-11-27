@@ -19,3 +19,7 @@ _*.mjs
 *.db-wal
 *.db-shm
 coverage/
+
+# 仓库外评测数据与产物（身份说明见 _bench/locomo/README.md）
+_bench/
+!_bench/**/README.md
