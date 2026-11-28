@@ -157,8 +157,17 @@ if (steps.length === 0) {
 
 const say = (line) => (json ? process.stderr.write(`${line}\n`) : console.log(line))
 
-/** 数一支脚本的断言条数：统一数行首 `PASS`（十支里有八支这么打，另两支只打 ALL PASS）。 */
-const countPass = (text) => (text.match(/^PASS/gm) ?? []).length
+/**
+ * 数一支脚本的断言条数：统一数行首 `PASS` 与 `WARN`（十支里有八支这么打，另两支只打 ALL PASS）。
+ *
+ * 为什么 `WARN` 也算一条（0.17.0 · W3 收口）：
+ * 以前只数 `PASS`，于是**同一份代码换一棵树就数出不同条数**——`tools/doctor.mjs` 的「假现场①」
+ * 在带记忆的树上打 `PASS … 2410 条`、在仓库自带的空库上打 `WARN … 库在但 0 条`，
+ * 基线记哪个数都得让另一棵树报「断言数回退」。`WARN` 本来就是一条**跑过并且给出了判定**的断言
+ * （判据执行了，只是结果值得看一眼），把它排掉等于让「库里有几条」这种运行时状态参与断言记账，
+ * 而记账必须只反映代码。数 `PASS|WARN` 之后两棵树都数出同一个数，基线才有意义。
+ */
+const countPass = (text) => (text.match(/^(?:PASS|WARN)/gm) ?? []).length
 
 const BASELINES = join(root, 'tools', 'baselines.json')
 const baselines = existsSync(BASELINES) ? JSON.parse(readFileSync(BASELINES, 'utf8')) : { counts: {} }

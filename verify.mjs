@@ -604,7 +604,15 @@ function makeHostCtx() {
 {
   const checkAll = readFileSync(join(root, 'tools', 'check-all.mjs'), 'utf8')
   const doctorSrc = readFileSync(join(root, 'tools', 'doctor.mjs'), 'utf8')
-  check('基线: check-all 会数断言条数', /const countPass = \(text\) =>/.test(checkAll) && checkAll.includes('/^PASS/gm'))
+  // 0.17.0 · W3 收口：`WARN` 也算一条断言。以前只数 `^PASS`，于是 doctor 的「假现场①」在带记忆的树上
+  // 打 PASS、在仓库自带空库上打 WARN，同一份代码两棵树数出 170 / 169 两个数，基线记哪个都要让另一棵树
+  // 报「断言数回退」。判据改成数 `^(?:PASS|WARN)`，并要注释里写明「WARN 是跑过的断言」，防止有人把它删回去。
+  check(
+    '基线: check-all 会数断言条数（PASS 与 WARN 都算，条数才不随库里有几条漂）',
+    /const countPass = \(text\) =>/.test(checkAll) &&
+      checkAll.includes('/^(?:PASS|WARN)/gm') &&
+      checkAll.includes('本来就是一条'),
+  )
   check('基线: 读 tools/baselines.json', checkAll.includes("'baselines.json'") && checkAll.includes('const base = bl.counts?.[file]'))
   check('基线: 掉了判红（regressed 参与退出码）', /r\.pass < r\.base/.test(checkAll) && /process\.exit\(verdict \? 0 : 1\)/.test(checkAll))
   check('基线: 多了只提醒不判红', /r\.pass > r\.base/.test(checkAll) && checkAll.includes('确认后 --update-baselines'))
