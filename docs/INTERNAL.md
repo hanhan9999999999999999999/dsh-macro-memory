@@ -16151,6 +16151,30 @@ score += 0.25 × 榜首分      // ANSWER_TYPE_W = 0.25，用榜首分做单位
 
 **踩的坑**：第一版只从 `docs` 建 id→正文的 Map，纯函数调用方只给 `hits` 时全员被跳过（Q1 报 `plan 10 / list 10`，一分没加）。改成「Map 里没有就退回 hit 自己」，与 `proximityPrior` 读 `h.content` 的口径对齐。
 
+### F29 · 本地题库 v2 与「组内可答」闸（0.19.0；尺子反过来改引擎参数）
+
+**做了什么**：`bench/zh-local.json` 8 组 17 题 → **12 组 26 题**。新组：`structure`（`s-engine` / `s-tools` / `s-docs` + 1 噪声，3 题）、`archive`（`a-history` / `a-live`，2 题）、`metric`（`m-local` / `m-locomo`，2 题）、`safety`（`sf-paths` / `sf-restart`，2 题）。读数 **0.9615 / 1.0000 / 0.9706→0.9808**。
+
+**两个自己踩的坑**：
+
+1. `level-pref` 的第二题与噪声 `nz19` 都是对的（「批量删除先停」）。尺子把「两个都对」记成失败 → 题换成只在 `pref-2` 里出现的「不许擅自重启 DSH」，噪声 `nz18` 改成「会话互不干扰」（它原来与 `pref-2` 逐字撞了 11 个字）。
+2. `temporal` 的答案在**两文档小库**上翻不过来：`orderPrior` 的加分量是 `ORDER_W × 榜首分`，`0.90 + 0.6×2.44 = 2.36 < 2.44`。比例加分的量纲依附于榜首，库越小、榜首越小，加分量越不够。**0.65 是临界值，取 0.7**：小库 2.61 > 2.44，26 题读数不变，LoCoMo 逐位不变。
+
+**新闸 L8「组内可答」**（`tools/probe-local-bench.mjs`）：
+
+```js
+for (const g of groups) for (const q of g.qs) {
+  const hits = engine.search(q.q, g.docs, { k: 5 })       // 只用本组条目，不混 noise
+  if (!q.gold.includes(hits[0]?.id)) soloMiss.push(...)   // 金标不是 #1 就红
+}
+```
+
+意义有两层：①加题时的筛子——组内都答不上来的题，问题在题而不在引擎；②定参时的探针——它当场发现 `ORDER_W` 在小库上不够。闸 7 → 8 条，L1 规模与 L3 地板（`hit@1 ≥ 0.92`）同轮更新。
+
+**留下的靶子**：`structure`「读数和断言分别用哪些脚本」，金标 `s-tools`（枚举四类工具）败给噪声 `nz12`（只讲 `verify.mjs` 的 MT068 计数），4.93 对 4.88，差 1%。下一段的方向：问句里有「哪些 / 分别 / 各」这类枚举意图时，正文里枚举了多个候选的那条该加分——与 F28 同形（意图闸 + 加而不乘），但判据要先想清楚「怎么算枚举」（反引号标识符个数 / 顿号分句数）。
+
+**没做的**：不给题库加时间维度（「三个月前的备份策略」这类），因为引擎没有时间衰减的读口，加了只会红；也不把 known 段并进 groups（`synonym` 还没接上，并进去等于把地板拉低）。
+
 ### PLAN-MAC · mac 适配（0.19.0；把旧版基座的同类改动按当前代码重做）
 
 **起点**：参考树 `macro memory 0.4mac适配改版\dsh-macro-memory-main` 与当前仓逐文件比对后，只有两份文件是它独有（`lib/core/daemon.js`，外加一支专测 daemon 的探针；本仓未收那支探针，判据直接并进 `probe-mac`），其余 mac 相关文件两树都有但内容有差。所以这一轮不是「搬文件」，是**按当前版本的 serve/client/trust/engine 重做同等能力**——旧版的 `serve` 还没有 UDS 双通、`bin` 还没有 `ui` 子命令，照抄会把这些年补的判据一起退回去。

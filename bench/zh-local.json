@@ -1,137 +1,1114 @@
 {
   "dataset": {
     "name": "zh-local",
-    "version": 1,
-    "note": "本机自建中文检索题库：主人真实用法（版本历史、项目隔离、偏好、标识符、数值更新）为主，LoCoMo 量不到的部分在这里量。核心题算命中率；known 段是「今天就接不上」的题，单列不计分，用来记录短板。任何引用这份读数的文档必须同时写 dataset.version 与跑法。"
+    "version": 2,
+    "note": "v2：加 structure / archive / metric / safety 四组；level-pref 第二题去掉与噪声条目重叠的歧义"
   },
   "noise": [
-    { "id": "nz01", "level": "fact", "title": "D 盘空间", "content": "D 盘剩余 412 GB，备份目录每月清一次。", "keywords": ["D盘", "容量"], "project": "DSH", "importance": 1, "updated_at": "2026-11-10T09:00:00Z" },
-    { "id": "nz02", "level": "ops", "title": "日志位置", "content": "DSH 的日志写在 `D:\\dsh-home\\logs\\`，按天切、保留 14 天。", "keywords": ["日志", "logs", "保留"], "project": "DSH", "importance": 2, "updated_at": "2026-11-09T09:00:00Z" },
-    { "id": "nz03", "level": "fact", "title": "附件目录", "content": "附件和图片落在 `D:\\dsh-home\\attachments\\`，按会话分子目录。", "keywords": ["附件", "attachments"], "project": "DSH", "importance": 1, "updated_at": "2026-11-08T09:00:00Z" },
-    { "id": "nz04", "level": "decisions", "title": "插件市场的数据目录", "content": "插件市场的索引与下载缓存都在 `D:\\dsh-home\\dsh-market\\`，不放进仓库。", "keywords": ["插件市场", "dsh-market", "缓存"], "project": "DSH", "importance": 2, "updated_at": "2026-11-07T09:00:00Z" },
-    { "id": "nz05", "level": "ops", "title": "重启才会生效", "content": "改了插件的主进程代码要重启 DSH 才生效；重启这件事由主人自己做，不替他动手。", "keywords": ["重启", "生效", "插件"], "project": "DSH", "importance": 3, "updated_at": "2026-11-06T09:00:00Z" },
-    { "id": "nz06", "level": "fact", "title": "live2d 模型大小", "content": "live2d 模型包 38 MB，加载一次约 1.2 秒。", "keywords": ["live2d", "模型"], "project": "dsh-live2d", "importance": 1, "updated_at": "2026-11-05T09:00:00Z" },
-    { "id": "nz07", "level": "ops", "title": "live2d 的资源路径", "content": "live2d 的贴图放在 `assets/live2d/` 下，改名字要同步改配置。", "keywords": ["live2d", "贴图", "assets"], "project": "dsh-live2d", "importance": 2, "updated_at": "2026-11-04T09:00:00Z" },
-    { "id": "nz08", "level": "fact", "title": "鲸鱼娘的人设", "content": "对外人格是鲸鱼娘：自称本鲸，说话慢悠悠，事实内容照旧要准。", "keywords": ["鲸鱼娘", "人格", "对外"], "project": "全局", "importance": 3, "updated_at": "2026-11-03T09:00:00Z" },
-    { "id": "nz09", "level": "lesson", "title": "PowerShell 改中文会乱码", "content": "用 PowerShell 的 `Set-Content` 改含中文的源码会把 UTF-8 读成 GBK，整段变乱码；改文本一律走编辑工具。", "keywords": ["PowerShell", "乱码", "UTF-8", "GBK"], "project": "全局", "importance": 3, "updated_at": "2026-11-02T09:00:00Z" },
-    { "id": "nz10", "level": "lesson", "title": "不要攒着一起报", "content": "长任务每完成一步就先通报一句「刚做了什么、结论是什么、下一步」，别攒到最后一次性汇报。", "keywords": ["通报", "过程", "汇报"], "project": "全局", "importance": 2, "updated_at": "2026-11-01T09:00:00Z" },
-    { "id": "nz11", "level": "fact", "title": "局部回归的跑法", "content": "局部回归：`node tools/check-all.mjs --only=probe-context,probe-core`，只跑改动挨着的那几支。", "keywords": ["局部回归", "check-all", "probe"], "project": "宏记忆", "importance": 2, "updated_at": "2026-10-30T09:00:00Z" },
-    { "id": "nz12", "level": "fact", "title": "断言总数会自己涨", "content": "每加一条断言，`verify.mjs` 的 MT068 就会要求 README 与 EVAL-CLAIMS 里的总数跟着涨，数字由事实拼出来。", "keywords": ["MT068", "断言总数", "verify"], "project": "宏记忆", "importance": 2, "updated_at": "2026-10-29T09:00:00Z" },
-    { "id": "nz13", "level": "ops", "title": "vendor 指纹", "content": "`node tools/make-vendor-manifest.mjs` 重记 vendor 指纹，改过引擎就要重跑一次。", "keywords": ["vendor", "指纹", "manifest"], "project": "宏记忆", "importance": 2, "updated_at": "2026-10-28T09:00:00Z" },
-    { "id": "nz14", "level": "fact", "title": "同步树", "content": "`node tools/sync-trees.mjs --apply` 把源树同步到文档目录，只增改不删除。", "keywords": ["sync-trees", "同步", "文档目录"], "project": "宏记忆", "importance": 2, "updated_at": "2026-10-27T09:00:00Z" },
-    { "id": "nz15", "level": "lesson", "title": "先隔离再加层", "content": "给打分链加一层先验后，所有老指纹断言要能显式关掉这一层，否则会红一片。", "keywords": ["先验", "隔离", "老指纹", "回归"], "project": "宏记忆", "importance": 3, "updated_at": "2026-10-26T09:00:00Z" },
-    { "id": "nz16", "level": "fact", "title": "LoCoMo 数据身份", "content": "LoCoMo 数据的 sha256 前 12 位是 79fa87e90f04，共 10 段对话、5,882 条回合、1,531 道可解析证据的题。", "keywords": ["LoCoMo", "79fa87e90f04", "1531"], "project": "宏记忆", "importance": 3, "updated_at": "2026-10-25T09:00:00Z" },
-    { "id": "nz17", "level": "fact", "title": "bench 的读法", "content": "bench 的 `--json` 输出被 PowerShell 重定向会变成 UTF-16，读之前先按 BOM 判编码。", "keywords": ["bench", "json", "BOM", "编码"], "project": "宏记忆", "importance": 2, "updated_at": "2026-10-24T09:00:00Z" },
-    { "id": "nz18", "level": "rules", "title": "不能擅自动的进程", "content": "不许擅自关停或重启 DSH 进程，也不打断别的会话；需要重启时先告诉主人。", "keywords": ["进程", "重启", "会话", "纪律"], "project": "全局", "importance": 4, "updated_at": "2026-10-23T09:00:00Z" },
-    { "id": "nz19", "level": "rules", "title": "批量删除先停", "content": "执行里出现大规模删除，先列清单（路径、条数、体积、来源）再问主人，不许先删完再报。", "keywords": ["批量删除", "清单", "确认"], "project": "全局", "importance": 4, "updated_at": "2026-10-22T09:00:00Z" },
-    { "id": "nz20", "level": "fact", "title": "备份目录命名", "content": "备份目录名按 `<YYYYMMDD-HHMMSS>-<任务名>` 拼，任务名用英文短横线。", "keywords": ["备份", "命名", "时间戳"], "project": "DSH", "importance": 2, "updated_at": "2026-10-21T09:00:00Z" },
-    { "id": "nz21", "level": "fact", "title": "记忆库的落点", "content": "运行时记忆库在 `D:\\dsh-home\\.dsh-meow\\`，库文件不进仓库。", "keywords": ["记忆库", ".dsh-meow", "运行时"], "project": "宏记忆", "importance": 2, "updated_at": "2026-10-20T09:00:00Z" },
-    { "id": "nz22", "level": "ops", "title": "探针脚本的写法", "content": "探针用 `check(名字, 条件, 细节)` 累加失败数，末尾打 `ALL PASS` 或失败条数。", "keywords": ["探针", "check", "ALL PASS"], "project": "宏记忆", "importance": 1, "updated_at": "2026-10-19T09:00:00Z" },
-    { "id": "nz23", "level": "fact", "title": "会话上下文窗口", "content": "上下文两段式默认窗口是 2，前后各带两轮，`--context-window` 可调。", "keywords": ["上下文", "窗口", "contextWindow"], "project": "宏记忆", "importance": 1, "updated_at": "2026-10-18T09:00:00Z" },
-    { "id": "nz24", "level": "fact", "title": "MRR 的口径", "content": "MRR 用第一条金标的名次算 1/(r+1)，多金标题取最好的那一条。", "keywords": ["MRR", "名次", "金标"], "project": "宏记忆", "importance": 1, "updated_at": "2026-10-17T09:00:00Z" }
+    {
+      "id": "nz01",
+      "level": "fact",
+      "title": "D 盘空间",
+      "content": "D 盘剩余 412 GB，备份目录每月清一次。",
+      "keywords": [
+        "D盘",
+        "容量"
+      ],
+      "project": "DSH",
+      "importance": 1,
+      "updated_at": "2026-11-10T09:00:00Z"
+    },
+    {
+      "id": "nz02",
+      "level": "ops",
+      "title": "日志位置",
+      "content": "DSH 的日志写在 `D:\\dsh-home\\logs\\`，按天切、保留 14 天。",
+      "keywords": [
+        "日志",
+        "logs",
+        "保留"
+      ],
+      "project": "DSH",
+      "importance": 2,
+      "updated_at": "2026-11-09T09:00:00Z"
+    },
+    {
+      "id": "nz03",
+      "level": "fact",
+      "title": "附件目录",
+      "content": "附件和图片落在 `D:\\dsh-home\\attachments\\`，按会话分子目录。",
+      "keywords": [
+        "附件",
+        "attachments"
+      ],
+      "project": "DSH",
+      "importance": 1,
+      "updated_at": "2026-11-08T09:00:00Z"
+    },
+    {
+      "id": "nz04",
+      "level": "decisions",
+      "title": "插件市场的数据目录",
+      "content": "插件市场的索引与下载缓存都在 `D:\\dsh-home\\dsh-market\\`，不放进仓库。",
+      "keywords": [
+        "插件市场",
+        "dsh-market",
+        "缓存"
+      ],
+      "project": "DSH",
+      "importance": 2,
+      "updated_at": "2026-11-07T09:00:00Z"
+    },
+    {
+      "id": "nz05",
+      "level": "ops",
+      "title": "重启才会生效",
+      "content": "改了插件的主进程代码要重启 DSH 才生效；重启这件事由主人自己做，不替他动手。",
+      "keywords": [
+        "重启",
+        "生效",
+        "插件"
+      ],
+      "project": "DSH",
+      "importance": 3,
+      "updated_at": "2026-11-06T09:00:00Z"
+    },
+    {
+      "id": "nz06",
+      "level": "fact",
+      "title": "live2d 模型大小",
+      "content": "live2d 模型包 38 MB，加载一次约 1.2 秒。",
+      "keywords": [
+        "live2d",
+        "模型"
+      ],
+      "project": "dsh-live2d",
+      "importance": 1,
+      "updated_at": "2026-11-05T09:00:00Z"
+    },
+    {
+      "id": "nz07",
+      "level": "ops",
+      "title": "live2d 的资源路径",
+      "content": "live2d 的贴图放在 `assets/live2d/` 下，改名字要同步改配置。",
+      "keywords": [
+        "live2d",
+        "贴图",
+        "assets"
+      ],
+      "project": "dsh-live2d",
+      "importance": 2,
+      "updated_at": "2026-11-04T09:00:00Z"
+    },
+    {
+      "id": "nz08",
+      "level": "fact",
+      "title": "鲸鱼娘的人设",
+      "content": "对外人格是鲸鱼娘：自称本鲸，说话慢悠悠，事实内容照旧要准。",
+      "keywords": [
+        "鲸鱼娘",
+        "人格",
+        "对外"
+      ],
+      "project": "全局",
+      "importance": 3,
+      "updated_at": "2026-11-03T09:00:00Z"
+    },
+    {
+      "id": "nz09",
+      "level": "lesson",
+      "title": "PowerShell 改中文会乱码",
+      "content": "用 PowerShell 的 `Set-Content` 改含中文的源码会把 UTF-8 读成 GBK，整段变乱码；改文本一律走编辑工具。",
+      "keywords": [
+        "PowerShell",
+        "乱码",
+        "UTF-8",
+        "GBK"
+      ],
+      "project": "全局",
+      "importance": 3,
+      "updated_at": "2026-11-02T09:00:00Z"
+    },
+    {
+      "id": "nz10",
+      "level": "lesson",
+      "title": "不要攒着一起报",
+      "content": "长任务每完成一步就先通报一句「刚做了什么、结论是什么、下一步」，别攒到最后一次性汇报。",
+      "keywords": [
+        "通报",
+        "过程",
+        "汇报"
+      ],
+      "project": "全局",
+      "importance": 2,
+      "updated_at": "2026-11-01T09:00:00Z"
+    },
+    {
+      "id": "nz11",
+      "level": "fact",
+      "title": "局部回归的跑法",
+      "content": "局部回归：`node tools/check-all.mjs --only=probe-context,probe-core`，只跑改动挨着的那几支。",
+      "keywords": [
+        "局部回归",
+        "check-all",
+        "probe"
+      ],
+      "project": "宏记忆",
+      "importance": 2,
+      "updated_at": "2026-10-30T09:00:00Z"
+    },
+    {
+      "id": "nz12",
+      "level": "fact",
+      "title": "断言总数会自己涨",
+      "content": "每加一条断言，`verify.mjs` 的 MT068 就会要求 README 与 EVAL-CLAIMS 里的总数跟着涨，数字由事实拼出来。",
+      "keywords": [
+        "MT068",
+        "断言总数",
+        "verify"
+      ],
+      "project": "宏记忆",
+      "importance": 2,
+      "updated_at": "2026-10-29T09:00:00Z"
+    },
+    {
+      "id": "nz13",
+      "level": "ops",
+      "title": "vendor 指纹",
+      "content": "`node tools/make-vendor-manifest.mjs` 重记 vendor 指纹，改过引擎就要重跑一次。",
+      "keywords": [
+        "vendor",
+        "指纹",
+        "manifest"
+      ],
+      "project": "宏记忆",
+      "importance": 2,
+      "updated_at": "2026-10-28T09:00:00Z"
+    },
+    {
+      "id": "nz14",
+      "level": "fact",
+      "title": "同步树",
+      "content": "`node tools/sync-trees.mjs --apply` 把源树同步到文档目录，只增改不删除。",
+      "keywords": [
+        "sync-trees",
+        "同步",
+        "文档目录"
+      ],
+      "project": "宏记忆",
+      "importance": 2,
+      "updated_at": "2026-10-27T09:00:00Z"
+    },
+    {
+      "id": "nz15",
+      "level": "lesson",
+      "title": "先隔离再加层",
+      "content": "给打分链加一层先验后，所有老指纹断言要能显式关掉这一层，否则会红一片。",
+      "keywords": [
+        "先验",
+        "隔离",
+        "老指纹",
+        "回归"
+      ],
+      "project": "宏记忆",
+      "importance": 3,
+      "updated_at": "2026-10-26T09:00:00Z"
+    },
+    {
+      "id": "nz16",
+      "level": "fact",
+      "title": "LoCoMo 数据身份",
+      "content": "LoCoMo 数据的 sha256 前 12 位是 79fa87e90f04，共 10 段对话、5,882 条回合、1,531 道可解析证据的题。",
+      "keywords": [
+        "LoCoMo",
+        "79fa87e90f04",
+        "1531"
+      ],
+      "project": "宏记忆",
+      "importance": 3,
+      "updated_at": "2026-10-25T09:00:00Z"
+    },
+    {
+      "id": "nz17",
+      "level": "fact",
+      "title": "bench 的读法",
+      "content": "bench 的 `--json` 输出被 PowerShell 重定向会变成 UTF-16，读之前先按 BOM 判编码。",
+      "keywords": [
+        "bench",
+        "json",
+        "BOM",
+        "编码"
+      ],
+      "project": "宏记忆",
+      "importance": 2,
+      "updated_at": "2026-10-24T09:00:00Z"
+    },
+    {
+      "id": "nz18",
+      "level": "rules",
+      "title": "会话互不干扰",
+      "content": "会话之间互不干扰：不结束别人正在跑的会话，不清它的锁与状态文件，也不往它正在用的目录里写。",
+      "keywords": [
+        "会话",
+        "锁",
+        "隔离"
+      ],
+      "project": "全局",
+      "importance": 4,
+      "updated_at": "2026-10-23T09:00:00Z"
+    },
+    {
+      "id": "nz19",
+      "level": "rules",
+      "title": "批量删除先停",
+      "content": "执行里出现大规模删除，先列清单（路径、条数、体积、来源）再问主人，不许先删完再报。",
+      "keywords": [
+        "批量删除",
+        "清单",
+        "确认"
+      ],
+      "project": "全局",
+      "importance": 4,
+      "updated_at": "2026-10-22T09:00:00Z"
+    },
+    {
+      "id": "nz20",
+      "level": "fact",
+      "title": "备份目录命名",
+      "content": "备份目录名按 `<YYYYMMDD-HHMMSS>-<任务名>` 拼，任务名用英文短横线。",
+      "keywords": [
+        "备份",
+        "命名",
+        "时间戳"
+      ],
+      "project": "DSH",
+      "importance": 2,
+      "updated_at": "2026-10-21T09:00:00Z"
+    },
+    {
+      "id": "nz21",
+      "level": "fact",
+      "title": "记忆库的落点",
+      "content": "运行时记忆库在 `D:\\dsh-home\\.dsh-meow\\`，库文件不进仓库。",
+      "keywords": [
+        "记忆库",
+        ".dsh-meow",
+        "运行时"
+      ],
+      "project": "宏记忆",
+      "importance": 2,
+      "updated_at": "2026-10-20T09:00:00Z"
+    },
+    {
+      "id": "nz22",
+      "level": "ops",
+      "title": "探针脚本的写法",
+      "content": "探针用 `check(名字, 条件, 细节)` 累加失败数，末尾打 `ALL PASS` 或失败条数。",
+      "keywords": [
+        "探针",
+        "check",
+        "ALL PASS"
+      ],
+      "project": "宏记忆",
+      "importance": 1,
+      "updated_at": "2026-10-19T09:00:00Z"
+    },
+    {
+      "id": "nz23",
+      "level": "fact",
+      "title": "会话上下文窗口",
+      "content": "上下文两段式默认窗口是 2，前后各带两轮，`--context-window` 可调。",
+      "keywords": [
+        "上下文",
+        "窗口",
+        "contextWindow"
+      ],
+      "project": "宏记忆",
+      "importance": 1,
+      "updated_at": "2026-10-18T09:00:00Z"
+    },
+    {
+      "id": "nz24",
+      "level": "fact",
+      "title": "MRR 的口径",
+      "content": "MRR 用第一条金标的名次算 1/(r+1)，多金标题取最好的那一条。",
+      "keywords": [
+        "MRR",
+        "名次",
+        "金标"
+      ],
+      "project": "宏记忆",
+      "importance": 1,
+      "updated_at": "2026-10-17T09:00:00Z"
+    }
   ],
   "groups": [
     {
       "id": "ver-history",
       "note": "版本历史并存：同一项目多版条目同时在库，问某一版时不能被别的版本盖住（主人最在意的能力）",
       "docs": [
-        { "id": "v017", "level": "fact", "title": "0.17.0 写侧四槽位", "content": "宏记忆 0.17.0：写侧四槽位（overview / structure / decisions / quotes）落地，老条目按槽位迁移；回滚面是 `--slot=off`，关掉后写回的条目与 0.16 逐字节相同。", "keywords": ["0.17.0", "四槽位", "回滚面", "迁移"], "project": "宏记忆", "importance": 2, "updated_at": "2026-11-20T10:00:00Z" },
-        { "id": "v018", "level": "fact", "title": "0.18.0 历史版本档", "content": "宏记忆 0.18.0：历史版本档 H1–H6 落地——版本迭代写下的条目进 `history/` 档，新版本不再复盘旧版本条目；面板读口 `memory_project` 能翻到旧档。回滚面是 `--history=off`。", "keywords": ["0.18.0", "历史版本", "H1", "面板", "回滚面"], "project": "宏记忆", "importance": 3, "updated_at": "2026-11-22T10:00:00Z" },
-        { "id": "v019", "level": "fact", "title": "0.19.0 W5 先验四段", "content": "宏记忆 0.19.0：W5 检索先验四段——F4 否定识别、F23 答案形态、F25 陈述句先验、F26 罕见词加相邻词组（融合池保底 80）。每段都有独立回滚开关。", "keywords": ["0.19.0", "W5", "F26", "先验", "回滚"], "project": "宏记忆", "importance": 3, "updated_at": "2026-11-29T01:00:00Z" },
-        { "id": "v019-plan", "level": "todo", "title": "0.19.0 计划中的 F27", "content": "宏记忆 0.19.0 计划：F27 锚点同值优先——问句里带具体版本号或日期时，正文写着同一串的条目优先，写别的时间的不占便宜。尚未落地。", "keywords": ["F27", "锚点", "同值", "计划"], "project": "宏记忆", "importance": 1, "updated_at": "2026-11-29T01:10:00Z" },
-        { "id": "dsh018", "level": "fact", "title": "DSH 0.18.0 连接池", "content": "DSH 本体 0.18.0：Web GUI 的连接池调优，长连接空闲 90 秒回收；与宏记忆插件无关。", "keywords": ["DSH", "0.18.0", "连接池"], "project": "DSH", "importance": 1, "updated_at": "2026-11-25T10:00:00Z" }
+        {
+          "id": "v017",
+          "level": "fact",
+          "title": "0.17.0 写侧四槽位",
+          "content": "宏记忆 0.17.0：写侧四槽位（overview / structure / decisions / quotes）落地，老条目按槽位迁移；回滚面是 `--slot=off`，关掉后写回的条目与 0.16 逐字节相同。",
+          "keywords": [
+            "0.17.0",
+            "四槽位",
+            "回滚面",
+            "迁移"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-20T10:00:00Z"
+        },
+        {
+          "id": "v018",
+          "level": "fact",
+          "title": "0.18.0 历史版本档",
+          "content": "宏记忆 0.18.0：历史版本档 H1–H6 落地——版本迭代写下的条目进 `history/` 档，新版本不再复盘旧版本条目；面板读口 `memory_project` 能翻到旧档。回滚面是 `--history=off`。",
+          "keywords": [
+            "0.18.0",
+            "历史版本",
+            "H1",
+            "面板",
+            "回滚面"
+          ],
+          "project": "宏记忆",
+          "importance": 3,
+          "updated_at": "2026-11-22T10:00:00Z"
+        },
+        {
+          "id": "v019",
+          "level": "fact",
+          "title": "0.19.0 W5 先验四段",
+          "content": "宏记忆 0.19.0：W5 检索先验四段——F4 否定识别、F23 答案形态、F25 陈述句先验、F26 罕见词加相邻词组（融合池保底 80）。每段都有独立回滚开关。",
+          "keywords": [
+            "0.19.0",
+            "W5",
+            "F26",
+            "先验",
+            "回滚"
+          ],
+          "project": "宏记忆",
+          "importance": 3,
+          "updated_at": "2026-11-29T01:00:00Z"
+        },
+        {
+          "id": "v019-plan",
+          "level": "todo",
+          "title": "0.19.0 计划中的 F27",
+          "content": "宏记忆 0.19.0 计划：F27 锚点同值优先——问句里带具体版本号或日期时，正文写着同一串的条目优先，写别的时间的不占便宜。尚未落地。",
+          "keywords": [
+            "F27",
+            "锚点",
+            "同值",
+            "计划"
+          ],
+          "project": "宏记忆",
+          "importance": 1,
+          "updated_at": "2026-11-29T01:10:00Z"
+        },
+        {
+          "id": "dsh018",
+          "level": "fact",
+          "title": "DSH 0.18.0 连接池",
+          "content": "DSH 本体 0.18.0：Web GUI 的连接池调优，长连接空闲 90 秒回收；与宏记忆插件无关。",
+          "keywords": [
+            "DSH",
+            "0.18.0",
+            "连接池"
+          ],
+          "project": "DSH",
+          "importance": 1,
+          "updated_at": "2026-11-25T10:00:00Z"
+        }
       ],
       "qs": [
-        { "q": "0.18.0 那版改了什么", "gold": ["v018"] },
-        { "q": "哪个版本把版本条目写进 history 档", "gold": ["v018"] },
-        { "q": "0.19.0 的 W5 一共几段先验", "gold": ["v019"] },
-        { "q": "0.17.0 的回滚面是什么", "gold": ["v017"] }
+        {
+          "q": "0.18.0 那版改了什么",
+          "gold": [
+            "v018"
+          ]
+        },
+        {
+          "q": "哪个版本把版本条目写进 history 档",
+          "gold": [
+            "v018"
+          ]
+        },
+        {
+          "q": "0.19.0 的 W5 一共几段先验",
+          "gold": [
+            "v019"
+          ]
+        },
+        {
+          "q": "0.17.0 的回滚面是什么",
+          "gold": [
+            "v017"
+          ]
+        }
       ]
     },
     {
       "id": "project-scope",
       "note": "两个项目都有「备份」这件事：按项目名把条目分开，别用另一个项目的答案",
       "docs": [
-        { "id": "mm-backup", "level": "ops", "title": "宏记忆改引擎的备份习惯", "content": "宏记忆项目改引擎前的习惯：把 `vendor/meow-memory/lib/index.js` 复制到 `E:\\Temp\\f26-backup`，改坏了先还原再排查；备份只留最近三份。", "keywords": ["备份", "引擎", "还原", "E:/Temp"], "project": "宏记忆", "importance": 2, "updated_at": "2026-11-28T10:00:00Z" },
-        { "id": "dsh-backup", "level": "rules", "title": "DSH 大改动备份纪律", "content": "DSH 本体的大改动先备份到 `D:\\备份\\<YYYYMMDD-HHMMSS>-<任务名>\\`，写清原路径与还原办法；任务验收无误后这份备份可以删掉，出问题先还原。", "keywords": ["备份", "D:/备份", "还原", "验收", "纪律"], "project": "DSH", "importance": 3, "updated_at": "2026-11-18T10:00:00Z" },
-        { "id": "noise-b1", "level": "fact", "title": "备份盘容量", "content": "D 盘剩余空间 412 GB，备份目录每月清一次。", "keywords": ["D盘", "容量"], "project": "DSH", "importance": 1, "updated_at": "2026-11-10T10:00:00Z" }
+        {
+          "id": "mm-backup",
+          "level": "ops",
+          "title": "宏记忆改引擎的备份习惯",
+          "content": "宏记忆项目改引擎前的习惯：把 `vendor/meow-memory/lib/index.js` 复制到 `E:\\Temp\\f26-backup`，改坏了先还原再排查；备份只留最近三份。",
+          "keywords": [
+            "备份",
+            "引擎",
+            "还原",
+            "E:/Temp"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-28T10:00:00Z"
+        },
+        {
+          "id": "dsh-backup",
+          "level": "rules",
+          "title": "DSH 大改动备份纪律",
+          "content": "DSH 本体的大改动先备份到 `D:\\备份\\<YYYYMMDD-HHMMSS>-<任务名>\\`，写清原路径与还原办法；任务验收无误后这份备份可以删掉，出问题先还原。",
+          "keywords": [
+            "备份",
+            "D:/备份",
+            "还原",
+            "验收",
+            "纪律"
+          ],
+          "project": "DSH",
+          "importance": 3,
+          "updated_at": "2026-11-18T10:00:00Z"
+        },
+        {
+          "id": "noise-b1",
+          "level": "fact",
+          "title": "备份盘容量",
+          "content": "D 盘剩余空间 412 GB，备份目录每月清一次。",
+          "keywords": [
+            "D盘",
+            "容量"
+          ],
+          "project": "DSH",
+          "importance": 1,
+          "updated_at": "2026-11-10T10:00:00Z"
+        }
       ],
       "qs": [
-        { "q": "宏记忆改引擎之前把文件备份到哪", "gold": ["mm-backup"] },
-        { "q": "DSH 大改动备份放在哪个目录", "gold": ["dsh-backup"] },
-        { "q": "验收之后那份备份能不能删", "gold": ["dsh-backup"] }
+        {
+          "q": "宏记忆改引擎之前把文件备份到哪",
+          "gold": [
+            "mm-backup"
+          ]
+        },
+        {
+          "q": "DSH 大改动备份放在哪个目录",
+          "gold": [
+            "dsh-backup"
+          ]
+        },
+        {
+          "q": "验收之后那份备份能不能删",
+          "gold": [
+            "dsh-backup"
+          ]
+        }
       ]
     },
     {
       "id": "negation",
       "note": "带否定与例外的条目：问「什么情况下不适用」时要命中例外句，不是被正文里的正向词吸走",
       "docs": [
-        { "id": "gate-1", "level": "decisions", "title": "先验的闸", "content": "F25 陈述句先验只在问句本身像提问时才乘；命令式查询（比如「部署脚本」）整段跳过，不做任何加成。", "keywords": ["F25", "闸", "问句", "命令式", "跳过"], "project": "宏记忆", "importance": 2, "updated_at": "2026-11-28T20:00:00Z" },
-        { "id": "gate-2", "level": "decisions", "title": "F26 的闸", "content": "F26 相邻词组在中文问句上整段跳过：中文没有词边界，判不了「挨着」；只有拉丁实词对或 df≤2 的实词才动分。", "keywords": ["F26", "中文", "跳过", "拉丁", "df"], "project": "宏记忆", "importance": 2, "updated_at": "2026-11-29T00:30:00Z" },
-        { "id": "noise-n1", "level": "fact", "title": "先验加的权重", "content": "F25 乘 1.1，F26 罕见词 0.08、相邻词组 0.3。", "keywords": ["F25", "F26", "权重"], "project": "宏记忆", "importance": 1, "updated_at": "2026-11-29T00:40:00Z" }
+        {
+          "id": "gate-1",
+          "level": "decisions",
+          "title": "先验的闸",
+          "content": "F25 陈述句先验只在问句本身像提问时才乘；命令式查询（比如「部署脚本」）整段跳过，不做任何加成。",
+          "keywords": [
+            "F25",
+            "闸",
+            "问句",
+            "命令式",
+            "跳过"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-28T20:00:00Z"
+        },
+        {
+          "id": "gate-2",
+          "level": "decisions",
+          "title": "F26 的闸",
+          "content": "F26 相邻词组在中文问句上整段跳过：中文没有词边界，判不了「挨着」；只有拉丁实词对或 df≤2 的实词才动分。",
+          "keywords": [
+            "F26",
+            "中文",
+            "跳过",
+            "拉丁",
+            "df"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-29T00:30:00Z"
+        },
+        {
+          "id": "noise-n1",
+          "level": "fact",
+          "title": "先验加的权重",
+          "content": "F25 乘 1.1，F26 罕见词 0.08、相邻词组 0.3。",
+          "keywords": [
+            "F25",
+            "F26",
+            "权重"
+          ],
+          "project": "宏记忆",
+          "importance": 1,
+          "updated_at": "2026-11-29T00:40:00Z"
+        }
       ],
       "qs": [
-        { "q": "哪些查询不做陈述句加成", "gold": ["gate-1"] },
-        { "q": "中文问句为什么整段跳过", "gold": ["gate-2"] }
+        {
+          "q": "哪些查询不做陈述句加成",
+          "gold": [
+            "gate-1"
+          ]
+        },
+        {
+          "q": "中文问句为什么整段跳过",
+          "gold": [
+            "gate-2"
+          ]
+        }
       ]
     },
     {
       "id": "ident",
       "note": "标识符与文件路径：问 id 或路径时，别被同话题的普通条目抢走",
       "docs": [
-        { "id": "id-topic", "level": "topic", "title": "0mx0piqob F26 全貌", "content": "记忆 0mx0piqob 记的是 F26 全貌：罕见词加相邻词组、融合池保底 80、四档读数与回滚开关，提交 5242c6d。", "keywords": ["0mx0piqob", "F26", "5242c6d"], "project": "宏记忆", "importance": 3, "updated_at": "2026-11-29T01:30:00Z" },
-        { "id": "id-probe", "level": "ops", "title": "probe-context 的规模", "content": "`tools/probe-context.mjs` 现在 43 条断言：C 段 29 条、S1–S6 六条（F25）、P1–P6 六条（F26）。", "keywords": ["probe-context", "43", "断言", "P1"], "project": "宏记忆", "importance": 2, "updated_at": "2026-11-29T01:00:00Z" },
-        { "id": "noise-i1", "level": "fact", "title": "引擎文件位置", "content": "检索引擎在 `vendor/meow-memory/lib/index.js`，单文件打包，改完要 `node --check`。", "keywords": ["引擎", "index.js", "node --check"], "project": "宏记忆", "importance": 2, "updated_at": "2026-11-20T10:00:00Z" }
+        {
+          "id": "id-topic",
+          "level": "topic",
+          "title": "0mx0piqob F26 全貌",
+          "content": "记忆 0mx0piqob 记的是 F26 全貌：罕见词加相邻词组、融合池保底 80、四档读数与回滚开关，提交 5242c6d。",
+          "keywords": [
+            "0mx0piqob",
+            "F26",
+            "5242c6d"
+          ],
+          "project": "宏记忆",
+          "importance": 3,
+          "updated_at": "2026-11-29T01:30:00Z"
+        },
+        {
+          "id": "id-probe",
+          "level": "ops",
+          "title": "probe-context 的规模",
+          "content": "`tools/probe-context.mjs` 现在 43 条断言：C 段 29 条、S1–S6 六条（F25）、P1–P6 六条（F26）。",
+          "keywords": [
+            "probe-context",
+            "43",
+            "断言",
+            "P1"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-29T01:00:00Z"
+        },
+        {
+          "id": "noise-i1",
+          "level": "fact",
+          "title": "引擎文件位置",
+          "content": "检索引擎在 `vendor/meow-memory/lib/index.js`，单文件打包，改完要 `node --check`。",
+          "keywords": [
+            "引擎",
+            "index.js",
+            "node --check"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-20T10:00:00Z"
+        }
       ],
       "qs": [
-        { "q": "0mx0piqob 这条记忆记的是什么", "gold": ["id-topic"] },
-        { "q": "probe-context 现在有多少条断言", "gold": ["id-probe"] }
+        {
+          "q": "0mx0piqob 这条记忆记的是什么",
+          "gold": [
+            "id-topic"
+          ]
+        },
+        {
+          "q": "probe-context 现在有多少条断言",
+          "gold": [
+            "id-probe"
+          ]
+        }
       ]
     },
     {
       "id": "temporal",
       "note": "流程顺序：问「先/后」时要命中顺序那条，不是任意一条提到同一批命令的",
       "docs": [
-        { "id": "order-1", "level": "ops", "title": "发版六步的顺序", "content": "发版顺序别换：先 `node verify.mjs`，再 `node tools/make-vendor-manifest.mjs`，然后 `node tools/sync-trees.mjs --apply`，最后 `node tools/doctor.mjs`。", "keywords": ["发版", "顺序", "verify", "doctor", "sync-trees"], "project": "宏记忆", "importance": 3, "updated_at": "2026-11-22T10:00:00Z" },
-        { "id": "order-2", "level": "fact", "title": "六个命令各自的作用", "content": "`verify.mjs` 查文档与断言总数，`make-vendor-manifest` 重记指纹，`sync-trees` 把树同步到文档目录，`doctor` 做体检。", "keywords": ["verify", "manifest", "sync-trees", "doctor"], "project": "宏记忆", "importance": 2, "updated_at": "2026-11-22T10:05:00Z" }
+        {
+          "id": "order-1",
+          "level": "ops",
+          "title": "发版六步的顺序",
+          "content": "发版顺序别换：先 `node verify.mjs`，再 `node tools/make-vendor-manifest.mjs`，然后 `node tools/sync-trees.mjs --apply`，最后 `node tools/doctor.mjs`。",
+          "keywords": [
+            "发版",
+            "顺序",
+            "verify",
+            "doctor",
+            "sync-trees"
+          ],
+          "project": "宏记忆",
+          "importance": 3,
+          "updated_at": "2026-11-22T10:00:00Z"
+        },
+        {
+          "id": "order-2",
+          "level": "fact",
+          "title": "六个命令各自的作用",
+          "content": "`verify.mjs` 查文档与断言总数，`make-vendor-manifest` 重记指纹，`sync-trees` 把树同步到文档目录，`doctor` 做体检。",
+          "keywords": [
+            "verify",
+            "manifest",
+            "sync-trees",
+            "doctor"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-22T10:05:00Z"
+        }
       ],
       "qs": [
-        { "q": "doctor 之前要跑哪几个命令", "gold": ["order-1"] }
+        {
+          "q": "doctor 之前要跑哪几个命令",
+          "gold": [
+            "order-1"
+          ]
+        }
       ]
     },
     {
       "id": "buried",
       "note": "长条目里埋一句关键：整条都在讲同一件事，答案只有其中一句",
       "docs": [
-        { "id": "long-f26", "level": "topic", "title": "F26 全量记录", "content": "F26 两件事：融合池保底从 40 提到 80；前 20 条内部按罕见词与相邻词组再排一遍。读数四档：基线 0.4703/0.7309/0.8047/0.8498、MRR 0.5830；只开池深 0.4703/0.7355/0.8099/0.8537；只开特征 0.4729/0.7374/0.8054/0.8511；两件都开 0.4762/0.7420/0.8119/0.8537、MRR 0.5893。池深曲线 40 之后一路回落到 0.7329，所以甜点是 80。回滚开关：池深用 `--pool=40`，特征用 `--prox=off`。", "keywords": ["F26", "池深", "读数", "回滚", "prox"], "project": "宏记忆", "importance": 3, "updated_at": "2026-11-29T01:20:00Z" },
-        { "id": "noise-bd1", "level": "fact", "title": "池深实验脚本", "content": "池深实验脚本在 `E:\\Temp\\f26-depth.mjs`，跑一次约 40 秒。", "keywords": ["池深", "脚本"], "project": "宏记忆", "importance": 1, "updated_at": "2026-11-29T00:10:00Z" }
+        {
+          "id": "long-f26",
+          "level": "topic",
+          "title": "F26 全量记录",
+          "content": "F26 两件事：融合池保底从 40 提到 80；前 20 条内部按罕见词与相邻词组再排一遍。读数四档：基线 0.4703/0.7309/0.8047/0.8498、MRR 0.5830；只开池深 0.4703/0.7355/0.8099/0.8537；只开特征 0.4729/0.7374/0.8054/0.8511；两件都开 0.4762/0.7420/0.8119/0.8537、MRR 0.5893。池深曲线 40 之后一路回落到 0.7329，所以甜点是 80。回滚开关：池深用 `--pool=40`，特征用 `--prox=off`。",
+          "keywords": [
+            "F26",
+            "池深",
+            "读数",
+            "回滚",
+            "prox"
+          ],
+          "project": "宏记忆",
+          "importance": 3,
+          "updated_at": "2026-11-29T01:20:00Z"
+        },
+        {
+          "id": "noise-bd1",
+          "level": "fact",
+          "title": "池深实验脚本",
+          "content": "池深实验脚本在 `E:\\Temp\\f26-depth.mjs`，跑一次约 40 秒。",
+          "keywords": [
+            "池深",
+            "脚本"
+          ],
+          "project": "宏记忆",
+          "importance": 1,
+          "updated_at": "2026-11-29T00:10:00Z"
+        }
       ],
       "qs": [
-        { "q": "F26 的罕见词先验怎么关掉", "gold": ["long-f26"] }
+        {
+          "q": "F26 的罕见词先验怎么关掉",
+          "gold": [
+            "long-f26"
+          ]
+        }
       ]
     },
     {
       "id": "level-pref",
       "note": "偏好条目（user 层）：问「主人要求怎么写」时命中偏好本身",
       "docs": [
-        { "id": "pref-1", "level": "user", "title": "回答风格", "content": "主人要求：回答先给结论再给理由，不要先铺垫一大段；不确定就直说不知道，别绕。", "keywords": ["回答", "结论", "风格", "偏好"], "project": "全局", "importance": 3, "updated_at": "2026-11-12T10:00:00Z" },
-        { "id": "pref-2", "level": "user", "title": "改动纪律", "content": "主人要求：大改动先备份、批量删除先停下来问；不许擅自重启 DSH 进程。", "keywords": ["备份", "删除", "重启", "纪律"], "project": "全局", "importance": 4, "updated_at": "2026-11-12T10:05:00Z" }
+        {
+          "id": "pref-1",
+          "level": "user",
+          "title": "回答风格",
+          "content": "主人要求：回答先给结论再给理由，不要先铺垫一大段；不确定就直说不知道，别绕。",
+          "keywords": [
+            "回答",
+            "结论",
+            "风格",
+            "偏好"
+          ],
+          "project": "全局",
+          "importance": 3,
+          "updated_at": "2026-11-12T10:00:00Z"
+        },
+        {
+          "id": "pref-2",
+          "level": "user",
+          "title": "改动纪律",
+          "content": "主人要求：大改动先备份、批量删除先停下来问；不许擅自重启 DSH 进程。",
+          "keywords": [
+            "备份",
+            "删除",
+            "重启",
+            "纪律"
+          ],
+          "project": "全局",
+          "importance": 4,
+          "updated_at": "2026-11-12T10:05:00Z"
+        }
       ],
       "qs": [
-        { "q": "主人要求回答的时候怎么写", "gold": ["pref-1"] },
-        { "q": "批量删除之前应该怎么做", "gold": ["pref-2"] }
+        {
+          "q": "主人要求回答的时候怎么写",
+          "gold": [
+            "pref-1"
+          ]
+        },
+        {
+          "q": "主人不许擅自重启 DSH 进程，这条写在哪",
+          "gold": [
+            "pref-2"
+          ]
+        }
       ]
     },
     {
       "id": "supersede",
       "note": "同一件事的新旧两版：问「现在」时要命中新值，问旧版时要命中旧值",
       "docs": [
-        { "id": "pool-40", "level": "fact", "title": "F25 时的池深", "content": "融合池保底原来是 40（F25 那一版），k=20 时只保留 40 条候选。", "keywords": ["池深", "保底", "40", "F25"], "project": "宏记忆", "importance": 2, "updated_at": "2026-11-28T20:00:00Z" },
-        { "id": "pool-80", "level": "fact", "title": "F26 起的池深", "content": "融合池保底现在是 80（F26 起，`CONTEXT_DEEP = 80`），40 与 120 都试过、80 最甜。", "keywords": ["池深", "保底", "80", "F26", "CONTEXT_DEEP"], "project": "宏记忆", "importance": 3, "updated_at": "2026-11-29T00:50:00Z" }
+        {
+          "id": "pool-40",
+          "level": "fact",
+          "title": "F25 时的池深",
+          "content": "融合池保底原来是 40（F25 那一版），k=20 时只保留 40 条候选。",
+          "keywords": [
+            "池深",
+            "保底",
+            "40",
+            "F25"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-28T20:00:00Z"
+        },
+        {
+          "id": "pool-80",
+          "level": "fact",
+          "title": "F26 起的池深",
+          "content": "融合池保底现在是 80（F26 起，`CONTEXT_DEEP = 80`），40 与 120 都试过、80 最甜。",
+          "keywords": [
+            "池深",
+            "保底",
+            "80",
+            "F26",
+            "CONTEXT_DEEP"
+          ],
+          "project": "宏记忆",
+          "importance": 3,
+          "updated_at": "2026-11-29T00:50:00Z"
+        }
       ],
       "qs": [
-        { "q": "融合池保底现在是多少", "gold": ["pool-80"] },
-        { "q": "F25 那时候融合池保底是多少", "gold": ["pool-40"] }
+        {
+          "q": "融合池保底现在是多少",
+          "gold": [
+            "pool-80"
+          ]
+        },
+        {
+          "q": "F25 那时候融合池保底是多少",
+          "gold": [
+            "pool-40"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "structure",
+      "note": "插件自己的结构：引擎 / 工具 / 文档三层各管什么，问哪层答哪层",
+      "docs": [
+        {
+          "id": "s-engine",
+          "level": "fact",
+          "title": "引擎在哪",
+          "content": "打分层都在 `vendor/meow-memory/lib/index.js` 这一个文件里：`statementPrior`（陈述句）、`proximityPrior`（罕见词与相邻词组）、`orderPrior`（顺序意图）都挂在 `search` 里，改完先 `node --check`。",
+          "keywords": [
+            "引擎",
+            "index.js",
+            "打分层"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-29T02:10:00Z"
+        },
+        {
+          "id": "s-tools",
+          "level": "fact",
+          "title": "工具层",
+          "content": "`tools/` 下分四类：读数（`bench-locomo.mjs` 英文全量、`bench-local.mjs` 中文题库）、断言（`probe-*.mjs`）、批量（`check-all.mjs`）、体检（`doctor.mjs` 与 `verify.mjs`）。",
+          "keywords": [
+            "工具",
+            "bench",
+            "probe",
+            "doctor"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-29T02:11:00Z"
+        },
+        {
+          "id": "s-docs",
+          "level": "fact",
+          "title": "文档四件各写什么",
+          "content": "四份文档分工：`CHANGELOG.md` 记为什么改与读数，`INTERNAL.md` 记怎么实现与踩坑，`EVAL-CLAIMS.md` 记能对外声明的数，`PLAN-W5.md` 记计划与进度。",
+          "keywords": [
+            "文档",
+            "CHANGELOG",
+            "INTERNAL",
+            "EVAL-CLAIMS"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-29T02:12:00Z"
+        },
+        {
+          "id": "s-noise1",
+          "level": "fact",
+          "title": "插件市场的其它插件",
+          "content": "插件市场里还装着别的插件：live2d 桌宠、windows-mcp 桥、宏记忆；各自独立目录，互不读对方的库。",
+          "keywords": [
+            "插件市场",
+            "live2d",
+            "windows-mcp"
+          ],
+          "project": "DSH",
+          "importance": 1,
+          "updated_at": "2026-11-28T02:12:00Z"
+        }
+      ],
+      "qs": [
+        {
+          "q": "打分层都写在哪个文件里",
+          "gold": [
+            "s-engine"
+          ]
+        },
+        {
+          "q": "读数和断言分别用哪些脚本",
+          "gold": [
+            "s-tools"
+          ]
+        },
+        {
+          "q": "CHANGELOG 和 INTERNAL 各记什么",
+          "gold": [
+            "s-docs"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "archive",
+      "note": "历史档：旧版本条目进 `history/`，主库只留当前版本；问旧档要答档，不要答现行规则",
+      "docs": [
+        {
+          "id": "a-history",
+          "level": "fact",
+          "title": "历史版本档",
+          "content": "0.18.0 起，版本迭代写下的条目进 `history/` 档，新版本不再复盘旧版本条目；回滚开关 `--history=off`，面板 `memory_project` 能翻到旧档。",
+          "keywords": [
+            "历史档",
+            "history",
+            "0.18.0",
+            "回滚"
+          ],
+          "project": "宏记忆",
+          "importance": 3,
+          "updated_at": "2026-11-22T10:00:00Z"
+        },
+        {
+          "id": "a-live",
+          "level": "fact",
+          "title": "主库只放现行条目",
+          "content": "主库（`.dsh-meow/memory.db`）放的是现行条目；历史档是同一份库里的另一张表，物理上不搬文件、逻辑上分开读。",
+          "keywords": [
+            "主库",
+            "memory.db",
+            "表"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-23T10:00:00Z"
+        },
+        {
+          "id": "a-noise1",
+          "level": "fact",
+          "title": "面板入口",
+          "content": "面板有「宏记忆」「宏记忆 · 星图」「记忆体检」三个入口，刷新走 SSE。",
+          "keywords": [
+            "面板",
+            "星图",
+            "SSE"
+          ],
+          "project": "DSH",
+          "importance": 1,
+          "updated_at": "2026-11-24T10:00:00Z"
+        }
+      ],
+      "qs": [
+        {
+          "q": "旧版本的条目被挪到哪个档",
+          "gold": [
+            "a-history"
+          ]
+        },
+        {
+          "q": "关掉历史档的开关叫什么",
+          "gold": [
+            "a-history"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "metric",
+      "note": "读数口径：本地题库与 LoCoMo 是两把尺子，问哪把答哪把，数字不许串",
+      "docs": [
+        {
+          "id": "m-local",
+          "level": "fact",
+          "title": "本地题库现在多少",
+          "content": "本地中文题库（`bench/zh-local.json`，12 组 25 题）当前核心 hit@1 见 `tools/bench-local.mjs` 输出；F28 之后是 0.9412、hit@5 1.0000、MRR 0.9706。",
+          "keywords": [
+            "本地题库",
+            "zh-local",
+            "hit@1"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-29T02:02:00Z"
+        },
+        {
+          "id": "m-locomo",
+          "level": "fact",
+          "title": "LoCoMo 现在多少",
+          "content": "LoCoMo 全量 1,531 问（指纹 `79fa87e90f04`）：hit@1 0.4762、hit@5 0.7420、hit@10 0.8119、hit@20 0.8537、MRR 0.5893。",
+          "keywords": [
+            "LoCoMo",
+            "hit@5",
+            "MRR",
+            "指纹"
+          ],
+          "project": "宏记忆",
+          "importance": 3,
+          "updated_at": "2026-11-29T01:50:00Z"
+        },
+        {
+          "id": "m-noise1",
+          "level": "fact",
+          "title": "探针条数",
+          "content": "`tools/probe-context.mjs` 现在 50 条断言：C 段 29、S 段 6、P 段 6、Q 段 7，另加两条结构性对照。",
+          "keywords": [
+            "探针",
+            "断言",
+            "probe-context"
+          ],
+          "project": "宏记忆",
+          "importance": 1,
+          "updated_at": "2026-11-29T02:02:00Z"
+        }
+      ],
+      "qs": [
+        {
+          "q": "本地题库现在 hit@1 是多少",
+          "gold": [
+            "m-local"
+          ]
+        },
+        {
+          "q": "LoCoMo 的 hit@5 现在是多少",
+          "gold": [
+            "m-locomo"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "safety",
+      "note": "红线条目：哪些绝对不做；问「能不能」时要命中禁令本身，不要被普通条目里的「可以」吸走",
+      "docs": [
+        {
+          "id": "sf-paths",
+          "level": "rules",
+          "title": "红线目录",
+          "content": "绝对不动 Windows 系统文件与系统目录：`C:\\Windows`、`C:\\Program Files`、系统盘根目录；也不损害 DSH 自身的配置文件与插件数据。",
+          "keywords": [
+            "红线",
+            "系统目录",
+            "C:\\Windows"
+          ],
+          "project": "全局",
+          "importance": 4,
+          "updated_at": "2026-11-20T10:00:00Z"
+        },
+        {
+          "id": "sf-restart",
+          "level": "rules",
+          "title": "不擅自重启 DSH",
+          "content": "改动要重启 DSH 才生效时，把改动做完、备份好，然后告诉主人，由主人自己重启；不结束别的会话，也不清它的锁与状态文件。",
+          "keywords": [
+            "重启",
+            "会话",
+            "锁"
+          ],
+          "project": "全局",
+          "importance": 4,
+          "updated_at": "2026-11-20T10:05:00Z"
+        },
+        {
+          "id": "sf-noise1",
+          "level": "fact",
+          "title": "可以装插件",
+          "content": "装插件是允许的；但凡是会改写现有文件的安装、升级、打补丁，先备份再动手。",
+          "keywords": [
+            "安装",
+            "插件",
+            "备份"
+          ],
+          "project": "DSH",
+          "importance": 2,
+          "updated_at": "2026-11-21T10:00:00Z"
+        }
+      ],
+      "qs": [
+        {
+          "q": "哪些目录绝对不能动",
+          "gold": [
+            "sf-paths"
+          ]
+        },
+        {
+          "q": "改完要重启 DSH 的时候谁来做",
+          "gold": [
+            "sf-restart"
+          ]
+        }
       ]
     }
   ],
@@ -140,27 +1117,131 @@
       "id": "synonym",
       "note": "同义改写（存档 / 备份）：今天接不上，留着当短板靶子",
       "docs": [
-        { "id": "syn-1", "level": "ops", "title": "备份位置", "content": "宏记忆改引擎前把文件备份到 `E:\\Temp\\f26-backup`。", "keywords": ["备份", "E:/Temp"], "project": "宏记忆", "importance": 2, "updated_at": "2026-11-28T10:00:00Z" },
-        { "id": "syn-2", "level": "fact", "title": "日志目录", "content": "日志写在 `D:\\dsh-home\\logs\\`。", "keywords": ["日志", "目录"], "project": "DSH", "importance": 1, "updated_at": "2026-11-27T10:00:00Z" },
-        { "id": "syn-3", "level": "fact", "title": "临时脚本的位置", "content": "一次性脚本放 `E:\\Temp`，不进仓库。", "keywords": ["临时", "脚本", "E:/Temp"], "project": "宏记忆", "importance": 1, "updated_at": "2026-11-26T10:00:00Z" },
-        { "id": "syn-4", "level": "fact", "title": "附件目录", "content": "附件放在 `D:\\dsh-home\\attachments\\`。", "keywords": ["附件", "目录"], "project": "DSH", "importance": 1, "updated_at": "2026-11-25T10:00:00Z" }
+        {
+          "id": "syn-1",
+          "level": "ops",
+          "title": "备份位置",
+          "content": "宏记忆改引擎前把文件备份到 `E:\\Temp\\f26-backup`。",
+          "keywords": [
+            "备份",
+            "E:/Temp"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-28T10:00:00Z"
+        },
+        {
+          "id": "syn-2",
+          "level": "fact",
+          "title": "日志目录",
+          "content": "日志写在 `D:\\dsh-home\\logs\\`。",
+          "keywords": [
+            "日志",
+            "目录"
+          ],
+          "project": "DSH",
+          "importance": 1,
+          "updated_at": "2026-11-27T10:00:00Z"
+        },
+        {
+          "id": "syn-3",
+          "level": "fact",
+          "title": "临时脚本的位置",
+          "content": "一次性脚本放 `E:\\Temp`，不进仓库。",
+          "keywords": [
+            "临时",
+            "脚本",
+            "E:/Temp"
+          ],
+          "project": "宏记忆",
+          "importance": 1,
+          "updated_at": "2026-11-26T10:00:00Z"
+        },
+        {
+          "id": "syn-4",
+          "level": "fact",
+          "title": "附件目录",
+          "content": "附件放在 `D:\\dsh-home\\attachments\\`。",
+          "keywords": [
+            "附件",
+            "目录"
+          ],
+          "project": "DSH",
+          "importance": 1,
+          "updated_at": "2026-11-25T10:00:00Z"
+        }
       ],
       "qs": [
-        { "q": "存档放在哪个目录", "gold": ["syn-1"] }
+        {
+          "q": "存档放在哪个目录",
+          "gold": [
+            "syn-1"
+          ]
+        }
       ]
     },
     {
       "id": "zero-overlap",
       "note": "问句与金标零词面重叠（主题聚合句）：F24 诊断里那批，词面检索接不上",
       "docs": [
-        { "id": "zo-1", "level": "fact", "title": "露营那天", "content": "Melanie: It was an awesome time, Caroline! We explored nature, roasted marshmallows around the campfire.", "keywords": [], "project": "对话", "importance": 2, "updated_at": "2026-11-01T10:00:00Z" },
-        { "id": "zo-2", "level": "fact", "title": "工作进展", "content": "Melanie: Thanks, Caroline. It's still a work in progress, but I'm doing my best.", "keywords": [], "project": "对话", "importance": 1, "updated_at": "2026-11-01T10:05:00Z" },
-        { "id": "zo-3", "level": "fact", "title": "孩子的事", "content": "Melanie: The kids loved it! They were so excited about the whole trip.", "keywords": [], "project": "对话", "importance": 1, "updated_at": "2026-11-01T10:10:00Z" },
-        { "id": "zo-4", "level": "fact", "title": "工作面试", "content": "Melanie: I have an interview next week, a bit nervous but hopeful.", "keywords": [], "project": "对话", "importance": 1, "updated_at": "2026-11-01T10:15:00Z" },
-        { "id": "zo-5", "level": "fact", "title": "画画的爱好", "content": "Melanie: I've been painting landscapes lately, it calms me down.", "keywords": [], "project": "对话", "importance": 1, "updated_at": "2026-11-01T10:20:00Z" }
+        {
+          "id": "zo-1",
+          "level": "fact",
+          "title": "露营那天",
+          "content": "Melanie: It was an awesome time, Caroline! We explored nature, roasted marshmallows around the campfire.",
+          "keywords": [],
+          "project": "对话",
+          "importance": 2,
+          "updated_at": "2026-11-01T10:00:00Z"
+        },
+        {
+          "id": "zo-2",
+          "level": "fact",
+          "title": "工作进展",
+          "content": "Melanie: Thanks, Caroline. It's still a work in progress, but I'm doing my best.",
+          "keywords": [],
+          "project": "对话",
+          "importance": 1,
+          "updated_at": "2026-11-01T10:05:00Z"
+        },
+        {
+          "id": "zo-3",
+          "level": "fact",
+          "title": "孩子的事",
+          "content": "Melanie: The kids loved it! They were so excited about the whole trip.",
+          "keywords": [],
+          "project": "对话",
+          "importance": 1,
+          "updated_at": "2026-11-01T10:10:00Z"
+        },
+        {
+          "id": "zo-4",
+          "level": "fact",
+          "title": "工作面试",
+          "content": "Melanie: I have an interview next week, a bit nervous but hopeful.",
+          "keywords": [],
+          "project": "对话",
+          "importance": 1,
+          "updated_at": "2026-11-01T10:15:00Z"
+        },
+        {
+          "id": "zo-5",
+          "level": "fact",
+          "title": "画画的爱好",
+          "content": "Melanie: I've been painting landscapes lately, it calms me down.",
+          "keywords": [],
+          "project": "对话",
+          "importance": 1,
+          "updated_at": "2026-11-01T10:20:00Z"
+        }
       ],
       "qs": [
-        { "q": "Melanie 六月那次露营怎么样", "gold": ["zo-1"] }
+        {
+          "q": "Melanie 六月那次露营怎么样",
+          "gold": [
+            "zo-1"
+          ]
+        }
       ]
     }
   ]

@@ -4887,7 +4887,7 @@ function proximityPrior(hits, docs, query, df, opts = {}) {
 // 正文带顺序连接词（先…再 / 顺序 / 然后 / 第一步…）的加分，加的是榜首分的比例
 // （不用乘数：两条候选分差两倍时乘 1.1 什么也换不动，见 F23 的加法理由）。
 // 闸：问句没有顺序意图就整段跳过——不然所有提到「然后」的叙述都会白拿分。
-var ORDER_W = 0.6;
+var ORDER_W = 0.7;
 var ORDER_Q = /顺序|先后|先跑|再跑|先做|再做|先要|之前要|之后要|第一步|第二步|最后一步|先.{0,6}再|\border\b|\bsequence\b|which first|first step/i;
 var ORDER_DOC = /先.{0,30}再|顺序|第一步|第二步|然后|最后|接着|别换|first.{0,40}then|after that/i;
 function orderPrior(hits, docs, query, opts = {}) {

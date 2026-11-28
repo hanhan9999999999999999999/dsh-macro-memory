@@ -354,9 +354,9 @@ const orderMake = () => [
 ]
 const orderHits = orderMake()
 const orderN = Meow.orderPrior(orderHits, [], 'doctor 之前要跑哪几个命令', {})
-ok('Q1 顺序问句：正文在陈述顺序的那条 += 0.6×榜首分，照清单列命令的一分不动',
+ok('Q1 顺序问句：正文在陈述顺序的那条 += 0.7×榜首分，照清单列命令的一分不动',
   orderN === 1 &&
-  Math.abs(orderHits[0].score - 16) < 1e-9 &&
+  Math.abs(orderHits[0].score - 17) < 1e-9 &&
   Math.abs(orderHits[1].score - 10) < 1e-9,
   `plan ${orderHits[0].score} / list ${orderHits[1].score}`)
 const orderHits2 = orderMake()
@@ -376,9 +376,9 @@ ok('Q5 阴性对照：问句有顺序意图但候选正文里没有顺序连接�
   Meow.orderPrior(deadOrder, [], '发版顺序是什么', {}) === 0 && deadOrder[0].score === 5)
 ok('Q6 只加分不造条目：hits 长度与成员都不变',
   (() => { const hs = orderMake(); const before = hs.map((h) => h.id).join(','); Meow.orderPrior(hs, [], '先跑哪个再跑哪个', {}); return hs.length === 2 && hs.map((h) => h.id).join(',') === before })())
-ok('Q7 系数只有一处且 =0.6；两处调用（上下文段 + 纯函数路）都在；三个符号在导出表',
+ok('Q7 系数只有一处且 =0.7；两处调用（上下文段 + 纯函数路）都在；三个符号在导出表',
   (engineSrc.match(/var ORDER_W = /g) ?? []).length === 1 &&
-  /var ORDER_W = 0\.6;/.test(engineSrc) &&
+  /var ORDER_W = 0\.7;/.test(engineSrc) &&
   /opts\.order === false/.test(engineSrc) &&
   (engineSrc.match(/orderPrior\(boosted, docs, query, opts\)/g) ?? []).length === 1 &&
   (engineSrc.match(/orderPrior\(outHits, docs, query, opts\)/g) ?? []).length === 1 &&

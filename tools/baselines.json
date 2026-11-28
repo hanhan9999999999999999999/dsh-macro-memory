@@ -99,7 +99,7 @@
     "tools/probe-negation.mjs": 17,
     "tools/probe-context.mjs": 50,
     "tools/probe-mac.mjs": 27,
-    "tools/probe-local-bench.mjs": 7
+    "tools/probe-local-bench.mjs": 8
   },
   "ms": {
     "verify.mjs": 16541,
@@ -196,9 +196,9 @@
     "tools/probe-evidence.mjs": 15285,
     "tools/probe-slots.mjs": 3317,
     "tools/probe-negation.mjs": 7593,
-    "tools/probe-context.mjs": 247,
+    "tools/probe-context.mjs": 177,
     "tools/probe-mac.mjs": 128,
-    "tools/probe-local-bench.mjs": 171
+    "tools/probe-local-bench.mjs": 188
   },
   "budgetMs": {
     "verify.mjs": 67000,

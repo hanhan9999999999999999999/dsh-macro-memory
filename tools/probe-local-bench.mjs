@@ -7,7 +7,7 @@
 // 所以这里既查结构，也钉住读数地板：核心 hit@1 ≥ 0.80、每组 hit@5 全中。
 // 只钉地板不钉逐位相等：题库会长，读数会涨，钉死逐位会让每次加题都红。
 //
-// 查的七件事（L1–L7）：
+// 查的八件事（L1–L8）：
 //   L1 数据集头（名字/版本/note）与规模（组数、题数、known 组数）
 //   L2 id 全局唯一、每个 gold 在自己组里可达
 //   L3 核心读数地板 + 每组 hit@5 全中（k=5）
@@ -15,6 +15,8 @@
 //   L5 bench-local.mjs 真的混了 noise、k 默认 5、--json 出口带 dataset/core/known
 //   L6 check-all 挂了这个探针
 //   L7 文档在位：bench/README.md 写了跑法与读数，EVAL-CLAIMS / CHANGELOG 都提到 zh-local
+//   L8 组内可答：摘掉噪声后每题金标都是 #1（题与金标本身不含糊；nz18 与 pref-2
+//      说过同一句话那次就是「组内两份都对」，规矩写进了 bench/README.md 的加题条款）
 import { root as ROOT } from './_root.mjs'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -38,11 +40,11 @@ const noise = data.noise ?? []
 const nQ = groups.reduce((a, g) => a + (g.qs ?? []).length, 0)
 
 // ── L1 ──
-ok('L1 数据集头与规模：name=zh-local、version≥1、8 组 17 题、known 2 组',
+ok('L1 数据集头与规模：name=zh-local、version≥2、12 组 26 题、known 2 组、noise ≥ 20',
   data.dataset?.name === 'zh-local' &&
-  Number(data.dataset?.version) >= 1 &&
+  Number(data.dataset?.version) >= 2 &&
   String(data.dataset?.note ?? '').length > 20 &&
-  groups.length === 8 && nQ === 17 && known.length === 2 && noise.length >= 20,
+  groups.length === 12 && nQ === 26 && known.length === 2 && noise.length >= 20,
   `${groups.length} 组 / ${nQ} 题 / known ${known.length} / noise ${noise.length}`)
 
 // ── L2 ──
@@ -86,8 +88,8 @@ const perGroup = groups.map((g) => {
   const rows = runGroup(g)
   return { id: g.id, hitK: rows.filter((r) => r.rank !== null && r.rank <= K).length / rows.length }
 })
-ok('L3 读数地板：核心 hit@1 ≥ 0.80、每组 hit@5 全中',
-  hit1 >= 0.8 && perGroup.every((g) => g.hitK === 1),
+ok('L3 读数地板：核心 hit@1 ≥ 0.92、每组 hit@5 全中',
+  hit1 >= 0.92 && perGroup.every((g) => g.hitK === 1),
   `hit@1 ${hit1.toFixed(4)}；掉组的 ${perGroup.filter((g) => g.hitK < 1).map((g) => g.id).join(',') || '无'}`)
 
 // ── L4 ──
@@ -119,6 +121,22 @@ ok('L7 文档在位：README 有跑法与读数、EVAL-CLAIMS 与 CHANGELOG 都�
   /bench-local\.mjs/.test(readme) && /hit@1/.test(readme) && /probe-local-bench\.mjs/.test(readme) &&
   /zh-local/.test(claims) &&
   /zh-local/.test(changelog))
+
+// ── L8 ──
+// 组内可答：把噪声摘掉，只看本组自己的条目，金标必须 #1。红了说明题或金标本身含糊
+// （「同一件事在库里有两份」「问句没指向那一条」），不是引擎不行——这种题上了榜只会
+// 白记失败。nz18 与 pref-2 说过同一句话那次，就是靠人工回看才发现的，规矩写进了
+// `bench/README.md` 的加题条款；这里是能自动化的那一半。
+const soloMiss = []
+for (const g of groups) {
+  const docs = g.docs ?? []
+  for (const q of g.qs ?? []) {
+    const hits = engine.search(String(q.q), docs, { k: K })
+    const top = hits[0]?.id
+    if (!(q.gold ?? []).includes(top)) soloMiss.push(`${g.id}:${q.q}→${top ?? '(空)'}`)
+  }
+}
+ok('L8 组内可答：摘掉噪声后每题金标都是 #1（题与金标本身不含糊）', soloMiss.length === 0, soloMiss.slice(0, 3).join(' | ') || '全中')
 
 console.log(fail === 0 ? `\nALL PASS  probe-local-bench：${pass}/${pass}` : `\nFAIL ${fail} / PASS ${pass}`)
 process.exit(fail === 0 ? 0 : 1)
