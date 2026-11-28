@@ -22,6 +22,10 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+// [0.19.0] F21 隔离阀：这支量的是「每轮固定开销」，C5 是冻结的分数快照。上下文扩展会把
+// 分数归一化并拼邻居正文，快照必然换代——那是它自己的尺子（bench-locomo / probe-context）的事。
+process.env.MEOW_CONTEXT = '0'
+
 let failures = 0
 function check(label, ok, extra) {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${extra === undefined || extra === '' ? '' : `  ${extra}`}`)
@@ -58,14 +62,18 @@ check('C1 语料三档都成形（40 条真样张 / 复制到 400 / 1200）',
     new Set(corpora[1200].map((d) => d.id)).size === 1200,
   `40 / 400 / 1200 条，id 唯一`)
 
+// [0.19.0] F4 的否定降权（命中带否定词 ×0.6）不属于这支的账——本支量的是「每轮固定开销」，
+// 分数只作为「答案有没有被顺手改掉」的指纹。所以三条快照路径统一带上同一个基线口径。
+const NB = { negation: false }
+
 // ── 耗时：先热身一遍，再逐问计时 ────────────────────────────────────────────
 function bench(corpus, warm = 1) {
-  for (let w = 0; w < warm; w++) for (const q of qs) V.search(q, corpus, { k: 5 })
+  for (let w = 0; w < warm; w++) for (const q of qs) V.search(q, corpus, { k: 5, ...NB })
   const ms = []
   const hitsAll = []
   for (const q of qs) {
     const t0 = process.hrtime.bigint()
-    const hits = V.search(q, corpus, { k: 5 })
+    const hits = V.search(q, corpus, { k: 5, ...NB })
     ms.push(Number(process.hrtime.bigint() - t0) / 1e6)
     hitsAll.push(hits)
   }
@@ -143,7 +151,7 @@ if (writeSnap || !existsSync(snapPath)) {
 const OLD_0638 = { synWLookup: 0.6, bridgeField: false, declDirectW: 1, charBridgeW: 0 }
 const handPath = join(root, 'tools', 'fixtures', 'cost-snap-handonly.json')
 const snapOfOpts = (corpus, opts) => qs.map((q) =>
-  V.search(q, corpus, { k: 5, ...opts }).map((h) => `${h.id}:${(h.score ?? 0).toFixed(6)}`))
+  V.search(q, corpus, { k: 5, ...NB, ...opts }).map((h) => `${h.id}:${(h.score ?? 0).toFixed(6)}`))
 if (writeSnap) {
   const handNow = { version: '', docs: {}, m: { 40: snapOfOpts(corpora[40], { coocLearn: false }), 1200: snapOfOpts(corpora[1200], { coocLearn: false }) } }
   writeFileSync(handPath, JSON.stringify(handNow, null, 1) + '\n', 'utf8')
@@ -152,7 +160,7 @@ if (writeSnap) {
 if (existsSync(handPath)) {
   const hand = JSON.parse(readFileSync(handPath, 'utf8'))
   const offSnap = (corpus) => qs.map((q) =>
-    V.search(q, corpus, { k: 5, coocLearn: false }).map((h) => `${h.id}:${(h.score ?? 0).toFixed(6)}`))
+    V.search(q, corpus, { k: 5, ...NB, coocLearn: false }).map((h) => `${h.id}:${(h.score ?? 0).toFixed(6)}`))
   const pairSame0 = (a, b) => a.length === b.length && a.every((row, i) => row.length === b[i].length && row.every((x, j) => x === b[i][j]))
   const off40 = offSnap(corpora[40])
   const off1200 = offSnap(corpora[1200])

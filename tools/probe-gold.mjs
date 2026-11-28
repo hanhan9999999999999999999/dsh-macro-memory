@@ -28,6 +28,11 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { tmpdir } from 'node:os'
 
+// [0.19.0] F21 隔离阀：这支量的是「词面/共现通道准不准」，不是「上下文扩展有没有用」。
+// 上下文扩展把邻居正文拼进 content 会动这里的分数与序（自洽条目互相稀释），所以显式关掉；
+// 它的两把尺子是 tools/bench-locomo.mjs（端到端）与 tools/probe-context.mjs（结构）。
+process.env.MEOW_CONTEXT = '0'
+
 let failures = 0
 function check(label, ok, extra) {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${extra === undefined || extra === '' ? '' : `  ${extra}`}`)

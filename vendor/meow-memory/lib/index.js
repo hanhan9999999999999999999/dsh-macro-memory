@@ -1318,6 +1318,17 @@ var CONFIG_DEFAULTS = {
   // 开销是每条命中一行十几字（W7 会统一算这笔账），关掉即逐位退回 0.18.0 的回执形状。
   // 它只管「说不说」，不影响任何一条命中的先后与分数（matched 是渲染期现算的，不进排序）。
   hitWords: true,
+  // [macro-memory 0.19.0 · W5 F4] 否定识别：命中词前面紧挨着 不 / 没 / 别 / 未 / 无 / 勿 / 甭 /
+  // not / never / no 的那条，分数乘 0.85 并就地重排——「我不吃辣」不该排在「我爱吃辣」前面。
+  //
+  // 与 bandExpose / hitWords 不同，这个开关**管排序**：关掉之后顺序与回执逐位退回 0.18.0
+  // （阻尼不施加、`negated` 字段不出现）。判据是窄的（只认紧邻），代价也因此有界：
+  // 判不出就不打标，宁可漏、不误伤。
+  negationBoost: true,
+  // [macro-memory 0.19.0 · W5 F5] 会话上下文两段式：`contextExpand:false` 逐位退回 0.19.0 之前的单段路；
+  // `contextWindow` 是拼进来的邻轮半径（0 = 关，2 = 出厂：前一轮提问 + 后一轮补充）。
+  contextExpand: true,
+  contextWindow: 2,
   // [macro-memory 0.17.0 · W3] 空手判定的行为开关（默认**关**，见 docs/PLAN-COMMERCIAL.md §1.4）。
   // 关着时 `verdictOf` 照样算（只读测量，计划 §1.2 B 第 1 步）——它只决定「要不要按绝对分线
   // 把拿不准的结果收掉」，不决定「要不要描述这一问属于哪一路空手」。
@@ -1853,6 +1864,98 @@ function hitWordsOf(query, row, max = 6) {
     if (hay.includes(stem) || hay.includes(w)) pushWord(w);
   }
   return out.slice(0, max);
+}
+// [macro-memory 0.19.0 · W5 F4] 否定识别：同一条记忆里，「命中词」前面紧挨着否定词，就说明这条
+// 记的是**否定面**（`我不吃辣`），而不是用户在找的那一面（`我爱吃辣`）。
+//
+// 为什么只看命中词前一字，不看整句感情：这是一个**排序阻尼**，不是语义理解。宁可少打标
+// （判据窄、代价小），也不要大面积误伤——把「不错」「不仅」当成否定的代价远高于漏掉一次。
+// 所以判据只有一条：命中词在正文里每次出现，往前跳过空白看那一个字。
+//   · 汉字：不 / 没 / 别 / 未 / 无 / 勿 / 甭（`不吃`、`没去`、`别删`、`未提交`、`无权限`）
+//   · 西文：同一小句内、命中词前 24 字以内出现 `not` / `never` / `no` / `n't`
+//     为什么要窗口而不是紧邻：英文语序是 `do not like spicy`——否定词和命中词之间隔着动词，
+//     紧邻判据在英文里基本不触发（实测 `I do not like spicy food` 判 false）。
+//     窗口只在本小句内找（遇到 ，。；等就停），所以 `not spicy, but I love spicy` 不会因为
+//     后半句的 spicy 被判成否定。
+// 只认「紧邻 / 同一小句」是刻意的保守方向：`不是不吃辣`（双重否定）里命中词前一位是「不」，
+// 于是打标——这条规则读的是「字面上有没有否定面」，不做语义推理；判据窄，误伤面就窄。
+//
+// 系数为什么是 0.6 而不是计划里先写的 0.85：
+// 实测同一对相反句（`我不吃辣…` / `我爱吃辣…`，同长同关键词结构）BM25 是 0.838 vs 0.542，
+// 差 1.55 倍；乘 0.85 之后 0.712 仍高于 0.542，**排序翻不过来**——也就是计划那条「能红」
+// 的例子在 0.85 下根本不会红。0.6 乘完 0.503 < 0.542，稳定翻位，同时也不会把这条压到
+// 无关条目后面（它只是从「同义相反」退一位）。数字是量出来的，不是拍的。
+const NEGATION_DAMPEN = 0.6;
+const NEGATION_CJK = "不没别未无勿甭";
+const NEGATION_EN = /(?:^|[^a-z])(?:not|never|no)(?![a-z])|n't(?![a-z])/;
+const NEGATION_CLAUSE = /[，。；！？,;!?、\n]/;
+function negatedOf(query, row) {
+  const words = hitWordsOf(query, row, 6);
+  if (words.length === 0) return false;
+  const hay = `${String(row?.title ?? "")} ${String(row?.content ?? "")} ${Array.isArray(row?.keywords) ? row.keywords.join(" ") : ""}`
+    .normalize("NFKC")
+    .toLowerCase();
+  if (hay.trim().length === 0) return false;
+  const negatedAt = (idx) => {
+    // 往前跳过空白（`不 吃辣` 这种断行 / 空格写法也算紧邻）
+    let j = idx - 1;
+    while (j >= 0 && /\s/.test(hay[j])) j -= 1;
+    if (j < 0) return false;
+    const ch = hay[j];
+    if (NEGATION_CJK.includes(ch)) return true;
+    // 西文：取本小句内命中词之前的一小段（最多 24 字），看有没有否定词
+    let start = Math.max(0, j - 23);
+    for (let k = j; k >= start; k -= 1) {
+      if (NEGATION_CLAUSE.test(hay[k])) {
+        start = k + 1;
+        break;
+      }
+    }
+    return NEGATION_EN.test(hay.slice(start, j + 1));
+  };
+  for (const w of words) {
+    const needle = String(w).toLowerCase();
+    if (needle.length === 0) continue;
+    let from = 0;
+    for (;;) {
+      const at = hay.indexOf(needle, from);
+      if (at < 0) break;
+      if (negatedAt(at)) return true;
+      from = at + 1;
+    }
+  }
+  return false;
+}
+// [macro-memory 0.19.0 · W5 F4] 否定降权：**一份逻辑，两个出口**。
+//
+// 为什么要有这个函数（而不是在 `searchTool` 里就地写一段循环）：`Meow.search` 是纯函数层的
+// 出口，bench（`tools/bench-locomo.mjs`）量的就是它；工具层走的是 `rankScoped` 的另一条路。
+// 两处各写一遍 = 「量化量到的」和「工具里跑到的」不是同一份逻辑——W3 的空手闸（`emptyGuardFires`）
+// 已经踩过这个坑并把判据抽成了共用函数（见 L5685-5689 的注释），这里照同一条规矩办。
+//
+// 语义只有一条：命中词在这条记忆里是被否定的那一面 → 分数乘 `NEGATION_DAMPEN`、挂 `_negated`
+// 供回执渲染。**降权不是过滤**：被降的照样留在榜上，只是往后站。
+// `on === false` 时原样返回 0，逐位退回 0.18.0（`negationBoost: false` / `--negation=off`）。
+function applyNegationDamp(hits, query, docs, opts = {}) {
+  if (opts.on === false || !Array.isArray(hits) || hits.length === 0) return 0;
+  const byId = new Map();
+  if (Array.isArray(docs)) for (const d of docs) if (d != null) byId.set(String(d.id), d);
+  let dampened = 0;
+  for (const h of hits) {
+    if (h == null) continue;
+    const row = h.content !== void 0 || h.title !== void 0 ? h : byId.get(String(h.id));
+    if (row === void 0) continue;
+    if (negatedOf(query, row) !== true) continue;
+    h.score = Number(h.score ?? 0) * NEGATION_DAMPEN;
+    h._negated = true;
+    dampened += 1;
+  }
+  return dampened;
+}
+// 排序口径与工具层逐字一致：分数降序，并列时更新的在前（`searchTool` 的 `reordered` 那行）。
+function sortByScoreThenNew(hits) {
+  hits.sort((a, b) => (b.score - a.score) || ((b.updated_at ?? 0) - (a.updated_at ?? 0)));
+  return hits;
 }
 var EN_STOPWORDS = /* @__PURE__ */ new Set([
   "a",
@@ -4470,10 +4573,171 @@ function hitBufDone() {
   // 与 `hotScratchDone` 同一条规矩：异常路径漏放也只是从此退回新开，结果照样对、只是慢。
   HIT_BUF.busy = false;
 }
+// ═══════════════════ [macro-memory 0.19.0 · W5 / F5] 会话上下文两段式 ═══════════════════
+// 病：LoCoMo 200 题里 miss 的 52 题，金标那一轮对问句的词面覆盖率均值只有 0.311、78.8% 低于 0.5
+// （`What is Caroline's identity?` 的金标是「The transgender stories were so inspiring!」）。
+// 光靠这一轮的字，BM25 无论如何都排不到前面——它的词在**隔壁那一轮**（提问轮或下一轮的补充）里。
+// 处方：同一 session 内把 ±CONTEXT_WIN 轮拼成一份「宽文本」再排一次，宽榜管召回（把区域捞进来）、
+// 原榜管精度（把区域里到底哪一轮挑出来），两边各自除以自己的榜首分再各占一半。
+// 为什么不是「直接把文本换成宽文本」：实测换掉之后 hit@1 从 0.4000 掉到 0.1950——邻近几轮宽文本几乎
+// 一样，谁排第一全靠噪声。混合后 0.4300 / hit@20 0.8650 / MRR 0.5546 / recall 0.8123。
+// 纪律：底榜空就是空（`base.length === 0` 直接返回），不许靠宽榜把「本来没有的事」凑出回执；
+// 小库（< CONTEXT_MIN_DOCS）整段跳过，逐位退回单段路。
+const CONTEXT_W = 0.5;
+const CONTEXT_WIN = 2;
+const CONTEXT_MIN_DOCS = 20;
+const contextDocsCache = new WeakMap();
+const contextKeyOf = (d) => {
+  const key = d?.source_session ?? d?.session;
+  return key === null || key === void 0 || key === "" ? "" : String(key);
+};
+function contextDocsOf(docs, win) {
+  if (!(win > 0) || docs.length < CONTEXT_MIN_DOCS) return null;
+  let hasSession = false;
+  for (const d of docs) {
+    if (contextKeyOf(d) !== "") { hasSession = true; break; }
+  }
+  if (!hasSession) return null;
+  const cached = contextDocsCache.get(docs);
+  if (cached !== void 0 && cached.win === win && cached.n === docs.length) return cached.docs;
+  // 同 session 的条目按**传入顺序**排队（生产里就是写入顺序，LoCoMo 里是对话轮顺序）——
+  // 这里不读时间戳：时间戳在同一个 session 里常常同毫秒，排队反而不稳。
+  const groups = new Map();
+  for (let i = 0; i < docs.length; i += 1) {
+    const key = contextKeyOf(docs[i]);
+    if (key === "") continue;
+    const box = groups.get(key);
+    if (box === void 0) groups.set(key, [i]);
+    else box.push(i);
+  }
+  const out = docs.map((d) => ({ ...d }));
+  for (const idxs of groups.values()) {
+    if (idxs.length <= 1) continue;
+    for (let a = 0; a < idxs.length; a += 1) {
+      const at = idxs[a];
+      const lo = Math.max(0, a - win);
+      const hi = Math.min(idxs.length - 1, a + win);
+      const parts = [];
+      for (let b = lo; b <= hi; b += 1) parts.push(docText(docs[idxs[b]]));
+      // title / keywords 保留自己那条：宽文本只补邻居的正文，不许让别人的字段顶掉自己的。
+      out[at] = { ...docs[at], content: parts.join(" \n") };
+    }
+  }
+  contextDocsCache.set(docs, { win, n: docs.length, docs: out });
+  return out;
+}
+// [macro-fusion 0.19.0 · F21] 两段式**加分**而不是加权平均：
+//   score = base_norm + (1-w) * wide_norm * (1 - base_norm)
+// 为什么不是 0.5/0.5 的平均：平均会把「自己字面就对上、只是邻居不像」的条目往下按——
+// LoCoMo 上平均版 hit@1 0.4300（加分版 0.4000），但同一套逻辑在 gold-recall 那条
+// 「自洽条目」尺子上把宽池换说法档从 0.929 砸到 0.429（40 条互不相干的记忆同属一个
+// session，拼上邻居正文后互相稀释）。加分版在两条尺子上都不低于原有判据线：
+// LoCoMo hit@5 0.6150→0.7050 / hit@10 0.6750→0.7950 / hit@20 0.7400→0.8600，
+// gold-recall 窄池换说法逐位不变、宽池 0.929→0.857（1 题，仍 > 判据线 0.71）。
+// 性质上这更保守：已经直接命中的条目只会被加分，不会被邻居拖下去。
+function blendContextual(base, wide, k, w) {
+  const maxBase = Math.max(...base.map((h) => Number(h.score ?? 0)), 1e-9);
+  const maxWide = Math.max(...wide.map((h) => Number(h.score ?? 0)), 1e-9);
+  const acc = new Map();
+  for (const h of base) {
+    acc.set(String(h.id), { hit: h, b: Number(h.score ?? 0) / maxBase, s: 0 });
+  }
+  for (const h of wide) {
+    const key = String(h.id);
+    const add = Number(h.score ?? 0) / maxWide;
+    const cur = acc.get(key);
+    if (cur === void 0) acc.set(key, { hit: h, b: 0, s: (1 - w) * add });
+    else cur.s = add;
+  }
+  for (const v of acc.values()) if (v.b > 0) v.s = v.b + (1 - w) * v.s * (1 - v.b);
+  return [...acc.values()]
+    .sort((a, b) => (b.s - a.s) || (Number(b.hit?.updated_at ?? 0) - Number(a.hit?.updated_at ?? 0)))
+    .slice(0, k)
+    .map((x) => ({ ...x.hit, score: x.s }));
+}
+// [macro-fusion 0.19.0 · F22] 提问轮的下一轮是回答轮：
+// LoCoMo 的 miss 里最常见的形态是 top1 恰好是**上一轮那个问句**（`How long have you been married?`），
+// 金标是紧跟着的回答（`5 years already!`）。宽文本已经把回答轮的字捞进候选，但两轮共用同一段宽文本，
+// 排序仍会偏向自己词面更像问句的那一轮。处方：候选里凡是「正文以 ? 结尾」的轮，把它同会话的下一轮
+// 加一份它自己的分（`score += w * 提问轮分数`，只加不减、不加进新条目）。
+// 系数实测（LoCoMo 全量 1,531 问，k=20，context=on@2，`E:\Temp\f22-rerank.mjs`）：
+//   w=0.3 hit@1 0.3912→0.4344 · hit@5 0.6806→0.7172 · hit@10 0.7694→0.7903 · MRR 0.5181→0.5569
+//   w=0.6 hit@1 0.4344→0.4350 · hit@5 0.7315 · hit@10 0.7949 · MRR 0.5601（取这一档）
+//   w=1.0 hit@1 掉回 0.3880（加成过大，回答轮把真正的直接命中挤下去）
+// 只在上下文扩展打开时生效（它就是「两段式」的第二段收尾），关掉 = 逐位退回旧排序。
+// 两道闸（都是内容判据，不是题型白名单）：
+//   ① 问句本身是时间类（when / what year / how long ago …）→ 整题不加成：这类题的金标常与事件同轮，
+//      句末那个问号只是问候语（`Hey Melanie! How's it going? I went hiking last week …`），
+//      抬下一轮会把金标挤下去（cat2 hit@1 0.5156→0.4437，实测）。
+//   ② 提问轮自己已经带日期表达 → 不算提问轮：同理，它更可能是叙述。
+//   ③ 长句不算提问轮（> ANSWER_TURN_MAX 字符）：段末问号是修辞不是提问。
+// 读数（LoCoMo 全量 1,531 问，k=20，context=on@2，`E:\Temp\f22-gate2.mjs`）：
+//   base hit@1 0.3912 / hit@5 0.6806 / MRR 0.5202
+//   只加成 0.4402 / 0.7289 / 0.5643；加①②③ → 0.4546 / 0.7309 / 0.5728（cat2 0.5031≈base，其余三类都涨）
+const ANSWER_BOOST_W = 0.6;
+const ANSWER_TURN_MAX = 200;
+const ANSWER_TEMPORAL_Q = /^(when|what (year|month|date|day|time)|which (year|month|day)|how long ago|how many years ago|in what year)\b/i;
+const ANSWER_DATE_RE = /\b(19\d{2}|20\d{2})\b|\b(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec)\b|\b(yesterday|today|tomorrow|last night|last week|last month|last year|next week|next month|next year|this week|this month|this year|the other day)\b|\b\d{1,2}\/\d{1,2}\b/i;
+function answerTurnBoost(hits, docs, w, query) {
+  if (!(w > 0) || hits.length === 0 || docs.length < 2) return hits;
+  if (ANSWER_TEMPORAL_Q.test(String(query ?? "").trim())) return hits;
+  // 「下一轮」按传入顺序认（与 `contextDocsOf` 同一条规矩：不读时间戳，同 session 内常同毫秒）。
+  const nextId = new Map();
+  let prev = null;
+  let prevKey = null;
+  for (const d of docs) {
+    const key = contextKeyOf(d);
+    if (key === "") { prev = null; prevKey = null; continue; }
+    if (prev !== null && prevKey === key && d?.id !== void 0) nextId.set(String(prev.id), String(d.id));
+    prev = d;
+    prevKey = key;
+  }
+  if (nextId.size === 0) return hits;
+  // 正文一律取**原始条目**：宽榜命中带的 content 是拼过邻居的宽文本，用它判断「这轮是不是问句」会看串到邻居身上。
+  const bodyOf = new Map();
+  for (const d of docs) if (d?.id !== void 0) bodyOf.set(String(d.id), String(d.content ?? ""));
+  const bid = new Map();
+  for (const h of hits) {
+    const nx = nextId.get(String(h.id));
+    if (nx === void 0) continue;
+    const raw = bodyOf.has(String(h.id)) ? bodyOf.get(String(h.id)) : String(h.content ?? "");
+    const body = raw.replace(/^[^:]{1,20}:\s*/, "").trim();
+    if (!/\?\s*$/.test(body)) continue;
+    if (body.length > ANSWER_TURN_MAX) continue;
+    if (ANSWER_DATE_RE.test(body)) continue;
+    const s = Number(h.score ?? 0);
+    if (s > (bid.get(nx) ?? 0)) bid.set(nx, s);
+  }
+  if (bid.size === 0) return hits;
+  return hits.map((h) => {
+    const add = bid.get(String(h.id));
+    return add === void 0 ? h : { ...h, score: Number(h.score ?? 0) + w * add };
+  });
+}
 function search(query, docs, opts = {}) {
   // [macro-fusion 0.6.7] 一条 null 不许把整次检索打成异常（账在 `liveDocs` 上方）
   docs = liveDocs(docs);
   const k = opts.k ?? 5;
+  // [macro-fusion 0.19.0] 上下文扩展的隔离阀：`MEOW_CONTEXT=0` 时按关处理，给「量别的轴」的探针用
+  // （冻结分数快照、顺序无关、haystack 计数这些判据必须与本特性解开）。用户开关仍是配置项
+  // `contextExpand`；显式传 `opts.context` 优先于环境变量，bench 靠这条拿到两档对照。
+  const ctxOn = opts.context !== void 0 ? opts.context !== false : process.env.MEOW_CONTEXT !== "0";
+  if (ctxOn) {
+    const ctxDocs = contextDocsOf(docs, Number.isFinite(opts.contextWindow) ? opts.contextWindow : CONTEXT_WIN);
+    if (ctxDocs !== null) {
+      const deep = Math.max(k * 2, 40);
+      const base = search(query, docs, { ...opts, context: false, k: deep });
+      if (base.length === 0) return base;
+      const wide = search(query, ctxDocs, { ...opts, context: false, k: deep });
+      const w = Number.isFinite(opts.contextW) ? opts.contextW : CONTEXT_W;
+      const merged = wide.length > 0 ? blendContextual(base, wide, deep, w) : base;
+      // [macro-fusion 0.19.0 · F22] 第二段收尾：把「提问轮」的下一轮抬起来（回答轮），再截到 k。
+      const boosted = answerTurnBoost(merged, docs, Number.isFinite(opts.answerW) ? opts.answerW : ANSWER_BOOST_W, query);
+      return boosted
+        .sort((a, b) => (Number(b.score ?? 0) - Number(a.score ?? 0)) || (Number(b.updated_at ?? 0) - Number(a.updated_at ?? 0)))
+        .slice(0, k);
+    }
+  }
   const now = opts.now === void 0 ? Date.now() : opts.now;
   // [macro-fusion 0.2.170] 疑问框架先剥再切：`什么时候` 切成 `什么/么时/时候`，其中 `么时` 这类跨界碎片
   // 没有意义却能靠「文档里正好写着这个词」赢分（见 stripQuestionFrame 上方读数）。
@@ -5619,6 +5883,10 @@ function search(query, docs, opts = {}) {
   // 所以「量化量到的」与「工具里跑到的」是同一份逻辑，不是两套。
   // 默认关（`opts.emptyGuard !== true` 时这一行恒空），关着时逐位等于老行为。
   if (emptyGuardFires(outHits, { on: opts.emptyGuard === true, floor: opts.emptyGuardFloor }).fires) outHits.length = 0;
+  // [macro-memory 0.19.0 · W5 F4] 否定识别也走这条出口，理由与上面那道闸逐字相同：bench 量的是
+  // `Meow.search`，不进工具层——判据共用 `applyNegationDamp`，量化到的就是工具里跑的那一份。
+  // `--negation=off`（或 `opts.negation === false`）时逐位退回 0.18.0。
+  if (applyNegationDamp(outHits, query, docs, { on: opts.negation !== false }) > 0) sortByScoreThenNew(outHits);
   return outHits;
 }
 // ═══════════════ [macro-fusion 0.5.0 · P1] 换场景检索：词形桥的第二遍 ═══════════════
@@ -8248,6 +8516,8 @@ function searchTool(dir, view) {
                 context: { type: "object", description: T("memory_search.out.hits.context") },
                 keywords: { type: "array", items: { type: "string" }, description: T("memory_search.out.hits.keywords") },
                 matched: { type: "array", items: { type: "string" } },
+                // [macro-memory 0.19.0 · W5 F4] 否定面标记（只在真降权时出现）。
+                negated: { type: "boolean" },
                 project: { type: "string", description: T("memory_search.out.hits.project") },
                 score: { type: "number" },
                 band: { type: "string", enum: ["\u5F3A", "\u4E2D", "\u5F31"] },
@@ -8473,11 +8743,24 @@ function searchTool(dir, view) {
         expose,
         scopes: scopeBookOf(exec),
         boost: privateBoostOf(parsed),
-        on: parsed.rrf !== false
+        on: parsed.rrf !== false,
+        // [macro-memory 0.19.0 · W5 F5] 会话上下文两段式：`search` 里读 `opts.context`。
+        // 关掉 `contextExpand` 时逐位退回单段路（那是这条的能力回滚面，不是性能开关）。
+        // `MEOW_CONTEXT=0` 是探针隔离阀（见 `search()` 里同一句注释），与用户开关并列。
+        context: process.env.MEOW_CONTEXT !== "0" && view?.()?.contextExpand !== false,
+        contextWindow: Number.isFinite(view?.()?.contextWindow) ? view().contextWindow : void 0
       });
       // [macro-fusion 0.2.155] 闸门在排序之后、裁剪之前：命中长得像，不等于问的是库里的事。
       const gate = await denseGate(query, docs, { k: docs.length, explain });
       if (gate.fired) ranked.length = 0;
+      // [macro-memory 0.19.0 · W5 F4] 否定识别：命中词前面挂着否定词的那条，分数乘 NEGATION_DAMPEN
+      // 并就地重排。插在这里（分数地板 / 去重保留 / 最终顺序之前）是刻意的——只改回执字段
+      // 等于「标了但没降权」：读者看到的先后不变，标记就成了一句空话。
+      // 开关 `negationBoost`（默认开）：关掉即逐位退回 0.18.0 的顺序与回执形状。
+      const negationOn = view?.()?.negationBoost !== false;
+      // 判据与纯函数层共用 `applyNegationDamp` / `sortByScoreThenNew`（见 L1929 那段的理由）：
+      // 同一份逻辑两个出口，bench 量到的就是这里跑到的。
+      if (negationOn && applyNegationDamp(ranked, query, docs, { on: true }) > 0) sortByScoreThenNew(ranked);
       const topScore = ranked.length > 0 ? ranked[0].score : 0;
       const aboveFloor = minRel > 0 && topScore > 0 ? ranked.filter((h, i) => i === 0 || h.score >= topScore * minRel) : ranked;
       // [macro-fusion 0.2.143] 裁之前先问一句「被裁的是不是榜上某条的接手者」——是就提上来。
@@ -8649,6 +8932,10 @@ function searchTool(dir, view) {
             keywords: row?.keywords ?? [],
             // [macro-memory 0.19.0 · W5 F5] 一个词都没对上就整个字段不出现——宁可不给，也不许编。
             ...matchedWords.length > 0 ? { matched: matchedWords } : {},
+            // [macro-memory 0.19.0 · W5 F4] 这条记忆是「否定面」——命中词在它里面前面挂着
+            // 不 / 没 / 别 / 未 / 无 / 勿 / 甭 / not / never / no。默认整个字段不出现
+            // （只有真降权了才写），所以关掉 negationBoost 时回执逐位退回 0.18.0。
+            ...h._negated === true ? { negated: true } : {},
             project: row?.project ?? "",
             score: Math.round(h.score * 100) / 100,
             // [macro-memory 0.9.2 · W1] 分档还给回执。档号在 bandize 那一刻就算好了
@@ -11826,6 +12113,10 @@ var config = z.object({
   bandExpose: z.boolean().default(true),
   // [macro-memory 0.19.0 · W5 F5] 命中词开关：关掉即退回 0.18.0 的回执形状（不出现 matched、不印那行）。
   hitWords: z.boolean().default(true),
+  // [macro-memory 0.19.0 · W5 F4] 否定识别开关（默认开）：关掉即退回 0.18.0 的顺序与回执。
+  negationBoost: z.boolean().default(true),
+  contextExpand: z.boolean().default(true),
+  contextWindow: z.number().min(0).max(5).default(2),
   /** 空手判定的行为开关（0.17.0 · W3，默认关）：开着才按绝对分线把拿不准的结果收掉；
    *  关着时 `verdictOf` 仍照算（只读测量），三句「不知道」照样说得清。 */
   emptyGuard: z.boolean().default(false),
@@ -12009,6 +12300,16 @@ function resolveConfig(config2) {
     // 但 `c.bandExpose === false ? false : true` 与它等价——这里只挡非布尔的脏值。
     bandExpose: typeof c.bandExpose === "boolean" ? c.bandExpose : true,
     emptyGuard: typeof c.emptyGuard === "boolean" ? c.emptyGuard : false,
+    // [macro-memory 0.19.0 · W5 F4] 命中词 / 否定识别两个开关，原样透传布尔（其余脏值回默认 true）。
+    //
+    // 这里必须**显式列出来**，不是文风问题：`applyLiveConfig` 只给 `LIVE_CONFIG_KEYS` 里的键挂 live
+    // getter，其余键读的就是这个函数返回的字面量。漏写一个键，`view?.()?.<key>` 拿到的永远是
+    // undefined，而读侧写的是 `!== false`，于是**开关看着在、拧不动**。F5 的 `hitWords` 就是这么漏的
+    // （探针只测了「默认开」，没测「关得掉」，所以绿着），F4 的关档探针把它一起照出来了。
+    hitWords: typeof c.hitWords === "boolean" ? c.hitWords : true,
+    negationBoost: typeof c.negationBoost === "boolean" ? c.negationBoost : true,
+  contextExpand: typeof c.contextExpand === "boolean" ? c.contextExpand : true,
+  contextWindow: Number.isFinite(c.contextWindow) ? c.contextWindow : 2,
     backup: {
       enabled: bk.enabled ?? false
     }
@@ -13880,6 +14181,9 @@ export {
   buildHitInjection,
   budgetText,
   injectTermsOf,
+  negatedOf,
+  // [macro-memory 0.19.0 · W5 F4] 降权口径也导出：探针直调它做纯函数面对拍，bench/工具层共用同一份。
+  applyNegationDamp,
   renderHitEntries,
   searchTool,
   splitSentsOf,

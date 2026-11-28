@@ -1,0 +1,197 @@
+#!/usr/bin/env node
+/**
+ * W5 · F21 会话上下文两段式（0.19.0）
+ *
+ * 量什么：同一 session 内「问句的词在隔壁那一轮、金标这一轮字面上什么都没有」时，
+ * 两段式（宽榜管召回 + 原榜管精度）能不能把金标捞进前排；关掉开关能不能逐位退回。
+ *
+ * 为什么用真引擎而不是假的：这里动的是 `search` 的排序主路（导出函数，纯函数，
+ * 不碰库不碰 HOME），端到端跑一遍比在任何一层打桩都可信。
+ */
+import { root as ROOT } from './_root.mjs'
+import { createRequire } from 'node:module'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+const require = createRequire(join(ROOT, 'tools', 'bench-locomo.mjs'))
+const Meow = require(join(ROOT, 'vendor', 'meow-memory', 'lib', 'index.js'))
+
+let pass = 0
+let fail = 0
+const ok = (name, cond, extra = '') => {
+  if (cond) { pass += 1; console.log(`PASS  ${name}${extra ? `  ${extra}` : ''}`) }
+  else { fail += 1; console.log(`FAIL  ${name}${extra ? `  ${extra}` : ''}`) }
+}
+
+// ── 语料：一个 session 24 轮，金标那轮字面上一个问句词都没有，词全在下一轮 ──
+const FILLER = [
+  'Alice: I finished the pottery class on Thursday.',
+  'Bob: My sourdough starter finally doubled.',
+  'Alice: The museum had a photography exhibit.',
+  'Bob: I repainted the hallway a pale green.',
+  'Alice: Our book club read a long novel.',
+  'Bob: The bike chain keeps slipping on hills.',
+  'Alice: I planted tomatoes along the fence.',
+  'Bob: The concert was louder than expected.',
+  'Alice: We watched a documentary about volcanoes.',
+  'Bob: My sister visited from Osaka last month.',
+  'Alice: The new bakery opens at seven.',
+  'Bob: I finally fixed the leaking faucet.',
+  'Alice: The choir practice moved to Wednesdays.',
+  'Bob: I bought a secondhand cello.',
+  'Alice: The trail was muddy after the rain.',
+  'Bob: My laptop battery drains too fast.',
+  'Alice: We adopted a greyhound from the shelter.',
+  'Bob: The bakery ran out of rye by noon.',
+  'Alice: I started learning watercolor basics.',
+  'Bob: The ferry was late because of fog.',
+]
+const docsOf = (withSession = true, field = 'session') => {
+  const rows = []
+  FILLER.forEach((line, i) => rows.push({ id: `D1:${i + 1}`, title: '', content: line, keywords: [] }))
+  // 金标：字面上没有任何问句词
+  rows.push({ id: 'D1:g', title: '', content: 'Bob: It was last spring, right after the cherry blossoms.', keywords: [] })
+  // 邻轮：问句的三个词全在这里
+  rows.push({ id: 'D1:n', title: '', content: 'Alice: So you moved to Kyoto last spring? That is exciting.', keywords: [] })
+  return rows.map((d) => (withSession ? { ...d, [field]: 'session_1' } : d))
+}
+const QUESTION = 'When did Bob move to Kyoto?'
+const rankOf = (hits, id) => hits.findIndex((h) => h.id === id)
+const idsOf = (hits) => hits.map((h) => h.id)
+const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i])
+
+// C1 关掉时金标进不了前排（这是「有差别」的证据，没有它后面全是空话）
+const offDocs = docsOf()
+const off = Meow.search(QUESTION, offDocs, { k: 10, context: false })
+const offRank = rankOf(off, 'D1:g')
+ok('C1 关掉两段式：金标进不了前 5（问句词全在隔壁那轮）', offRank < 0 || offRank >= 5, `rank=${offRank}`)
+
+// C2 打开后金标进前 3，且邻轮不会顶掉它（精度那一半在干活）
+const onDocs = docsOf()
+const on = Meow.search(QUESTION, onDocs, { k: 10 })
+const onRank = rankOf(on, 'D1:g')
+ok('C2 打开两段式：金标进前 3', onRank >= 0 && onRank < 3, `rank=${onRank} 榜首=${on[0]?.id}`)
+
+// C3 降权不是过滤：两条都还在榜上
+ok('C3 两条都还在榜上（不是把邻轮裁掉换成金标）', rankOf(on, 'D1:n') >= 0, idsOf(on).slice(0, 4).join(','))
+
+// C4 空手纪律：底榜空就是空，宽榜不许凑出回执
+const none = Meow.search('量子色动力学的渐近自由怎么算', onDocs, { k: 10 })
+ok('C4 底榜空 → 仍然空手（宽榜不凑数）', none.length === 0, `${none.length} 条`)
+
+// C5 回滚面逐位相同：同一条路跑两遍，id 顺序与分数都要一样
+const off2 = Meow.search(QUESTION, docsOf(), { k: 10, context: false })
+ok('C5 context:false 两次逐位相同（顺序 + 分数）',
+  same(idsOf(off), idsOf(off2)) && off.every((h, i) => Number(h.score) === Number(off2[i].score)),
+  idsOf(off).slice(0, 3).join(','))
+
+// C6 不改变 k
+ok('C6 返回条数不出 k', on.length <= 10 && off.length <= 10, `${on.length}/${off.length}`)
+
+// C7 没有 session 字段 → 两段式不触发，开关两档逐位相同
+const plain = docsOf(false)
+const plainOn = Meow.search(QUESTION, plain, { k: 10 })
+const plainOff = Meow.search(QUESTION, plain, { k: 10, context: false })
+ok('C7 无 session 字段：两档逐位相同（这条是「不误伤」的证据）',
+  same(idsOf(plainOn), idsOf(plainOff)) && plainOn.every((h, i) => Number(h.score) === Number(plainOff[i].score)),
+  `${plainOn.length}/${plainOff.length}`)
+
+// C8 小库整段跳过（< 20 条）——不然每条小库检索都要付两遍
+const tiny = docsOf().slice(0, 8)
+const tinyOn = Meow.search(QUESTION, tiny, { k: 5 })
+const tinyOff = Meow.search(QUESTION, tiny, { k: 5, context: false })
+ok('C8 小库（<20 条）两档逐位相同', same(idsOf(tinyOn), idsOf(tinyOff)), `${tinyOn.length}/${tinyOff.length}`)
+
+// C9 生产字段 source_session 一样认（LoCoMo 那份数据用的是 session）
+const prodDocs = docsOf(true, 'source_session')
+const prod = Meow.search(QUESTION, prodDocs, { k: 10 })
+ok('C9 source_session 也分组（生产行就是这个字段）', rankOf(prod, 'D1:g') >= 0 && rankOf(prod, 'D1:g') < 3, `rank=${rankOf(prod, 'D1:g')}`)
+
+// C10 window=0 等于关掉
+const zero = Meow.search(QUESTION, docsOf(), { k: 10, contextWindow: 0 })
+ok('C10 contextWindow:0 与 context:false 逐位相同', same(idsOf(zero), idsOf(off)))
+
+// C11 缓存不许让同一个数组的第二次调用变样，也不许串到别的窗口
+const again = Meow.search(QUESTION, onDocs, { k: 10 })
+ok('C11 同一个 docs 数组第二次调用逐位相同（缓存不串味）', same(idsOf(on), idsOf(again)))
+const win1 = Meow.search(QUESTION, docsOf(), { k: 10, contextWindow: 1 })
+ok('C11b 换窗口拿到不同结果（缓存按窗口隔离）',
+  !same(idsOf(win1), idsOf(zero)) || win1.every((h, i) => Number(h.score) === Number(zero[i].score)) === false,
+  `win1=${idsOf(win1).slice(0, 3).join(',')}`)
+
+// C12 不引新 id：所有命中都在语料里
+const known = new Set(docsOf().map((d) => d.id))
+ok('C12 命中全部来自语料（不凭空造条）', on.every((h) => known.has(h.id)))
+
+// C13/C14 结构：出厂默认 + resolveConfig 必须显式带出来（漏键的开关等于恒开，这条 F4 吃过一次）
+const engineSrc = readFileSync(join(ROOT, 'vendor', 'meow-memory', 'lib', 'index.js'), 'utf8')
+ok('C13 出厂默认 contextExpand=true、contextWindow=2',
+  Meow.CONFIG_DEFAULTS.contextExpand === true && Meow.CONFIG_DEFAULTS.contextWindow === 2,
+  `${Meow.CONFIG_DEFAULTS.contextExpand}/${Meow.CONFIG_DEFAULTS.contextWindow}`)
+const slice = engineSrc.slice(engineSrc.indexOf('function resolveConfig('), engineSrc.indexOf('function workspaceOfAgent('))
+ok('C14 resolveConfig 里两个键都显式带出来（漏键=开关恒开）',
+  slice.includes('typeof c.contextExpand === "boolean"') && slice.includes('Number.isFinite(c.contextWindow)'))
+
+// C15 一份逻辑一个出口：常数只有一处，且是实测值
+const wCount = (engineSrc.match(/const CONTEXT_W = /g) ?? []).length
+ok('C15 融合权重只在一处且等于 0.5', wCount === 1 && /const CONTEXT_W = 0\.5;/.test(engineSrc), `${wCount} 处`)
+
+// ── F22：提问轮的下一轮是回答轮（只在上下文扩展打开时生效）──
+// 语料：同一个 session 里，提问轮「Bob: Did you teach the pottery class at the community center, Alice?」
+// 紧跟着回答轮「Alice: Yes, I taught the pottery class at the community center.」。
+// 对照一律用 `answerW: 0`（同一段路、只把这一招关掉），这样断言不依赖别的排序细节。
+const qaDocs = (qBody, aBody) => {
+  const rows = FILLER.map((line, i) => ({ id: `D2:${i + 1}`, title: '', content: line, keywords: [], session: 'session_2' }))
+  rows.push({ id: 'D2:q', title: '', content: qBody, keywords: [], session: 'session_2' })
+  rows.push({ id: 'D2:a', title: '', content: aBody, keywords: [], session: 'session_2' })
+  return rows
+}
+const QA_Q = 'Bob: Did you teach the pottery class at the community center, Alice?'
+const QA_A = 'Alice: Yes, I taught the pottery class at the community center.'
+const QA_QUERY = 'Who taught the pottery class at the community center?'
+const scoreOf = (hits, id) => {
+  const h = hits.find((x) => x.id === id)
+  return h === void 0 ? null : Number(h.score)
+}
+const qaOff = Meow.search(QA_QUERY, qaDocs(QA_Q, QA_A), { k: 10, answerW: 0 })
+const qaOn = Meow.search(QA_QUERY, qaDocs(QA_Q, QA_A), { k: 10 })
+const aOff = scoreOf(qaOff, 'D2:a')
+const aOn = scoreOf(qaOn, 'D2:a')
+const qOff = scoreOf(qaOff, 'D2:q')
+const qOn = scoreOf(qaOn, 'D2:q')
+ok('C16 提问轮的下一轮被加上 0.6 × 提问轮的分（只加不减）',
+  aOn !== null && aOff !== null && qOff !== null && Math.abs(aOn - (aOff + 0.6 * qOff)) < 1e-6,
+  `a ${aOff?.toFixed(4)}→${aOn?.toFixed(4)} / q ${qOff?.toFixed(4)}`)
+ok('C17 提问轮自己的分不动（不是两边一起抬）', qOn !== null && qOff !== null && Math.abs(qOn - qOff) < 1e-9, `${qOff?.toFixed(4)}→${qOn?.toFixed(4)}`)
+ok('C18 answerW:0 = 把这一招关掉（回滚面）',
+  same(idsOf(qaOff), idsOf(Meow.search(QA_QUERY, qaDocs(QA_Q, QA_A), { k: 10, answerW: 0 }))))
+
+// 三道闸：时间类问句 / 提问轮自己带日期 / 长句末尾的问号修辞 —— 都退回「没加成」那一档
+const gateSame = (label, query, qBody) => {
+  const docs = qaDocs(qBody, QA_A)
+  const off = Meow.search(query, docs, { k: 10, answerW: 0 })
+  const on = Meow.search(query, docs, { k: 10 })
+  ok(label, same(idsOf(on), idsOf(off)) && on.every((h, i) => Math.abs(Number(h.score) - Number(off[i].score)) < 1e-9), idsOf(on).slice(0, 3).join(','))
+}
+gateSame('C19 时间类问句整题不加成（金标常与事件同轮）', 'When did Alice teach the pottery class?', QA_Q)
+gateSame('C20 提问轮自己已带日期 → 不算提问轮', QA_QUERY, 'Bob: Did you teach the pottery class yesterday, Alice?')
+gateSame('C21 长句末尾的问号是修辞（> 200 字符不算提问轮）', QA_QUERY,
+  'Bob: ' + 'I was thinking about the community center and the pottery class you mentioned, and about how the kiln schedule works, and about whether the glaze we ordered ever arrived, and about the parking situation there, and about the fee, and about the roster, and whether the class fills up fast, and whether Alice would teach it again next term, honestly?')
+
+// C22 不凭空造条、不出 k
+ok('C22 命中全部来自语料且不出 k', qaOn.length <= 10 && qaOn.every((h) => h.id === 'D2:q' || h.id === 'D2:a' || /^D2:\d+$/.test(h.id)))
+// C23 加成只落在「提问轮的下一轮」这一个 id 上
+const changed = qaOn.filter((h) => {
+  const was = scoreOf(qaOff, h.id)
+  return was === null || Math.abs(Number(h.score) - was) > 1e-9
+}).map((h) => h.id)
+ok('C23 只有提问轮的下一轮分数变了', changed.length === 1 && changed[0] === 'D2:a', changed.join(',') || '无')
+// C24 系数与阈值各只有一处，且是实测值
+ok('C24 加成系数 0.6 与长度阈值 200 各只有一处',
+  (engineSrc.match(/const ANSWER_BOOST_W = /g) ?? []).length === 1 &&
+  /const ANSWER_BOOST_W = 0\.6;/.test(engineSrc) &&
+  (engineSrc.match(/const ANSWER_TURN_MAX = /g) ?? []).length === 1 &&
+  /const ANSWER_TURN_MAX = 200;/.test(engineSrc))
+
+console.log(fail === 0 ? `\nALL PASS  probe-context：${pass}/${pass}` : `\nFAIL ${fail} / PASS ${pass}`)
+process.exit(fail === 0 ? 0 : 1)

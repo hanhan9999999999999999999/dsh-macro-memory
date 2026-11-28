@@ -84,6 +84,16 @@ const ONOFF = (name, dflt) => {
 }
 const EXPOSE = ONOFF('expose', 'on')
 const GUARD = ONOFF('guard', 'off')
+// [macro-memory 0.19.0 · W5 F4] 否定识别的第三个回滚面：`--negation=on|off`（默认 on）。
+// 口径与上面两个一样——作用在 `Meow.search(...)` 这一行上，判据与工具层共用
+// `applyNegationDamp`（`search` 读 `opts.negation`）。计划 §2 F4 要求「改动前后各一档、差值同框」，
+// 所以这个参数必须存在，且默认值就是出厂默认值。
+const NEGATION = ONOFF('negation', 'on')
+// [macro-memory 0.19.0 · W5 F5] 会话上下文两段式的回滚面：`--context=on|off`（默认 on）。
+// 关掉时 `Meow.search` 走单段路，与 0.19.0 之前的读数逐位相同——这条是「能退回去」的唯一证据。
+// `--context-window=N` 只给实验用（默认 2，出厂的 `contextWindow` 也是 2）。
+const CONTEXT = ONOFF('context', 'on')
+const CONTEXT_WINDOW = Number(flag('context-window', 2))
 const DIAG = DEPTH !== K
 
 if (!DATA || !existsSync(DATA)) {
@@ -172,7 +182,7 @@ for (const sample of data) {
       if (goldAll.length === 0) continue
       gold = goldAll
     }
-    const hits = Meow.search(String(q.question ?? ''), docs, { k: Math.max(DEPTH, 1), bandKeep: false, expose: EXPOSE, emptyGuard: GUARD })
+    const hits = Meow.search(String(q.question ?? ''), docs, { k: Math.max(DEPTH, 1), bandKeep: false, expose: EXPOSE, emptyGuard: GUARD, negation: NEGATION, context: CONTEXT, contextWindow: CONTEXT_WINDOW })
     let best = -1
     for (const g of gold) {
       const r = rankOf(hits, g)
@@ -377,7 +387,7 @@ if (JSON_OUT) {
   const t = result.total
   const pre = DIAG ? '(诊断口径) ' : ''
   console.log(
-    `数据集 ${dataSha} · ${sampleSeen} 段对话 / ${agg.docs} 条对话轮 / ${N} 问（剔 cat5${CAT5 ? '；本次只跑 cat5' : ''}）· k=${K}${DIAG ? ` depth=${DEPTH}` : ''}`,
+    `数据集 ${dataSha} · ${sampleSeen} 段对话 / ${agg.docs} 条对话轮 / ${N} 问（剔 cat5${CAT5 ? '；本次只跑 cat5' : ''}）· k=${K}${DIAG ? ` depth=${DEPTH}` : ''} · negation=${NEGATION ? 'on' : 'off'} · context=${CONTEXT ? 'on' : 'off'}@${CONTEXT_WINDOW}`,
   )
   console.log(
     `  hit@1 ${f4(t.hitAt['1'])}  hit@5 ${f4(t.hitAt['5'] ?? 0)}  hit@10 ${f4(t.hitAt['10'] ?? 0)}  hit@${K} ${f4(t.hitAt[String(K)])}  MRR ${f4(t.mrr)}  ${pre}recall@${K} ${f4(t[`recallAt${K}`])}  ${pre}平均取回 ${t.avgRetrieved}  空回 ${f4(t.emptyRate)}`,

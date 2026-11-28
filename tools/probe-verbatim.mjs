@@ -32,6 +32,10 @@ import { root } from './_root.mjs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+// [0.19.0] F21 隔离阀：这支数的是「haystack 拼了几次、复用了几次」。上下文扩展会把邻居
+// 正文拼成新的 content 再进第二遍检索，计数当场翻倍——量的不是同一件事了。
+process.env.MEOW_CONTEXT = '0'
+
 const enginePath = join(root, 'vendor', 'meow-memory', 'lib', 'index.js')
 const V = await import(pathToFileURL(enginePath).href)
 

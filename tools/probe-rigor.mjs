@@ -27,6 +27,10 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+// [0.19.0] F21 隔离阀：这支量的是「换顺序读数还一样吗」。上下文扩展按传入顺序取邻居，
+// 语料/问句换序会顺带改变邻居窗口，两件事搅在一起就判不出是谁不严谨。
+process.env.MEOW_CONTEXT = '0'
+
 let failures = 0
 let total = 0
 function check(label, ok, extra) {
