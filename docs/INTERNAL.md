@@ -16082,6 +16082,24 @@ score += 0.25 × 榜首分      // ANSWER_TYPE_W = 0.25，用榜首分做单位
 
 **H4 判据**：`tools/probe-merge.mjs` 新增 H1–H5（原 25 条 → 30 条）。H1 旧正文进表且 reason 对；H2 回执说清；H3 soul 层连改四次只留 3 版；H4 与当前正文逐字相同的合并不再记一版；**H5 阴性对照**——对同一行直接 `db.update` 绕过合并路径，留底数不变。H5 是尺子本身：它要是红了，说明 H1–H3 量到的可能只是建表默认值。踩坑：H5 初版拿 `level: 'lesson'` 造新行，撞上 M1 的同一句 `LONG` 直接被合并进去、反而留了一版底（判据自己踩坑），改成「对已有 c2 行直接 `db.update`」才干净。
 
-**没做**：版本档（插件版本一变，整库 `vacuumInto` 到 `history/versions/`，不参与滚动 7 份的清理）与它的读口——写在 `docs/PLAN-HISTORY.md` §4 的 H5/H6，下一段做。
+**没做**：版本档（插件版本一变，整库 `vacuumInto` 到 `history/versions/`，不参与滚动 7 份的清理）与它的读口——见下面 H5/H6 那节。
 
 **能红**：H5 阴性对照覆盖「判据恒真」这一类假绿；`probe-merge` 的 M3/M4 原样保留，改坏 `holdContent` 判别会让 M3 立刻红。
+
+### PLAN-HISTORY · 版本档（0.19.0，H5–H6）
+
+**病**：合并留底只管「一条记忆的旧正文」。整个库在某个版本时是什么样，只有滚动快照——`SNAPSHOT_KEEP = 7`、`SNAPSHOT_GAP_MS = 1 小时`、`pruneSnapshots` 删最老。几个版本之后，「0.18.0 那会儿的库」就没了。
+
+**做法**（全在 `lib/macro/snapshot.js`，与快照同一个家目录、同一个 `Meow` 句柄）：
+- `versionDir(workspace)` = `$DSH_HOME/macro-memory/versions/<工作区尾部 96 字符>`；
+- `archiveVersion({workspace, dir, version})`：先 `listVersionArchives`，最新一条版本相同 → `same-version`（只读索引，不打开库）；不同 → `mkdirSync` → `vacuumInto(tmp)` → `renameSync` → 追加索引 → 超过 `VERSION_KEEP = 12` 删最老（删文件 + 索引收口）；失败一律回 `error`，不抛；
+- `pluginVersion()`：`new URL('../../package.json', import.meta.url)` 读一次并缓存；SEA 里读不到就回空串 → `no-version`，这一层整体让位（不猜版本）；
+- 触发点：`createSnapshotGuard` 的 `attempt()` 里、`takeSnapshot` 之前——同一处「每轮问一次」，同一个工作区口径。
+
+**读口**：`readSnapshotPanel` 末尾追加「版本档（N 份，按插件版本各留一份，不随快照清理）」+ 每份一行 `vX · 时间 · 字节 · 文件名`，再一句「只读打开那一份 .db（别覆盖活库）；真要先停进程、自己决定，版本档不给一键复原」。**不做**一键复原：`restorePlan` / `restore-live-db` 只认快照目录，把版本档接进去等于把「档案」变成「退路」。
+
+**判定**：`probe-snapshot` 27 → **34 条**（V1–V7），其中 V7 钉的是老边界「一个字节都不写进 `.dsh-meow`」——版本档要是搬进 `.dsh-meow/history/`，S13 与 V7 会同时红。同轮 `probe-snapshot-cli 30/30`、`probe-core 30/30` 无回归。
+
+**踩坑**：V4 的 `keep: 2` 必须显式传——`archiveVersion` 的默认值是常量 `VERSION_KEEP`，探针不传就永远看不到「删最老」这一步。
+
+**能红**：V2（同版本不重复）坏在「版本比较」；V4 坏在「上限只写索引不删文件」；V7 坏在落点。索引写失败时 `archiveVersion` 回 `error` 而文件仍在——探针不把这个当通过（V1 要求 `archived` 且索引里有那一版）。

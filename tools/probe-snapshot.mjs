@@ -18,7 +18,7 @@
  * 谁都不在中途关库：句柄一直开到脚本末尾，只有 S16 要覆写坏库那一步才关。
  */
 import { root } from './_root.mjs'
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -273,6 +273,53 @@ ok('S11 拿不到工作区 → no-ws', S.takeSnapshot({ workspace: '   ' }).stat
     'S27 快照全坏 → no-usable-snapshot，面板直说「没有能退的东西」且不给命令',
     jcmp.status === 'no-usable-snapshot' && jpanel.body.includes('一份都打不开') && !jpanel.body.includes('拷回快照：'),
     String(jcmp.status),
+  )
+}
+
+// ── V：版本档（0.19.0 · PLAN-HISTORY H5/H6）────────────────────────────────
+// 快照按小时滚动、只留 7 份；「0.18.0 那会儿库是什么样」几个版本之后就没了。
+// 版本档换一个轴：按插件版本各留一份，不参与滚动清理。
+{
+  const { ws: vws } = wsWith(2)
+  const a1 = S.archiveVersion({ workspace: vws, dir: '.dsh-meow', version: '0.18.0', now: Date.now() - 3000 })
+  ok(
+    'V1 版本档落盘（archived，字节 > 0，索引里有这一版）',
+    a1.status === 'archived' && a1.bytes > 0 && S.listVersionArchives(vws)[0]?.version === '0.18.0',
+    JSON.stringify({ s: a1.status, n: S.listVersionArchives(vws).length }),
+  )
+  const again = S.archiveVersion({ workspace: vws, dir: '.dsh-meow', version: '0.18.0' })
+  ok(
+    'V2 同一版本再问一次 → same-version，不重复落盘',
+    again.status === 'same-version' && S.listVersionArchives(vws).length === 1,
+    again.status,
+  )
+  const a2 = S.archiveVersion({ workspace: vws, dir: '.dsh-meow', version: '0.19.0' })
+  ok(
+    'V3 版本变了才存新的一份，清单按新→旧',
+    a2.status === 'archived' && S.listVersionArchives(vws).map((e) => e.version).join(',') === '0.19.0,0.18.0',
+    S.listVersionArchives(vws).map((e) => e.version).join(','),
+  )
+  const capped = S.archiveVersion({ workspace: vws, dir: '.dsh-meow', version: '0.19.1', keep: 2 })
+  ok(
+    'V4 上限只留 keep 份，删的是最老的',
+    capped.status === 'archived' && capped.removed === 1 && S.listVersionArchives(vws).length === 2 && !S.listVersionArchives(vws).some((e) => e.version === '0.18.0'),
+    `${S.listVersionArchives(vws).map((e) => e.version).join(',')} / removed ${capped.removed}`,
+  )
+  const newest = S.listVersionArchives(vws)[0]
+  const snapDb = new DatabaseSync(newest.file)
+  const snapRows = Number(snapDb.prepare('SELECT COUNT(*) AS n FROM fact').get().n)
+  snapDb.close()
+  ok('V5 版本档是完整的库（只读打开数得出的条数与活库一致）', snapRows === 2, `${snapRows} 条`)
+  const vpanel = S.readSnapshotPanel({ workspace: vws, dir: '.dsh-meow' })
+  ok(
+    'V6 面板把版本档列出来，并说清「不随快照清理」与只读打开',
+    vpanel.body.includes('版本档（2 份') && vpanel.body.includes('不随快照清理') && vpanel.body.includes('只读打开'),
+    vpanel.body.split('\n').filter((l) => l.includes('版本档')).join(' | ').slice(0, 160),
+  )
+  ok(
+    'V7 版本档落在 $DSH_HOME/macro-memory/versions/，一个字节都没写进 .dsh-meow',
+    !existsSync(join(vws, '.dsh-meow', 'versions')) && S.versionDir(vws).includes(join('macro-memory', 'versions')),
+    S.versionDir(vws),
   )
 }
 

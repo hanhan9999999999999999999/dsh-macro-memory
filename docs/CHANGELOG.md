@@ -13,7 +13,9 @@
 >
 > **仍然没有 mac 真机读数**：这一轮补的是「平台层代码 + 可推演的判据」，不是「在 mac 上跑过」。真机六步冒烟清单写在 `docs/MAC.md` §8，做完才算「mac 已验」。
 >
-> **0.19.0 · PLAN-HISTORY（H1–H4）合并也要留底**：改一条记忆有四条路，以前只有 `memory_update` 留了退路。`memory_remember` 命中合并（内容变长、或显式 `overwrite: true`）时旧正文**当场消失**——版本迭代期恰恰是措辞变得最频繁的时候，于是「想找以前版本的说法，找不到多少」不是错觉。这一轮把它堵上：`applyMerge` 在 `db.update` 之前把旧正文写进 `memory_revisions`（`reason=merge-overwrite`，每条最多 3 版、与上一版逐字相同不重复记），回执补一句「旧正文留底了（能退 N 版：`memory_update(restore:1)` 就是它）」；留底失败**不挡写入**，但回执必须说实话。建表与写入收敛到 vendor 一个出口（`ensureRevisionTable` / `saveRevisionRow`），宏层 `lib/macro/revisions.js` 不再自己留一份 DDL。读数：`probe-merge` **30/30**（新增 H1–H5，含阴性对照「直接 `db.update` 绕过合并路径不会留底」）。方案与没做的两段（版本档 `history/versions/`、面板读口）写在 `docs/PLAN-HISTORY.md`。
+> **0.19.0 · PLAN-HISTORY（H1–H4）合并也要留底**：改一条记忆有四条路，以前只有 `memory_update` 留了退路。`memory_remember` 命中合并（内容变长、或显式 `overwrite: true`）时旧正文**当场消失**——版本迭代期恰恰是措辞变得最频繁的时候，于是「想找以前版本的说法，找不到多少」不是错觉。这一轮把它堵上：`applyMerge` 在 `db.update` 之前把旧正文写进 `memory_revisions`（`reason=merge-overwrite`，每条最多 3 版、与上一版逐字相同不重复记），回执补一句「旧正文留底了（能退 N 版：`memory_update(restore:1)` 就是它）」；留底失败**不挡写入**，但回执必须说实话。建表与写入收敛到 vendor 一个出口（`ensureRevisionTable` / `saveRevisionRow`），宏层 `lib/macro/revisions.js` 不再自己留一份 DDL。读数：`probe-merge` **30/30**（新增 H1–H5，含阴性对照「直接 `db.update` 绕过合并路径不会留底」）。方案与边界写在 `docs/PLAN-HISTORY.md`。
+>
+> **0.19.0 · PLAN-HISTORY（H5–H6）版本档**：合并留底只保住「一条记忆的旧正文」，保不住「整个库在 0.18.0 时的样子」——滚动快照只留 7 份、一小时一份，几个版本就滚没了。版本档换一个轴：每轮 pre-step 问一次「这个工作区最新的版本档是不是当前版本」，是就只读一个几十字节的索引，不是才 `VACUUM INTO` 一份到 `$DSH_HOME/macro-memory/versions/<工作区尾部>/memory-<时间戳>-v<版本>.db`，**不参与滚动清理**（上限 12 份，多出来删最老，索引 `versions.json` 原子写）。读口在 `memory_admin(action:"snapshot")`：面板多一段「版本档（N 份）」+ 版本/时间/字节/文件名，并写明「只读打开那一份 `.db`，别覆盖活库」——版本档刻意不接复原脚本，覆盖活库是人的决定。边界：落在 `$DSH_HOME/macro-memory/versions/`，**一个字节都不写进 `.dsh-meow`**。读数：`probe-snapshot` **34/34**（新增 V1–V7）。
 >
 > **0.19.0 W5 · F5 命中词**：分档只回答「强/中/弱」，不回答「凭什么」。现在每条命中后面多一行 `命中词：部署脚本、回滚、rsync`，词按问句顺序、最多 6 个，且**必须真长在这条记忆的标题/正文/关键词里**。
 >
