@@ -138,6 +138,16 @@
 >
 > 闸在 `tools/probe-local-bench.mjs`（**7 条**）：数据集头与规模 / id 全局唯一且每个 gold 在自己组里可达 / **核心 hit@1 ≥ 0.80、每组 hit@5 全中** / known 段不计分且每组都写了 note / `bench-local.mjs` 真的混了 noise / check-all 接线 / 文档在位。地板钉在 0.80 而不是逐位相等：题库会长，读数会涨，钉死逐位等于每次加题都红。反向的纪律也写进 `bench/README.md`：量不出差别的题不要加，新题必须能在旧版本上跑出「接不上」或「排第 2」。
 
+> **0.19.0 · F28 顺序意图（问「先/后」时，答的是顺序还是清单）**：本地题库 v1 的 `temporal` 组当场抓到的病——问「doctor 之前要跑哪几个命令」，金标是「先 verify，再 make-vendor-manifest，然后 sync-trees」那条，但把同一批命令逐个点名、不交代先后的条目词面覆盖率更高，**12.56 对 6.35 分**，差两倍。这不是词频问题，是问句在问顺序、候选在报清单。
+>
+> 做法：问句有顺序意图（`顺序 / 先后 / 先跑 / 再跑 / 之前要 / 第一步 / order / sequence / which first`…）时，正文带顺序连接词（`先…再 / 顺序 / 第一步 / 然后 / 最后 / 别换 / first…then / after that`）的条目 `score += 0.6 × 榜首分`。**加而不乘**：两条候选差两倍时乘 1.1 换不动位置，这是 F23 就记下的理由。只在上下文段与纯函数路各一次，不造条目。
+>
+> 闸：问句没有顺序意图就整段跳过——否则所有提到「然后」的叙述都白拿分。`opts.order === false` / `opts.orderW` 是回滚面，`--order=on|off` 在 bench 上。
+>
+> 读数：本地题库（`node tools/bench-local.mjs`）核心 **hit@1 0.8824 → 0.9412、hit@5 1.0000、MRR 0.9412 → 0.9706**，`temporal` 从 #2 到 #1，其余 7 组逐位不动。LoCoMo 全量（`--repeat=1`，指纹 `79fa87e90f04`）：`--order=on` 与 `--order=off` **逐位相同**（0.4762/0.7420/0.8119/0.8537、MRR 0.5893、recall@20 0.7286）——因为 1,986 个英文问句里命中顺序意图的是 **0 个**（英文的 before/after 是介词，不是「先跑哪个」）。这两件事一起成立才是好的：**不伤旧尺子，且真的补上了一把旧尺子量不到的能力。**
+>
+> 判据：`tools/probe-context.mjs` Q1–Q7（43 → **50 条**）——精确 `+0.6×榜首分`、加分后真的翻过来、无顺序意图整段跳过、`order:false` 与 `orderW:0` 都不动、阳性有顺序词 / 阴性无顺序词、不造条目、系数一处且两处调用都在。踩的坑：`orderPrior` 第一版只从 `docs` 建 id→正文的 Map，纯函数调用方只给 `hits` 时全员跳过（Q1 报 `plan 10 / list 10`）——改成「Map 里没有就退回 hit 自己」，与 `proximityPrior` 读 `h.content` 的口径一致。
+
 > **0.19.0 W5 · F1 写入端四槽位**：写下的记忆第一次自带「谁 · 做了什么 · 什么时候 · 结论是什么」。写入回执与 `memory_read` 多一行 `槽位：主体 小王 ｜ 事件 把 A 项目的构建脚本从 npm 换成了 pnpm ｜ 时间 昨天 ｜ 结论 锁文件总是冲突`。
 >
 > 落点与计划不同：**没给 vendor 表加列**。`vendor/meow-memory/lib/index.js` 的 `COMMON_COLS`（L453-467）里没有可挂的列，加列＝改上游 schema + 每次升级重放迁移；改成宏层自有表 `memory_slots`（同一个 `memory.db`、`CREATE TABLE IF NOT EXISTS`，与 `lib/macro/revisions.js` 的 `memory_revisions` 同一路数）。**旧条天然没有这一行，这就是「存量不迁移」的全部实现**——没有迁移脚本，也就没有迁移失败这一种故障。

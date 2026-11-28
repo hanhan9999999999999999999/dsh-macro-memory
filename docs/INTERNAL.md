@@ -16128,6 +16128,29 @@ score += 0.25 × 榜首分      // ANSWER_TYPE_W = 0.25，用榜首分做单位
 
 **能红**：把 `groups` 删一组 → L1 红；gold 指向不存在的 id → L2 红；把 `pref-2` 的正文改到撑不住 → L3 红；`bench-local.mjs` 里去掉 `...(data.noise ?? [])` → L5 红；从 check-all 摘掉本探针 → L6 红。
 
+### F28 · 顺序意图（0.19.0；问「先/后」时，答的是顺序还是清单）
+
+**从哪里来**：本地题库 v1 的 `temporal` 组第一枪就红——「doctor 之前要跑哪几个命令」，金标 `order-1`（「发版顺序别换：先 verify，再 make-vendor-manifest，然后 sync-trees」）排在 #2，压住它的是 `order-2`（把同一批命令逐个点名、不交代先后，12.56 对 6.35 分，差两倍）。这不是词频问题：问句问的是**顺序**，候选答的是**清单**。
+
+**规则**：`orderPrior(hits, docs, query, opts)`
+
+- 闸一：问句有顺序意图才动——`ORDER_Q = /顺序|先后|先跑|再跑|先做|再做|先要|之前要|之后要|第一步|第二步|最后一步|先.{0,6}再|\border\b|\bsequence\b|which first|first step/i`。
+- 闸二：候选正文自己在陈述顺序——`ORDER_DOC = /先.{0,30}再|顺序|第一步|第二步|然后|最后|接着|别换|first.{0,40}then|after that/i`（标题与正文拼起来判）。
+- 加分：`h.score += ORDER_W * 榜首分`，`ORDER_W = 0.6`。**加而不乘**：两条候选差两倍时乘 1.1 换不动位置（F23 的理由同一条）。
+- 回滚面：`opts.order === false` 整段跳过；`opts.orderW` 换系数；bench 上 `--order=on|off`。
+
+**为什么用榜首分的比例而不是固定分**：检索分数量纲随库变（真库一条能到 20+，小库个位数），固定分在小库上等于一票否决、在大库上等于没加。比例加分与 F23 形态先验同一路数。
+
+**两处调用**：上下文两段式 `proxied` 之后的 `orderPrior(boosted, docs, query, opts)`（在 `slice(0, k)` 之前）；纯函数出口 `if (orderPrior(outHits, docs, query, opts) > 0) sortByScoreThenNew(outHits)`。导出 `orderPrior / ORDER_W / ORDER_Q / ORDER_DOC`。
+
+**读数**：本地题库核心 **hit@1 0.8824 → 0.9412、MRR 0.9412 → 0.9706**（`temporal` #2 → #1，其余七组逐位不动）；LoCoMo 全量 `--order=on|off` **逐位相同**（0.4762/0.7420/0.8119/0.8537、MRR 0.5893）。原因查过：1,986 个英文问句命中顺序意图的是 **0 个**（`before/after` 在英文里多是介词）。所以这条先验在旧尺子上是「休眠」的，不是「无效」的。
+
+**判据**：`tools/probe-context.mjs` Q1–Q7（43 → **50 条**）。Q1 精确 `+0.6×榜首分`（plan 10 → 16、list 不动）；Q2 加分后真的翻过来；Q3 `部署脚本在哪` 一分不动；Q4 `order:false` 与 `orderW:0` 都不动；Q5 有意图、正文无顺序词 → 不动；Q6 不造条目；Q7 系数一处、两处调用、三个符号在导出表。
+
+**能红**：`ORDER_W` 改成 0.3 → Q2 红（16 变 13，翻不过来）；去掉 `ORDER_Q` 闸 → Q3 红；`opts.order === false` 删掉 → Q4 红；只在上下文段调、纯函数路不调 → Q7 红。
+
+**踩的坑**：第一版只从 `docs` 建 id→正文的 Map，纯函数调用方只给 `hits` 时全员被跳过（Q1 报 `plan 10 / list 10`，一分没加）。改成「Map 里没有就退回 hit 自己」，与 `proximityPrior` 读 `h.content` 的口径对齐。
+
 ### PLAN-MAC · mac 适配（0.19.0；把旧版基座的同类改动按当前代码重做）
 
 **起点**：参考树 `macro memory 0.4mac适配改版\dsh-macro-memory-main` 与当前仓逐文件比对后，只有两份文件是它独有（`lib/core/daemon.js`，外加一支专测 daemon 的探针；本仓未收那支探针，判据直接并进 `probe-mac`），其余 mac 相关文件两树都有但内容有差。所以这一轮不是「搬文件」，是**按当前版本的 serve/client/trust/engine 重做同等能力**——旧版的 `serve` 还没有 UDS 双通、`bin` 还没有 `ui` 子命令，照抄会把这些年补的判据一起退回去。

@@ -346,5 +346,43 @@ ok('P6 三根系数各只有一处、出厂值 0.08/0.30/df≤2，池深 80 也�
   /Number\.isFinite\(opts\.contextDeep\)/.test(engineSrc) &&
   /\n  proximityPrior,/.test(engineSrc) && /\n  proxPairs,/.test(engineSrc))
 
+// ── F28：顺序意图（问「先/后」时，正文在陈述顺序的那条加分）─────────────────
+// 纯函数直接喂 hits：榜首分是加分的基数，所以探针能精确算「加了多少」。
+const orderMake = () => [
+  { id: 'plan', content: '发版顺序别换：先跑 verify，再跑 make-vendor-manifest，然后 sync-trees。', score: 10 },
+  { id: 'list', content: '三个命令：verify / make-vendor-manifest / sync-trees，各自管一件事。', score: 10 },
+]
+const orderHits = orderMake()
+const orderN = Meow.orderPrior(orderHits, [], 'doctor 之前要跑哪几个命令', {})
+ok('Q1 顺序问句：正文在陈述顺序的那条 += 0.6×榜首分，照清单列命令的一分不动',
+  orderN === 1 &&
+  Math.abs(orderHits[0].score - 16) < 1e-9 &&
+  Math.abs(orderHits[1].score - 10) < 1e-9,
+  `plan ${orderHits[0].score} / list ${orderHits[1].score}`)
+const orderHits2 = orderMake()
+Meow.orderPrior(orderHits2, [], 'doctor 之前要跑哪几个命令', {})
+orderHits2.sort((a, b) => b.score - a.score)
+ok('Q2 加分后真的翻过来（不是只标了个分）：排序后 plan 在前', orderHits2[0].id === 'plan', orderHits2.map((h) => h.id).join('>'))
+const plainHits = orderMake()
+ok('Q3 闸：问句不是在问顺序（`部署脚本在哪`）就整段跳过，一分不动',
+  Meow.orderPrior(plainHits, [], '部署脚本在哪', {}) === 0 && plainHits.every((h) => h.score === 10))
+const orderOff = orderMake()
+ok('Q4 回滚面：`order: false` 与 `orderW: 0` 都一分不动',
+  Meow.orderPrior(orderOff, [], 'doctor 之前要跑哪几个命令', { order: false }) === 0 &&
+  Meow.orderPrior(orderOff, [], 'doctor 之前要跑哪几个命令', { orderW: 0 }) === 0 &&
+  orderOff.every((h) => h.score === 10))
+const deadOrder = [{ id: 'x', content: 'Alice: I like cats.', score: 5 }]
+ok('Q5 阴性对照：问句有顺序意图但候选正文里没有顺序连接词 → 一分不动',
+  Meow.orderPrior(deadOrder, [], '发版顺序是什么', {}) === 0 && deadOrder[0].score === 5)
+ok('Q6 只加分不造条目：hits 长度与成员都不变',
+  (() => { const hs = orderMake(); const before = hs.map((h) => h.id).join(','); Meow.orderPrior(hs, [], '先跑哪个再跑哪个', {}); return hs.length === 2 && hs.map((h) => h.id).join(',') === before })())
+ok('Q7 系数只有一处且 =0.6；两处调用（上下文段 + 纯函数路）都在；三个符号在导出表',
+  (engineSrc.match(/var ORDER_W = /g) ?? []).length === 1 &&
+  /var ORDER_W = 0\.6;/.test(engineSrc) &&
+  /opts\.order === false/.test(engineSrc) &&
+  (engineSrc.match(/orderPrior\(boosted, docs, query, opts\)/g) ?? []).length === 1 &&
+  (engineSrc.match(/orderPrior\(outHits, docs, query, opts\)/g) ?? []).length === 1 &&
+  /\n  orderPrior,/.test(engineSrc) && /\n  ORDER_Q,/.test(engineSrc) && /\n  ORDER_DOC,/.test(engineSrc))
+
 console.log(fail === 0 ? `\nALL PASS  probe-context：${pass}/${pass}` : `\nFAIL ${fail} / PASS ${pass}`)
 process.exit(fail === 0 ? 0 : 1)

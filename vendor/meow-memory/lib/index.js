@@ -4879,6 +4879,35 @@ function proximityPrior(hits, docs, query, df, opts = {}) {
   }
   return n;
 }
+// ── F28 顺序意图：问句在问「先 / 后 / 顺序」，候选正文自己得在陈述顺序 ──
+// 病症（本地题库 temporal 组）：「doctor 之前要跑哪几个命令」——金标是「先 verify，再
+// make-vendor-manifest，然后 sync-trees」那条，但把同一批命令逐个点名、却不交代先后
+// 的条目词面覆盖率更高，BM25 把它顶到第 1（12.56 对 6.35，差两倍）。
+// 这不是词频问题，是「问的是顺序、答的是清单」——形态先验同一条路：问句有顺序意图时，
+// 正文带顺序连接词（先…再 / 顺序 / 然后 / 第一步…）的加分，加的是榜首分的比例
+// （不用乘数：两条候选分差两倍时乘 1.1 什么也换不动，见 F23 的加法理由）。
+// 闸：问句没有顺序意图就整段跳过——不然所有提到「然后」的叙述都会白拿分。
+var ORDER_W = 0.6;
+var ORDER_Q = /顺序|先后|先跑|再跑|先做|再做|先要|之前要|之后要|第一步|第二步|最后一步|先.{0,6}再|\border\b|\bsequence\b|which first|first step/i;
+var ORDER_DOC = /先.{0,30}再|顺序|第一步|第二步|然后|最后|接着|别换|first.{0,40}then|after that/i;
+function orderPrior(hits, docs, query, opts = {}) {
+  if (opts.order === false || hits.length === 0) return 0;
+  const w = Number.isFinite(opts.orderW) ? opts.orderW : ORDER_W;
+  if (!(w > 0) || !ORDER_Q.test(String(query))) return 0;
+  const top = Number(hits[0].score ?? 0);
+  if (!(top > 0)) return 0;
+  const byId = /* @__PURE__ */ new Map();
+  for (const d of docs) if (d && d.id !== void 0) byId.set(d.id, d);
+  let n = 0;
+  for (const h of hits) {
+    // `docs` 里找不到就退回 hit 自己（纯函数调用方常常只给 hits；proximityPrior 也是这么读正文的）。
+    const d = byId.get(h.id) || h;
+    if (!ORDER_DOC.test(String(d.title ?? "") + " " + String(d.content ?? ""))) continue;
+    h.score = Number(h.score ?? 0) + w * top;
+    n += 1;
+  }
+  return n;
+}
 function search(query, docs, opts = {}) {
   // [macro-fusion 0.6.7] 一条 null 不许把整次检索打成异常（账在 `liveDocs` 上方）
   docs = liveDocs(docs);
@@ -4906,6 +4935,8 @@ function search(query, docs, opts = {}) {
       statementPrior(boosted, docs, query, Number.isFinite(opts.statementW) ? opts.statementW : STATEMENT_W);
       // [macro-fusion 0.19.0 · F26] 罕见词 + 相邻词组：在前 20 条内部再换一次位（`df` 走同一份索引）。
       proximityPrior(boosted, docs, query, searchIndexOf(docs, opts).df, opts);
+      // [macro-fusion 0.19.0 · F28] 顺序意图：问「先/后」时，正文在陈述顺序的那条加分。
+      orderPrior(boosted, docs, query, opts);
       return boosted
         .sort((a, b) => (Number(b.score ?? 0) - Number(a.score ?? 0)) || (Number(b.updated_at ?? 0) - Number(a.updated_at ?? 0)))
         .slice(0, k);
@@ -6068,6 +6099,8 @@ function search(query, docs, opts = {}) {
   if (statementPrior(outHits, docs, query, Number.isFinite(opts.statementW) ? opts.statementW : STATEMENT_W) > 0) sortByScoreThenNew(outHits);
   // [macro-fusion 0.19.0 · F26] 罕见词 + 相邻词组：同上，只在前 k 条内部换位。
   if (proximityPrior(outHits, docs, query, df, opts) > 0) sortByScoreThenNew(outHits);
+  // [macro-fusion 0.19.0 · F28] 纯函数路同一条顺序意图（上下文关掉时也测得到）。
+  if (orderPrior(outHits, docs, query, opts) > 0) sortByScoreThenNew(outHits);
   return outHits;
 }
 // ═══════════════ [macro-fusion 0.5.0 · P1] 换场景检索：词形桥的第二遍 ═══════════════
@@ -14428,6 +14461,10 @@ export {
   applyNegationDamp,
   // [macro-fusion 0.19.0 · F25] 陈述句先验的两个纯函数 + 系数：探针直调判「只乘陈述句」「不像提问就整段跳过」。
   statementPrior,
+  orderPrior,
+  ORDER_W,
+  ORDER_Q,
+  ORDER_DOC,
   proximityPrior,
   proxPairs,
   PROX_DEPTH,

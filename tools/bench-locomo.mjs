@@ -95,6 +95,9 @@ const STATEMENT = ONOFF('statement', 'on')
 // [macro-fusion 0.19.0 · F26] 罕见词/相邻词重排的回滚面：`--prox=on|off`（默认 on）。关掉时
 // `Meow.search` 收到 `prox: false`，逐位退回 F25 那一版——这一档是「能退回去」的唯一证据。
 const PROX = ONOFF('prox', 'on')
+// [macro-fusion 0.19.0 · F28] 顺序意图先验的回滚面：`--order=on|off`（默认 on）。关掉时
+// `Meow.search` 收到 `order: false`，逐位退回 F26 那一版。
+const ORDER = ONOFF('order', 'on')
 // F26 三根旋钮（只给网格用，出厂值就在引擎常量里）：0 表示这一项不参与。
 const PROX_RARE = Number(flag('prox-rare', NaN))
 const PROX_ADJ = Number(flag('prox-adj', NaN))
@@ -194,7 +197,7 @@ for (const sample of data) {
       if (goldAll.length === 0) continue
       gold = goldAll
     }
-    const hits = Meow.search(String(q.question ?? ''), docs, { k: Math.max(DEPTH, 1), bandKeep: false, expose: EXPOSE, emptyGuard: GUARD, negation: NEGATION, context: CONTEXT, contextWindow: CONTEXT_WINDOW, statementW: STATEMENT ? undefined : 1, prox: PROX ? undefined : false,
+    const hits = Meow.search(String(q.question ?? ''), docs, { k: Math.max(DEPTH, 1), bandKeep: false, expose: EXPOSE, emptyGuard: GUARD, negation: NEGATION, context: CONTEXT, contextWindow: CONTEXT_WINDOW, statementW: STATEMENT ? undefined : 1, prox: PROX ? undefined : false, order: ORDER ? undefined : false,
   proxRareW: Number.isFinite(PROX_RARE) ? PROX_RARE : undefined,
   proxAdjW: Number.isFinite(PROX_ADJ) ? PROX_ADJ : undefined,
   proxDf: Number.isFinite(PROX_DF) ? PROX_DF : undefined,
