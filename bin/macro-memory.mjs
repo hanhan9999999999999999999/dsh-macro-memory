@@ -190,13 +190,29 @@ async function cmdMcp(args) {
     await eng.close()
     process.exit(2)
   }
+  // [0.16.0 · W2 / §2.2 B 第 4 条] 起服务时把「连的是哪个库」说出来。
+  // `mcp serve` 落回 process.cwd() 的时候，用户看到的现象是「我的记忆丢了」，
+  // 而这条路径一路不报错——所以至少要留一行字，让人能自己看出连错了地方。
+  // **只警告，不改行为**：故意在空目录里跑是合法用法，硬拦反而挡住正当场景。
+  const ws = cwdOf(args)
+  const { judgeMcpWorkspace } = await import('../lib/macro/fakesites.js')
+  const { existsSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const call = judgeMcpWorkspace({
+    workspace: ws,
+    isGit: existsSync(join(ws, '.git')),
+    hasDsh: existsSync(join(ws, '.dsh')),
+    hasDocs: existsSync(join(ws, 'docs')),
+  })
+  process.stderr.write(`macro-memory：MCP 工作区 ${ws}\n`)
+  if (call.level !== 'PASS') process.stderr.write(`${call.level} ${call.why}\n`)
   await serveStdio({
     engine: eng,
     version: readVersion(),
     name: 'macro-memory',
     // 宿主不会在 tools/call 里带 cwd，所以把 --cwd / MACRO_MEMORY_WORKSPACE 的结论
     // 作为默认工作区交下去；否则库会落在 MCP 子进程的 process.cwd()（宿主临时目录）里。
-    cwd: cwdOf(args),
+    cwd: ws,
     log: (m) => process.stderr.write(`${m}\n`),
   })
 }
