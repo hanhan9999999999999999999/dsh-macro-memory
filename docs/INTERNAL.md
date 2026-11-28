@@ -15834,7 +15834,8 @@ M53/M54 一开始就漏网过一次，原因与 0.16.0 的 M49/M52 同源：**�
 
 #### 5. 读数
 
-- `probe-delete` **14/14**、`probe-export` **31/31**；两支都插进了 `tools/check-all.mjs` 的 `STEPS`（排在 `probe-graph` 之后、`doctor` 之前）。
+- `tools/probe-delete.mjs` **15/15**、`tools/probe-export.mjs` **31/31**；两支都插进了 `tools/check-all.mjs` 的 `STEPS`（排在 `tools/probe-graph.mjs` 之后、`tools/doctor.mjs` 之前）。
 - 真库导出：**2,417 条 / 2,898,955 B**，敏感 0 处（2,418 行）；round-trip 差异 **0 字节**。
 - 导出 JSONL 的字段顺序固定为 `id, level, project, content, keywords, importance, status, created_at, links, title, subcategory, goal, corrected, source_session, hit_count, read_count, updated_at, last_accessed_at`——顺序固定是为了让「逐字节相同」这条判据可执行。
 - 印（`--apply=<印>`）= `sha256(text + '\0' + dbPath)` 前 8 位：同一份文件导进不同库，印不同；同一库同一文件，印稳定。裸 `--apply` 与印错一律 `need-apply`，不写一个字节。
+- 收口时挖出的自证链 bug：`tools/coverage-audit.mjs` 原先 `exec.cwd = root`，`memory_admin(home/stats)` 一 execute 就构造 `MemoryDb`，在 `<repo>\.dsh-meow` 建 4,096 B 空库 + 152,472 B WAL；`tools/doctor.mjs` 的假现场①把它念成「库在但读不出记忆」，`check-all` 因此每轮 89/90（单跑 doctor 却是绿的——红只在别的探针之后出现）。定位手段：给 `MemoryDb.constructor` 挂 `MM_DB_TRACE` 后从中立 cwd 逐支复跑，唯一 `db=True` 的就是它；调试补丁按备份原样还原。修法：审计改用 `mkdtempSync` 临时工作区并跑完即删，`node tools/coverage-audit.mjs` ALL PASS 且仓库根不再出现库。修后 `doctor` **170/170**（原 169，那条红不再计）、`check-all` **90/90**。

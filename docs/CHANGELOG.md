@@ -21,8 +21,10 @@
 >
 > **判据二「路径必经已删节点要说『不存在』」**还挖出第三层：`linkflow.resolveIdDetail` 拿到完整 36 位 id 时直接 `return {kind:'ok'}`（`:218`），**根本不查 status**——所以 `gone` 分支永远不触发。加 `opts.fresh`（跳过 idCache、走 `memory_read` 现查 status）+ `kind:'gone'` 之后，`memory_link action=path` 才说出那句该说的话：「路径不存在：<8位> 这条记忆已归档……归档不等于删除——正文还在库里（memory_read 还能读到）」。
 >
-> **实测**：`probe-delete` **14/14**（D1–D8：本地/相似/星图三路零返回、建图跳过、节点 2→1、path 说「路径不存在」、软删正文仍读得到）、`probe-export` **31/31**（E1–E9 含 CLI 面）、真库导出 2,417 条 / 敏感 0 处 / 敏感扫描 2418 行零误报。
+> **实测**：`probe-delete` **15/15**（D1–D8：本地/相似/星图三路零返回、建图跳过、节点 2→1、path 说「路径不存在」、软删正文仍读得到）、`probe-export` **31/31**（E1–E9 含 CLI 面）、真库导出 2,417 条 / 敏感 0 处 / 敏感扫描 2418 行零误报。
 > **这一版还补了两份文档**：`docs/CLAIMS-MATRIX.md`（每句对外声明钉到哪支脚本的哪条断言；测不了的写「未测」，并留档两条「不适用」的验收线）、`docs/RECALL-SCHEMA.md`（召回字段契约：`band` 只有三个值、`_band/_di/_bandOut` 绝不出回执、加字段/删字段/改排序的兼容纪律——W5 的前置件）。
+>
+> **自证链自己的一个 bug（收口时才挖出来）**：`tools/coverage-audit.mjs` 原来把 `exec.cwd` 指到仓库根，`memory_admin(home/stats)` 真的 execute 一次就构造 `MemoryDb`——在 `<repo>\.dsh-meow` 建出 4,096 B 空库 + 152,472 B WAL（每次大小都一样，因为 schema 固定）。`tools/doctor.mjs` 的假现场①把它读成「库在但读不出记忆」，于是每轮 `check-all` 都停在 89/90，而单跑 `doctor` 却是绿的——**红只在别的探针跑过之后出现**。定位靠给 `MemoryDb.constructor` 挂 `MM_DB_TRACE` 逐支复跑（调试补丁用完按备份原样还原）。现在审计跑在 `mkdtempSync` 的临时工作区里（`[0.18.0 · W4-B]`），跑完连工作区一起删；体检回到 **170/170**，`check-all` **90/90**、5,129 条断言、用时 382–468s（三棵树同步后复跑）。
 
 ---
 
