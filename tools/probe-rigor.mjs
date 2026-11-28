@@ -16,6 +16,7 @@
  *      逐题名次与聚合值必须一致——两套实现同时写错才可能一起错
  *   R5 能红证明：给 scorer 注入位置偏置（同分时按语料顺序取前）后，R2 的读数必须变化，
  *      证明「互换」这条判据真的在盯东西，而不是永远绿
+ *   R7 索引与语料顺序无关：df / 倒排 id 集合 / 每条 tf / avgdl 换序重建后逐位相同（R2 的根因级判据）
  *
  * 语料不新造：用 `tools/fixtures/gold-recall.json` 的 40 条真库样张 + 45/14/10 三组问句
  * （真库摘要、换说法、时间锚），与 `probe-recall` / `probe-gold` 同一份样张，读数口径一致。
@@ -192,6 +193,36 @@ check(
   'R6 三组分档口径固定：45 真库摘要 / 14 换说法 / 10 时间锚，合计 69 题，各组读数由同一批名次算出',
   main.agg.n === 69 && gq.n === 45 && gp.n === 14 && ga.n === 10,
   `真库 ${fmt(gq)} · 换说法 ${fmt(gp)} · 时间锚 ${fmt(ga)}`,
+)
+
+// ── R7 索引本身与语料顺序无关（R2 的根因级判据）────────────────────────────
+// R2 只看聚合读数：并列被颠开时聚合可能侥幸不变，量尺照样是坏的。这里直接比索引结构：
+// 同批文档换顺序重建，`df` 每个词一个数、`tf` 按 id 对齐、倒排的 id 集合逐个词，都必须相同。
+// 0.19.0 F35 之前这条是红的：「交付」正序 df=40 / 倒序 df=5——会话主题按「第一次触碰序」
+// 截断，注入 docToks 后连 df 和 avgdl 一起漂（见 `sessionTopicTerms` 那处定序）。
+const idxSig = (docList) => {
+  const idx = V.searchIndexOf(docList, { cache: false })
+  const ids = docList.map((d) => String(d.id))
+  const post = new Map()
+  for (const [t, p] of idx.postings ?? []) post.set(t, p.d.map((i) => ids[i]).sort().join(','))
+  const tf = new Map()
+  docList.forEach((d, i) => {
+    const m = idx.tf[i]
+    tf.set(String(d.id), [...m.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).map(([k, v]) => k + ':' + v).join(','))
+  })
+  return { df: idx.df, post, tf, avgdl: idx.avgdl }
+}
+const sigFwd = idxSig(docs)
+const sigRev = idxSig(docs.slice().reverse())
+const dfDiff = [...new Set([...sigFwd.df.keys(), ...sigRev.df.keys()])]
+  .filter((t) => (sigFwd.df.get(t) ?? 0) !== (sigRev.df.get(t) ?? 0))
+const postDiff = [...new Set([...sigFwd.post.keys(), ...sigRev.post.keys()])]
+  .filter((t) => sigFwd.post.get(t) !== sigRev.post.get(t))
+const tfDiff = [...sigFwd.tf.keys()].filter((id) => sigFwd.tf.get(id) !== sigRev.tf.get(id))
+check(
+  'R7 索引与语料顺序无关：df / 倒排 id 集合 / 每条 tf / avgdl 换序后逐位相同',
+  dfDiff.length === 0 && postDiff.length === 0 && tfDiff.length === 0 && sigFwd.avgdl === sigRev.avgdl,
+  `df 差 ${dfDiff.length} 词${dfDiff.length ? `（${dfDiff.slice(0, 3).join(',')}）` : ''} · 倒排差 ${postDiff.length} · tf 差 ${tfDiff.length} 条 · avgdl ${sigFwd.avgdl.toFixed(6)} / ${sigRev.avgdl.toFixed(6)}`,
 )
 
 console.log(`\n${failures === 0 ? 'ALL PASS' : `${failures} 条失败（共 ${total}）`}  probe-rigor：${total - failures}/${total}`)

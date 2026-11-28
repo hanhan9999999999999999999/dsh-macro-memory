@@ -1953,8 +1953,14 @@ function applyNegationDamp(hits, query, docs, opts = {}) {
   return dampened;
 }
 // 排序口径与工具层逐字一致：分数降序，并列时更新的在前（`searchTool` 的 `reordered` 那行）。
+//
+// [macro-fusion 0.19.0 · F35] 第三级键补上 id：`updated_at` 在大多数条目上是空的（题库、bench 语料、
+// LoCoMo 轮次都没有），少了它并列就由 `Array#sort` 的稳定性兜底——「谁先写进语料谁在前」。于是同一批
+// 文档换个插入顺序，hit@1 能从 0.9275 跳到 0.9420（`probe-rigor` R2 量的就是这个）。四个键——分数、
+// 更新时间、id——全是数据本身的属性，与语料顺序无关；与分档路（`orderOf`，见 L3428）逐字同口径。
 function sortByScoreThenNew(hits) {
-  hits.sort((a, b) => (b.score - a.score) || ((b.updated_at ?? 0) - (a.updated_at ?? 0)));
+  hits.sort((a, b) => (b.score - a.score) ||
+    (stampOf(a) < stampOf(b) ? 1 : stampOf(a) > stampOf(b) ? -1 : 0) || cmpText(a.id, b.id));
   return hits;
 }
 var EN_STOPWORDS = /* @__PURE__ */ new Set([
@@ -2264,6 +2270,12 @@ function sessionTopicTerms(docs, docToks) {
   const sessIds = [];
   const sessCnt = [];
   for (const [sess, idxs] of bySess) {
+    // [macro-fusion 0.19.0 · F35] 会话内先归一到**规范序**（时间戳 → id），再算「第一次触碰序」。
+    // 原来直接吃传入顺序：同一批条目换个插入顺序，触碰序就换一套，`slice(0, SESS_TOPIC_TERMS)`
+    // 截到的主题词跟着换，注入 docToks 后 df / avgdl 一起漂（probe-rigor R7 量的就是这条：
+    // 「交付」正序 df=40 / 倒序 df=5）。生产里传入顺序本就是写入序，与 (时间, id) 同向，
+    // 所以读数不动；变动只发生在「同毫秒并列」的那一档，那里本来就没有正确的先后。
+    idxs.sort((a, b) => (stampOf(docs[a]) - stampOf(docs[b])) || cmpText(String(docs[a]?.id ?? ''), String(docs[b]?.id ?? '')));
     // 复位只碰上一圈真的用过的那些词号，不扫全表。
     for (let k = 0; k < touched.length; k++) cnt[touched[k]] = 0;
     touched.length = 0;
@@ -2304,7 +2316,9 @@ function sessionTopicTerms(docs, docToks) {
       if (t.length < 2 || EN_STOPWORDS.has(t)) continue;
       ranked.push([t, cs[k] * Math.log(1 + total / sdf[ids[k]])]);
     }
-    ranked.sort((a, b) => b[1] - a[1]);
+    // 并列仍按「本会话第一次触碰序」（等于老写法里 tf 的插入序）——触碰序本身已经是规范序了，
+    // 见上面 `idxs.sort(...)`：这样既保住原语义，又不再由语料插入顺序决定。
+    ranked.sort((a, b) => (b[1] - a[1]));
     const words = ranked.slice(0, SESS_TOPIC_TERMS).map(([t]) => t);
     if (words.length > 0) out.set(sessKeys[si], words);
   }
@@ -4124,9 +4138,12 @@ function buildCoocSyn(docs, n, opts) {
       if (c < COOC_MIN_COUNT) continue;
       const ratio = c / dfa;
       if (ratio < COOC_MIN_RATIO) continue;
-      keep.push([b, ratio]);
+      keep.push([b, ratio, c]);
     }
-    keep.sort((x, y) => y[1] - x[1]);
+    // [macro-fusion 0.19.0 · F35] 同比例先看共现次数、再看词面：`sort` 是稳定的，缺这两级
+    // 兜底时并列的先后由「谁先在语料里出现」决定——同一批文档换个插入顺序，桥词表就换人。
+    // 用次数当第二级是因为它和比例同源、语义上更硬（比例相同、次数多的更可信）。
+    keep.sort((x, y) => (y[1] - x[1]) || (y[2] - x[2]) || cmpText(wById[x[0]], wById[y[0]]));
     return keep.map(([b]) => b);
   };
   const out = new Map();
@@ -4985,8 +5002,11 @@ function search(query, docs, opts = {}) {
       orderPrior(boosted, docs, query, opts);
       // [macro-fusion 0.19.0 · F30] 枚举意图：问「哪些/分别」时，正文真的枚举了多条的那条加分。
       enumPrior(boosted, docs, query, opts);
+      // [macro-fusion 0.19.0 · F35] 与 sortByScoreThenNew 同口径：并列要有第三级 id 兜底，
+      // 否则切 k 的那一刻由语料插入顺序决定谁进榜（probe-rigor R2 量的就是这条）。
       return boosted
-        .sort((a, b) => (Number(b.score ?? 0) - Number(a.score ?? 0)) || (Number(b.updated_at ?? 0) - Number(a.updated_at ?? 0)))
+        .sort((a, b) => (Number(b.score ?? 0) - Number(a.score ?? 0)) ||
+          (stampOf(a) < stampOf(b) ? 1 : stampOf(a) > stampOf(b) ? -1 : 0) || cmpText(a.id, b.id))
         .slice(0, k);
     }
   }
@@ -9130,7 +9150,9 @@ function searchTool(dir, view) {
         for (const h of hits) db.bumpHit(h.level, h.id);
         markSearched(workspace, sessionId ?? "unknown", hits.map((h) => h.id), dir);
       }
-      const reordered = [...hits].sort((a, b) => (b.score - a.score) || ((b.updated_at ?? 0) - (a.updated_at ?? 0)));
+      // [macro-fusion 0.19.0 · F35] 与 `sortByScoreThenNew` 同口径（分数 → 更新时间 → id）：少了 id 这级，
+      // 并列名次就由语料插入顺序决定，工具层与纯函数层会给出两套前十。
+      const reordered = sortByScoreThenNew([...hits]);
       // [macro-fusion 0.2.123] context=N：给每条命中带上同层相邻的 N 条（默认 0，一个字节都不多花）
       const ctxSpan = Math.min(3, Math.max(0, Math.trunc(Number(parsed.context ?? 0)) || 0));
       const ctxMap = ctxSpan > 0 ? db.adjacentWindows(reordered.map((h) => ({ level: h.level, id: h.id })), ctxSpan) : null;

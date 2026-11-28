@@ -40,7 +40,7 @@
     "tools/probe-literal.mjs": 18,
     "tools/probe-dirty.mjs": 15,
     "tools/probe-monotone.mjs": 9,
-    "tools/probe-rigor.mjs": 7,
+    "tools/probe-rigor.mjs": 8,
     "tools/probe-signature.mjs": 10,
     "tools/probe-verbatim.mjs": 9,
     "tools/probe-order.mjs": 10,
@@ -139,7 +139,7 @@
     "tools/probe-literal.mjs": 338,
     "tools/probe-dirty.mjs": 323,
     "tools/probe-monotone.mjs": 119,
-    "tools/probe-rigor.mjs": 341,
+    "tools/probe-rigor.mjs": 723,
     "tools/probe-signature.mjs": 153,
     "tools/probe-verbatim.mjs": 2865,
     "tools/probe-order.mjs": 149,
@@ -196,9 +196,9 @@
     "tools/probe-evidence.mjs": 15285,
     "tools/probe-slots.mjs": 3317,
     "tools/probe-negation.mjs": 7593,
-    "tools/probe-context.mjs": 200,
+    "tools/probe-context.mjs": 188,
     "tools/probe-mac.mjs": 128,
-    "tools/probe-local-bench.mjs": 216
+    "tools/probe-local-bench.mjs": 242
   },
   "budgetMs": {
     "verify.mjs": 67000,

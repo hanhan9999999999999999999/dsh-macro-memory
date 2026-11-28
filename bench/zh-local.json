@@ -1298,7 +1298,7 @@
           "id": "mh-doctor",
           "level": "fact",
           "title": "三棵树一致",
-          "content": "`node tools/doctor.mjs` 查三棵树是否一致，漂移就红。",
+          "content": "合入前的一道关：`node tools/doctor.mjs` 查三棵树是否一致，漂移就红。",
           "keywords": [
             "doctor",
             "三棵树",

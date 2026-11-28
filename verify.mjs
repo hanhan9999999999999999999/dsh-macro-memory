@@ -6646,8 +6646,12 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
       meowSrc.includes('importanceWeight: h.explain?.importanceWeight ?? 1'),
   )
   check(
-    '召回: 渲染顺序按相关度降序，updated_at 只做平手时的次级',
-    meowSrc.includes('const reordered = [...hits].sort((a, b) => (b.score - a.score) || ((b.updated_at ?? 0) - (a.updated_at ?? 0)));') &&
+    // [0.19.0 · F35] 工具层排序改走 `sortByScoreThenNew`：语义没变（分数降序、updated_at 只做次级），
+    // 只是把三级键（分数 → 时间 → id）收进一个函数，免得三处各写一份、少一处就漏平手。
+    '召回: 渲染顺序按相关度降序，updated_at 只做平手时的次级（id 兜第三级）',
+    meowSrc.includes('const reordered = sortByScoreThenNew([...hits]);') &&
+      meowSrc.includes('hits.sort((a, b) => (b.score - a.score) ||') &&
+      meowSrc.includes('cmpText(a.id, b.id)') &&
       !meowSrc.includes('const reordered = [...hits].sort((a, b) => (a.updated_at ?? 0) - (b.updated_at ?? 0));'),
   )
   check(
@@ -14394,8 +14398,12 @@ dt063: {
       (iCode.match(/df\.set\(t, \(df\.get\(t\) \?\? 0\) \+ 1\)/g) ?? []).length === 2,
     切词不再造字符数组: segCode.includes('Array.from(') === false && segCode.includes('const s = text.normalize("NFKC");') &&
       segCode.includes('const w0 = s.codePointAt(i) > 65535 ? 2 : 1;') && segCode.includes('out.push(s.slice(ps, k + w));'),
+    // [0.19.0 · F35] 老写法刻意不读时间戳（同会话同毫秒时排队不稳），代价是「第一次触碰序」
+    // 跟着语料插入序走。现在改成「会话内先按 (时间戳, id) 归一到规范序，再算触碰序」：
+    // 并列那一档由 id 兜底，仍然只查一次表、仍然不足 3 条的会话一条都不加。
     会话主题借词号判重: sessCode.includes('let id = tid.get(t);') && sessCode.includes('if (cnt[id] === 0) {') &&
-      sessCode.includes('if (idxs.length < SESS_TOPIC_MIN) continue;') && sessCode.includes('stamp') === false,
+      sessCode.includes('if (idxs.length < SESS_TOPIC_MIN) continue;') &&
+      sessCode.includes('idxs.sort((a, b) => (stampOf(docs[a]) - stampOf(docs[b])) || cmpText(String(docs[a]?.id ?? \'\'), String(docs[b]?.id ?? \'\')));'),
   }
   const missE = Object.keys(partsE).filter((k) => !partsE[k])
   check(

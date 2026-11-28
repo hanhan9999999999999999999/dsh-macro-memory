@@ -92,7 +92,8 @@ if (JSON_OUT) {
   console.log('组'.padEnd(16) + 'n'.padStart(3) + '  hit@1   hit@k   漏')
   for (const g of scored) {
     const s = summarize([g])
-    const miss = g.rows.filter((r) => r.rank === null || r.rank > K).map((r) => r.gold[0])
+    // 多跳题没有 `gold`，报漏时要退回 `need` 的第一条（否则漏一题就把报表整支打崩）。
+    const miss = g.rows.filter((r) => r.rank === null || r.rank > K).map((r) => (r.need ?? r.gold)[0])
     console.log(g.id.padEnd(16) + String(s.n).padStart(3) + `  ${f(s.hit1)}  ${f(s.hitK)}   ${miss.length === 0 ? '—' : miss.join(',')}`)
     if (VERBOSE) for (const r of g.rows) console.log(`   ${r.rank === null ? 'miss' : '#' + r.rank}  ${r.q}  →  ${(r.need ?? r.gold).join(',')}${r.missing?.length ? `（缺 ${r.missing.join(',')}）` : ''}`)
   }
