@@ -15501,3 +15501,65 @@ M39 与 M42 **第一版都漏网**，原因不同：M39 写成 `if (newId) → i
 **实测（2026-11-28）**：probe-topic-pages **36/36 exit=0**（约 0.2s）、mutate-probe **48/48 全抓（漏网 0、跳过 0）**、`node verify.mjs` **ALL PASS / 5,015 条断言**。check-all 支数 84 → **85**，断言总数 4,979 → **5,015**。
 
 文件：lib/macro/topicpages.js（新建）、lib/index.js（+3 处注册）、lib/macro/defs/search.js（`runSearch` 拆壳 + `topicNavFor`）、tools/probe-topic-pages.mjs（新建，36 条）、tools/mutate-probe.mjs（+6 条变异）、tools/check-all.mjs（STEPS 加一行）、tools/criteria.mjs（好样板跟随新结构）、verify.mjs（三条判据放宽到认第 8 参数与新结构）、README.md / docs/EVAL-CLAIMS.md / docs/CHANGELOG.md（支数与断言数）。
+
+### 9.301 0.16.0：W2 —— 退得回去还不够，得先看见自己站在坑里
+
+**症状。** 快照层从 0.2.21 起一直很扎实：`takeSnapshot` 有两道闸（内容没变不存、一小时内只存一份）、`SNAPSHOT_KEEP=7` 轮转、`openReadOnly` 先认 `SQLite format 3\0` 文件头、`readShape` 按七张表数条数。问题是**它没有门**——`bin/macro-memory.mjs` 那 18 个命令里一个 `snapshot` 都没有。用户在文档里读到「我们有三份快照」，打开命令行敲 `macro-memory snapshot list`，得到的是「未知命令」。一份存好了却够不着的快照，等于没有。
+
+更隐蔽的是另外四类故障，它们逐条看**全都正常**：
+
+- **空库**——引擎起来了、工具能调、`memory_search` 永远返回空。人以为「还没有记忆」。
+- **版本漂移**——ingest 把记忆写进新版 schema，search 按旧列名读，安静地返回空数组。这条会**毁数据**：东西明明写进去了，读不出来。
+- **配置未生效**——设置页存了，运行时读的是启动时那份快照，改什么都像没改。
+- **MCP 连错库**——`mcp serve` 没拿到 `params.cwd` 时落回 `process.cwd()`，于是「我的记忆丢了」。
+
+这四类的共同点是：**没有一个会报错**。它们不抛异常、不写日志、不给人任何提示，用户看到的现象完全一样——「它是空的」。
+
+**修法。** 分两半，命令一半、体检一半。
+
+命令一半落成 `bin/macro-memory.mjs` 的 `cmdSnapshot`（约 200 行），四门 `list` / `now` / `diff [stamp]` / `restore <stamp>`。**所有逻辑走 `lib/macro/snapshot.js` 已有导出，不写第二份快照实现**——0.2.35 踩过「两处实现必然漂移」的坑，这次只补两个纯函数：
+
+- `pickByStamp(workspace, want)`：把「文件名 / 全路径 / `20261128-101820` / `2026-11-28 10:18`」四种写法都剥成纯数字串，取前 14 位、秒位缺省补 0，与 `item.name.replace(/\D+/g,'').slice(0,14)` 比。**身份只认文件名里的时间戳，不认 mtime**——mtime 会被复制、被磁盘维护改掉，用 mtime 认快照等于让一次备份操作改掉快照的身份。
+- `restorePlan(...)`：**只算不写**。返回 `ok / no-ws / no-snapshot / no-match / bad-source / empty-source` 六态；`ok` 时给 `{item, others, live:{path,exists,bytes,total,byLevel}, snapshot:{total,byLevel,newest}, integrity, sidecars}`，`sidecars` 只列**真实存在**的 `memory.db-wal` / `memory.db-shm`。快照自身要过 `openReadOnly`（文件头 + 七表），`shape.total===0` 直接判 `empty-source`——9.267 那次 4,096 字节的空壳盖掉 2,613 条的形状，不能再让它冒充「一份能用的快照」。
+
+**`--apply` 只认抄写。** 计划 §2.4（P11 修订）把这条定死了：`restore` 默认 dry-run；`--apply` 必须是 `--apply=<stamp>`，stamp 与 `snapshot list` 显示的一字不差；**裸 `--apply` 拒、`--apply --yes` 同拒**。理由不是洁癖——Windows 上真还原要停进程、清 `-wal`/`-shm`，抄一遍 stamp 是分开「手滑」与「有意」的唯一轻量办法。而且**CLI 自己永远不做那三件事**：它打印方案，最后一行是「本进程到此为止，覆盖活库不在这里做」，指向 `tools/restore-live-db.mjs`。命令行的职责边界就是「把话说清楚」。
+
+体检一半落成 `lib/macro/fakesites.js`——四个纯函数，各判一类假现场，doctor 只负责采事实：
+
+| 判定 | 事实 | 判决 |
+| --- | --- | --- |
+| `judgeEmptyDb` | 库在、0 条、有历史 WAL | **FAIL**（这库被写过，先 snapshot restore，别继续写） |
+| 同上 | 库在、0 条、无 WAL | WARN（全新库？先 remember 一条验一下） |
+| `judgeVersionDrift` | 写入口认的版 ≠ 检索口认的版 | **FAIL**（会安静返回空） |
+| 同上 | 两边任一为 null | PASS（单进程直连，本来就没有两个口） |
+| `judgeConfigStale` | 磁盘配置比运行时载入的新 | WARN（改了没生效，重启 DSH） |
+| `judgeMcpWorkspace` | 既不是 git 仓库也不含 `.dsh/` 或 `docs/` | WARN（多半是宿主没传 cwd） |
+
+**四类里只有第二类判 FAIL**，因为只有它会毁数据。其余判 WARN：它们是「你可能站在坑里」，不是「你已经掉进去了」。MCP 那条尤其**只警告不改行为**——改行为会让「故意在空目录里跑」的人被硬拦，得不偿失。
+
+**判据。** `tools/probe-snapshot-cli.mjs` 共 **30 条**。设计原则是**真起子进程跑 CLI，不 import 函数**：这一支要抓的病恰恰是「函数对而命令错」，import 函数就永远抓不到。前 26 条覆盖四门（C1–C24），后 4 条（C25–C28）喂假事实验证四个判定各自报对——尤其 C25 要三种态**同时**分对（全新空库 WARN / 有历史 WAL 的 0 条 FAIL / 有数据 PASS），只验一态等于没验。
+
+**dry-run 一个字节都不写**这条用两个指纹钉住：C13 比 `memory.db` 的 sha16 + mtime，C19 连 `--apply=<stamp>` 都不许动活库。C14 另比快照目录条数——dry-run 顺手存一份是很容易犯的错（M51 就是专门造这个错）。
+
+**变异。** 四条，**M49–M52 全部 RED-OK**：
+
+- **M49** 认快照改用精确字符串匹配（`item.file === raw || item.name === raw`）——只写时间戳的写法立刻不认。
+- **M50** 裸 `--apply` 当确认（条件改 `if (false)`）。
+- **M51** dry-run 顺手 `takeSnapshot` 一份。
+- **M52** 空 stamp 报完清单却 `exit 0`。
+
+**两次漏网，两类真因。** 这个教训值得记：
+
+1. **M49 第一次漏网是判据太松**。C21（全路径认）和 C22（抄错一位）都写成「exit≠0 即可」，于是「精确匹配」这个错法靠另一分支混过去了、抄错一位时两边都是 no-match 也分不出来。修法是把断言从「失败」升级成「**必须是哪一种失败**」：C20b 要求空 stamp **绝不能**出现「还原方案」字样，C22 要求报「盘上没有对得上」而不是「一份都没有」。
+2. **M52 两次漏网是变异没改变可观察行为**。第一次插在 `if (plan.want === '')` 之前——但 `restorePlan` 在空 stamp 时 `digits.length < 12` 已经提前返回 `no-match`，那段代码走不到。第二次换成顶替最新那份，同样因为提前返回而无效。**变异必须落在真正会执行到、且能改变输出的那一行**；插在提前 return 之前等于没改。
+
+**自己踩的两个坑（都写在代码注释里了）**：
+
+- `tools/probe-tools.mjs` 的 `maskNonCode` 是单遍状态机，认不出正则字面量，于是 C2 里 `/\n\s+at\s+\S*\.mjs:/` 中的裸词 `at` 被判成「用了 `_root.mjs` 的 `at` 却没 import」。**不修状态机**——修错一次就是漏判，比假红更坏。规避办法是探针里别在正则中写 `root` / `vendorDir` / `at` 这三个裸词。
+- 探针的 `sandbox()` 一度只把 `DSH_HOME` 写进子进程 env，本进程没写，于是探针算出的快照根是 `D:\dsh-home\macro-memory` 而 CLI 算出的是临时目录，`listSnapshots` 读 0。**两边都要写**。这条的可复用判断是：CLI 子进程与父进程算出的路径不一致时，先查「环境变量有没有活到本进程」，别先怀疑路径函数。
+
+**实测（2026-11-28）**：`probe-snapshot-cli` **30/30 exit=0**（约 3.0s）、变异 **52 条全抓（M49–M52 RED-OK，漏网 0 跳过 0）**、`tools/doctor.mjs` **ALL PASS**（168 条断言，新增假现场 4 条）、check-all 支数 85 → **86**，断言总数 5,015 → **5,048**。
+
+**没做到的。** ①`restore` 的真还原仍然要人肉跑 `tools/restore-live-db.mjs`，CLI 只到「把方案说清」为止——这是有意的，不是没做完；②假现场③（配置未生效）现在恒 PASS，因为 `store.js` 还没有 `configPath()` 这种「配置从盘上哪来」的出口，判定函数写好了但事实采不到，等 W4 导出导入时一并补；③MCP 那条只在 doctor 里判，`mcp serve` 起时还没有打那行 INFO，属于 §2.2 B 的第四条，留到 W2 收尾的下一步。
+
+文件：lib/macro/snapshot.js（+2 导出 pickByStamp / restorePlan）、bin/macro-memory.mjs（+cmdSnapshot 约 200 行、HELP 与文件头）、lib/macro/fakesites.js（新建，4 个判定）、tools/doctor.mjs（+「假现场」段 4 条断言）、tools/probe-snapshot-cli.mjs（新建，30 条）、tools/mutate-probe.mjs（+M49–M52）、tools/check-all.mjs（STEPS 加一行）、tools/baselines.json（86 支 / 5,045 条）、README.md / docs/EVAL-CLAIMS.md（支数与断言数）。

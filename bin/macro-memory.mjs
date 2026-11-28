@@ -10,7 +10,11 @@
  *   macro-memory read <id>           读一条
  *   macro-memory project <名字>      项目全景
  *   macro-memory injection           看常驻注入文本（L0）
- *   macro-memory doctor              自检：引擎、库、信任、路径
+ *   macro-memory snapshot list       列出库快照（时间、大小、条数、与现库的差）
+ *   macro-memory snapshot now        手动打一份快照
+ *   macro-memory snapshot diff [s]   某份快照与现库逐项比
+ *   macro-memory snapshot restore s  还原方案（默认只打印，--apply=<stamp> 才真做）
+ *   macro-memory doctor              自检：引擎、库、信任、路径、四种假现场
  *   macro-memory stats               库规模与工具清单
  *
  * 设计约束：只依赖 node 内置；不写任何全局状态；每条命令结束都关库、退出码明确
@@ -57,7 +61,11 @@ const HELP = `macro-memory —— 一套记忆，所有 agent
   detach              退出共享：删发现文件，回到直连（服务本身不动）
   share               看共享状态：谁是写者、队列多长、服务在不在
   ui                  开管理界面（只听 127.0.0.1，一次性令牌放 URL，关掉就消失）
-  doctor              自检：引擎就绪、库位置、信任状态、路径
+  snapshot list       列出库快照：时间、大小、条数、与现库的差
+  snapshot now        手动打一份快照（库里没变时不会重复存）
+  snapshot diff [s]   某份快照与现库逐项比：之后新写几条、退回去会带回来几条
+  snapshot restore s  还原方案。默认只打印（一个字节不写）；--apply=<s> 才真做
+  doctor              自检：引擎就绪、库位置、信任状态、路径、四种假现场
   stats               库规模与工具清单
 
 通用参数：
@@ -423,6 +431,254 @@ async function cmdInjection(args) {
   await eng.close()
 }
 
+/**
+ * `snapshot` 四门（W2 / 0.16.0）：list / now / diff / restore。
+ *
+ * 为什么单开一个命令组而不是塞进 doctor：doctor 是「我这套装得好不好」的体检，快照是
+ * 「我的数据还在不在、退得回哪一天」的账。**事故现场最先要的是后者**，而 0.15.0 之前
+ * 这一层做得再扎实，CLI 18 个命令里一个入口都没有——等于没有。
+ *
+ * 三条硬规矩：
+ *  ① **不写新的快照逻辑**，全部走 `lib/macro/snapshot.js` 的既有导出。两份实现一定漂（0.2.35）。
+ *  ② `restore` **默认一个字节不写**；真动手必须 `--apply=<stamp>`，stamp 要能和盘上那份对上
+ *     （抄文件名、抄全路径、抄 `20261128-101820` 都认，见 `pickByStamp`）。裸 `--apply` 直接顶回去。
+ *  ③ `restore` 自己不复制文件、不删 `-wal`/`-shm`：那三件事在 Windows 上要停进程，必须由一个
+ *     看着库的人做。这里只把方案算清楚 + 给一行现成命令（`tools/restore-live-db.mjs`）。
+ */
+async function cmdSnapshot(args) {
+  const sub = String(args._.shift() ?? '').trim()
+  const S = await import('../lib/macro/snapshot.js')
+  const cwd = cwdOf(args)
+  const dir = typeof args['project-dir'] === 'string' && args['project-dir'].trim() !== '' ? args['project-dir'] : '.dsh-meow'
+  const json = args.json === true
+  // 每个子命令都要收口：把引擎的连接关掉，别让 CLI 变成一个握着库的僵尸进程。
+  const bye = async (code = 0) => {
+    try {
+      const Meow = await import('../vendor/meow-memory/lib/index.js')
+      Meow.closeAllDbs?.()
+    } catch {
+      /* 关不掉不影响退出码 */
+    }
+    process.exit(code)
+  }
+
+  if (sub === '' || sub === 'help') {
+    out([
+      'macro-memory snapshot —— 库快照（记忆库被写坏时的退路）',
+      '',
+      '  snapshot list            列出快照：时间、大小、条数、与现库的差',
+      '  snapshot now             手动打一份（库里没变、或距上一份不足间隔时不重复存）',
+      '  snapshot diff [stamp]    某份与现库逐项比（默认最新那份读得动的）',
+      '  snapshot restore <stamp>         只打印还原方案，一个字节不写',
+      '  snapshot restore <stamp> --apply=<stamp>   真做（要退出 DSH 后再跑）',
+      '',
+      'stamp 抄哪一种都认：memory-20261128-101820.db / 全路径 / 20261128-101820。',
+    ].join('\n'))
+    return bye(0)
+  }
+
+  if (!S.sqliteAvailable()) {
+    out(`这台机器的 Node 没有内置 node:sqlite，快照这一层用不了（记忆读写不受影响）：${S.sqliteReason()}`)
+    return bye(2)
+  }
+
+  if (sub === 'list') {
+    const list = S.listSnapshots(cwd)
+    const keep = S.SNAPSHOT_KEEP
+    let cmp
+    try {
+      cmp = S.compareWithLive({ workspace: cwd, dir })
+    } catch {
+      cmp = undefined
+    }
+    if (json) {
+      out(JSON.stringify({ workspace: cwd, dir, count: list.length, keep, items: list.map((x) => ({ name: x.name, bytes: x.bytes, at: x.at, stamp: x.stamp })), compare: cmp === undefined ? null : { status: cmp.status, added: cmp.added?.total ?? 0, removed: cmp.removed?.total ?? 0 } }, null, 2))
+      return bye(0)
+    }
+    const lines = [`快照（${list.length} 份，最多留 ${keep} 份）· 工作区 ${cwd}`]
+    if (list.length === 0) {
+      lines.push('  一份都没有。库第一次变动后会在下一轮自动存；要现在存：macro-memory snapshot now')
+      out(lines.join('\n'))
+      return bye(0)
+    }
+    for (const line of S.compareLines(cmp, { stamp: S.humanStamp(list[0].stamp) })) lines.push(line)
+    if (Array.isArray(cmp?.skipped) && cmp.skipped.length > 0) {
+      lines.push(`  另有 ${cmp.skipped.length} 份读不出来（退的时候别选）：${cmp.skipped.map((x) => x.name).join(' / ')}`)
+    }
+    lines.push('')
+    for (const item of list) {
+      const bad = Array.isArray(cmp?.skipped) && cmp.skipped.some((x) => x.file === item.file)
+      lines.push(`  ${S.humanStamp(item.stamp)}  ${S.humanBytes(item.bytes).padStart(8)}  ${item.name}${bad ? '  ← 读不出来' : ''}`)
+    }
+    lines.push('', '退一份回去：macro-memory snapshot restore <stamp>（先看方案，不加 --apply 不会动盘）')
+    out(lines.join('\n'))
+    return bye(0)
+  }
+
+  if (sub === 'now') {
+    const before = S.listSnapshots(cwd).length
+    const r = S.takeSnapshot({ workspace: cwd, dir, force: args.force === true })
+    if (json) {
+      out(JSON.stringify(r, null, 2))
+      return bye(r.status === 'error' ? 2 : 0)
+    }
+    const why = {
+      taken: `已存：${r.file}（${S.humanBytes(r.bytes)}${r.removed > 0 ? `，顺手清掉 ${r.removed} 份旧的` : ''}）`,
+      fresh:
+        r.skipped === 'unchanged'
+          ? `库里没变，与最新一份是同一份，这次没多存：${r.file}（要强制存一份加 --force）`
+          : r.skipped === 'gap'
+            ? `距上一份不足 ${Math.round(S.SNAPSHOT_GAP_MS / 60000)} 分钟，这次没多存：${r.file}（要强制存一份加 --force）`
+            : `这一秒已经存过了，这次没多存：${r.file}`,
+      'no-db': '这个工作区还没有记忆库——没有可快照的东西。',
+      'no-ws': '拿不到工作区。',
+      error: `没存成：${r.error}`,
+    }[r.status] ?? `没存成：${r.status}`
+    out(`${why}\n（盘上共 ${before} → ${S.listSnapshots(cwd).length} 份）`)
+    return bye(r.status === 'error' ? 2 : 0)
+  }
+
+  if (sub === 'diff') {
+    const want = String(args._[0] ?? '').trim()
+    let cmp
+    if (want === '') {
+      cmp = S.compareWithLive({ workspace: cwd, dir })
+    } else {
+      const picked = S.pickByStamp(cwd, want)
+      if (picked.status === 'no-snapshot') {
+        out('一份快照都没有——没有可比的。跑 macro-memory snapshot now 存一份。')
+        return bye(1)
+      }
+      if (picked.status === 'no-match') {
+        out(`盘上没有对得上「${want}」的快照。现有：\n${picked.list.map((x) => `  ${x.name}`).join('\n')}`)
+        return bye(1)
+      }
+      cmp = S.compareWithLive({ workspace: cwd, dir, file: picked.item.file })
+    }
+    if (json) {
+      out(JSON.stringify(cmp, null, 2))
+      return bye(cmp.status === 'ok' ? 0 : 1)
+    }
+    const lines = []
+    if (cmp.status === 'no-snapshot') {
+      out('一份快照都没有——没有可比的。')
+      return bye(1)
+    }
+    const stamp = cmp.file === undefined ? '' : S.humanStamp(
+      (S.listSnapshots(cwd).find((x) => x.file === cmp.file) ?? { stamp: 0 }).stamp,
+    )
+    for (const line of S.compareLines(cmp, { stamp })) lines.push(line.replace(/^ {2}· /, ''))
+    if (lines.length === 0) lines.push(`没比成：${cmp.status}`)
+    if (cmp.status === 'ok') {
+      lines.push('', `之后新写 ${cmp.added.total} 条、快照有现库没有 ${cmp.removed.total} 条。`)
+    }
+    out(lines.join('\n'))
+    return bye(cmp.status === 'ok' ? 0 : 1)
+  }
+
+  if (sub === 'restore') {
+    const want = String(args._[0] ?? '').trim()
+    // `--apply` 的三种形态先摊开说清楚（P11）：不写、写错、不带参数。
+    // `--apply` 后面跟一个不以 `-` 开头的值 → parseArgv 收成字符串；裸 `--apply` → true。
+    const applyWant = typeof args.apply === 'string' ? args.apply.trim() : ''
+    if (args.apply === true && !json) {
+      out([
+        '不接受裸 --apply。',
+        '',
+        '还原要停进程、覆盖活库、删 -wal/-shm——这三件事只靠「一条命令」分不开手滑和有意。',
+        '所以要么不给 --apply（只看方案，一个字节不写），要么把它抄全：',
+        '',
+        '  macro-memory snapshot restore <stamp> --apply=<stamp>',
+        '',
+        `例如：macro-memory snapshot restore ${String(args._[0] ?? '').trim() || '<stamp>'} --apply=${String(args._[0] ?? '').trim() || '<stamp>'}`,
+      ].join('\n'))
+      return bye(1)
+    }
+    const plan = S.restorePlan({ workspace: cwd, dir, stamp: want })
+    if (json && args.apply !== true && applyWant === '') {
+      out(JSON.stringify(plan, null, 2))
+      return bye(plan.status === 'ok' ? 0 : 1)
+    }
+    if (plan.status === 'no-snapshot') {
+      out('一份快照都没有——没有能退的东西。')
+      return bye(1)
+    }
+    if (plan.status === 'no-match') {
+      // 空 stamp 与「抄错了」分开说：前者是没指定，后者是抄错/那份已经不在了。
+      if (plan.want === '') {
+        out(
+          `要指定退哪一份。现有：\n${plan.list.map((x) => `  ${x.name}`).join('\n')}\n\n例：macro-memory snapshot restore ${plan.list[0]?.name ?? '<stamp>'}`,
+        )
+      } else {
+        out(`盘上没有对得上「${plan.want}」的快照。现有：\n${plan.list.map((x) => `  ${x.name}`).join('\n')}`)
+      }
+      return bye(1)
+    }
+    if (plan.status === 'bad-source') {
+      out(`那一份读不出来（${plan.error}）——别退它。换一份：macro-memory snapshot list`)
+      return bye(1)
+    }
+    const target = plan.item
+    const lines = []
+    lines.push(`还原方案（${applyWant === '' ? '只看不动' : '要真做'}）`)
+    lines.push(`  源快照：  ${target.file}`)
+    lines.push(`  快照时刻：${S.humanStamp(target.stamp)}（${S.humanBytes(target.bytes)}）`)
+    lines.push(`  现库：    ${plan.live.path === '' ? '（路径取不到）' : plan.live.path}`)
+    lines.push(
+      `             ${plan.live.exists ? `${S.humanBytes(plan.live.bytes)} · ${plan.live.total} 条（${S.levelTally(plan.live.byLevel) || '空'}）` : '还没有库'}`,
+    )
+    if (plan.status === 'empty-source') {
+      lines.push('')
+      lines.push(`**这一份里一条记忆都没有**（空 schema / 坏库）——退它等于把现库 ${plan.live.total} 条全清掉。`)
+      lines.push('别退这一份。snapshot list 里选别的，或先查为什么会出现空壳。')
+      out(lines.join('\n'))
+      return bye(1)
+    }
+    lines.push(
+      `  快照里：  ${plan.snapshot.total} 条（${S.levelTally(plan.snapshot.byLevel)}）${plan.integrity === 'ok' ? ' · integrity_check 通过' : plan.integrity === '' ? '' : ` · integrity_check：${plan.integrity}`}`,
+    )
+    if (plan.others.length > 0) {
+      lines.push(`  同一时刻还有 ${plan.others.length} 份（这次选的是最新那份；要别的请抄全名）：${plan.others.map((x) => x.name).join(' / ')}`)
+    }
+    if (plan.sidecars.length > 0) lines.push(`  会先删：  ${plan.sidecars.join('、')}（留着会被回放，把退回去的库又带歪）`)
+    lines.push('')
+    lines.push('要做的事（按顺序，中途别开 DSH）：')
+    lines.push('  1) 完全退出 DSH（Windows 下这一步省不得：进程握着库，覆盖会失败或写出半个库）')
+    lines.push(`  2) 备份现状：${plan.live.path} 连同 -wal / -shm 复制到别处`)
+    lines.push(`  3) 拷回快照：${target.file} → ${plan.live.path}`)
+    if (plan.sidecars.length > 0) lines.push(`  4) 删掉旧日志：${plan.sidecars.join('、')}`)
+    lines.push('  5) 起 DSH，数一遍：记忆条数应等于上面「快照里」那个数')
+    lines.push('')
+    lines.push(
+      `现成脚本（做了 2–4 步 + 自检）：node tools/restore-live-db.mjs --source "${target.file}"${applyWant === '' ? ' --dry-run' : ''}`,
+    )
+
+    if (applyWant === '') {
+      lines.push('')
+      lines.push(`真要退，把它抄一遍：--apply=${target.name}`)
+      out(lines.join('\n'))
+      return bye(0)
+    }
+
+    // ── 真做：先核「抄的那一份」与「算方案的那一份」是同一份 ─────────────────
+    if (applyWant !== target.name && applyWant !== target.file) {
+      lines.push('')
+      lines.push(`--apply=${applyWant} 与方案里的「${target.name}」不是同一份。抄错等于退错库，这次不动。`)
+      out(lines.join('\n'))
+      return bye(1)
+    }
+    lines.push('')
+    lines.push('上面这些是方案，本进程到此为止——**覆盖活库不在这里做**。')
+    lines.push('理由：Windows 上要停进程、删 -wal/-shm，得由一个看着库的人执行；本命令只把方案算准。')
+    lines.push('把上面「现成脚本」那一行里去掉 --dry-run，跑它即可（它会先备份三件套再动手）。')
+    out(lines.join('\n'))
+    return bye(0)
+  }
+
+  out(`snapshot 没有这个子命令：${sub}\n\n  可选：list / now / diff / restore`)
+  return bye(1)
+}
+
 async function cmdDoctor(args) {
   const eng = await loadEngine(args)
   const cwd = cwdOf(args)
@@ -721,6 +977,8 @@ async function main() {
       return cmdUi(args)
     case 'doctor':
       return cmdDoctor(args)
+    case 'snapshot':
+      return cmdSnapshot(args)
     case 'stats':
       return cmdStats(args)
     default:

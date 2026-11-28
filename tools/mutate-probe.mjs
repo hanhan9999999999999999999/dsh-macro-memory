@@ -48,6 +48,10 @@ const TARGETS = [
   // 开关三处注册在 lib/index.js（0.15.0 · W8 / F20）。
   { file: 'lib/macro/topicpages.js', probe: 'tools/probe-topic-pages.mjs' },
   { file: 'lib/macro/defs/search.js', probe: 'tools/probe-topic-pages.mjs' },
+  // 第七支守卫：快照四门的 CLI 形态（0.16.0 · W2）。门的错法与函数的错法不一样——
+  // 函数全绿、命令照样能认错快照、dry-run 照样写盘，所以单列一支、真起子进程跑。
+  { file: 'bin/macro-memory.mjs', probe: 'tools/probe-snapshot-cli.mjs' },
+  { file: 'lib/macro/snapshot.js', probe: 'tools/probe-snapshot-cli.mjs' },
 ]
 
 /**
@@ -463,6 +467,46 @@ const MUTANTS = [
     why: '开关判断挪到取库之后：默认关也照读全库（关的意义没了）',
     find: "  if (topicPagesMode(config) !== 'on') return ''\n  const ids = Array.isArray(flags?.hitIds) ? flags.hitIds : []",
     repl: "  const ids = Array.isArray(flags?.hitIds) ? flags.hitIds : []\n  if (topicPagesMode(config) !== 'on') return ''",
+  },
+  {
+    id: 'M49',
+    file: 'lib/macro/snapshot.js',
+    probe: 'tools/probe-snapshot-cli.mjs',
+    // 认快照退化成「拿 mtime 当身份」：复制一份、备份工具碰一下，mtime 就变了，
+    // 同一个人抄同一个 stamp 忽而认得出忽而认不出。时间戳只能从文件名里来。
+    why: '认快照改用 mtime 当身份（拷一份、备份工具碰一下，同一个 stamp 就认不出了）',
+    find: "  const hits = list.filter((item) => item.name.replace(/\\D+/g, '').slice(0, 14) === key)",
+    repl: "  const hits = list.filter((item) => item.file === raw || item.name === raw)",
+  },
+  {
+    id: 'M50',
+    file: 'bin/macro-memory.mjs',
+    probe: 'tools/probe-snapshot-cli.mjs',
+    // 裸 --apply 当成「确认」：少抄那 14 位数字，手滑一下就把活库盖上，
+    // 而 Windows 上这一下同时会丢掉 -wal 里没 checkpoint 的那几条。
+    why: '把裸 --apply 当成确认（少抄一串数字，手滑一下直接覆盖活库）',
+    find: '    if (args.apply === true && !json) {\n      out([\n        \'不接受裸 --apply。\',',
+    repl: '    if (false) {\n      out([\n        \'不接受裸 --apply。\',',
+  },
+  {
+    id: 'M51',
+    file: 'bin/macro-memory.mjs',
+    probe: 'tools/probe-snapshot-cli.mjs',
+    // dry-run 里顺手 VACUUM INTO 一份：看着是「不写」，其实每看一次盘上多一份，
+    // 真有 7 份上限的话，看几次就把该留的那份轮转掉了。
+    why: 'dry-run 顺手存一份快照（每看一次多一份，把该留的轮转掉）',
+    find: '    const plan = S.restorePlan({ workspace: cwd, dir, stamp: want })',
+    repl: '    S.takeSnapshot({ workspace: cwd, dir, force: true })\n    const plan = S.restorePlan({ workspace: cwd, dir, stamp: want })',
+  },
+  {
+    id: 'M52',
+    file: 'bin/macro-memory.mjs',
+    probe: 'tools/probe-snapshot-cli.mjs',
+    // 不给 stamp 时默认退最新那份：CLI 里「默认选一个」是最危险的默认值，
+    // 用户只是想看看，结果退回三天前。
+    why: '空 stamp 报完清单却 exit 0（看起来「知道了」，脚本里接着往下跑就没人拦）',
+    find: "      if (plan.want === '') {",
+    repl: "      if (plan.want === '') {\n        out(`要指定退哪一份。现有：\\n${plan.list.map((x) => `  ${x.name}`).join('\\n')}\\n\\n例：macro-memory snapshot restore ${plan.list[0]?.name ?? '<stamp>'}`)\n        return bye(0)\n      }\n      if (plan.want === '') {",
   },
 ]
 

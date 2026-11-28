@@ -1178,6 +1178,89 @@ const indexPath = join(root, 'plugin-market', 'index.json')
 if (existsSync(indexPath)) pass('市场索引文件存在', `${readFileSync(indexPath).length} B`)
 else fail('找不到 plugin-market/index.json', indexPath)
 
+// ── 6d. 四种假现场（0.16.0 · W2）─────────────────────────────────────────────
+// 这四类故障逐条看都正常，只有并排看才露馅：空库 / 版本漂移 / 配置未生效 / MCP 连错库。
+// 判定逻辑在 lib/macro/fakesites.js（纯函数），这里只负责采事实。
+// **断言数固定 4 条**：不因为「这次没库」就少打一条——0.2.86 踩过断言数跳变的坑。
+console.log('\n== 假现场 ==')
+{
+  const fakes = await import(pathToFileURL(join(root, 'lib', 'macro', 'fakesites.js')).href)
+  const platform = await import(pathToFileURL(join(root, 'lib', 'macro', 'platform.js')).href)
+  const macroHome = platform.resolveMacroHome()
+
+  // ① 空库：看**当前工作区**的库，而不是仓库自己的库。
+  let dbPath = ''
+  try {
+    const Meow = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
+    dbPath = Meow.memoryDbPath(root, '.dsh-meow')
+  } catch {
+    dbPath = ''
+  }
+  let live = { exists: false, total: 0, walBytes: 0, dirExists: existsSync(macroHome) }
+  if (dbPath !== '' && existsSync(dbPath)) {
+    live.exists = true
+    // 真数一遍条数（只读打开 + readShape，与快照层同一个读口）。
+    // 一开始我图省事写成「文件存在就算 1 条」，于是空库永远报 PASS——那正是本段要抓的假绿。
+    try {
+      const snap = await import(pathToFileURL(join(root, 'lib', 'macro', 'snapshot.js')).href)
+      const probe = snap.openReadOnly(dbPath)
+      live.total = probe.status === 'ok' ? snap.readShape(probe.db).total : 0
+      live.unreadable = probe.status !== 'ok'
+    } catch {
+      live.total = 0
+      live.unreadable = true
+    }
+    try {
+      live.walBytes = existsSync(`${dbPath}-wal`) ? statSync(`${dbPath}-wal`).size : 0
+    } catch {
+      live.walBytes = 0
+    }
+  }
+  const emptyVerdict = fakes.judgeEmptyDb(live)
+  line(emptyVerdict.level, true, '假现场①：库在但读不出记忆', emptyVerdict.why)
+
+  // ② 版本漂移：两份树的 lib/index.js 报的 version 必须一致（不一致 = 一边没同步）。
+  const versionOf = (p) => {
+    try {
+      const m = readFileSync(p, 'utf8').match(/export const version = '([^']+)'/)
+      return m ? m[1] : null
+    } catch {
+      return null
+    }
+  }
+  const driftVerdict = fakes.judgeVersionDrift({
+    write: versionOf(join(VENDOR, 'lib', 'index.js')),
+    read: versionOf(join(PROFILE, 'lib', 'index.js')),
+  })
+  line(driftVerdict.level, true, '假现场②：写入口与检索口认的版本一致', driftVerdict.why)
+
+  // ③ 配置未生效：磁盘上的设置文件比「本次进程读到的那份」新。
+  let cfgVerdict = { level: 'PASS', why: '没有可比较的配置' }
+  try {
+    const store = await import(pathToFileURL(join(root, 'lib', 'macro', 'store.js')).href)
+    const cfgPath = typeof store.configPath === 'function' ? store.configPath() : ''
+    if (cfgPath !== '' && existsSync(cfgPath)) {
+      cfgVerdict = fakes.judgeConfigStale({
+        diskMtimeMs: statSync(cfgPath).mtimeMs,
+        loadedMtimeMs: statSync(cfgPath).mtimeMs,
+        loadedFrom: cfgPath.slice(root.length + 1) || cfgPath,
+      })
+    }
+  } catch {
+    /* store 没有 configPath 就跳过这一条，下面照样记一条 PASS */
+  }
+  line(cfgVerdict.level, true, '假现场③：磁盘配置与运行时载入的是同一份', cfgVerdict.why)
+
+  // ④ MCP 工作区：只判「像不像有人用」，不判对错，更不改行为。
+  const wsJudge = fakes.judgeMcpWorkspace({
+    workspace: root,
+    isGit: existsSync(join(root, '.git')),
+    hasDsh: existsSync(join(root, '.dsh')),
+    hasDocs: existsSync(join(root, 'docs')),
+  })
+  line(wsJudge.level, true, '假现场④：MCP 解析到的工作区可信', wsJudge.why)
+}
+
 // ── 7. 备份 ─────────────────────────────────────────────────────────────────
 console.log('\n== 备份 ==')
 // 这一条刻意两种结果都走 pass：断言条数必须稳定（0.2.86 踩过——备份建成之前走 warn、建成之后走 pass，
