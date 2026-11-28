@@ -43,13 +43,22 @@ const DSH_HOME = process.env.DSH_HOME || (IS_WIN ? 'D:\\dsh-home' : path.join(ho
 const DOC_DIR =
   process.env.DSH_MACRO_DOC ||
   (IS_WIN ? 'D:\\document\\DSH Memory Macro-Regulation System' : path.join(homedir(), 'DSH Memory Macro-Regulation System'))
+
+// 目标树。**三棵都必须在表里**——2026-11-28 的教训：
+//   `vendor` 那棵（`%DSH_HOME%\vendor\dsh-macro-memory`）才是 DSH 真正加载的那份
+//   （profiles/desktop/package.json 里写着 `"dsh-macro-memory": "file:D:/dsh-home/vendor/dsh-macro-memory"`），
+//   而旧表只有 doc / inst 两项，于是版本 bump 之后它一直停在旧号，
+//   doctor 假现场②报「入口认 schema 0.16.0、检索引擎认 0.17.0」——检索引擎那半是从阅读树
+//   经 `node_modules` 解析到的，两棵树版本不同，看着像代码写错，其实是**有棵树没人同步**。
+//   `--target` 的三档变成 doc / inst / vendor / all，老的两档照旧能用。
 const TARGETS = [
   { key: 'doc', label: '阅读树', dir: DOC_DIR },
+  { key: 'vendor', label: '真机树', dir: path.join(DSH_HOME, 'vendor', 'dsh-macro-memory') },
   { key: 'inst', label: '装机树', dir: path.join(DSH_HOME, 'profiles', 'desktop', 'node_modules', 'dsh-macro-memory') },
 ].filter((t) => targetArg === 'all' || targetArg === t.key)
 
 if (!TARGETS.length) {
-  console.error(`[sync] --target 只能是 doc / inst / all，收到：${targetArg}`)
+  console.error(`[sync] --target 只能是 doc / vendor / inst / all，收到：${targetArg}`)
   process.exit(2)
 }
 

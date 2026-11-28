@@ -49,7 +49,10 @@ const plain = [
 // ── H1 ───────────────────────────────────────────────────────────────────
 {
   const iTmp = ENGINE.indexOf('const vbTmp = [];');
-  const iEnd = ENGINE.indexOf("bandize(hits, '_raw', k)");
+  // [0.17.0 W3] 锚点收窄成前缀，不带参数列表：0.9.2 起 `bandize(hits, '_raw', k)` 变成了
+  // `bandize(hits, '_raw', k, { expose: … })`，按完整调用串定位会整段失配、H1/H20 一起假红。
+  // 这里量的是「热扫描区间到 bandize 为止」，与它收第几个参数无关，所以只认前缀。
+  const iEnd = ENGINE.indexOf("bandize(hits, '_raw', k");
   const hot = iTmp > 0 && iEnd > iTmp ? ENGINE.slice(iTmp, iEnd) : '';
   const noDelete = hot.length > 0 && !['_vb', '_sr', '_lv', '_tr'].some((k) => hot.includes(`delete h.${k};`));
   const r = search('该不该 alpha', plain, { k: 5, explain: false, now: NOW });
@@ -670,7 +673,10 @@ const plain = [
   const searchBody = codeOf('search');
   const bufBody = codeOf('hitBufOf');
   const atGuard = searchBody.indexOf('if (!fastDone) {');
-  const atBandize = searchBody.indexOf("bandize(hits, '_raw', k);");
+  // [0.17.0 W3] 同样是前缀锚点：`bandize(hits, '_raw', k);` → `bandize(hits, '_raw', k, { expose: … });`
+  // （露出口开关注入到这条老后处理里）。H20 判的是「bandize 夹在守卫开头与 trimByBand 之间」，
+  // 它收几个参数不该影响这个位置判断。
+  const atBandize = searchBody.indexOf("bandize(hits, '_raw', k");
   const fastShape =
     searchBody.includes('const hitBuf = leanHit ? hitBufOf(docs.length) : null;') &&
     searchBody.includes('const fastOk = hitBuf !== null;') &&
@@ -690,7 +696,7 @@ const plain = [
   const atTrim = searchBody.indexOf('const outHits = trimByBand(hits, k, opts);');
   const guarded =
     atGuard >= 0 && atBandize > atGuard && atTrim > atBandize &&
-    searchBody.slice(atGuard, atTrim).includes("bandize(hits, '_raw', k);");
+    searchBody.slice(atGuard, atTrim).includes("bandize(hits, '_raw', k");
   const guardShape =
     (searchBody.match(/hitBufDone\(\);/g) || []).length === 2 &&
     searchBody.includes('const haveBands = cnt >= 2;') &&

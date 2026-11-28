@@ -160,7 +160,13 @@ const TOOL_BUDGET = { memory_search: 7500 }
 // 但三个常量 + 让位判断 + 非枚举 `_verdict` 是真的长在 render 里的。留 ~1.4% 余量。
 // 注意这一步把 schema 与字面量**分开看**是对的——schema 那两项（23,907 / 7,394）**没有**抬，
 // 因为它们本来就紧贴实测值，抬它们等于把「不许悄悄长胖」作废。
-const LITERAL_CEIL = 120000
+// 120,000 → 122,000（0.17.0 W3）：`memory_search` 里接进两把回滚开关的**消费侧**——
+// `const expose = view?.()?.bandExpose !== false;` 与 `const emptyGuardOn = ...` 两行、
+// hits 序列化那处三元加一个条件、`_band` 非枚举那段加一个守卫、空手闸三行（`guard` /
+// `guardFires` / `guardNote` 文案）外加 note 数组多插一格，实测 121,543（+3,188）。
+// 判据本体（`emptyGuardFires` / `EMPTY_GUARD_FLOOR` / `bandNoOf`）在**工具之外**的模块级，
+// 不进这个数——这正是当初把它提到模块级的附带好处。按老规矩只给实测值留 ~1.5% 余量。
+const LITERAL_CEIL = 122000
 
 
 let failures = 0

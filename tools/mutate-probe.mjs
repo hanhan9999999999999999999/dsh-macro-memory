@@ -52,6 +52,11 @@ const TARGETS = [
   // 函数全绿、命令照样能认错快照、dry-run 照样写盘，所以单列一支、真起子进程跑。
   { file: 'bin/macro-memory.mjs', probe: 'tools/probe-snapshot-cli.mjs' },
   { file: 'lib/macro/snapshot.js', probe: 'tools/probe-snapshot-cli.mjs' },
+  // 第八支守卫：档位露出的独立回滚面（0.17.0 · W3）。这一支要抓的是**减法开关切错了地方**——
+  // 把判据一起关掉（S3）、或者关了还漏一个出口（S1f）。两种都只看代码看不出来：
+  // 代码「看起来」都还正常跑，是回执的形状变了。
+  { file: 'vendor/meow-memory/lib/index.js', probe: 'tools/probe-band-switch.mjs' },
+  { file: 'vendor/meow-memory/lib/index.js', probe: 'tools/probe-empty-guard.mjs' },
 ]
 
 /**
@@ -507,6 +512,67 @@ const MUTANTS = [
     why: '空 stamp 报完清单却 exit 0（看起来「知道了」，脚本里接着往下跑就没人拦）',
     find: "      if (plan.want === '') {",
     repl: "      if (plan.want === '') {\n        out(`要指定退哪一份。现有：\\n${plan.list.map((x) => `  ${x.name}`).join('\\n')}\\n\\n例：macro-memory snapshot restore ${plan.list[0]?.name ?? '<stamp>'}`)\n        return bye(0)\n      }\n      if (plan.want === '') {",
+  },
+  {
+    id: 'M53',
+    file: 'vendor/meow-memory/lib/index.js',
+    probe: 'tools/probe-band-switch.mjs',
+    // 这正是 0.17.0 第一版真踩过的错：把 `_bandOut` 也塞进 `if (expose)`。
+    // 后果不是「档位不显示」这么轻——`trimByBand` 在上游已删掉 `_band`，
+    // `_bandOut` 是 `verdictOf` 唯一的判据载体，关掉它等于关掉空手判定，
+    // 第三种「不知道」（有命中但全在弱档）会静默退化成 ok。S3c/S3e 就是为它写的。
+    why: '开关切在「算出」一侧：关掉档位顺带把判据载体 _bandOut 也关了（空手判定失去地基）',
+    find: '    h._bandOut = h._band;',
+    repl: '    if (!(opts.expose === false)) h._bandOut = h._band;',
+  },
+  {
+    id: 'M54',
+    file: 'vendor/meow-memory/lib/index.js',
+    probe: 'tools/probe-band-switch.mjs',
+    // 反向漏：对外回执的 `band` 字段拦住了，但 render 头行读的那条**非枚举 `_band`** 忘了拦。
+    // 用户看到的就是「JSON 里没有档位、正文里还有 · 强」——一份回执两种说法。
+    why: '关了 JSON 里的 band 却漏了 render 头行（回执里没有、正文里还有「· 强」）',
+    find: '          if (expose !== false && bandLabelOf(bandRaw) !== "") {',
+    repl: '          if (bandLabelOf(bandRaw) !== "") {',
+  },
+  {
+    id: 'M55',
+    file: 'vendor/meow-memory/lib/index.js',
+    probe: 'tools/probe-empty-guard.mjs',
+    // 这正是本轮真踩过的错：第一版判据是「首条是强档就不判空」，把它当成保护，
+    // 实际是数据证明无效——负题 9 条噪音首条就是强档（彩虹 3.59、北极熊 3.52），
+    // 加了这个条件等于给最强的噪音开后门。E4/E5 会当场红。
+    why: '把「非强档才判空」当保护加回去（强档噪音全部走后门，负题切率掉到 0/19）',
+    find: '        Number(guardTop.score) < EMPTY_GUARD_FLOOR && guardBare;',
+    repl: '        Number(guardTop.score) < EMPTY_GUARD_FLOOR && !(typeof guardBand === "number" && guardBand <= 0);',
+  },
+  {
+    id: 'M56',
+    file: 'vendor/meow-memory/lib/index.js',
+    probe: 'tools/probe-empty-guard.mjs',
+    // 线画到 2.0 是第一版拍的数：只拦 2/19 噪音，等于这道闸形同虚设。
+    why: '空手线退回 2.0（拍脑袋的初值，只拦 2/19 噪音，闸名存实亡）',
+    find: '      const EMPTY_GUARD_FLOOR = 5.5;',
+    repl: '      const EMPTY_GUARD_FLOOR = 2.0;',
+  },
+  {
+    id: 'M57',
+    file: 'vendor/meow-memory/lib/index.js',
+    probe: 'tools/probe-empty-guard.mjs',
+    // 最危险的一种：判空顺手把 `_verdict` 也改成「空手」。
+    // 后果是记账层面撒谎——`bandCounts` 明明有候选，却报成 notRanked。
+    why: '判空顺手改写 _verdict（回执说空手，账面却记着有候选——两套账）',
+    find: '      if (guardFires) reordered.length = 0;',
+    repl: '      if (guardFires) { reordered.length = 0; if (verdict) verdict.kind = "notRanked"; }',
+  },
+  {
+    id: 'M58',
+    file: 'vendor/meow-memory/lib/index.js',
+    probe: 'tools/probe-empty-guard.mjs',
+    // 开关写宽一格：`!== false` 会让 undefined / 脏值全部当开，默认就成了开。
+    why: '开关判据写宽（`emptyGuard !== false`）：不传也开，默认值与计划 §1.4 相反',
+    find: '      const emptyGuardOn = view?.()?.emptyGuard === true;',
+    repl: '      const emptyGuardOn = view?.()?.emptyGuard !== false;',
   },
 ]
 

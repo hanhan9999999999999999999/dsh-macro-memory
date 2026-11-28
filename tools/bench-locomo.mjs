@@ -68,6 +68,22 @@ const VERBOSE = flag('verbose', false) === true
 const CURVE = flag('curve', false) === true
 const CAT5 = flag('cat5', false) === true
 const DUMP_HARD = flag('dump-hard', '')
+// [macro-memory 0.17.0 · W3] 两个回滚面的量化开关。计划 §1.4 明令「两档各跑一次、差值同框记进
+// docs/EVAL-CLAIMS.md，不许只报开着那一档」——所以这两个参数必须存在，且默认值就是出厂默认值。
+//   --expose=on|off  → `bandExpose`（默认 on）
+//   --guard=on|off   → `emptyGuard`（默认 off）
+// 口径：两者都作用在下面那一行顺序路 `Meow.search(...)` 上（`search` 读 `opts.expose` 与
+// `opts.emptyGuard`，与工具层 `memory_search` 是同一段代码）。`bandKeep: false` 固定不变，
+// 所以「档位」这一档只影响 `_bandOut` 与回执字段，不影响排序——这正是两档必须逐位相同的理由。
+const ONOFF = (name, dflt) => {
+  const v = flag(name, dflt)
+  if (v === 'on') return true
+  if (v === 'off') return false
+  console.error(`--${name} 只认 on / off，收到：${JSON.stringify(v)}`)
+  process.exit(2)
+}
+const EXPOSE = ONOFF('expose', 'on')
+const GUARD = ONOFF('guard', 'off')
 const DIAG = DEPTH !== K
 
 if (!DATA || !existsSync(DATA)) {
@@ -156,7 +172,7 @@ for (const sample of data) {
       if (goldAll.length === 0) continue
       gold = goldAll
     }
-    const hits = Meow.search(String(q.question ?? ''), docs, { k: Math.max(DEPTH, 1), bandKeep: false })
+    const hits = Meow.search(String(q.question ?? ''), docs, { k: Math.max(DEPTH, 1), bandKeep: false, expose: EXPOSE, emptyGuard: GUARD })
     let best = -1
     for (const g of gold) {
       const r = rankOf(hits, g)

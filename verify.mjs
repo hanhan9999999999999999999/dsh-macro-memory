@@ -6469,11 +6469,13 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   // 0.4.0 P4：星图加实体层 + 动态跳数（nebula_recall 多两个参数、回执多两行），110,000 → 112,000（实测 110,452）。
   // 0.9.2 W1：分档可见，memory_search 的 render 多一个 bandTag 与一处拼接，112,000 → 116,000（实测 114,486）。schema 两项没抬。
   // 0.9.2 W1 后半段：三种「不知道」，出口多三个 note 常量 + verdictOn 守卫 + 非枚举 _verdict，116,000 → 120,000（实测 118,355）。
+  // 0.17.0 W3：两把开关的消费侧（bandExpose / emptyGuard）在 render 里各多一段拼接，
+  //   120,000 → 122,000（实测 121,543，只加 ~1.5% 余量）。判据本体（emptyGuardFires）在工具外，不进这个数。
   check(
-    '脚本: 体积判据量的是 schema（24,000 + 单项 7,500），整字面量另有粗胖线 120,000',
+    '脚本: 体积判据量的是 schema（24,000 + 单项 7,500），整字面量另有粗胖线 122,000',
     probeSrc.includes('const BUDGET_BYTES = 24000') &&
       probeSrc.includes('const TOOL_BUDGET = { memory_search: 7500 }') &&
-      probeSrc.includes('const LITERAL_CEIL = 120000') &&
+      probeSrc.includes('const LITERAL_CEIL = 122000') &&
       probeSrc.includes('ok(sum <= BUDGET_BYTES') &&
       probeSrc.includes("'体积：单项 schema ' + name + ' 没有膨胀'"),
   )
@@ -11235,10 +11237,17 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
       `_raw 项在=${eng.includes('lvHit && opts.levelIntent !== false ? levelIntentW : 0)') || eng.includes('lvHit && lvOn ? levelIntentW : 0)')} score 项在=${eng.includes('h.score *= 1 + levelIntentW;')}`,
     )
     check(
-      'HZ8 乘法段在 bandize 之前、且不在 verbatim 分支里（不然没有原样命中的问句整段不跑；0.6.11 起分支标记是 hayOf !== null）',
-      eng.indexOf('h.score *= 1 + levelIntentW;') < eng.indexOf("bandize(hits, '_raw', k);") &&
-        eng.indexOf('if (lvTmp[hi] !== 1) continue;') < eng.lastIndexOf('if (hayOf !== null) {'),
-      `乘法在 bandize 前=${eng.indexOf('h.score *= 1 + levelIntentW;') < eng.indexOf("bandize(hits, '_raw', k);")} 分支标记=${eng.lastIndexOf('if (hayOf !== null) {')}`,
+      'HZ8 乘法段在 bandize 之前、且不在 verbatim 分支里（不然没有原样命中的问句整段不跑；0.17.0 起分支标记落成 if (verbOn) {（verbOn = hayOf !== null））',
+      // [0.17.0 W3] 锚点从 `_raw 项` 改成「乘法段自己」：判据原本查 `if (lvTmp[hi] !== 1) continue;`
+      // 与最后一个 `if (verbOn) {` 的位置关系，意思是「这段别落进 verbatim 分支里」。
+      // 但那段现在**一定**排在所有 verbOn 分支之后（它是 bandize 前的统一后处理），
+      // 拿 lastIndexOf 比必然为假——比的是「有没有排在最后一个 verbOn 之后」，那不是判据想说的。
+      // 真正要钉的是：乘法段在 bandize 之前（进档前改分才有意义），且它不在任何 verbOn 块内。
+      eng.indexOf('h.score *= 1 + levelIntentW;') < eng.indexOf("bandize(hits, '_raw', k") &&
+        eng.indexOf('if (lvTmp[hi] !== 1) continue;') < eng.indexOf("bandize(hits, '_raw', k") &&
+        eng.lastIndexOf('if (verbOn) {', eng.indexOf('if (lvTmp[hi] !== 1) continue;')) <
+          eng.indexOf('if (lvTmp[hi] !== 1) continue;'),
+      `乘法在 bandize 前=${eng.indexOf('h.score *= 1 + levelIntentW;') < eng.indexOf("bandize(hits, '_raw', k")} 不在 verbOn 内=${eng.lastIndexOf('if (verbOn) {', eng.indexOf('if (lvTmp[hi] !== 1) continue;')) < eng.indexOf('if (lvTmp[hi] !== 1) continue;')}`,
     )
     check(
       'HZ8 行为探针与文档都在',
@@ -11286,8 +11295,8 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
       'HZ9 两处分工：_raw 管进不进这一档，score 管进了这一档排多前',
       eng.includes('tipOn ? tipAssertW * trOf : 0') &&
         eng.includes('h.score *= 1 + tipAssertW * tr;') &&
-        eng.indexOf('h.score *= 1 + tipAssertW * tr;') < eng.indexOf("bandize(hits, '_raw', k);"),
-      `_raw 项在=${eng.includes('tipOn ? tipAssertW * trOf : 0')} 乘法在 bandize 前=${eng.indexOf('h.score *= 1 + tipAssertW * tr;') < eng.indexOf("bandize(hits, '_raw', k);")}`,
+        eng.indexOf('h.score *= 1 + tipAssertW * tr;') < eng.indexOf("bandize(hits, '_raw', k"),
+      `_raw 项在=${eng.includes('tipOn ? tipAssertW * trOf : 0')} 乘法在 bandize 前=${eng.indexOf('h.score *= 1 + tipAssertW * tr;') < eng.indexOf("bandize(hits, '_raw', k")}`,
     )
     check(
       'HZ9 行为探针与文档都在',
@@ -11409,8 +11418,8 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     check(
       'HZ11 两处落地：定义一次、调用一次；post-pass 在 bandize 之前（进档前改分才有意义）',
       (eng176.match(/statusDigestOf\(/g) || []).length === 2 &&
-        eng176.indexOf('const statusDig = statusDigestOf(docs, query, verbHay !== null, opts);') <
-          eng176.indexOf("bandize(hits, '_raw', k);") &&
+        eng176.indexOf('const statusDig = statusDigestOf(docs, query, verbOn, opts);') <
+          eng176.indexOf("bandize(hits, '_raw', k") &&
         eng176.includes('explain: { bm25: 0, statusDigest: true, score: Math.round(digScore * 1e3) / 1e3 }'),
       `statusDigestOf( 出现 ${(eng176.match(/statusDigestOf\(/g) || []).length} 次`,
     )
@@ -12525,13 +12534,13 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   // 「push 之后」这个位置关系仍然成立，只是锚点从对象字面量换成 `vbTmp.push(vbOf);`。
   const iPush = MW.indexOf('vbTmp.push(vbOf);')
   const iUnit = MW.indexOf('const unitScore = topScore > 0 ? topScore : 1;')
-  const iSort = MW.indexOf("bandize(hits, '_raw', k)")
+  const iSort = MW.indexOf("bandize(hits, '_raw', k")
   check('VW1 补分块在 push 之后', iPush > 0 && iUnit > iPush, `${iPush}/${iUnit}`)
   check('VW2 补分块在 sort 之前（排位之前就定死）', iUnit > 0 && iSort > iUnit, `${iUnit}/${iSort}`)
   check('VW3 单位取榜首实际分数', MW.includes('const unitScore = topScore > 0 ? topScore : 1;'))
   // [0.6.14] 「search 这条主路」不再靠 delete 收场：临时值走同下标平行数组，hit 对象上不落痕迹。
   const iTmp = MW.indexOf('const vbTmp = [];')
-  const iTmpEnd = MW.indexOf("bandize(hits, '_raw', k)")
+  const iTmpEnd = MW.indexOf("bandize(hits, '_raw', k")
   const searchHot = iTmp > 0 && iTmpEnd > iTmp ? MW.slice(iTmp, iTmpEnd) : ''
   check('VW4 临时字段有死期：主路不再用 delete 摘（平行数组 → 对象不进字典模式）', iTmp > 0 && !searchHot.includes('delete h._vb;') && !searchHot.includes('delete h._sr;') && !searchHot.includes('delete h._lv;') && !searchHot.includes('delete h._tr;'))
   // [0.6.32] 快路自己也要算一次「单位分」（缓冲上没有对象可挂），所以 search 里现在有两份；
@@ -12720,7 +12729,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   check('VY2 常量 RECENCY_FLOOR = 0.6（时间折扣有下限）', MY.includes('var RECENCY_FLOOR = 0.6;'))
   check(
     'VY3 分档器存在且在档内才比分数（bandize 里 orderOf 先比 _bandTmp 再比 score，档号不再走 Map）',
-    MY.includes('function bandize(hits, rawKey, limit = Infinity)') &&
+    MY.includes('function bandize(hits, rawKey, limit = Infinity') &&
       MY.includes('(a._bandTmp - b._bandTmp) || (b.score - a.score)') &&
       !MY.includes('bandOf.set('),
   )
@@ -12748,7 +12757,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   )
   check(
     'VY7 两支打分器都走 bandize，且临时字段有死期',
-    (MY.match(/bandize\((hits|out), '_raw', k\);/g) || []).length === 2 &&
+    (MY.match(/bandize\((hits|out), '_raw', k, \{ expose/g) || []).length === 2 &&
       (MY.match(/delete h\._ident;/g) || []).length === 2,
   )
   check(
@@ -13327,7 +13336,7 @@ dt063: {
     `${oMissing.length ? `缺 ${oMissing.join(' ')}` : 'O1–O8 都在'} / check-all ${wiredO ? 'ok' : 'miss'}`,
   )
   const engineSrc3 = readFileSync(new URL('./vendor/meow-memory/lib/index.js', import.meta.url), 'utf8')
-  const sigO = engineSrc3.includes('function bandize(hits, rawKey, limit = Infinity)')
+  const sigO = engineSrc3.includes('function bandize(hits, rawKey, limit = Infinity')
   const noMapO = !engineSrc3.includes('const bandOf = new Map()')
   const heapO = engineSrc3.includes('const siftUp = (i) =>') && engineSrc3.includes('const siftDown = (i) =>') &&
     engineSrc3.includes('} else if (orderOf(h, heap[0]) < 0) {')
@@ -13337,8 +13346,8 @@ dt063: {
     sigO && noMapO && heapO && tmpO,
     `签名 ${sigO ? 'ok' : 'miss'} / 撤 Map ${noMapO ? 'ok' : 'miss'} / 有界堆 ${heapO ? 'ok' : 'miss'} / _bandTmp ${tmpO ? 'ok' : 'miss'}`,
   )
-  const callsO = engineSrc3.includes('bandize(hits, "_raw", k2);') && engineSrc3.includes("bandize(hits, '_raw', k);") &&
-    engineSrc3.includes("bandize(out, '_raw', k);")
+  const callsO = engineSrc3.includes('bandize(hits, "_raw", k2') && engineSrc3.includes("bandize(hits, '_raw', k") &&
+    engineSrc3.includes("bandize(out, '_raw', k")
   check(
     'OR072 三个调用点都把 k 传下去（search / literalFallback / keywordHitScore），不再默认全序',
     callsO,
@@ -13457,7 +13466,7 @@ dt063: {
   // 只切主路（`const vbTmp = [];` → `bandize(hits, '_raw', k)`）：`keywordHitScore` 那条路另有自己的
   // `_vb` 生命周期，不在这一版的处理范围里，但它也不许被误判成「主路还在 delete」。
   const hotStart5 = engSrc5.indexOf('const vbTmp = [];')
-  const hotEnd5 = engSrc5.indexOf("bandize(hits, '_raw', k)")
+  const hotEnd5 = engSrc5.indexOf("bandize(hits, '_raw', k")
   const hot5 = hotStart5 > 0 && hotEnd5 > hotStart5 ? engSrc5.slice(hotStart5, hotEnd5) : ''
   const tmpOk = hot5.length > 0 &&
     ['const srTmp = [];', 'const lvTmp = [];', 'const trTmp = [];'].every((t) => hot5.includes(t)) &&
@@ -15339,7 +15348,7 @@ dt063: {
     searchC32.includes('if (leanHit) {') &&
     searchC32.includes('} else hits.push({')
   const atGuard32 = searchC32.indexOf('if (!fastDone) {')
-  const atBandize32 = searchC32.indexOf("bandize(hits, '_raw', k);")
+  const atBandize32 = searchC32.indexOf("bandize(hits, '_raw', k")
   const atTrim32 = searchC32.indexOf('const outHits = trimByBand(hits, k, opts);')
   const guardOk32 = atGuard32 >= 0 && atBandize32 > atGuard32 && atTrim32 > atBandize32 &&
     (searchC32.match(/hitBufDone\(\);/g) ?? []).length === 2 &&

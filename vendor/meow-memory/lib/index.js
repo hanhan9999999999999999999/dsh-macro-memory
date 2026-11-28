@@ -1302,7 +1302,19 @@ var CONFIG_DEFAULTS = {
   backup: { enabled: false },
   /** 工作区停用名单（#28）：列出的工作区（cwd 归一匹配）完全停用记忆——读/整理/写
    *  全部拒绝（含手动 /dream）。用于一次性任务的工作区，避免污染记忆库。 */
-  disabledWorkspaces: []
+  disabledWorkspaces: [],
+  // [macro-memory 0.17.0 · W3] 档位露出的独立回滚面（默认**开**：档位是 0.9.2 W1 起就在的
+  // 既有行为，这里只是给它一条能单独关掉的路，关掉即逐位退回 0.9.1 的回执形状）。
+  //
+  // 语义边界有一条：**它管「说不说」，不管「怎么排」，也不管「算不算档」**。排序键 `_bandTmp`
+  // 照旧当首键，关掉开关也不会改变任何一条命中的先后——`orderOf` 读的是 `_bandTmp`，与这里无关。
+  // `_bandOut`（判据载体）照旧无条件写——切它等于把空手判定一起关掉（见 bandize 尾注那段事故）。
+  // 关掉之后只有两处变化：`memory_search` 不给 `hits[].band`、头行不再缀「· 强/中/弱」。
+  bandExpose: true,
+  // [macro-memory 0.17.0 · W3] 空手判定的行为开关（默认**关**，见 docs/PLAN-COMMERCIAL.md §1.4）。
+  // 关着时 `verdictOf` 照样算（只读测量，计划 §1.2 B 第 1 步）——它只决定「要不要按绝对分线
+  // 把拿不准的结果收掉」，不决定「要不要描述这一问属于哪一路空手」。
+  emptyGuard: false
 };
 function factoryDefaultOf(spec) {
   const scope = spec.sub === void 0 ? CONFIG_DEFAULTS : CONFIG_DEFAULTS[spec.sub];
@@ -3227,7 +3239,10 @@ function setBandsBySort(hits, rawKey) {
   }
 }
 
-function bandize(hits, rawKey, limit = Infinity) {
+function bandize(hits, rawKey, limit = Infinity, opts = {}) {
+  // [macro-memory 0.17.0 · W3] 这个函数**不吃** `expose`：档位照算，`_band` / `_bandOut`
+  // 一个不少（见末尾那段注释）。露出面在「读出」的两个点切（hits 序列化 / render 头行）。
+  // 签名里保留 `opts.expose` 只是让老调用点不必改参数形状——本函数不读它。
   const total = hits.length;
   if (total < 2) return hits;
   if (!setBandsByThreshold(hits, rawKey)) setBandsBySort(hits, rawKey);
@@ -3290,10 +3305,76 @@ function bandize(hits, rawKey, limit = Infinity) {
     // 回来的 hit 上 `_band` 全是 undefined，唯一活到序列化的是 `explain.band`，而 explain 只在
     // explain=true 时才存在。于是另开一条不参与裁剪的出口 `_bandOut`，只在 bandize 这一处写。
     // 键名带 `_` 前缀是内部约定（不进对外回执的字段表），回执层由 `memory_search` 显式取用。
+    //
+    // [macro-memory 0.17.0 · W3] 露出面开关：`bandExpose:false` **不在这里切**。
+    //
+    // 第一次实现时把这一行写成 `if (expose) h._bandOut = h._band;`，探针 S3c/S3e 当场抓住：
+    // 关掉之后 `verdictOf` 数出 `{strong:0,mid:0,weak:0,none:3}`——因为 `trimByBand` 在上一站
+    // 就把 `_band` 删了（那行注释写得很清楚），`verdictOf` 的 `typeof h._bandOut === "number"
+    // ? h._bandOut : h._band` 兜底实际上**只依赖 `_bandOut`**。切在这里等于把「算档」一起关了：
+    // 第三种「不知道」（有命中但全在弱档）会退化成 `ok`，空手判定失去地基。
+    //
+    // 所以 `_bandOut` 是**判据载体**，无条件都写；`expose` 只在两个「读出」的点生效：
+    // ① `memory_search` 序列化 hits 时的 `band` 字段；② render 头行里的 `· 强/中/弱`。
+    // 这也是本仓一以贯之的那条：回滚开关要切在「读出」一侧，不切「算出」一侧。
     h._bandOut = h._band;
     delete h._bandTmp;
   }
   return hits;
+}
+
+// [macro-memory 0.17.0 · W3] 空手判定的绝对分线（硬闸）——**判据只有这一份**。
+//
+// `memory_search` 工具与纯函数 `search()` 都调它，两处不许各写一套：计划 §1.4 要求
+// `--guard=on/off` 两档各跑一次 LoCoMo，而 bench 走的是 `Meow.search`（不进工具层），
+// 判据若在工具里，量化就量不到——那正是「只报开着那一档」的另一种写法。
+//
+// 为什么要有这一刀：`verdictOf` 只认「有档且弱」，可实测里最脏的不是弱档，是**噪音命中**——
+// 152 道与库无关的题里有 19 道能撞上候选（133 道本来就零命中，verdictOf 已经处理了），
+// 这 19 道的首分从 1.42 排到 4.85，全靠「沾了一两个常见词」挤进回执，档位还可能是「强」。
+// 让它们过闸，读者拿到的就是「找到 3 条」，而这三条没有一条答得上问题。
+//
+// 阈值怎么来的（`docs/INTERNAL.md` §9.302 记着完整读数）：同一份 40 条语料、192 道题上
+// 把三套判据 × 十档线全跑了一遍：
+//   · 判据 A（只看首分）线 5.0 → 负题 19/19 全拦，但正题误切 4 道
+//     （2.81 maskNonCode / 3.28 基线宽裕系数 / 4.30 快照留几份 / 5.73 写盘前做什么，全是真答案）；
+//   · 判据 B（首分低且首条非强档）/ C（首条无档且首分低）读数**完全一样**，
+//     线 5.5 → 正题误切 1 道、负题拦下 9/19。
+// 也就是说「强档」不代表真相关：负题 9 条噪音是强档（相机光圈 1.45 / 汇率 1.45 / 雪花 1.56 /
+// 火星 2.08 / 身份证 2.45 / 衣服缩水 2.51 / 海浪 2.60 / 极光 2.77 / 北极熊 3.52 / 彩虹 3.59），
+// 正题低端也有强档（2.81/3.28/4.30）。所以取 **判据 C**：优先保正题（宁可少拦，不可错切真答案），
+// 线画 **5.5**——被切掉的那 1 道是「多久换一次气」1.48，本来就是弱匹配；漏过的仍走 `notRanked` 文告。
+//
+// 顺带记一笔反直觉的事实：`bandize` 在 `hits.length < 2` 时直接返回，所以**高分也可能无档**
+// （「潮汐表怎么看高低潮」14.58 分、`none:1`），判据 C 的「无档」不必然等于「低分」——
+// 两个条件必须同时成立才判空，这是它误伤率低的原因。
+const EMPTY_GUARD_FLOOR = 5.5;
+
+/** 一档命中的档号：`_bandOut` 优先（`trimByBand` 会删 `_band`，见 bandize 尾注），退到 `_band`。 */
+function bandNoOf(h) {
+  if (h === null || h === void 0) return void 0;
+  return h._bandOut === void 0 ? h._band : h._bandOut;
+}
+
+/**
+ * 这一问该不该当空手（纯判据，不碰输入）。
+ *
+ * @returns {{fires: boolean, top: number, floor: number}} `top` 是首条分数（没有命中时 0）。
+ *
+ * 三条自我保护：
+ *  ① `floor <= 0` 时整刀不生效（等于关）；
+ *  ② 首条必须**没有档位**（`bandLabelOf` 空）才算「沾了个词」；有档就说明 `bandize` 认过它，
+ *     交给下游 `notRanked` / `weakNote` 去说，不在这里硬切；
+ *  ③ 判据只读分数与档位，不改任何一条（清零由调用方做）。
+ */
+function emptyGuardFires(hits, opts = {}) {
+  const floor = Number.isFinite(opts.floor) ? opts.floor : EMPTY_GUARD_FLOOR;
+  const top = Array.isArray(hits) && hits.length > 0 ? hits[0] : null;
+  const score = top === null ? 0 : Number(top.score);
+  if (!(opts.on === true) || !(floor > 0) || top === null) return { fires: false, top: score, floor };
+  const band = bandNoOf(top);
+  const bare = typeof band !== "number" && bandLabelOf(band) === "";
+  return { fires: Number.isFinite(score) && score < floor && bare, top: score, floor };
 }
 
 /** 两条记忆谁排前面：更新得更晚的在前，同刻按 id 自然序（下标版，给只拿得到 docs 下标的排序用）。 */
@@ -4254,7 +4335,8 @@ function literalFallback(query, docs, opts = {}) {
   if (hits.length === 0) return [];
   const k2 = opts.k ?? 5;
   // [macro-fusion 0.6.12] 只排前 k（下面只取前 k 条，全序没人读）。
-  bandize(hits, "_raw", k2);
+  // [macro-memory 0.17.0 · W3] `expose`：调用方没表态时按**露**处理（回滚面默认开）。
+  bandize(hits, "_raw", k2, { expose: opts.expose !== false });
   if (opts.keepBand === true) return hits.slice(0, Number.isFinite(k2) && k2 > 0 ? Math.round(k2) : hits.length);
   return trimByBand(hits, k2, opts);
 }
@@ -5446,7 +5528,8 @@ function search(query, docs, opts = {}) {
     }
   }
   // [macro-fusion 0.6.12] 只排前 k：keepBand / trimByBand 都只读前 k 条。
-  bandize(hits, '_raw', k);
+  // [macro-memory 0.17.0 · W3] 档位露出面跟着 opts 走；**排序不受影响**（见 bandize 首段）。
+  bandize(hits, '_raw', k, { expose: opts.expose !== false });
   }
   // keepBand 只给 searchHybrid 用：融合要按 band 收口，就不能在这里先摘掉。
   if (opts.keepBand === true) {
@@ -5468,6 +5551,11 @@ function search(query, docs, opts = {}) {
   // 缓冲到此为止不再用（上面两次 `hotScratchDone()` 是本函数仅有的两个出口）。
   hitBufDone();
   hotScratchDone();
+  // [macro-memory 0.17.0 · W3] 纯函数这一层也接同一道空手闸：`--guard=on/off` 的 LoCoMo 量化
+  // 走的就是这条出口（bench 调 `Meow.search`，不进工具层）。判据共用 `emptyGuardFires`，
+  // 所以「量化量到的」与「工具里跑到的」是同一份逻辑，不是两套。
+  // 默认关（`opts.emptyGuard !== true` 时这一行恒空），关着时逐位等于老行为。
+  if (emptyGuardFires(outHits, { on: opts.emptyGuard === true, floor: opts.emptyGuardFloor }).fires) outHits.length = 0;
   return outHits;
 }
 // ═══════════════ [macro-fusion 0.5.0 · P1] 换场景检索：词形桥的第二遍 ═══════════════
@@ -5705,14 +5793,21 @@ function keywordHitScore(query, docs, opts = {}) {
   }
   // [macro-fusion 0.2.150] 与 search 同口径：分档排序。
   // [macro-fusion 0.6.12] 只排前 k（下面只 slice(0, k)）。
-  bandize(out, '_raw', k);
+  // [macro-memory 0.17.0 · W3] 露出面跟着 opts 走（这一路是注入，行文里叫「档位」的地方与检索同源）。
+  bandize(out, '_raw', k, { expose: opts.expose !== false });
   for (const h of out) {
     delete h._raw;
     delete h._ident;
     // [macro-memory 0.9.2 · W1] 档号在这一层就已经算好了，但立刻被删——注入路的回执
     // 就没法告诉模型「这条是硬证据还是碰巧含字」。要留就不能只留在这里：调用方
     // （hitQueryOf）会把对象整个重铺成一个 8 字段的瘦对象，所以那边也要带一次。
-    // 用 `_bandOut` 而不复用 `_band`：`_band` 是 bandize 内部约定，别的分支还在用它判同档。
+    // [macro-memory 0.17.0 · W3] **这里不能跟开关走。** 第一版写成
+    // `if (opts.expose !== false) h._bandOut = h._band;`，是「回滚开关只切读出侧」那条仓规的第二次翻车，
+    // 而且比上次更隐蔽：`bandize` 已经把 `_bandOut` 写好了（那是**判据载体**，无条件写），
+    // 这一行紧随其后把同一个值重写一遍——加个 `if` 不删除任何东西，只是**不重写**。
+    // 于是风险不在「算不出档」，而在「下一个改这里的人以为它在把关」，顺手删掉就一起没了。
+    // 一处判据两个写点、其中一个带开关，是这套代码里最不该有的形状：开关只该出现在
+    // 「读出」的地方（回执序列化、render 头行），写点一个都不许有。
     h._bandOut = h._band;
     if (!evReq) delete h._ev;
   }
@@ -7482,7 +7577,10 @@ function privateBoostOf(parsed) {
 
 async function rankScoped(query, docs, opts) {
   const book = opts.scopes;
-  const pass = { k: opts.k, explain: opts.explain, bandKeep: opts.bandKeep };
+  // [macro-memory 0.17.0 · W3] `expose` 必须跟着 `pass` 走：三段召回是「分段各打一次分再融合」，
+  // 每一段都是一次独立的 rankForSearch——pass 里漏一个键，关掉开关时分段路和单段路会给出
+  // 两种回执形状（那种「只在某条路上生不生效」的开关，本仓 0.2.154 的 MEOW_DENSE 已吃过一次）。
+  const pass = { k: opts.k, explain: opts.explain, bandKeep: opts.bandKeep, expose: opts.expose };
   if (opts.on === false || book === null || docs.length <= 1) return rankForSearch(query, docs, pass);
   const bySeg = { personal: [], workspace: [], global: [] };
   for (const d of docs) {
@@ -8026,7 +8124,12 @@ function timelineLine(hits, query) {
   const more = order.length > shown.length ? ` \u00B7 \u2026\u53E6\u6709 ${String(order.length - shown.length)} \u6761` : "";
   return `\u65F6\u95F4\u8F74\uFF08\u4ECE\u65E9\u5230\u665A\uFF09\uFF1A${shown.map((x) => `[${String(x.i + 1)}] ${x.day}`).join(" \u00B7 ")}${more}`;
 }
-function searchTool(dir) {
+// [macro-memory 0.17.0 · W3] 第三参 `view` 是「读部署配置」的闭包，默认 undefined。
+// `searchTool` 本身不在 `applyInner` 的闭包里，拿不到 `resolvedView`；把它作为参数传进来，
+// 工厂就还是零外部依赖的（探针能亲手造一个 `{ bandExpose: false }` 来验开关）。
+// 默认 `undefined` 时的行为 = 开关开着（`undefined?.bandExpose !== false` → true），
+// 与 0.16.0 之前逐位相同，老调用点不改也不会变瘦。
+function searchTool(dir, view) {
   return {
     name: "memory_search",
     description: T("memory_search.description"),
@@ -8283,10 +8386,23 @@ function searchTool(dir) {
       const bandKeep = parsed.band_keep !== false;
       // [macro-memory 0.9.0 · P1-3] 三段召回：有分段账就分三段各自打分再 RRF 融合；
       // 没有（老库 / 单 agent / rrf:false）就走原来那一句——两条路径只差这一次调用。
+      // [macro-memory 0.17.0 · W3] `expose`：档位露出的独立回滚面。开关读的是**部署配置**
+      // （`view?.()`，由 apply 那边塞进来的闭包），不是调用参数——它属于部署形态，
+      // 不该由某一次检索的入参决定。只影响「回执里说不说强/中/弱」，不影响排序（见 bandize 首段）。
+      //
+      // 这里为什么是 `view?.()` 而不是 `resolvedView`：`searchTool(dir)` 是**独立的工厂函数**，
+      // 不在 `applyInner` 的闭包里——直接写 `resolvedView` 会 ReferenceError（探针一起就炸）。
+      // 用第三参把「读配置」这件事传进来，工厂本身仍然零外部依赖，探针可以自己造一个假 view。
+      const expose = view?.()?.bandExpose !== false;
+      // [macro-memory 0.17.0 · W3] 空手判定的行为开关（默认关）。语义只有一条：
+      // **它决定「这一问要不要当场判空」，不决定「怎么描述判空」**——关着时照旧把候选全端出去，
+      // 开时多一道绝对分线的闸。阈值不是拍脑袋定的，是实测出来的（见下方 EMPTY_GUARD_FLOOR 的注释）。
+      const emptyGuardOn = view?.()?.emptyGuard === true;
       const ranked = await rankScoped(query, docs, {
         k: docs.length,
         explain,
         bandKeep,
+        expose,
         scopes: scopeBookOf(exec),
         boost: privateBoostOf(parsed),
         on: parsed.rrf !== false
@@ -8428,7 +8544,19 @@ function searchTool(dir) {
           n: String(histAdded),
           ids: histIds.join("\u3001")
         });
-      const note = [plain, gateNote, weakNote, levelNote, scopeNote, statusNote, daysNote, kNote, cmNote, relNote, rescueNote, bandNote, liftNote, histNote, relClampNote, dedupeNote, statusDownNote, stripNote].filter((s) => s.length > 0).join("\n");
+      // [macro-memory 0.17.0 · W3] 空手判定的绝对分线（硬闸）。
+      //
+      // 判据本体在模块级 `emptyGuardFires`（见 bandize 之后那段注释：阈值 5.5 是 40 条语料 192 问
+      // 实测选出来的，取「保正题」那一侧的判据 C）；这里只负责「开没开」与「怎么读、怎么清」。
+      // 之所以要提到模块级：`--guard=on/off` 两档 LoCoMo 走的是纯函数 `Meow.search`（不进工具层），
+      // 判据若只活在工具里，量化就只能量到「开着的那一档」——计划 §1.4 明令不许那样报。
+      const guard = emptyGuardFires(reordered, { on: emptyGuardOn, floor: EMPTY_GUARD_FLOOR });
+      const guardFires = guard.fires;
+      const guardNote = guardFires
+        ? `这 ${reordered.length} 条只是沾了一两个常见词（首条 ${guard.top.toFixed(2)} 分，低于空手线 ${guard.floor.toFixed(1)}，而且连档位都没排上），当它不是「找到了」：库里多半没有这一问的答案。换词再查——用条目名 / 项目名 / 专有名词；确实想看这 ${reordered.length} 条候选就关掉 emptyGuard，或者传 band_keep: false 配合 min_rel: 0。`
+        : "";
+      if (guardFires) reordered.length = 0;
+      const note = [plain, guardNote, gateNote, weakNote, levelNote, scopeNote, statusNote, daysNote, kNote, cmNote, relNote, rescueNote, bandNote, liftNote, histNote, relClampNote, dedupeNote, statusDownNote, stripNote].filter((s) => s.length > 0).join("\n");
       const resp = {
         note,
         hits: reordered.map((h) => {
@@ -8456,7 +8584,9 @@ function searchTool(dir) {
             // 这个特例（问的正是这条 id，词分为 0 也算最强证据），上限无界。
             // 所以三档要兜住两头：`-1` 归「强」，`≥2` 归「弱」。
             // 档号缺失时整个字段不出现——宁可不给，也不许编一个「强」出来。
-            ...bandLabelOf(bandRaw) === "" ? {} : { band: bandLabelOf(bandRaw) },
+            // [macro-memory 0.17.0 · W3] `bandExpose:false` 时同样整个字段不出现：
+            // 这条回滚面收的就是「说不说」，判据（bandize）与排序一个字不动。
+            ...expose === false || bandLabelOf(bandRaw) === "" ? {} : { band: bandLabelOf(bandRaw) },
             updated_at: h.updated_at ?? 0,
             // 可解释检索（#51）：explain=true 时附分项得分。状态过滤是检索前的二值
             // 过滤、不进打分——这里补 status 字段让分解完整。
@@ -8477,7 +8607,11 @@ function searchTool(dir) {
           // 和用户看到的 JSON 都会被污染（踩过一次：写成可枚举的 `_band` 立刻被 B6f 抓到）。
           // 所以挂成**不可枚举**属性：`JSON.stringify` / `Object.keys` / 展开都看不见它，
           // 只有直接按名读（`h._band`）能拿到，正好只给同模块的 render 用。
-          if (bandLabelOf(bandRaw) !== "") {
+          // [macro-memory 0.17.0 · W3] `bandExpose:false` 时连这条非枚举的 `_band` 也不挂：
+          // render 头行里的「· 强/中/弱」就是从它读的（见 `render` 里的 bandTag），
+          // 不挂它，文本层自然一个字都不多说——不需要在 render 里再判一次开关，
+          // 「说不说」只有一个地方决定，两处各判一次迟早会漂。
+          if (expose !== false && bandLabelOf(bandRaw) !== "") {
             try {
               Object.defineProperty(rec, "_band", { value: bandRaw, enumerable: false, configurable: true, writable: true });
             } catch {
@@ -9051,9 +9185,9 @@ function homeTool() {
     }
   };
 }
-function registerMemoryTools(register, dir = ".dsh-meow") {
+function registerMemoryTools(register, dir = ".dsh-meow", view) {
   register(rememberTool(dir));
-  register(searchTool(dir));
+  register(searchTool(dir, view));
   register(findSimilarTool(dir));
   register(readTool(dir));
   register(updateTool(dir));
@@ -11614,6 +11748,12 @@ var config = z.object({
    *  不敏感）。命中的工作区完全停用记忆（读/整理/写全拒，含手动 /dream）——一次性
    *  任务的工作区不污染记忆库。 */
   disabledWorkspaces: z.array(z.string()).default([]),
+  /** 档位露出的独立回滚面（0.17.0 · W3，默认开）：管「说不说」不管「怎么排」。
+   *  关掉后 `hits[].band`、头行的「· 强/中/弱」一并消失，排序逐位不变。 */
+  bandExpose: z.boolean().default(true),
+  /** 空手判定的行为开关（0.17.0 · W3，默认关）：开着才按绝对分线把拿不准的结果收掉；
+   *  关着时 `verdictOf` 仍照算（只读测量），三句「不知道」照样说得清。 */
+  emptyGuard: z.boolean().default(false),
   /** 记忆库自动备份（#37，默认关）：每次 dream 收尾把 memory.db 快照轮转到
    *  memory.db.bak（VACUUM INTO 一致性备份，mtime 判增量）。注册期消费，改动需重载。 */
   backup: z.object({
@@ -11784,6 +11924,16 @@ function resolveConfig(config2) {
       return { modelSpec: parseModelSpec(dg.model), effort: effortRaw === "" ? void 0 : effortRaw };
     })(),
     disabledWorkspaces: Array.isArray(c.disabledWorkspaces) ? c.disabledWorkspaces.map((p) => String(p).trim()).filter((p) => p.length > 0) : [],
+    // [macro-memory 0.17.0 · W3] 两个开关原样解析（**不进 `LIVE_CONFIG_KEYS`**：它们是部署形态，
+    // 不是每轮都要热读的量；扫描一份长名单的成本也不值得为它多付）。
+    //
+    // 写坏的待遇分两种，与 `injectFloor` 同一套道理（见上面那段注释）：
+    //  - 不是布尔（字符串 "false" / 0 / null）→ 回**默认值**，不许让「配置读坏了」变成「行为悄悄变了」；
+    //  - 是布尔 → 照它。
+    // 特别注意 `bandExpose` 默认 `true`：`c.bandExpose ?? true` 会把 `false` 正确保留，
+    // 但 `c.bandExpose === false ? false : true` 与它等价——这里只挡非布尔的脏值。
+    bandExpose: typeof c.bandExpose === "boolean" ? c.bandExpose : true,
+    emptyGuard: typeof c.emptyGuard === "boolean" ? c.emptyGuard : false,
     backup: {
       enabled: bk.enabled ?? false
     }
@@ -12306,7 +12456,7 @@ ${e.stack ?? ""}` : String(e)}
   registerMemoryTools((t) => {
     const dispose = ctx.tools.register(t);
     if (typeof dispose === "function") toolDisposers.push(dispose);
-  }, resolved.projectDir);
+  }, resolved.projectDir, () => resolvedView);
   const broadcast = new DreamStateBroadcast(ctx.logger);
   const signalDreamState = (sessionId, state, detail) => {
     broadcast.broadcast(sessionId, state, detail);
