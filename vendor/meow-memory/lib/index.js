@@ -4908,6 +4908,43 @@ function orderPrior(hits, docs, query, opts = {}) {
   }
   return n;
 }
+// [macro-fusion 0.19.0 · F30] 枚举意图：问「哪些 / 分别 / 各」时，答案该是一条**枚举了多条**
+// 的条目，而不是恰好也提到其中一个的那条。病灶见 `bench/README.md`：`structure` 组里
+// 「读数和断言分别用哪些脚本」，金标 `s-tools` 枚举四类工具，却被只讲 `verify.mjs` 的噪声
+// `nz12` 压到 #2（4.93 对 4.88）。与 F28 同形：意图闸 + 加而不乘。
+// 强度不用词表判，用正文自己的形状：反引号标识符个数、顿号/逗号分句数，各 >=2 才算，
+// 取大者、封顶 4。这样「枚举」是排版事实，不依赖我怎么写词表。
+var ENUM_W = 0.25;
+var ENUM_Q = /哪些|分别|各是|各有|哪几|几类|几种|多少个/;
+var ENUM_TICK = /`[^`]{1,40}`/g;
+var ENUM_SEP = /[、，,]/g;
+function enumStrength(doc) {
+  const text = String(doc.title ?? "") + " " + String(doc.content ?? "");
+  const ticks = (text.match(ENUM_TICK) ?? []).length;
+  const seps = (text.match(ENUM_SEP) ?? []).length;
+  const a = ticks >= 2 ? ticks : 0;
+  const b = seps >= 2 ? seps : 0;
+  const s = Math.max(a, b);
+  return s > 4 ? 4 : s;
+}
+function enumPrior(hits, docs, query, opts = {}) {
+  if (opts.enum === false || hits.length === 0) return 0;
+  const w = Number.isFinite(opts.enumW) ? opts.enumW : ENUM_W;
+  if (!(w > 0) || !ENUM_Q.test(String(query))) return 0;
+  const top = Number(hits[0].score ?? 0);
+  if (!(top > 0)) return 0;
+  const byId = /* @__PURE__ */ new Map();
+  for (const d of docs) if (d && d.id !== void 0) byId.set(d.id, d);
+  let n = 0;
+  for (const h of hits) {
+    const d = byId.get(h.id) || h;
+    const s = enumStrength(d);
+    if (s === 0) continue;
+    h.score = Number(h.score ?? 0) + w * top * (s / 4);
+    n += 1;
+  }
+  return n;
+}
 function search(query, docs, opts = {}) {
   // [macro-fusion 0.6.7] 一条 null 不许把整次检索打成异常（账在 `liveDocs` 上方）
   docs = liveDocs(docs);
@@ -4937,6 +4974,8 @@ function search(query, docs, opts = {}) {
       proximityPrior(boosted, docs, query, searchIndexOf(docs, opts).df, opts);
       // [macro-fusion 0.19.0 · F28] 顺序意图：问「先/后」时，正文在陈述顺序的那条加分。
       orderPrior(boosted, docs, query, opts);
+      // [macro-fusion 0.19.0 · F30] 枚举意图：问「哪些/分别」时，正文真的枚举了多条的那条加分。
+      enumPrior(boosted, docs, query, opts);
       return boosted
         .sort((a, b) => (Number(b.score ?? 0) - Number(a.score ?? 0)) || (Number(b.updated_at ?? 0) - Number(a.updated_at ?? 0)))
         .slice(0, k);
@@ -6101,6 +6140,8 @@ function search(query, docs, opts = {}) {
   if (proximityPrior(outHits, docs, query, df, opts) > 0) sortByScoreThenNew(outHits);
   // [macro-fusion 0.19.0 · F28] 纯函数路同一条顺序意图（上下文关掉时也测得到）。
   if (orderPrior(outHits, docs, query, opts) > 0) sortByScoreThenNew(outHits);
+  // [macro-fusion 0.19.0 · F30] 同上，纯函数路也加一层（只换位、不造条目）。
+  if (enumPrior(outHits, docs, query, opts) > 0) sortByScoreThenNew(outHits);
   return outHits;
 }
 // ═══════════════ [macro-fusion 0.5.0 · P1] 换场景检索：词形桥的第二遍 ═══════════════
@@ -14465,6 +14506,10 @@ export {
   ORDER_W,
   ORDER_Q,
   ORDER_DOC,
+  enumPrior,
+  enumStrength,
+  ENUM_W,
+  ENUM_Q,
   proximityPrior,
   proxPairs,
   PROX_DEPTH,

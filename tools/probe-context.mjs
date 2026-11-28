@@ -384,5 +384,50 @@ ok('Q7 系数只有一处且 =0.7；两处调用（上下文段 + 纯函数路�
   (engineSrc.match(/orderPrior\(outHits, docs, query, opts\)/g) ?? []).length === 1 &&
   /\n  orderPrior,/.test(engineSrc) && /\n  ORDER_Q,/.test(engineSrc) && /\n  ORDER_DOC,/.test(engineSrc))
 
+// ── F30：枚举意图（问「哪些/分别」时，正文真的枚举了多条的那条加分）──────────
+// 强度是排版事实：反引号标识符个数、顿号/逗号分句数，各 >=2 才算，取大、封顶 4。
+const enumMake = () => [
+  { id: 'one', content: '只讲 `verify.mjs` 的 MT068 计数，数字要跟着涨。', score: 10 },
+  { id: 'many', content: '四类：`bench-locomo` 读数、`bench-local` 题库、`probe-*` 断言、`doctor` 体检。', score: 10 },
+]
+ok('R1 枚举强度是排版事实：两个反引号 = 2；四个 = 4；一句没枚举 = 0',
+  Meow.enumStrength({ content: '`a` 与 `b` 两件事' }) === 2 &&
+  Meow.enumStrength({ content: '`a`、`b`、`c`、`d` 四件' }) === 4 &&
+  Meow.enumStrength({ content: '只讲一件事，没有列表。' }) === 0,
+  `${Meow.enumStrength({ content: '`a` 与 `b` 两件事' })} / ${Meow.enumStrength({ content: '`a`、`b`、`c`、`d` 四件' })} / ${Meow.enumStrength({ content: '只讲一件事，没有列表。' })}`)
+const enumHits = enumMake()
+const enumN = Meow.enumPrior(enumHits, [], '读数和断言分别用哪些脚本', {})
+ok('R2 精确倍数：强度 4 的 += 0.25×榜首分，强度 0 的一分不动',
+  enumN === 1 &&
+  Math.abs(enumHits[0].score - 10) < 1e-9 &&
+  Math.abs(enumHits[1].score - 12.5) < 1e-9,
+  `one ${enumHits[0].score} / many ${enumHits[1].score}`)
+const enumHits2 = [
+  { id: 'nz', content: '只讲 `verify.mjs` 的数字。', score: 10 },
+  { id: 'tools', content: '读数、断言、批量、体检四类，各是 `a`、`b`、`c`、`d`。', score: 9.5 },
+]
+Meow.enumPrior(enumHits2, [], '读数和断言分别用哪些脚本', {})
+enumHits2.sort((a, b) => b.score - a.score)
+ok('R3 加分后真的翻过来：枚举条从 9.5 到 12 之上，压过只讲一条的 10', enumHits2[0].id === 'tools', enumHits2.map((h) => `${h.id}:${h.score}`).join('>'))
+const plainEnum = enumMake()
+ok('R4 闸：问句不是在问枚举（`部署脚本在哪`）就整段跳过，一分不动',
+  Meow.enumPrior(plainEnum, [], '部署脚本在哪', {}) === 0 && plainEnum.every((h) => h.score === 10))
+const offEnum = enumMake()
+ok('R5 回滚面：`enum: false` 与 `enumW: 0` 都一分不动',
+  Meow.enumPrior(offEnum, [], '读数和断言分别用哪些脚本', { enum: false }) === 0 &&
+  Meow.enumPrior(offEnum, [], '读数和断言分别用哪些脚本', { enumW: 0 }) === 0 &&
+  offEnum.every((h) => h.score === 10))
+const deadEnum = [{ id: 'x', content: 'Alice: I like cats.', score: 5 }]
+ok('R6 阴性对照 + 不造条目：正文没枚举就一分不动，hits 长度与成员不变',
+  Meow.enumPrior(deadEnum, [], '哪些脚本', {}) === 0 && deadEnum[0].score === 5 &&
+  (() => { const hs = enumMake(); const before = hs.map((h) => h.id).join(','); Meow.enumPrior(hs, [], '哪些脚本', {}); return hs.length === 2 && hs.map((h) => h.id).join(',') === before })())
+ok('R7 系数只有一处且 =0.25；两处调用（上下文段 + 纯函数路）都在；四个符号在导出表',
+  (engineSrc.match(/var ENUM_W = /g) ?? []).length === 1 &&
+  /var ENUM_W = 0\.25;/.test(engineSrc) &&
+  /opts\.enum === false/.test(engineSrc) &&
+  (engineSrc.match(/enumPrior\(boosted, docs, query, opts\)/g) ?? []).length === 1 &&
+  (engineSrc.match(/enumPrior\(outHits, docs, query, opts\)/g) ?? []).length === 1 &&
+  /\n  enumPrior,/.test(engineSrc) && /\n  enumStrength,/.test(engineSrc) && /\n  ENUM_Q,/.test(engineSrc))
+
 console.log(fail === 0 ? `\nALL PASS  probe-context：${pass}/${pass}` : `\nFAIL ${fail} / PASS ${pass}`)
 process.exit(fail === 0 ? 0 : 1)

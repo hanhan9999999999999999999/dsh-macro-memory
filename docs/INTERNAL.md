@@ -16151,6 +16151,33 @@ score += 0.25 × 榜首分      // ANSWER_TYPE_W = 0.25，用榜首分做单位
 
 **踩的坑**：第一版只从 `docs` 建 id→正文的 Map，纯函数调用方只给 `hits` 时全员被跳过（Q1 报 `plan 10 / list 10`，一分没加）。改成「Map 里没有就退回 hit 自己」，与 `proximityPrior` 读 `h.content` 的口径对齐。
 
+### F30 · 枚举意图（0.19.0；问「哪些 / 分别」时，答案的形状是「枚举」）
+
+**病灶**（F29 留下的唯一靶子）：`structure` 组「读数和断言分别用哪些脚本」，金标 `s-tools` 是四类工具的枚举条，噪声 `nz12` 只讲 `verify.mjs` 的 MT068 计数，却以 **4.93 对 4.88**（差 1%）压住金标——问句在问「哪些」，词面覆盖率却奖励了「恰好也提到一个」的那条。
+
+**规则**（与 F28 同形：意图闸 + 加而不乘）：
+
+```js
+var ENUM_W = 0.25;
+var ENUM_Q = /哪些|分别|各是|各有|哪几|几类|几种|多少个/;
+function enumStrength(doc) {            // 排版事实，不用词表
+  const text = String(doc.title ?? '') + ' ' + String(doc.content ?? '')
+  const ticks = (text.match(/`[^`]{1,40}`/g) ?? []).length
+  const seps = (text.match(/[、，,]/g) ?? []).length
+  const s = Math.max(ticks >= 2 ? ticks : 0, seps >= 2 ? seps : 0)
+  return s > 4 ? 4 : s
+}
+h.score = Number(h.score ?? 0) + w * top * (s / 4)   // top = 榜首分
+```
+
+**为什么用排版而不是词表**：「枚举」在数据里的痕迹是反引号与顿号，写词表只会把「哪些脚本」这类问法抄一遍；排版判据对没见过的写法也成立（列表、分号句）。副作用可控：强度 0 的条目一分不动，所以它只在前几名之间换位，不会把长文档整体抬高。
+
+**读数**：本地题库 **hit@1 0.9615 → 1.0000、MRR 0.9808 → 1.0000**（26 题全中）；LoCoMo `--enum=on|off` 逐位相同（0.4762/0.7420/0.8119/0.8537、0.5893）——英文问句 0 命中，闸是中文词。温度计只有本地这把。
+
+**踩过的坑**：`enumPrior` 的 `docs` 也要能缺省。纯函数调用方（探针、bench 的某些路）只给 `hits`，`byId.get(h.id) || h` 这个兜底必须写——F28 第一版漏了它就一分没加（Q1 报 `plan 10 / list 10`）。
+
+**没做的**：不扩同义（`known` 段实测扩问句换不动 `nz20` 那条边界），不做「枚举条数越多越优先」的线性外推（强度封顶 4，再多没有额外信息）。
+
 ### F29 · 本地题库 v2 与「组内可答」闸（0.19.0；尺子反过来改引擎参数）
 
 **做了什么**：`bench/zh-local.json` 8 组 17 题 → **12 组 26 题**。新组：`structure`（`s-engine` / `s-tools` / `s-docs` + 1 噪声，3 题）、`archive`（`a-history` / `a-live`，2 题）、`metric`（`m-local` / `m-locomo`，2 题）、`safety`（`sf-paths` / `sf-restart`，2 题）。读数 **0.9615 / 1.0000 / 0.9706→0.9808**。
