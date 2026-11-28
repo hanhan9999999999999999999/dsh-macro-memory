@@ -1311,6 +1311,13 @@ var CONFIG_DEFAULTS = {
   // `_bandOut`（判据载体）照旧无条件写——切它等于把空手判定一起关掉（见 bandize 尾注那段事故）。
   // 关掉之后只有两处变化：`memory_search` 不给 `hits[].band`、头行不再缀「· 强/中/弱」。
   bandExpose: true,
+  // [macro-memory 0.19.0 · W5 F5] 命中词：每条回执多一行「命中词：A、B」——问句里真正出现在这条
+  // 记忆（标题 / 正文 / 关键词）里的词，按问句顺序、最长匹配优先，最多 6 个。
+  //
+  // 为什么默认**开**：分档只回答「强/中/弱」，不回答「凭什么」；这一行是唯一让人自己复核的证据。
+  // 开销是每条命中一行十几字（W7 会统一算这笔账），关掉即逐位退回 0.18.0 的回执形状。
+  // 它只管「说不说」，不影响任何一条命中的先后与分数（matched 是渲染期现算的，不进排序）。
+  hitWords: true,
   // [macro-memory 0.17.0 · W3] 空手判定的行为开关（默认**关**，见 docs/PLAN-COMMERCIAL.md §1.4）。
   // 关着时 `verdictOf` 照样算（只读测量，计划 §1.2 B 第 1 步）——它只决定「要不要按绝对分线
   // 把拿不准的结果收掉」，不决定「要不要描述这一问属于哪一路空手」。
@@ -1790,6 +1797,62 @@ function finishToks(out) {
 }
 function tokenize(text) {
   return finishToks(tokenizeSegs(text));
+}
+// [macro-memory 0.19.0 · W5 F5] 命中词：问句里**真正出现在这条记忆里**的词，按问句顺序、最长匹配优先。
+//
+// 为什么不用 tokenize 的结果直接当展示词：汉字是二元组（`部署脚本` → `部署`/`署脚`/`脚本`），
+// 直接印会漏出「署脚」这种跨词碎片，看起来像 bug。这里改成在原串上做最长前缀匹配：
+// 先试 12 字、逐字回退，命中了就整段推过去——`部署脚本` 就整段留下，不会拆成碎片。
+// 西文词仍走 tokenize 的同一套（小写 + 词干），只把判存在换成「词干出现在正文里」。
+// 硬上限 6 个：这一行是让人复核用的证据，不是把问句抄一遍。
+function hitWordsOf(query, row, max = 6) {
+  const q = String(query ?? "").normalize("NFKC");
+  if (q.length === 0) return [];
+  const hay = `${String(row?.title ?? "")} ${String(row?.content ?? "")} ${Array.isArray(row?.keywords) ? row.keywords.join(" ") : ""}`
+    .normalize("NFKC")
+    .toLowerCase();
+  if (hay.trim().length === 0) return [];
+  const out = [];
+  const pushWord = (w) => {
+    const t = String(w).trim();
+    if (t.length < 2) return;
+    if (out.includes(t)) return;
+    out.push(t);
+  };
+  // 汉字段：最长前缀优先，命中后整段推过去
+  for (const run of q.match(/[\u4e00-\u9fff]{2,}/g) ?? []) {
+    let i = 0;
+    while (i < run.length - 1 && out.length < max) {
+      let hit = "";
+      for (let len = Math.min(run.length - i, 12); len >= 2; len -= 1) {
+        const cand = run.slice(i, i + len);
+        if (hay.includes(cand)) {
+          hit = cand;
+          break;
+        }
+      }
+      if (hit.length > 0) {
+        pushWord(hit);
+        i += hit.length;
+      } else {
+        i += 1;
+      }
+    }
+    if (out.length >= max) break;
+  }
+  // 西文 / 数字词
+  for (const w of q.toLowerCase().match(/[a-z][a-z0-9_-]{1,}/g) ?? []) {
+    if (out.length >= max) break;
+    if (EN_STOPWORDS.has(w)) continue;
+    let stem = w;
+    try {
+      stem = isLatinToken(w) ? stemEn(w) : w;
+    } catch {
+      stem = w;
+    }
+    if (hay.includes(stem) || hay.includes(w)) pushWord(w);
+  }
+  return out.slice(0, max);
 }
 var EN_STOPWORDS = /* @__PURE__ */ new Set([
   "a",
@@ -8184,6 +8247,7 @@ function searchTool(dir, view) {
                 day: { type: "string", description: T("memory_search.out.hits.day") },
                 context: { type: "object", description: T("memory_search.out.hits.context") },
                 keywords: { type: "array", items: { type: "string" }, description: T("memory_search.out.hits.keywords") },
+                matched: { type: "array", items: { type: "string" } },
                 project: { type: "string", description: T("memory_search.out.hits.project") },
                 score: { type: "number" },
                 band: { type: "string", enum: ["\u5F3A", "\u4E2D", "\u5F31"] },
@@ -8243,6 +8307,8 @@ function searchTool(dir, view) {
           // [0.9.2 W1] 缺档不加；入参是档号。
           const bandTag = bandLabelOf(h._band) === "" ? "" : ` \u00B7 ${bandLabelOf(h._band)}`;
           lines.push(`[${String(hi + 1)}] [${proj}${bandTag}] [${String(h.id ?? "")}] [${rel}${day}] \u5173\u4E8E\uFF1A${about}`);
+          // [0.19.0 F5] 命中词：引擎现算，一个都没对上就不印（靠关联进来的条目词面本来就不沾）。
+          if (Array.isArray(h.matched) && h.matched.length > 0) lines.push(`  \u547D\u4E2D\u8BCD\uFF1A${h.matched.join("\u3001")}`);
           const ctx = h.context ?? null;
           if (ctx !== null) for (const it of ctx.before ?? []) {
             const ln = ctxLine("\u2191", it);
@@ -8394,6 +8460,8 @@ function searchTool(dir, view) {
       // 不在 `applyInner` 的闭包里——直接写 `resolvedView` 会 ReferenceError（探针一起就炸）。
       // 用第三参把「读配置」这件事传进来，工厂本身仍然零外部依赖，探针可以自己造一个假 view。
       const expose = view?.()?.bandExpose !== false;
+      // [macro-memory 0.19.0 · W5 F5] 命中词的露出口径与档位一致：只决定「说不说」，不参与打分。
+      const showHitWords = view?.()?.hitWords !== false;
       // [macro-memory 0.17.0 · W3] 空手判定的行为开关（默认关）。语义只有一条：
       // **它决定「这一问要不要当场判空」，不决定「怎么描述判空」**——关着时照旧把候选全端出去，
       // 开时多一道绝对分线的闸。阈值不是拍脑袋定的，是实测出来的（见下方 EMPTY_GUARD_FLOOR 的注释）。
@@ -8567,6 +8635,9 @@ function searchTool(dir, view) {
           // 后 `band`，都没有就当没有。只认一条会在「救援路径」上静默整批掉档，而那条路
           // 恰恰是「词法没把握」的难题目，最需要档位说明证据强弱。
           const bandRaw = h._bandOut === void 0 ? h.band : h._bandOut;
+          // [macro-memory 0.19.0 · W5 F5] 命中词是渲染期现算的：同一份 write 不落库、不进排序，
+          // 换一次查询就重算一次——旧条目也因此立刻能说清「凭什么被取到」，不需要迁移。
+          const matchedWords = showHitWords ? hitWordsOf(query, row) : [];
           const rec = {
             id: h.id,
             level: h.level,
@@ -8576,6 +8647,8 @@ function searchTool(dir, view) {
             day: dayOfKeywords(row?.keywords) || stampWhen(row?.updated_at),
             ...ctxMap !== null && ctxMap.has(String(h.id)) ? { context: ctxMap.get(String(h.id)) } : {},
             keywords: row?.keywords ?? [],
+            // [macro-memory 0.19.0 · W5 F5] 一个词都没对上就整个字段不出现——宁可不给，也不许编。
+            ...matchedWords.length > 0 ? { matched: matchedWords } : {},
             project: row?.project ?? "",
             score: Math.round(h.score * 100) / 100,
             // [macro-memory 0.9.2 · W1] 分档还给回执。档号在 bandize 那一刻就算好了
@@ -11751,6 +11824,8 @@ var config = z.object({
   /** 档位露出的独立回滚面（0.17.0 · W3，默认开）：管「说不说」不管「怎么排」。
    *  关掉后 `hits[].band`、头行的「· 强/中/弱」一并消失，排序逐位不变。 */
   bandExpose: z.boolean().default(true),
+  // [macro-memory 0.19.0 · W5 F5] 命中词开关：关掉即退回 0.18.0 的回执形状（不出现 matched、不印那行）。
+  hitWords: z.boolean().default(true),
   /** 空手判定的行为开关（0.17.0 · W3，默认关）：开着才按绝对分线把拿不准的结果收掉；
    *  关着时 `verdictOf` 仍照算（只读测量），三句「不知道」照样说得清。 */
   emptyGuard: z.boolean().default(false),

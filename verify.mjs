@@ -6482,10 +6482,13 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   //   120,000 → 122,000（实测 121,543，只加 ~1.5% 余量）。判据本体（emptyGuardFires）在工具外，不进这个数。
   // 0.18.0 W4：memory_link 多一支 `gone`（path 版与普通版两句）与描述里一句「归档的不参与星图」，
   //   122,000 → 124,000（实测 122,283）。schema 两项照旧不抬。
+  // 0.19.0 W5·F5：hits 多一个可选 `matched`（描述走 i18n 键，schema 里只有两行 type），
+  //   memory_search schema 7,500 → 7,800（实测 7,732）、合计 24,000 → 24,500（实测 24,245）；
+  //   整字面量与粗胖线 124,000 不动。
   check(
-    '脚本: 体积判据量的是 schema（24,000 + 单项 7,500），整字面量另有粗胖线 124,000',
-    probeSrc.includes('const BUDGET_BYTES = 24000') &&
-      probeSrc.includes('const TOOL_BUDGET = { memory_search: 7500 }') &&
+    '脚本: 体积判据量的是 schema（24,500 + 单项 7,800），整字面量另有粗胖线 124,000',
+    probeSrc.includes('const BUDGET_BYTES = 24500') &&
+      probeSrc.includes('const TOOL_BUDGET = { memory_search: 7800 }') &&
       probeSrc.includes('const LITERAL_CEIL = 124000') &&
       probeSrc.includes('ok(sum <= BUDGET_BYTES') &&
       probeSrc.includes("'体积：单项 schema ' + name + ' 没有膨胀'"),

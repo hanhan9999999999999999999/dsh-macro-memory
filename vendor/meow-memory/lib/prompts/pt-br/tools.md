@@ -34,6 +34,7 @@
 - memory_search.out.timeline: Linha do tempo, do mais antigo ao mais recente: so quando a query pergunta sobre tempo (when / before / after / ...) e houve pelo menos 3 acertos; no maximo 8 entradas, como `[3] 2023-05-08 13:56 · [1] ...`, em que o numero e o mesmo [k] do cabecalho do acerto.
 - memory_search.out.hits.id: id completo da memória (passe-o para memory_read/memory_update/memory_find_similar).
 - memory_search.out.hits.keywords: As palavras-chave da entrada (extraídas por um LLM ou automaticamente).
+- memory_search.out.hits.matched: Palavras que casaram: quais palavras da consulta aparecem nesta entrada (título/conteúdo/palavras-chave), na ordem da consulta, casamento mais longo primeiro, no máximo 6. Ausente quando nada casa — não é "sem acerto", a entrada veio por vínculos.
 - memory_search.out.hits.project: Projeto ao qual a entrada pertence; ""=sem rótulo; entradas aplicáveis globalmente mostram "global".
 - memory_search.out.hits.updated_at: Timestamp da memória (última atualização, em milissegundos).
 - memory_search.out.hits.truncated: Se o content foi cortado em content_max; true significa que o original é maior — leia o texto completo com memory_read.

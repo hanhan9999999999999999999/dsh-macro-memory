@@ -15839,3 +15839,26 @@ M53/M54 一开始就漏网过一次，原因与 0.16.0 的 M49/M52 同源：**�
 - 导出 JSONL 的字段顺序固定为 `id, level, project, content, keywords, importance, status, created_at, links, title, subcategory, goal, corrected, source_session, hit_count, read_count, updated_at, last_accessed_at`——顺序固定是为了让「逐字节相同」这条判据可执行。
 - 印（`--apply=<印>`）= `sha256(text + '\0' + dbPath)` 前 8 位：同一份文件导进不同库，印不同；同一库同一文件，印稳定。裸 `--apply` 与印错一律 `need-apply`，不写一个字节。
 - 收口时挖出的自证链 bug：`tools/coverage-audit.mjs` 原先 `exec.cwd = root`，`memory_admin(home/stats)` 一 execute 就构造 `MemoryDb`，在 `<repo>\.dsh-meow` 建 4,096 B 空库 + 152,472 B WAL；`tools/doctor.mjs` 的假现场①把它念成「库在但读不出记忆」，`check-all` 因此每轮 89/90（单跑 doctor 却是绿的——红只在别的探针之后出现）。定位手段：给 `MemoryDb.constructor` 挂 `MM_DB_TRACE` 后从中立 cwd 逐支复跑，唯一 `db=True` 的就是它；调试补丁按备份原样还原。修法：审计改用 `mkdtempSync` 临时工作区并跑完即删，`node tools/coverage-audit.mjs` ALL PASS 且仓库根不再出现库。修后 `doctor` **170/170**（原 169，那条红不再计）、`check-all` **90/90**。
+
+---
+
+### W5 · F5 命中词（0.19.0）
+
+**为什么**：分档（W1）只回答「强/中/弱」，不回答「凭什么」。20 条命中里哪几个词真的把这条捞上来的，读者看不到，就没法复核，也没法判断该不该改问法。
+
+**做法**（三处，缺一不可）：
+1. `vendor/meow-memory/lib/index.js` 新增纯函数 `hitWordsOf(query, row, max = 6)`：`hay` = `title + content + keywords` 归一化小写；汉字段在**原串上做最长前缀匹配**（12 字起逐字回退，命中整段推过去），西文按 `EN_STOPWORDS` 过滤 + `stemEn` 词干包含；去重、上限 6、不足 2 字丢弃。
+2. 开关 `hitWords`（settings 默认 + schemastery，默认**开**）：`const showHitWords = view?.()?.hitWords !== false;`，`matched` 只在开着时进 `hits[]`，一个词都没对上则整个字段不出现。
+3. 两处渲染：引擎自带 render（无星图时读者看到的就是它）与 `lib/macro/fusion.js` 的 `fusedText()`（有星图时的融合榜才是读者看到的文本）各印一行 `   命中词：A、B`。
+
+**为什么不用 `tokenize()` 的结果直接当展示词**：汉字走二元组，`部署脚本` 会切成 `部署` / `署脚` / `脚本`——`署脚` 是跨词碎片，印出来像 bug。最长前缀匹配是唯一能同时满足「词都得真在正文里」与「不印碎片」的写法。
+
+**读数**：`tools/probe-hitwords.mjs` **18/18**（H0 写入、H1 有那行、H2 词来自问句、H3 词真在该条正文/关键词里、H4 整段「部署脚本」留下且 H4b 无「署脚」、H5 ≤6 个且 H5b 不重复、H6 对不上不印且 H6b 只给虚词不印、H7 开关关掉后字段与那行一起消失且命中顺序一条不变、H8 分数单调不升）。手测：`命中词：部署脚本、回滚、rsync`；长问句命中 6 个 `部署脚本 / 回滚 / 同步 / 脚本 / 发布 / rsync`。
+
+**schema 体积账**（`tools/probe-toolsize.mjs`）：`matched` 在 output schema 里**不带 description**（描述走 i18n 键 `memory_search.out.hits.matched`，三语各一条），否则单项就超线；上界按老规矩只给实测留 ~1%：合计 24,000 → **24,500**（实测 24,245）、`memory_search` 7,500 → **7,800**（实测 7,732）。这条线量的是工具对象字面量（parameters + output，含 render 函数体），**写进 render 的注释也算字节**——第一版注释多花约 200 B，被当场抓住。
+
+**接线**：`tools/check-all.mjs` 的 `STEPS` 里排在 `tools/probe-export.mjs` 之后；`docs/RECALL-SCHEMA.md` §6 的 `matched` 行标 ✅ 0.19.0（默认开、开关 `hitWords`）。
+
+**附带修掉的一处网络依赖**：`tools/probe-sea.mjs` 在全量轮里超时被杀（>136s，基线 33.9s），单跑 301s 后 S2 失败、S8 因没有 `SHA256SUMS.txt` 直接抛 ENOENT。根因不在产物本身，而在 `tools/build-sea.mjs:179` 的注入步骤用裸 `npx --yes postject@1.0.0-alpha.6`：每次都去 registry 问一遍元数据。实测同一台机器 **裸 npx 70.8s / 加 `--prefer-offline` 0.8s**（包已在 npm 缓存里）。探针只给构建 240s，同机并行跑几支时这一步就能把构建拖到被杀，还会留下挂住的 `npx` 子进程（本轮清了 3 个 PID 24760 / 26724 / 23204，都是我自己的探针副产物）。修法：npx 参数里加 `--prefer-offline` 并写清理由；修后 `node tools\probe-sea.mjs` **20/20，17.4s**。
+
+**同一轮的账目修正**：`verify.mjs` 的体积判据里写死的 `24000 / 7500` 字样跟着抬到 `24500 / 7800`（判据是字符串匹配，改预算不改这两处就等于自己判自己红）；`MT068` 的文档总数由 5,129 → **5,147**（91 支），`README.md:344` 与 `docs/EVAL-CLAIMS.md:26` 同步。

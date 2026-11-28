@@ -34,6 +34,7 @@
 - memory_search.out.timeline: 时间轴（从早到晚）：只在 query 问时间（when / 什么时候 / 之前 / 之后 …）且命中 ≥3 条时出现，最多 8 条，形如「[3] 2023-05-08 13:56 · [1] …」；方括号编号就是命中抬头开头的 [k]。
 - memory_search.out.hits.id: 完整记忆 id（可传给 memory_read/memory_update/memory_find_similar）。
 - memory_search.out.hits.keywords: 记忆关键词列表（LLM 提取或自动 bigram）。
+- memory_search.out.hits.matched: 命中词：问句里真正出现在这条记忆（标题/正文/关键词）里的词，按问句顺序、最长匹配优先，最多 6 个；一个都没对上时整个字段不出现（不是「没命中」，是这条靠关联进来）。
 - memory_search.out.hits.project: 项目归属；""=未标记；全局信息为"全局"。
 - memory_search.out.hits.updated_at: 记忆时间戳（最后更新时间，毫秒）。
 - memory_search.out.hits.truncated: content 是否按 content_max 截断；true 表示原文更长，全文用 memory_read 读。

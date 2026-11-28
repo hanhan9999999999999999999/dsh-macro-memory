@@ -177,7 +177,10 @@ function main() {
 
   const inject = spawnSync(
     'npx',
-    ['--yes', POSTJECT, binFile, 'NODE_SEA_BLOB', blobFile, '--sentinel-fuse', SENTINEL_FUSE],
+    // `--prefer-offline`：postject 一旦落进 npm 缓存，注入就该是离线的 0.8s，而不是每次
+    // 都去 registry 问一遍（实测：裸 npx 70.8s，加这个参数 0.8s）。探针只给构建 240s，
+    // 同机并行跑两三支时，光这一步的注册表延迟就能把构建拖到被杀，还会留下挂住的 npx 进程。
+    ['--yes', '--prefer-offline', POSTJECT, binFile, 'NODE_SEA_BLOB', blobFile, '--sentinel-fuse', SENTINEL_FUSE],
     { cwd: outDir, encoding: 'utf8', shell: true, timeout: 300000 },
   )
   const injected = inject.status === 0

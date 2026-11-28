@@ -138,11 +138,16 @@ const NEBULA_TOOLS = [
 // [0.2.126] 判据的量从「整字面量」换成「schema」：render 实现变了，schema 没变，就不该红。
 // 实测（0.2.126）：schema 合计 21,973 B（meow 16,415 + 星图 5,558），memory_search 单项 5,927 B。
 // 上界留 ~9% 余量抓「悄悄长胖」，不是等于实测值。
-const BUDGET_BYTES = 24000
+// [0.19.0 W5 F5] schema 两项 23,907 / 7,394 → 24,245 / 7,732：`memory_search` 的 hits 多一个
+// `matched`（类型 + items，不带描述——描述走 i18n 键 memory_search.out.hits.matched），render 多
+// 一行「命中词：」。按老规矩只给实测值留 ~1%：24,500 / 7,800。
+// 顺带记一笔踩过的坑：这条线量的是**工具对象字面量**（parameters + output，含 render 函数体），
+// 所以写进 render 里的注释也算字节——第一版光注释就多花 200 B，被这两条判据当场抓住。
+const BUDGET_BYTES = 24500
 // [0.2.167] 6500 → 7500：memory_search 新增 band_keep（一整个参数：类型 + 默认值 + 描述，
 // 统一工具与 meow 原工具各一份），实测 5,927 → 6,852 B。抬上界按老规矩只给实测值加 ~9.5%，
 // 不按「反正还没到合计线」随口放宽——上界贴着实测值才抓得住下一次悄悄长胖。
-const TOOL_BUDGET = { memory_search: 7500 }
+const TOOL_BUDGET = { memory_search: 7800 }
 // 整字面量只当粗胖警戒线（含 render 闭包、局部引用）：真有人塞一段长代码时它也拦得住。
 // 105,000 → 106,000（0.2.170）：疑问框架剥离要在 explain 里说清「改过你的问法」，实测 105,156，
 // 超 0.15%。这条线本来就不看小波动，为 156 B 去删一句可追溯性话反而本末倒置。
