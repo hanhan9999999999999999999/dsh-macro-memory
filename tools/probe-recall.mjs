@@ -473,10 +473,24 @@ check(
   vxOff[0]?.id === 'loud' && !vxOff.some((h) => h.id === '0mzz9abc1-aaaa'),
   vxOff.map((h) => h.id).join(',') || '0 条',
 )
+// [F36] 这条原来写的是「补分 == 决赛第 2 名的分数 × 1.5」。它只在「补分之后没有别人再抬分」
+// 时成立：`unitScore` 取自 `verbOn` 那一趟的榜首（补分之前），而后面还有陈述句 / 相邻词组 /
+// 顺序 / 枚举四道先验会继续往 `score` 上加——实测 fixture 里措辞那条被它们抬了 0.149
+// （1.8574 → 2.0060），于是「单位 == 决赛第 2 名」不再逐位成立，而「单位 == 补分那一刻的榜首」
+// 仍然成立。所以拆成两条：关掉尾部先验时逐位相等（单位就是榜首分），开着时只许更高
+// （后面的先验不回写单位，只会让第 2 名离它更远）。
+const VX_PRIORS_OFF = { negation: false, answerTypeW: 0, statementW: 0, prox: false, order: false, enum: false }
+const vxUnit = V.search(VX_Q, VX_DOCS, { k: 8, explain: true, ...VX_PRIORS_OFF })
 check(
   'VX4 单位跟着榜走：补分 = 榜首分数 × 权重（1.5 指认 / 0.6 一般），不是词分最大值',
-  Math.abs((vxOn[0]?.explain?.identBonus ?? 0) - (vxOn[1]?.score ?? 0) * 1.5) < 2e-3,
-  `bonus=${vxOn[0]?.explain?.identBonus} 榜首措辞分=${vxOn[1]?.score}`,
+  Math.abs((vxUnit[0]?.explain?.identBonus ?? 0) - (vxUnit[1]?.score ?? 0) * 1.5) < 2e-3,
+  `bonus=${vxUnit[0]?.explain?.identBonus} 关先验后榜首措辞分=${vxUnit[1]?.score}`,
+)
+check(
+  'VX4b 单位只认补分那一刻的榜：后面几道先验往上加，不会回写单位（决赛第 2 名只会更高）',
+  (vxOn[0]?.explain?.identBonus ?? 0) / 1.5 <= (vxOn[1]?.score ?? 0) + 2e-3 &&
+    (vxOn[1]?.score ?? 0) > (vxUnit[1]?.score ?? 0),
+  `单位=${((vxOn[0]?.explain?.identBonus ?? 0) / 1.5).toFixed(4)} 决赛第 2 名=${(vxOn[1]?.score ?? 0).toFixed(4)} 关先验=${(vxUnit[1]?.score ?? 0).toFixed(4)}`,
 )
 const vxKw = V.keywordHitScore(VX_Q, VX_DOCS, { k: 5 })
 check(

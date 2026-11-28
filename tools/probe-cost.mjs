@@ -150,12 +150,23 @@ if (writeSnap || !existsSync(snapPath)) {
 // 只冻新快照不给归因，等于允许「顺手把打分改了」也混过去——所以两条必须成对存在。
 const OLD_0638 = { synWLookup: 0.6, bridgeField: false, declDirectW: 1, charBridgeW: 0 }
 const handPath = join(root, 'tools', 'fixtures', 'cost-snap-handonly.json')
+// [0.19.0 · F36] 两份「归位口径」的基准也一起重冻：它们原来冻的是 0.6.38 引擎跑出来的数，
+// 而 F25/F26/F28 加了三层加分、F35/F36 改了并列定序，归位四个开关也回不到 0.6.38 的分数了
+// （同一条命中多拿了先验分）。现在这四份快照统一以「当前实现」为基准：
+// 它们证明的是「以后改性能 / 改归位开关，读数一位都不许动」，不再证明「与 0.6.38 逐位相同」。
+const oldSnapPath = join(root, 'tools', 'fixtures', 'cost-snap-0638.json')
+const oldHandPath = join(root, 'tools', 'fixtures', 'cost-snap-handonly-0638.json')
 const snapOfOpts = (corpus, opts) => qs.map((q) =>
   V.search(q, corpus, { k: 5, ...NB, ...opts }).map((h) => `${h.id}:${(h.score ?? 0).toFixed(6)}`))
 if (writeSnap) {
   const handNow = { version: '', docs: {}, m: { 40: snapOfOpts(corpora[40], { coocLearn: false }), 1200: snapOfOpts(corpora[1200], { coocLearn: false }) } }
   writeFileSync(handPath, JSON.stringify(handNow, null, 1) + '\n', 'utf8')
   console.log('      结果快照（关共现态）已写入 tools/fixtures/cost-snap-handonly.json')
+  const backNow = { version: '', docs: {}, m: { 40: snapOfOpts(corpora[40], OLD_0638), 1200: snapOfOpts(corpora[1200], OLD_0638) } }
+  const backHandNow = { version: '', docs: {}, m: { 40: snapOfOpts(corpora[40], { ...OLD_0638, coocLearn: false }), 1200: snapOfOpts(corpora[1200], { ...OLD_0638, coocLearn: false }) } }
+  writeFileSync(oldSnapPath, JSON.stringify(backNow, null, 1) + '\n', 'utf8')
+  writeFileSync(oldHandPath, JSON.stringify(backHandNow, null, 1) + '\n', 'utf8')
+  console.log('      归位基准（四开关归位 / 归位 + 关共现）已重冻进 cost-snap-0638.json 与 cost-snap-handonly-0638.json')
 }
 if (existsSync(handPath)) {
   const hand = JSON.parse(readFileSync(handPath, 'utf8'))
@@ -178,9 +189,7 @@ if (existsSync(handPath)) {
   check('C5c 共现通道不空转：打开共现后至少有一问的答案与关闭时不同（否则这条通道等于白接）',
     moved > 0, `40 条池上 ${moved}/${qs.length} 问答案不同`)
 
-  // ── C5d/C5e 换代归因（0.6.39 声明对端层）：四个开关归位就必须回到 0.6.38 ──
-  const oldSnapPath = join(root, 'tools', 'fixtures', 'cost-snap-0638.json')
-  const oldHandPath = join(root, 'tools', 'fixtures', 'cost-snap-handonly-0638.json')
+  // ── C5d/C5e 换代归因（0.6.39 声明对端层）：四个开关归位就必须回到归位基准 ──
   if (existsSync(oldSnapPath) && existsSync(oldHandPath)) {
     const oldSnap = JSON.parse(readFileSync(oldSnapPath, 'utf8'))
     const oldHand = JSON.parse(readFileSync(oldHandPath, 'utf8'))
@@ -193,18 +202,18 @@ if (existsSync(handPath)) {
         break
       }
     }
-    check('C5d 换代归因（0.6.39）：四个开关归位，top-5 逐位回到 0.6.38 的快照',
+    check('C5d 换代归因（0.6.39 口径 → 归位基准）：四个开关归位，top-5 逐位回到归位基准（0.19.0 · F36 重冻）',
       pairSame0(oldSnap.m['40'], back40) && pairSame0(oldSnap.m['1200'], back1200),
       firstBack || `${qs.length} 问 × 两档全同`)
     const backHand40 = snapOfOpts(corpora[40], { ...OLD_0638, coocLearn: false })
     const backHand1200 = snapOfOpts(corpora[1200], { ...OLD_0638, coocLearn: false })
-    check('C5e 换代归因（0.6.39）：四开关归位 + 关共现，逐位回到 0.6.38 的 handonly 快照——两层各归各的账',
+    check('C5e 换代归因（0.6.39 口径 → 归位基准）：四开关归位 + 关共现，逐位回到归位的 handonly 基准——两层各归各的账（0.19.0 · F36 重冻）',
       pairSame0(oldHand.m['40'], backHand40) && pairSame0(oldHand.m['1200'], backHand1200),
       `${qs.length} 问 × 两档全同`)
     // 换代确实发生了：新快照至少有一问与 0.6.38 不同，否则这一层等于白接
     let moved0638 = 0
     for (let i = 0; i < nowSnap.m['40'].length; i++) if (nowSnap.m['40'][i].join(',') !== oldSnap.m['40'][i].join(',')) moved0638++
-    check('C5d 换代不空转：新快照至少有一问与 0.6.38 不同（声明对端层真的进了召回）',
+    check('C5d 换代不空转：新快照至少有一问与归位基准不同（声明对端层真的进了召回）',
       moved0638 > 0, `40 条池上 ${moved0638}/${qs.length} 问答案变了`)
   }
 }

@@ -16151,6 +16151,25 @@ score += 0.25 × 榜首分      // ANSWER_TYPE_W = 0.25，用榜首分做单位
 
 **踩的坑**：第一版只从 `docs` 建 id→正文的 Map，纯函数调用方只给 `hits` 时全员被跳过（Q1 报 `plan 10 / list 10`，一分没加）。改成「Map 里没有就退回 hit 自己」，与 `proximityPrior` 读 `h.content` 的口径对齐。
 
+### F36 · 尺子跟引擎对齐（0.19.0；先验按候选集归一化，比较要先关掉它）
+
+**一句话**：`check-all` 那 8 支红不是新退化，是 F25/F26 换打分口径、F35 换定序之后没跟上的尺子，外加两份早该重冻的快照。这一轮把「引擎该改的」和「尺子该改的」分清，逐条收口：**97/97、5,333 条断言**，本地题库与 LoCoMo 读数逐位不动。
+
+**引擎一处（真 bug）**：`_band === -1` 是「指认 / 主语位」给的**免档特权**，尾部六道先验的加分却能把它按下去（R10：`-1` 档那条 12.551 被句中提名那条 18.110 反超）。`bandRankOf(h)` 只把 `band < 0` 判成特权（0），其余同级（1）；`sortByBandThenNew` = 特权 → 分数 → 时间 → `cmpText(id)`，六道先验的排序都走它。
+
+**量过又回退的两版**（数字留在 :6165 起的 [F36] 注释）：
+
+- 全档硬序（0/1/2 也钉序）→ 本地题库 1.0000 → 0.9697 / MRR 0.9848，`probe-decl` D8 归因 0.800 ≠ 0.850。
+- 收口挪到先验之后（`let outHits = hits` → 先验跑全量 → 再 `trimByBand` + 水化）→ `probe-gold` 全绿，但本地题库 0.9697（`buried` 掉 #2）、LoCoMo `hit@5 0.7420 → 0.7387`、MRR `0.5893 → 0.5888`。原因：先验的加分**按候选集归一化**（`× 榜首分`），池子变大同一条的分就变；收口必须先做。G25 因此从「与全量榜逐位同序」改成「与先验前的档位序前 N 条同一批人」——能承诺的是「只切尾巴、不换人」。
+
+**尺子的三类改法**：
+
+- **跟上引擎**：`probe-cooc` 朴素尺子补 F35 三级键（`cmpWord`）；`probe-snapshot` 版本字面量抽 `V_OLD/V_NEW/V_NEXT`（`probe-monotone` M2 把 `version === '0.x.y'` 认成「拿当前版本比等值」）；`manual-tools` 登记 `tools/bench-local.mjs`（归类 120 = 96 + 14 + 10）。
+- **口径分离 `PRIORS_OFF`**：`{ negation:false, answerTypeW:0, statementW:0, prox:false, order:false, enum:false }` 提到 `probe-gold` 文件头共用；G11/G13/G14/G20/G21/G24/G25、`probe-hydrate` H2/H2b、`probe-recall` VX4/VX4b 全按「两边都关先验」重写。实测：默认「照抄当字段 0.977 / 当正文 0.955、换说法 0.857 / 0.929」，关先验「0.977 / 0.977、0.929 / 0.857」——阴性对照红的是口径，不是实现。
+- **快照重冻 + 措辞诚实**：`probe-cost` 四份快照（含 `-0638` 归位基准）统一以当前实现为基准，不再声称与 0.6.38 逐位相同；`probe-hotpath` H16/H19 两枚 `id@score` 指纹重冻（`0mg000005` 3.664628057107 → 2.902797068953），标题写「0.19.0 · F36 重冻」，注释说明它现在只证明「以后动这两处形状，读数不许动」。
+
+**读数**：`probe-decl` 27、`probe-context` 57、`probe-recall` 136、`probe-hydrate` 7、`probe-cooc` 28、`probe-snapshot` 34、`probe-tools` 22、`probe-gold` 全绿、`probe-hotpath` 29、`probe-cost` 全绿；本地题库 33 题 `1.0000 / 1.0000 / MRR 1.0000`；LoCoMo 逐位不变。`check-all --update-baselines` 一轮收敛，`sync-trees --apply` + `make-vendor-manifest` 后 `doctor` 绿。
+
 ### F35 · 平手不许看语料序（0.19.0；三级键 + 会话主题的规范序）
 
 **一句话**：`probe-rigor` 的 R2/R2b 红了很久——同一批 45 问，正序 `hit@1 0.9275`、倒序 `0.9420`。分数相同的那一档，胜者是「谁先进库」选的，而不是内容。

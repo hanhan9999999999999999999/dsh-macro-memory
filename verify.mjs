@@ -12714,7 +12714,10 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   )
   check(
     'GX22 阴性对照：关键词当正文（kwSeparate:false）时两个池都不许更好',
-    MG.includes('bodyM.hit1 <= base.hit1 + 1e-9 && bodyP.hit1 <= para.hit1 + 1e-9'),
+    // [F36] 判据跟着 probe-gold 的 G11 一起改：四臂都关掉尾部先验再比（先验会按候选集归一化，
+    // 把「关键词平铺」的相邻字串额外抬高，那不是关键词位置的功劳；理由见 probe-gold 里的 PRIORS_OFF）。
+    MG.includes('bodyM.hit1 <= fieldM.hit1 + 1e-9 && bodyP.hit1 <= fieldP.hit1 + 1e-9') &&
+      MG.includes('const fieldM = measure(fx.queries, docs, PRIORS_OFF)'),
   )
 
   // 挂进总检查：新尺子必须进清单，否则等于没造

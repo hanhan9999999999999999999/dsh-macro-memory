@@ -233,6 +233,28 @@ const show = (m) => (m ? [...m].map(([k, v]) => k + '→' + v.join('/')).join(' 
     if (cur === undefined) map.set(a, new Map([[b, w]]))
     else cur.set(b, (cur.get(b) ?? 0) + w)
   }
+  // [F35] 并列的定序要一起抄：引擎给共现表加了（比例 → 次数 → 词面）三级键，
+  // 尺子只抄「比例」这一级时，同比例的词会按插入序排——同一张表在引擎里和尺子里顺序不同，
+  // K7b/K8b/K10b 三档会一起红。这里照抄那三级键，尺子仍是不记忆、不提行的直写实现。
+  const cmpWord = (a, b) => {
+    const x = String(a ?? ''); const y = String(b ?? '')
+    if (x === y) return 0
+    const xa = x.match(/\d+|\D+/g) ?? []; const ya = y.match(/\d+|\D+/g) ?? []
+    for (let i = 0; i < Math.min(xa.length, ya.length); i++) {
+      const p = xa[i]; const q = ya[i]
+      if (p === q) continue
+      const pd = p.charCodeAt(0) >= 48 && p.charCodeAt(0) <= 57
+      const qd = q.charCodeAt(0) >= 48 && q.charCodeAt(0) <= 57
+      if (pd && qd) {
+        const pn = Number(p); const qn = Number(q)
+        if (pn !== qn) return pn < qn ? -1 : 1
+        if (p.length !== q.length) return p.length < q.length ? -1 : 1
+        continue
+      }
+      return p < q ? -1 : 1
+    }
+    return xa.length === ya.length ? 0 : xa.length < ya.length ? -1 : 1
+  }
   function naiveCooc(docs) {
     const pairs = new Map()
     const projPairs = new Map()
@@ -283,9 +305,9 @@ const show = (m) => (m ? [...m].map(([k, v]) => k + '→' + v.join('/')).join(' 
         if (c < V.COOC_MIN_COUNT) continue
         const ratio = c / dfa
         if (ratio < V.COOC_MIN_RATIO) continue
-        keep.push([b, ratio])
+        keep.push([b, ratio, c])
       }
-      keep.sort((x, y) => y[1] - x[1])
+      keep.sort((x, y) => (y[1] - x[1]) || (y[2] - x[2]) || cmpWord(x[0], y[0]))
       return keep.map(([b]) => b)
     }
     const out = new Map()

@@ -66,6 +66,11 @@ export const MANUAL_TOOLS = [
     why: '英文独立量尺：数据集（LoCoMo locomo10.json）在仓库外，没有 --data 时按设计 exit=2 打用法——自动冒烟必然报「跑不起来」，与脚本好坏无关',
   },
   {
+    file: 'tools/bench-local.mjs',
+    smoke: false,
+    why: '中文自建题库的跑分器：读仓库内 bench/zh-local.json，输出是人读报表（含 known 短板单列），没有自己的判决；它的读数由 tools/probe-local-bench.mjs 在 check-all 里逐条断言，再冒烟一遍只是重复跑同一批题',
+  },
+  {
     file: 'tools/probe-locomo-bench.mjs',
     smoke: true,
     args: [],

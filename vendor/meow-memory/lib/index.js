@@ -1963,6 +1963,26 @@ function sortByScoreThenNew(hits) {
     (stampOf(a) < stampOf(b) ? 1 : stampOf(a) > stampOf(b) ? -1 : 0) || cmpText(a.id, b.id));
   return hits;
 }
+// [macro-fusion 0.19.0 · F36] 尾部先验的排序口径：**特权档（`_band` < 0）永远在前，其余按分数**。
+//
+// 为什么要单开一个：`_band` = -1 是两把刀刻意给的「免档特权」——指认（问句点名的那条 id）与
+// 主语位指认（正文以点名的标识符开头）。它表达的是「问的就是这一条」，与「词面像不像答案」不是
+// 一回事，先验再大也不该把它按下去。老写法六道先验全用 `sortByScoreThenNew`（纯分数），
+// `probe-recall` R10 就是这样红的：正文以版本号开头的那条拿到免档（-1），却被句中提名那条
+// 靠陈述/相邻先验加的 8 分按回第二名。
+// 只认 -1，不认 0/1/2 的先后：那三档是「同一批候选里相对强弱」的连续桶，先验换位本就是设计
+// （`probe-decl` / 本地题库量到的收益全在这一层）；把它们也钉成硬序会掉分（试过，见 CHANGELOG F36）。
+// 判据读 `_bandOut`：bandize 无条件写它，`trimByBand` 删 `_band` 时不动（见 L3509 那段的来龙去脉）；
+// 没有档位的命中（keepBand 路、外部拼进来的对象）按普通处理。
+function bandRankOf(h) {
+  const b = h && typeof h._bandOut === 'number' ? h._bandOut : h && typeof h._band === 'number' ? h._band : 0;
+  return Number.isFinite(b) && b < 0 ? 0 : 1;
+}
+function sortByBandThenNew(hits) {
+  hits.sort((a, b) => (bandRankOf(a) - bandRankOf(b)) || (b.score - a.score) ||
+    (stampOf(a) < stampOf(b) ? 1 : stampOf(a) > stampOf(b) ? -1 : 0) || cmpText(a.id, b.id));
+  return hits;
+}
 var EN_STOPWORDS = /* @__PURE__ */ new Set([
   "a",
   "about",
@@ -6130,12 +6150,24 @@ function search(query, docs, opts = {}) {
   // [macro-memory 0.17.0 · W3] 档位露出面跟着 opts 走；**排序不受影响**（见 bandize 首段）。
   bandize(hits, '_raw', k, { expose: opts.expose !== false });
   }
+  // [F36] 尾部先验（否定 / 答案形态 / 陈述句 / 相邻词组 / 顺序 / 枚举）只有「换位」一种权力，
+  // 六道都长在下面那条正常出口上——而 keepBand 这条路在 bandize 之后直接 return，六道一条都不跑。
+  // 量过，别顺手把它们搬进来：搬进来 LoCoMo 会掉（hit@1 0.4762 → 0.4742、hit@5 0.7420 → 0.7368、
+  // MRR 0.5893 → 0.5863）——先验问的是「这条像不像答案」，对融合源这种宽召回池是错的口径，
+  // 反而把好候选挤下去。所以这条路停在「先验之前」的词法榜；
+  // probe-hydrate 的 H2/H2b 钉住这条分工（融合源 == 主路关先验，不是随机差）。
   // keepBand 只给 searchHybrid 用：融合要按 band 收口，就不能在这里先摘掉。
   if (opts.keepBand === true) {
     hitBufDone();
     hotScratchDone();
     return hits.slice(0, Number.isFinite(k) && k > 0 ? Math.round(k) : hits.length);
   }
+  // [F36] 试过把收口挪到先验之后（让先验拿到完整榜、`band_keep` 开关不动名次），读数会掉：
+  // 本地题库 hit@1 1.0000 → 0.9697（F26 那道掉到第 2）、LoCoMo hit@5 0.7420 → 0.7387、
+  // MRR 0.5893 → 0.5888。原因是先验里那几道看整张榜的量（答案形态的单位分、枚举的计数上限）
+  // 是**按当前候选集**归一化的，池子变大反而把本地题库那道压下去。所以收口仍在先验之前：
+  // 先按档位切尾巴，再在切后的榜上算先验——`probe-gold` G25 因此只钉「集合是档位序的前缀」，
+  // 不承诺与全量榜逐位同序（那条更强的说法要拿分数换，量过了，不换）。
   const outHits = trimByBand(hits, k, opts);
   // [macro-fusion 0.6.17] 截断之后再把入选的 k 条水化：整条命中的键序与原来那条字面量一致，
   // 数组本身不动（`trimmed` / `rescueAdded` 挂在数组上的非枚举属性要留着）。
@@ -6158,19 +6190,26 @@ function search(query, docs, opts = {}) {
   // [macro-memory 0.19.0 · W5 F4] 否定识别也走这条出口，理由与上面那道闸逐字相同：bench 量的是
   // `Meow.search`，不进工具层——判据共用 `applyNegationDamp`，量化到的就是工具里跑的那一份。
   // `--negation=off`（或 `opts.negation === false`）时逐位退回 0.18.0。
-  if (applyNegationDamp(outHits, query, docs, { on: opts.negation !== false }) > 0) sortByScoreThenNew(outHits);
+  // [F36] 下面六道先验一律走 `sortByBandThenNew`：排序的第一键是「免档特权」（band < 0），
+  // 分数只在自己这一档里比。`probe-recall` R10 就是被旧写法按下去的——正文以版本号开头的条目
+  // 拿到 -1 档（指认位），却被句中提名那条靠陈述+相邻先验加 8 分反超（12.551 vs 18.110）。
+  if (applyNegationDamp(outHits, query, docs, { on: opts.negation !== false }) > 0) sortByBandThenNew(outHits);
   // [macro-fusion 0.19.0 · F23] 答案形态先验：问句要日期/时长/数/地点时，正文带那个形状的加分再排一次。
   // 位置在 `trimByBand` 之后——它只在前 k 条内部换位，不往回收里塞新条目（档位是证据强度，
   // 形态是「这条像不像答案」，两件事不该互相越权）。上下文打开时外层还会走一次深层池，那里是主战场。
-  if (answerTypeBoost(outHits, query, Number.isFinite(opts.answerTypeW) ? opts.answerTypeW : ANSWER_TYPE_W) > 0) sortByScoreThenNew(outHits);
+  if (answerTypeBoost(outHits, query, Number.isFinite(opts.answerTypeW) ? opts.answerTypeW : ANSWER_TYPE_W) > 0) sortByBandThenNew(outHits);
+  // [macro-fusion 0.19.0 · F23] 答案形态先验：问句要日期/时长/数/地点时，正文带那个形状的加分再排一次。
+  // 位置在 `trimByBand` 之后——它只在前 k 条内部换位，不往回收里塞新条目（档位是证据强度，
+  // 形态是「这条像不像答案」，两件事不该互相越权）。上下文打开时外层还会走一次深层池，那里是主战场。
+  if (answerTypeBoost(outHits, query, Number.isFinite(opts.answerTypeW) ? opts.answerTypeW : ANSWER_TYPE_W) > 0) sortByBandThenNew(outHits);
   // [macro-fusion 0.19.0 · F25] 陈述句先验：同上，只在前 k 条内部换位。
-  if (statementPrior(outHits, docs, query, Number.isFinite(opts.statementW) ? opts.statementW : STATEMENT_W) > 0) sortByScoreThenNew(outHits);
+  if (statementPrior(outHits, docs, query, Number.isFinite(opts.statementW) ? opts.statementW : STATEMENT_W) > 0) sortByBandThenNew(outHits);
   // [macro-fusion 0.19.0 · F26] 罕见词 + 相邻词组：同上，只在前 k 条内部换位。
-  if (proximityPrior(outHits, docs, query, df, opts) > 0) sortByScoreThenNew(outHits);
+  if (proximityPrior(outHits, docs, query, df, opts) > 0) sortByBandThenNew(outHits);
   // [macro-fusion 0.19.0 · F28] 纯函数路同一条顺序意图（上下文关掉时也测得到）。
-  if (orderPrior(outHits, docs, query, opts) > 0) sortByScoreThenNew(outHits);
+  if (orderPrior(outHits, docs, query, opts) > 0) sortByBandThenNew(outHits);
   // [macro-fusion 0.19.0 · F30] 同上，纯函数路也加一层（只换位、不造条目）。
-  if (enumPrior(outHits, docs, query, opts) > 0) sortByScoreThenNew(outHits);
+  if (enumPrior(outHits, docs, query, opts) > 0) sortByBandThenNew(outHits);
   return outHits;
 }
 // ═══════════════ [macro-fusion 0.5.0 · P1] 换场景检索：词形桥的第二遍 ═══════════════

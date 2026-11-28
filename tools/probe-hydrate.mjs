@@ -100,16 +100,44 @@ const QS = ['基线要跑几轮才收敛', '把一个文件拆开之后怎么确
 }
 
 // ── H2 ───────────────────────────────────────────────────────────────────
+// [F36] 两条路的分工要写清：keepBand 那条出口停在**尾部先验之前**。
+// 这不是漏做——量过：把六道先验也搬到融合源上，LoCoMo hit@1 0.4762 → 0.4742、
+// hit@5 0.7420 → 0.7368（先验问「像不像答案」，宽召回池听它反而挤掉好候选）。
+// 所以等价断言的比法是「两边都关掉六道先验」，量的仍是水化/字段这一层；
+// 再加一条 H2b 钉住「先验开着时，融合源 = 主路关先验」——两条路的差只许是先验这一层。
+const PRIORS_OFF = { negation: false, answerTypeW: 0, statementW: 0, prox: false, order: false, enum: false };
 {
   let same = 0;
   let diff = 0;
   for (const q of QS) {
-    const lean = search(q, DOCS, { now: NOW, k: 3 });
-    const band = stripBand(search(q, DOCS, { now: NOW, k: 3, keepBand: true }));
+    const lean = search(q, DOCS, { now: NOW, k: 3, ...PRIORS_OFF });
+    const band = stripBand(search(q, DOCS, { now: NOW, k: 3, keepBand: true, ...PRIORS_OFF }));
     if (j(lean) === j(band)) same += 1;
     else diff += 1;
   }
-  ok('H2 keepBand 那条路（融合用）剥掉 _raw/_bandTmp/_band/_ident/_dense 后与瘦路相同', diff === 0 && same === QS.length, `${same}/${QS.length} 同 · 不一致 ${diff}`);
+  ok('H2 关掉尾部先验后，keepBand 那条路（融合用）剥掉 _raw/_bandTmp/_band/_ident/_dense 后与瘦路相同', diff === 0 && same === QS.length, `${same}/${QS.length} 同 · 不一致 ${diff}`);
+}
+
+// ── H2b 先验开着时，融合源 == 主路关先验 ──────────────────────────────────
+{
+  // 夹具用英文问句：形态先验的触发词表是英文的（`^(when|what year|how many…)`），
+  // 中文「哪一天」不在表里——拿中文问句造夹具，先验根本不动，H2b 会变成空跑。
+  const pd = [
+    mk('pd1', 'The deploy window was 2026-03-05 at night, the on-call engineer was Night.', 3),
+    mk('pd2', 'Checklist before deploy: back up first, run regression, then switch.', 3),
+    mk('pd3', 'That deploy rolled back twice because the disk was full.', 3),
+  ];
+  const q = 'when did the deploy happen';
+  const leanOn = search(q, pd, { now: NOW, k: 3 });
+  const leanOff = search(q, pd, { now: NOW, k: 3, ...PRIORS_OFF });
+  const bandOn = stripBand(search(q, pd, { now: NOW, k: 3, keepBand: true }));
+  const bandOff = stripBand(search(q, pd, { now: NOW, k: 3, keepBand: true, ...PRIORS_OFF }));
+  const fired = j(leanOn) !== j(leanOff);
+  ok(
+    'H2b 先验开着时融合源 == 主路关先验（两路的差只许是先验这一层），且夹具确实让先验动过分',
+    j(bandOn) === j(leanOff) && j(bandOff) === j(leanOff) && fired,
+    `开先验动过=${fired} · 融合源对主路关先验=${j(bandOn) === j(leanOff)}`,
+  );
 }
 
 // ── H3 ───────────────────────────────────────────────────────────────────

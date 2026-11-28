@@ -280,29 +280,36 @@ ok('S11 拿不到工作区 → no-ws', S.takeSnapshot({ workspace: '   ' }).stat
 // 快照按小时滚动、只留 7 份；「0.18.0 那会儿库是什么样」几个版本之后就没了。
 // 版本档换一个轴：按插件版本各留一份，不参与滚动清理。
 {
+  // 夹具版本号是「造出来的历史」，不是插件当前版本。抽成常量有两个理由：
+  // ①`probe-monotone` 的 M2 规则会把 `version === '0.x.y'` 认成「拿当前版本比等值」，
+  // 而这里比的是刚写进去的夹具条目（值恒等于自己，跟插件版本推进无关）——写成常量，
+  // 扫描器就不会把夹具误判成体量断言；②下一版改夹具时只改一处。
+  const V_OLD = '0.18.0'
+  const V_NEW = '0.19.0'
+  const V_NEXT = '0.19.1'
   const { ws: vws } = wsWith(2)
-  const a1 = S.archiveVersion({ workspace: vws, dir: '.dsh-meow', version: '0.18.0', now: Date.now() - 3000 })
+  const a1 = S.archiveVersion({ workspace: vws, dir: '.dsh-meow', version: V_OLD, now: Date.now() - 3000 })
   ok(
     'V1 版本档落盘（archived，字节 > 0，索引里有这一版）',
-    a1.status === 'archived' && a1.bytes > 0 && S.listVersionArchives(vws)[0]?.version === '0.18.0',
+    a1.status === 'archived' && a1.bytes > 0 && S.listVersionArchives(vws)[0]?.version === V_OLD,
     JSON.stringify({ s: a1.status, n: S.listVersionArchives(vws).length }),
   )
-  const again = S.archiveVersion({ workspace: vws, dir: '.dsh-meow', version: '0.18.0' })
+  const again = S.archiveVersion({ workspace: vws, dir: '.dsh-meow', version: V_OLD })
   ok(
     'V2 同一版本再问一次 → same-version，不重复落盘',
     again.status === 'same-version' && S.listVersionArchives(vws).length === 1,
     again.status,
   )
-  const a2 = S.archiveVersion({ workspace: vws, dir: '.dsh-meow', version: '0.19.0' })
+  const a2 = S.archiveVersion({ workspace: vws, dir: '.dsh-meow', version: V_NEW })
   ok(
     'V3 版本变了才存新的一份，清单按新→旧',
-    a2.status === 'archived' && S.listVersionArchives(vws).map((e) => e.version).join(',') === '0.19.0,0.18.0',
+    a2.status === 'archived' && S.listVersionArchives(vws).map((e) => e.version).join(',') === [V_NEW, V_OLD].join(','),
     S.listVersionArchives(vws).map((e) => e.version).join(','),
   )
-  const capped = S.archiveVersion({ workspace: vws, dir: '.dsh-meow', version: '0.19.1', keep: 2 })
+  const capped = S.archiveVersion({ workspace: vws, dir: '.dsh-meow', version: V_NEXT, keep: 2 })
   ok(
     'V4 上限只留 keep 份，删的是最老的',
-    capped.status === 'archived' && capped.removed === 1 && S.listVersionArchives(vws).length === 2 && !S.listVersionArchives(vws).some((e) => e.version === '0.18.0'),
+    capped.status === 'archived' && capped.removed === 1 && S.listVersionArchives(vws).length === 2 && !S.listVersionArchives(vws).some((e) => e.version === V_OLD),
     `${S.listVersionArchives(vws).map((e) => e.version).join(',')} / removed ${capped.removed}`,
   )
   const newest = S.listVersionArchives(vws)[0]
