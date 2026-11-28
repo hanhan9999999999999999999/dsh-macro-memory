@@ -2788,6 +2788,12 @@ var FIELD_KW_W_DEF = 0.6;
 // 同词池（15 问）与 `probe-gold` 的照抄/锚点池在整个扫档里一处不动。
 var LOOKUP_PEN_DEF = 0.25;
 var LOOKUP_TYPE_RATIO = 0.35;
+// [macro-fusion 0.19.0 · F34] 「一句话就说完了的对照」也是桥。原来这条降权要求 got.length >= 2，
+// 于是「口语对照：存档＝备份。」这种单对条目**永远不降权**——实测问「存档放在哪个目录」时，
+// 它拿 10.33 分压过真答案 9.78，用户第一眼看到的是词典而不是答案。单对条目正文基本就是
+// 这张对照表（body ≤ 40 字），比多对条目更该当桥，所以按 body 长度另开一道口：
+// 短单对 → 降权；长正文里顺口提一句的（body 长、对端占比低）照旧不降权。
+var LOOKUP_TYPE_BODY = 40;
 // ═══════════ [macro-fusion 0.6.39 · P1] 声明对照的对端与直接词同权：同域词面干扰的根在这里 ═══════════
 // 0.6.37 把对照条目从「答案」降回「桥」，但桥搭好之后**走到对岸的词只拿 0.6 的扩词权重**，
 // 于是「类名命中标题」总能压过「具体术语命中标题」：冷域问 `降糖药第一次吃多少量`，
@@ -2867,7 +2873,10 @@ function buildLookupBridge(docs, n, opts) {
       for (const f of tokenize(b)) if (f !== b && f.length >= 2) addBridge(syn, f, a);
     }
     const body = text.replace(/\s+/g, "").length;
-    if (got.length >= 2 && body > 0 && chars / body >= LOOKUP_TYPE_RATIO) pen[i] = penW;
+    // 两道口子都通向「这是术语表不是答案」：多对且对端占比高（chars/body ≥ 0.35），
+    // 或者只有一对但整条正文就这么一句话（body ≤ 40）。后者是 F34 补的——原来它永远进不来。
+    const shortOne = opts.lookupOnePair !== false && got.length === 1 && body <= LOOKUP_TYPE_BODY;
+    if (body > 0 && (shortOne || (got.length >= 2 && chars / body >= LOOKUP_TYPE_RATIO))) pen[i] = penW;
   }
   return { syn: syn.size > 0 ? syn : null, pen, pairs, docs: hitDocs };
 }
@@ -4305,7 +4314,7 @@ function buildSearchIndex(docs, opts = {}, sig = null) {
   return {
     __n: n,
     __sig: sig ?? indexSignature(docs),
-    __opts: `${useField ? 1 : 0}${opts.kwSeparate === false ? 0 : 1}${opts.sessionTopic === false ? 0 : 1}${kwTfW}${opts.coocLearn === false ? 0 : 1}${opts.coocForms === false ? 0 : 1}${opts.lookupBridge === false ? 0 : 1}`,
+    __opts: `${useField ? 1 : 0}${opts.kwSeparate === false ? 0 : 1}${opts.sessionTopic === false ? 0 : 1}${kwTfW}${opts.coocLearn === false ? 0 : 1}${opts.coocForms === false ? 0 : 1}${opts.lookupBridge === false ? 0 : 1}${opts.lookupOnePair === false ? 0 : 1}`,
     plainToks, docToks, tokLen, avgdl, bodyLen, avgBody, df, tf, kwToks, kwTfW, titleSets, kwSets, postings, useField, coocSyn, coocForms,
     // [macro-fusion 0.6.37 · P1] 对照桥的两张表：`lookupSyn` 只在扩词侧用，`lookupPen` 是「这条是不是
     // 对照型」的权重（1 = 不是，<1 要乘进分数）。关掉时两张都是 null。
@@ -4328,7 +4337,7 @@ const searchIndexCache = new Map();
 // 签名是 docs 的纯函数（条级哈希走 SIG_DOC_CACHE，同样的 d 必得同样的数），所以算一遍传进来
 // 与算两遍逐位相同——判据 `probe-sig` 的 S3 就钉这一条：两处签名必须是同一份。
 function indexPathKey(docs, opts, sig) {
-  return `${sig === void 0 ? indexSignature(docs) : sig}|${opts.fieldBoost === false ? 0 : 1}${opts.kwSeparate === false ? 0 : 1}${opts.sessionTopic === false ? 0 : 1}${Number.isFinite(opts.kwTfW) && opts.kwTfW >= 0 ? opts.kwTfW : KW_TF_W}${opts.inverted === false ? 0 : 1}${opts.coocLearn === false ? 0 : 1}${opts.coocForms === false ? 0 : 1}${opts.lookupBridge === false ? 0 : 1}`;
+  return `${sig === void 0 ? indexSignature(docs) : sig}|${opts.fieldBoost === false ? 0 : 1}${opts.kwSeparate === false ? 0 : 1}${opts.sessionTopic === false ? 0 : 1}${Number.isFinite(opts.kwTfW) && opts.kwTfW >= 0 ? opts.kwTfW : KW_TF_W}${opts.inverted === false ? 0 : 1}${opts.coocLearn === false ? 0 : 1}${opts.coocForms === false ? 0 : 1}${opts.lookupBridge === false ? 0 : 1}${opts.lookupOnePair === false ? 0 : 1}`;
 }
 
 // 调用方也可以直接传 opts.index（自己缓存那张表）；签名或口径对不上就自己重建——
@@ -4338,7 +4347,7 @@ function searchIndexOf(docs, opts) {
   const key = indexPathKey(docs, opts, sig);
   const given = opts.index;
   if (given && given.__n === docs.length && given.__sig === sig &&
-      given.__opts === `${opts.fieldBoost === false ? 0 : 1}${opts.kwSeparate === false ? 0 : 1}${opts.sessionTopic === false ? 0 : 1}${Number.isFinite(opts.kwTfW) && opts.kwTfW >= 0 ? opts.kwTfW : KW_TF_W}${opts.coocLearn === false ? 0 : 1}${opts.coocForms === false ? 0 : 1}${opts.lookupBridge === false ? 0 : 1}`) {
+      given.__opts === `${opts.fieldBoost === false ? 0 : 1}${opts.kwSeparate === false ? 0 : 1}${opts.sessionTopic === false ? 0 : 1}${Number.isFinite(opts.kwTfW) && opts.kwTfW >= 0 ? opts.kwTfW : KW_TF_W}${opts.coocLearn === false ? 0 : 1}${opts.coocForms === false ? 0 : 1}${opts.lookupBridge === false ? 0 : 1}${opts.lookupOnePair === false ? 0 : 1}`) {
     return given;
   }
   if (opts.cache === false) return buildSearchIndex(docs, opts, key);

@@ -169,6 +169,30 @@ const scoreOf = (q, id, opts = {}) => {
     `lw01 ${r3(scoreOf('房东押金不退怎么办', 'lw01'))} / lw12 ${r3(scoreOf('房东押金不退怎么办', 'lw12'))}`)
 }
 
+// ── D4' F34 一句话的对照也是桥：短单对降权，长正文里顺口提一句的不降 ──────────
+// 病因：`got.length >= 2` 这道闸让「口语对照：存档＝备份。」这种单对条目永远不降权，
+// 实测它 10.33 分压过真答案 9.78——用户第一眼看到的是词典，不是答案。
+{
+  const docs = [
+    { id: 'f34-syn', title: '备份目录', content: '改之前先留底：备份写到 E:\\Temp\\f26-backup，留还原办法。', level: 'rules', keywords: ['备份', '留底'] },
+    { id: 'f34-dec', title: '口语对照', content: '口语对照：存档＝备份。', level: 'rules' },
+    { id: 'f34-long', title: '改动的规矩', content: '改任何东西之前先留底。口语里的「存档」就是备份（存档＝备份），这句话放在流程里说，不是术语表；留底之后才动手，动完写还原办法。', level: 'rules' },
+  ]
+  const pen = V.searchIndexOf(docs, {}).lookupPen
+  const penOf = (id) => pen[docs.findIndex((d) => d.id === id)]
+  const rankIn = (q, id) => V.search(q, docs, { k: 5 }).findIndex((h) => h.id === id)
+  const q = '存档放在哪个目录'
+  console.log(`MEASURE F34：短单对 pen ${r3(penOf('f34-dec'))} · 长正文 pen ${r3(penOf('f34-long'))} · 问「${q}」答案 #${rankIn(q, 'f34-syn') + 1} / 对照 #${rankIn(q, 'f34-dec') + 1}`)
+  ok("D4' 短单对条目也当桥：一句话的「存档＝备份」落 pen 0.25，答案回到第一",
+    penOf('f34-dec') === 0.25 && rankIn(q, 'f34-syn') === 0 && rankIn(q, 'f34-dec') > 0,
+    `pen ${r3(penOf('f34-dec'))} · 答案 #${rankIn(q, 'f34-syn') + 1} · 对照 #${rankIn(q, 'f34-dec') + 1}`)
+  ok("D4' 长正文里顺口提一句的不打折（对端占比低、body 长，不是术语表）",
+    penOf('f34-long') === 1, `pen ${r3(penOf('f34-long'))}`)
+  const offPen = V.searchIndexOf(docs, { lookupOnePair: false }).lookupPen
+  ok("D4' 开关 lookupOnePair:false 退回旧口径（短单对重新是 1，回滚面独立）",
+    offPen[docs.findIndex((d) => d.id === 'f34-dec')] === 1,
+    `pen ${r3(offPen[docs.findIndex((d) => d.id === 'f34-dec')])}`)
+}
 // ── D5 P4' 单字桥：yy07 的唯一来路 ───────────────────────────────────────────
 {
   const q = '叶子发黄是不是缺肥'
@@ -228,18 +252,23 @@ const scoreOf = (q, id, opts = {}) => {
 {
   const para = doms.map((d) => paraOf(d)).flat()
   const now = measure(flat, para)
-  const OLD = { synWLookup: 0.6, bridgeField: false, declDirectW: 1, charBridgeW: 0 }
+  const OLD = { synWLookup: 0.6, bridgeField: false, declDirectW: 1, charBridgeW: 0, lookupOnePair: false, prox: false, order: false, enum: false }
   const old = measure(flat, para, OLD)
   const allOff = measure(flat, para, { synBridge: false })
   console.log(`MEASURE 口径：默认 ${pct(now.hit1)} / ${pct(now.hit3)} / ${r3(now.mrr)}`)
   console.log(`MEASURE 口径：四开关归位 ${pct(old.hit1)} / ${pct(old.hit3)} / ${r3(old.mrr)}（0.6.38 基线 70.0% / 90.0% / 0.800）`)
   console.log(`MEASURE 口径：五层全关 ${pct(allOff.hit1)} / ${pct(allOff.hit3)} / ${r3(allOff.mrr)}`)
-  ok('D8 0.6.39 的四个开关全归位 → 冷域换说法退回 0.6.38 的 0.7 / 0.9 / 0.8（逐位相同，行为可回退）',
+  ok('D8 0.6.39 的四个开关 + 之后的 prox/order/enum 全归位 → 冷域换说法退回 0.6.38 的 0.7 / 0.9 / 0.8（逐位相同，行为可回退）',
     Math.abs(old.hit1 - 0.7) < 1e-9 && Math.abs(old.hit3 - 0.9) < 1e-9 && Math.abs(old.mrr - 0.8) < 1e-9,
     `${pct(old.hit1)} / ${pct(old.hit3)} / ${r3(old.mrr)}`)
   ok('D8 打开之后冷域换说法 h1 ≥ 85%、h3 = 100%、MRR ≥ 0.9（0.6.38 是 70 / 90 / 0.800）',
     now.hit1 >= 0.85 && now.hit3 >= 0.99 && now.mrr >= 0.9,
     `${pct(now.hit1)} / ${pct(now.hit3)} / ${r3(now.mrr)}`)
+  const proxOnly = measure(flat, para, { ...OLD, prox: undefined })
+  console.log(`MEASURE 归因：只把 prox 打开 ${pct(proxOnly.hit1)} / ${pct(proxOnly.hit3)} / ${r3(proxOnly.mrr)}`)
+  ok('D8 归因：0.7 → 0.8 那 0.1 是 F25 邻近先验挣的（只开 prox 就回到 0.8，别记到 0.6.39 头上）',
+    Math.abs(proxOnly.hit1 - 0.8) < 1e-9 && Math.abs(proxOnly.mrr - 0.85) < 1e-9,
+    `${pct(proxOnly.hit1)} / ${pct(proxOnly.hit3)} / ${r3(proxOnly.mrr)}`)
   ok('D8 五层全关是最差的一档：四层各有各的活，不是叠在一处',
     allOff.hit1 < now.hit1 && allOff.hit3 < now.hit3,
     `${pct(allOff.hit1)} / ${pct(allOff.hit3)} / ${r3(allOff.mrr)}`)
