@@ -1,0 +1,103 @@
+#!/usr/bin/env node
+// 本机自建中文检索题库的跑分器（不入 LLM、不花 key，纯本地一次跑完）。
+//
+// 为什么要它：LoCoMo 是英文长对话，量不到主人真实用法的几件事——版本历史并存、
+// 项目隔离、偏好层、标识符与数值更新。这些题的分数只在 bench/zh-local.json 里量。
+//
+// 数据分两段：
+//   groups —— 核心题，算命中率（hit@1 / hit@k）
+//   known  —— 今天已知接不上的题（同义改写、零词面重叠），单列不计分，当短板靶子
+//
+// 用法：
+//   node tools/bench-local.mjs
+//   node tools/bench-local.mjs --k=3 --verbose
+//   node tools/bench-local.mjs --group=ver-history
+//   node tools/bench-local.mjs --json
+import { readFileSync } from 'node:fs'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { dirname, join, resolve } from 'node:path'
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+const arg = (name, dflt) => {
+  const hit = process.argv.find((a) => a.startsWith(`--${name}=`))
+  return hit ? hit.slice(name.length + 3) : dflt
+}
+const flag = (name) => process.argv.includes(`--${name}`)
+
+const DATA = resolve(root, arg('data', 'bench/zh-local.json'))
+const K = Number(arg('k', 5))
+const ONLY = arg('group', '')
+const JSON_OUT = flag('json')
+const VERBOSE = flag('verbose') || Boolean(ONLY)
+
+const Meow = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
+const engine = Meow.default ?? Meow
+const data = JSON.parse(readFileSync(DATA, 'utf8'))
+
+const rankOf = (hits, id) => {
+  for (let i = 0; i < hits.length; i += 1) if (hits[i].id === id) return i
+  return -1
+}
+const runGroup = (g) => {
+  const rows = []
+  const docs = [...g.docs, ...(data.noise ?? [])]
+  for (const q of g.qs) {
+    const hits = engine.search(String(q.q), docs, { k: Math.max(K, 1) })
+    let best = -1
+    for (const gold of q.gold) {
+      const r = rankOf(hits, gold)
+      if (r >= 0 && (best < 0 || r < best)) best = r
+    }
+    rows.push({ q: q.q, gold: q.gold, rank: best < 0 ? null : best + 1, top: hits[0]?.id ?? null })
+  }
+  return rows
+}
+
+const groups = (data.groups ?? []).filter((g) => !ONLY || g.id === ONLY)
+const known = (data.known ?? []).filter((g) => !ONLY || g.id === ONLY)
+
+const scored = []
+for (const g of groups) scored.push({ id: g.id, note: g.note, rows: runGroup(g) })
+const gaps = []
+for (const g of known) gaps.push({ id: g.id, note: g.note, rows: runGroup(g) })
+
+const summarize = (list) => {
+  const rows = list.flatMap((g) => g.rows)
+  const n = rows.length
+  const at = (k) => (n > 0 ? rows.filter((r) => r.rank !== null && r.rank <= k).length / n : 0)
+  const mrr = n > 0 ? rows.reduce((a, r) => a + (r.rank !== null ? 1 / r.rank : 0), 0) / n : 0
+  return { n, hit1: at(1), hitK: at(K), mrr }
+}
+const core = summarize(scored)
+const gapSum = summarize(gaps)
+
+if (JSON_OUT) {
+  const out = {
+    dataset: data.dataset,
+    k: K,
+    core: { ...core, groups: scored.map((g) => ({ id: g.id, ...summarize([g]) })) },
+    known: { ...gapSum, groups: gaps.map((g) => ({ id: g.id, ...summarize([g]) })) },
+  }
+  console.log(JSON.stringify(out, null, 2))
+} else {
+  const f = (x) => x.toFixed(4)
+  console.log(`zh-local v${data.dataset?.version ?? '?'} · ${scored.length} 组 / ${core.n} 题 · k=${K}`)
+  console.log('组'.padEnd(16) + 'n'.padStart(3) + '  hit@1   hit@k   漏')
+  for (const g of scored) {
+    const s = summarize([g])
+    const miss = g.rows.filter((r) => r.rank === null || r.rank > K).map((r) => r.gold[0])
+    console.log(g.id.padEnd(16) + String(s.n).padStart(3) + `  ${f(s.hit1)}  ${f(s.hitK)}   ${miss.length === 0 ? '—' : miss.join(',')}`)
+    if (VERBOSE) for (const r of g.rows) console.log(`   ${r.rank === null ? 'miss' : '#' + r.rank}  ${r.q}  →  ${r.gold.join(',')}`)
+  }
+  console.log('核心合计'.padEnd(14) + String(core.n).padStart(3) + `  ${f(core.hit1)}  ${f(core.hitK)}   MRR ${f(core.mrr)}`)
+  if (gaps.length > 0) {
+    console.log('')
+    console.log(`已知短板（不计分）${gaps.length} 组 / ${gapSum.n} 题 · 命中 ${gapSum.n === 0 ? '-' : f(gapSum.hitK)}`)
+    for (const g of gaps) {
+      const s = summarize([g])
+      const miss = g.rows.filter((r) => r.rank === null || r.rank > K)
+      console.log(`  ${g.id.padEnd(14)} ${f(s.hitK)}  ${miss.length ? '接不上：' + miss.map((r) => r.q).join(' / ') : '已接上'}`)
+      if (VERBOSE) for (const r of g.rows) console.log(`   ${r.rank === null ? 'miss' : '#' + r.rank}  ${r.q}`)
+    }
+  }
+}

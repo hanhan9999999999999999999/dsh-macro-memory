@@ -1,0 +1,124 @@
+#!/usr/bin/env node
+// bench/zh-local.json 的闸：题库本身的结构 + 当前读数地板 + 文档口径。
+//
+// 为什么要有它：本地题库是照着自己的口味出的题，最容易出的两个事故是
+//   ① 题目/金标写错（gold 指向不存在的 id、两组撞 id）——跑分永远是满分，什么都没量到；
+//   ② 悄悄掉分（改引擎把某组打翻，没人发现，因为 bench-local 不参与回归）。
+// 所以这里既查结构，也钉住读数地板：核心 hit@1 ≥ 0.80、每组 hit@5 全中。
+// 只钉地板不钉逐位相等：题库会长，读数会涨，钉死逐位会让每次加题都红。
+//
+// 查的七件事（L1–L7）：
+//   L1 数据集头（名字/版本/note）与规模（组数、题数、known 组数）
+//   L2 id 全局唯一、每个 gold 在自己组里可达
+//   L3 核心读数地板 + 每组 hit@5 全中（k=5）
+//   L4 known 段不计分：core.n 只等于 groups 的题数；每组 known 都写了 note
+//   L5 bench-local.mjs 真的混了 noise、k 默认 5、--json 出口带 dataset/core/known
+//   L6 check-all 挂了这个探针
+//   L7 文档在位：bench/README.md 写了跑法与读数，EVAL-CLAIMS / CHANGELOG 都提到 zh-local
+import { root as ROOT } from './_root.mjs'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+let pass = 0
+let fail = 0
+const ok = (name, cond, extra = '') => {
+  if (cond) { pass += 1; console.log(`PASS  ${name}${extra ? `  ${extra}` : ''}`) }
+  else { fail += 1; console.log(`FAIL  ${name}${extra ? `  ${extra}` : ''}`) }
+}
+
+const read = (p) => readFileSync(join(ROOT, p), 'utf8')
+const data = JSON.parse(read('bench/zh-local.json'))
+const Meow = await import(pathToFileURL(join(ROOT, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
+const engine = Meow.default ?? Meow
+
+const groups = data.groups ?? []
+const known = data.known ?? []
+const noise = data.noise ?? []
+const nQ = groups.reduce((a, g) => a + (g.qs ?? []).length, 0)
+
+// ── L1 ──
+ok('L1 数据集头与规模：name=zh-local、version≥1、8 组 17 题、known 2 组',
+  data.dataset?.name === 'zh-local' &&
+  Number(data.dataset?.version) >= 1 &&
+  String(data.dataset?.note ?? '').length > 20 &&
+  groups.length === 8 && nQ === 17 && known.length === 2 && noise.length >= 20,
+  `${groups.length} 组 / ${nQ} 题 / known ${known.length} / noise ${noise.length}`)
+
+// ── L2 ──
+const docIds = (g) => new Set((g.docs ?? []).map((d) => d.id))
+const all = new Map()
+const dup = []
+for (const d of [...noise, ...groups.flatMap((g) => g.docs ?? []), ...known.flatMap((g) => g.docs ?? [])]) {
+  if (all.has(d.id)) dup.push(d.id)
+  all.set(d.id, d)
+}
+const unreachable = []
+for (const g of [...groups, ...known]) {
+  const pool = new Set([...docIds(g), ...noise.map((d) => d.id)])
+  for (const q of g.qs ?? []) for (const gold of q.gold ?? []) if (!pool.has(gold)) unreachable.push(`${g.id}:${gold}`)
+}
+const totalDocs = noise.length +
+  groups.reduce((a, g) => a + (g.docs ?? []).length, 0) +
+  known.reduce((a, g) => a + (g.docs ?? []).length, 0)
+ok('L2 id 全局唯一、每个 gold 在自己组（含 noise）里可达',
+  dup.length === 0 && unreachable.length === 0 && all.size === totalDocs,
+  `共 ${all.size} 条文档；重复 ${dup.length}；够不着 ${unreachable.join(',') || '0'}`)
+
+// ── L3 ──
+const K = 5
+const rankOf = (hits, id) => hits.findIndex((h) => h.id === id)
+const runGroup = (g) => {
+  const docs = [...(g.docs ?? []), ...noise]
+  return (g.qs ?? []).map((q) => {
+    const hits = engine.search(String(q.q), docs, { k: K })
+    let best = -1
+    for (const gold of q.gold ?? []) {
+      const r = rankOf(hits, gold)
+      if (r >= 0 && (best < 0 || r < best)) best = r
+    }
+    return { q: q.q, rank: best < 0 ? null : best + 1 }
+  })
+}
+const coreRows = groups.flatMap((g) => runGroup(g))
+const hit1 = coreRows.filter((r) => r.rank === 1).length / coreRows.length
+const perGroup = groups.map((g) => {
+  const rows = runGroup(g)
+  return { id: g.id, hitK: rows.filter((r) => r.rank !== null && r.rank <= K).length / rows.length }
+})
+ok('L3 读数地板：核心 hit@1 ≥ 0.80、每组 hit@5 全中',
+  hit1 >= 0.8 && perGroup.every((g) => g.hitK === 1),
+  `hit@1 ${hit1.toFixed(4)}；掉组的 ${perGroup.filter((g) => g.hitK < 1).map((g) => g.id).join(',') || '无'}`)
+
+// ── L4 ──
+const knownRows = known.flatMap((g) => runGroup(g))
+ok('L4 known 段不计分：核心只数 groups 的题、known 每组都有 note',
+  coreRows.length === nQ && knownRows.length > 0 &&
+  known.every((g) => String(g.note ?? '').length >= 8) &&
+  groups.every((g) => String(g.note ?? '').length >= 8),
+  `core ${coreRows.length} 题 / known ${knownRows.length} 题`)
+
+// ── L5 ──
+const benchSrc = read('tools/bench-local.mjs')
+ok('L5 bench-local.mjs：混 noise 只一处、k 默认 5、--json 出口带 dataset/core/known',
+  (benchSrc.match(/\.\.\.\(data\.noise \?\? \[\]\)/g) ?? []).length === 1 &&
+  /const K = Number\(arg\('k', 5\)\)/.test(benchSrc) &&
+  /dataset: data\.dataset/.test(benchSrc) &&
+  /core: \{ \.\.\.core/.test(benchSrc) &&
+  /known: \{ \.\.\.gapSum/.test(benchSrc))
+
+// ── L6 ──
+const checkAll = read('tools/check-all.mjs')
+ok('L6 check-all 挂上了 probe-local-bench 这一步', /tools\/probe-local-bench\.mjs/.test(checkAll))
+
+// ── L7 ──
+const readme = read('bench/README.md')
+const claims = read('docs/EVAL-CLAIMS.md')
+const changelog = read('docs/CHANGELOG.md')
+ok('L7 文档在位：README 有跑法与读数、EVAL-CLAIMS 与 CHANGELOG 都提到 zh-local',
+  /bench-local\.mjs/.test(readme) && /hit@1/.test(readme) && /probe-local-bench\.mjs/.test(readme) &&
+  /zh-local/.test(claims) &&
+  /zh-local/.test(changelog))
+
+console.log(fail === 0 ? `\nALL PASS  probe-local-bench：${pass}/${pass}` : `\nFAIL ${fail} / PASS ${pass}`)
+process.exit(fail === 0 ? 0 : 1)
