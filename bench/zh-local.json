@@ -1,8 +1,8 @@
 {
   "dataset": {
     "name": "zh-local",
-    "version": 6,
-    "note": "v6：core 16 组 32 题（multihop 三条进 core）+ known 2 组（synonym / zero-overlap）"
+    "version": 7,
+    "note": "v7：core 17 组 33 题（新增 bridge：声明桥 `存档＝备份`）+ known 2 组（synonym 无声明 / zero-overlap）"
   },
   "noise": [
     {
@@ -1366,12 +1366,94 @@
           ]
         }
       ]
+    },
+    {
+      "id": "bridge",
+      "note": "声明桥（`A＝B`）：库里写着「存档＝备份」时，问「存档」能取回只写「备份」的条目。与 known 的 synonym 组成对测验——没声明接不上、有声明接得上。本组 `skipSolo`：桥对「落脚词」有 df 上限（`n × SYN_MAX_DF_RATIO`），5 条小库里「备份」df=2 已经超限，按设计不许当桥，所以它不参加「组内可答」（那是给小库语义题的闸）；本组由 L9 双侧对照钉",
+      "docs": [
+        {
+          "id": "b-1",
+          "level": "ops",
+          "title": "备份位置",
+          "content": "宏记忆改引擎前把文件备份到 `E:\\Temp\\f26-backup`。",
+          "keywords": [
+            "备份",
+            "E:/Temp"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-28T10:00:00Z"
+        },
+        {
+          "id": "b-2",
+          "level": "fact",
+          "title": "日志目录",
+          "content": "日志写在 `D:\\dsh-home\\logs\\`。",
+          "keywords": [
+            "日志",
+            "目录"
+          ],
+          "project": "DSH",
+          "importance": 1,
+          "updated_at": "2026-11-27T10:00:00Z"
+        },
+        {
+          "id": "b-3",
+          "level": "fact",
+          "title": "临时脚本的位置",
+          "content": "一次性脚本放 `E:\\Temp`，不进仓库。",
+          "keywords": [
+            "临时",
+            "脚本",
+            "E:/Temp"
+          ],
+          "project": "宏记忆",
+          "importance": 1,
+          "updated_at": "2026-11-26T10:00:00Z"
+        },
+        {
+          "id": "b-4",
+          "level": "fact",
+          "title": "附件目录",
+          "content": "附件放在 `D:\\dsh-home\\attachments\\`。",
+          "keywords": [
+            "附件",
+            "目录"
+          ],
+          "project": "DSH",
+          "importance": 1,
+          "updated_at": "2026-11-25T10:00:00Z"
+        },
+        {
+          "id": "br-decl",
+          "level": "rules",
+          "title": "改之前先留底",
+          "content": "动大改之前先留底：把要改的文件整份拷到 D:\\备份\\<时间戳>-<任务名> 下，回执里写清原路径、备份路径与还原办法。口语里的「存档」就是备份（存档＝备份），批次跑完验收无误之后这份留底就可以删。",
+          "keywords": [
+            "留底",
+            "备份",
+            "说法"
+          ],
+          "project": "宏记忆",
+          "importance": 3,
+          "updated_at": "2026-11-29T02:34:00Z"
+        }
+      ],
+      "qs": [
+        {
+          "q": "存档放在哪个目录",
+          "gold": [
+            "b-1"
+          ]
+        }
+      ],
+      "skipSolo": true
     }
   ],
   "known": [
     {
       "id": "synonym",
-      "note": "同义改写（存档 / 备份）：今天接不上，留着当短板靶子",
+      "note": "同义改写（存档 / 备份）且库里没有任何声明：接不上是**正确**行为——问句里那个词库中一次都没出现过，桥没有着落点。接得上的那一半在 core 的 bridge 组",
       "docs": [
         {
           "id": "syn-1",

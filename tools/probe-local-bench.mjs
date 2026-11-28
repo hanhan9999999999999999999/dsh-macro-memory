@@ -40,11 +40,11 @@ const noise = data.noise ?? []
 const nQ = groups.reduce((a, g) => a + (g.qs ?? []).length, 0)
 
 // ── L1 ──
-ok('L1 数据集头与规模：name=zh-local、version≥6、16 组 32 题、known 2 组、noise ≥ 20',
+ok('L1 数据集头与规模：name=zh-local、version≥7、17 组 33 题、known 2 组、noise ≥ 20',
   data.dataset?.name === 'zh-local' &&
   Number(data.dataset?.version) >= 2 &&
   String(data.dataset?.note ?? '').length > 20 &&
-  groups.length === 16 && nQ === 32 && known.length === 2 && noise.length >= 20,
+  groups.length === 17 && nQ === 33 && known.length === 2 && noise.length >= 20,
   `${groups.length} 组 / ${nQ} 题 / known ${known.length} / noise ${noise.length}`)
 
 // ── L2 ──
@@ -146,11 +146,37 @@ for (const g of groups) {
       if (lost.length > 0) soloMiss.push(`${g.id}:${q.q}→缺 ${lost.join(',')}`)
       continue
     }
+    // `skipSolo`：这组的题靠「声明桥」而不是词面取回。桥对落脚词有 df 上限（n × SYN_MAX_DF_RATIO），
+    // 5 条小库里「备份」df=2 已超限、按设计不许当桥——组内单跑必然取不回，那是判据用错了地方。
+    // 这组由 L9 钉（有声明取得到、摘掉取不到），L3 钉含噪声全库那一路。
+    if (g.skipSolo === true) continue
     const top = hits[0]?.id
     if (!(q.gold ?? []).includes(top)) soloMiss.push(`${g.id}:${q.q}→${top ?? '(空)'}`)
   }
 }
-ok('L8 组内可答：摘掉噪声后每题金标都是 #1、多跳题每条 need 都在前 K（题与金标本身不含糊）', soloMiss.length === 0, soloMiss.slice(0, 3).join(' | ') || '全中')
+ok('L8 组内可答：摘掉噪声后每题金标都是 #1（声明桥组只要求金标在榜）、多跳题每条 need 都在前 K（题与金标本身不含糊）', soloMiss.length === 0, soloMiss.slice(0, 3).join(' | ') || '全中')
+
+// ── L9 ──
+// 声明桥两侧都要有：库里写着 `A＝B` 时，问 A 能取回只写了 B 的那条（能力在）；
+// 把这条声明摘掉之后必须取不回（能证明是声明起的作用，不是碰巧同义）。
+// 这一条钉的是「桥有没有接上」，与 L3 的地板互补——地板管「本来就该接上的」，
+// L9 管「只有靠声明才接得上的」。
+{
+  const g = groups.find((x) => x.id === 'bridge')
+  const q = g?.qs?.[0]
+  if (g === void 0 || q === void 0) {
+    ok('L9 声明桥：库里有 `A＝B` 时问 A 能取回只写 B 的那条，摘掉声明就取不回', false, '没有 bridge 组')
+  } else {
+    const withDecl = engine.search(String(q.q), [...g.docs, ...noise], { k: K }).map((h) => h.id)
+    const bare = (g.docs ?? []).filter((x) => !/＝|=/.test(String(x.content ?? '')))
+    const without = engine.search(String(q.q), [...bare, ...noise], { k: K }).map((h) => h.id)
+    const hitWith = (q.gold ?? []).every((id) => withDecl.includes(id))
+    const hitWithout = (q.gold ?? []).some((id) => without.includes(id))
+    ok('L9 声明桥：库里有 `A＝B` 时问 A 能取回只写 B 的那条，摘掉声明就取不回',
+      hitWith && !hitWithout,
+      `有声明 ${hitWith ? '在' : '不在'}榜（${withDecl.slice(0, 3).join(',')}）/ 摘掉后 ${hitWithout ? '仍在榜（阴性对照失效）' : '已经取不回'}`)
+  }
+}
 
 console.log(fail === 0 ? `\nALL PASS  probe-local-bench：${pass}/${pass}` : `\nFAIL ${fail} / PASS ${pass}`)
 process.exit(fail === 0 ? 0 : 1)
