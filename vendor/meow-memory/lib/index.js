@@ -4768,6 +4768,35 @@ function answerTypeBoost(hits, query, w) {
   }
   return n;
 }
+// [macro-fusion 0.19.0 · F25] 陈述句先验：问句的答案几乎不可能是另一个问句。
+// 起因（LoCoMo 全量诊断）：406 道题的金标落在第 2–5 位，其中很大一批的 top1 是**上一轮提问**
+// 而不是回答轮——F22 抬的是「提问轮的下一轮」，这一招管的是全对话里所有问句：问句不降权，
+// 陈述句乘 1.1，等价于把问句整体往后挪一档。只乘不造条目、不改候选集，k 条内部换位。
+// 闸：问句本身不像提问（`部署脚本` 这种命令）时整段跳过——真库里的记忆绝大多数是陈述句，
+// 不设这道闸的话「全员乘同一个数」＝空操作，白算一遍分。
+const STATEMENT_W = 1.1;
+const STATEMENT_Q = /^(who|what|when|where|why|how|which|whose|whom|is|are|was|were|am|do|does|did|can|could|will|would|shall|should|has|have|had|may|might|must)\b/i;
+function looksLikeQuestion(s) {
+  const t = String(s ?? "").trim();
+  if (t.length === 0) return false;
+  return /[?？]\s*$/.test(t) || STATEMENT_Q.test(t);
+}
+function statementPrior(hits, docs, query, w) {
+  if (!(w > 1) || hits.length === 0) return 0;
+  if (!looksLikeQuestion(query)) return 0;
+  const byId = new Map();
+  for (const d of docs) if (d && d.id !== void 0) byId.set(d.id, d);
+  let n = 0;
+  for (const h of hits) {
+    // 判据一律取原始条目的 content：宽榜命中的 `content` 拼过邻居，拿它判句末问号会看串（同 F22）。
+    const src = byId.get(h.id) ?? h;
+    const body = String(src.content ?? "").replace(/^[^:]{1,20}:\s*/, "");
+    if (body.length === 0 || /[?？]\s*$/.test(body)) continue;
+    h.score = Number(h.score ?? 0) * w;
+    n += 1;
+  }
+  return n;
+}
 function search(query, docs, opts = {}) {
   // [macro-fusion 0.6.7] 一条 null 不许把整次检索打成异常（账在 `liveDocs` 上方）
   docs = liveDocs(docs);
@@ -4791,6 +4820,8 @@ function search(query, docs, opts = {}) {
       const boosted = answerTurnBoost(merged, docs, Number.isFinite(opts.answerW) ? opts.answerW : ANSWER_BOOST_W, query);
       // [macro-fusion 0.19.0 · F23] 形态先验最后一步：问句要日期/时长/数/地点时，正文带那个形状的加分。
       answerTypeBoost(boosted, query, Number.isFinite(opts.answerTypeW) ? opts.answerTypeW : ANSWER_TYPE_W);
+      // [macro-fusion 0.19.0 · F25] 问句的答案不该是另一个问句：陈述句乘 1.1（只换位、不造条目）。
+      statementPrior(boosted, docs, query, Number.isFinite(opts.statementW) ? opts.statementW : STATEMENT_W);
       return boosted
         .sort((a, b) => (Number(b.score ?? 0) - Number(a.score ?? 0)) || (Number(b.updated_at ?? 0) - Number(a.updated_at ?? 0)))
         .slice(0, k);
@@ -5949,6 +5980,8 @@ function search(query, docs, opts = {}) {
   // 位置在 `trimByBand` 之后——它只在前 k 条内部换位，不往回收里塞新条目（档位是证据强度，
   // 形态是「这条像不像答案」，两件事不该互相越权）。上下文打开时外层还会走一次深层池，那里是主战场。
   if (answerTypeBoost(outHits, query, Number.isFinite(opts.answerTypeW) ? opts.answerTypeW : ANSWER_TYPE_W) > 0) sortByScoreThenNew(outHits);
+  // [macro-fusion 0.19.0 · F25] 陈述句先验：同上，只在前 k 条内部换位。
+  if (statementPrior(outHits, docs, query, Number.isFinite(opts.statementW) ? opts.statementW : STATEMENT_W) > 0) sortByScoreThenNew(outHits);
   return outHits;
 }
 // ═══════════════ [macro-fusion 0.5.0 · P1] 换场景检索：词形桥的第二遍 ═══════════════
@@ -14307,6 +14340,10 @@ export {
   negatedOf,
   // [macro-memory 0.19.0 · W5 F4] 降权口径也导出：探针直调它做纯函数面对拍，bench/工具层共用同一份。
   applyNegationDamp,
+  // [macro-fusion 0.19.0 · F25] 陈述句先验的两个纯函数 + 系数：探针直调判「只乘陈述句」「不像提问就整段跳过」。
+  statementPrior,
+  looksLikeQuestion,
+  STATEMENT_W,
   renderHitEntries,
   searchTool,
   splitSentsOf,

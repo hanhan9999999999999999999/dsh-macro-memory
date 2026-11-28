@@ -89,6 +89,9 @@ const GUARD = ONOFF('guard', 'off')
 // `applyNegationDamp`（`search` 读 `opts.negation`）。计划 §2 F4 要求「改动前后各一档、差值同框」，
 // 所以这个参数必须存在，且默认值就是出厂默认值。
 const NEGATION = ONOFF('negation', 'on')
+// [macro-fusion 0.19.0 · F25] 陈述句先验的回滚面：`--statement=on|off`（默认 on）。
+// 关掉时 `Meow.search` 收到 `statementW: 1`，逐位退回 F23 那一版（顺序与读数都不变）。
+const STATEMENT = ONOFF('statement', 'on')
 // [macro-memory 0.19.0 · W5 F5] 会话上下文两段式的回滚面：`--context=on|off`（默认 on）。
 // 关掉时 `Meow.search` 走单段路，与 0.19.0 之前的读数逐位相同——这条是「能退回去」的唯一证据。
 // `--context-window=N` 只给实验用（默认 2，出厂的 `contextWindow` 也是 2）。
@@ -182,7 +185,7 @@ for (const sample of data) {
       if (goldAll.length === 0) continue
       gold = goldAll
     }
-    const hits = Meow.search(String(q.question ?? ''), docs, { k: Math.max(DEPTH, 1), bandKeep: false, expose: EXPOSE, emptyGuard: GUARD, negation: NEGATION, context: CONTEXT, contextWindow: CONTEXT_WINDOW })
+    const hits = Meow.search(String(q.question ?? ''), docs, { k: Math.max(DEPTH, 1), bandKeep: false, expose: EXPOSE, emptyGuard: GUARD, negation: NEGATION, context: CONTEXT, contextWindow: CONTEXT_WINDOW, statementW: STATEMENT ? undefined : 1 })
     let best = -1
     for (const g of gold) {
       const r = rankOf(hits, g)

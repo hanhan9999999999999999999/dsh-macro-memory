@@ -153,8 +153,8 @@ const scoreOf = (hits, id) => {
   const h = hits.find((x) => x.id === id)
   return h === void 0 ? null : Number(h.score)
 }
-const qaOff = Meow.search(QA_QUERY, qaDocs(QA_Q, QA_A), { k: 10, answerW: 0 })
-const qaOn = Meow.search(QA_QUERY, qaDocs(QA_Q, QA_A), { k: 10 })
+const qaOff = Meow.search(QA_QUERY, qaDocs(QA_Q, QA_A), { k: 10, answerW: 0, statementW: 1 })
+const qaOn = Meow.search(QA_QUERY, qaDocs(QA_Q, QA_A), { k: 10, statementW: 1 })
 const aOff = scoreOf(qaOff, 'D2:a')
 const aOn = scoreOf(qaOn, 'D2:a')
 const qOff = scoreOf(qaOff, 'D2:q')
@@ -164,13 +164,14 @@ ok('C16 提问轮的下一轮被加上 0.6 × 提问轮的分（只加不减）'
   `a ${aOff?.toFixed(4)}→${aOn?.toFixed(4)} / q ${qOff?.toFixed(4)}`)
 ok('C17 提问轮自己的分不动（不是两边一起抬）', qOn !== null && qOff !== null && Math.abs(qOn - qOff) < 1e-9, `${qOff?.toFixed(4)}→${qOn?.toFixed(4)}`)
 ok('C18 answerW:0 = 把这一招关掉（回滚面）',
-  same(idsOf(qaOff), idsOf(Meow.search(QA_QUERY, qaDocs(QA_Q, QA_A), { k: 10, answerW: 0 }))))
+  same(idsOf(qaOff), idsOf(Meow.search(QA_QUERY, qaDocs(QA_Q, QA_A), { k: 10, answerW: 0, statementW: 1 }))))
 
 // 三道闸：时间类问句 / 提问轮自己带日期 / 长句末尾的问号修辞 —— 都退回「没加成」那一档
+// `statementW: 1` 是同一个道理：这里量的是 F22，先把 F25 那一乘关掉，断言才不掺别的排序因子。
 const gateSame = (label, query, qBody) => {
   const docs = qaDocs(qBody, QA_A)
-  const off = Meow.search(query, docs, { k: 10, answerW: 0 })
-  const on = Meow.search(query, docs, { k: 10 })
+  const off = Meow.search(query, docs, { k: 10, answerW: 0, statementW: 1 })
+  const on = Meow.search(query, docs, { k: 10, statementW: 1 })
   ok(label, same(idsOf(on), idsOf(off)) && on.every((h, i) => Math.abs(Number(h.score) - Number(off[i].score)) < 1e-9), idsOf(on).slice(0, 3).join(','))
 }
 gateSame('C19 时间类问句整题不加成（金标常与事件同轮）', 'When did Alice teach the pottery class?', QA_Q)
@@ -203,8 +204,8 @@ const shapeDocs = () => {
   return rows
 }
 const WHENS = 'When did Bob adopt the greyhound from the shelter?'
-const whenOff = Meow.search(WHENS, shapeDocs(), { k: 10, answerTypeW: 0 })
-const whenOn = Meow.search(WHENS, shapeDocs(), { k: 10 })
+const whenOff = Meow.search(WHENS, shapeDocs(), { k: 10, answerTypeW: 0, statementW: 1 })
+const whenOn = Meow.search(WHENS, shapeDocs(), { k: 10, statementW: 1 })
 const maxWhenOff = Math.max(...whenOff.map((h) => Number(h.score)), 0)
 const DATE_IN = /\b(19\d{2}|20\d{2})\b|\b(january|february|march|april|may|june|july|august|september|october|november|december)\b/i
 const expectOf = (h) => Number(h.score) + (DATE_IN.test(String(h.content)) ? 0.25 * maxWhenOff : 0)
@@ -215,11 +216,11 @@ ok('C25 when 型问句：正文带日期的加 0.25 × 榜首分，其余一分�
   }),
   `max=${maxWhenOff.toFixed(4)} 带日期条 ${whenOn.filter((h) => DATE_IN.test(String(h.content))).length}`)
 ok('C26 answerTypeW:0 = 把这一招关掉（同一档两次逐位相同，且等于 C25 的对照）',
-  same(idsOf(whenOff), idsOf(Meow.search(WHENS, shapeDocs(), { k: 10, answerTypeW: 0 }))) &&
-  whenOff.every((h, i) => Math.abs(Number(h.score) - Number(Meow.search(WHENS, shapeDocs(), { k: 10, answerTypeW: 0 })[i].score)) < 1e-9))
+  same(idsOf(whenOff), idsOf(Meow.search(WHENS, shapeDocs(), { k: 10, answerTypeW: 0, statementW: 1 }))) &&
+  whenOff.every((h, i) => Math.abs(Number(h.score) - Number(Meow.search(WHENS, shapeDocs(), { k: 10, answerTypeW: 0, statementW: 1 })[i].score)) < 1e-9))
 // C27 普通问句（没有形态可判）→ 两档逐位相同：这一招对绝大多数题是空操作
-const shapePlainOn = Meow.search(QA_QUERY, qaDocs(QA_Q, QA_A), { k: 10 })
-const shapePlainOff = Meow.search(QA_QUERY, qaDocs(QA_Q, QA_A), { k: 10, answerTypeW: 0 })
+const shapePlainOn = Meow.search(QA_QUERY, qaDocs(QA_Q, QA_A), { k: 10, statementW: 1 })
+const shapePlainOff = Meow.search(QA_QUERY, qaDocs(QA_Q, QA_A), { k: 10, answerTypeW: 0, statementW: 1 })
 ok('C27 非形态问句两档逐位相同（对普通问句是空操作）',
   same(idsOf(shapePlainOn), idsOf(shapePlainOff)) && shapePlainOn.every((h, i) => Math.abs(Number(h.score) - Number(shapePlainOff[i].score)) < 1e-9),
   idsOf(shapePlainOn).slice(0, 3).join(','))
@@ -229,6 +230,67 @@ ok('C28 系数 0.25 与四种问句形态各只有一处',
   /const ANSWER_TYPE_W = 0\.25;/.test(engineSrc) &&
   ['ANSWER_TYPE_WHEN_Q', 'ANSWER_TYPE_DUR_Q', 'ANSWER_TYPE_NUM_Q', 'ANSWER_TYPE_WHERE_Q']
     .every((n) => (engineSrc.match(new RegExp(`const ${n} = `, 'g')) ?? []).length === 1))
+
+// ── F25：陈述句先验（问句的答案不该是另一个问句）────────────────────────────
+// 语料：同一 session 里一问一答，两条词面几乎一样，只有句末问号不同。
+const stmtDocs = () => {
+  const rows = FILLER.map((line, i) => ({ id: `D5:${i + 1}`, title: '', content: line, keywords: [], session: 'session_5' }))
+  rows.push({ id: 'D5:q', title: '', content: 'Ann: Did you go hiking last weekend?', keywords: [], session: 'session_5' })
+  rows.push({ id: 'D5:s', title: '', content: 'Ann: I went hiking last weekend with my sister.', keywords: [], session: 'session_5' })
+  return rows
+}
+const STMT_Q = 'Did Ann go hiking last weekend?'
+ok('S1 looksLikeQuestion：问号结尾与 wh/助动词开头都算提问，命令式不算',
+  Meow.looksLikeQuestion(STMT_Q) === true &&
+  Meow.looksLikeQuestion('what did Ann do last weekend') === true &&
+  Meow.looksLikeQuestion('部署脚本') === false &&
+  Meow.looksLikeQuestion('') === false &&
+  Meow.looksLikeQuestion('  ') === false,
+  `W=${Meow.STATEMENT_W}`)
+const stmtHits = [
+  { id: 'D5:s', content: 'Ann: I went hiking last weekend with my sister.', score: 2 },
+  { id: 'D5:q', content: 'Ann: Did you go hiking last weekend?', score: 2 },
+]
+const stmtDocsPure = stmtDocs()
+const stmtN = Meow.statementPrior(stmtHits, stmtDocsPure, STMT_Q, Meow.STATEMENT_W)
+ok('S2 只乘陈述句：陈述条 ×1.1，问句条一分不动',
+  stmtN === 1 && Math.abs(stmtHits[0].score - 2.2) < 1e-9 && Math.abs(stmtHits[1].score - 2) < 1e-9,
+  `改了 ${stmtN} 条 / ${stmtHits[0].score} vs ${stmtHits[1].score}`)
+const stmtHits2 = stmtHits.map((h) => ({ ...h, score: 2 }))
+const stmtSkip = Meow.statementPrior(stmtHits2, stmtDocsPure, '部署脚本', Meow.STATEMENT_W)
+ok('S3 问句不像提问就整段跳过（真库里的命令式检索不吃这一招）',
+  stmtSkip === 0 && stmtHits2.every((h) => Math.abs(h.score - 2) < 1e-9),
+  `改了 ${stmtSkip} 条`)
+const stmtHits3 = stmtHits.map((h) => ({ ...h, score: 2 }))
+ok('S4 w≤1 等于关档（回滚面是乘数，不是另一条代码路）',
+  Meow.statementPrior(stmtHits3, stmtDocsPure, STMT_Q, 1) === 0 && stmtHits3.every((h) => Math.abs(h.score - 2) < 1e-9) &&
+  Meow.statementPrior([], stmtDocsPure, STMT_Q, Meow.STATEMENT_W) === 0)
+// 端到端只验「乘到了谁身上、乘了几倍」：这两句都走 `context: false`，把上下文两段式那条路摘掉，
+// 免得 F22 的加成掺进乘积里（两段式那条路由 S5c 单独验：关档比 1.1 只是近似，因为宽榜那一份也乘过）。
+const stmtOn = Meow.search(STMT_Q, stmtDocs(), { k: 10, context: false })
+const stmtOff = Meow.search(STMT_Q, stmtDocs(), { k: 10, context: false, statementW: 1 })
+const stmtScore = (hits, id) => Number(hits.find((h) => h.id === id)?.score ?? 0)
+ok('S5 端到端（单段路）：陈述条 ×1.1、问句条 ×1，成员与关档逐位相同',
+  same([...idsOf(stmtOn)].sort(), [...idsOf(stmtOff)].sort()) &&
+  Math.abs(stmtScore(stmtOn, 'D5:s') - stmtScore(stmtOff, 'D5:s') * 1.1) < 1e-6 &&
+  Math.abs(stmtScore(stmtOn, 'D5:q') - stmtScore(stmtOff, 'D5:q')) < 1e-6,
+  `s ${stmtScore(stmtOff, 'D5:s').toFixed(3)}→${stmtScore(stmtOn, 'D5:s').toFixed(3)} / q ${stmtScore(stmtOff, 'D5:q').toFixed(3)}→${stmtScore(stmtOn, 'D5:q').toFixed(3)}`)
+// S5c 两段式那条路：开档也要按同一方向抬陈述条（宽榜的归一化会吃掉一点倍数，所以这里只看方向与序）
+const stmtCtxOn = Meow.search(STMT_Q, stmtDocs(), { k: 10 })
+const stmtCtxOff = Meow.search(STMT_Q, stmtDocs(), { k: 10, statementW: 1 })
+ok('S5c 两段式：陈述条仍被抬起（序不变，分更高）',
+  stmtScore(stmtCtxOn, 'D5:s') > stmtScore(stmtCtxOff, 'D5:s') &&
+  Math.abs(stmtScore(stmtCtxOn, 'D5:q') - stmtScore(stmtCtxOff, 'D5:q')) < 1e-6,
+  `s ${stmtScore(stmtCtxOff, 'D5:s').toFixed(3)}→${stmtScore(stmtCtxOn, 'D5:s').toFixed(3)}`)
+const stmtBig = Meow.search(STMT_Q, stmtDocs(), { k: 10, statementW: 3 })
+const stmtRank = (hits, id) => hits.findIndex((h) => h.id === id)
+ok('S5b 倍数够大时方向必须成立：陈述条翻到问句条前面',
+  stmtRank(stmtBig, 'D5:s') >= 0 && stmtRank(stmtBig, 'D5:q') >= 0 && stmtRank(stmtBig, 'D5:s') < stmtRank(stmtBig, 'D5:q'),
+  `s#${stmtRank(stmtBig, 'D5:s')} q#${stmtRank(stmtBig, 'D5:q')}`)
+ok('S6 系数 1.1 只有一处，两个纯函数都在导出表里',
+  (engineSrc.match(/const STATEMENT_W = /g) ?? []).length === 1 &&
+  /const STATEMENT_W = 1\.1;/.test(engineSrc) &&
+  /\n  statementPrior,/.test(engineSrc) && /\n  looksLikeQuestion,/.test(engineSrc))
 
 console.log(fail === 0 ? `\nALL PASS  probe-context：${pass}/${pass}` : `\nFAIL ${fail} / PASS ${pass}`)
 process.exit(fail === 0 ? 0 : 1)

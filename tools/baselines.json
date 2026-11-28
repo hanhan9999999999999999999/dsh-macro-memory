@@ -97,7 +97,7 @@
     "tools/probe-evidence.mjs": 32,
     "tools/probe-slots.mjs": 25,
     "tools/probe-negation.mjs": 17,
-    "tools/probe-context.mjs": 29,
+    "tools/probe-context.mjs": 37,
     "tools/probe-mac.mjs": 27
   },
   "ms": {
@@ -195,7 +195,7 @@
     "tools/probe-evidence.mjs": 15285,
     "tools/probe-slots.mjs": 3317,
     "tools/probe-negation.mjs": 7593,
-    "tools/probe-context.mjs": 171,
+    "tools/probe-context.mjs": 200,
     "tools/probe-mac.mjs": 128
   },
   "budgetMs": {
