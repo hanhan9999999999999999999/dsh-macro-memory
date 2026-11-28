@@ -175,17 +175,46 @@ function main() {
   fs.copyFileSync(nodeBin, binFile)
   note('复制宿主 node 二进制', true, `${(fs.statSync(binFile).size / 1048576).toFixed(1)} MB`)
 
+  const isMacTarget = target.startsWith('mac-')
+
+  if (isMacTarget && process.platform === 'darwin') {
+    // 注入会破坏原有签名，必须先摘掉；摘不掉就别往下走（半成品产物比没有更坏）
+    const unsign = spawnSync('codesign', ['--remove-signature', binFile], { encoding: 'utf8', timeout: 60000 })
+    const unsignOk = unsign.status === 0
+    note('macOS 注入前先移除原签名（codesign --remove-signature）', unsignOk, unsignOk ? '完成' : String(unsign.stderr || unsign.error || '').slice(-200))
+    if (!unsignOk) throw new Error('codesign --remove-signature 失败：无法准备 macOS 注入')
+  }
+
   const inject = spawnSync(
     'npx',
     // `--prefer-offline`：postject 一旦落进 npm 缓存，注入就该是离线的 0.8s，而不是每次
     // 都去 registry 问一遍（实测：裸 npx 70.8s，加这个参数 0.8s）。探针只给构建 240s，
     // 同机并行跑两三支时，光这一步的注册表延迟就能把构建拖到被杀，还会留下挂住的 npx 进程。
-    ['--yes', '--prefer-offline', POSTJECT, binFile, 'NODE_SEA_BLOB', blobFile, '--sentinel-fuse', SENTINEL_FUSE],
+    [
+      '--yes',
+      '--prefer-offline',
+      POSTJECT,
+      binFile,
+      'NODE_SEA_BLOB',
+      blobFile,
+      '--sentinel-fuse',
+      SENTINEL_FUSE,
+      // Mach-O 得指名段名，Linux/Windows 不受影响
+      ...(isMacTarget ? ['--macho-segment-name', 'NODE_SEA'] : []),
+    ],
     { cwd: outDir, encoding: 'utf8', shell: true, timeout: 300000 },
   )
   const injected = inject.status === 0
   note('注入（postject）', injected, injected ? '完成' : String(inject.stderr || inject.error || '').slice(-300))
   if (!injected) throw new Error('注入失败：多半是 npx 取不到 postject（离线）或产物被占用；换 --out 新目录重试')
+
+  if (isMacTarget && process.platform === 'darwin') {
+    // Apple Silicon 上未签名二进制直接被内核拒绝执行：注入后补一次临时签名
+    const adhoc = spawnSync('codesign', ['--force', '--sign', '-', binFile], { encoding: 'utf8', timeout: 60000 })
+    const adhocOk = adhoc.status === 0
+    note('macOS 注入后临时签名（codesign --force --sign -，Apple Silicon 必需）', adhocOk, adhocOk ? '完成' : String(adhoc.stderr || adhoc.error || '').slice(-200))
+    if (!adhocOk) throw new Error('codesign --sign - 失败：macOS arm64 无法直接执行未签名产物')
+  }
 
   // 打完必须自己跑一遍：能自报版本才算产物成立。
   const ver = spawnSync(binFile, ['--version'], { encoding: 'utf8', timeout: 120000 })

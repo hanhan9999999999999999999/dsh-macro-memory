@@ -39,7 +39,7 @@
 - 没有「多 agent 看到彼此」这件事的任何字段与语义。
 - 注入只有 DSH 一处；文件注入（`AGENTS.md`）与围栏规约不存在。
 - 发行面只有 npm 单包（`dsh-macro-memory`），且包名带宿主前缀。
-- mac 侧只做到路径层，二进制签名公证、launchd 策略、NFD 归一都没做。
+- mac 侧只做到路径层，二进制签名公证、launchd 策略、NFD 归一都没做。（0.19.0 已补：平台函数 / UDS 加固 / NFD→NFC / launchd+systemd+计划任务常驻 / mac 产物 ad-hoc 签名；公证仍不做，见 PLAN-MAC 与 MAC.md §4。）
 
 ---
 
@@ -448,7 +448,7 @@ meow 的 #64 保护（工作区自带非本机创建的记忆库时拒绝读写�
 
 | # | 决策 | 选项 | 默认倾向 |
 | --- | --- | --- | --- |
-| D3 | `serve` 是否默认随 `init` 起 | 否 / 是（需明确告知常驻） | 否（仍未变：`init` 不起常驻服务，`--install-agent` 还没做） |
+| D3 | `serve` 是否默认随 `init` 起 | 否 / 是（需明确告知常驻） | 否（仍未变：`init` 不起常驻服务；`--install-agent` 0.19.0 已做，但要显式传） |
 | D4 | 单文件二进制是否首版就给 | 否（P2 后）/ 是（工作量大） | **已定：给**（0.9 做了，P2-4；`tools/build-sea.mjs` + `tools/sea-entry.cjs`，92 MB 一个文件） |
 | D5 | 私有 embedding reranker | 默认关的 P2 可选 / 不做 | 不做（仍未变：词面 + 星图扩散已经够，加向量要背模型体积） |
 

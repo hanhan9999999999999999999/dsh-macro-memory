@@ -15,6 +15,11 @@
  *   macro-memory snapshot diff [s]   某份快照与现库逐项比
  *   macro-memory snapshot restore s  还原方案（默认只打印，--apply=<stamp> 才真做）
  *   macro-memory doctor              自检：引擎、库、信任、路径、四种假现场
+ *   macro-memory serve               前台单写者服务（Ctrl-C 停）
+ *   macro-memory serve --install-agent    装成用户级后台服务（launchd / systemd --user / 计划任务）
+ *   macro-memory serve --uninstall-agent  卸掉后台服务（只删服务定义，不碰记忆库）
+ *   macro-memory serve --install-agent --dry-run   只打印服务文件与命令，不写盘
+ *   macro-memory ui --open           起管理界面并交给系统默认浏览器
  *   macro-memory stats               库规模与工具清单
  *
  * 设计约束：只依赖 node 内置；不写任何全局状态；每条命令结束都关库、退出码明确
@@ -25,6 +30,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
+
+// 平台相关的动作（打开浏览器、mac 提醒）都从这一处问，不在命令里直接读宿主
+import { browserOpenSpec, isMac } from '../lib/macro/platform.js'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const PKG_ROOT = path.resolve(HERE, '..')
@@ -874,8 +882,12 @@ async function cmdDoctor(args) {
   lines.push(`  子工具：    ${stats.captured} 个被融合层收下`)
   lines.push(`  工具面：    ${eng.tools.map((t) => t.name).join('、')}`)
   lines.push(`  注入：      L0 ${eng.injection().length} 字符`)
+  // mac 上最常见的一种「命令行好好的、后台服务找不到 node」：GUI 会话的 PATH 里没有 Homebrew
+  const macPathOk = !isMac() || String(process.env.PATH ?? '').split(':').includes('/opt/homebrew/bin')
+  if (isMac()) lines.push(`  macOS：      PATH ${macPathOk ? '含 Homebrew' : '缺 /opt/homebrew/bin（GUI 启动的进程常这样）'}`)
   lines.push('')
   const problems = []
+  if (!macPathOk) problems.push('macOS 的 PATH 缺 /opt/homebrew/bin：命令行能用，但 GUI/launchd 起的服务可能找不到 node（serve --install-agent 会把完整 PATH 写进 plist）')
   if (!eng.ready.meow) problems.push('记忆引擎未就绪：多半是库打不开或迁移失败（跑 --verbose 看细节）')
   if (!eng.ready.nebula) problems.push('星图引擎未就绪：检索仍可用，只是没有关联扩散')
   if (!trust.trusted) problems.push('当前工作区未信任：写入会被拒绝（这是有意的防护）')
@@ -910,12 +922,73 @@ async function shareLite(args) {
 }
 
 /**
+ * `serve --install-agent` / `--uninstall-agent`：用户级后台常驻。
+ * 默认**不装**，只有用户显式要求才写盘；`--dry-run` 只打印服务文件与命令，零副作用。
+ */
+async function cmdServeAgent(args) {
+  const { dataDir } = await shareLite(args)
+  const { installDaemon, uninstallDaemon } = await import('../lib/core/daemon.js')
+  const dryRun = args['dry-run'] === true
+  const port = args.port === undefined ? 0 : Number(args.port)
+  const common = {
+    dataDir,
+    cwd: cwdOf(args),
+    port,
+    dryRun,
+    execPath: process.execPath,
+    entryScript: fileURLToPath(import.meta.url),
+  }
+  const fmtCmds = (spec) =>
+    [...(spec.installCmd ?? []), ...(spec.uninstallCmd ?? [])]
+      .map(([cmd, argv]) => `${cmd} ${argv.join(' ')}`)
+      .filter((line, i, all) => all.indexOf(line) === i)
+
+  if (args['uninstall-agent'] === true) {
+    const res = uninstallDaemon(common)
+    if (args.json === true) {
+      out(JSON.stringify({ dryRun: res.dryRun, kind: res.kind, servicePath: res.servicePath, removed: res.removed, stopped: res.stopped }))
+    } else if (res.dryRun) {
+      out(`（演练，没动任何东西）将卸载 ${res.kind} 服务：${res.servicePath}`)
+      for (const line of fmtCmds(res.spec)) out(`  ${line}`)
+    } else {
+      out([
+        `已卸载 ${res.kind} 服务：${res.servicePath}（文件已删=${res.removed}，进程已停=${res.stopped}）`,
+        '记忆库原样保留：只删服务定义与发现文件，一条记忆都不动。',
+      ].join('\n'))
+    }
+    process.exit(res.dryRun || res.removed || res.stopped ? 0 : 1)
+  }
+
+  const res = installDaemon(common)
+  if (args.json === true) {
+    out(JSON.stringify({ dryRun: res.dryRun, kind: res.kind, servicePath: res.servicePath, activated: res.activated, warning: res.warning }))
+  } else if (res.dryRun) {
+    out(`（演练，没写盘）将安装 ${res.kind} 服务：${res.servicePath}`)
+    out('')
+    out(res.spec.content.trimEnd())
+    out('')
+    for (const line of res.spec.installCmd.map(([cmd, argv]) => `${cmd} ${argv.join(' ')}`)) out(`  ${line}`)
+  } else {
+    out([
+      `已安装 ${res.kind} 服务：${res.servicePath}（已激活=${res.activated}）`,
+      ...(res.warning ? [`  注意：${res.warning}`] : []),
+      '',
+      '  看状态：  macro-memory share',
+      '  要卸载：  macro-memory serve --uninstall-agent',
+      '  日志：    <数据目录>/serve.log',
+    ].join('\n'))
+  }
+  process.exit(res.dryRun || res.activated ? 0 : 1)
+}
+
+/**
  * `serve`：前台常驻的单写者（PLAN 第 6 节）。
  *
- * 三件事只有它干：唯一写连接、唯一跑 dream 的、唯一打快照的。默认前台、默认不装
- * 任何常驻（LaunchAgent / 计划任务得显式 `--install-agent`，这一版还没做，明写在文档里）。
+ * 三件事只有它干：唯一写连接、唯一跑 dream 的、唯一打快照的。默认前台；
+ * 要开机自启得显式 `serve --install-agent`（launchd / systemd --user / 计划任务）。
  */
 async function cmdServe(args) {
+  if (args['install-agent'] === true || args['uninstall-agent'] === true) return cmdServeAgent(args)
   const { startServe } = await import('../lib/core/serve.js')
   const port = args.port === undefined ? 0 : Number(args.port)
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
@@ -1088,6 +1161,16 @@ async function cmdUi(args) {
         '  Ctrl-C 关掉：端口与临时服务一起消失，不留后台进程。',
       ].join('\n'),
     )
+  }
+  if (args.open === true && args.json !== true) {
+    const { spawn } = await import('node:child_process')
+    const spec = browserOpenSpec(ui.url)
+    try {
+      spawn(spec.command, spec.args, { detached: true, stdio: 'ignore' }).unref()
+      out('  已交给系统默认浏览器（--open）。')
+    } catch (err) {
+      out(`  打不开浏览器（${String(err?.message ?? err)}）：请手动复制上面那条地址。`)
+    }
   }
   const bye = async (sig) => {
     try {

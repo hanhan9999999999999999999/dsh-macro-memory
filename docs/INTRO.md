@@ -153,7 +153,7 @@ Windows 上每条写入跨毫秒，永远撞不上；Linux CI 连写三条落在
 ## 不说满的地方
 
 - `private` 挡住了检索与直读，**没挡住所有出口**：`memory_project` 面板、星图扩散、`memory_dream` 整理账仍可能露出正文。当「别顺手读别人的私事」的护栏够用，当权限边界还早一步。
-- `serve` 的 `--install-agent`（LaunchAgent / 计划任务）这一版**没做**，得手动起。
+- `serve` 的 `--install-agent`（LaunchAgent / systemd --user / 计划任务）0.19.0 做了，但**默认不装**：不传这个参数就和以前一样只跑前台（见 [MAC.md](MAC.md) §4.1）。
 - dream 的定时接管没做。
 - mac 产物的真机签名与公证、tap 仓库推送，这一版没有——脚本四步齐全（`codesign` → 自验 → `notarytool` → `staple` → `spctl`），但没有开发者账号照样能跑，只是别人第一次打开要右键「打开」。
 - CI 的真机矩阵只覆盖 ubuntu / macos / windows 的 Node 24；Node 22 不适用（`engines.node >= 24.0.0`）。

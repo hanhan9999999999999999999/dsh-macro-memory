@@ -181,7 +181,7 @@ npx -y macro-memory trust "/你的/项目目录"
 2. **「面板」在非 DSH 宿主里降级成浏览器**：`macro-memory ui` 只听 `127.0.0.1`、一次性令牌放 URL，七页一样在。它**不是第二个写者**——探到在跑的 `serve` 就借，探不到就临时起一个且不写发现文件。
 3. **hooks 是宿主能力，不是这套东西的短板**：MCP 没有「会话开始 / 结束」的回调，所以 dream 整理与快照在非 DSH 侧只能靠定时（还没做）或手动 `memory_dream`。
 
-mac / Linux 目前只做到「路径 + 探针就绪」，Windows 是真机跑过的那个。
+mac / Linux 的平台层（UDS 双通、NFD→NFC、LaunchAgent / systemd --user、产物签名）0.19.0 补齐并各有判据，但**真机 gold 复跑仍未做**：Windows 是真机跑过的那个。
 
 
 ### 0.9 起：不只是「能用了」，还得「用得踏实」
@@ -194,7 +194,7 @@ mac / Linux 目前只做到「路径 + 探针就绪」，Windows 是真机跑过
 
 4. **三种 scope 的条目，别塞进一个池子里比绝对值。** `private`（我这个 agent 的私事）、`workspace`（这个工作区的共同事实）、`global`（跨工作区都成立）的可比性完全不同，而词法分的绝对刻度受池子大小与 idf 分布支配——塞进一个池子排序，等于拿三把尺子量同一张桌子。现在按 scope 切三段**各自打分**，再用 RRF（只吃名次）融合；只有一段时一个字都不改，`rrf: false` 整个退回单池。默认对本 agent 的 `private` 给 ×1.3 偏置（`private_boost: 0` 关掉）——**代价也写在明处**：RRF 里每段第一名都从 rank 1 起算，段小就占便宜，`private` 段通常只有几条，所以它的榜首天然压过 `workspace` 的榜首；这也是偏置只取 1.3 而不是 3 的原因。
 
-5. **两个 agent 同时写，只能有一个写者。** `macro-memory serve` 起一个前台常驻的单写者：所有走这套 core 的 agent 都把它当唯一写连接（发现文件是 `<数据目录>/serve.json`，带一次性令牌），写按 FIFO 一条一个短事务，请求带 `requestId`——重发同一条 id 只算一次写。它同时也是唯一跑 dream、唯一打快照的那个。**默认不装任何常驻**（LaunchAgent / 计划任务得显式调用，这一版还没做），停掉 `serve` 就回落直连，四个命令之外的功能一条不少：`serve` 起服务、`attach` 加入共享并补交、`detach` 退回直连、`share` 看状态。服务要是被 kill，`serve.json` 还在，客户端**不偷偷自己写**——这一条落进 `pending.jsonl` 排队，回执明说「这次没写进库」，服务回来自动补交。宁可让用户多敲一次 `serve`，也不让两条连接各写一半。
+5. **两个 agent 同时写，只能有一个写者。** `macro-memory serve` 起一个前台常驻的单写者：所有走这套 core 的 agent 都把它当唯一写连接（发现文件是 `<数据目录>/serve.json`，带一次性令牌），写按 FIFO 一条一个短事务，请求带 `requestId`——重发同一条 id 只算一次写。它同时也是唯一跑 dream、唯一打快照的那个。**默认不装任何常驻**——`serve --install-agent` 才写 LaunchAgent / systemd --user / 计划任务，`--dry-run` 只打印内容、`--uninstall-agent` 只删服务定义不碰库（见 [docs/MAC.md](docs/MAC.md) §4.1），停掉 `serve` 就回落直连，四个命令之外的功能一条不少：`serve` 起服务、`attach` 加入共享并补交、`detach` 退回直连、`share` 看状态。服务要是被 kill，`serve.json` 还在，客户端**不偷偷自己写**——这一条落进 `pending.jsonl` 排队，回执明说「这次没写进库」，服务回来自动补交。宁可让用户多敲一次 `serve`，也不让两条连接各写一半。
 
 6. **看得见，才敢信。** `macro-memory ui` 开一扇窗：只听 `127.0.0.1`、端口由系统挑、一次性令牌放在 URL 里，关掉窗口进程与端口一起消失。七页——概览（三档 scope 与七层分布、注入体积、写手）、记忆（搜索 + 点 id 看全文）、星图（graph 模式扩散）、注入预览（这一轮真的会被塞进上下文的那段字）、agent（谁写过、什么时候）、共享（层 × scope 矩阵、谁是写者、队列多长）、运维（体检 / 统计 / 快照 / 整理账）。**它不是第二个写者**：界面自己不直连库，探到在跑的 `serve` 就借它，探不到就在本进程里临时起一个且**不写发现文件**——所以开着界面永远不会把一个共享服务变成两个写者，关掉界面也不会带走别人的服务。判据照这条来：`probe-ui` 里「界面写一条，另一个引擎实例下次检索立刻读到」，以及「关掉之后端口不再接受连接」。
 
@@ -220,7 +220,7 @@ npx -y macro-memory doctor
 # 结果：一切正常
 ```
 
-边界说在前面：0.8.x 交付的是「同一个引擎能被别的 agent 用起来」这一层地基；**0.9 把地基上的房子都盖了**——三档模式（`standalone` / `shared` / `readonly`）、每条记忆的 `owner` / `scope` / `visibility`、单写者 `serve` 写队列、七页本地 UI、双包 `macro-memory` + `dsh-macro-memory`、MCP 面的真机自证、能双击跑的单文件二进制、`brew install` 的 formula、三平台 CI 与「全绿才发版」，**每一件都有一支自检盯着**（见上面十一条）。还没做的都在 [`docs/PLAN-UNIVERSAL.md`](docs/PLAN-UNIVERSAL.md) 里明码写着：`serve` 的 `--install-agent`（装成 LaunchAgent / 计划任务）、dream 的定时接管、mac 产物的真机签名与公证与 tap 仓库推送、CI 的第一次真实运行记录——这几件这一版没做就是没做。
+边界说在前面：0.8.x 交付的是「同一个引擎能被别的 agent 用起来」这一层地基；**0.9 把地基上的房子都盖了**——三档模式（`standalone` / `shared` / `readonly`）、每条记忆的 `owner` / `scope` / `visibility`、单写者 `serve` 写队列、七页本地 UI、双包 `macro-memory` + `dsh-macro-memory`、MCP 面的真机自证、能双击跑的单文件二进制、`brew install` 的 formula、三平台 CI 与「全绿才发版」，**每一件都有一支自检盯着**（见上面十一条）。还没做的都在 [`docs/PLAN-UNIVERSAL.md`](docs/PLAN-UNIVERSAL.md) 里明码写着：dream 的定时接管、mac 产物的真机签名与公证与 tap 仓库推送、mac 真机六步冒烟、CI 的第一次真实运行记录——这几件这一版没做就是没做。
 
 **0.8.1 把这条路的地基补实了**：0.8.0 发到 npm 后 `npx` 其实起不来——两处断点。第一处是名字：npm 包叫 `dsh-macro-memory`、bin 叫 `macro-memory`，`npx -y macro-memory …` 会被当成「找一个叫 macro-memory 的包」，而那个包当时不存在，于是报 `'macro-memory' is not recognized`；0.8.1 的正确写法是 `npx -y -p dsh-macro-memory macro-memory mcp`（0.9 起通用包 `macro-memory` 自己上架，直接 `npx -y macro-memory mcp` 即可，本页其余命令已按 0.9 的写法）。第二处更深：`vendor/meow-memory` 里有 4 处裸名 `import` 伸进 DSH 的私有包（`@deepseek-ai/dsh-llm` × 3、`@deepseek-ai/schemastery` × 1），在本仓能跑只是因为 Node 向上解析撞见了 DSH 的 `node_modules`。0.8.1 把它们换成自带实现（`lib/core/compat/dsh-llm.js`，约 75 行）与自带整包（`vendor/schemastery` + `vendor/cosmokit`），于是**没有 node_modules 也能跑**。判据不是「本机通过」，而是裸包：把 `bin` / `lib` / `vendor` 照 `files` 白名单复制到一个空目录跑 `doctor`，引擎照样两个就绪、八个工具照样在、L0 照样 1,280 字符——这条已经钉进自检（`probe-core` 的 `C11` 与 `C12`）。0.8.0 在 npm 上已标 `deprecated`，请用 0.8.1。
 
@@ -312,7 +312,7 @@ Windows、macOS、Linux 装的是同一份包、同一套代码：**没有原生
 - **gold 是自己造的**。146 条宽池由我和主人一起写，106 条干扰是故意放的近邻。它证明「同一把尺子上变好了」，不证明「比别家强」——没跑过任何公开榜单。
 - **端到端判分是历史读数**。LoCoMo 1,540 题、deepseek-chat 判分的 71.95% 是 2026-11-20 用 0.2.x 代码跑的，与现在的版本不同口径，**不并排比较**。要新数字得重跑，那要花 token，需要主人点头。
 - **延迟是单机 p50**，不是集群基准；1,200 条库也不是「十万条也这样」的承诺。
-- **mac / Linux 只做到「路径 + 探针就绪」**，真机 gold 复跑还没做。
+- **mac / Linux 的平台层已有判据（27 条 `probe-mac`），但真机 gold 复跑还没做**；Windows 是真机跑过的那个。
 - **换说法档的边界**：桥词必须真的在库里出现过（`df > 0`）；从没人写下过的说法，它也学不到。
 - **`private` 挡住了检索与直读，没挡住所有出口**。0.9 起，别人的 `private` 条目不会进你的 `memory_search` 候选池（不占 k、不上时间轴），`memory_read` 也读不到，回执会明说「这是另一个 agent 的 private 记忆，不给你看」。但 `memory_project` 的面板、星图扩散、`memory_dream` 的整理账还没过这道滤——那几处仍可能露出正文。当「别顺手读别人的私事」的护栏够用，当权限边界还早一步。
 
@@ -341,7 +341,7 @@ Windows、macOS、Linux 装的是同一份包、同一套代码：**没有原生
 | 项 | 现在 |
 | --- | --- |
 | 版本 | 0.18.0 |
-| 自证规模 | **95 支自检 / 5,250 条可执行断言** |
+| 自证规模 | **96 支自检 / 5,277 条可执行断言** |
 | 常驻注入 | 1,280 字符（模型每轮看到的全部手册） |
 | 工具 schema | 8 个，合计 15,228 B |
 | 检索 | 2.9 ms（p50，1,200 条库；热问句不重拼索引） |

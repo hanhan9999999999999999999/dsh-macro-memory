@@ -16049,3 +16049,25 @@ score += 0.25 × 榜首分      // ANSWER_TYPE_W = 0.25，用榜首分做单位
 **试过没采**：`why` 型（见上表）；把系数按类型分档（when 0.3 / 其余 0.15）——比统一 0.25 高 0.06pt，但等于给每类各留一个魔数，换语料没人知道该调哪个；把形态判据扩到「答案里必须有专名」（who 型）——两边都满，纯加噪。
 
 **能红**：`probe-context` 的 C25–C28。C25 逐条对账「带形状的加分正好是 0.25 × 榜首分、其余一分不动」；C26 `answerTypeW: 0` 逐位退回；C27 普通问句（`Who taught the pottery class…`）两档逐位相同——钉住「对绝大多数题是空操作」这条纪律；C28 系数与四种问句形态在源码里各只出现一处。把 `0.25` 改成 `0.5` → C25/C28 红；把 `answerShapeOf` 里 `when` 那行删掉 → C25 红（带日期的加分没了）；把 `answerTypeW: 0` 从递归那两路删掉 → C25 的幅度断言红（加了两遍）。
+
+### PLAN-MAC · mac 适配（0.19.0；把旧版基座的同类改动按当前代码重做）
+
+**起点**：参考树 `macro memory 0.4mac适配改版\dsh-macro-memory-main` 与当前仓逐文件比对后，只有两份文件是它独有（`lib/core/daemon.js`，外加一支专测 daemon 的探针；本仓未收那支探针，判据直接并进 `probe-mac`），其余 mac 相关文件两树都有但内容有差。所以这一轮不是「搬文件」，是**按当前版本的 serve/client/trust/engine 重做同等能力**——旧版的 `serve` 还没有 UDS 双通、`bin` 还没有 `ui` 子命令，照抄会把这些年补的判据一起退回去。
+
+**M1 平台函数**：`lib/macro/platform.js` 补 `isMac` / `isLinux` / `currentArch` / `udsMaxPathBytes` / `normalizePathNFC` / `browserOpenSpec` / `macGuiPath`。纪律不变：`process.platform` 与 `process.arch` 仍只许出现在这一个文件（`probe-platform` 的 P 段与 `probe-mac` 的 M1 各钉一次）。`macGuiPath` 的默认前缀是 `/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`，调用方 PATH 接在后面并去重——launchd 起的进程拿到的是 GUI 会话 PATH，通常短到找不到 `node`。
+
+**M2 UDS 加固**：建 socket 前先量 `Buffer.byteLength(path,'utf8')`，mac 的 `sun_path` 只有 **104** 字节（Linux 108），超了就不建、只留 TCP，并把 `socketSkipped: 'too-long'` 写进 `serve.json`——不写这一格，用户只会看到「服务起不来」。建成后 `chmod 0o600`；关闭时 `closeIdleConnections/closeAllConnections`，否则 `close()` 会被空闲连接吊住。客户端发现文件改「写 `.tmp` → `rename` → 非 Windows `chmod 0600`」；`request()` 拆成 `requestOnce`，UDS 失败只对 7 个「这条通道不存在」的码回退 TCP（`ENOENT/ECONNREFUSED/EACCES/ENOTSOCK/EPERM/EINVAL/ENAMETOOLONG`），业务错照抛——把 `ECONNRESET` 也塞进去就会把「服务写了一半崩了」静默重试成两份。
+
+**M3 NFC**：`trust.js` 的 `normalizeWorkspacePath` 与 `engine.js` 五处工作区键统一 `.normalize('NFC')`。mac 的 APFS 给 NFD，同一目录在 Finder 与 shell 里是两种字面，不归一就会算出两个信任键、两个库。
+
+**M4 常驻**：新增 `lib/core/daemon.js`（331 行量级，纯函数 `daemonSpec` 可推演三平台）：mac `~/Library/LaunchAgents/io.macro-memory.serve.plist`（`RunAtLoad` + `KeepAlive.SuccessfulExit=false` + 日志进数据目录 + `PATH=macGuiPath()`）、linux `~/.config/systemd/user/macro-memory-serve.service`（`Restart=on-failure`、`StandardOutput=append:`）、win `<dataDir>/serve-launcher.vbs` + `schtasks /SC ONLOGON`。**默认不装**；`--dry-run` 只打印内容一个字节不写；`MACRO_MEMORY_DAEMON_SKIP_OS=1` 让「装」只落文件不激活（探针就靠它）；`--uninstall-agent` 删服务定义与 `serve.json`/`serve.sock`，**绝不删记忆库**。SEA 产物里起服务要用 `process.execPath`（引导器把真身写进 `MACRO_MEMORY_SEA_BIN`），否则会变成「node + 临时目录里解出来的脚本」，重启后临时目录一清就失效。
+
+**M5 产物链**：`build-sea.mjs` 的 mac 目标三步——注入前 `codesign --remove-signature`（不摘，postject 改不动已签名 Mach-O）、postject 带 `--macho-segment-name NODE_SEA`、注入后 `codesign --force --sign -`（Apple Silicon 上未签名二进制直接被杀）。`sea-entry.cjs` 的临时目录按 `uid` 分家（共享 `/tmp` 的多用户 mac），先解到 `.tmp-<pid>-<ts>` 再整体 `rename`，并写一层 `_sea_boot.cjs` 把 `import(file://…)` 转发到正常 ESM 加载路径（Node 26 的 SEA 上下文直接 import 文件 URL 会 `ERR_UNKNOWN_BUILTIN_MODULE`）。
+
+**判据**：新建 `tools/probe-mac.mjs`，M1–M5 五本账 **27 条**，每本都带阴性对照（判据对着故意写坏的样本必须判红），全部在 Windows 上跑——不需要一台 mac 就能证明「推演成立」。同轮无回归：`probe-platform 23/23`、`probe-serve 17/17`、`probe-share 23/23`、`probe-ui 12/12`、`probe-core 30/30`。`check-all` 95 支 / 5,250 条 → **96 支 / 5,277 条**；`verify` 的 MT068 计数同轮更新（README、EVAL-CLAIMS）。
+
+**踩坑留档**：①改 `serve.js` 时 `old_string` 把 TCP `listen` 与 `const url` 一起吞了，`new_string` 没带回，运行期才炸 `url is not defined`——大段替换后必须回读那一段；②`check-all` 里新探针的描述写成 0.20.0，可 CHANGELOG 的里程碑是 0.19.0，`verify` 与文档门牌会各说一套，版本号只认 `package.json` 与 CHANGELOG 两处；③doctor 的「脚本缺文档出处」是**扫 `tools/*.mjs` 逐个在 `docs/INTERNAL.md` 里找出处**，新探针不写这一节就一直是 WARN（WARN 不计失败，但会掩盖真的漏记）。
+
+**没做**：公证（notarization）与 Developer ID 签名——ad-hoc 签名够本机跑，分发仍要 `notarytool` + 证书；`serve` 仍不默认常驻；不改 `PATH` / shell rc；**没有 mac 真机读数**，六步真机冒烟清单在 `docs/MAC.md` §8，做完才算「mac 已验」。
+
+**能红**：`probe-mac` 的 M1–M5 各有一条阴性对照；`mutate-probe` 新增 `MAC1–MAC8` 八条变异（UDS 上限记成同一个数 / GUI PATH 丢 Homebrew / 不量字节直接 listen / 回退码表少 ENOENT / 信任键不归一 / plist 不写 RunAtLoad / 注入不带 NODE_SEA 段名 / 临时目录不分 uid），每条都会让对应断言判红。

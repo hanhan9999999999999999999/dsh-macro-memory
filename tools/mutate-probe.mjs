@@ -57,6 +57,16 @@ const TARGETS = [
   // 代码「看起来」都还正常跑，是回执的形状变了。
   { file: 'vendor/meow-memory/lib/index.js', probe: 'tools/probe-band-switch.mjs' },
   { file: 'vendor/meow-memory/lib/index.js', probe: 'tools/probe-empty-guard.mjs' },
+  // 第九支守卫：mac 适配账（0.20.0 · PLAN-MAC）。这一支要抓的错法是「在 Windows 上看着全对」——
+  // 平台分支推演错了、UDS 上限记成同一个数、回退码表少一个、卸载把库一起删，都只有判据能抓。
+  { file: 'lib/macro/platform.js', probe: 'tools/probe-mac.mjs' },
+  { file: 'lib/core/serve.js', probe: 'tools/probe-mac.mjs' },
+  { file: 'lib/core/client.js', probe: 'tools/probe-mac.mjs' },
+  { file: 'lib/core/trust.js', probe: 'tools/probe-mac.mjs' },
+  { file: 'lib/core/engine.js', probe: 'tools/probe-mac.mjs' },
+  { file: 'lib/core/daemon.js', probe: 'tools/probe-mac.mjs' },
+  { file: 'tools/build-sea.mjs', probe: 'tools/probe-mac.mjs' },
+  { file: 'tools/sea-entry.cjs', probe: 'tools/probe-mac.mjs' },
 ]
 
 /**
@@ -68,6 +78,62 @@ const TARGETS = [
  *   repl  替换后的坏代码
  */
 const MUTANTS = [
+  {
+    id: 'MAC1',
+    file: 'lib/macro/platform.js',
+    why: 'UDS 上限两个平台记成同一个数（mac 上超长路径不再被提前拦住）',
+    find: "  return platform === 'darwin' ? 104 : 108",
+    repl: "  return platform === 'darwin' ? 108 : 108",
+  },
+  {
+    id: 'MAC2',
+    file: 'lib/macro/platform.js',
+    why: 'GUI PATH 丢了 Homebrew 目录（launchd 起的服务找不到 node，命令行却一切正常）',
+    find: "    '/opt/homebrew/bin',\n    '/opt/homebrew/sbin',\n",
+    repl: "    '/usr/local/bin',\n",
+  },
+  {
+    id: 'MAC3',
+    file: 'lib/core/serve.js',
+    why: '不量 sun_path 字节直接 listen（mac 上超 104 字节必然失败，却报成「服务起不来」）',
+    find: "Buffer.byteLength(candidateSock, 'utf8') >= udsMaxPathBytes()",
+    repl: 'Buffer.byteLength(candidateSock, \'utf8\') >= 1e9',
+  },
+  {
+    id: 'MAC4',
+    file: 'lib/core/client.js',
+    why: '回退码表少了 ENOENT（socket 被删后客户端死死卡在 UDS 上，TCP 明明通）',
+    find: "new Set(['ENOENT', 'ECONNREFUSED', 'EACCES', 'ENOTSOCK', 'EPERM', 'EINVAL', 'ENAMETOOLONG'])",
+    repl: "new Set(['ECONNREFUSED', 'EACCES', 'ENOTSOCK', 'EPERM', 'EINVAL', 'ENAMETOOLONG'])",
+  },
+  {
+    id: 'MAC5',
+    file: 'lib/core/trust.js',
+    why: '信任键不归一 NFC（同一个工作区在 mac 上算出两个键、库分家）',
+    find: "  return String(p).normalize('NFC').replace(/\\\\/g, '/')",
+    repl: "  return String(p).replace(/\\\\/g, '/')",
+  },
+  {
+    id: 'MAC6',
+    file: 'lib/core/daemon.js',
+    why: 'plist 不写 RunAtLoad（装了服务但登录后不会自己起，用户以为装好了）',
+    find: "    '    <key>RunAtLoad</key>',\n    '    <true/>',\n",
+    repl: '',
+  },
+  {
+    id: 'MAC7',
+    file: 'tools/build-sea.mjs',
+    why: 'mac 注入不带 NODE_SEA 段名（Mach-O 段写错位置，产物一执行就崩）',
+    find: "      ...(isMacTarget ? ['--macho-segment-name', 'NODE_SEA'] : []),\n",
+    repl: '',
+  },
+  {
+    id: 'MAC8',
+    file: 'tools/sea-entry.cjs',
+    why: '临时目录不按 uid 分家（多用户 mac 上第一个人解完，第二个人读不到也写不进）',
+    find: "  const uid = typeof process.getuid === 'function' ? '-u' + process.getuid() : ''\n  const base = join(tmpdir(), 'macro-memory-sea-' + stamp + uid)",
+    repl: "  const base = join(tmpdir(), 'macro-memory-sea-' + stamp)",
+  },
   {
     id: 'M1',
     file: 'tools/bench-locomo.mjs',

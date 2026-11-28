@@ -7,6 +7,12 @@
 
 > **0.19.0 里程碑（开发中）**：命中第一次**说得清**——同一条记忆被取上来，回执会交代是哪几个词把它捞上来的。
 >
+> **0.19.0 · mac 适配（PLAN-MAC，M1–M6）**：把「参考旧版基座做过的 mac 适配」按同等能力落进当前版本，只借思路不拷文件。六件事：①`lib/macro/platform.js` 补 7 个平台函数（`isMac` / `isLinux` / `currentArch` / `udsMaxPathBytes`（darwin 104、linux 108）/ `normalizePathNFC` / `browserOpenSpec` / `macGuiPath`），平台事实仍只出自这一个文件；②`serve` 建 UDS 前量 `sun_path` 字节、超长只留 TCP 并把 `socketSkipped` 写进发现文件、socket 权限 `0600`、关闭时踢空闲连接；③客户端发现文件改「tmp → rename → 0600」，UDS 连不上按 7 个回退码回退 TCP（业务错不吞）；④信任键与引擎五处工作区键统一 `NFC`（mac 的 APFS 给 NFD，不归一会库分家）；⑤新增 `lib/core/daemon.js`：`serve --install-agent` 按平台写 launchd plist / systemd --user unit / 计划任务 VBS，`--dry-run` 零副作用，`--uninstall-agent` 只删服务定义与发现文件、**绝不删库**；`ui --open` 交给系统浏览器；`doctor` 多一行 mac PATH 体检；⑥产物链三步（注入前 `codesign --remove-signature`、postject 带 `--macho-segment-name NODE_SEA`、注入后 `codesign --force --sign -`）+ SEA 引导器临时目录按 uid 分家、CJS 垫片转发 ESM。
+>
+> 读数：`tools/probe-mac.mjs` **27/27**（M1–M5 五本账，每本带阴性对照，全部在 Windows 上跑）；同轮无回归——`probe-platform 23/23`、`probe-serve 17/17`、`probe-share 23/23`、`probe-ui 12/12`、`probe-core 30/30`。`serve --install-agent --dry-run` 真跑一遍确认一个字节不写、`doctor` 退出码 0。
+>
+> **仍然没有 mac 真机读数**：这一轮补的是「平台层代码 + 可推演的判据」，不是「在 mac 上跑过」。真机六步冒烟清单写在 `docs/MAC.md` §8，做完才算「mac 已验」。
+>
 > **0.19.0 W5 · F5 命中词**：分档只回答「强/中/弱」，不回答「凭什么」。现在每条命中后面多一行 `命中词：部署脚本、回滚、rsync`，词按问句顺序、最多 6 个，且**必须真长在这条记忆的标题/正文/关键词里**。
 >
 > 为什么不用现成的 `tokenize()`：汉字走二元组，`部署脚本` 会被切成 `部署` / `署脚` / `脚本`——`署脚` 是跨词碎片，印出来像 bug。改成在问句原串上做**最长前缀匹配**（12 字起逐字回退，命中整段就推过去），既不留碎片，也不会凭空造词。
