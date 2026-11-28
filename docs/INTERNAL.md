@@ -16071,3 +16071,17 @@ score += 0.25 × 榜首分      // ANSWER_TYPE_W = 0.25，用榜首分做单位
 **没做**：公证（notarization）与 Developer ID 签名——ad-hoc 签名够本机跑，分发仍要 `notarytool` + 证书；`serve` 仍不默认常驻；不改 `PATH` / shell rc；**没有 mac 真机读数**，六步真机冒烟清单在 `docs/MAC.md` §8，做完才算「mac 已验」。
 
 **能红**：`probe-mac` 的 M1–M5 各有一条阴性对照；`mutate-probe` 新增 `MAC1–MAC8` 八条变异（UDS 上限记成同一个数 / GUI PATH 丢 Homebrew / 不量字节直接 listen / 回退码表少 ENOENT / 信任键不归一 / plist 不写 RunAtLoad / 注入不带 NODE_SEA 段名 / 临时目录不分 uid），每条都会让对应断言判红。
+
+### PLAN-HISTORY · 合并也要留底（0.19.0，H1–H4）
+
+**起点**：四条改动路径里只有 `memory_update` 有退路（`lib/macro/revisions.js` 的 `memory_revisions`，`REVISION_KEEP = 3`）。`memory_remember` 命中合并时，`applyMerge(db, level, merged, asked)` 在 `holdContent = shrink && !asked.overwrite` 为假的情况下直接 `patch.content = asked.content` + `db.update(...)`，旧正文没有任何物理留存——回执只印「内容已替换（78 字 → 67 字，重复度 85%）」。版本迭代期措辞更新最频繁，于是「想找以前版本的说法」在库层面根本无解。
+
+**H1/H2 留底**：`vendor/meow-memory/lib/index.js` 新增 `REVISION_TABLE` / `REVISION_KEEP = 3` / `ensureRevisionTable(db)` / `saveRevisionRow(db, row)`（同版不重复记，INSERT 后 `id DESC LIMIT 3` 清理，返回 kept 条数）。`applyMerge` 在 `db.update` **之前**算 `revKept`：`!holdContent && patch.content !== oldContent` → `saveRevisionRow(..., reason: 'merge-overwrite')`，整段 try/catch 归 0——**留底失败不许挡写入**。替换分支回执加「旧正文留底了（能退 N 版：`memory_update(restore:1)` 就是它）」；留底失败则明说「这次没留成底，要保留旧说法就先把旧正文抄一份」。
+
+**H3 单一出口**：建表原先在宏层 `revisions.js` 有一份 DDL，合并路径再抄一份就是两处漂移。现在 `readyDb` 改调 `Meow.ensureRevisionTable(db)`，本地 `DDL`/`DDL_INDEX` 常量删掉；导出表在 `MemoryDb,` 之后加四个名字。
+
+**H4 判据**：`tools/probe-merge.mjs` 新增 H1–H5（原 25 条 → 30 条）。H1 旧正文进表且 reason 对；H2 回执说清；H3 soul 层连改四次只留 3 版；H4 与当前正文逐字相同的合并不再记一版；**H5 阴性对照**——对同一行直接 `db.update` 绕过合并路径，留底数不变。H5 是尺子本身：它要是红了，说明 H1–H3 量到的可能只是建表默认值。踩坑：H5 初版拿 `level: 'lesson'` 造新行，撞上 M1 的同一句 `LONG` 直接被合并进去、反而留了一版底（判据自己踩坑），改成「对已有 c2 行直接 `db.update`」才干净。
+
+**没做**：版本档（插件版本一变，整库 `vacuumInto` 到 `history/versions/`，不参与滚动 7 份的清理）与它的读口——写在 `docs/PLAN-HISTORY.md` §4 的 H5/H6，下一段做。
+
+**能红**：H5 阴性对照覆盖「判据恒真」这一类假绿；`probe-merge` 的 M3/M4 原样保留，改坏 `holdContent` 判别会让 M3 立刻红。

@@ -8220,6 +8220,48 @@ function foldNearDupes(hits, byId) {
 // 现在合并只做加法：关键词取并集、归属冲突不动、内容变短且非逐字默认不换（overwrite: true 才换），
 // 回执逐项说清「并了什么、换了什么、为什么没换」。
 // 这段故意放在工具字面量外面：probe-toolsize 按源码切片量字面量体积，说明书式的长句不该算进膨胀。
+// [macro-memory 0.19.0 · PLAN-HISTORY] 合并会**换掉正文**（M4 的 overwrite、M5 的变长），
+// 而旧正文是「这个项目当时怎么说的」——版本迭代期最贵的就是它。所以换之前先留底：
+// 一是库里的 `memory_revisions` 就是干这个的（`memory_update(restore:N)` 读它），
+// 二是留底失败绝不许挡住写入（留底是保险，不是前置条件）。
+const REVISION_TABLE = "memory_revisions";
+const REVISION_KEEP = 3;
+function ensureRevisionTable(db) {
+  db.p(`CREATE TABLE IF NOT EXISTS ${REVISION_TABLE} (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  memory_id TEXT NOT NULL,
+  level TEXT,
+  title TEXT,
+  content TEXT NOT NULL,
+  reason TEXT,
+  saved_at INTEGER NOT NULL
+)`).run();
+  db.p(`CREATE INDEX IF NOT EXISTS ${REVISION_TABLE}_memory_id ON ${REVISION_TABLE}(memory_id)`).run();
+}
+function saveRevisionRow(db, row) {
+  const want = String(row?.id ?? "").trim();
+  const body = String(row?.content ?? "");
+  if (want === "" || body === "") return 0;
+  ensureRevisionTable(db);
+  const newest = db.p(`SELECT content FROM ${REVISION_TABLE} WHERE memory_id = ? ORDER BY id DESC LIMIT 1`).get(want);
+  if (newest && String(newest.content ?? "") === body) {
+    const same = db.p(`SELECT COUNT(*) AS n FROM ${REVISION_TABLE} WHERE memory_id = ?`).get(want);
+    return Number(same?.n ?? 0);
+  }
+  db.p(`INSERT INTO ${REVISION_TABLE} (memory_id, level, title, content, reason, saved_at) VALUES (?,?,?,?,?,?)`).run(
+    want,
+    String(row?.level ?? ""),
+    String(row?.title ?? ""),
+    body,
+    String(row?.reason ?? ""),
+    Date.now(),
+  );
+  db.p(
+    `DELETE FROM ${REVISION_TABLE} WHERE memory_id = ? AND id NOT IN (SELECT id FROM ${REVISION_TABLE} WHERE memory_id = ? ORDER BY id DESC LIMIT ${REVISION_KEEP})`,
+  ).run(want, want);
+  const kept = db.p(`SELECT COUNT(*) AS n FROM ${REVISION_TABLE} WHERE memory_id = ?`).get(want);
+  return Number(kept?.n ?? 0);
+}
 function applyMerge(db, level, merged, asked) {
   const kwOld = Array.isArray(merged.keywords) ? merged.keywords : [];
   const kwUnion = [];
@@ -8242,6 +8284,14 @@ function applyMerge(db, level, merged, asked) {
   if (asked.subcategory && level === "project") patch.subcategory = asked.subcategory;
   if (asked.goal && level === "topic") patch.goal = asked.goal;
   if (level === "lesson" && asked.corrected) patch.corrected = 1;
+  let revKept = 0;
+  if (!holdContent && patch.content !== oldContent) {
+    try {
+      revKept = saveRevisionRow(db, { id: merged.id, level, title: merged.title, content: oldContent, reason: "merge-overwrite" });
+    } catch {
+      revKept = 0;
+    }
+  }
   db.update(level, merged.id, patch);
   const parts = [];
   parts.push(kwAdded.length > 0
@@ -8254,6 +8304,11 @@ function applyMerge(db, level, merged, asked) {
     parts.push(`内容按这次给的存（与旧条目 ${oldContent.length} 字基本逐字相同）`);
   } else {
     parts.push(`内容已替换（${oldContent.length} 字 → ${asked.content.length} 字，重复度 ${Math.round(sim * 100)}%）`);
+    if (revKept > 0) {
+      parts.push(`旧正文留底了（能退 ${revKept} 版：memory_update(restore:1) 就是它）`);
+    } else {
+      parts.push("旧正文这次没留成底（留底表写不进去），要保留旧说法就先把旧正文抄一份");
+    }
   }
   if (projKept) {
     parts.push(`归属没改：这条原属「${projOld}」，这次给的是「${asked.project}」——合并不会搬走归属，要换归属请先归档再重写`);
@@ -14223,6 +14278,12 @@ export {
   MAX_REINJECT_PROJECTS,
   MAX_REINJECT_WRITTEN,
   MemoryDb,
+  // [macro-memory 0.19.0 · PLAN-HISTORY] 留底表的建表与写入只有这一个出口：
+  // 宏层 revisions.js 与合并路径共用它，免得同一张表在两地各写一份 DDL 越走越远。
+  ensureRevisionTable,
+  saveRevisionRow,
+  REVISION_TABLE,
+  REVISION_KEEP,
   PLUGIN_SOURCE,
   PROJECT_SUBCATEGORIES,
   verdictOf,

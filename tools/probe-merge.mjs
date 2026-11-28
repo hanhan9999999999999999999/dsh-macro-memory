@@ -164,6 +164,37 @@ check(
   `${(row(rowA.id)?.keywords ?? []).length} vs ${(rowOld?.keywords ?? []).length}`,
 )
 
+// ── H：合并换正文之前要留底（0.19.0 · PLAN-HISTORY）────────────────────────
+// 为什么单独一段：M4/M5 证明「换得对」，但换下去的那一版**去哪了**以前没人问。
+// 版本迭代期最贵的信息恰恰是旧版本的说法，所以这一段只量「旧正文还在不在」。
+const revRows = (id) => {
+  try {
+    return db.p(`SELECT content, reason FROM memory_revisions WHERE memory_id = ? ORDER BY id DESC`).all(id)
+  } catch {
+    return []
+  }
+}
+const revC = revRows(c2.id)
+check('H1 合并换掉的旧正文进了留底表（reason=merge-overwrite）', revC.length >= 1 && revC[0]?.content === LONG && revC[0]?.reason === 'merge-overwrite', `${revC.length} 版 / ${String(revC[0]?.content ?? '').length} 字`)
+check('H2 回执要说出来（留底了几句、怎么退回去）', /旧正文留底了/.test(String(c2.note ?? '')) && String(c2.note ?? '').includes('restore:1'), flat(c2.note).slice(0, 140))
+
+const s1 = await call('memory_remember', { content: LONG, level: 'soul', keywords: ['部署', '备份'], importance: 2, project: '全局' })
+for (let i = 1; i <= 4; i += 1) {
+  await call('memory_remember', { content: `${LONG}，第 ${i} 版补充。`, level: 'soul', keywords: ['部署'], importance: 2, project: '全局', overwrite: true })
+}
+check('H3 连改四次只留 3 版（留底有上限，不是流水账）', revRows(s1.id).length === 3, `${revRows(s1.id).length} 版`)
+
+const beforeSame = revRows(s1.id).length
+const sameNow = row(s1.id)?.content ?? ''
+await call('memory_remember', { content: sameNow, level: 'soul', keywords: ['部署'], importance: 2, project: '全局', overwrite: true })
+check('H4 与当前正文逐字相同的合并不再记一版（同版不重复留）', revRows(s1.id).length === beforeSame, `${beforeSame} → ${revRows(s1.id).length}`)
+
+// H5 阴性对照：同一行（c2 已有 1 版留底）改用 db.update 直接改正文，留底数不变——
+// 说明判据量的是「合并这条路」，不是「表里恰好有东西」。
+const beforeDirect = revRows(c2.id).length
+db.update('rules', c2.id, { content: `${SHORT}（直接被改）` })
+check('H5 阴性对照：直接 db.update（绕过合并路径）不会留底', beforeDirect === 1 && revRows(c2.id).length === beforeDirect, `${beforeDirect} → ${revRows(c2.id).length}`)
+
 // ── M8：参数面 —— schema 与三语文案 ───────────────────────────────────────
 const remember = T.get('memory_remember')
 const prop = remember?.parameters?.properties?.overwrite
