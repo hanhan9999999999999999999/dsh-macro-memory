@@ -13,8 +13,8 @@
 |---|---|---|---|
 | F3 邻居打包 | 命中 ±1 同 session 邻居进回执，标「上下文」 | **已发**（0.6.x）：`lib/macro/neighbor.js`，`neighborBlockOf()` 在 `:621` | `tools/probe-neighbor.mjs` 133 条 |
 | F13 摘要层 | 超阈值条目给摘要，正文走 `memory_read` | **已发**（0.6.40）：`probe-digest` 36 条 | `tools/probe-digest.mjs` |
-| F5 命中词 | 每条回执挂 `命中词：X、Y` | **缺**：`matched` 在 `lib/` 零命中 | 新 `probe-hitwords.mjs` |
-| F14 证据计数 | 命中行加 `· 证据 N`（活跃入度，0 也显示） | **缺**：`evidence` 零命中，无 degree 取数 | 新 `probe-evidence.mjs` |
+| F5 命中词 | 每条回执挂 `命中词：X、Y` | **已落**（0.19.0）：引擎 `hitWordsOf()` + 宏层融合榜两处渲染；`probe-hitwords` 18 条 | `tools/probe-hitwords.mjs` |
+| F14 证据计数 | 命中行加 `· 证据 N`（度数，0 也显示） | **已落**（0.19.0）：`nebula_stats(ids=[…])` 批量取 + `lib/macro/evidence.js`；`probe-evidence` 32 条 | `tools/probe-evidence.mjs` |
 | F4 否定识别 | `不/没/别/未/never/not` 紧邻命中词 → 降权并打标 | **缺**：`negated` 零命中 | 新 `probe-negation.mjs` |
 | F2 时间锚 | 「最早/第一次/去年」vs「最近/刚才/上次」两种时间意图 | **缺**：macro 层无时间词逻辑（`最早` 只出现在 dreamledger 的趋势文案） | 新 `probe-timeanchor.mjs` |
 | F1 写入端四槽位 | 主体/事件/时间/结论，**只对新写入生效** | **缺**：无槽位结构 | 新 `probe-slots.mjs` |
@@ -31,11 +31,12 @@
 - **契约**：`matched: string[]`，最多 6 个；仅在 `explain` 打开或显式 `hitWords` 时出现（默认跟随 `explain`，不额外开开关）。
 - **能红**：把问句换成库里没有的词 → `matched` 必须是空数组且整行不出现「命中词」；把过滤去掉 → 会出现「命中词：的」这种虚词，判据按虚词黑名单（的/了/是/在/我/你）直接失败。
 
-### F14 证据计数（读侧，不加写入成本）
-- **取数**：星图活跃边的入度，走 `memory_link(action='path')` 同源数据（`lib/macro/links.js`），**不**为每条命中单独建查询——先在批量召回里一次取回 `Map<id, degree>`。
-- **落点**：命中行尾 ` · 证据 N`；`0` 也显示（这是「这条还孤立着」的信息）。
-- **契约**：`evidence: number`（≥0），默认开，开关 `evidenceCount`。
-- **能红**：造两条互相连线的记忆，A 的入度必须 ≥1 且与 `memory_link(path)` 报的边数一致；把取数改成硬编码 0 → 判据失败。
+### F14 证据计数（✅ 0.19.0 已落；做法与计划不同，记在这里）
+- **取数**：计划写的是「走 `memory_link(path)` 同源数据」，实做改成了 `nebula_stats(ids=[…])` 的**一次批量**回执（`- <id> · 连接 N`，按行解析成 `Map<id,度>`，见 `lib/macro/evidence.js`）。
+  改道理由：nebula 没有批量度数的现成入口，而 `tools/probe-sea.mjs` 的 S7b 把工具总数钉死为 8 个、不许新增工具；`nebula_inspect` 是单条一问，k 条命中就是 k 次往返。给 `nebula_stats` 加一个可选 `ids` 参数是唯一「不新增工具、也不逐条查」的位置。
+- **落点**：融合榜本地命中行尾 ` · 证据 N`（`lib/macro/fusion.js` 的 `fusedText({ degrees })`）；`0` 也显示，取不到（星图没接上 / 这条还没入图）**一个字不加**——把「这次没算」印成 0 就是编数字。
+- **契约**：`evidence` 呈现在头行文本里（不进 hits 的结构化字段：那是引擎的 rec，宏层只负责说人话），默认开，开关 `evidenceCount`（`MACRO_DEFAULTS` 与 `Config` 都在，走 `loader/volatile-update` 热更新可切）。
+- **能红**：造两条互相连线的记忆，A 的度数必须 ≥1 且与 `memory_link(path)` 报的边数一致；把 `fetchDegrees` 写死返回空 Map → 4 条断言同时红；逐条查 → 「一次检索只问一次星图」红；`degreeFor` 把「查不到」当 0 → E8b 红；拿度数去算分 → E7 红。
 
 ### F4 否定识别（动权重，需双读数）
 - **规则**：命中词前一字（或前 2 字跨空白）落在 `不/没/别/未/无/never/not/n't` → 该命中打 `negated: true`，分数乘 0.85（参数集中在一个常量）；打标在文案里表现为「含否定」。
@@ -90,7 +91,7 @@
 
 ## §6 交付物
 
-- 代码：`lib/macro/defs/search.js`（F5/F14/F4/F2）、`lib/macro/defs/remember.js` + `lib/macro/contract.js`（F1）、新增 `lib/macro/hitwords.js` 与 `lib/macro/timeanchor.js` 两个纯函数模块（可单测）。
+- 代码：`lib/macro/defs/search.js`（F5/F14/F4/F2）、`lib/macro/defs/remember.js` + `lib/macro/contract.js`（F1）、新增 `lib/macro/evidence.js`（F14，已落）与 `lib/macro/timeanchor.js` 两个纯函数模块（可单测）；F5 的取数落在引擎侧（`vendor/meow-memory/lib/index.js` 的 `hitWordsOf()`），宏层只负责印。
 - 探针：`tools/probe-hitwords.mjs`、`probe-evidence.mjs`、`probe-negation.mjs`、`probe-timeanchor.mjs`、`probe-slots.mjs`。
 - 文档：`docs/RECALL-SCHEMA.md` §6 回填实现值、`docs/CHANGELOG.md` 0.19.0 块、`docs/INTERNAL.md` 技术流水账、`docs/PLAN-COMMERCIAL.md` §6 的 W5 行标 ✅。
 - 自检：`check-all` 从 90 支增到 95 支，断言数按各探针实测累加（不预填数字）。

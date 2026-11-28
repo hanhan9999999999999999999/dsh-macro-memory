@@ -15862,3 +15862,27 @@ M53/M54 一开始就漏网过一次，原因与 0.16.0 的 M49/M52 同源：**�
 **附带修掉的一处网络依赖**：`tools/probe-sea.mjs` 在全量轮里超时被杀（>136s，基线 33.9s），单跑 301s 后 S2 失败、S8 因没有 `SHA256SUMS.txt` 直接抛 ENOENT。根因不在产物本身，而在 `tools/build-sea.mjs:179` 的注入步骤用裸 `npx --yes postject@1.0.0-alpha.6`：每次都去 registry 问一遍元数据。实测同一台机器 **裸 npx 70.8s / 加 `--prefer-offline` 0.8s**（包已在 npm 缓存里）。探针只给构建 240s，同机并行跑几支时这一步就能把构建拖到被杀，还会留下挂住的 `npx` 子进程（本轮清了 3 个 PID 24760 / 26724 / 23204，都是我自己的探针副产物）。修法：npx 参数里加 `--prefer-offline` 并写清理由；修后 `node tools\probe-sea.mjs` **20/20，17.4s**。
 
 **同一轮的账目修正**：`verify.mjs` 的体积判据里写死的 `24000 / 7500` 字样跟着抬到 `24500 / 7800`（判据是字符串匹配，改预算不改这两处就等于自己判自己红）；`MT068` 的文档总数由 5,129 → **5,147**（91 支），`README.md:344` 与 `docs/EVAL-CLAIMS.md:26` 同步。
+
+### W5 · F14 证据计数（0.19.0）
+
+**为什么**：分档只说「强/中/弱」、命中词只说「凭什么捞上来」，都不回答「这条记忆自己站在哪儿」。一条连着三条别的东西的主干知识，和一条刚写下、一条边都没有的碎片，被同一句问句捞上来时长得一模一样——读者只能读到正文才知道分量。
+
+**为什么是度数而不是「被引用次数」**：星图的边可双向走（`nebula_link` 建一条，两边都看得见），无向图上「谁指向我」没有定义。所以这个数与 `nebula_inspect` 里那行「连接 N」同源同数，两个入口报同一个事实。
+
+**取数（改道记录）**：计划里写的是「走 `memory_link(path)` 同源数据」，实做改成 `nebula_stats(ids=[…])` 的**一次批量**回执（形状 `- <id> · 连接 N`，按行解析成 `Map<id,度>`）。改道原因：nebula 没有批量度数的现成入口，而 `tools/probe-sea.mjs` 的 S7b 把工具总数钉死为 8 个、不许新增工具；`nebula_inspect` 是单条一问，k 条命中就是 k 次往返。给 `nebula_stats` 加可选 `ids` 是唯一「不新增工具、也不逐条查」的位置。图里没有的 id 回 `- <id> · 图里没有这条`（不参与解析），全没对上时补一句「星图现在还是空的……不是它们都没有连接」。
+
+**落点**：`lib/macro/evidence.js`（`evidenceOn` / `degreesOf` / `bareOf` / `degreeFor` / `fetchDegrees`）+ `lib/macro/fusion.js` 的 `fusedText({ degrees })`——本地命中头行尾拼 ` · 证据 N`（在「—— 关于：」之前，它是形容词不是新段落）。`lib/macro/defs/search.js` 的 `fusedPart` 在融合**之后**一次取数；`lib/index.js` 的 `MACRO_DEFAULTS`/`MACRO_KEYS`/`Config` 三处都加了 `evidenceCount`（默认开）。
+
+**三条必须分开的语义**：`null`＝这次没算（不印）、`0`＝真的孤立（照印）、`N`＝连着 N 条。把「没算」印成 0 就是在编数字；`degreeFor` 支持同形 / bare（`ws:0m…` 前缀）/ ≥8 位前缀三种指认。
+
+**读数**：`tools/probe-evidence.mjs` **32/32**——E1 孤立印 0、E2 连一条后两头都变 1、E3 与 `memory_link(path)`（`1 跳`）对得上、E4 一次检索只问星图一次（假 flow 记账：去重、上限 40、星图没接上返回空表）、E5/E6/E7 热更新关掉后整行消失且其余逐字节与名次不变、E8 系列 `查不到 ≠ 0` 六种边角。
+
+**三个测量坑（第一次跑 19/23）**：①子插件的 `ctx.tools.register` 被 bridge 直接收走（`bridge.js:74` 的 `tools.set(def.name, { def })`），从宿主工具表数不到 `nebula_stats` 调用次数——只能在 `fetchDegrees` 的假 flow 上量；②开关是**插件配置**不是工具参数（`memory_search({evidenceCount:false})` 无效），要原地改配置对象再发 `loader/volatile-update`（防抖 150ms）走生产热更新路径；③`host.apply()` 返回 `undefined`，没有 `stop()` 可调。
+
+**接线**：`tools/check-all.mjs` 的 `STEPS` 排在 `tools/probe-hitwords.mjs` 之后；`docs/RECALL-SCHEMA.md` §6 的 `evidence` 行标 ✅ 0.19.0；`vendor/dsh-memory-nebula/lib/index.js` 的 `nebula_stats` 加了 `ids` 参数（标 `[macro-memory 0.19.0 · W5 F14]`）。
+
+**体积账**：`nebula_stats` 加可选 `ids` 让 schema 合计 24,245 → **24,920 B**、整字面量 122,283 → **125,743 B**（后者含那支批量分支与注释——这条线量的是工具对象字面量，注释也算字节）。没有新增工具，所以 `tools/probe-sea.mjs` 的 S7b（工具总数 8）不动。上界按老规矩只给实测留 ~1%：合计 24,500 → **25,200**、粗胖线 124,000 → **127,000**；`memory_search` 单项 7,800 不动（7,732 未变）。`verify.mjs:6484-6495` 那两处**写死预算字样的字符串判据**要同步改，不然判据自己判自己红。
+
+**另一处写死的线**：`verify.mjs:9154` 的「融合接在 expand 分支上」是 `searchSrc118.includes('const fusedHead = await fusedPart({ … shorten })')` 的**整行字符串匹配**——`fusedPart` 多收 `flow/exec/config` 之后这行就匹配不上了（先报红再改，是对的）。已同步成带 `flow, exec, config: mqConfig` 的新行。
+
+**记账（这一轮踩到的两处旧账）**：①`tools/param-audit.mjs` 的 1.1 要求「原工具的每个参数都还能传进去」——`nebula_stats.ids` 在统一工具里没有对应入口，于是被判成「融合层克扣上游参数」。收口不是把它硬塞进 `memory_admin`（模型点名一批 id 问度数没有独立用处，还会诱使它逐条问），而是记进 `WITHHELD`：`nebula_stats.ids` 是宏层内部的批量度数口，真要连法走 `memory_link(action="path")`、要枢纽走 `stats.hubs`。②断言总数从 91 支 **5,147** 抬到 92 支 **5,179**（`probe-evidence` 的 32 条），`README.md:344`、`docs/EVAL-CLAIMS.md:26` 与 `verify.mjs` 的 MT068 三处必须一起动——`tools/probe-monotone.mjs` 的 M4/M4b 就是专门盯这条的：README 写 91 支而基线 92 支时它会直接红。

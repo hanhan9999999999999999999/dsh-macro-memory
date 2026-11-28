@@ -6484,12 +6484,13 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   //   122,000 → 124,000（实测 122,283）。schema 两项照旧不抬。
   // 0.19.0 W5·F5：hits 多一个可选 `matched`（描述走 i18n 键，schema 里只有两行 type），
   //   memory_search schema 7,500 → 7,800（实测 7,732）、合计 24,000 → 24,500（实测 24,245）；
-  //   整字面量与粗胖线 124,000 不动。
+  // 0.19.0 W5·F14：星图 `nebula_stats` 多一个可选 `ids`（一次批量问连接数，不新增工具），
+  //   合计 24,500 → 25,200（实测 24,920），粗胖线 124,000 → 127,000（实测 125,743）；单项仍是 7,800。
   check(
-    '脚本: 体积判据量的是 schema（24,500 + 单项 7,800），整字面量另有粗胖线 124,000',
-    probeSrc.includes('const BUDGET_BYTES = 24500') &&
+    '脚本: 体积判据量的是 schema（25,200 + 单项 7,800），整字面量另有粗胖线 127,000',
+    probeSrc.includes('const BUDGET_BYTES = 25200') &&
       probeSrc.includes('const TOOL_BUDGET = { memory_search: 7800 }') &&
-      probeSrc.includes('const LITERAL_CEIL = 124000') &&
+      probeSrc.includes('const LITERAL_CEIL = 127000') &&
       probeSrc.includes('ok(sum <= BUDGET_BYTES') &&
       probeSrc.includes("'体积：单项 schema ' + name + ' 没有膨胀'"),
   )
@@ -9151,7 +9152,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   )
   check(
     '融合: 接在 expand 分支上，并且排在预算分支之前（融合榜是整份回执，不能先按分段花完预算再合）',
-    searchSrc118.includes('const fusedHead = await fusedPart({ localValue: main.value, graphText: spread.text, spreadLimit, budget, flags, shorten })') &&
+    searchSrc118.includes('const fusedHead = await fusedPart({ localValue: main.value, graphText: spread.text, spreadLimit, budget, flags, shorten, flow, exec, config: mqConfig })') &&
       searchSrc118.includes('if (fusedHead !== null) return fusedHead') &&
       searchSrc118.indexOf('await fusedPart(') < searchSrc118.indexOf('const spreadFit = await fitPath(flow, exec, {'),
   )

@@ -50,6 +50,7 @@ const STEPS = [
   ['tools/probe-delete.mjs', '删除彻底性（PLAN §3.2 B / P7）：软删之后星图也不许再认它——本地/相似/星图召回三条路都不返回、建图直接跳过归档条目（入度=出度=0）、path 必经已删节点说「路径不存在」且点明归档不等于删除、启动竞态不再抛 nebula.link is not a function'],
   ['tools/probe-export.mjs', '导出/导入无损（PLAN §3.2 A、C / §3.3）：60 条样本导出→回导逐字节相同（含 read_count 与层专属字段）、连线跟着条目走、六类敏感形态全中而 50 条普通中文零误报、Markdown 无替换字符、预览→裸 --apply 被拒→带印真写、重复导入全跳过、坏文件整批不写、CLI 与 API 同一份字'],
   ['tools/probe-hitwords.mjs', 'W5 · F5 命中词：每条回执说得清「凭什么取到它」——词都来自问句且真长在这条记忆上、最长匹配不留「署脚」这类二元组碎片、最多 6 个不重复、对不上就不印、关掉开关（hitWords:false）字段与那行一起消失且命中顺序一条不变'],
+  ['tools/probe-evidence.mjs', 'W5 · F14 证据计数：命中行尾的 ` · 证据 N` 是真从星图取回来的度数——孤立印 0、连上一条两头都变 1 且与 memory_link(path) 对得上、一次检索只批量问星图一次（不问每条一发、上限 40）、关掉开关（evidenceCount:false）走热更新重建后整行消失且逐字节与名次都不变、查不到时不印而不是印 0'],
   ['tools/probe-host.mjs', '真 cordis + 真 ToolsService + 真 SystemPrompt'],
   ['tools/probe-client-ui.mjs', '浏览器侧四类 UI 向 slots 注册'],
   ['tools/coverage-audit.mjs', '17 个原工具 → 8 个统一工具的覆盖审计'],

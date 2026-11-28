@@ -432,6 +432,14 @@ export function apply(ctx) {
           // [macro-fusion 0.2.75] 上限只剩一个数（HUB_CAP）：夹参数、正文尾注、这句描述都读它。
           // 再写成字面量，就等于又把同一个上限抄了一遍——改一处漏两处。
           hubs: { type: 'number', description: `列多少个枢纽，默认 10，上限 ${HUB_CAP}；没列完的会在正文说清「这一段列了几条、够格参评的有几条」。` },
+          // [macro-memory 0.19.0 · W5 F14] 命中行要说清「凭什么在这儿」，其中一条是「这条记忆跟别的东西连着几条」。
+          // 一次问一批而不是一条一发：命中一屏 10 条，逐条 nebula_inspect 就是 10 次往返，
+          // 而这里要的只是一个整数。回执形状固定成 `- <id> · 连接 N`，宏层按行解析（与 graphNodesOf 同一套做法）。
+          ids: {
+            type: 'array',
+            items: { type: 'string' },
+            description: '只报这几条记忆的连接数（一次问一批，最多 40 条）；给这个参数时不打印星图概况。',
+          },
         },
         required: [],
         additionalProperties: false,
@@ -439,6 +447,32 @@ export function apply(ctx) {
       output: out,
       async execute(args = {}) {
         if (!nebula.graph || nebula.graph.nodes.length === 0) await nebula.refresh()
+        // [macro-memory 0.19.0 · W5 F14] 点名的连接数走最早的分支：它要的是「这几条各连了几个」，
+        // 与「星图整体长什么样」无关，把概况一起印出来只会让解析器多认几行。
+        const askedIds = Array.isArray(args.ids) ? args.ids.map((x) => String(x ?? '').trim()).filter((x) => x !== '').slice(0, 40) : []
+        if (askedIds.length > 0) {
+          const lines = [`# 这批记忆的连接数（点名 ${askedIds.length} 条）`]
+          let known = 0
+          for (const id of askedIds) {
+            const d = nebula.detail(id)
+            if (!d) {
+              // 不在图里 ≠ 没有连接：可能是刚写还没入图（约 12s 一轮），也可能 id 不对。
+              // 这一行必须说清是「图里没有」，宏层据此不印证据数（把「没算」印成 0 是在编数字）。
+              lines.push(`- ${id} · 图里没有这条`)
+              continue
+            }
+            known += 1
+            const deg = Number(d.degree ?? (d.neighbors || []).length) || 0
+            lines.push(`- ${d.id || id} · 连接 ${deg}`)
+          }
+          if (known === 0) {
+            const total = nebula.graph?.nodes?.length ?? 0
+            lines.push('', total === 0 ? '星图现在还是空的（还没建完），这批连接数一条都没算——不是「它们都没有连接」。' : `图里现有 ${total} 条节点，但一个都没对上：id 给前 12 位就够。`)
+          } else {
+            lines.push('', '（连接数 = 星图里与这条记忆相连的条数；0 表示它现在还是孤立的，不等于它没用。）')
+          }
+          return lines.join('\n')
+        }
         // [macro-fusion 0.2.71] hubs 先算完再取概览：以前 `slice(0, 12)` 写死，
         // 给 20 也只出 12 条，且正文不说到没说完——「枢纽就这几个」是读者自己补的结论。
         // [macro-fusion 0.2.75] 夹参数的一个数、正文里那句上限、schema 里那句上限原来各写一遍，
