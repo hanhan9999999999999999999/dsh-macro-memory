@@ -276,7 +276,7 @@ macro-memory export --to=<file>       # 导出成 JSONL（见 §3）
 | **W1** | 分档可见（§1.2 A）+ 三种「不知道」（§1.2 C） | 0.9.2 | ✅ **已完成**：分档字段存在且单调；三种状态各有一条探针 | 开关 `bandExpose` |
 | **W2** | CLI 四门（snapshot list/now/diff/restore-dry-run）+ 启动自检四条 | **0.16.0** | ✅ **已完成**：四种假现场各自报对（`probe-snapshot-cli` 全绿） | 纯加命令，删掉即回 |
 | **W3** | 空手判定（先测后改，默认关）+ LoCoMo cat5 读数 | **0.17.0** | ✅ **已完成**：cat5 空手率达到「零字面重叠题」占比的 80% 以上、正题 **不许更差**（`probe-empty-guard` 两把回滚开关各钉一遍） | 开关 `emptyGuard` |
-| **W4** | 导出/导入 round-trip + 删除彻底性 + 敏感扫描 + claims-matrix | **0.18.0** | round-trip 全等（`probe-export` 逐字节对拍）；删除三判据（`probe-delete`）；`claims` 全绿（`docs/CLAIMS-MATRIX.md`） | 纯加工具，`git revert` 即回 |
+| **W4** | 导出/导入 round-trip + 删除彻底性 + 敏感扫描 + claims-matrix | **0.18.0** | ✅ **已完成**：导出→回导 **差异 0 字节**（`tools/probe-export.mjs` 31/31，含 CLI 面）、删除三判据全绿（`tools/probe-delete.mjs` 15/15：三路检索零返回 / 建图跳过 / `path` 说「已归档不等于删除」）、真库 2,417 条敏感 **0 处**、`claims` 全绿（`docs/CLAIMS-MATRIX.md`）、`check-all` **90/90**（5,129 条断言） | 纯加工具，`git revert` 即回 |
 | **W7** | **注入层索引化 + dream 精简**（F16–F19，见 §12.7）：注入层 ≤200 行 / 25 KB 的超限改索引 + dream 后「条目数不涨、字数不涨」的裁剪判据 + 二次 pass 补洞（死链改指）+ 写入端 salience 自检文案 | 0.14.0 | 注入长度硬判据（`probe-inject-index`）；dream 前后 `docs.length` 与总字数**都不涨**；死链清单从 N 降到 0 且改动可追；`probe-compat` 全绿 | 逐条开关 `injectIndexCap` / `dreamRefine` / `relinkPass` / `salienceHint` |
 | **W8** | **主题页 wiki-lite**（F20）：星图上按「同实体 + 同 project + 共现 ≥2」自动聚页，检索先页后条（页只做导航，不改排序核心） | 0.15.0 | 主题页覆盖率与「有页时 top-20 命中变化 ≤0.005」；页数与链接数的**膨胀比 ≤ 1.0**（学 Anthropic 那个 1.77 倍的反例）；`probe-compat` 全绿 | 开关 `topicPages` 默认关 |
 
