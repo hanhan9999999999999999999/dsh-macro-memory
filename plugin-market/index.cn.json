@@ -100,8 +100,8 @@
           "publishTimestamp": 1795830773,
           "source": {
             "type": "git",
-            "url": "https://github.com/hanhan9999999999999999999/dsh-macro-memory.git",
-            "commit": "__COMMIT__"
+            "url": "https://gh-proxy.com/https:/github.com/hanhan9999999999999999999/dsh-macro-memory",
+            "commit": "7591ba243beda18b4a442cf8e46167f7cb4e728e"
           }
         },
         {
