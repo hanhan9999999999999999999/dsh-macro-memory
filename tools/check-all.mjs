@@ -51,6 +51,7 @@ const STEPS = [
   ['tools/probe-export.mjs', '导出/导入无损（PLAN §3.2 A、C / §3.3）：60 条样本导出→回导逐字节相同（含 read_count 与层专属字段）、连线跟着条目走、六类敏感形态全中而 50 条普通中文零误报、Markdown 无替换字符、预览→裸 --apply 被拒→带印真写、重复导入全跳过、坏文件整批不写、CLI 与 API 同一份字'],
   ['tools/probe-hitwords.mjs', 'W5 · F5 命中词：每条回执说得清「凭什么取到它」——词都来自问句且真长在这条记忆上、最长匹配不留「署脚」这类二元组碎片、最多 6 个不重复、对不上就不印、关掉开关（hitWords:false）字段与那行一起消失且命中顺序一条不变'],
   ['tools/probe-evidence.mjs', 'W5 · F14 证据计数：命中行尾的 ` · 证据 N` 是真从星图取回来的度数——孤立印 0、连上一条两头都变 1 且与 memory_link(path) 对得上、一次检索只批量问星图一次（不问每条一发、上限 40）、关掉开关（evidenceCount:false）走热更新重建后整行消失且逐字节与名次都不变、查不到时不印而不是印 0'],
+  ['tools/probe-slots.mjs', 'W5 · F1 写入端四槽位：切得出来才落库、落的是宏层自己的 memory_slots（vendor 的 fact 表没被加列）、写入回执与 memory_read 印同一行格式、短句「天是蓝的」整条进 body 一个字不加、删掉那一行就读不出（存量不迁移的实证）、同条重写是替换不是堆两行、短 id 前缀读得回而撞车不猜、neighbors=0 与给 budget 时槽位行都还在'],
   ['tools/probe-host.mjs', '真 cordis + 真 ToolsService + 真 SystemPrompt'],
   ['tools/probe-client-ui.mjs', '浏览器侧四类 UI 向 slots 注册'],
   ['tools/coverage-audit.mjs', '17 个原工具 → 8 个统一工具的覆盖审计'],
@@ -181,6 +182,16 @@ const BUDGET_FACTOR = 4
 /** 记账时的下限：再快的脚本也给 30s，因为一次冷启动 + 杀毒软件扫盘就可能慢十倍。 */
 const MIN_BUDGET_MS = 30_000
 /**
+ * 个别脚本的预算地板（不信 4× 那条公式的，就在这里写死）。
+ *
+ * `tools/probe-tools.mjs` 是唯一一支**自己把库里每个只读脚本再跑一遍**的账本（`check-all` 的
+ * 每一支 + 手动账本里那些只读的），成本随套件数线性长：13.7s 是空载，套件涨到 93 支、又赶上
+ * 并行负载时实测 **52.1s**——正好 4×13.7 撞在自己那条线上，被杀掉之后它报「18 条」，
+ * 于是一次超时被记成「断言数回退」。给它一个 90s 的地板：这条线量的是「账本对不对」，
+ * 不是「115 个脚本多久跑完」，用耗时漂移去卡它没有意义。
+ */
+const BUDGET_FLOOR = { 'tools/probe-tools.mjs': 90_000 }
+/**
  * 完全没有预算记录的脚本（新加的、或第一次跑）给 3 分钟。
  * 这里踩过：第一版用 20s 下限，直接把自己两支慢脚本（probe-graph 49.7s、param-audit 20.6s）杀了——
  * 「不知道它多慢」的时候必须给足余量，否则第一跑就制造两条假红。
@@ -195,12 +206,13 @@ const SLOW_FACTOR = 1.5
 /** 不到 1s 的脚本不参与漂移判定：0.1s→0.2s 也是 2 倍，纯噪声。 */
 const SLOW_FLOOR_MS = 1_000
 const budgetFor = (base, file) => {
+  const floor = BUDGET_FLOOR[file] ?? 0
   const saved = base.budgetMs?.[file]
   // 写得更小也按 30s 跑：预算的意义是「别卡死」，不是「卡得越紧越好」
-  if (Number.isInteger(saved) && saved > 0) return Math.max(saved, MIN_BUDGET_MS)
+  if (Number.isInteger(saved) && saved > 0) return Math.max(saved, MIN_BUDGET_MS, floor)
   const last = base.ms?.[file]
-  if (Number.isInteger(last) && last > 0) return Math.max(MIN_BUDGET_MS, Math.ceil((last * BUDGET_FACTOR) / 1000) * 1000)
-  return FIRST_RUN_BUDGET_MS
+  if (Number.isInteger(last) && last > 0) return Math.max(MIN_BUDGET_MS, floor, Math.ceil((last * BUDGET_FACTOR) / 1000) * 1000)
+  return Math.max(FIRST_RUN_BUDGET_MS, floor)
 }
 
 const home = mkdtempSync(join(tmpdir(), 'macro-check-all-'))
@@ -324,7 +336,7 @@ const record = (rs) => {
     // 超时那次不记耗时：被杀掉的进程跑的时间只是「至少这么久」，拿来算预算会越滚越大
     if (!r.timedOut) {
       ms[r.file] = r.ms
-      budgetMs[r.file] = Math.max(MIN_BUDGET_MS, Math.ceil((r.ms * BUDGET_FACTOR) / 1000) * 1000)
+      budgetMs[r.file] = Math.max(BUDGET_FLOOR[r.file] ?? 0, MIN_BUDGET_MS, Math.ceil((r.ms * BUDGET_FACTOR) / 1000) * 1000)
     }
   }
   writeFileSync(

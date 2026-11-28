@@ -17,7 +17,7 @@
 | F14 证据计数 | 命中行加 `· 证据 N`（度数，0 也显示） | **已落**（0.19.0）：`nebula_stats(ids=[…])` 批量取 + `lib/macro/evidence.js`；`probe-evidence` 32 条 | `tools/probe-evidence.mjs` |
 | F4 否定识别 | `不/没/别/未/never/not` 紧邻命中词 → 降权并打标 | **缺**：`negated` 零命中 | 新 `probe-negation.mjs` |
 | F2 时间锚 | 「最早/第一次/去年」vs「最近/刚才/上次」两种时间意图 | **缺**：macro 层无时间词逻辑（`最早` 只出现在 dreamledger 的趋势文案） | 新 `probe-timeanchor.mjs` |
-| F1 写入端四槽位 | 主体/事件/时间/结论，**只对新写入生效** | **缺**：无槽位结构 | 新 `probe-slots.mjs` |
+| F1 写入端四槽位 | 主体/事件/时间/结论，**只对新写入生效** | **已落**（0.19.0）：宏层自有表 `memory_slots` + 纯规则切分 `lib/macro/slots.js`；`probe-slots` 25 条 | `tools/probe-slots.mjs` |
 
 计数口径：`Select-String -Path lib\*.js,lib\*\*.js -SimpleMatch` 下 `matched`/`evidence`/`negated`/`abstract`/`slots` 全为 0；`anchor` 81 处是注入锚点，与时间锚无关。
 
@@ -50,11 +50,12 @@
 - **契约**：`anchor: 'early' | 'late'`（回执顶层给一次，说明这次按哪种意图排的）。
 - **能红**：同一问句加「最早」vs 加「最近」，两条同分记忆的先后必须翻转；把意图识别关掉 → 顺序不变，判据失败。
 
-### F1 写入端四槽位（只对新写入）
+### F1 写入端四槽位（✅ 0.19.0 已落；落点与计划不同，记在这里）
 - **规则**：`memory_remember` 写入时按标点/连接词切「主体 / 事件 / 时间 / 结论」，纯规则零 key；切不出就整条落 `body`，**不强行切**。
-- **落点**：`lib/macro/defs/remember.js` 写入前处理 + `lib/macro/contract.js` 的字段白名单。
-- **契约**：`slots: { subject?, event?, time?, conclusion? }`，只对新写入生效，存量**不迁移**（读到旧条就是没有这个字段）。
-- **能红**：写一条「小王 昨天 把 A 项目的构建脚本从 npm 换成了 pnpm，因为锁文件总是冲突」→ 四槽位必须各自有值且不重复；写一条纯陈述「天是蓝的」→ 允许只落 `body`，判据要求「不硬切」而不是「必须四槽全有」。
+- **落点（改道）**：计划写的是「`remember.js` 写入前处理 + `contract.js` 的字段白名单」，实做是新增 `lib/macro/slots.js` + 宏层自有表 `memory_slots`（与 `lib/macro/revisions.js` 的 `memory_revisions` 同一路数：同一个 `memory.db`、`CREATE TABLE IF NOT EXISTS`、`Meow.getDb(workspace, dir)`）。
+  改道理由：vendor 表没有可挂的列（`vendor/meow-memory/lib/index.js` 的 `COMMON_COLS` 在 L453-467，只有 id/title/content/importance/keywords/status/source_session/hit_count/read_count/created_at/updated_at/last_accessed_at，各层另加 project/subcategory/goal/corrected），加列＝改上游 schema + 每次升级重放迁移；旧条天然没有这一行，正好就是「存量不迁移」。`contract.js` 里只放字段白名单 `SLOT_KEYS`（切分、落库、打印、判据都读它，加一格只改这一处）。
+- **契约**：`slots: { subject?, event?, time?, conclusion? }`，只对新写入生效，存量**不迁移**（读到旧条就是没有这一行）。写入回执与 `memory_read` 印同一行：`槽位：主体 X ｜ 事件 Y ｜ 时间 Z ｜ 结论 W`（顺序＝`SLOT_KEYS` 的顺序＝读者问的次序）；切不出来就一个字不加。
+- **能红**：写「小王 昨天 把 A 项目的构建脚本从 npm 换成了 pnpm，因为锁文件总是冲突」→ 四槽必须各有值且互不相同；写「天是蓝的」→ 允许只落 `body`（判据要的是「不硬切」而不是「必须四槽全有」）；删掉 `memory_slots` 里那一行 → 读回执里槽位行消失而正文还在（存量不迁移的实证）；`slotsAfterWrite` 改成返回空串 → 6 条断言同时红（实测过）。
 
 ---
 
@@ -91,7 +92,7 @@
 
 ## §6 交付物
 
-- 代码：`lib/macro/defs/search.js`（F5/F14/F4/F2）、`lib/macro/defs/remember.js` + `lib/macro/contract.js`（F1）、新增 `lib/macro/evidence.js`（F14，已落）与 `lib/macro/timeanchor.js` 两个纯函数模块（可单测）；F5 的取数落在引擎侧（`vendor/meow-memory/lib/index.js` 的 `hitWordsOf()`），宏层只负责印。
+- 代码：`lib/macro/defs/search.js`（F5/F14/F4/F2）、`lib/macro/defs/remember.js` + `lib/macro/defs/read.js` + `lib/macro/contract.js`（F1）、新增 `lib/macro/evidence.js`（F14，已落）、`lib/macro/slots.js`（F1，已落）与 `lib/macro/timeanchor.js`（F2）三个纯函数模块（可单测）；F5 的取数落在引擎侧（`vendor/meow-memory/lib/index.js` 的 `hitWordsOf()`），宏层只负责印。
 - 探针：`tools/probe-hitwords.mjs`、`probe-evidence.mjs`、`probe-negation.mjs`、`probe-timeanchor.mjs`、`probe-slots.mjs`。
 - 文档：`docs/RECALL-SCHEMA.md` §6 回填实现值、`docs/CHANGELOG.md` 0.19.0 块、`docs/INTERNAL.md` 技术流水账、`docs/PLAN-COMMERCIAL.md` §6 的 W5 行标 ✅。
 - 自检：`check-all` 从 90 支增到 95 支，断言数按各探针实测累加（不预填数字）。

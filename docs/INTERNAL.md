@@ -15886,3 +15886,27 @@ M53/M54 一开始就漏网过一次，原因与 0.16.0 的 M49/M52 同源：**�
 **另一处写死的线**：`verify.mjs:9154` 的「融合接在 expand 分支上」是 `searchSrc118.includes('const fusedHead = await fusedPart({ … shorten })')` 的**整行字符串匹配**——`fusedPart` 多收 `flow/exec/config` 之后这行就匹配不上了（先报红再改，是对的）。已同步成带 `flow, exec, config: mqConfig` 的新行。
 
 **记账（这一轮踩到的两处旧账）**：①`tools/param-audit.mjs` 的 1.1 要求「原工具的每个参数都还能传进去」——`nebula_stats.ids` 在统一工具里没有对应入口，于是被判成「融合层克扣上游参数」。收口不是把它硬塞进 `memory_admin`（模型点名一批 id 问度数没有独立用处，还会诱使它逐条问），而是记进 `WITHHELD`：`nebula_stats.ids` 是宏层内部的批量度数口，真要连法走 `memory_link(action="path")`、要枢纽走 `stats.hubs`。②断言总数从 91 支 **5,147** 抬到 92 支 **5,179**（`probe-evidence` 的 32 条），`README.md:344`、`docs/EVAL-CLAIMS.md:26` 与 `verify.mjs` 的 MT068 三处必须一起动——`tools/probe-monotone.mjs` 的 M4/M4b 就是专门盯这条的：README 写 91 支而基线 92 支时它会直接红。
+
+### W5 · F1 写入端四槽位（0.19.0）
+
+**为什么**：一条记忆现在能说清「凭什么被捞上来」（F5）和「自己站在哪儿」（F14），但读它的时候还是整段散文。读者要回答的往往是四个具体的格子：谁、做了什么、什么时候、结论是什么。这四个格子以前只能靠读者自己从正文里摘。
+
+**落点改道（最重要的一条决定）**：计划写的是「`remember.js` 写入前处理 + `contract.js` 的字段白名单」，看起来是给记忆加四个字段。真去 vendor 里看就没位置了——`vendor/meow-memory/lib/index.js` 的 `COMMON_COLS`（L453-467）只有 id/title/content/importance/keywords/status/source_session/hit_count/read_count/created_at/updated_at/last_accessed_at，各层另加 project/subcategory/goal/corrected，INSERT 在 L639 按层拼列。加列的代价不是改一行 SQL，而是**每升一次上游就要重放一次迁移**，而记忆是用户的长期数据，迁移失败的后果不可逆。
+
+所以改成**宏层自有表** `memory_slots (memory_id TEXT PRIMARY KEY, level, subject, event, time, conclusion, saved_at INTEGER NOT NULL)`，与 `lib/macro/revisions.js` 的 `memory_revisions` 同一路数：同一个 `memory.db`、`CREATE TABLE IF NOT EXISTS`、`Meow.getDb(workspace, dir)` + `db.p(sql).run()`。写入用 `ON CONFLICT(memory_id) DO UPDATE`（同一条再写就是替换，不堆矛盾行），任何失败都 catch 静默——槽位是装饰，装饰坏了不能把整次 `memory_remember` 带走。
+
+**「存量不迁移」是免费的**：旧条在 `memory_slots` 里根本没有那一行，读的时候查不到就是没有。所以这个契约不需要迁移脚本，也就没有「迁移半途失败」这一种故障模式——`probe-slots` 的 S5 就是删掉那一行再读，回执里槽位行消失而正文还在。
+
+**切分是纯规则、零 key**（`lib/macro/slots.js`）：`clausesOf` 按 `[，。；！？、,;!?\n]` 分句 → `timeOnlyOf` 认时间词（只认相对/绝对时间：昨天/上周五/2026 年 11 月 28 日/3 天前/下午；**「最近」不认**，它既可以是时间也可以是程度）→ `conclusionOf` 先找结论引导词（所以/因此/于是/结果/导致/结论/最终/最后/从而/也就是说/这说明），没有再收原因词（因为/由于/缘于/原因是）→ `SUBJECT_CUT` 在「把/将/给/对/向/从/在/于/和/跟/同/与/让/使/被/叫」与「已经/正在/一直/总是/从不/觉得/认为/打算/决定/发现/看到」处切出主体（≤16 字），剩下的是事件（≥4 字）。
+
+**三道闸决定「不硬切」**：单句且正文 < 20 字 → 不切；填出来的槽 < 2 个 → 不切；槽值之间有逐字重复（`new Set(values).size !== values.length`）→ 不切。任一成立就整条进 `body`，一个字不加。「天是蓝的」硬切出「主体 天 ｜ 事件 是蓝的」只是把一句人话拆成两个碎片，读者还得自己拼回去。
+
+**单一出口**：`lib/macro/contract.js` 末尾的 `SLOT_KEYS = ['subject','event','time','conclusion']` 是切分、落库、打印、判据共用的次序；`SLOT_LABELS` + `slotsLineOf` 印 `槽位：主体 X ｜ 事件 Y ｜ 时间 Z ｜ 结论 W`，写入回执与 `memory_read` 用的是同一行格式（同一个函数，不是两处各写一遍）。
+
+**接线**：`lib/macro/tools.js:28` 传 `meowDir`；`lib/macro/defs/remember.js` 加 `meowDir` 参数与模块级 `slotsAfterWrite()`，在拿到 `newId` 之后 push 槽位行（紧跟正文、在取代/巩固/自检之前）；`lib/macro/defs/read.js` 的 `extras` 末尾并进 `slotsNote()`——并进正文按含它的长度算预算，砍邻居不砍它（`S9b` 守这条）。
+
+**读数**：`tools/probe-slots.mjs` **25/25**：S1 四格不缺不重、S2 落库字段与回执逐字一致、S3 `memory_read` 印同一行、S4 短句整条进 body、S5 删行即读不出而正文还在、S6 `memory_slots` 列齐而 vendor `fact` 表没有 slots 列、S7 同条重写只留一行、S8 短 id 前缀/撞车 `ambiguous`/`not-found`/`bad-arg` 四种读法、S9 `neighbors=0` 与 `budget:400` 时槽位行都在、S10 纯函数面四例 + 行格式正则。
+
+**能红**：把 `slotsAfterWrite` 的返回改成空串 → S1/S1b/S1c/S2b/S3/S10e **六条同时红**；从 `E:\Temp\remember.mut.bak`（sha16 `A23844213A31BDC1`）还原后哈希一致、25/25 复绿。
+
+**两个坑**：①探针第一版给正文加了 `KEY：` 前缀，主体被切成「槽位探针：小王」——那不是切分器的错，是探针自己造的污染；正文不加任何标签，靠 `LIKE '%换成了 pnpm%'` 找那一行。②纯函数切分器与读库函数一开始同名 `slotsOf`，`SyntaxError: Identifier 'slotsOf' has already been declared`——读库那个改名 `readSlots`（`slotsNote` 内部同步改）。

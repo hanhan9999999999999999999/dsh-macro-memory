@@ -109,7 +109,11 @@ ok(
   long.text.indexOf('已写入') >= 0 && long.text.indexOf('已写入') < long.text.indexOf('顺手自检一句'),
   `已写入@${long.text.indexOf('已写入')} / 自检@${long.text.indexOf('结论还是过程')}`,
 )
-ok('F3d off 档：与短条那条逐字同构（都是上游那句话）', (await run({ content: LONG, config: { salienceHint: 'off' } })).text.trim() === short.text.trim())
+// F1（0.19.0）起写入回执可能多一行「槽位：…」——长条切得出四槽、短条切不出，
+// 所以对拍「off 档是否只剩上游那句话」时要先把这一行摘掉：这条判据量的是**提示句**有没有少/多，
+// 不是量槽位（槽位归 probe-slots 管）。
+const stripSlots = (t) => t.split('\n').filter((l) => !l.startsWith('槽位：')).join('\n')
+ok('F3d off 档：与短条那条逐字同构（都是上游那句话）', stripSlots((await run({ content: LONG, config: { salienceHint: 'off' } })).text).trim() === stripSlots(short.text).trim())
 
 // ── F4 上游空回执：这条路说「没写进去」，不许再问「结论还是过程」────────────────────
 const empty = await run({ content: LONG, said: '' })

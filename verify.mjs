@@ -3771,8 +3771,8 @@ function makeHostCtx() {
   )
   check(
     'co: 配置真的接进了写入工具（不是只写在 schema 里）',
-    toolsSrcCo.includes('createRemember({ flow, config })') &&
-      rememberSrcCo.includes('export function createRemember({ flow, config = {} })') &&
+    toolsSrcCo.includes('createRemember({ flow, config, meowDir })') &&
+      rememberSrcCo.includes("export function createRemember({ flow, config = {}, meowDir = () => '.dsh-meow' })") &&
       /const mode = consolidateMode\(config\)/.test(rememberSrcCo),
     'plumbing',
   )
@@ -3993,7 +3993,7 @@ function makeHostCtx() {
   )
   check(
     'hy: 巩固抬头排在链与出处之前（读者先要知道「这是历史材料」，再看它从哪来）',
-    /const extras = \[consolidatedNote\(main\.value\?\.content\), prov, chain\]\.filter\(Boolean\)\.join\('\\n'\)/.test(readSrcHy),
+    /const extras = \[consolidatedNote\(main\.value\?\.content\), prov, chain, slot\]\.filter\(Boolean\)\.join\('\\n'\)/.test(readSrcHy),
     'banner-order',
   )
 }
@@ -10240,7 +10240,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     'FD 源码: 链要在改之前读（memory_update 换正文会连取代句一起换掉）',
     updSrc.indexOf('const chain = successionNote(') < updSrc.indexOf("const main = await flow.call('memory_update'"),
   )
-  check('FD 源码: 读也要带链，而且并进正文（预算按含链的长度算）', readSrc.includes("const extras = [consolidatedNote(main.value?.content), prov, chain].filter(Boolean).join('\\n')") && readSrc.includes('said = `${said}\\n\\n${extras}`') && readSrc.indexOf('said = `${said}') < readSrc.indexOf('const bodyEst = estTokens(said)'))
+  check('FD 源码: 读也要带链，而且并进正文（预算按含链的长度算）', readSrc.includes("const extras = [consolidatedNote(main.value?.content), prov, chain, slot].filter(Boolean).join('\\n')") && readSrc.includes('said = `${said}\\n\\n${extras}`') && readSrc.indexOf('said = `${said}') < readSrc.indexOf('const bodyEst = estTokens(said)'))
   // [0.2.157] 回执从三条变四条：留底那句插在正文说明之后、链接与链之前。
   check('FD 源码: 回执四条一起出（正文说明 / 留底 / 星图链接 / 链），不许只留一条', updSrc.includes("return [said, revNote, linked, chain].filter((one) => typeof one === 'string' && one.length > 0).join('\\n\\n')"))
   check('FD 源码: meowDir 真的从装配处传下来（不是写死 .dsh-meow）', toolsSrc.includes('createUpdate({ flow, meowDir })') && toolsSrc.includes('createRead({ flow, meowDir })'))

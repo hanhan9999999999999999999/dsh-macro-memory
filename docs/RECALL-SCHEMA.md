@@ -125,7 +125,7 @@
 | `negated` | F4 否定识别 | 命中词被「不/没/别/never」紧邻修饰时打标并降权 | `negationBoost` |
 | `anchor` | F2 时间锚 | `最早/第一次/去年` 与 `最近/刚才/上次` 两种时间意图的落点 | `timeAnchor` |
 | `pack` | F3 邻居打包 | 命中 ±1 条同 session 邻居一起进回执，标「上下文」 | `neighborPack` |
-| `slots` | F1 写入端结构化 | 主体/事件/时间/结论四槽位（**只对新写入生效**，存量不迁移） | 写入端 |
+| `slots` | F1 写入端结构化 | 主体/事件/时间/结论四槽位（**只对新写入生效**，存量不迁移） | ✅ **0.19.0 已落**：宏层自有表 `memory_slots`（vendor 表未加列），纯规则切分，切不出整条进 `body`；写入回执与 `memory_read` 印同一行 `槽位：主体 X ｜ 事件 Y ｜ 时间 Z ｜ 结论 W`；`tools/probe-slots.mjs` 25 条 |
 
 **验收口径**（沿用 §1.3）：LoCoMo 正题按「不许更差」验收——hit@20 / MRR / recall@20 各降 ≤0.005；
 七条判据各自要能红（台账见 `PLAN-COMMERCIAL.md` §12.3）。
