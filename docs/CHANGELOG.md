@@ -5,6 +5,27 @@
 
 ---
 
+> **0.18.0 里程碑**：记忆第一次**能带走**（而且带回来一字不差），删掉的也第一次**真的从星图上消失**。
+>
+> **0.18.0 W4**（PLAN §3：导出/导入 round-trip + 删除彻底性 + 敏感扫描 + claims-matrix）。
+>
+> **症状一（能带走）**：以前要备份或换机，只能整库拷 `.dsh-meow/memory.db`——那是一份二进制，用户看不见里面有什么，也没法只挑几条走。`macro-memory export --format=jsonl|md` 现在把每条记忆摊成一行 JSON（或一份按项目分节的 Markdown），`import` 再收回去。
+>
+> **「无损」这四个字差点是谎**：第一版回导后 60 条 `read_count` 全归零。根因不在导出，在**写回**——`vendor/meow-memory/lib/index.js:618` 的 `insert()` 语句里根本没有 `read_count` 这一列（只有 `hit_count`）。修法是在同一事务里补一条 `UPDATE`。这条 bug 只有「导出一遍、导回来、逐字段对拍」抓得到，肉眼读代码看不出来——所以 `probe-export.mjs` 的 E6 用的是**逐字节对拍**，不是抽查几条。实测：60 条样本（50 条普通中文 + 3 条层样本 + 6 条敏感 + 1 条归档）导出→回导，**差异 0 字节**；真库 2,417 条 / 2,898,955 B 也跑通了。
+>
+> **敏感扫描的难点不是「能报」，是「不乱报」**：只按形态匹配时，真库 2,417 条里报出 1 处假阳——`202611…36` 这种时间戳串过了 Luhn。所以卡号必须**同时**过 Luhn 与 IIN 前缀（4 / 5[1-5] / 2[2-7] / 3[47] / 35 / 6011 / 65 / 62），身份证必须过 GB 11643 校验位且生日落在 1900–2099。修后真库**0 处**、探针里 50 条普通中文（含时间戳、十六进制、端口、金额、16 位纯数字、含「身份证」字样）**零误报**，6 类敏感形态各命中 1 处。设计上只提示、不改正文、不阻断导出。
+>
+> **症状二（删不干净）**：`status=archived` 是软删——召回侧靠 status 过滤「假装看不见」（`lib/host/recall.js:194`、`bridge.js:70`），可星图是**另一份索引**，它建图时根本不看 status（`adapters/meow.js:213` 的 `SELECT * FROM level`）。于是「删了」的记忆还带着边挂在图上：inspect 的连接数、`link path` 的证据链、体检的 hubs 都还指着它。
+>
+> **两个真 bug（都被探针抓住）**：①`memory_link(action=link)` 在引擎刚起来时会抛 `nebula.link is not a function`。看着像版本不匹配，实际是启动竞态：`lib/host/live.js:178-204` 的 `liveFacade` 在 `live.sync()` 返回 null 时对任何 prop 返回 `undefined`，而 `nebula_link` / `nebula_path` 是**仅有的两个**没写就绪守卫的工具（其余都有 `if (!nebula.graph || nodes.length === 0) await nebula.refresh()`）。②归档不参与建图这条以前只写在召回侧，建图侧没有；补上之后 12s 巡检一过，图里节点从 2 掉到 1。
+>
+> **判据二「路径必经已删节点要说『不存在』」**还挖出第三层：`linkflow.resolveIdDetail` 拿到完整 36 位 id 时直接 `return {kind:'ok'}`（`:218`），**根本不查 status**——所以 `gone` 分支永远不触发。加 `opts.fresh`（跳过 idCache、走 `memory_read` 现查 status）+ `kind:'gone'` 之后，`memory_link action=path` 才说出那句该说的话：「路径不存在：<8位> 这条记忆已归档……归档不等于删除——正文还在库里（memory_read 还能读到）」。
+>
+> **实测**：`probe-delete` **14/14**（D1–D8：本地/相似/星图三路零返回、建图跳过、节点 2→1、path 说「路径不存在」、软删正文仍读得到）、`probe-export` **31/31**（E1–E9 含 CLI 面）、真库导出 2,417 条 / 敏感 0 处 / 敏感扫描 2418 行零误报。
+> **这一版还补了两份文档**：`docs/CLAIMS-MATRIX.md`（每句对外声明钉到哪支脚本的哪条断言；测不了的写「未测」，并留档两条「不适用」的验收线）、`docs/RECALL-SCHEMA.md`（召回字段契约：`band` 只有三个值、`_band/_di/_bandOut` 绝不出回执、加字段/删字段/改排序的兼容纪律——W5 的前置件）。
+
+---
+
 > **0.17.0 里程碑**：检索第一次能说「这个库里没有」，而且这句话是**可以关掉的**。
 >
 > **0.17.0 W3**（空手判定 + 档位露出的两个独立回滚面）：`emptyGuard` 默认 **off**、`bandExpose` 默认 **on**，两把刀各切一处、互不牵连。

@@ -3138,12 +3138,13 @@ function makeHostCtx() {
     '三常量',
   )
   check(
-    'link: 归一函数回四种 kind，而不是 id / null 两态',
+    'link: 归一函数回五种 kind（含 0.18.0 的 gone），而不是 id / null 两态',
     flowSrc51.includes('async function resolveIdDetail(') &&
       flowSrc51.includes("return { kind: 'missing', id: ''") &&
       flowSrc51.includes("kind: 'unavailable'") &&
       flowSrc51.includes("kind: 'ambiguous'") &&
-      flowSrc51.includes("return { kind: 'ok', id: v.id }"),
+      flowSrc51.includes("kind: 'gone'") &&
+      flowSrc51.includes("kind: 'ok', id: v.id"),
     'resolveIdDetail',
   )
   check(
@@ -3154,8 +3155,8 @@ function makeHostCtx() {
     'resolveId 兼容壳',
   )
   check(
-    'link: memory_link 的 a/b 也走三分支，旧那句「找不到这条记忆」已经消失',
-    linkDefSrc51.includes('flow.resolveIdDetail(args.a, exec)') &&
+    'link: memory_link 的 a/b 也走三分支（0.18.0 起带 fresh 现查 status），旧那句「找不到这条记忆」已经消失',
+    linkDefSrc51.includes('flow.resolveIdDetail(args.a, exec, { fresh: true })') &&
       linkDefSrc51.includes('星图连线这次没做：') &&
       linkDefSrc51.includes('这不是「这条记忆不存在」') &&
       !linkDefSrc51.includes('找不到这条记忆'),
@@ -6479,11 +6480,13 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   // 0.9.2 W1 后半段：三种「不知道」，出口多三个 note 常量 + verdictOn 守卫 + 非枚举 _verdict，116,000 → 120,000（实测 118,355）。
   // 0.17.0 W3：两把开关的消费侧（bandExpose / emptyGuard）在 render 里各多一段拼接，
   //   120,000 → 122,000（实测 121,543，只加 ~1.5% 余量）。判据本体（emptyGuardFires）在工具外，不进这个数。
+  // 0.18.0 W4：memory_link 多一支 `gone`（path 版与普通版两句）与描述里一句「归档的不参与星图」，
+  //   122,000 → 124,000（实测 122,283）。schema 两项照旧不抬。
   check(
-    '脚本: 体积判据量的是 schema（24,000 + 单项 7,500），整字面量另有粗胖线 122,000',
+    '脚本: 体积判据量的是 schema（24,000 + 单项 7,500），整字面量另有粗胖线 124,000',
     probeSrc.includes('const BUDGET_BYTES = 24000') &&
       probeSrc.includes('const TOOL_BUDGET = { memory_search: 7500 }') &&
-      probeSrc.includes('const LITERAL_CEIL = 122000') &&
+      probeSrc.includes('const LITERAL_CEIL = 124000') &&
       probeSrc.includes('ok(sum <= BUDGET_BYTES') &&
       probeSrc.includes("'体积：单项 schema ' + name + ' 没有膨胀'"),
   )

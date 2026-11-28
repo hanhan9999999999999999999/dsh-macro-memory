@@ -219,6 +219,12 @@ export function* scanSteps(store) {
         if ((++batch & 511) === 0) yield 'rows'
         const rawId = String(row.id ?? '')
         if (!rawId) continue
+        // [macro-fusion 0.18.0 · W4-B] 归档 / 删除的记忆不再进图。
+        // 图是召回、体检和连通性判据的事实来源；节点留着就等于「删了还连着」——
+        // 召回那边靠 status 过滤假装看不见，可 inspect 的「连接 N」和入度/出度
+        // 还都指着它。这里在建图时就跳过，下一轮巡检后节点与它的边一起消失。
+        const status = String(row.status ?? 'active')
+        if (status === 'archived' || status === 'deleted') continue
         const keywords = toKeywordList(row.keywords)
         const title = row.title === null || row.title === undefined ? '' : String(row.title)
         const content = row.content === null || row.content === undefined ? '' : String(row.content)
@@ -237,7 +243,7 @@ export function* scanSteps(store) {
           label: clip(title.trim() || content, 42),
           content,
           importance: Number(row.importance) || 0,
-          status: String(row.status ?? 'active'),
+          status,
           project: project.trim(),
           subcategory: cols.has('subcategory') ? String(row.subcategory ?? '').trim() : '',
           goal: cols.has('goal') ? String(row.goal ?? '').trim() : '',

@@ -166,7 +166,10 @@ const TOOL_BUDGET = { memory_search: 7500 }
 // `guardFires` / `guardNote` 文案）外加 note 数组多插一格，实测 121,543（+3,188）。
 // 判据本体（`emptyGuardFires` / `EMPTY_GUARD_FLOOR` / `bandNoOf`）在**工具之外**的模块级，
 // 不进这个数——这正是当初把它提到模块级的附带好处。按老规矩只给实测值留 ~1.5% 余量。
-const LITERAL_CEIL = 122000
+// 122,000 → 124,000（0.18.0 W4）：`memory_link` 多了 `gone` 那一支的两句人话（path 版与普通版），
+// 外加 `memory_link` 描述里「归档的记忆不参与星图」一句，实测 122,283（+740）。
+// schema 两项照旧不抬（它俩紧贴实测，抬了等于把「不许悄悄长胖」作废）。
+const LITERAL_CEIL = 124000
 
 
 let failures = 0

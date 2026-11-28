@@ -324,6 +324,11 @@ export function apply(ctx) {
         const a = String(args.a || '').trim()
         const b = String(args.b || '').trim()
         if (!a || !b) return '需要 a 和 b 两条记忆 id。'
+        // [macro-fusion 0.18.0 · W4-B] 引擎刚起来时 liveFacade 还没绑上实例：
+        // 这时候除了 refresh/ensure 之外读任何属性都是 undefined，直接调 nebula.link
+        // 会抛「nebula.link is not a function」——一句话把使用者引到「版本不对」的错方向上。
+        // 跟 nebula_recall/nebula_stats 一样，先等一轮建图再判断。
+        if (!nebula.graph || nebula.graph.nodes.length === 0) await nebula.refresh()
         try {
         if (action === 'link') {
           const r = nebula.link(a, b, String(args.note || ''))
@@ -375,6 +380,9 @@ export function apply(ctx) {
         const a = String(args.a || '').trim()
         const b = String(args.b || '').trim()
         if (!a || !b) return '需要 a 和 b 两个 id。'
+        // [macro-fusion 0.18.0 · W4-B] 同 nebula_link：先等建图，别让 facade 的空门面
+        // 被读成「 nebula.path is not a function」。
+        if (!nebula.graph || nebula.graph.nodes.length === 0) await nebula.refresh()
         const pMh = numParam('maxHops', args.maxHops, { min: 1, max: 12, def: 6 })
         const r = await nebula.path(a, b, { maxHops: pMh.value })
         if (!r || !r.found) {

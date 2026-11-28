@@ -47,6 +47,8 @@ const STEPS = [
   ['verify.mjs', '宿主 + 浏览器装配契约'],
   ['tools/probe-fusion.mjs', '真 vendor 端到端联动（含星图缺席降级 G1–G13）'],
   ['tools/probe-graph.mjs', '真 meow 库 + 真 nebula 引擎：节点/边/生命周期 G1–G11'],
+  ['tools/probe-delete.mjs', '删除彻底性（PLAN §3.2 B / P7）：软删之后星图也不许再认它——本地/相似/星图召回三条路都不返回、建图直接跳过归档条目（入度=出度=0）、path 必经已删节点说「路径不存在」且点明归档不等于删除、启动竞态不再抛 nebula.link is not a function'],
+  ['tools/probe-export.mjs', '导出/导入无损（PLAN §3.2 A、C / §3.3）：60 条样本导出→回导逐字节相同（含 read_count 与层专属字段）、连线跟着条目走、六类敏感形态全中而 50 条普通中文零误报、Markdown 无替换字符、预览→裸 --apply 被拒→带印真写、重复导入全跳过、坏文件整批不写、CLI 与 API 同一份字'],
   ['tools/probe-host.mjs', '真 cordis + 真 ToolsService + 真 SystemPrompt'],
   ['tools/probe-client-ui.mjs', '浏览器侧四类 UI 向 slots 注册'],
   ['tools/coverage-audit.mjs', '17 个原工具 → 8 个统一工具的覆盖审计'],

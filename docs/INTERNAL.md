@@ -15799,3 +15799,42 @@ M53/M54 一开始就漏网过一次，原因与 0.16.0 的 M49/M52 同源：**�
 **为什么值得单独记一节**：它推翻了 §9.303 踩坑 5 里那条流程的隐含假设——「sync → update-baselines → 再 sync → doctor」只在**计数与树态无关**时成立。计数一旦依赖运行时状态，`--update-baselines` 记进去的就是某棵树的偶然值（这一轮 vendor 里就记成过 169，`69f23fd` 里那份 170 是另一棵树上的数），流程再正确也对不齐。**判据要只依赖代码，不依赖数据。**
 
 **另一个环境事实（这轮又踩两次）**：①`pwsh` 里 `cd <dir>` 只对 **cmdlet** 生效，`[IO.File]::ReadAllText('docs\\x.md')` 这类 .NET 调用仍按进程启动目录解析——这次就是把 section 临时文件「写到了 vendor、却在 DOC 找不到」。拼接大文件一律用**绝对路径**。②PowerShell 5.1 的 `Get-Content -Raw` 默认按 ANSI 解码，读 UTF-8 中文会变乱码、长度也对不上（818,209 字符读成 968,212）；`Set-Content -Encoding utf8NoBOM` 在 5.1 里根本不存在。**拼 UTF-8 大文件只有一条稳路：`[IO.File]::ReadAllText` / `WriteAllText` + `New-Object Text.UTF8Encoding($false)`，全部绝对路径。**
+
+---
+
+### 9.305 0.18.0：W4 —— 能带走、能删干净（导出无损与软删彻底性）
+
+**这一版加的东西**：`macro-memory export --format=jsonl|md` / `import`、敏感信息扫描、删除彻底性三判据、`docs/CLAIMS-MATRIX.md`、`docs/RECALL-SCHEMA.md`；两支探针 `probe-export.mjs`（E1–E9）、`probe-delete.mjs`（D1–D8）。引擎侧三处小改：`nebula_link` / `nebula_path` 的就绪守卫、建图跳过归档、`linkflow` 的 `gone` 判据。
+
+#### 1. 「无损」不能靠读代码确认，只能靠逐字节对拍
+
+第一版回导 60 条样本，肉眼全对，`read_count` 却全归零。根因在读侧之外：`vendor/meow-memory/lib/index.js:618` 的 `insert()` 只带 `hit_count`，**语句里没有 `read_count` 这一列**。导出是对的，写回时那一列被默默丢掉——`INSERT` 不报错、不警告，因为列本来就没出现在语句里。
+修法：`importJsonl` 在同一事务里 `store.insert()` 之后补 `UPDATE <level> SET read_count = ? WHERE id = ?`（仅当 `e.read_count > 0`）。
+**教训**：凡是声称「无损 / 全等 / 一条不少」的地方，判据必须是对拍（`probe-export` E6 比的是整个 JSONL 的字节），抽查几条会漏掉「整列丢失」这种系统性偏斜。
+
+#### 2. 敏感扫描的难点是「不乱报」，不是「能报」
+
+只按形态匹配时，真库 2,417 条里报出 1 处假阳：`202611…36` 这种时间戳串过了 Luhn。所以：
+- 卡号：16–19 位 **同时**过 Luhn 与 IIN 前缀（`4` / `5[1-5]` / `2[2-7]` / `3[47]` / `35` / `6011` / `65` / `62`）；
+- 身份证：18 位过 GB 11643 校验位，且生日落在 1900–2099（否则测试串会被当成真身份证）；
+- 其余四类（`sk-` / `AKIA` / `gh[pousr]_` / PEM 私钥头）形态本身足够窄，不需要二次校验。
+扫描**只提示**：不改正文、不阻断导出、不写库。理由是它服务于「用户带走之前看一眼」，不是 DLP。
+
+#### 3. 软删的彻底性要问「每一个索引」，不能只问召回
+
+`status=archived` 之后，召回侧三条路（`lib/host/recall.js:194`、`lib/host/bridge.js:70`）都靠 status 过滤「假装看不见」。但星图是**另一份索引**：`adapters/meow.js` 建图时 `SELECT * FROM <level>` 根本不看 status，node 与边照旧进来。于是 inspect 的连接数、`link path` 的证据链、体检的 hubs 都还指着一条「已删」的记忆。
+修法：`scanSteps` 里 `if (status === 'archived' || status === 'deleted') continue`。修后 12s 巡检一过，节点数 2 → 1，入度=出度=0。
+**判据**（`probe-delete`）：D5 本地/相似检索零返回、D6 建图跳过且活跃条目仍在、D7 星图召回零返回、D8 `path` 说「路径不存在」且点明「归档不等于删除」。四条缺一条，「删干净了」就是半句谎。
+
+#### 4. 「路径不存在」这句话以前说不出来（三层原因叠在一起）
+
+①`nebula_link` / `nebula_path` 是仅有的两个没写就绪守卫的工具，引擎刚起来时抛 `nebula.link is not a function`（`liveFacade` 在 `sync()` 返回 null 时对任何 prop 返回 `undefined`，见 `lib/host/live.js:178-204`）；②即使图建好了，`linkflow.resolveIdDetail` 拿到完整 36 位 id 时直接 `return {kind:'ok'}`（`:218`），**根本不查 status**，`gone` 分支永远不触发；③`kind==='missing'` 的文案是「星图还没建到这两条记忆（约 12s 一轮巡检）」，对已归档条目是错的。
+修法：守卫前置（照抄 `nebula_recall` 的 `if (!nebula.graph || nodes.length === 0) await nebula.refresh()`）；`resolveIdDetail` 加 `opts.fresh`（跳过 idCache、改走 `memory_read` 现查 `status`，`memory_read` 的 value 带 status）；`runLink` 加 `gone` 分支，两个动作两句话。
+**教训**：「没有这个节点」有两种原因（还没建 / 已经删），回执必须分清——这和 §9.303「不知道分三种」是同一个病：**把两种不同的事实压成一句含糊话，用户就没法判断该等还是该改。**
+
+#### 5. 读数
+
+- `probe-delete` **14/14**、`probe-export` **31/31**；两支都插进了 `tools/check-all.mjs` 的 `STEPS`（排在 `probe-graph` 之后、`doctor` 之前）。
+- 真库导出：**2,417 条 / 2,898,955 B**，敏感 0 处（2,418 行）；round-trip 差异 **0 字节**。
+- 导出 JSONL 的字段顺序固定为 `id, level, project, content, keywords, importance, status, created_at, links, title, subcategory, goal, corrected, source_session, hit_count, read_count, updated_at, last_accessed_at`——顺序固定是为了让「逐字节相同」这条判据可执行。
+- 印（`--apply=<印>`）= `sha256(text + '\0' + dbPath)` 前 8 位：同一份文件导进不同库，印不同；同一库同一文件，印稳定。裸 `--apply` 与印错一律 `need-apply`，不写一个字节。

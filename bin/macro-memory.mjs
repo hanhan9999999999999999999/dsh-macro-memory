@@ -65,6 +65,8 @@ const HELP = `macro-memory —— 一套记忆，所有 agent
   snapshot now        手动打一份快照（库里没变时不会重复存）
   snapshot diff [s]   某份快照与现库逐项比：之后新写几条、退回去会带回来几条
   snapshot restore s  还原方案。默认只打印（一个字节不写）；--apply=<s> 才真做
+  export              导出记忆：--format=jsonl|md --to=<文件>（不给 --to 就打到屏幕）
+  import <文件>       导入 JSONL：默认只预览；--apply=<印> 才真写，同 id 默认跳过
   doctor              自检：引擎就绪、库位置、信任状态、路径、四种假现场
   stats               库规模与工具清单
 
@@ -76,6 +78,15 @@ const HELP = `macro-memory —— 一套记忆，所有 agent
   --json              机器可读输出
   --no-nebula         不挂星图引擎（更快、更省内存）
   --file <路径>       改哪个文件（默认 AGENTS.md；可给多次或逗号分隔）
+  --format <格式>     export 用：jsonl（可导回）/ md（给人读），默认 jsonl
+  --to <文件>         export 写到哪；不给就打屏幕（配合 > 重定向也行）
+  --from <文件>       import 从哪读（也可以直接写在命令后面）
+  --status <状态>     export 只导某一类：all（默认）/ active / stale / archived
+  --level <层>        export 只要某几层（逗号分隔，如 fact,lesson）
+  --project <项目>    export 只要某个项目
+  --no-links          export 不带星图手工连线
+  --overwrite         import 时同 id 已存在就替换（默认跳过）
+  --apply=<印>        import 真写（印来自预览那一步；裸 --apply 不认）
   --port <端口>       serve 监听端口（默认 0 = 系统挑一个，写进 serve.json）
   --agent <名字>      attach 时自报的名字（同一份库靠它区分谁写的）
   --version           只打版本号就退出（脚本里判断装的是哪一版）
@@ -695,6 +706,153 @@ async function cmdSnapshot(args) {
   return bye(1)
 }
 
+/**
+ * `export`（0.18.0 · W4）：把记忆导出成能带走、能导回来的东西。
+ *
+ * 三条硬规矩：
+ *  ① 逻辑全在 `lib/macro/portability.js`，CLI 只做参数与回执——两份实现一定漂。
+ *  ② `--to` 不给就把正文打到 stdout（可以 `> file`），摘要走 stderr：
+ *     混在一起会毁掉重定向出来的文件。
+ *  ③ 敏感信息**只提示**，不改正文、不阻断导出：这是出口处的提醒，不是审查。
+ */
+async function cmdExport(args) {
+  const P = await import('../lib/macro/portability.js')
+  const cwd = cwdOf(args)
+  const dir = typeof args['project-dir'] === 'string' && args['project-dir'].trim() !== '' ? args['project-dir'] : '.dsh-meow'
+  const format = String(args.format ?? 'jsonl').trim().toLowerCase()
+  if (format !== 'jsonl' && format !== 'md') {
+    out(`--format 只认 jsonl / md，收到 ${format}`)
+    process.exit(1)
+  }
+  const status = String(args.status ?? 'all').trim()
+  if (!['all', 'active', 'stale', 'archived'].includes(status)) {
+    out(`--status 只认 all / active / stale / archived，收到 ${status}`)
+    process.exit(1)
+  }
+  const levels = typeof args.level === 'string'
+    ? args.level.split(',').map((s) => s.trim()).filter((s) => s !== '')
+    : undefined
+  const project = typeof args.project === 'string' ? args.project : ''
+  const r = P.exportMemories({
+    workspace: cwd,
+    dir,
+    format,
+    status,
+    ...(levels === undefined ? {} : { levels }),
+    project,
+    withLinks: args['no-links'] !== true,
+  })
+  if (!r.exists) {
+    out(`这个工作区还没有记忆库：${r.dbPath}\n（先 remember 一条，或确认 --cwd 指对了）`)
+    process.exit(1)
+  }
+  const to = typeof args.to === 'string' ? args.to : (typeof args._[0] === 'string' ? args._[0] : '')
+  const saved = to === '' ? null : P.writeExportFile(to, r.text)
+  const layers = Object.entries(r.byLevel).map(([k, v]) => `${k} ${v}`).join(' / ') || '空'
+  const summary = [
+    `导出（${format}）· 工作区 ${cwd}`,
+    `  库：      ${r.dbPath}`,
+    `  条目：    ${r.entries} 条${status === 'all' ? '' : `（只导 ${status}）`} · ${layers}`,
+    `  连线：    ${r.links} 条${r.linkError ? `（星图读不了：${r.linkError}）` : ''}`,
+    `  内容：    ${r.bytes.toLocaleString('en-US')} B${saved ? ` → ${saved.file}` : '（打到屏幕）'}`,
+    P.sensitiveReport(r.sensitive, r.text.split('\n').length),
+  ]
+  if (format === 'jsonl') summary.push(`  导回来：  macro-memory import ${saved ? saved.file : '<文件>'}（先预览，再 --apply=<印>）`)
+  if (args.json === true) {
+    out(JSON.stringify({
+      workspace: cwd,
+      dbPath: r.dbPath,
+      format,
+      status,
+      entries: r.entries,
+      byLevel: r.byLevel,
+      links: r.links,
+      linkError: r.linkError,
+      bytes: r.bytes,
+      file: saved === null ? null : saved.file,
+      sensitive: r.sensitive,
+    }, null, 2))
+  } else if (saved === null) {
+    // 正文 → stdout，摘要 → stderr：重定向出来的文件里只有正文。
+    process.stdout.write(r.text.endsWith('\n') || r.text === '' ? r.text : `${r.text}\n`)
+    process.stderr.write(`${summary.join('\n')}\n`)
+  } else {
+    out(summary.join('\n'))
+  }
+}
+
+/**
+ * `import`（0.18.0 · W4）：把导出的 JSONL 装回去。
+ *
+ * 默认 dry-run：只算「会写几条、会跳过几条」，一个字节不动。
+ * 真写要 `--apply=<印>`：印 = sha256(文件内容 + 目标库路径) 前 8 位，换文件或换库都会变。
+ * 裸 `--apply` 一律顶回去（§2.4 的既有范式）。
+ */
+async function cmdImport(args) {
+  const P = await import('../lib/macro/portability.js')
+  const cwd = cwdOf(args)
+  const dir = typeof args['project-dir'] === 'string' && args['project-dir'].trim() !== '' ? args['project-dir'] : '.dsh-meow'
+  const file = String(args.from ?? args._[0] ?? '').trim()
+  if (file === '') {
+    out('import 要一个文件：macro-memory import <文件.jsonl>')
+    process.exit(1)
+  }
+  if (args.apply === true) {
+    out('裸 --apply 不认：先跑一次预览，把回执里的 --apply=<印> 整行抄过来。')
+    process.exit(1)
+  }
+  const text = P.readImportFile(file)
+  const dryRun = args['dry-run'] === true || args.apply === undefined
+  const r = P.importJsonl({
+    workspace: cwd,
+    dir,
+    text,
+    overwrite: args.overwrite === true,
+    dryRun,
+    apply: typeof args.apply === 'string' ? args.apply : '',
+  })
+  if (args.json === true) {
+    out(JSON.stringify(r, null, 2))
+    process.exit(r.status === 'error' ? 2 : r.status === 'invalid' || r.status === 'need-apply' || r.status === 'empty' ? 1 : 0)
+  }
+  if (r.status === 'invalid') {
+    const lines = [`文件没通过校验：${r.invalid.length} 行有问题，整批不写`, '']
+    for (const bad of r.invalid.slice(0, 12)) lines.push(`  第 ${bad.line} 行：${bad.why}`)
+    if (r.invalid.length > 12) lines.push(`  另有 ${r.invalid.length - 12} 行没逐条列出`)
+    out(lines.join('\n'))
+    process.exit(1)
+  }
+  if (r.status === 'need-apply') {
+    out(`${r.why}\n\n预览结果：会写 ${r.wouldInsert ?? '?'} 条，跳过 ${r.skipped} 条（同 id 已存在）`)
+    process.exit(1)
+  }
+  if (r.status === 'empty') {
+    out(r.why)
+    process.exit(1)
+  }
+  if (r.status === 'error') {
+    out(`没导成：${r.why}`)
+    process.exit(2)
+  }
+  if (r.status === 'dry-run') {
+    out([
+      `预览：${r.entries} 条待导入 · ${r.dbPath}`,
+      `  会写：    ${r.wouldInsert ?? '?'} 条`,
+      `  会跳过：  ${r.skipped} 条${r.skipped > 0 ? `（同 id 已经在库里${args.overwrite === true ? '' : '；要替换加 --overwrite'}）` : ''}`,
+      `  印：      ${r.stamp}`,
+      '',
+      `真写：macro-memory import "${file}" --apply=${r.stamp}`,
+    ].join('\n'))
+    process.exit(0)
+  }
+  out([
+    `导入完成：写进 ${r.inserted} 条 · 跳过 ${r.skipped} 条${r.replaced > 0 ? ` · 替换 ${r.replaced} 条` : ''} · 连线 ${r.links} 条`,
+    `  库：${r.dbPath}`,
+    r.links > 0 ? '  连线已写进星图 sidecar，下一轮巡检（约 12 秒）会把它们收进图里。' : '',
+  ].filter((x) => x !== '').join('\n'))
+  process.exit(0)
+}
+
 async function cmdDoctor(args) {
   const eng = await loadEngine(args)
   const cwd = cwdOf(args)
@@ -995,6 +1153,10 @@ async function main() {
       return cmdDoctor(args)
     case 'snapshot':
       return cmdSnapshot(args)
+    case 'export':
+      return cmdExport(args)
+    case 'import':
+      return cmdImport(args)
     case 'stats':
       return cmdStats(args)
     default:

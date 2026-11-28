@@ -173,7 +173,7 @@ npx -y macro-memory trust "/你的/项目目录"
 | **Claude Code** | ✅ | ✅ 同上；围栏文件换 `CLAUDE.md` | ◐ 用 `ui` | ❌ | ❌ | 同上 |
 | **Cursor** | ✅ | ◐ 围栏文件换 `.cursorrules`（格式更松，只做块围栏） | ◐ 用 `ui` | ❌ | ❌ | 同上 |
 | **任何 MCP 宿主** | ✅ | ✅ | ◐ | ❌ | ❌ | `probe-mcp` 11 条（真起子进程发 JSON-RPC） |
-| **CLI / CI** | ✅ 命令行子命令 | — | — | ✅ `init`/`remember`/`search`/`read`/`project`/`injection`/`refresh`/`uninstall`/`migrate`/`serve`/`attach`/`detach`/`share`/`ui`/`doctor`/`stats` | — | `probe-core` 30 |
+| **CLI / CI** | ✅ 命令行子命令 | — | — | ✅ `init`/`remember`/`search`/`read`/`project`/`injection`/`refresh`/`uninstall`/`migrate`/`snapshot`/`export`/`import`/`serve`/`attach`/`detach`/`share`/`ui`/`doctor`/`stats` | — | `probe-core` 30 |
 
 三条读法：
 
@@ -341,7 +341,7 @@ Windows、macOS、Linux 装的是同一份包、同一套代码：**没有原生
 | 项 | 现在 |
 | --- | --- |
 | 版本 | 0.17.0 |
-| 自证规模 | **88 支自检 / 5,083 条可执行断言** |
+| 自证规模 | **90 支自检 / 5,129 条可执行断言** |
 | 常驻注入 | 1,280 字符（模型每轮看到的全部手册） |
 | 工具 schema | 8 个，合计 15,228 B |
 | 检索 | 2.9 ms（p50，1,200 条库；热问句不重拼索引） |

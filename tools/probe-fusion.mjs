@@ -2198,8 +2198,11 @@ try {
 
     /** delay>0 时 nebula_link 慢得像在建图；delay=0 就是正常星图。 */
     const bridgeOf = (delay) => ({
-      async call(name) {
-        if (name === 'memory_read') return { entry: { name }, value: { found: true, id: FULL('a') } }
+      // [0.18.0 · W4-B] `memory_link` 的 a/b 现在 fresh 现查 status，桩必须如实「问哪条回哪条」。
+      // 原来固定回 FULL('a') 是「完整 id 直接放行」时代写下的：那样 a、b 都归一成同一条，
+      // 会先撞上「自己连自己」那条分支（lib/macro/defs/link.js:434），连超时都走不到。
+      async call(name, args) {
+        if (name === 'memory_read') return { entry: { name }, value: { found: true, id: String(args?.id ?? FULL('a')) } }
         if (name === 'nebula_inspect') return { entry: { name }, text: '# 某条记忆\n层级 fact · 连接 0' }
         if (name === 'nebula_path') return { entry: { name }, text: delay > 0 ? await sleep(delay, '证据链') : '证据链' }
         return { entry: { name }, text: delay > 0 ? await sleep(delay, '已固化连线：a ↔ b') : '已固化连线：a ↔ b' }
