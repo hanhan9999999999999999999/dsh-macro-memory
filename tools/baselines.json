@@ -196,9 +196,9 @@
     "tools/probe-evidence.mjs": 15285,
     "tools/probe-slots.mjs": 3317,
     "tools/probe-negation.mjs": 7593,
-    "tools/probe-context.mjs": 183,
+    "tools/probe-context.mjs": 191,
     "tools/probe-mac.mjs": 128,
-    "tools/probe-local-bench.mjs": 342
+    "tools/probe-local-bench.mjs": 208
   },
   "budgetMs": {
     "verify.mjs": 67000,

@@ -40,11 +40,11 @@ const noise = data.noise ?? []
 const nQ = groups.reduce((a, g) => a + (g.qs ?? []).length, 0)
 
 // ── L1 ──
-ok('L1 数据集头与规模：name=zh-local、version≥4、15 组 29 题、known 2 组、noise ≥ 20',
+ok('L1 数据集头与规模：name=zh-local、version≥6、16 组 32 题、known 2 组、noise ≥ 20',
   data.dataset?.name === 'zh-local' &&
   Number(data.dataset?.version) >= 2 &&
   String(data.dataset?.note ?? '').length > 20 &&
-  groups.length === 15 && nQ === 29 && known.length === 2 && noise.length >= 20,
+  groups.length === 16 && nQ === 32 && known.length === 2 && noise.length >= 20,
   `${groups.length} 组 / ${nQ} 题 / known ${known.length} / noise ${noise.length}`)
 
 // ── L2 ──
@@ -70,10 +70,17 @@ ok('L2 id 全局唯一、每个 gold 在自己组（含 noise）里可达',
 // ── L3 ──
 const K = 5
 const rankOf = (hits, id) => hits.findIndex((h) => h.id === id)
+// 多跳题（q.need）：每一条都要落进前 K，才算这一题答上（rank 记 1）——
+// 与 tools/bench-local.mjs 的判法逐字一致，两处不齐就会一边算中一边算漏。
 const runGroup = (g) => {
   const docs = [...(g.docs ?? []), ...noise]
   return (g.qs ?? []).map((q) => {
     const hits = engine.search(String(q.q), docs, { k: K })
+    if (Array.isArray(q.need) && q.need.length > 0) {
+      const got = hits.slice(0, K).map((h) => h.id)
+      const missing = q.need.filter((id) => !got.includes(id))
+      return { q: q.q, rank: missing.length === 0 ? 1 : null, missing }
+    }
     let best = -1
     for (const gold of q.gold ?? []) {
       const r = rankOf(hits, gold)
@@ -132,11 +139,18 @@ for (const g of groups) {
   const docs = g.docs ?? []
   for (const q of g.qs ?? []) {
     const hits = engine.search(String(q.q), docs, { k: K })
+    const got = hits.slice(0, K).map((h) => h.id)
+    if (Array.isArray(q.need) && q.need.length > 0) {
+      // 多跳题没有「唯一金标」，判法退化成本组小库里每条 need 都得在前 K
+      const lost = q.need.filter((id) => !got.includes(id))
+      if (lost.length > 0) soloMiss.push(`${g.id}:${q.q}→缺 ${lost.join(',')}`)
+      continue
+    }
     const top = hits[0]?.id
     if (!(q.gold ?? []).includes(top)) soloMiss.push(`${g.id}:${q.q}→${top ?? '(空)'}`)
   }
 }
-ok('L8 组内可答：摘掉噪声后每题金标都是 #1（题与金标本身不含糊）', soloMiss.length === 0, soloMiss.slice(0, 3).join(' | ') || '全中')
+ok('L8 组内可答：摘掉噪声后每题金标都是 #1、多跳题每条 need 都在前 K（题与金标本身不含糊）', soloMiss.length === 0, soloMiss.slice(0, 3).join(' | ') || '全中')
 
 console.log(fail === 0 ? `\nALL PASS  probe-local-bench：${pass}/${pass}` : `\nFAIL ${fail} / PASS ${pass}`)
 process.exit(fail === 0 ? 0 : 1)

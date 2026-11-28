@@ -43,6 +43,13 @@ const runGroup = (g) => {
   const docs = [...g.docs, ...(data.noise ?? [])]
   for (const q of g.qs) {
     const hits = engine.search(String(q.q), docs, { k: Math.max(K, 1) })
+    // 多跳题：`need` 列两条以上，**每一条都要进前 k** 才算答上（一条答案要两条记忆拼）。
+    if (Array.isArray(q.need)) {
+      const got = hits.slice(0, Math.max(K, 1)).map((h) => h.id)
+      const missing = q.need.filter((id) => !got.includes(id))
+      rows.push({ q: q.q, need: q.need, rank: missing.length === 0 ? 1 : null, missing, top: hits[0]?.id ?? null })
+      continue
+    }
     let best = -1
     for (const gold of q.gold) {
       const r = rankOf(hits, gold)
@@ -87,7 +94,7 @@ if (JSON_OUT) {
     const s = summarize([g])
     const miss = g.rows.filter((r) => r.rank === null || r.rank > K).map((r) => r.gold[0])
     console.log(g.id.padEnd(16) + String(s.n).padStart(3) + `  ${f(s.hit1)}  ${f(s.hitK)}   ${miss.length === 0 ? '—' : miss.join(',')}`)
-    if (VERBOSE) for (const r of g.rows) console.log(`   ${r.rank === null ? 'miss' : '#' + r.rank}  ${r.q}  →  ${r.gold.join(',')}`)
+    if (VERBOSE) for (const r of g.rows) console.log(`   ${r.rank === null ? 'miss' : '#' + r.rank}  ${r.q}  →  ${(r.need ?? r.gold).join(',')}${r.missing?.length ? `（缺 ${r.missing.join(',')}）` : ''}`)
   }
   console.log('核心合计'.padEnd(14) + String(core.n).padStart(3) + `  ${f(core.hit1)}  ${f(core.hitK)}   MRR ${f(core.mrr)}`)
   if (gaps.length > 0) {
@@ -97,7 +104,7 @@ if (JSON_OUT) {
       const s = summarize([g])
       const miss = g.rows.filter((r) => r.rank === null || r.rank > K)
       console.log(`  ${g.id.padEnd(14)} ${f(s.hitK)}  ${miss.length ? '接不上：' + miss.map((r) => r.q).join(' / ') : '已接上'}`)
-      if (VERBOSE) for (const r of g.rows) console.log(`   ${r.rank === null ? 'miss' : '#' + r.rank}  ${r.q}`)
+      if (VERBOSE) for (const r of g.rows) console.log(`   ${r.rank === null ? 'miss' : '#' + r.rank}  ${r.q}${r.missing?.length ? `（缺 ${r.missing.join(',')}）` : ''}`)
     }
   }
 }
