@@ -193,5 +193,42 @@ ok('C24 加成系数 0.6 与长度阈值 200 各只有一处',
   (engineSrc.match(/const ANSWER_TURN_MAX = /g) ?? []).length === 1 &&
   /const ANSWER_TURN_MAX = 200;/.test(engineSrc))
 
+// ── F23：答案形态先验（问句要日期/时长/数/地点时，正文带那个形状的加分）──
+// 语料：同一 session 里两条都在讲同一件事，只有一条正文带日期。对照一律 `answerTypeW: 0`
+// （同一段路只把这一招关掉），断言不依赖别的排序细节。
+const shapeDocs = () => {
+  const rows = FILLER.map((line, i) => ({ id: `D3:${i + 1}`, title: '', content: line, keywords: [], session: 'session_3' }))
+  rows.push({ id: 'D3:d', title: '', content: 'Bob: We adopted a greyhound from the shelter in March 2022.', keywords: [], session: 'session_3' })
+  rows.push({ id: 'D3:x', title: '', content: 'Bob: We adopted a greyhound from the shelter near the bakery down the road.', keywords: [], session: 'session_3' })
+  return rows
+}
+const WHENS = 'When did Bob adopt the greyhound from the shelter?'
+const whenOff = Meow.search(WHENS, shapeDocs(), { k: 10, answerTypeW: 0 })
+const whenOn = Meow.search(WHENS, shapeDocs(), { k: 10 })
+const maxWhenOff = Math.max(...whenOff.map((h) => Number(h.score)), 0)
+const DATE_IN = /\b(19\d{2}|20\d{2})\b|\b(january|february|march|april|may|june|july|august|september|october|november|december)\b/i
+const expectOf = (h) => Number(h.score) + (DATE_IN.test(String(h.content)) ? 0.25 * maxWhenOff : 0)
+ok('C25 when 型问句：正文带日期的加 0.25 × 榜首分，其余一分不动',
+  whenOn.length === whenOff.length && whenOn.every((h) => {
+    const was = whenOff.find((x) => x.id === h.id)
+    return was !== void 0 && Math.abs(Number(h.score) - expectOf(was)) < 1e-6
+  }),
+  `max=${maxWhenOff.toFixed(4)} 带日期条 ${whenOn.filter((h) => DATE_IN.test(String(h.content))).length}`)
+ok('C26 answerTypeW:0 = 把这一招关掉（同一档两次逐位相同，且等于 C25 的对照）',
+  same(idsOf(whenOff), idsOf(Meow.search(WHENS, shapeDocs(), { k: 10, answerTypeW: 0 }))) &&
+  whenOff.every((h, i) => Math.abs(Number(h.score) - Number(Meow.search(WHENS, shapeDocs(), { k: 10, answerTypeW: 0 })[i].score)) < 1e-9))
+// C27 普通问句（没有形态可判）→ 两档逐位相同：这一招对绝大多数题是空操作
+const shapePlainOn = Meow.search(QA_QUERY, qaDocs(QA_Q, QA_A), { k: 10 })
+const shapePlainOff = Meow.search(QA_QUERY, qaDocs(QA_Q, QA_A), { k: 10, answerTypeW: 0 })
+ok('C27 非形态问句两档逐位相同（对普通问句是空操作）',
+  same(idsOf(shapePlainOn), idsOf(shapePlainOff)) && shapePlainOn.every((h, i) => Math.abs(Number(h.score) - Number(shapePlainOff[i].score)) < 1e-9),
+  idsOf(shapePlainOn).slice(0, 3).join(','))
+// C28 系数与四个问句形态各只有一处，且是实测值
+ok('C28 系数 0.25 与四种问句形态各只有一处',
+  (engineSrc.match(/const ANSWER_TYPE_W = /g) ?? []).length === 1 &&
+  /const ANSWER_TYPE_W = 0\.25;/.test(engineSrc) &&
+  ['ANSWER_TYPE_WHEN_Q', 'ANSWER_TYPE_DUR_Q', 'ANSWER_TYPE_NUM_Q', 'ANSWER_TYPE_WHERE_Q']
+    .every((n) => (engineSrc.match(new RegExp(`const ${n} = `, 'g')) ?? []).length === 1))
+
 console.log(fail === 0 ? `\nALL PASS  probe-context：${pass}/${pass}` : `\nFAIL ${fail} / PASS ${pass}`)
 process.exit(fail === 0 ? 0 : 1)

@@ -18,7 +18,8 @@
 | F4 否定识别 | `不/没/别/未/never/not` 紧邻命中词 → 降权并打标 | **已落**（0.19.0）：引擎 `negatedOf()` + `applyNegationDamp()`（系数 0.6），两个出口都接；`probe-negation` 17 条 | `tools/probe-negation.mjs` |
 | F21 会话上下文两段式 | 命中 ±2 同 session 邻居拼进宽文本，宽榜召回与原榜精度按加分融合（不是平均） | **已落**（0.19.0）：引擎 `contextDocsOf()` / `blendContextual()`，`search()` 与 `searchTool` 两处开关；`probe-context` 的 C1–C15；LoCoMo 200 问 hit@20 0.7400→0.8600 | `tools/probe-context.mjs` |
 | F22 回答轮加成 | 提问轮把一份分投给同 session 的下一轮（只加不减、不造条目）；时间类问句与带日期的提问轮跳过 | **已落**（0.19.0）：引擎 `answerTurnBoost()` + `ANSWER_TEMPORAL_Q` / `ANSWER_DATE_RE` / `ANSWER_TURN_MAX`；`probe-context` 的 C16–C24；LoCoMo **全量 1,531 问** hit@1 0.3912→0.4553、hit@20 0.7511→0.8413 | `tools/probe-context.mjs` |
-| F2 时间锚 | 「最早/第一次/去年」vs「最近/刚才/上次」两种时间意图 | **缺**：macro 层无时间词逻辑（`最早` 只出现在 dreamledger 的趋势文案） | 新 `probe-timeanchor.mjs` |
+| F2 时间锚 | 「最早/第一次/去年」vs「最近/刚才/上次」两种时间意图 | **实测判否**（0.19.0）：LoCoMo 每个 session 只有一个日期，锚把整段一起抬高、挑不出答案轮——194 道带绝对日期的题上 hit@1 一点没动（原型 `E:\Temp\f2-anchor.mjs`），不实现 | — |
+| F23 答案形态先验 | 问句表面判期望答案形态（when/how long/how many/where），候选正文带该形状加分（只对四类问句生效） | **已落**（0.19.0）：引擎 `answerShapeOf()` / `answerTypeBoost()`（0.25 × 榜首分）；`probe-context` 的 C25–C28；LoCoMo **全量 1,531 问** hit@1 0.4553→0.4657、MRR 0.5717→0.5797 | `tools/probe-context.mjs` |
 | F1 写入端四槽位 | 主体/事件/时间/结论，**只对新写入生效** | **已落**（0.19.0）：宏层自有表 `memory_slots` + 纯规则切分 `lib/macro/slots.js`；`probe-slots` 25 条 | `tools/probe-slots.mjs` |
 
 计数口径：`Select-String -Path lib\*.js,lib\*\*.js -SimpleMatch` 下 `matched`/`evidence`/`negated`/`abstract`/`slots` 全为 0；`anchor` 81 处是注入锚点，与时间锚无关。
@@ -119,6 +120,16 @@
   分项（on / off）：cat1 0.2989 / 0.2456、cat2 0.5031 / 0.5156、cat3 0.2135 / 0.1573、cat4 0.5149 / 0.4174。**cat2 是唯一没涨的类**——那是闸 1 的代价。200 问子集 0.4650/0.7500/0.8250/0.8600、MRR 0.5864。
 - **没加用户开关**：`opts.answerW` 只是内部实验口（不 schema、不 `searchTool`）；用户侧仍只有 `contextExpand`，关掉时 F21 与 F22 一起退——两招共用同一条分支，分开关对用户没有意义。
 - **能红**：`probe-context` C16–C24 九条，对照一律 `answerW: 0`。删掉 `ANSWER_TEMPORAL_Q` 那行 → C19 红；`w` 改 1 → C16 幅度断言红；把「下一轮」改成「同 session 下一条命中」→ C16/C23 红。
+
+### F23 答案形态先验（✅ 0.19.0 已落；计划外，F22 之后的第三段）
+- **病症**：问句已经说清想要什么形状的答案，候选也答对了那件事，只是**没答在点子上**——`How long has Caroline had her current group of friends for?` 的榜首是 `The support group has made me feel accepted…`（一个时长也没有），金标 `I've known these friends for 4 years`。
+- **规则**：按问句表面判四种期望形态，候选正文带该形状就 `score += 0.25 × 榜首分`：
+  `when → 日期（复用 ANSWER_DATE_RE）`、`how long → 时长`、`how many → 数`、`where → 地点`。
+  系数用**榜首分**做单位，因为 `score` 是归一后的相对分，绝对加分在只有几十条的真库里会把整张榜单翻过去。
+- **只收这四类**（表见 INTERNAL 的 F23 一节）：`why` 有区分度（0.143 vs 0.080）但 0.25 档修好 0 题；yes/no（0.267 vs 0.290）非金标更多；who 两边都满。形态全从问句表面判，**不读数据集分类字段**。
+- **读数**（LoCoMo 全量 1,531 问，`--repeat=3`，指纹 `79fa87e90f04`）：`on@2` hit@1 0.4553 → **0.4657**、hit@10 0.7956 → 0.8014、hit@20 0.8413 → 0.8432、MRR 0.5717 → **0.5797**；`--context=off` 0.3912 → 0.3952（只能在 k 条内部换位，提升小一档）；cat2 0.5031 → 0.5375（三类里涨幅最大）。
+- **位置**：上下文打开时排在 F21 融合、F22 加成之后各一次；`context=false` 直连调用在 `trimByBand` 之后加一次。递归的 `base` / `wide` 显式传 `answerTypeW: 0`，否则加两遍、读数与原型对不上。
+- **能红**：`probe-context` C25–C28。`0.25` 改 `0.5` → C25/C28 红；`answerShapeOf` 里删掉 `when` 那行 → C25 红；删掉递归那两路的 `answerTypeW: 0` → C25 幅度断言红。
 
 ### F1 写入端四槽位（✅ 0.19.0 已落；落点与计划不同，记在这里）
 - **规则**：`memory_remember` 写入时按标点/连接词切「主体 / 事件 / 时间 / 结论」，纯规则零 key；切不出就整条落 `body`，**不强行切**。

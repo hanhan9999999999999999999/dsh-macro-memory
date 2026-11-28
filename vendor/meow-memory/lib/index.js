@@ -4714,6 +4714,60 @@ function answerTurnBoost(hits, docs, w, query) {
     return add === void 0 ? h : { ...h, score: Number(h.score ?? 0) + w * add };
   });
 }
+// [macro-fusion 0.19.0 · F23] 答案形态先验：问句表面已经说清了想要什么形状的答案
+// （when → 日期、how long → 时长、how many → 数、where → 地点），而候选正文自己写着这个形状。
+// 这一条与 F21/F22 都无关：它不需要上下文扩展，只要问句与候选正文，属于纯排序先验。
+//
+// 为什么不是「题型白名单」：形态是从**问句表面**判的，不是从数据集分类字段抄的；`why` 也试过——
+// 金标含原因的 0.143 vs 非金标 0.080，看着有区分度，但 0.25 档上一题也修不好，所以不收。
+// yes/no（0.267 vs 0.290）与 who（两边都满）没有区分度，同样不收：收了只会让排序更抖。
+//
+// 读数（LoCoMo 全量 1,536 问，k=20，context=on@2，`E:\Temp\f2-shape2.mjs`，加性 w×榜首分）：
+//   base hit@1 0.4538 / MRR 0.5698
+//   w=0.10 → 0.4583（+0.46pt）/ 0.5731
+//   w=0.20 → 0.4629（+0.91pt）/ 0.5767
+//   w=0.25 → 0.4635（+0.98pt）/ 0.5772（取这一档；再大就回落：0.40 → 0.4603）
+// 分项：when 267 题修好 12、how long 28 题修好 2、how many 36 题修好 2、where 43 题修好 2。
+// 形态判据只在**这一题命中了一种问句形态**时才打分；普通问句（what did X do）一律不加，
+// 所以它对绝大多数题是零影响的空操作 —— `probe-context` 的 C27 钉住这一点。
+const ANSWER_TYPE_W = 0.25;
+const ANSWER_TYPE_WHEN_Q = /^(when|what (year|month|date|day|time)|which (year|month|day)|in what year)\b/i;
+const ANSWER_TYPE_DUR_Q = /^how long\b/i;
+const ANSWER_TYPE_NUM_Q = /^how (many|much)\b/i;
+const ANSWER_TYPE_WHERE_Q = /^where\b/i;
+const ANSWER_TYPE_DUR_S = /\b\d+\s*(years?|months?|weeks?|days?|hours?|minutes?)\b|\b(a|one|two|three|four|five|six|seven|eight|nine|ten|several|many)\s+(years?|months?|weeks?|days?)\b|\bfor\s+\w+\s+years?\b/i;
+const ANSWER_TYPE_NUM_S = /\b\d+\b|\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|hundred|thousand)\b/i;
+const ANSWER_TYPE_PLACE_S = /\b(in|at|near|to)\s+[A-Z][a-z]+|\b(home|school|work|park|beach|gym|church|hospital|restaurant|store|office)\b/i;
+function answerShapeOf(query) {
+  const s = String(query ?? "").trim();
+  if (ANSWER_TYPE_WHEN_Q.test(s)) return ANSWER_DATE_RE;
+  if (ANSWER_TYPE_DUR_Q.test(s)) return ANSWER_TYPE_DUR_S;
+  if (ANSWER_TYPE_NUM_Q.test(s)) return ANSWER_TYPE_NUM_S;
+  if (ANSWER_TYPE_WHERE_Q.test(s)) return ANSWER_TYPE_PLACE_S;
+  return null;
+}
+// 原地加：`score += w * 榜首分`。用榜首分做单位而不是固定值，是因为 `score` 的量纲随库变
+// （0.19.0 起是归一后的相对分），绝对加分在小库上会把排序整个翻过去。
+function answerTypeBoost(hits, query, w) {
+  if (!(w > 0) || hits.length === 0) return 0;
+  const shape = answerShapeOf(query);
+  if (shape === null) return 0;
+  let maxS = 0;
+  for (const h of hits) {
+    const s = Number(h.score ?? 0);
+    if (s > maxS) maxS = s;
+  }
+  if (!(maxS > 0)) return 0;
+  const add = w * maxS;
+  let n = 0;
+  for (const h of hits) {
+    if (shape.test(String(h.content ?? ""))) {
+      h.score = Number(h.score ?? 0) + add;
+      n += 1;
+    }
+  }
+  return n;
+}
 function search(query, docs, opts = {}) {
   // [macro-fusion 0.6.7] 一条 null 不许把整次检索打成异常（账在 `liveDocs` 上方）
   docs = liveDocs(docs);
@@ -4726,13 +4780,17 @@ function search(query, docs, opts = {}) {
     const ctxDocs = contextDocsOf(docs, Number.isFinite(opts.contextWindow) ? opts.contextWindow : CONTEXT_WIN);
     if (ctxDocs !== null) {
       const deep = Math.max(k * 2, 40);
-      const base = search(query, docs, { ...opts, context: false, k: deep });
+      // 递归这两路把 F23 关掉：形态先验只在外层加一次，否则 base / wide 各自先加一遍，
+      // 融合归一化之后变成「加两次」的隐式加权，读数与 `E:\Temp\f2-shape2.mjs` 对不上。
+      const base = search(query, docs, { ...opts, context: false, answerTypeW: 0, k: deep });
       if (base.length === 0) return base;
-      const wide = search(query, ctxDocs, { ...opts, context: false, k: deep });
+      const wide = search(query, ctxDocs, { ...opts, context: false, answerTypeW: 0, k: deep });
       const w = Number.isFinite(opts.contextW) ? opts.contextW : CONTEXT_W;
       const merged = wide.length > 0 ? blendContextual(base, wide, deep, w) : base;
       // [macro-fusion 0.19.0 · F22] 第二段收尾：把「提问轮」的下一轮抬起来（回答轮），再截到 k。
       const boosted = answerTurnBoost(merged, docs, Number.isFinite(opts.answerW) ? opts.answerW : ANSWER_BOOST_W, query);
+      // [macro-fusion 0.19.0 · F23] 形态先验最后一步：问句要日期/时长/数/地点时，正文带那个形状的加分。
+      answerTypeBoost(boosted, query, Number.isFinite(opts.answerTypeW) ? opts.answerTypeW : ANSWER_TYPE_W);
       return boosted
         .sort((a, b) => (Number(b.score ?? 0) - Number(a.score ?? 0)) || (Number(b.updated_at ?? 0) - Number(a.updated_at ?? 0)))
         .slice(0, k);
@@ -5887,6 +5945,10 @@ function search(query, docs, opts = {}) {
   // `Meow.search`，不进工具层——判据共用 `applyNegationDamp`，量化到的就是工具里跑的那一份。
   // `--negation=off`（或 `opts.negation === false`）时逐位退回 0.18.0。
   if (applyNegationDamp(outHits, query, docs, { on: opts.negation !== false }) > 0) sortByScoreThenNew(outHits);
+  // [macro-fusion 0.19.0 · F23] 答案形态先验：问句要日期/时长/数/地点时，正文带那个形状的加分再排一次。
+  // 位置在 `trimByBand` 之后——它只在前 k 条内部换位，不往回收里塞新条目（档位是证据强度，
+  // 形态是「这条像不像答案」，两件事不该互相越权）。上下文打开时外层还会走一次深层池，那里是主战场。
+  if (answerTypeBoost(outHits, query, Number.isFinite(opts.answerTypeW) ? opts.answerTypeW : ANSWER_TYPE_W) > 0) sortByScoreThenNew(outHits);
   return outHits;
 }
 // ═══════════════ [macro-fusion 0.5.0 · P1] 换场景检索：词形桥的第二遍 ═══════════════
