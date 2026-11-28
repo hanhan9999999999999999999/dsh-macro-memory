@@ -96,6 +96,15 @@
       },
       "versions": [
         {
+          "version": "0.15.0",
+          "publishTimestamp": 1795830773,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/hanhan9999999999999999999/dsh-macro-memory.git",
+            "commit": "__COMMIT__"
+          }
+        },
+        {
           "version": "0.9.3",
           "publishTimestamp": 1795793099,
           "source": {
@@ -852,13 +861,13 @@
           }
         }
       ],
-      "version": "0.9.3",
+      "version": "0.15.0",
       "source": {
         "type": "git",
         "url": "https://gh-proxy.com/https:/github.com/hanhan9999999999999999999/dsh-macro-memory",
         "commit": "8ddc1b441a5bf634033821f998ae5fbebb92099a"
       },
-      "publishTimestamp": 1795793099
+      "publishTimestamp": 1795830773
     }
   ]
 }

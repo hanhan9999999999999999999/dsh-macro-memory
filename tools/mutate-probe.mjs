@@ -44,6 +44,10 @@ const TARGETS = [
   // 第五支守卫：写入端 salience 自检的文案与阈值都在 defs/remember.js，开关注册在 lib/index.js（0.9.3 · W7 / F19）。
   { file: 'lib/macro/defs/remember.js', probe: 'tools/probe-salience.mjs' },
   { file: 'lib/index.js', probe: 'tools/probe-salience.mjs' },
+  // 第六支守卫：主题页 wiki-lite 的三条门槛与膨胀比在 topicpages.js，导航接线在 defs/search.js，
+  // 开关三处注册在 lib/index.js（0.15.0 · W8 / F20）。
+  { file: 'lib/macro/topicpages.js', probe: 'tools/probe-topic-pages.mjs' },
+  { file: 'lib/macro/defs/search.js', probe: 'tools/probe-topic-pages.mjs' },
 ]
 
 /**
@@ -386,11 +390,13 @@ const MUTANTS = [
   {
     id: 'M41',
     file: 'lib/index.js',
-    probe: 'tools/probe-salience.mjs',
+    // 这条变异动的是 MACRO_KEYS 的末尾项；守它的必须是那支会去解析这个数组的探针
+    // （probe-salience 只判 salienceHint 那一个键，看不到 topicPages 掉没掉）。
+    probe: 'tools/probe-topic-pages.mjs',
     // 白名单漏一个键：schema 与默认值都对，但 resolveConfig 根本不把用户值搬进 macro 段——
     // 设置页写了不生效，而且不报错。这种「配了没用」比配错更难查。
-    why: 'MACRO_KEYS 漏了 salienceHint：设置页写了不生效，且不报错',
-    find: "  'salienceHint',\n]",
+    why: 'MACRO_KEYS 漏了末尾那个键：设置页写了不生效，且不报错',
+    find: "  'topicPages',\n]",
     repl: ']',
   },
   {
@@ -401,6 +407,62 @@ const MUTANTS = [
     why: '提示插在回执最前面（先判决、再报写入顺序反了）',
     find: "      const out = [said]",
     repl: "      const out = [salienceHintOf({ content: typeof args.content === 'string' ? args.content : '', mode: salienceMode(config) }), said]",
+  },
+  {
+    id: 'M43',
+    file: 'lib/macro/topicpages.js',
+    probe: 'tools/probe-topic-pages.mjs',
+    // 分组也按 12 切：30 条同主题被拆成 12 + 12 + 6 三页——一个主题拆成三张互不认识的页，
+    // 读者得自己拼回一个主题。这是本轮真踩过的坑（第一版就是这么写的）。
+    why: '分组时也按印数上限截断：一个主题被拆成好几张互不认识的页',
+    find: '          if (taken.has(cand.row.id)) continue',
+    repl: '          if (taken.has(cand.row.id) || group.length >= TOPIC_PAGE_MEMBER_MAX) continue',
+  },
+  {
+    id: 'M44',
+    file: 'lib/macro/topicpages.js',
+    probe: 'tools/probe-topic-pages.mjs',
+    // 膨胀比的分母只算印出来的那些：截得越狠比值越好看，等于自己改判据。
+    why: '膨胀比的分母只算印出来的成员（截得越狠比值越漂亮，判据自己骗自己）',
+    find: '  for (const m of page.all ?? page.members) {',
+    repl: '  for (const m of page.members) {',
+  },
+  {
+    id: 'M45',
+    file: 'lib/macro/topicpages.js',
+    probe: 'tools/probe-topic-pages.mjs',
+    // 页正文里抄原文：膨胀比立刻崩（这正是 Anthropic 那个 1.77 倍的形状）。
+    why: '页里抄原文而不只留一句话：膨胀比越过 1.0（Anthropic 的 1.77 倍就是这么来的）',
+    find: '      head: headOf(r.row.content),',
+    repl: '      head: String(r.row.content ?? \'\'),',
+  },
+  {
+    id: 'M46',
+    file: 'lib/macro/topicpages.js',
+    probe: 'tools/probe-topic-pages.mjs',
+    // 短前缀不认：回执里印的是短 id，识别率归零 → 导航段永远不出现（功能静默失效）。
+    why: '只认全 id 不认短前缀：导航段永远命中 0 条，功能静默失效',
+    find: '    return ids.some((one) => one === full || (one.length >= 8 && full.startsWith(one)) || (full.length >= 8 && one.startsWith(full)))',
+    repl: '    return ids.some((one) => one === full)',
+  },
+  {
+    id: 'M47',
+    file: 'lib/macro/defs/search.js',
+    probe: 'tools/probe-topic-pages.mjs',
+    // 导航排在条目之后：计划写的是「先页后条」，读者先读四十行条目才发现「其实这是一页」。
+    why: '导航段拼在条目之后（先条后页，与计划相反）',
+    // 0.15.0 重构后导航接在 runSearch 那一层，锚点跟着挪（薄壳那三行已被判据钉死，改不动）。
+    find: "return nav === '' ? text : `${nav}\\n\\n${text}`",
+    repl: "return nav === '' ? text : `${text}\\n\\n${nav}`",
+  },
+  {
+    id: 'M48',
+    file: 'lib/macro/defs/search.js',
+    probe: 'tools/probe-topic-pages.mjs',
+    // 开关判断挪到读库之后：关着也照读全库——默认关就白关了，老库每次检索多读一遍。
+    why: '开关判断挪到取库之后：默认关也照读全库（关的意义没了）',
+    find: "  if (topicPagesMode(config) !== 'on') return ''\n  const ids = Array.isArray(flags?.hitIds) ? flags.hitIds : []",
+    repl: "  const ids = Array.isArray(flags?.hitIds) ? flags.hitIds : []\n  if (topicPagesMode(config) !== 'on') return ''",
   },
 ]
 

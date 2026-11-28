@@ -15446,3 +15446,58 @@ M39 与 M42 **第一版都漏网**，原因不同：M39 写成 `if (newId) → i
 **读数（2026-11-27 实测）**：probe-salience **26/26 exit=0**、mutate-probe **42/42 全抓（漏网 0、跳过 0）**、check-all --only=probe-salience 1/1（0.1s / 30s）、`node verify.mjs` **ALL PASS / 4,978 条断言**。check-all 支数 83 → **84**。
 
 文件：lib/macro/defs/remember.js（+3 函数、+2 常量、+1 接线）、lib/index.js（+3 处注册）、tools/probe-salience.mjs（新建，26 条）、tools/mutate-probe.mjs（+5 条变异）、tools/check-all.mjs（STEPS 加一行）、docs/EVAL-CLAIMS.md（断言总数 4,953 → 4,978）。
+
+### 9.300 0.15.0 W8 / F20：主题页 wiki-lite——页是算出来的，不是存下来的
+
+| 决定 | 结论 | 为什么 |
+| --- | --- | --- |
+| 页存在哪 | **不落盘、不建表，每次检索现算** | Anthropic 那边的反例是四个 agent 共写 `provisions.md`，57 条只剩 41 条（72%）。本仓的做法是让「一页一主题、单写者」这条约束变成**没有写者**——没有写者就不可能并发写坏。代价是每次检索多读一遍库，所以开关默认关 |
+| 页干什么 | **只做导航**：一份 id 列表 + 一句话，不改排序核心 | 计划书原文「页只做导航，不改排序核心」。「有页时 top-20 命中变化 ≤0.005」靠的就是这个位置——纯加法，加法不动物。页里也**不抄正文**：抄正文立刻越过膨胀比 1.0 |
+| 怎么聚 | 同 project 分桶 → 桶内贪心连通（共享 ≥2 关键词）→ 组 ≥3 条才成页 | 三条门槛都是计划书里的数：`TOPIC_MIN_SHARED_KEYWORDS = 2` / `TOPIC_MIN_MEMBERS = 3` / `TOPIC_MIN_GRAPH_LINKS = 1` |
+| 分组要不要设上限 | **不设**。印数上限只影响「印几条」，不影响「几条算一页」 | 第一版在分组循环里就 `if (group.length >= TOPIC_PAGE_MEMBER_MAX) continue`，结果 30 条同主题被切成 12+12+6 三张互不认识的页——一个主题变成三个主题。改成只判 `taken` |
+| 印不下怎么办 | 印前 12 条 + 一行 `…还有 N 条` | 静默吞掉是最坏的一种「省」：读者以为这页就 12 条 |
+| 膨胀比的分母 | **这一页覆盖的全部条目**（含没印出来的） | 分母只算印出来的那 12 条，等于「截得越狠比值越漂亮」——判据自己骗自己。这一条是 M44 变异抓出来的 |
+| 页名怎么取 | 组内出现次数最多的关键词，并列取首个 | 要稳定：同一批数据跑两次必须同名，否则「页」这个概念就不成立 |
+| 命中怎么认 | 前缀比对（≥8 位），4 位不认 | 回执里印的是短 id，页里存的是全 id。认错比不认更糟——认错会把不相关的条目挂到这页名下 |
+| 开关写错 | 只有 `'on'` 才开，其余一律 `'off'` | 与 `consolidate` / `autoSupersede` / `salienceHint` 同一纪律 |
+| 接在哪 | **`runSearch` 那一层**，不是出口薄壳 | 出口那三行（`text` → `notes` → `body` → `costTail`）被 verify 逐字钉着「尾注与成本账各拼一次」。导航属于正文（读者眼里的「先页后条」），归检索正文 |
+
+**这一版做了什么**
+
+1. `lib/macro/topicpages.js`（新建，约 9.6 KB）：三条硬边界写在文件头（算出来不存下来 / 只导航不改排序 / 膨胀比 ≤1.0），导出 `topicPagesMode` / `keywordsOf` / `topicRowsOf` / `sharedKeywords` / `buildTopicPages` / `pageBytesOf` / `coveredBytesOf` / `inflateRatioOf` / `topicNavOf`。
+2. `lib/index.js` 三处注册：`MACRO_DEFAULTS.topicPages = 'off'`、`MACRO_KEYS` 加 `'topicPages'`（共 17 项）、`Config` 加 `topicPages`。
+3. `lib/macro/defs/search.js`：`runSearch` 加第 8 个参数 `topicCtx`，壳里 `const nav = topicNavFor(...)`，`return nav === '' ? text : \`\${nav}\\n\\n\${text}\``；原函数体改名 `runSearchCore`（签名不变，少 `topicCtx`）。出口薄壳一个字不动。
+4. `topicNavFor(config, exec, meowDir, flags)`：第一句就是开关判断（关着时一次库都不读），`ids` 为空返空串，整段 `try/catch` 静默。
+5. `flags.hitIds`：本地分支从 `main.value.hits` 取，融合分支从 `fused.rows[].uid` 取——不在文本里抠 id。
+
+**判据（tools/probe-topic-pages.mjs，36 条：P0–P7）**
+
+- P0a–P0c 三条门槛数值 / 9 个导出都是函数 / 开关三态。
+- P1a–P1b 关键词去空去重、大小写不敏感、字符串按逗号拆。
+- P2a–P2b 共享 ≥2 才算共享。
+- P3a–P3f 30 条同主题聚成 1 页 / 成员数 / 只 2 条不成页 / 页名是高频词 / id 真实存在 / 只放首句。
+- P4a–P4f 膨胀比 ≤1.0 / 分母是被覆盖条目的字节总和 / 与 `pageBytesOf` 自洽（1,780 / 1,780）/ 分母含未印出的（10,400 / 10,400）/ 印 12 藏 18 且如实记下 / 「还有 N 条」也进字节。
+- P5a–P5c 门槛放宽到 1 条/页时页数暴涨 / 膨胀比越过 1.0（worst=3.41）/ 单条成页必超 1.0。
+- P6a–P6f 有命中就导航 / 报命中数 / 零命中一个字不出现 / 短前缀也认 / 4 位不认 / 纯函数。
+- P7a–P7g 引入 topicpages / 先页后条（在 `runSearch` 壳里的位置）/ 失败静默 / 开关在读库前 / DEFAULTS 是 off / `MACRO_KEYS` 含它 / schema 默认取 DEFAULTS。
+
+**变异（M43–M48，共 6 条）**
+
+| 变异 | 抓它的判据 |
+| --- | --- |
+| M43 分组也按印数上限截断 | P3a（30 条聚成 1 页） |
+| M44 膨胀比分母只算印出来的 | P4d（分母 = 10,400） |
+| M45 页里抄原文 | P4a（膨胀比 ≤1.0） |
+| M46 只认全 id | P6a（有命中就有导航） |
+| M47 导航排在条目之后 | P7b（先页后条） |
+| M48 开关判断挪到取库之后 | P7d2（开关是函数体第一句） |
+
+**能红证明的两次返工（值得单独记）**
+
+1. **M44 一开始漏网**：30 条用例当时没有跨过印数上限（第一版被分组上限切成 12 条/页），P4 那组只在小页上验，截断根本不发生——判据测的形状和变异改的形状不是同一个。补 P4d/P4e/P4f 用 30 条真触发截断后才抓住。
+2. **M41/M48 一开始漏网**：判据形状依赖巧合。P7f 原来只在整个文件里搜 `'topicPages',`（注释里写一个也能过）→ 改成从 `const MACRO_KEYS = [` 起到第一个 `\n]` 止、用 `matchAll(/'([A-Za-z][A-Za-z0-9_]*)'/g)` 逐项解析并要求 ≥17 项；P7d 原来比两行在文件里的先后（对调后位置不变仍通过）→ 改成切出 `topicNavFor` 函数体、比两个调用在**函数体内**的偏移。
+3. **M41 还曾因「探针挂错」漏网**：从 probe-salience 复制 M41 时改了锚点却没改 `probe` 字段，变异生效了却由一支看不到 topicPages 的探针去检测。**改锚点必须同时核对 probe 字段。**
+
+**实测（2026-11-28）**：probe-topic-pages **36/36 exit=0**（约 0.2s）、mutate-probe **48/48 全抓（漏网 0、跳过 0）**、`node verify.mjs` **ALL PASS / 5,015 条断言**。check-all 支数 84 → **85**，断言总数 4,979 → **5,015**。
+
+文件：lib/macro/topicpages.js（新建）、lib/index.js（+3 处注册）、lib/macro/defs/search.js（`runSearch` 拆壳 + `topicNavFor`）、tools/probe-topic-pages.mjs（新建，36 条）、tools/mutate-probe.mjs（+6 条变异）、tools/check-all.mjs（STEPS 加一行）、tools/criteria.mjs（好样板跟随新结构）、verify.mjs（三条判据放宽到认第 8 参数与新结构）、README.md / docs/EVAL-CLAIMS.md / docs/CHANGELOG.md（支数与断言数）。

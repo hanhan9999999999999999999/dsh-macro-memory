@@ -3579,7 +3579,7 @@ function makeHostCtx() {
   )
   check(
     'search: 模式名不合法时一句都不查（先挡住，再谈检索）',
-    /const mode = modeOf\(args\)[\s\S]{0,400}?if \(mode\.bad\) return badModeText\(mode\)[\s\S]{0,600}?const text = await runSearch\(flow, args, exec, flags, budget(?:, config)?(?:, shorten)?\)/.test(
+    /const mode = modeOf\(args\)[\s\S]{0,400}?if \(mode\.bad\) return badModeText\(mode\)[\s\S]{0,600}?const text = await runSearch\(flow, args, exec, flags, budget(?:, config)?(?:, shorten)?(?:, \{ config, meowDir \})?\)/.test(
       searchSrc,
     ),
     'badMode',
@@ -3610,7 +3610,7 @@ function makeHostCtx() {
   check(
     'search: 老的「不认识就当 local」写法一行都不剩（注释里提一句可以，代码里不行）',
     !/^\s*const mode = String\(args\.mode/m.test(searchSrc) &&
-      /async function runSearch\(flow, args, exec, flags = \{\}, budget = \{ value: null, note: '' \}(?:, mqConfig = \{\})?(?:, shorten = null)?\)/.test(searchSrc),
+      /(?:async function runSearch\(flow, args, exec, flags = \{\}, budget = \{ value: null, note: '' \}(?:, mqConfig = \{\})?(?:, shorten = null)?(?:, topicCtx = null)?\)[\s\S]{0,400}?async function runSearchCore\(flow, args, exec, flags = \{\}, budget = \{ value: null, note: '' \}(?:, mqConfig = \{\})?(?:, shorten = null)?\))/.test(searchSrc),
     'legacy',
   )
   check(
@@ -3677,7 +3677,7 @@ function makeHostCtx() {
     'mq: 配置真的接进了检索工具（不是只写在 schema 里）',
     toolsSrcMq.includes('createSearch({ flow, config, meowDir })') &&
       searchSrcMq.includes("export function createSearch({ flow, config = {}, meowDir = () => '.dsh-meow' })") &&
-      /const text = await runSearch\(flow, args, exec, flags, budget, config, shorten\)/.test(searchSrcMq),
+      /const text = await runSearch\(flow, args, exec, flags, budget, config, shorten(?:, \{ config, meowDir \})?\)/.test(searchSrcMq),
     'plumbing',
   )
   check(
