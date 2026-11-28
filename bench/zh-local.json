@@ -1,8 +1,8 @@
 {
   "dataset": {
     "name": "zh-local",
-    "version": 2,
-    "note": "v2：加 structure / archive / metric / safety 四组；level-pref 第二题去掉与噪声条目重叠的歧义"
+    "version": 4,
+    "note": "v4：core 15 组 29 题 + known 2 组（numeric-now / negation-none / scope-func 接上了，v3 → v4 挪进 core）"
   },
   "noise": [
     {
@@ -1107,6 +1107,149 @@
           "q": "改完要重启 DSH 的时候谁来做",
           "gold": [
             "sf-restart"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "numeric-now",
+      "note": "数值更新（v3 从 known 挪进 core）：问「现在多少」必须是新值 57，F28 那会儿的 50 不许抢答",
+      "docs": [
+        {
+          "id": "nn-now",
+          "level": "fact",
+          "title": "probe-context 条数",
+          "content": "probe-context 现在 57 条断言（F30 加了 R1–R7 之后）。",
+          "keywords": [
+            "probe-context",
+            "断言",
+            "条数"
+          ],
+          "project": "宏记忆"
+        },
+        {
+          "id": "nn-old",
+          "level": "fact",
+          "title": "F28 时的条数",
+          "content": "F28 那会儿 probe-context 是 50 条，Q1–Q7 才刚加进去。",
+          "keywords": [
+            "probe-context",
+            "50"
+          ],
+          "project": "宏记忆"
+        },
+        {
+          "id": "nn-other",
+          "level": "fact",
+          "title": "另一支的条数",
+          "content": "probe-local-bench 是 8 条判据，跟 probe-context 不是一支。",
+          "keywords": [
+            "probe-local-bench",
+            "判据"
+          ],
+          "project": "宏记忆"
+        }
+      ],
+      "qs": [
+        {
+          "q": "probe-context 现在多少条断言",
+          "gold": [
+            "nn-now"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "negation-none",
+      "note": "否定问句问「不用问的」（v3 从 known 挪进 core）：规则条只写了「要先问」，问句要的是例外集",
+      "docs": [
+        {
+          "id": "ng-1",
+          "level": "rules",
+          "title": "哪些不用先问",
+          "content": "只有批量删除要先问主人；读文件、跑局部回归、写记忆都不用问。",
+          "keywords": [
+            "先问",
+            "批量删除",
+            "不用问"
+          ],
+          "project": "全局"
+        },
+        {
+          "id": "ng-2",
+          "level": "rules",
+          "title": "批量删除",
+          "content": "批量删除必须先停下来问主人，不许先删完再报告。",
+          "keywords": [
+            "批量删除",
+            "问主人"
+          ],
+          "project": "全局"
+        },
+        {
+          "id": "ng-3",
+          "level": "fact",
+          "title": "备份",
+          "content": "大改动之前先把要改的东西备份到 D:\\备份\\<时间戳>-<任务名>\\。",
+          "keywords": [
+            "备份",
+            "大改动"
+          ],
+          "project": "全局"
+        }
+      ],
+      "qs": [
+        {
+          "q": "哪些操作不需要先问主人",
+          "gold": [
+            "ng-1"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "scope-func",
+      "note": "版本到函数级（v3 从 known 挪进 core）：F28 是 orderPrior，F25 是 proxPairs，F30 是 enumPrior",
+      "docs": [
+        {
+          "id": "sf-1",
+          "level": "fact",
+          "title": "F28",
+          "content": "F28 加的是 orderPrior：问句问先后时给陈述顺序的那条加分。",
+          "keywords": [
+            "F28",
+            "orderPrior"
+          ],
+          "project": "宏记忆"
+        },
+        {
+          "id": "sf-2",
+          "level": "fact",
+          "title": "F25",
+          "content": "F25 改的是 proxPairs 与 proximityPrior，管的是相邻词组。",
+          "keywords": [
+            "F25",
+            "proxPairs"
+          ],
+          "project": "宏记忆"
+        },
+        {
+          "id": "sf-3",
+          "level": "fact",
+          "title": "F30",
+          "content": "F30 加的是 enumPrior，按排版判枚举强度。",
+          "keywords": [
+            "F30",
+            "enumPrior"
+          ],
+          "project": "宏记忆"
+        }
+      ],
+      "qs": [
+        {
+          "q": "F28 改的是哪个函数",
+          "gold": [
+            "sf-1"
           ]
         }
       ]
