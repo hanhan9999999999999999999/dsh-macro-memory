@@ -10819,8 +10819,8 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     const hzQs = ['舵轮 校准 零位', '压载水 排放 记录', '甲板 照明 夜航']
     // searchHybrid 是 async：不 await 拿到的是 Promise，JSON.stringify 出来是 {}（恒假）。
     const hzSame = await Promise.all(hzQs.map(async (q) => {
-      const a = await MeowHZ.searchHybrid(q, hzCorpus, { k: 3 })
-      const b = MeowHZ.search(q, hzCorpus, { k: 3 })
+      const a = await MeowHZ.searchHybrid(q, hzCorpus, { prox: false, k: 3 })
+      const b = MeowHZ.search(q, hzCorpus, { prox: false, k: 3 })
       return JSON.stringify(a) === JSON.stringify(b)
     }))
     check(
@@ -10828,9 +10828,9 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
       hzSame.every(Boolean) && MeowHZ.denseStatus().state !== 'ready',
     )
     const hzOff = await Promise.all(hzQs.map(async (q) => {
-      const pure = MeowHZ.search(q, hzCorpus, { k: 3 }).map((h) => h.id).join(',')
-      const off1 = (await MeowHZ.searchHybrid(q, hzCorpus, { k: 3, denseRescue: false })).map((h) => h.id).join(',')
-      const off2 = (await MeowHZ.searchHybrid(q, hzCorpus, { k: 3, rescueCover: 0 })).map((h) => h.id).join(',')
+      const pure = MeowHZ.search(q, hzCorpus, { prox: false, k: 3 }).map((h) => h.id).join(',')
+      const off1 = (await MeowHZ.searchHybrid(q, hzCorpus, { prox: false, k: 3, denseRescue: false })).map((h) => h.id).join(',')
+      const off2 = (await MeowHZ.searchHybrid(q, hzCorpus, { prox: false, k: 3, rescueCover: 0 })).map((h) => h.id).join(',')
       return pure === off1 && pure === off2
     }))
     const hzWide = await MeowHZ.searchHybrid('舵轮 校准', hzCorpus, { k: 2, rescueCover: 1, rescueHead: 0 })
@@ -10884,8 +10884,8 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     d('s3', '压载水的排放记录必须保留三年。', ['压载水'])
     d('s4', '甲板照明在夜航时降到最低档。', ['照明'])
     const q2 = '舵轮 校准 零位'
-    const keep = MeowHZ2.search(q2, hz2Corpus, { k: 10 })
-    const full = MeowHZ2.search(q2, hz2Corpus, { k: 10, bandKeep: false })
+    const keep = MeowHZ2.search(q2, hz2Corpus, { prox: false, k: 10 })
+    const full = MeowHZ2.search(q2, hz2Corpus, { prox: false, k: 10, bandKeep: false })
     const trimmed = Number(keep.trimmed) || 0
     check(
       'HZ2 账平: 保留 + 折掉 = 关掉收口时的全量，且保留的必须是全量排序的前缀（收口不许动名次）',
@@ -13734,7 +13734,7 @@ dt063: {
       { id: '0mhyd333', content: 'dorado echo', title: 'dorado', importance: 3, project: 'q', created_at: '2026-01-02T00:00:00Z' },
     ].map((d) => ({ ...d, level: 'fact', updated_at: '2026-01-01T00:00:00Z' }))
     const q = 'astra dorado cygnus'
-    const base = { k: 3, now: 1795470000000 }
+    const base = { prox: false, k: 3, now: 1795470000000 }
     const strip = (h) => {
       const o = { ...h }
       delete o.explain
@@ -15146,7 +15146,7 @@ dt063: {
   })
   const qsG = ['alpha beta', '必须 先 记忆', '星图 一律', 'gamma delta epsilon', '规则 是什么',
     '为什么 要 先', 'alpha gamma 记忆', '0mg000012 alpha']
-  const digestG = qsG.map((q) => Mv30.search(q, corpusG, { k: 8, now: NOW30 })
+  const digestG = qsG.map((q) => Mv30.search(q, corpusG, { prox: false, k: 8, now: NOW30 })
     .map((h) => `${h.id}@${h.score.toFixed(12)}`).join(',')).join('|')
   const GOLD30 = '0mg000005@3.664628057107,0mg000038@5.102523846806,0mg000061@4.788643770374,0mg000006@3.925122785034,0mg000074@2.232920822271|0mg000023@6.732283929790,0mg000108@5.065968177695,0mg000076@4.106832745439,0mg000104@4.756171212734,0mg000117@4.580868819911|0mg000100@5.906625216656,0mg000067@3.975949441312,0mg000115@3.760224920935,0mg000015@3.579293550671,0mg000047@3.464398706423|0mg000101@5.989226322228,0mg000037@4.382801980391,0mg000105@6.132937947203,0mg000016@5.714996394708,0mg000089@5.278362858510|||0mg000023@7.099164514106,0mg000108@5.912829410853,0mg000005@4.615892988676,0mg000084@3.935034576993,0mg000058@6.160437605175|0mg000012@3.148175340076,0mg000083@1.863256160943,0mg000005@1.755985977713,0mg000109@2.098783560051,0mg000073@1.049391780025'
   check('OR090 进程内：固定语料 × 八个问句的回执指纹与 0.6.29 逐位相同（同值铺表 / 循环外判据都没改值）',
@@ -15309,7 +15309,7 @@ dt063: {
   })
   const qsG31 = ['alpha beta', '必须 先 记忆', '星图 一律', 'gamma delta epsilon', '规则 是什么',
     '为什么 要 先', 'alpha gamma 记忆', '0mg000012 alpha']
-  const digestG31 = qsG31.map((q) => Mv31.search(q, corpusG31, { k: 8, now: NOW31 })
+  const digestG31 = qsG31.map((q) => Mv31.search(q, corpusG31, { prox: false, k: 8, now: NOW31 })
     .map((h) => `${h.id}@${h.score.toFixed(12)}`).join(',')).join('|')
   const GOLD31 = '0mg000005@3.664628057107,0mg000038@5.102523846806,0mg000061@4.788643770374,0mg000006@3.925122785034,0mg000074@2.232920822271|0mg000023@6.732283929790,0mg000108@5.065968177695,0mg000076@4.106832745439,0mg000104@4.756171212734,0mg000117@4.580868819911|0mg000100@5.906625216656,0mg000067@3.975949441312,0mg000115@3.760224920935,0mg000015@3.579293550671,0mg000047@3.464398706423|0mg000101@5.989226322228,0mg000037@4.382801980391,0mg000105@6.132937947203,0mg000016@5.714996394708,0mg000089@5.278362858510|||0mg000023@7.099164514106,0mg000108@5.912829410853,0mg000005@4.615892988676,0mg000084@3.935034576993,0mg000058@6.160437605175|0mg000012@3.148175340076,0mg000083@1.863256160943,0mg000005@1.755985977713,0mg000109@2.098783560051,0mg000073@1.049391780025'
   check('OR091 进程内：回执指纹与 0.6.29 / 0.6.30 逐位相同（三笔改动都是换写法不换算术）',
@@ -15453,7 +15453,7 @@ dt063: {
   })
   const qsG32 = ['alpha beta', '必须 先 记忆', '星图 一律', 'gamma delta epsilon', '规则 是什么',
     '为什么 要 先', 'alpha gamma 记忆', '0mg000012 alpha']
-  const digestG32 = qsG32.map((q) => Mv32.search(q, corpG32, { k: 8, now: NOW32 })
+  const digestG32 = qsG32.map((q) => Mv32.search(q, corpG32, { prox: false, k: 8, now: NOW32 })
     .map((h) => `${h.id}@${h.score.toFixed(12)}`).join(',')).join('|')
   const GOLD32 = '0mg000005@3.664628057107,0mg000038@5.102523846806,0mg000061@4.788643770374,0mg000006@3.925122785034,0mg000074@2.232920822271|0mg000023@6.732283929790,0mg000108@5.065968177695,0mg000076@4.106832745439,0mg000104@4.756171212734,0mg000117@4.580868819911|0mg000100@5.906625216656,0mg000067@3.975949441312,0mg000115@3.760224920935,0mg000015@3.579293550671,0mg000047@3.464398706423|0mg000101@5.989226322228,0mg000037@4.382801980391,0mg000105@6.132937947203,0mg000016@5.714996394708,0mg000089@5.278362858510|||0mg000023@7.099164514106,0mg000108@5.912829410853,0mg000005@4.615892988676,0mg000084@3.935034576993,0mg000058@6.160437605175|0mg000012@3.148175340076,0mg000083@1.863256160943,0mg000005@1.755985977713,0mg000109@2.098783560051,0mg000073@1.049391780025'
   check('OR092 进程内：回执指纹与 0.6.29 / 0.6.30 / 0.6.31 逐位相同（只省对象，不碰分数与顺序）',
@@ -15589,7 +15589,7 @@ dt063: {
   })
   const qsG33 = ['alpha beta', '必须 先 记忆', '星图 一律', 'gamma delta epsilon', '规则 是什么',
     '为什么 要 先', 'alpha gamma 记忆', '0mg000012 alpha']
-  const digestG33 = qsG33.map((q) => Mv33.search(q, corpG33, { k: 8, now: NOW33 })
+  const digestG33 = qsG33.map((q) => Mv33.search(q, corpG33, { prox: false, k: 8, now: NOW33 })
     .map((h) => `${h.id}@${h.score.toFixed(12)}`).join(',')).join('|')
   const GOLD33 = '0mg000005@3.664628057107,0mg000038@5.102523846806,0mg000061@4.788643770374,0mg000006@3.925122785034,0mg000074@2.232920822271|0mg000023@6.732283929790,0mg000108@5.065968177695,0mg000076@4.106832745439,0mg000104@4.756171212734,0mg000117@4.580868819911|0mg000100@5.906625216656,0mg000067@3.975949441312,0mg000115@3.760224920935,0mg000015@3.579293550671,0mg000047@3.464398706423|0mg000101@5.989226322228,0mg000037@4.382801980391,0mg000105@6.132937947203,0mg000016@5.714996394708,0mg000089@5.278362858510|||0mg000023@7.099164514106,0mg000108@5.912829410853,0mg000005@4.615892988676,0mg000084@3.935034576993,0mg000058@6.160437605175|0mg000012@3.148175340076,0mg000083@1.863256160943,0mg000005@1.755985977713,0mg000109@2.098783560051,0mg000073@1.049391780025'
   check('OR093 进程内：回执指纹与 0.6.29 / 0.6.30 / 0.6.31 / 0.6.32 逐位相同（只换猜位刻度，不碰分数与顺序）',
@@ -15727,7 +15727,7 @@ dt063: {
   })
   const qsG34 = ['alpha beta', '必须 先 记忆', '星图 一律', 'gamma delta epsilon', '规则 是什么',
     '为什么 要 先', 'alpha gamma 记忆', '0mg000012 alpha']
-  const digestG34 = qsG34.map((q) => Mv34.search(q, corpG34, { k: 8, now: NOW34 })
+  const digestG34 = qsG34.map((q) => Mv34.search(q, corpG34, { prox: false, k: 8, now: NOW34 })
     .map((h) => `${h.id}@${h.score.toFixed(12)}`).join(',')).join('|')
   const GOLD34 = '0mg000005@3.664628057107,0mg000038@5.102523846806,0mg000061@4.788643770374,0mg000006@3.925122785034,0mg000074@2.232920822271|0mg000023@6.732283929790,0mg000108@5.065968177695,0mg000076@4.106832745439,0mg000104@4.756171212734,0mg000117@4.580868819911|0mg000100@5.906625216656,0mg000067@3.975949441312,0mg000115@3.760224920935,0mg000015@3.579293550671,0mg000047@3.464398706423|0mg000101@5.989226322228,0mg000037@4.382801980391,0mg000105@6.132937947203,0mg000016@5.714996394708,0mg000089@5.278362858510|||0mg000023@7.099164514106,0mg000108@5.912829410853,0mg000005@4.615892988676,0mg000084@3.935034576993,0mg000058@6.160437605175|0mg000012@3.148175340076,0mg000083@1.863256160943,0mg000005@1.755985977713,0mg000109@2.098783560051,0mg000073@1.049391780025'
   check('OR094 进程内：回执指纹与 0.6.29 / 0.6.30 / 0.6.31 / 0.6.32 / 0.6.33 逐位相同（只动常数项与缓冲，不碰分数与顺序）',
@@ -15900,7 +15900,7 @@ dt063: {
   })
   const qsG35 = ['alpha beta', '必须 先 记忆', '星图 一律', 'gamma delta epsilon', '规则 是什么',
     '为什么 要 先', 'alpha gamma 记忆', '0mg000012 alpha']
-  const digestG35 = qsG35.map((q) => Mv35.search(q, corpG35, { k: 8, now: NOW35 })
+  const digestG35 = qsG35.map((q) => Mv35.search(q, corpG35, { prox: false, k: 8, now: NOW35 })
     .map((h) => `${h.id}@${h.score.toFixed(12)}`).join(',')).join('|')
   const GOLD35 = '0mg000005@3.664628057107,0mg000038@5.102523846806,0mg000061@4.788643770374,0mg000006@3.925122785034,0mg000074@2.232920822271|0mg000023@6.732283929790,0mg000108@5.065968177695,0mg000076@4.106832745439,0mg000104@4.756171212734,0mg000117@4.580868819911|0mg000100@5.906625216656,0mg000067@3.975949441312,0mg000115@3.760224920935,0mg000015@3.579293550671,0mg000047@3.464398706423|0mg000101@5.989226322228,0mg000037@4.382801980391,0mg000105@6.132937947203,0mg000016@5.714996394708,0mg000089@5.278362858510|||0mg000023@7.099164514106,0mg000108@5.912829410853,0mg000005@4.615892988676,0mg000084@3.935034576993,0mg000058@6.160437605175|0mg000012@3.148175340076,0mg000083@1.863256160943,0mg000005@1.755985977713,0mg000109@2.098783560051,0mg000073@1.049391780025'
   check('OR095 进程内：回执指纹与 0.6.29 / 0.6.30 / 0.6.31 / 0.6.32 / 0.6.33 / 0.6.34 逐位相同（只换身份，不碰分数与顺序）',

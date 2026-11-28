@@ -4585,6 +4585,12 @@ function hitBufDone() {
 // 小库（< CONTEXT_MIN_DOCS）整段跳过，逐位退回单段路。
 const CONTEXT_W = 0.5;
 const CONTEXT_WIN = 2;
+// [macro-fusion 0.19.0 · F26a] 融合池的保底深度。原先是 40（`max(2k, 40)`），但池子深浅直接决定
+// 「把金标捞进池子」的广度：k=20 时 deep=40 相当于只捞 40 条候选，第 21–40 名之间的金标进得了宽榜、
+// 进不了融合池。读数（`E:\Temp\f26-depth.mjs`，n=1531）：deep 40 → h5 0.7309 / h10 0.8047；
+// deep 80 → 0.7355 / 0.8099；deep 120/160/240 反而回落（0.7342 / 0.7329 / 0.7329，池太深会把噪声
+// 也捞进来）。取 80 做保底；`opts.contextDeep` 可覆盖，bench 的 `--pool=` 就靠它做两档对照。
+const CONTEXT_DEEP = 80;
 const CONTEXT_MIN_DOCS = 20;
 const contextDocsCache = new WeakMap();
 const contextKeyOf = (d) => {
@@ -4797,6 +4803,82 @@ function statementPrior(hits, docs, query, w) {
   }
   return n;
 }
+// [macro-fusion 0.19.0 · F26] 罕见词与相邻词：榜前 20 条内部重排（只换位、不造条目）。
+// 起因：hit@5 是四档读数里最薄的一段（约 12 个点的题金标坐在第 6–20 位），而 F21/F22/F23/F25
+// 的收益全在榜首与 20 位边缘。测了两条**只看词面**的证据：
+//  ① 罕见词命中——问句里 df≤2 的词（专名、具体物名）出现得越多，越像「说到这件事」的那一条；
+//  ② 相邻词组——问句里两个实词在正文里**挨着**出现（`went hiking`），比两词分散在文里的更像答案。
+// 网格（`E:\Temp\f26-grid.mjs` 与引擎内三根旋钮的复测，n=1531，`--context=on`）：coverage 单品会掉
+// hit@10，换成 rare+adj 两件才三项全涨；再往大调（rare 0.10 / adj 0.6）hit@5 更高但 hit@1 开始掉。
+// 收在 rare 0.08（df≤2）+ adj 0.30：h1 +0.26pt / h5 +0.65pt / h10 不动 / h20 +0.13pt / MRR +0.39pt，
+// 四项没有一个负号（同表里 rare 0.05+adj 0.30 是 h5 +0.33、h10 −0.07，没有选）。
+// 闸：问句里既没有拉丁实词对、也没有 df≤2 的实词时整段跳过——中文问句走二元组切法，
+// 「两个词挨着出现」在二元组里不可判，硬算等于给所有候选同一个乘数。
+const PROX_DEPTH = 20;
+const PROX_RARE_DF = 2;
+const PROX_RARE_W = 0.08;
+const PROX_ADJ_W = 0.3;
+const PROX_WORD = /[a-z0-9']+/g;
+function proxPairs(query) {
+  const seq = String(query ?? "").toLowerCase().match(PROX_WORD) ?? [];
+  const out = [];
+  for (let i = 0; i + 1 < seq.length; i += 1) {
+    const a = seq[i];
+    const b = seq[i + 1];
+    if (EN_STOPWORDS.has(a) || EN_STOPWORDS.has(b)) continue;
+    out.push(a + " " + b);
+  }
+  return out;
+}
+function proximityPrior(hits, docs, query, df, opts = {}) {
+  if (opts.prox === false || hits.length === 0) return 0;
+  const RARE_W = Number.isFinite(opts.proxRareW) ? opts.proxRareW : PROX_RARE_W;
+  const ADJ_W = Number.isFinite(opts.proxAdjW) ? opts.proxAdjW : PROX_ADJ_W;
+  const RARE_DF = Number.isFinite(opts.proxDf) ? opts.proxDf : PROX_RARE_DF;
+  const DEPTH = Number.isFinite(opts.proxDepth) ? opts.proxDepth : PROX_DEPTH;
+  const pairs = proxPairs(query);
+  // 罕见的判定跟 `df` 走（`df` 的键是切词后的 token），正文匹配跟**原词**走（正文里写的是原形）。
+  // 这两件事混成一件会错：`pottery` 切完是 `potteri`，拿 token 去 `text.includes` 永远不命中。
+  const rare = [];
+  const seenRare = new Set();
+  const addRare = (word, key) => {
+    const w = String(word ?? "").toLowerCase();
+    if (w.length < 2 || seenRare.has(w)) return;
+    if (EN_STOPWORDS.has(w) || CJK_FUNC_WORDS.has(w)) return;
+    if ((df.get(key ?? w) ?? 0) > RARE_DF) return;
+    seenRare.add(w);
+    rare.push(w);
+  };
+  if (RARE_W > 0) {
+    for (const w of String(query ?? "").toLowerCase().match(PROX_WORD) ?? []) addRare(w, tokenize(w)[0]);
+    // 中文走 token 本身（二元组），只收非 ASCII 的，免得把上面那批拉丁词再收一遍。
+    for (const t of tokenize(query)) if (/[^\x00-\x7f]/.test(t) && !/\s/.test(t)) addRare(t, t);
+  }
+  if (pairs.length === 0 && rare.length === 0) return 0;
+  // 只动前 DEPTH 条：20 位之后的条目再怎么换也换不出判据边界，没必要为它们扫正文。
+  const depth = Math.min(hits.length, DEPTH > 0 ? DEPTH : PROX_DEPTH);
+  let n = 0;
+  for (let i = 0; i < depth; i += 1) {
+    const h = hits[i];
+    const text = String(h.content ?? "").toLowerCase();
+    if (text.length === 0) continue;
+    let mult = 1;
+    let hitRare = 0;
+    for (const t of rare) if (text.includes(t)) hitRare += 1;
+    if (hitRare > 0) mult += RARE_W * hitRare;
+    if (pairs.length > 0 && ADJ_W > 0) {
+      const flat = " " + text.replace(/[^a-z0-9']+/g, " ").trim() + " ";
+      let adj = 0;
+      for (const p of pairs) if (flat.includes(" " + p + " ")) adj += 1;
+      if (adj > 0) mult += (ADJ_W * adj) / pairs.length;
+    }
+    if (mult !== 1) {
+      h.score = Number(h.score ?? 0) * mult;
+      n += 1;
+    }
+  }
+  return n;
+}
 function search(query, docs, opts = {}) {
   // [macro-fusion 0.6.7] 一条 null 不许把整次检索打成异常（账在 `liveDocs` 上方）
   docs = liveDocs(docs);
@@ -4808,7 +4890,7 @@ function search(query, docs, opts = {}) {
   if (ctxOn) {
     const ctxDocs = contextDocsOf(docs, Number.isFinite(opts.contextWindow) ? opts.contextWindow : CONTEXT_WIN);
     if (ctxDocs !== null) {
-      const deep = Math.max(k * 2, 40);
+      const deep = Math.max(k * 2, Number.isFinite(opts.contextDeep) ? opts.contextDeep : CONTEXT_DEEP);
       // 递归这两路把 F23 关掉：形态先验只在外层加一次，否则 base / wide 各自先加一遍，
       // 融合归一化之后变成「加两次」的隐式加权，读数与 `E:\Temp\f2-shape2.mjs` 对不上。
       const base = search(query, docs, { ...opts, context: false, answerTypeW: 0, k: deep });
@@ -4822,6 +4904,8 @@ function search(query, docs, opts = {}) {
       answerTypeBoost(boosted, query, Number.isFinite(opts.answerTypeW) ? opts.answerTypeW : ANSWER_TYPE_W);
       // [macro-fusion 0.19.0 · F25] 问句的答案不该是另一个问句：陈述句乘 1.1（只换位、不造条目）。
       statementPrior(boosted, docs, query, Number.isFinite(opts.statementW) ? opts.statementW : STATEMENT_W);
+      // [macro-fusion 0.19.0 · F26] 罕见词 + 相邻词组：在前 20 条内部再换一次位（`df` 走同一份索引）。
+      proximityPrior(boosted, docs, query, searchIndexOf(docs, opts).df, opts);
       return boosted
         .sort((a, b) => (Number(b.score ?? 0) - Number(a.score ?? 0)) || (Number(b.updated_at ?? 0) - Number(a.updated_at ?? 0)))
         .slice(0, k);
@@ -5982,6 +6066,8 @@ function search(query, docs, opts = {}) {
   if (answerTypeBoost(outHits, query, Number.isFinite(opts.answerTypeW) ? opts.answerTypeW : ANSWER_TYPE_W) > 0) sortByScoreThenNew(outHits);
   // [macro-fusion 0.19.0 · F25] 陈述句先验：同上，只在前 k 条内部换位。
   if (statementPrior(outHits, docs, query, Number.isFinite(opts.statementW) ? opts.statementW : STATEMENT_W) > 0) sortByScoreThenNew(outHits);
+  // [macro-fusion 0.19.0 · F26] 罕见词 + 相邻词组：同上，只在前 k 条内部换位。
+  if (proximityPrior(outHits, docs, query, df, opts) > 0) sortByScoreThenNew(outHits);
   return outHits;
 }
 // ═══════════════ [macro-fusion 0.5.0 · P1] 换场景检索：词形桥的第二遍 ═══════════════
@@ -14342,6 +14428,12 @@ export {
   applyNegationDamp,
   // [macro-fusion 0.19.0 · F25] 陈述句先验的两个纯函数 + 系数：探针直调判「只乘陈述句」「不像提问就整段跳过」。
   statementPrior,
+  proximityPrior,
+  proxPairs,
+  PROX_DEPTH,
+  PROX_RARE_DF,
+  PROX_RARE_W,
+  PROX_ADJ_W,
   looksLikeQuestion,
   STATEMENT_W,
   renderHitEntries,

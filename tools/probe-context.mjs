@@ -62,13 +62,13 @@ const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i])
 
 // C1 关掉时金标进不了前排（这是「有差别」的证据，没有它后面全是空话）
 const offDocs = docsOf()
-const off = Meow.search(QUESTION, offDocs, { k: 10, context: false })
+const off = Meow.search(QUESTION, offDocs, { prox: false, k: 10, context: false })
 const offRank = rankOf(off, 'D1:g')
 ok('C1 关掉两段式：金标进不了前 5（问句词全在隔壁那轮）', offRank < 0 || offRank >= 5, `rank=${offRank}`)
 
 // C2 打开后金标进前 3，且邻轮不会顶掉它（精度那一半在干活）
 const onDocs = docsOf()
-const on = Meow.search(QUESTION, onDocs, { k: 10 })
+const on = Meow.search(QUESTION, onDocs, { prox: false, k: 10 })
 const onRank = rankOf(on, 'D1:g')
 ok('C2 打开两段式：金标进前 3', onRank >= 0 && onRank < 3, `rank=${onRank} 榜首=${on[0]?.id}`)
 
@@ -76,11 +76,11 @@ ok('C2 打开两段式：金标进前 3', onRank >= 0 && onRank < 3, `rank=${onR
 ok('C3 两条都还在榜上（不是把邻轮裁掉换成金标）', rankOf(on, 'D1:n') >= 0, idsOf(on).slice(0, 4).join(','))
 
 // C4 空手纪律：底榜空就是空，宽榜不许凑出回执
-const none = Meow.search('量子色动力学的渐近自由怎么算', onDocs, { k: 10 })
+const none = Meow.search('量子色动力学的渐近自由怎么算', onDocs, { prox: false, k: 10 })
 ok('C4 底榜空 → 仍然空手（宽榜不凑数）', none.length === 0, `${none.length} 条`)
 
 // C5 回滚面逐位相同：同一条路跑两遍，id 顺序与分数都要一样
-const off2 = Meow.search(QUESTION, docsOf(), { k: 10, context: false })
+const off2 = Meow.search(QUESTION, docsOf(), { prox: false, k: 10, context: false })
 ok('C5 context:false 两次逐位相同（顺序 + 分数）',
   same(idsOf(off), idsOf(off2)) && off.every((h, i) => Number(h.score) === Number(off2[i].score)),
   idsOf(off).slice(0, 3).join(','))
@@ -90,31 +90,31 @@ ok('C6 返回条数不出 k', on.length <= 10 && off.length <= 10, `${on.length}
 
 // C7 没有 session 字段 → 两段式不触发，开关两档逐位相同
 const plain = docsOf(false)
-const plainOn = Meow.search(QUESTION, plain, { k: 10 })
-const plainOff = Meow.search(QUESTION, plain, { k: 10, context: false })
+const plainOn = Meow.search(QUESTION, plain, { prox: false, k: 10 })
+const plainOff = Meow.search(QUESTION, plain, { prox: false, k: 10, context: false })
 ok('C7 无 session 字段：两档逐位相同（这条是「不误伤」的证据）',
   same(idsOf(plainOn), idsOf(plainOff)) && plainOn.every((h, i) => Number(h.score) === Number(plainOff[i].score)),
   `${plainOn.length}/${plainOff.length}`)
 
 // C8 小库整段跳过（< 20 条）——不然每条小库检索都要付两遍
 const tiny = docsOf().slice(0, 8)
-const tinyOn = Meow.search(QUESTION, tiny, { k: 5 })
-const tinyOff = Meow.search(QUESTION, tiny, { k: 5, context: false })
+const tinyOn = Meow.search(QUESTION, tiny, { prox: false, k: 5 })
+const tinyOff = Meow.search(QUESTION, tiny, { prox: false, k: 5, context: false })
 ok('C8 小库（<20 条）两档逐位相同', same(idsOf(tinyOn), idsOf(tinyOff)), `${tinyOn.length}/${tinyOff.length}`)
 
 // C9 生产字段 source_session 一样认（LoCoMo 那份数据用的是 session）
 const prodDocs = docsOf(true, 'source_session')
-const prod = Meow.search(QUESTION, prodDocs, { k: 10 })
+const prod = Meow.search(QUESTION, prodDocs, { prox: false, k: 10 })
 ok('C9 source_session 也分组（生产行就是这个字段）', rankOf(prod, 'D1:g') >= 0 && rankOf(prod, 'D1:g') < 3, `rank=${rankOf(prod, 'D1:g')}`)
 
 // C10 window=0 等于关掉
-const zero = Meow.search(QUESTION, docsOf(), { k: 10, contextWindow: 0 })
+const zero = Meow.search(QUESTION, docsOf(), { prox: false, k: 10, contextWindow: 0 })
 ok('C10 contextWindow:0 与 context:false 逐位相同', same(idsOf(zero), idsOf(off)))
 
 // C11 缓存不许让同一个数组的第二次调用变样，也不许串到别的窗口
-const again = Meow.search(QUESTION, onDocs, { k: 10 })
+const again = Meow.search(QUESTION, onDocs, { prox: false, k: 10 })
 ok('C11 同一个 docs 数组第二次调用逐位相同（缓存不串味）', same(idsOf(on), idsOf(again)))
-const win1 = Meow.search(QUESTION, docsOf(), { k: 10, contextWindow: 1 })
+const win1 = Meow.search(QUESTION, docsOf(), { prox: false, k: 10, contextWindow: 1 })
 ok('C11b 换窗口拿到不同结果（缓存按窗口隔离）',
   !same(idsOf(win1), idsOf(zero)) || win1.every((h, i) => Number(h.score) === Number(zero[i].score)) === false,
   `win1=${idsOf(win1).slice(0, 3).join(',')}`)
@@ -153,8 +153,8 @@ const scoreOf = (hits, id) => {
   const h = hits.find((x) => x.id === id)
   return h === void 0 ? null : Number(h.score)
 }
-const qaOff = Meow.search(QA_QUERY, qaDocs(QA_Q, QA_A), { k: 10, answerW: 0, statementW: 1 })
-const qaOn = Meow.search(QA_QUERY, qaDocs(QA_Q, QA_A), { k: 10, statementW: 1 })
+const qaOff = Meow.search(QA_QUERY, qaDocs(QA_Q, QA_A), { prox: false, k: 10, answerW: 0, statementW: 1 })
+const qaOn = Meow.search(QA_QUERY, qaDocs(QA_Q, QA_A), { prox: false, k: 10, statementW: 1 })
 const aOff = scoreOf(qaOff, 'D2:a')
 const aOn = scoreOf(qaOn, 'D2:a')
 const qOff = scoreOf(qaOff, 'D2:q')
@@ -164,14 +164,14 @@ ok('C16 提问轮的下一轮被加上 0.6 × 提问轮的分（只加不减）'
   `a ${aOff?.toFixed(4)}→${aOn?.toFixed(4)} / q ${qOff?.toFixed(4)}`)
 ok('C17 提问轮自己的分不动（不是两边一起抬）', qOn !== null && qOff !== null && Math.abs(qOn - qOff) < 1e-9, `${qOff?.toFixed(4)}→${qOn?.toFixed(4)}`)
 ok('C18 answerW:0 = 把这一招关掉（回滚面）',
-  same(idsOf(qaOff), idsOf(Meow.search(QA_QUERY, qaDocs(QA_Q, QA_A), { k: 10, answerW: 0, statementW: 1 }))))
+  same(idsOf(qaOff), idsOf(Meow.search(QA_QUERY, qaDocs(QA_Q, QA_A), { prox: false, k: 10, answerW: 0, statementW: 1 }))))
 
 // 三道闸：时间类问句 / 提问轮自己带日期 / 长句末尾的问号修辞 —— 都退回「没加成」那一档
 // `statementW: 1` 是同一个道理：这里量的是 F22，先把 F25 那一乘关掉，断言才不掺别的排序因子。
 const gateSame = (label, query, qBody) => {
   const docs = qaDocs(qBody, QA_A)
-  const off = Meow.search(query, docs, { k: 10, answerW: 0, statementW: 1 })
-  const on = Meow.search(query, docs, { k: 10, statementW: 1 })
+  const off = Meow.search(query, docs, { prox: false, k: 10, answerW: 0, statementW: 1 })
+  const on = Meow.search(query, docs, { prox: false, k: 10, statementW: 1 })
   ok(label, same(idsOf(on), idsOf(off)) && on.every((h, i) => Math.abs(Number(h.score) - Number(off[i].score)) < 1e-9), idsOf(on).slice(0, 3).join(','))
 }
 gateSame('C19 时间类问句整题不加成（金标常与事件同轮）', 'When did Alice teach the pottery class?', QA_Q)
@@ -204,8 +204,8 @@ const shapeDocs = () => {
   return rows
 }
 const WHENS = 'When did Bob adopt the greyhound from the shelter?'
-const whenOff = Meow.search(WHENS, shapeDocs(), { k: 10, answerTypeW: 0, statementW: 1 })
-const whenOn = Meow.search(WHENS, shapeDocs(), { k: 10, statementW: 1 })
+const whenOff = Meow.search(WHENS, shapeDocs(), { prox: false, k: 10, answerTypeW: 0, statementW: 1 })
+const whenOn = Meow.search(WHENS, shapeDocs(), { prox: false, k: 10, statementW: 1 })
 const maxWhenOff = Math.max(...whenOff.map((h) => Number(h.score)), 0)
 const DATE_IN = /\b(19\d{2}|20\d{2})\b|\b(january|february|march|april|may|june|july|august|september|october|november|december)\b/i
 const expectOf = (h) => Number(h.score) + (DATE_IN.test(String(h.content)) ? 0.25 * maxWhenOff : 0)
@@ -216,11 +216,11 @@ ok('C25 when 型问句：正文带日期的加 0.25 × 榜首分，其余一分�
   }),
   `max=${maxWhenOff.toFixed(4)} 带日期条 ${whenOn.filter((h) => DATE_IN.test(String(h.content))).length}`)
 ok('C26 answerTypeW:0 = 把这一招关掉（同一档两次逐位相同，且等于 C25 的对照）',
-  same(idsOf(whenOff), idsOf(Meow.search(WHENS, shapeDocs(), { k: 10, answerTypeW: 0, statementW: 1 }))) &&
-  whenOff.every((h, i) => Math.abs(Number(h.score) - Number(Meow.search(WHENS, shapeDocs(), { k: 10, answerTypeW: 0, statementW: 1 })[i].score)) < 1e-9))
+  same(idsOf(whenOff), idsOf(Meow.search(WHENS, shapeDocs(), { prox: false, k: 10, answerTypeW: 0, statementW: 1 }))) &&
+  whenOff.every((h, i) => Math.abs(Number(h.score) - Number(Meow.search(WHENS, shapeDocs(), { prox: false, k: 10, answerTypeW: 0, statementW: 1 })[i].score)) < 1e-9))
 // C27 普通问句（没有形态可判）→ 两档逐位相同：这一招对绝大多数题是空操作
-const shapePlainOn = Meow.search(QA_QUERY, qaDocs(QA_Q, QA_A), { k: 10, statementW: 1 })
-const shapePlainOff = Meow.search(QA_QUERY, qaDocs(QA_Q, QA_A), { k: 10, answerTypeW: 0, statementW: 1 })
+const shapePlainOn = Meow.search(QA_QUERY, qaDocs(QA_Q, QA_A), { prox: false, k: 10, statementW: 1 })
+const shapePlainOff = Meow.search(QA_QUERY, qaDocs(QA_Q, QA_A), { prox: false, k: 10, answerTypeW: 0, statementW: 1 })
 ok('C27 非形态问句两档逐位相同（对普通问句是空操作）',
   same(idsOf(shapePlainOn), idsOf(shapePlainOff)) && shapePlainOn.every((h, i) => Math.abs(Number(h.score) - Number(shapePlainOff[i].score)) < 1e-9),
   idsOf(shapePlainOn).slice(0, 3).join(','))
@@ -291,6 +291,60 @@ ok('S6 系数 1.1 只有一处，两个纯函数都在导出表里',
   (engineSrc.match(/const STATEMENT_W = /g) ?? []).length === 1 &&
   /const STATEMENT_W = 1\.1;/.test(engineSrc) &&
   /\n  statementPrior,/.test(engineSrc) && /\n  looksLikeQuestion,/.test(engineSrc))
+
+// ── F26：罕见词 + 相邻词组，只在前 20 条内部重排 ─────────────────────────────
+// 纯函数直接喂 `df`：`df.get(tok)` 就是「这个词出现在几条里」，所以探针能精确算乘数，
+// 不用造一个整库来凑词频。
+ok('P1 proxPairs 只取相邻的两个实词：虚词对不算，全是虚词时为空',
+  same(Meow.proxPairs('Kyoto pottery'), ['kyoto pottery']) &&
+  same(Meow.proxPairs('did the of and'), []) &&
+  same(Meow.proxPairs(''), []),
+  `${JSON.stringify(Meow.proxPairs('did the of and'))}`)
+const proxDf = new Map([['kyoto', 1], ['pottery', 1]])
+const proxMake = () => [
+  { id: 'a', content: 'Bob took the pottery class in Kyoto last year.', score: 1 },
+  { id: 'b', content: 'Alice: Kyoto pottery is famous here.', score: 1 },
+  { id: 'c', content: 'Nothing about that topic at all.', score: 1 },
+]
+const proxHits = proxMake()
+const proxN = Meow.proximityPrior(proxHits, [], 'Kyoto pottery', proxDf, {})
+ok('P2 两个罕见词各加 0.08，相邻再叠 0.30，无关条一分不动',
+  proxN === 2 &&
+  Math.abs(proxHits[0].score - (1 + 0.08 * 2)) < 1e-9 &&
+  Math.abs(proxHits[1].score - (1 + 0.08 * 2 + 0.3)) < 1e-9 &&
+  Math.abs(proxHits[2].score - 1) < 1e-9,
+  `a ${proxHits[0].score.toFixed(2)} / b ${proxHits[1].score.toFixed(2)} / c ${proxHits[2].score}`)
+// 中文问句：切出来全是二元组，「两个词挨着出现」不可判。只要库里这些二元组都不罕见（df 高），
+// 整段就该跳过——这正是真库里中文检索不吃 F26 的原因。
+const zhDf = new Map(Meow.tokenize('量子色动力学的渐近自由怎么算').map((t) => [t, 99]))
+const zhHits = proxMake()
+const zhN = Meow.proximityPrior(zhHits, [], '量子色动力学的渐近自由怎么算', zhDf, {})
+ok('P3 中文问句且二元组都不罕见时整段跳过（不替中文猜「挨着」）',
+  zhN === 0 && zhHits.every((h) => Math.abs(h.score - 1) < 1e-9),
+  `改了 ${zhN} 条 / ${zhHits.map((h) => h.score).join(',')}`)
+const deadHits = [{ id: 'x', content: 'Alice: I like cats.', score: 1 }]
+ok('P4 阴性对照：问句有罕见词但候选正文里一个都没有 → 一分不动',
+  Meow.proximityPrior(deadHits, [], 'Kyoto pottery', proxDf, {}) === 0 &&
+  Math.abs(deadHits[0].score - 1) < 1e-9)
+// 深度只到 20：第 21 条之后哪怕整句都是罕见词也不改分（20 位之后换位换不出判据边界）。
+const deepHits = Array.from({ length: 25 }, (_, i) => ({
+  id: `h${i}`,
+  content: i === 0 || i === 24 ? 'Alice: Kyoto pottery is famous here.' : 'Alice: something else entirely.',
+  score: 1,
+}))
+Meow.proximityPrior(deepHits, [], 'Kyoto pottery', proxDf, {})
+ok('P5 只动前 20 条：第 1 条乘过、第 25 条一分不动',
+  deepHits[0].score > 1 && Math.abs(deepHits[24].score - 1) < 1e-9,
+  `h0 ${deepHits[0].score.toFixed(2)} / h24 ${deepHits[24].score}`)
+ok('P6 三根系数各只有一处、出厂值 0.08/0.30/df≤2，池深 80 也可覆盖',
+  (engineSrc.match(/const PROX_RARE_W = /g) ?? []).length === 1 &&
+  /const PROX_RARE_W = 0\.08;/.test(engineSrc) &&
+  /const PROX_ADJ_W = 0\.3;/.test(engineSrc) &&
+  /const PROX_RARE_DF = 2;/.test(engineSrc) &&
+  (engineSrc.match(/const CONTEXT_DEEP = /g) ?? []).length === 1 &&
+  /const CONTEXT_DEEP = 80;/.test(engineSrc) &&
+  /Number\.isFinite\(opts\.contextDeep\)/.test(engineSrc) &&
+  /\n  proximityPrior,/.test(engineSrc) && /\n  proxPairs,/.test(engineSrc))
 
 console.log(fail === 0 ? `\nALL PASS  probe-context：${pass}/${pass}` : `\nFAIL ${fail} / PASS ${pass}`)
 process.exit(fail === 0 ? 0 : 1)

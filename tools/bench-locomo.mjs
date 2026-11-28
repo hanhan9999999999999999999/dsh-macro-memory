@@ -92,6 +92,15 @@ const NEGATION = ONOFF('negation', 'on')
 // [macro-fusion 0.19.0 · F25] 陈述句先验的回滚面：`--statement=on|off`（默认 on）。
 // 关掉时 `Meow.search` 收到 `statementW: 1`，逐位退回 F23 那一版（顺序与读数都不变）。
 const STATEMENT = ONOFF('statement', 'on')
+// [macro-fusion 0.19.0 · F26] 罕见词/相邻词重排的回滚面：`--prox=on|off`（默认 on）。关掉时
+// `Meow.search` 收到 `prox: false`，逐位退回 F25 那一版——这一档是「能退回去」的唯一证据。
+const PROX = ONOFF('prox', 'on')
+// F26 三根旋钮（只给网格用，出厂值就在引擎常量里）：0 表示这一项不参与。
+const PROX_RARE = Number(flag('prox-rare', NaN))
+const PROX_ADJ = Number(flag('prox-adj', NaN))
+const PROX_DF = Number(flag('prox-df', NaN))
+// F26a 融合池保底深度（出厂 80）：`--pool=40` 逐位退回 F25 那一版（池深 40）。
+const POOL = Number(flag('pool', NaN))
 // [macro-memory 0.19.0 · W5 F5] 会话上下文两段式的回滚面：`--context=on|off`（默认 on）。
 // 关掉时 `Meow.search` 走单段路，与 0.19.0 之前的读数逐位相同——这条是「能退回去」的唯一证据。
 // `--context-window=N` 只给实验用（默认 2，出厂的 `contextWindow` 也是 2）。
@@ -185,7 +194,11 @@ for (const sample of data) {
       if (goldAll.length === 0) continue
       gold = goldAll
     }
-    const hits = Meow.search(String(q.question ?? ''), docs, { k: Math.max(DEPTH, 1), bandKeep: false, expose: EXPOSE, emptyGuard: GUARD, negation: NEGATION, context: CONTEXT, contextWindow: CONTEXT_WINDOW, statementW: STATEMENT ? undefined : 1 })
+    const hits = Meow.search(String(q.question ?? ''), docs, { k: Math.max(DEPTH, 1), bandKeep: false, expose: EXPOSE, emptyGuard: GUARD, negation: NEGATION, context: CONTEXT, contextWindow: CONTEXT_WINDOW, statementW: STATEMENT ? undefined : 1, prox: PROX ? undefined : false,
+  proxRareW: Number.isFinite(PROX_RARE) ? PROX_RARE : undefined,
+  proxAdjW: Number.isFinite(PROX_ADJ) ? PROX_ADJ : undefined,
+  proxDf: Number.isFinite(PROX_DF) ? PROX_DF : undefined,
+  contextDeep: Number.isFinite(POOL) ? POOL : undefined })
     let best = -1
     for (const g of gold) {
       const r = rankOf(hits, g)
