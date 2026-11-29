@@ -16723,3 +16723,17 @@ for (const g of groups) for (const q of g.qs) {
 **判据**：`tools/probe-rerank.mjs` 20 条（不需模型、不联网，135ms）——R7 钉「默认 0.15 的公式按公式核」，R19 钉 `encodePair` 的形状与文档侧截断（合成 103 槽词表、maxLen 24 → len=24），R17/R18 钉模型缺失的降级与模型目录优先级。
 
 **踩坑**：①模型我先下到了 `models/…/onnx/model_quantized.onnx` 子目录，`modelReady` 判 false → 那一轮边下边跑，1,531 题全在「模型未就绪」下跑完、读数与关闭档逐位相同（假阴性），模型就位后复跑才对；②`tokenizer.js` 的 `encodePair` 返回 `{inputIds, attentionMask}` 而不是 `input_ids`，`fromVocabText(text, opts)` 不显式传 `{maxLen}` 会退回 256；③`sync-trees` 是 robocopy 只增不删——改名/删除的文件会在装机树里留 5 个孤儿（`lib/semantic/*.js` ×4 + 旧的语义探针（已 git rm）），`doctor` 会报「0 个漂移 / 5 个多余」，要手工清（先备份到 `D:\备份\`）。
+
+### R0 工具：分桶、留出段与阴性对照（0.22.0 之后）
+
+**痛点**：R0 之前只有「hit@N 一个数」，说不出错在哪一维；判据想要一段「不参与判定」的留出样本；阴性对照想问「金标是不是随便换什么都照样过」。
+
+**做法**：
+- **`tools/analyze-miss.mjs`**：只吃 `--rows` 逐题行（`s/q/c/rank/gold/ids/scores`，rank=-1 表未召回），四维分桶——分类别 / gold 条数 / 首命中位置 / 可救性。**第四维必须配 `--pool-rows=`**（`--k=20 --depth=300` 跑出的深池行）才有信息量：只给 k=20 的行时「gold 在不在返回里」恒等于「命不命中」，会假报 100% 召回问题，已加 ⚠ 提示与自检。
+- **`tools/bench-locomo.mjs` 加 hit@3 与延迟**：`ks` 改 `[1,3,5,10,K]`；`latMs` 在 `Meow.search` 前后计时，输出 p50/p95/max（只计引擎本体那一次，不含 rerank 第二遍）。
+- **`tools/bench-fold.mjs` 加 `--holdout=<对话序号>`**：把 `all` 拆成参与判定的 `pairs` 与只报告的 `holdPairs`。**按对话序号整段剔除，不按题均匀切**——同段共享 300+ 条上下文，按题切会把同一份语料同时放进训练侧与检验侧。
+- **`tools/probe-nullreject.mjs`**：三条对照——gold 换成 `__nope__`（测实现）、同组 gold 循环右移一位（测金标特异性）、正常读数地板 hit@1≥0.80（防假阴性）+ 单调性。
+
+**读数**（1,531 题，`rows-r0-baseline.json` + `rows-depth300-off.json`）：cat4 841 / cat2 320 / cat1 281 / cat3 89；miss@20 197 题里**可救 130（66.0%，在深池里排 20-279 名）/ 真死 61（31.0%，300 条也捞不到）/ 口径矛盾 6（3.0%）**。分类别 void 占比：cat3 open-domain 19/89=21.3% 最差、cat1 16/281=5.7%。阴性对照 zh-local 69 题：正常 hit@1 **100%** / 错配 **17.4%** / 幽灵 **0%**，4 条全绿——同时暴露 zh-local 核心题已饱和，对提分没有信息量。
+
+**坑**：①`--holdout=5` 只有 **123 题**，不是 1,531/6=255 题（各段题数 `{0:149,1:81,2:152,3:199,4:178,5:123,6:150,7:191,8:153,9:155}`），PLAN 里 6 处 255 已全改成 123、SE 从 3.1pp 改 4.5pp；②`(Get-Content -Raw).Length` 与 `Measure-Object -Character` 会把文件体积算多 4 B，量体积只认 `[IO.File]::ReadAllBytes().Length`；③`npm` 直接调会被 PowerShell 执行策略挡（`npm.ps1` UnauthorizedAccess），要用 `& npm.cmd`。

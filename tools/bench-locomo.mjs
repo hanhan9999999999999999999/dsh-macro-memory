@@ -90,6 +90,10 @@ const RERANK_MODEL = String(flag('rerank-model', ''))
 const RERANK_REQUIRE = String(flag('rerank-require', ''))
 const RERANK_WEIGHT = Number(flag('rerank-weight', NaN))
 const RERANK_POOL = Number(flag('rerank-pool', 100))
+// [R0 · §4.2] `--rpool=N`：真正的「深取回、浅输出」。第一遍取 N 条、只把这 N 条交给 rerank，
+// 第二遍用 `k=K` 输出——这样 `--rpool=100` 量的才是「重排 100 条候选、只留 20 条」，
+// 而不是旧行为（第一遍就只有 K 条，rerank 永远只看得到 20 条）。
+const RPOOL = Number(flag('rpool', NaN))
 let rerankProvider = null
 if (RERANK) {
   const { createRerank } = await import(new URL('../lib/rerank/provider.js', import.meta.url).href)
@@ -305,7 +309,8 @@ for (const sample of data) {
       }
       gold = goldAll
     }
-    const SEARCH_OPTS = { k: Math.max(DEPTH, 1), bandKeep: false, expose: EXPOSE, emptyGuard: GUARD, negation: NEGATION, context: CONTEXT, contextWindow: CONTEXT_WINDOW, statement: STATEMENT ? undefined : false, prox: PROX ? undefined : false, order: ORDER ? undefined : false, enum: ENUM ? undefined : false,
+    const FIRST_K = Number.isFinite(RPOOL) ? Math.max(RPOOL, K) : Math.max(DEPTH, 1)
+    const SEARCH_OPTS = { k: FIRST_K, bandKeep: false, expose: EXPOSE, emptyGuard: GUARD, negation: NEGATION, context: CONTEXT, contextWindow: CONTEXT_WINDOW, statement: STATEMENT ? undefined : false, prox: PROX ? undefined : false, order: ORDER ? undefined : false, enum: ENUM ? undefined : false,
       relTime: REL_TIME ? undefined : false, causal: CAUSAL ? undefined : false, versionRef: VER_REF ? undefined : false,
       // [macro-fusion 0.20.0 · F55] 绝对日期锚的回滚面与权重覆盖。
       dateAnchor: DATE_ANCHOR ? undefined : false,
@@ -321,10 +326,10 @@ for (const sample of data) {
     // [rerank 0.21.0 · F56] 两遍法：第一遍取序 → 只把前 RERANK_POOL 条交给真 provider 打分 →
     // 带着分数重跑一次（引擎在尾部 crossRerank 里按批内 min-max 加 `w·top`）。
     if (RERANK && hits.length > 1) {
-      const pool = hits.slice(0, Math.max(2, RERANK_POOL))
+      const pool = hits.slice(0, Math.max(2, Number.isFinite(RPOOL) ? RPOOL : RERANK_POOL))
       const got = await rerankProvider({ query: String(q.question ?? ''), docs, hits: pool })
       if (got && got.scores && got.scores.size > 0) {
-        hits = Meow.search(String(q.question ?? ''), docs, { ...SEARCH_OPTS, rerank: true, rerankWeight: got.weight, rerankScores: got.scores })
+        hits = Meow.search(String(q.question ?? ''), docs, { ...SEARCH_OPTS, k: Number.isFinite(RPOOL) ? K : FIRST_K, rerank: true, rerankWeight: got.weight, rerankScores: got.scores })
       }
     }
     let best = -1

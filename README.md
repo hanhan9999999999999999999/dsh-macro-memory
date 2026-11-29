@@ -8,6 +8,8 @@
 
 ![version](https://img.shields.io/npm/v/macro-memory?color=3BAEF0) ![license](https://img.shields.io/npm/l/macro-memory?color=2BD9C3) ![node](https://img.shields.io/badge/node-%E2%89%A524-0B1B2B) ![mcp](https://img.shields.io/badge/MCP-2025--06--18-3BAEF0) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2BD9C3)
 
+当前版本 **0.22.0**（每一版的代价、读数与回滚都记在 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)）。
+
 ![宏记忆](docs/images/hero.png)
 
 > 同类插件大多把「记得多」当目标。这里的目标是**记得准、说得清、付得起**：每一轮记忆都落成一笔账——进了哪几条、各多少字、被谁挡下、最近分数多少。库坏了能救，插件坏了不连累宿主。
@@ -322,7 +324,7 @@ Windows、macOS、Linux 装的是同一份包、同一套代码：**没有原生
 
 ## 常见问题
 
-**会不会很贵？** 每轮固定开销约 0.4K token（比 0.2.x 少约 85%），检索本身 2.9ms；开着重排（默认）时每次 `memory_search` 另给 ≤100 条候选算一遍 cross-encoder（33MB 模型按需下载，缺依赖/缺模型自动退回纯词法，`rerank:false` 可整关）。命中条目按额度挤压，预算花在内容上而不是说明书上。
+**会不会很贵？** 每轮固定开销约 0.4K token（比 0.2.x 少约 85%），检索本身 2.9ms；开着重排（默认）时每次 `memory_search` 另给 ≤100 条候选算一遍 cross-encoder（33MB 模型按需下载，缺依赖/缺模型自动退回纯词法——`onnxruntime-node` 已列为**可选依赖**，npm 装得上就有重排能力，装不上检索与写入照常、只是少一层精排，`rerank:false` 可整关）。命中条目按额度挤压，预算花在内容上而不是说明书上。
 
 **会不会记脏？** 写入有层级与项目口径；重复的合并、被取代的标 stale 但不删；体检面板能查出重复、该更新、凑数、超重、没人读、孤立、自证、召回没读、写多收少九类。
 
