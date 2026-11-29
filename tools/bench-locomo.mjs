@@ -116,6 +116,10 @@ const POOL = Number(flag('pool', NaN))
 // `--context-window=N` 只给实验用（默认 4，跟出厂的 `contextWindow` 一致；F45 起由 2 调到 4）。
 const CONTEXT = ONOFF('context', 'on')
 const CONTEXT_WINDOW = Number(flag('context-window', 4))
+// F49 配对检验的原料出口：`--rows=<out.json>` 把逐题命中 id 落盘（默认空 = 不写、行为不变）。
+// 有了逐题行，`tools/bench-fold.mjs` 才能在**同一批题**上算配对的赢/输（McNemar），
+// 而不是拿「两次总分之差」当证据——总分把 1,531 题压成一个数，噪声约 1.1pp 就埋在里头。
+const ROWS_OUT = String(flag('rows', ''))
 const DIAG = DEPTH !== K
 
 if (!DATA || !existsSync(DATA)) {
@@ -180,8 +184,11 @@ const CURVE_KS = [...new Set([...curveKs, K])].sort((a, b) => a - b)
 for (const k of CURVE_KS) agg.kCurve[k] = 0
 
 const hardCases = []
+// F49：逐题行（默认空数组、不写文件）。`s` 是对话序号——配对检验按 `s % folds` 切折。
+const rowsOut = []
 let sampleSeen = 0
 for (const sample of data) {
+  const si = sampleSeen
   const docs = turnsOf(sample)
   agg.docs += docs.length
   const goldIds = new Set(docs.map((d) => d.id))
@@ -298,6 +305,16 @@ for (const sample of data) {
     if (best >= 0 && best < K) s.hitK += 1
     bySize.set(sizeKey, s)
     if (VERBOSE && !CAT5 && best !== 0) console.log(`  ${best < 0 ? '未命中' : '#' + (best + 1)}  ${q.question}`)
+    if (ROWS_OUT) {
+      rowsOut.push({
+        s: si,
+        q: String(q.question ?? ''),
+        c: Number(q.category ?? 0),
+        rank: best,
+        gold: gold ?? [],
+        ids: hits.map((h) => h.id),
+      })
+    }
     if (DUMP_HARD && !CAT5 && best < 0) {
       hardCases.push({
         sample: sample.sample_id,
@@ -406,6 +423,24 @@ if (DUMP_HARD && hardCases.length > 0) {
     ),
   )
   console.error(`已导出 ${hardCases.length} 道恒失败题 → ${DUMP_HARD}`)
+}
+
+if (ROWS_OUT) {
+  writeFileSync(
+    String(ROWS_OUT),
+    JSON.stringify(
+      {
+        tool: 'bench-locomo-rows',
+        version: 1,
+        datasetSha: dataSha,
+        k: K,
+        params: { hop2: HOP2, context: CONTEXT, contextWindow: CONTEXT_WINDOW },
+        n: rowsOut.length,
+        rows: rowsOut,
+      },
+    ),
+  )
+  console.error(`已写出 ${rowsOut.length} 条逐题行 → ${ROWS_OUT}`)
 }
 
 if (JSON_OUT) {

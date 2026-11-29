@@ -5343,6 +5343,10 @@ function versionRefPrior(hits, docs, query, opts = {}) {
 // 成本：多一次全库检索（1,531 问 10.8s → 24.4s）；`hop2:false` / `hop2W:0` 一键退回。
 var HOP2_W = 0.15;
 var HOP2_POOL = 20;
+// 种子条数（3）与取词个数（6）扫过 8+6 档（--hop2-terms / --hop2-seed），**没有显著差异**：
+// seed=4 在两半上 hit@5 各 +0.13pp / +0.52pp，同号但只值 1–4 题，落在噪声 ±1.1pp 以内，
+// 且 A 半的 hit@10 与 MRR 反而略降；seed=8 在 B 半 hit@10 −0.26pp。按「噪声不采纳」口径保持原值。
+// 出处：docs/REJECTED.md R5。
 var HOP2_SEED = 3;
 var HOP2_TERMS = 6;
 var HOP2_MAX_SHARE = 0.35;
@@ -5373,6 +5377,9 @@ function hopTermsOf(docs, query, hits, opts = {}) {
     .map(([t]) => t);
 }
 function hopTwoPrior(hits, docs, query, opts = {}) {
+  // hop2:false 是**硬关**，优先级高于 hop2W：递归的子路会带着调用方的 hop2W 一起下来
+  // （扫描脚本总传），只判 hop2W>0 会让第二跳在第二跳里再触发一次——无限递归（栈顶 stemEn）。
+  if (opts.hop2 === false) return 0;
   if (opts.hop2 !== true && !(Number.isFinite(opts.hop2W) && opts.hop2W > 0)) return 0;
   const w = Number.isFinite(opts.hop2W) ? opts.hop2W : HOP2_W;
   if (!(w > 0) || hits.length < HOP2_SEED) return 0;

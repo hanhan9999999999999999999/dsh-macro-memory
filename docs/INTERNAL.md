@@ -16151,6 +16151,45 @@ score += 0.25 × 榜首分      // ANSWER_TYPE_W = 0.25，用榜首分做单位
 
 **踩的坑**：第一版只从 `docs` 建 id→正文的 Map，纯函数调用方只给 `hits` 时全员被跳过（Q1 报 `plan 10 / list 10`，一分没加）。改成「Map 里没有就退回 hit 自己」，与 `proximityPrior` 读 `h.content` 的口径对齐。
 
+### F49 · 配对尺子 + 三处结构性集成的判定 + 旋钮冻结（0.19.0）
+
+**一句话**：F48 之后提分的瓶颈已经不是「召回」而是「排序」——而排序改动的效应量已经掉到 1pp 以下，总分口径分辨不了信号和抖动。
+
+**判据（先量清楚，再动手）**：
+- 漏题诊断（`E:\Temp\miss-diag.mjs`）：miss@20 = 211/1,531；其中**零词面交集只有 2 题（0.9%）**、弱交集（≤34%）152 题、中高 57 题；分类型 cat1 56 / cat2 46 / cat3 40 / cat4 69。→ 漏的题基本都能看见金标，**不是召回问题**。
+- 长度偏置（`E:\Temp\len-bias.mjs`）：top1 平均 17.3 词 vs 金标 19.0 词（比值 0.91）；金标落在 2–20 名的 585 题里只有 35.4% 比 top1 更长。→ 榜单本来就偏短，BM25 式长度惩罚没有依据。
+- 稀有词敏感度（`E:\Temp\rare-diag.mjs`）：575 道没进前 5 的题里，**榜首**的问句词最大 idf 更高的 404 题（70.3%）、金标更高的只有 59 题（10.3%），平均差 −2.06。→ 方向相反，「给稀有词加权」这条路封死。
+
+**尺子（判据层在工具里，不在引擎里）**：
+- `tools/bench-locomo.mjs` 新增 `--rows=<out.json>` `:122`：逐题落 `{s,q,c,rank,gold,ids}`（对话序号 + 金标 + 前 k 条命中 id），默认空 = 不写、行为逐位不变；收行 `:308`、写盘 `:428`。
+- `tools/bench-fold.mjs`：`binomTwoSided(wins,losses)` 精确 McNemar 双尾；`compareRows(rowsA, rowsB, {folds,k,primary})` 按 `fold = s % 5` 切折（10 段对话 → 每折约 300 题），给 hit@1/5/10/K 的赢-输-p、MRR/recall 的配对 bootstrap 95% 区间（mulberry32 定种子，可复现）、逐折 delta，最后四条判据：①主指标 p<0.05 且为正；②护栏（hit@1 / hit@20 / recall / MRR）无显著负向；③≥4/5 折同号；④单档非负。`--json` 给机器读，退出码 = 是否采纳。
+- `tools/probe-fold.mjs`（进 check-all，7 条）：精确 p 值（0/7 = 0.015625、3/3 = 1、0/0 = 1）/ 折切分每折 60 题 / 同一份行不采纳 / 全局前进 1 名必须采纳 / 只有 3 折改善必须拒 / hit@20 全灭必须拒（护栏一票否决）/ 一致退化必须拒。S3 的构造踩过坑：`s<6` 覆盖全部 5 折（10 段对话），要 `s<3` 才是「折 0/1/2」。
+
+**判定结果（两处结构改动都没过，代码已删）**：
+- A 证据收缩 `hop2Shrink`（`w_eff = w × support/(support+1)`）：k=20 hit@5 0.7413→**0.7400**、MRR 0.5946→**0.5928**（CI [−0.0031, −0.0006]）、折间 1/5 正；k=5 hit@5 −0.13pp、MRR −0.0019（CI [−0.0037, −0.0002]）。四判据 0/4。
+- B 读数集成 `hop2RankBlend`（`mag = 0.5·score + 0.5·sMax/(1+rank)`，榜首量与不开时相同）：hit@5 赢 1 / 输 1（Δ0）、hit@10 赢 1 / 输 2、MRR CI [−0.0014, +0.0002]、折间 1 正 1 负。判为**无效应**——它不是「小幅提升」，是只动了 1~3 道题。
+- A+B 同开：hit@5 −0.26pp、hit@10 −0.13pp、MRR −0.0016（CI [−0.0028, −0.0004]）、0/5 折正。
+- 读数与判死理由全部进 `docs/REJECTED.md` R1–R5。被拒的开关**不留死分支**：实验面 `hopIntOf` / `opts.hop2Terms` / `opts.hop2Seed` 与 bench 的 `--hop2-w/terms/seed/shrink/rank-blend` 一并撤掉。
+
+**顺手修的真 bug**：`hopTwoPrior` 守卫原只认 `hop2W > 0`，而递归子路只传 `hop2:false`、不清理 `hop2W`——扫描脚本一传 `--hop2-w` 就让第二跳在第二跳里再触发，`RangeError: Maximum call stack size exceeded`（栈顶 `stemEn` `:2288`）。修法 `:5382`：函数首行 `if (opts.hop2 === false) return 0;`，**硬关优先于 hop2W**。出厂路径从不传 `hop2W`，所以旧版没暴露。
+
+**冻结的旋钮与出处**（有效精度只到小数点后一位；**不再扫**）：
+
+| 常量 | 值 | 位置 | 出处 | 类型 |
+|---|---|---|---|---|
+| `HOP2_W` | 0.15 | `:5344` | 8 档扫描 0.10–0.25，没有一档在主指标 + 护栏上同时更好 | 数据选（精度 0.1） |
+| `HOP2_SEED` | 3 | `:5350` | seed=4 / 8 的半折交叉都落在噪声内（REJECTED R5） | 数据选（无显著差异） |
+| `HOP2_TERMS` | 6 | `:5351` | terms=4 换到 hit@10 但 k=5 MRR −0.001 | 数据选 |
+| `HOP2_POOL` | 20 | `:5345` | k=5 时池深 ≥20 才看得见第 6~20 名 | 工程决定 |
+| `HOP2_MAX_SHARE` | 0.35 | `:5352` | 拼词不许被高频词占满 | 工程决定 |
+| `VER_POOL` | 20 | — | 版本指代要看见全部版本条目（F46） | 工程决定 |
+| `CONTEXT_DEEP` | 80 | — | 上下文两段式要够深（F45） | 工程决定 |
+| `CONTEXT_WIN` | 4 | — | 3/5/6/8 全扫，4 最好（hit@1 与 hit@20 都吃） | 数据选 |
+
+**默认面**：引擎出厂与 F48 定稿**逐位相同**——同一份 1,531 题逐题行 `ROWS-IDENTICAL`（只多了守卫那一行，不改任何分数），`probe-hop` 8/8、本地题库 72 题 1.0000。
+
+**下一步（留给下轮）**：结构层能试的三处（候选集、加成形状、证据量）都试完了、都没有效应；继续提分只能换打分器本身（词面 → 语义向量），要外部模型，不在「零网络」约束内。
+
 ### F48 · 第二跳发起器（0.19.0；只认两跳共识，回滚面 `hop2:false`）
 
 **一句话**：六道先验都在管「取上来之后怎么排」，没人管**用什么词去搜**——问句由调用方给，引擎照着算；同一条记忆换个说法提出来就捞不到。
@@ -16165,13 +16204,13 @@ score += 0.25 × 榜首分      // ANSWER_TYPE_W = 0.25，用榜首分做单位
 
 **实现**（`vendor/meow-memory/lib/index.js`）：
 - 常量 `:5344`：`HOP2_W = 0.15`、`HOP2_POOL = 20`、`HOP2_SEED = 3`、`HOP2_TERMS = 6`、`HOP2_MAX_SHARE = 0.35`。
-- `hopTermsOf(docs, query, hits, opts)` `:5352`：只看首跳前 `HOP2_SEED` 条；跳过问句里的词（`qSet`）、`df < 2`、`df > N × 0.35`；按 `1/(1+i)` 累加、乘 `1 + Math.log(1 + N/df)` 降序，`cmpText` 兜底，取前 6。
-- `hopTwoPrior(hits, docs, query, opts)` `:5375`：非显式开（`opts.hop2 !== true`）且 `hop2W ≤ 0` → 返回 0；**先 `sortByBandThenNew(hits)` 再取 `head`**（排序前取会钉错，hit@1 −7pp）；第二跳问句 = 原问句 + 拼词，递归带 `hop2:false`；命中则 `h.score += w × 第二跳分` 并写 `explain.hop2`；末尾排序后把 `head` 提回 0 位；`explain` 开着时 `head.explain.hop2Terms` 给出词源（探针与排障的唯一出口）。
-- 入口 `:5419`：`verPool` 之后 `const hopOn = opts.hop2 === true || (opts.hop2 !== false && Number.isFinite(opts.hop2W) && opts.hop2W > 0);`，`const k = hopOn ? Math.max(verPool, HOP2_POOL) : verPool;`。
-- 上下文路 `:5473`：先按分数全序排 → `boosted.length = k` → `hopTwoPrior` → `slice(0, kAsk)`。**顺序不能换**：不切直接对 80 条深层池加分 hit@20 0.8622 → 0.8589；先切后排序 → 0.8406（融合序的前 20 不是分数前 20）。
-- 纯函数路 `:6684`：`versionRefPrior` 之后接同一句；`keepBand` 路不接（那条路的回执语义是「按档收口」，加成留在别的路）。
+- `hopTermsOf(docs, query, hits, opts)` `:5356`：只看首跳前 `HOP2_SEED` 条；跳过问句里的词（`qSet`）、`df < 2`、`df > N × 0.35`；按 `1/(1+i)` 累加、乘 `1 + Math.log(1 + N/df)` 降序，`cmpText` 兜底，取前 6。
+- `hopTwoPrior(hits, docs, query, opts)` `:5379`：非显式开（`opts.hop2 !== true`）且 `hop2W ≤ 0` → 返回 0；**先 `sortByBandThenNew(hits)` 再取 `head`**（排序前取会钉错，hit@1 −7pp）；第二跳问句 = 原问句 + 拼词，递归带 `hop2:false`；命中则 `h.score += w × 第二跳分` 并写 `explain.hop2`；末尾排序后把 `head` 提回 0 位；`explain` 开着时 `head.explain.hop2Terms` 给出词源（探针与排障的唯一出口）。
+- 入口 `:5426`：`verPool` 之后 `const hopOn = opts.hop2 === true || (opts.hop2 !== false && Number.isFinite(opts.hop2W) && opts.hop2W > 0);`，`const k = hopOn ? Math.max(verPool, HOP2_POOL) : verPool;`。
+- 上下文路 `:5480`：先按分数全序排 → `boosted.length = k` → `hopTwoPrior` → `slice(0, kAsk)`。**顺序不能换**：不切直接对 80 条深层池加分 hit@20 0.8622 → 0.8589；先切后排序 → 0.8406（融合序的前 20 不是分数前 20）。
+- 纯函数路 `:6691`：`versionRefPrior` 之后接同一句；`keepBand` 路不接（那条路的回执语义是「按档收口」，加成留在别的路）。
 - 三处递归都带 `hop2:false`：`base`、`wide`、`searchAdaptive` 的词形桥 `alt`。否则同一句问句全库检索三遍、两遍还各钉各的榜首（`hop-cmp.mjs` / `hop-order.mjs` 逐题对照时看到 hop2 每条问句打三行才发现）。
-- 工具层 `:9736`：`hop2: process.env.MEOW_HOP2 !== "0"`，不新增 schema 键（守住 `probe-toolsize` 的 25,200 预算）。
+- 工具层 `:9743`：`hop2: process.env.MEOW_HOP2 !== "0"`，不新增 schema 键（守住 `probe-toolsize` 的 25,200 预算）。
 
 **读数**：k=20 `--hop2=on` → **0.4801 / 0.7413 / 0.8138 / 0.8622、MRR 0.5946、recall@20 0.7344**；`off` → 0.4801 / 0.7368 / 0.8132 / 0.8622、0.5925、0.7344（hit@1、hit@20、recall 逐位不变，hit@5 +0.45pp、hit@10 +0.06pp）。k=5：on 0.4801 / 0.7413 / MRR 0.5813 / recall@5 0.6398，off 0.4801 / 0.7368 / 0.5786 / 0.6352。本地题库 25 组 72 题仍 **1.0000**。新增 `tools/probe-hop.mjs` **8/8**。
 
