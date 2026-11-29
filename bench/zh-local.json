@@ -1,9 +1,9 @@
 {
   "dataset": {
     "name": "zh-local",
-    "version": 10,
+    "version": 11,
     "now": "2026-11-29T18:00:00+08:00",
-    "note": "v10：core 20 组 48 题（新增 alias：简称 / 全称 / 又称 三种定义式别名建桥，「X 是什么」免降权，F39）+ known 2 组（synonym 无声明 / zero-overlap）"
+    "note": "v11：core 21 组 53 题（新增 causal：问「为什么」时正文带因为/因此/所以的那条 +0.5×榜首分，F40，含三条不问缘由的阴性对照）+ known 2 组（synonym 无声明 / zero-overlap）"
   },
   "noise": [
     {
@@ -1716,6 +1716,124 @@
           "q": "改完配置要重装吗",
           "gold": [
             "al-decoy"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "causal",
+      "note": "因果意图：问「为什么」时，正文在讲缘由的那条要上来。ca-rule-d 与 ca-why-d 只差「因此 C 盘只剩旧残留」这半句，问「为什么备份只留 D 盘」时前者词面更贴（只留 / D 盘 / 备份 全在标题与关键词里）——改动前 ca-rule-d 20.44 压过金标 ca-why-d 14.59，现在因果先验给带连接词的条目 +0.5×榜首分，金标 24.81 反超；关掉 causal 即回退。其余三题是阴性对照：不问缘由的问句一句都不受影响。",
+      "docs": [
+        {
+          "id": "ca-rule-d",
+          "level": "fact",
+          "title": "备份落盘规则",
+          "content": "备份只留 D 盘，不放 C 盘，其余盘一律不留。",
+          "keywords": [
+            "备份",
+            "D盘",
+            "C盘"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-21T10:00:00Z"
+        },
+        {
+          "id": "ca-why-d",
+          "level": "fact",
+          "title": "C 盘残留",
+          "content": "C 盘那块只剩旧残留、早已不是活跃数据源，因此备份只留 D 盘。",
+          "keywords": [],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-20T10:00:00Z"
+        },
+        {
+          "id": "ca-why-tcp",
+          "level": "fact",
+          "title": "长路径退回 TCP",
+          "content": "UDS 路径一旦超过 104 字节，bind 就会失败，所以长路径下服务改走 TCP 回环，socket 那一路直接跳过。",
+          "keywords": [
+            "服务",
+            "UDS",
+            "TCP"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-19T10:00:00Z"
+        },
+        {
+          "id": "ca-how-tcp",
+          "level": "fact",
+          "title": "客户端连接顺序",
+          "content": "客户端连服务先试 UDS，连不上再走 TCP 回环；两条都失败才报「服务没起来」。",
+          "keywords": [
+            "服务",
+            "UDS",
+            "TCP"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-18T10:00:00Z"
+        },
+        {
+          "id": "ca-why-chmod",
+          "level": "fact",
+          "title": "chmod 包 try",
+          "content": "有些文件系统（FAT32、部分网盘挂载）不支持 chmod，因此 0600 那一步包在 try/catch 里，失败只记一行警告。",
+          "keywords": [
+            "chmod",
+            "socket",
+            "权限"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-17T10:00:00Z"
+        },
+        {
+          "id": "ca-decoy",
+          "level": "fact",
+          "title": "收口顺序",
+          "content": "收口先 sync-trees，再 make-vendor-manifest，最后 doctor；顺序别换。",
+          "keywords": [
+            "收口",
+            "顺序",
+            "doctor"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-16T10:00:00Z"
+        }
+      ],
+      "qs": [
+        {
+          "q": "为什么备份只留 D 盘",
+          "gold": [
+            "ca-why-d"
+          ]
+        },
+        {
+          "q": "备份只留哪个盘",
+          "gold": [
+            "ca-rule-d"
+          ]
+        },
+        {
+          "q": "为什么长路径下服务退回 TCP",
+          "gold": [
+            "ca-why-tcp"
+          ]
+        },
+        {
+          "q": "客户端连服务怎么连",
+          "gold": [
+            "ca-how-tcp"
+          ]
+        },
+        {
+          "q": "为什么 chmod 那一步要包 try",
+          "gold": [
+            "ca-why-chmod"
           ]
         }
       ]

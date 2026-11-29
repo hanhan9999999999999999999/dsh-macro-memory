@@ -227,7 +227,11 @@ check(
 // 收口窗口）在不在干活」，不是先验自己——所以比较时两边都把这层卸掉，差异才只剩被测的那一个变量。
 // 不卸掉的后果是实测过的：G11 的阴性对照会被先验翻成红的（关键词平铺那条被相邻词组先验抬起来），
 // 而把先验关掉，两臂立刻回到「照抄池 0.977 / 0.977、换说法池 0.929 / 0.857」的干净对照。
-const PRIORS_OFF = { negation: false, answerTypeW: 0, statementW: 0, prox: false, order: false, enum: false }
+// [macro-fusion 0.19.0 · F40] 这份「先验全关」的表必须跟着先验加：F38 的相对时间窗口与 F40 的
+// 因果意图是后来才进候选集后处理链的，漏在这里的后果不是少测一条，而是 G24 那种「hybrid 与纯词法
+// 逐位相同」的判据被假红——`searchHybrid` 走 `keepBand` 早退、根本不进先验，纯 `search` 会进，
+// 一道带「为什么」的问句只在一边被抬分，两边就不同了（实测 11/12）。
+const PRIORS_OFF = { negation: false, answerTypeW: 0, statementW: 0, prox: false, order: false, enum: false, relTime: false, causal: false }
 const para = measure(fx.paraphrase, docs)
 for (const m of para.miss) console.log(`      换说法未中第 1：rank=${m.rank} ${m.q} → want ${m.want.join('/')}，got ${m.got.join(',')}`)
 check('G10 换说法也找得到：问句刻意避开正文用词时，hit@1 ≥ 0.45 / hit@3 ≥ 0.65 / MRR ≥ 0.52',

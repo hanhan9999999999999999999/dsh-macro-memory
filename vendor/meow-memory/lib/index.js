@@ -5181,6 +5181,41 @@ function relTimePrior(hits, docs, query, opts = {}) {
   }
   return n;
 }
+// ═══════════════ [macro-fusion 0.19.0 · F40] 因果意图：问「为什么」，答的在讲缘由吗 ═══════════════
+// 缺口（`E:\Temp\f40-why.mjs` 实测，4 条文档）：问「为什么备份放 D 盘」，金标那条写着
+// 「C 盘只剩旧残留…因此备份统一放 D 盘」，却输给只写「备份目录是 D:\备份\…」的那条
+// （4.42 对 2.86）——问句里的「备份 / D 盘」在后者标题、关键词里更密，而「为什么」这三个字
+// 在词法上几乎不产生约束。答案形态先验（F23）只认 when / how long / how many / where，
+// 缘由这一面一直空着。
+//
+// 做法只认两侧：问句真的在问缘由，正文真的带着因果连接词。
+//   · 问句侧：为什么 / 为何 / 什么原因 / 怎么会 / 怎么就 / why
+//   · 正文侧：因为 / 由于 / 所以 / 因此 / 因而 / 之所以 / 原因是 / 导致 / 才把 / 才要
+// 命中就 `score += 0.5 × 榜首分`——用榜首分做单位，语料长短不同也不会变成固定加分。
+// 不做语义推理：正文没有连接词就一分不加（宁可漏，不乱抬），阴性对照是「怎么连 / 在哪」这类问句。
+var CAUSAL_ASK_RE = /为什么|为何|啥原因|什么原因|原因是什么|怎么会|怎么就|\bwhy\b|what caused/i;
+var CAUSAL_DOC_RE = /因为|由于|所以|因此|因而|之所以|原因是|导致|才把|才要|缘故/;
+var CAUSAL_W = 0.5;
+function causalPrior(hits, docs, query, opts = {}) {
+  if (opts.causal === false || hits.length === 0) return 0;
+  const w = Number.isFinite(opts.causalW) ? opts.causalW : CAUSAL_W;
+  if (!(w > 0)) return 0;
+  if (!CAUSAL_ASK_RE.test(String(query))) return 0;
+  const top = Number(hits[0].score ?? 0);
+  if (!(top > 0)) return 0;
+  const byId = /* @__PURE__ */ new Map();
+  for (const d of docs) if (d && d.id !== void 0) byId.set(d.id, d);
+  let n = 0;
+  for (const h of hits) {
+    const d = byId.get(h.id) || h;
+    const text = String(d.content ?? "") + " " + String(d.title ?? "");
+    if (!CAUSAL_DOC_RE.test(text)) continue;
+    h.score = Number(h.score ?? 0) + w * top;
+    if (h.explain !== void 0) h.explain.causal = "因果";
+    n += 1;
+  }
+  return n;
+}
 function search(query, docs, opts = {}) {
   // [macro-fusion 0.6.7] 一条 null 不许把整次检索打成异常（账在 `liveDocs` 上方）
   docs = liveDocs(docs);
@@ -5214,6 +5249,8 @@ function search(query, docs, opts = {}) {
       enumPrior(boosted, docs, query, opts);
       // [macro-fusion 0.19.0 · F38] 相对时间：问「昨天 / 上周 / 上个月 / 最近一次」时按记录时间戳加分。
       relTimePrior(boosted, docs, query, opts);
+      // [macro-fusion 0.19.0 · F40] 因果意图：问「为什么」时，正文在讲缘由的那条加分。
+      causalPrior(boosted, docs, query, opts);
       // [macro-fusion 0.19.0 · F35] 与 sortByScoreThenNew 同口径：并列要有第三级 id 兜底，
       // 否则切 k 的那一刻由语料插入顺序决定谁进榜（probe-rigor R2 量的就是这条）。
       return boosted
@@ -6404,6 +6441,8 @@ function search(query, docs, opts = {}) {
   if (enumPrior(outHits, docs, query, opts) > 0) sortByBandThenNew(outHits);
   // [macro-fusion 0.19.0 · F38] 相对时间窗口（纯函数路同一条）。
   if (relTimePrior(outHits, docs, query, opts) > 0) sortByBandThenNew(outHits);
+  // [macro-fusion 0.19.0 · F40] 因果意图（纯函数路同一条）。
+  if (causalPrior(outHits, docs, query, opts) > 0) sortByBandThenNew(outHits);
   return outHits;
 }
 // ═══════════════ [macro-fusion 0.5.0 · P1] 换场景检索：词形桥的第二遍 ═══════════════

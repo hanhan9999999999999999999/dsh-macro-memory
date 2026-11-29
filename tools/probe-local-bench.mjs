@@ -7,7 +7,7 @@
 // 所以这里既查结构，也钉住读数地板：核心 hit@1 ≥ 0.80、每组 hit@5 全中。
 // 只钉地板不钉逐位相等：题库会长，读数会涨，钉死逐位会让每次加题都红。
 //
-// 查的十件事（L1–L10）：
+// 查的十一件事（L1–L11）：
 //   L1 数据集头（名字/版本/note）与规模（组数、题数、known 组数）
 //   L2 id 全局唯一、每个 gold 在自己组里可达
 //   L3 核心读数地板 + 每组 hit@5 全中（k=5）
@@ -19,6 +19,7 @@
 //      说过同一句话那次就是「组内两份都对」，规矩写进了 bench/README.md 的加题条款）
 //   L9 声明桥：有 `A＝B` 时问 A 取得到，摘掉声明取不回
 //   L10 相对时间窗口（F38）：五个相对词各命中自己那天；关掉 relTime 后「上个月」不再命中
+//   L11 因果意图（F40）：问「为什么」时讲缘由的那条第一；关掉 causal 回落；不问缘由的不外溢
 import { root as ROOT } from './_root.mjs'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -46,11 +47,11 @@ const noise = data.noise ?? []
 const nQ = groups.reduce((a, g) => a + (g.qs ?? []).length, 0)
 
 // ── L1 ──
-ok('L1 数据集头与规模：name=zh-local、version≥10、20 组 48 题、known 2 组、noise ≥ 20',
+ok('L1 数据集头与规模：name=zh-local、version≥11、21 组 53 题、known 2 组、noise ≥ 20',
   data.dataset?.name === 'zh-local' &&
-  Number(data.dataset?.version) >= 10 &&
+  Number(data.dataset?.version) >= 11 &&
   String(data.dataset?.note ?? '').length > 20 &&
-  groups.length === 20 && nQ === 48 && known.length === 2 && noise.length >= 20,
+  groups.length === 21 && nQ === 53 && known.length === 2 && noise.length >= 20,
   `${groups.length} 组 / ${nQ} 题 / known ${known.length} / noise ${noise.length}`)
 
 // ── L2 ──
@@ -205,6 +206,41 @@ ok('L8 组内可答：摘掉噪声后每题金标都是 #1（声明桥组只要�
     bad.length > 0
       ? bad.map((c) => `${c.q}→${c.top ?? '(空)'} 要 ${c.want}`).join(' | ')
       : `五条全中；relTime:false 时「上个月」→${offTop ?? '(空)'}（要 ${off?.want}）`)
+}
+
+// ── L11 ──
+// [0.19.0 · F40] 因果意图：`ca-rule-d` 与 `ca-why-d` 只差「因此 C 盘只剩旧残留」这半句，
+// 问「为什么备份只留 D 盘」时前者的词面（备份 / 只留 / D 盘）更贴、标题关键词也更密，
+// 先验没上来之前 20.44 压过金标 14.59。三件事一起钉：
+//   ① 五题金标都是 #1；② `causal:false` 之后第一题必须回落 ca-rule-d（阴性对照，
+//      证明名次变化来自这条先验）；③ 两题不问缘由的问句在开关两档下 top 完全不变（先验不外溢）。
+{
+  const g = groups.find((x) => x.id === 'causal')
+  const docs = [...(g?.docs ?? []), ...noise]
+  const cases = (g?.qs ?? []).map((q) => ({
+    q: String(q.q),
+    want: (q.gold ?? [])[0],
+    top: engine.search(String(q.q), docs, { k: K, ...SEARCH })[0]?.id,
+  }))
+  const bad = cases.filter((c) => c.top !== c.want)
+  ok('L11 因果意图：问「为什么」时正文在讲缘由的那条顶上来，五题金标都是 #1',
+    cases.length === 5 && bad.length === 0,
+    bad.length > 0
+      ? bad.map((c) => `${c.q}→${c.top ?? '(空)'} 要 ${c.want}`).join(' | ')
+      : '五条全中')
+  const flip = cases.find((c) => /为什么备份只留/.test(c.q))
+  const offTop = flip === void 0 ? void 0 : engine.search(flip.q, docs, { k: K, ...SEARCH, causal: false })[0]?.id
+  ok('L11b 因果意图的阴性对照：`causal:false` 之后「为什么备份只留 D 盘」回落到只讲规则的 ca-rule-d',
+    flip !== void 0 && offTop === 'ca-rule-d',
+    flip === void 0 ? '没有这一题' : `关掉后第一名 ${offTop ?? '(空)'}（要 ca-rule-d）`)
+  const still = cases.filter((c) => !/为什么|为何/.test(c.q))
+  const moved = still.filter((c) => {
+    const off = engine.search(c.q, docs, { k: K, ...SEARCH, causal: false })[0]?.id
+    return off !== c.top
+  })
+  ok('L11c 因果先验不外溢：不问缘由的问句在 causal 开 / 关两档下第一名一模一样',
+    still.length === 2 && moved.length === 0,
+    moved.length > 0 ? moved.map((c) => `${c.q} 换位了`).join(' | ') : '两条都对得上')
 }
 
 console.log(fail === 0 ? `\nALL PASS  probe-local-bench：${pass}/${pass}` : `\nFAIL ${fail} / PASS ${pass}`)

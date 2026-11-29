@@ -16151,6 +16151,23 @@ score += 0.25 × 榜首分      // ANSWER_TYPE_W = 0.25，用榜首分做单位
 
 **踩的坑**：第一版只从 `docs` 建 id→正文的 Map，纯函数调用方只给 `hits` 时全员被跳过（Q1 报 `plan 10 / list 10`，一分没加）。改成「Map 里没有就退回 hit 自己」，与 `proximityPrior` 读 `h.content` 的口径对齐。
 
+### F40 · 因果意图（0.19.0；问缘由时才给带连接词的条目加 0.5×榜首分）
+
+**一句话**：问「为什么备份只留 D 盘」时，讲规则的那条（`备份只留 D 盘，不放 C 盘`）词面更贴，讲缘由的那条（`…因此备份只留 D 盘`）反被压 —— 20.44 对 14.59。答案形态先验（F23）只认 when / how long / how many / where，缘由这一面一直空着，「为什么」三个字在词法上等于不存在。
+
+**实现**（`vendor/meow-memory/lib/index.js`，紧跟 `relTimePrior` 之后、`search` 之前）：
+- `CAUSAL_ASK_RE = /为什么|为何|啥原因|什么原因|原因是什么|怎么会|怎么就|\bwhy\b|what caused/i`；`CAUSAL_DOC_RE = /因为|由于|所以|因此|因而|之所以|原因是|导致|才把|才要|缘故/`。
+- `causalPrior(hits, docs, query, opts)`：`opts.causal === false` 或 `causalW <= 0` 直接 0；问句侧不命中直接 0；`top = hits[0].score`，非正则 0；按 id 建 docs Map（Map 里没有就退回 hit 自己）；`text = content + " " + title`，命中 `CAUSAL_DOC_RE` 的 `h.score += w × top`，`h.explain.causal = "因果"`。
+- `CAUSAL_W = 0.5`；两处接线（上下文展开段在 `relTimePrior` 之后、纯函数出口在 `relTimePrior(...) > 0` 分支之后）都 `if (causalPrior(...) > 0) sortByBandThenNew(...)`。
+
+**为什么加而不乘**：F23 起的老规矩——两条候选差两倍时乘 1.1 换不动位置。用榜首分做单位也解决了「语料长短不同」：固定加分在小语料里会变成压倒性，在大语料里又微不足道。
+
+**读数**：本地题库 **v11 · 21 组 53 题**（新组 `causal`，6 docs / 5 题），核心 `1.0000 / 1.0000 / MRR 1.0000`；「为什么备份只留 D 盘」14.59 → **24.81**（干扰条 20.44）。`probe-local-bench` L11 三条：五题全中 / `causal:false` 回落 `ca-rule-d` / 两题不问缘由的在开关两档下第一名不变。LoCoMo 全量逐位不变（0.4762 / 0.7420 / 0.8119 / 0.8537、MRR 0.5893、recall@20 0.7286）。
+
+**边界**：只读字面连接词，不做语义推理 —— 正文里顺口一句「因为历史原因」也会被认成因果面（给所有候选同等加分时名次不变，但单条候选会被抬）。问句侧不收「怎么 / 如何」（那是流程面，F28 管）；`causalW:0` 与 `causal:false` 都是回滚面，关闭后逐位退回 F39。
+
+**先验表要跟着先验加**：`tools/probe-cost.mjs` 的 `NB` 与 `tools/probe-gold.mjs` 的 `PRIORS_OFF` 现在是 `negation / relTime / causal` 全关。F40 落地时两处各红一次，都不是真回归：C5 四条快照拿分数当指纹（一道「为什么」问句就让快照换代），G24 判的是 `searchHybrid` 与纯 `search` 逐位相同——`searchHybrid` 走 `keepBand` 早退、根本不进先验链，纯函数路会进，先验只在一边生效就 11/12。两张表都会继续被后来的先验撑破：**新增一道只改分数的先验，收尾时必须回来把「全关」表补齐**。
+
 ### F39 · 定义式别名（0.19.0；只认七个定义动词，`即` 不收）
 
 **一句话**：库里写 `DeepSeek Harness（简称 DSH）`、`GIL 全称全局解释器锁`、`回滚面 又称 回退面`，问句只写其中一个名字时，`A＝B` 那层声明桥接不上——这类条目既不当桥也不降权，问「DSH 在哪」答成定义那条。顺带查到更老的一处：`LOOKUP_ASK_RE` 只认「是什么意思 / 叫什么 / 啥意思」，不认最常写的「X 是什么」，问定义时定义条目照样被 0.25 压。
