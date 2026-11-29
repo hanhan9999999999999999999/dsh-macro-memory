@@ -1,9 +1,9 @@
 {
   "dataset": {
     "name": "zh-local",
-    "version": 9,
+    "version": 10,
     "now": "2026-11-29T18:00:00+08:00",
-    "note": "v9：core 19 组 43 题（新增 rel-time：昨天 / 前天 / 上周 / 上个月 / 最近一次按记录时间戳判，F38；`now` 钉死是为了让窗口不随日历漂）+ known 2 组（synonym 无声明 / zero-overlap）"
+    "note": "v10：core 20 组 48 题（新增 alias：简称 / 全称 / 又称 三种定义式别名建桥，「X 是什么」免降权，F39）+ known 2 组（synonym 无声明 / zero-overlap）"
   },
   "noise": [
     {
@@ -1627,6 +1627,95 @@
           "q": "最近一次收口备份是哪次",
           "gold": [
             "rt-now"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "alias",
+      "note": "定义式别名：库里写「DeepSeek Harness（简称 DSH）」「GIL 全称全局解释器锁」「回滚面 又称 回退面」，问句只写其中一个名字。改动前问「DSH 在哪」答成定义那条（全称一次没出现在问句里，桥没有着落点）；现在定义动词建双向桥、短单对定义条目按术语表降权 0.25，问事情时让位给真答案。同组里「重启即恢复」故意不收（`即` 太宽），「这个版本也叫 F38 收口版」是散文、不建桥——两条都是阴性对照",
+      "docs": [
+        {
+          "id": "al-def-dsh",
+          "level": "fact",
+          "title": "缩写说明",
+          "content": "DeepSeek Harness（简称 DSH）是本机的宿主程序。",
+          "keywords": [],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-29T09:00:00Z"
+        },
+        {
+          "id": "al-env-dsh",
+          "level": "fact",
+          "title": "运行环境",
+          "content": "插件跑在 DeepSeek Harness 的桌面端里，插件数据放在 storages 下面。",
+          "keywords": [],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-29T09:00:00Z"
+        },
+        {
+          "id": "al-def-roll",
+          "level": "fact",
+          "title": "术语",
+          "content": "回滚面 又称 回退面，是设置页的入口。",
+          "keywords": [],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-29T09:00:00Z"
+        },
+        {
+          "id": "al-fact-roll",
+          "level": "fact",
+          "title": "设置页",
+          "content": "回退面在设置页最下面，点一下就能回到上一版。",
+          "keywords": [],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-29T09:00:00Z"
+        },
+        {
+          "id": "al-decoy",
+          "level": "fact",
+          "title": "重启策略",
+          "content": "改完配置重启即恢复，不需要重装。",
+          "keywords": [],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-29T09:00:00Z"
+        }
+      ],
+      "skipSolo": true,
+      "qs": [
+        {
+          "q": "DSH 在哪",
+          "gold": [
+            "al-env-dsh"
+          ]
+        },
+        {
+          "q": "DSH 是什么",
+          "gold": [
+            "al-def-dsh"
+          ]
+        },
+        {
+          "q": "回滚面在哪",
+          "gold": [
+            "al-fact-roll"
+          ]
+        },
+        {
+          "q": "回滚面是什么",
+          "gold": [
+            "al-def-roll"
+          ]
+        },
+        {
+          "q": "改完配置要重装吗",
+          "gold": [
+            "al-decoy"
           ]
         }
       ]

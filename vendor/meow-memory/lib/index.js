@@ -2937,7 +2937,10 @@ var CHAR_BRIDGE_SUM_CAP = 3;
 var CHAR_BRIDGE_ANCHOR_RATIO = 0.25;
 var CHAR_BRIDGE_ANCHOR_MIN_TOK = 4;
 // 问句自己在问「这词等于什么」时不降权：这时候对照条目就是标准答案。
-var LOOKUP_ASK_RE = /(对照|术语|别名|又叫|怎么称呼|叫什么|等于什么|是什么意思|指的是什么|啥意思)/;
+// [macro-fusion 0.19.0 · F39] 补上最常写的一种问法「X 是什么」——原来只认「是什么意思」，
+// 于是「DSH 是什么」把定义条目按 0.25 压掉，答成隔壁那条。`是什么时候 / 是什么时间 / 是什么原因`
+// 问的是时间或缘由，不是定义，用否定前瞻挡掉。
+var LOOKUP_ASK_RE = /(对照|术语|别名|又叫|怎么称呼|叫什么|等于什么|是什么意思|指的是什么|啥意思|是什么(?!时候|时间|日期|原因))/;
 var LOOKUP_PAIR_RE = /([^\s；;，,、。：:（）()＝=]{2,10})[＝=]([^\s；;，,、。：:（）()＝=]{2,10})/g;
 function lookupPairsOf(text) {
   const out = [];
@@ -2946,6 +2949,42 @@ function lookupPairsOf(text) {
   while ((m = LOOKUP_PAIR_RE.exec(text)) !== null) {
     if (m[1] !== m[2]) out.push([m[1], m[2]]);
   }
+  return out;
+}
+// [macro-fusion 0.19.0 · F39] `＝` 之外，中文正文里另一种常见对照写法是定义动词：
+// `DeepSeek Harness（简称 DSH）`、`GIL 全称全局解释器锁`、`回滚面 又称 回退面`。
+// 三条边界，都是量出来的（`E:\Temp\f39-alias.mjs`）：
+//   ① 只认 又称 / 又名 / 也叫 / 亦称 / 简称 / 全称(为) / 俗称 这七个动词。**`即` 故意不收**：
+//      「重启即恢复」「改完即生效」在记忆正文里太常见，收了会把两个不相干的词连成桥；
+//   ② 两侧都得是「词」：含 的/了/是/在/和/这/那/会/要 这类功能字的一律不算（「这个版本也叫 X」跳过）；
+//   ③ 单侧最长 24 字（拉丁全称允许空格，`DeepSeek Harness` 要整体进桥，碎片另由 tokenize 拆）。
+var ALIAS_VERB = "(?:又称|又名|也叫|亦称|简称|全称(?:为)?|俗称)";
+var ALIAS_GAP = "[\\s（(]*";
+var ALIAS_TAIL = "[\\s）)]*";
+var ALIAS_DEF_RE = new RegExp("([^\\s；;，,、。：:（）()＝=]{2,12})" + ALIAS_GAP + ALIAS_VERB + "\\s*([^\\s；;，,、。：:（）()＝=]{2,12})", "g");
+var ALIAS_LATIN_RE = new RegExp("([A-Za-z][A-Za-z0-9._-]*(?: [A-Za-z][A-Za-z0-9._-]*){0,3})" + ALIAS_GAP + ALIAS_VERB + ALIAS_TAIL + "\\s*([A-Za-z][A-Za-z0-9._-]*)", "g");
+var ALIAS_STOP_CH = /* @__PURE__ */ new Set("的了是在有和与也就都还很更最不没我你他它这那哪个些么什怎为以对从到被把让使可会能要想说做".split(""));
+function aliasTermOk(s) {
+  if (s.length < 2 || s.length > 24) return false;
+  if (/^[\d._-]+$/.test(s)) return false;
+  for (const ch of s) if (ALIAS_STOP_CH.has(ch)) return false;
+  return true;
+}
+function aliasPairsOf(text) {
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  const push = (a, b) => {
+    if (a === b || !aliasTermOk(a) || !aliasTermOk(b)) return;
+    const key = a < b ? a + "\u0000" + b : b + "\u0000" + a;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push([a, b]);
+  };
+  ALIAS_LATIN_RE.lastIndex = 0;
+  let m;
+  while ((m = ALIAS_LATIN_RE.exec(text)) !== null) push(m[1].trim(), m[2].trim());
+  ALIAS_DEF_RE.lastIndex = 0;
+  while ((m = ALIAS_DEF_RE.exec(text)) !== null) push(m[1], m[2]);
   return out;
 }
 // 一趟过全库：出「词 → 对端词」的双向桥表，以及「这条是不是对照型」的权重表。
@@ -2965,7 +3004,7 @@ function buildLookupBridge(docs, n, opts) {
   for (let i = 0; i < n; i++) {
     const d = docs[i];
     const text = String(d?.title ?? "") + " " + String(d?.content ?? "");
-    const got = lookupPairsOf(text);
+    const got = lookupPairsOf(text).concat(aliasPairsOf(text));
     if (got.length === 0) continue;
     hitDocs += 1;
     let chars = 0;

@@ -46,11 +46,11 @@ const noise = data.noise ?? []
 const nQ = groups.reduce((a, g) => a + (g.qs ?? []).length, 0)
 
 // ── L1 ──
-ok('L1 数据集头与规模：name=zh-local、version≥9、19 组 43 题、known 2 组、noise ≥ 20',
+ok('L1 数据集头与规模：name=zh-local、version≥10、20 组 48 题、known 2 组、noise ≥ 20',
   data.dataset?.name === 'zh-local' &&
-  Number(data.dataset?.version) >= 9 &&
+  Number(data.dataset?.version) >= 10 &&
   String(data.dataset?.note ?? '').length > 20 &&
-  groups.length === 19 && nQ === 43 && known.length === 2 && noise.length >= 20,
+  groups.length === 20 && nQ === 48 && known.length === 2 && noise.length >= 20,
   `${groups.length} 组 / ${nQ} 题 / known ${known.length} / noise ${noise.length}`)
 
 // ── L2 ──

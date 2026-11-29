@@ -14,6 +14,8 @@
  *
  * 读数（本支每次都会打印）：冷域换说法 hit@1 0.0% → 70.0%，hit@3 80% → 90%，MRR 0.342 → 0.800；
  * 同词池 100% 不动；真库 146 条里「含对但没被判对照型」的 19 条一条都不降权（零误伤）。
+ * [macro-fusion 0.19.0 · F39] T8 把「定义式别名」也钉进来：简称 / 全称 / 又称 建桥、短单对降权、
+ * `即` 与散文里的「也叫」不建桥、问定义（「X 是什么」）免降权、问事情时定义条目让位。
  */
 import { root } from './_root.mjs'
 import { readFileSync } from 'node:fs'
@@ -159,6 +161,38 @@ const rankOf = (docs, q, want, opts) => {
   console.log(`MEASURE 冷域换说法（0.6.36 基线 0.0% / 80.0% / 0.342）：hit@1 ${pct(para)} · hit@3 ${pct(para3)} · MRR ${mrr.toFixed(3)}`)
   ok('T7 冷域换说法 hit@1 ≥ 65%（0.6.36 是 0%，基线钉在这里防回退）', para >= 0.65, pct(para))
   ok('T7 冷域换说法 hit@3 ≥ 85%', para3 >= 0.85, pct(para3))
+}
+
+// ── T8 定义式别名（F39）：简称 / 全称 / 又称 也是对照，`即` 不是 ──────────────
+// `＝` 是主人手写的对照表；中文正文里更常见的写法是定义动词。这里钉四件事：
+// 三种定义动词都能建桥；短单对定义条目按术语表降权；散文里的「也叫」不建桥；
+// 问定义（「X 是什么」）时定义条目免降权、问事情时它让位。
+{
+  const docs = [
+    { id: 'def-dsh', title: '缩写说明', content: 'DeepSeek Harness（简称 DSH）是本机的宿主程序。' },
+    { id: 'env-dsh', title: '运行环境', content: '插件跑在 DeepSeek Harness 的桌面端里，插件数据放在 storages 下面。' },
+    { id: 'def-gil', title: '术语', content: 'GIL 全称全局解释器锁，同一时刻只让一个线程跑字节码。' },
+    { id: 'def-roll', title: '术语', content: '回滚面 又称 回退面，是设置页的入口。' },
+    { id: 'fact-roll', title: '设置页', content: '回退面在设置页最下面，点一下就能回到上一版。' },
+    { id: 'decoy', title: '重启策略', content: '改完配置重启即恢复，不需要重装。' },
+    { id: 'note', title: '版本说明', content: '这个版本也叫 F38 收口版。' },
+  ]
+  const b = V.buildLookupBridge(docs, docs.length, {})
+  const has = (k, v) => Array.isArray(b.syn?.get(k)) && b.syn.get(k).includes(v)
+  const penOf = (id) => b.pen[docs.findIndex((d) => d.id === id)]
+  ok('T8 三种定义动词都建桥：简称 / 全称 / 又称', has('DSH', 'DeepSeek Harness') && has('GIL', '全局解释器锁') && has('回滚面', '回退面'),
+    `DSH → ${(b.syn?.get('DSH') ?? []).join('/')} · GIL → ${(b.syn?.get('GIL') ?? []).join('/')}`)
+  ok('T8 短单对定义条目按术语表降权（0.25），长正文里顺口定义的照旧不降',
+    penOf('def-roll') === 0.25 && penOf('def-dsh') === 0.25 && penOf('env-dsh') === 1,
+    `def-roll ${penOf('def-roll')} / def-dsh ${penOf('def-dsh')} / env-dsh ${penOf('env-dsh')}`)
+  ok('T8 反例：「重启即恢复」不建桥（`即` 不收），散文里的「这个版本也叫…」也不建桥',
+    !has('重启', '恢复') && !has('这个版本', 'F38 收口版') && penOf('note') === 1,
+    `重启 → ${(b.syn?.get('重启') ?? []).join('/') || '—'} · note 降权 ${penOf('note')}`)
+  const top = (q) => V.search(q, docs, { k: 5 })[0]?.id
+  ok('T8 问定义免降权：「DSH 是什么」定义条目第一（原来这个问法不在免降权名单里）', top('DSH 是什么') === 'def-dsh', top('DSH 是什么'))
+  ok('T8 问事情时定义条目让位：「DSH 在哪」运行环境第一', top('DSH 在哪') === 'env-dsh', top('DSH 在哪'))
+  const off = V.search('回滚面在哪', docs, { k: 5, lookupBridge: false })[0]?.id
+  ok('T8 阴性对照：关掉对照桥，「回滚面在哪」又回到定义条目（第一名是桥挣的）', off === 'def-roll', off)
 }
 
 console.log('')
