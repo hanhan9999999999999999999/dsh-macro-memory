@@ -33,6 +33,11 @@ const VERBOSE = flag('verbose') || Boolean(ONLY)
 const Meow = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
 const engine = Meow.default ?? Meow
 const data = JSON.parse(readFileSync(DATA, 'utf8'))
+// [0.19.0 · F38] 题库可以把「现在」钉死（`dataset.now`）：相对时间组（昨天 / 上周 / 上个月）
+// 的窗口必须相对一个固定时刻算，否则同一份题今天算「昨天」、明天就算「前天」，读数会随日历漂。
+// 没给 `now` 的旧数据集行为不变（引擎自己取 Date.now()）。
+const NOW = data.dataset?.now ? Date.parse(data.dataset.now) : NaN
+const SEARCH = { ...(Number.isFinite(NOW) ? { now: NOW } : {}) }
 
 const rankOf = (hits, id) => {
   for (let i = 0; i < hits.length; i += 1) if (hits[i].id === id) return i
@@ -42,7 +47,7 @@ const runGroup = (g) => {
   const rows = []
   const docs = [...g.docs, ...(data.noise ?? [])]
   for (const q of g.qs) {
-    const hits = engine.search(String(q.q), docs, { k: Math.max(K, 1) })
+    const hits = engine.search(String(q.q), docs, { k: Math.max(K, 1), ...SEARCH })
     // 多跳题：`need` 列两条以上，**每一条都要进前 k** 才算答上（一条答案要两条记忆拼）。
     if (Array.isArray(q.need)) {
       const got = hits.slice(0, Math.max(K, 1)).map((h) => h.id)

@@ -7,7 +7,7 @@
 // 所以这里既查结构，也钉住读数地板：核心 hit@1 ≥ 0.80、每组 hit@5 全中。
 // 只钉地板不钉逐位相等：题库会长，读数会涨，钉死逐位会让每次加题都红。
 //
-// 查的八件事（L1–L8）：
+// 查的十件事（L1–L10）：
 //   L1 数据集头（名字/版本/note）与规模（组数、题数、known 组数）
 //   L2 id 全局唯一、每个 gold 在自己组里可达
 //   L3 核心读数地板 + 每组 hit@5 全中（k=5）
@@ -17,6 +17,8 @@
 //   L7 文档在位：bench/README.md 写了跑法与读数，EVAL-CLAIMS / CHANGELOG 都提到 zh-local
 //   L8 组内可答：摘掉噪声后每题金标都是 #1（题与金标本身不含糊；nz18 与 pref-2
 //      说过同一句话那次就是「组内两份都对」，规矩写进了 bench/README.md 的加题条款）
+//   L9 声明桥：有 `A＝B` 时问 A 取得到，摘掉声明取不回
+//   L10 相对时间窗口（F38）：五个相对词各命中自己那天；关掉 relTime 后「上个月」不再命中
 import { root as ROOT } from './_root.mjs'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -33,6 +35,10 @@ const read = (p) => readFileSync(join(ROOT, p), 'utf8')
 const data = JSON.parse(read('bench/zh-local.json'))
 const Meow = await import(pathToFileURL(join(ROOT, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
 const engine = Meow.default ?? Meow
+// [0.19.0 · F38] 与 tools/bench-local.mjs 同口径：数据集钉了 `now` 就跟着用（相对时间组的窗口
+// 不能随日历漂），没钉就交给引擎自己取。
+const NOW = data.dataset?.now ? Date.parse(data.dataset.now) : NaN
+const SEARCH = { ...(Number.isFinite(NOW) ? { now: NOW } : {}) }
 
 const groups = data.groups ?? []
 const known = data.known ?? []
@@ -40,11 +46,11 @@ const noise = data.noise ?? []
 const nQ = groups.reduce((a, g) => a + (g.qs ?? []).length, 0)
 
 // ── L1 ──
-ok('L1 数据集头与规模：name=zh-local、version≥8、18 组 38 题、known 2 组、noise ≥ 20',
+ok('L1 数据集头与规模：name=zh-local、version≥9、19 组 43 题、known 2 组、noise ≥ 20',
   data.dataset?.name === 'zh-local' &&
-  Number(data.dataset?.version) >= 8 &&
+  Number(data.dataset?.version) >= 9 &&
   String(data.dataset?.note ?? '').length > 20 &&
-  groups.length === 18 && nQ === 38 && known.length === 2 && noise.length >= 20,
+  groups.length === 19 && nQ === 43 && known.length === 2 && noise.length >= 20,
   `${groups.length} 组 / ${nQ} 题 / known ${known.length} / noise ${noise.length}`)
 
 // ── L2 ──
@@ -75,7 +81,7 @@ const rankOf = (hits, id) => hits.findIndex((h) => h.id === id)
 const runGroup = (g) => {
   const docs = [...(g.docs ?? []), ...noise]
   return (g.qs ?? []).map((q) => {
-    const hits = engine.search(String(q.q), docs, { k: K })
+    const hits = engine.search(String(q.q), docs, { k: K, ...SEARCH })
     if (Array.isArray(q.need) && q.need.length > 0) {
       const got = hits.slice(0, K).map((h) => h.id)
       const missing = q.need.filter((id) => !got.includes(id))
@@ -138,7 +144,7 @@ const soloMiss = []
 for (const g of groups) {
   const docs = g.docs ?? []
   for (const q of g.qs ?? []) {
-    const hits = engine.search(String(q.q), docs, { k: K })
+    const hits = engine.search(String(q.q), docs, { k: K, ...SEARCH })
     const got = hits.slice(0, K).map((h) => h.id)
     if (Array.isArray(q.need) && q.need.length > 0) {
       // 多跳题没有「唯一金标」，判法退化成本组小库里每条 need 都得在前 K
@@ -167,15 +173,38 @@ ok('L8 组内可答：摘掉噪声后每题金标都是 #1（声明桥组只要�
   if (g === void 0 || q === void 0) {
     ok('L9 声明桥：库里有 `A＝B` 时问 A 能取回只写 B 的那条，摘掉声明就取不回', false, '没有 bridge 组')
   } else {
-    const withDecl = engine.search(String(q.q), [...g.docs, ...noise], { k: K }).map((h) => h.id)
+    const withDecl = engine.search(String(q.q), [...g.docs, ...noise], { k: K, ...SEARCH }).map((h) => h.id)
     const bare = (g.docs ?? []).filter((x) => !/＝|=/.test(String(x.content ?? '')))
-    const without = engine.search(String(q.q), [...bare, ...noise], { k: K }).map((h) => h.id)
+    const without = engine.search(String(q.q), [...bare, ...noise], { k: K, ...SEARCH }).map((h) => h.id)
     const hitWith = (q.gold ?? []).every((id) => withDecl.includes(id))
     const hitWithout = (q.gold ?? []).some((id) => without.includes(id))
     ok('L9 声明桥：库里有 `A＝B` 时问 A 能取回只写 B 的那条，摘掉声明就取不回',
       hitWith && !hitWithout,
       `有声明 ${hitWith ? '在' : '不在'}榜（${withDecl.slice(0, 3).join(',')}）/ 摘掉后 ${hitWithout ? '仍在榜（阴性对照失效）' : '已经取不回'}`)
   }
+}
+
+// ── L10 ──
+// [0.19.0 · F38] 相对时间窗口：rel-time 组五条正文一字不差、只有 updated_at 不同，
+// 词面分必然并列，全靠这条先验把窗口内那条顶上来。两个方向都钉：
+//   ① 五个相对词各命中自己那天；② `relTime:false` 之后「上个月」必须不再指向 rt-m10
+//      ——阴性对照，证明名次变化来自这条先验，不是时间戳衰减碰巧。
+{
+  const g = groups.find((x) => x.id === 'rel-time')
+  const docs = [...(g?.docs ?? []), ...noise]
+  const cases = (g?.qs ?? []).map((q) => ({
+    q: String(q.q),
+    want: (q.gold ?? [])[0],
+    top: engine.search(String(q.q), docs, { k: K, ...SEARCH })[0]?.id,
+  }))
+  const bad = cases.filter((c) => c.top !== c.want)
+  const off = cases.find((c) => /上个月/.test(c.q))
+  const offTop = off === void 0 ? void 0 : engine.search(off.q, docs, { k: K, ...SEARCH, relTime: false })[0]?.id
+  ok('L10 相对时间窗口：昨天/前天/上周/上个月/最近一次各命中自己那天；关掉 relTime 后「上个月」不再命中',
+    cases.length === 5 && bad.length === 0 && off !== void 0 && offTop !== off.want,
+    bad.length > 0
+      ? bad.map((c) => `${c.q}→${c.top ?? '(空)'} 要 ${c.want}`).join(' | ')
+      : `五条全中；relTime:false 时「上个月」→${offTop ?? '(空)'}（要 ${off?.want}）`)
 }
 
 console.log(fail === 0 ? `\nALL PASS  probe-local-bench：${pass}/${pass}` : `\nFAIL ${fail} / PASS ${pass}`)

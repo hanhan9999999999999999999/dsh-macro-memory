@@ -1,8 +1,9 @@
 {
   "dataset": {
     "name": "zh-local",
-    "version": 8,
-    "note": "v8：core 18 组 38 题（新增 cn-numeral：中文数字与阿拉伯数字互认，F37）+ known 2 组（synonym 无声明 / zero-overlap）"
+    "version": 9,
+    "now": "2026-11-29T18:00:00+08:00",
+    "note": "v9：core 19 组 43 题（新增 rel-time：昨天 / 前天 / 上周 / 上个月 / 最近一次按记录时间戳判，F38；`now` 钉死是为了让窗口不随日历漂）+ known 2 组（synonym 无声明 / zero-overlap）"
   },
   "noise": [
     {
@@ -1538,6 +1539,94 @@
           "q": "单批上限一百五十条是多少",
           "gold": [
             "cn-150"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rel-time",
+      "note": "相对时间：五条记忆正文一字不差、只有 updated_at 不同，问「昨天 / 前天 / 上周 / 上个月 / 最近一次」。改动前分数完全并列（0.36 对 0.36，并列按新→旧），「上个月」会把最新的那条排在前面；引擎现在按本机时区把相对词解成窗口，只给窗内条目加 0.5×榜首分——够翻近并列、不压真命中。数据集把 now 钉在 2026-11-29T09:00+08:00（周日），否则窗口会随日历漂",
+      "docs": [
+        {
+          "id": "rt-d28",
+          "level": "topic",
+          "title": "收口备份",
+          "content": "那次收口把 vendor 与 docs 备份到 D:\\备份。",
+          "keywords": [],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-28T10:00:00Z"
+        },
+        {
+          "id": "rt-d27",
+          "level": "topic",
+          "title": "收口备份",
+          "content": "那次收口把 vendor 与 docs 备份到 D:\\备份。",
+          "keywords": [],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-27T10:00:00Z"
+        },
+        {
+          "id": "rt-d20",
+          "level": "topic",
+          "title": "收口备份",
+          "content": "那次收口把 vendor 与 docs 备份到 D:\\备份。",
+          "keywords": [],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-20T10:00:00Z"
+        },
+        {
+          "id": "rt-m10",
+          "level": "topic",
+          "title": "收口备份",
+          "content": "那次收口把 vendor 与 docs 备份到 D:\\备份。",
+          "keywords": [],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-10-02T10:00:00Z"
+        },
+        {
+          "id": "rt-now",
+          "level": "topic",
+          "title": "收口备份",
+          "content": "那次收口把 vendor 与 docs 备份到 D:\\备份。",
+          "keywords": [],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-29T08:00:00Z"
+        }
+      ],
+      "qs": [
+        {
+          "q": "昨天收口备份到哪了",
+          "gold": [
+            "rt-d28"
+          ]
+        },
+        {
+          "q": "前天收口备份到哪了",
+          "gold": [
+            "rt-d27"
+          ]
+        },
+        {
+          "q": "上周收口备份到哪了",
+          "gold": [
+            "rt-d20"
+          ]
+        },
+        {
+          "q": "上个月收口备份到哪了",
+          "gold": [
+            "rt-m10"
+          ]
+        },
+        {
+          "q": "最近一次收口备份是哪次",
+          "gold": [
+            "rt-now"
           ]
         }
       ]

@@ -16151,6 +16151,20 @@ score += 0.25 × 榜首分      // ANSWER_TYPE_W = 0.25，用榜首分做单位
 
 **踩的坑**：第一版只从 `docs` 建 id→正文的 Map，纯函数调用方只给 `hits` 时全员被跳过（Q1 报 `plan 10 / list 10`，一分没加）。改成「Map 里没有就退回 hit 自己」，与 `proximityPrior` 读 `h.content` 的口径对齐。
 
+### F38 · 相对时间窗口（0.19.0；只在问句有相对词时开窗，只给窗内加分）
+
+**一句话**：五条记忆正文一字不差、只有 `updated_at` 不同，问「昨天 / 上个月 / 最近一次」时改动前分数完全并列（0.36 / 0.55 / 0.37），并列按新→旧——「上个月」因此把最新那条排在最前。引擎原来只认问句里写死的日期与版本号（`TIME_ANCHOR_RE`），相对词等于不存在。
+
+**先量清楚不是别的缺口**（`E:\Temp\f38-probe.mjs`）：版本号简写（`0.18 版` / `v0.18 那版` / `第 18 版`）本来就能命中 `0.18.0`；错别字只掉分不错位（`备分策略` 仍 #1，1.38 对 9.04）；全角早已 NFKC 覆盖。真缺口只有相对时间词。
+
+**实现**（`vendor/meow-memory/lib/index.js`，`enumPrior` 之后、`search` 之前）：`relWindowOf(query, now)` 用本机时区算 `dayStart` / `weekStart`（周一为周首：`new Date(y, m, day - (d.getDay() + 6) % 7)`）/ `monthStart` / `yearStart` / `prevMonthStart` / `prevYearStart`，按 前天 → 昨天|昨日 → 今天|今日 → 上周|上个星期 → 本周|这周|这个星期 → 上个月|上月 → 本月|这个月 → 去年 → 今年 的顺序匹配，`/(\d{1,3})\s*天前/` 单独给那一天；`relStampOf(d)` 取 `updated_at ?? updatedAt ?? created_at`（数字直用、字符串 `Date.parse`、失败 0）；`relTimePrior(hits, docs, query, opts)` 在 `opts.relTime === false` 或 `relW <= 0` 时直接 0，窗口内 `h.score += REL_W(0.5) × hits[0].score`；无窗口词但问句含 `最近|刚刚|刚才|最新|上次|上一次` 时，只认「`t <= now` 的最大时间戳」那一条。`h.explain.relTime` 记窗口名或「最近」。
+
+**接线与回滚面**：上下文展开路径在 `enumPrior(boosted, …)` 之后、纯函数出口在 `enumPrior(outHits, …) > 0` 的分支之后，两处都 `if (relTimePrior(...) > 0) sortByBandThenNew(...)`。`relW` 调系数、`relTime:false` 整段关。
+
+**读数**：`rel-time` 组 5/5（昨天 `rt-d28`、前天 `rt-d27`、上周 `rt-d20`、上个月 `rt-m10`、最近 `rt-now`）；数据集 v9 全库 43 题 `1.0000 / 1.0000 / MRR 1.0000`。`probe-local-bench` L10 用同组语料 + 噪声跑一遍，再以 `relTime:false` 反证「上个月」回落到 `rt-now`。LoCoMo 逐位不变（0.4762 / 0.7420 / 0.8119 / 0.8537、MRR 0.5893、recall@20 0.7286）。
+
+**边界**：窗口边界按**本机时区**，时间戳字符串走 `Date.parse`（带 `Z` / 偏移的按其偏移）。`now` 可由调用方注入——bench 用它钉死窗口，否则同一份题库跨月跑分数会漂。这是时间先验，不做「多久算最近」的语义推理：没有窗口词时只认最大时间戳，不设 N 天阈值。
+
 ### F37 · 中文数字别名（0.19.0；只在「数字串 + 量词」位置生成，宁可漏）
 
 **一句话**：库里写「备份保留十二份」、问句写「备份保留 12 份」时，两条中文条目同分并列——汉字段按二元组切，`12` 是拉丁 token，交集为零。修法不是放宽分词，而是给「数字串紧跟量词」的位置补一个阿拉伯别名。

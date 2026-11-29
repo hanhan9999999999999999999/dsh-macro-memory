@@ -5067,6 +5067,81 @@ function enumPrior(hits, docs, query, opts = {}) {
   }
   return n;
 }
+// [macro-fusion 0.19.0 · F38] 相对时间：问「昨天 / 上周 / 上个月 / 最近一次」时，判据是**记录自己的
+// 时间戳**，而老实现只有「问句里写了日期」才认（`TIME_ANCHOR_RE`）。病灶实测：两条正文几乎相同、
+// 只有 updated_at 不同的记忆，问「昨天备份的那条」时分数完全并列（0.36 对 0.36）、「上个月」还把
+// 新的那条排在前面（0.55 对 0.55，并列时按新→旧）。窗口按本机时区从 `now` 算，只加一个小比例分
+//（`w * top`）：够翻近并列，不够压过真正命中——问「昨天备份到哪了」时，真的写了「备份」的那条
+// 词分本来就高，窗口分只该在两条都像的时候说话。词表只收中文相对词，英文 LoCoMo 一个字节不动。
+// `opts.relTime:false` / `opts.relW:0` 一键回旧口径。
+var REL_W = 0.5;
+var REL_DAY = 864e5;
+var REL_RECENT_RE = /最近|刚刚|刚才|最新|上次|上一次/;
+function relWindowOf(query, now) {
+  const q = String(query ?? "");
+  const d = new Date(now);
+  const y = d.getFullYear();
+  const m = d.getMonth();
+  const day = d.getDate();
+  const dayStart = new Date(y, m, day).getTime();
+  const weekStart = new Date(y, m, day - (d.getDay() + 6) % 7).getTime();
+  const monthStart = new Date(y, m, 1).getTime();
+  const yearStart = new Date(y, 0, 1).getTime();
+  const prevMonthStart = new Date(y, m - 1, 1).getTime();
+  const prevYearStart = new Date(y - 1, 0, 1).getTime();
+  if (/前天/.test(q)) return { from: dayStart - 2 * REL_DAY, to: dayStart - REL_DAY, why: "前天" };
+  if (/昨天|昨日/.test(q)) return { from: dayStart - REL_DAY, to: dayStart, why: "昨天" };
+  if (/今天|今日/.test(q)) return { from: dayStart, to: dayStart + REL_DAY, why: "今天" };
+  if (/上周|上个星期/.test(q)) return { from: weekStart - 7 * REL_DAY, to: weekStart, why: "上周" };
+  if (/本周|这周|这个星期/.test(q)) return { from: weekStart, to: weekStart + 7 * REL_DAY, why: "本周" };
+  if (/上个月|上月/.test(q)) return { from: prevMonthStart, to: monthStart, why: "上个月" };
+  if (/本月|这个月/.test(q)) return { from: monthStart, to: new Date(y, m + 1, 1).getTime(), why: "本月" };
+  if (/去年/.test(q)) return { from: prevYearStart, to: yearStart, why: "去年" };
+  if (/今年/.test(q)) return { from: yearStart, to: new Date(y + 1, 0, 1).getTime(), why: "今年" };
+  const nd = /(\d{1,3})\s*天前/.exec(q);
+  if (nd !== null) {
+    const gap = Number(nd[1]);
+    if (gap > 0) return { from: dayStart - gap * REL_DAY, to: dayStart - (gap - 1) * REL_DAY, why: `${gap} 天前` };
+  }
+  return null;
+}
+function relStampOf(d) {
+  const raw = d === null || d === void 0 ? 0 : d.updated_at ?? d.updatedAt ?? d.created_at ?? 0;
+  if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+  const t = Date.parse(String(raw));
+  return Number.isFinite(t) ? t : 0;
+}
+function relTimePrior(hits, docs, query, opts = {}) {
+  if (opts.relTime === false || hits.length === 0) return 0;
+  const w = Number.isFinite(opts.relW) ? opts.relW : REL_W;
+  if (!(w > 0)) return 0;
+  const now = opts.now === void 0 ? Date.now() : opts.now;
+  const win = relWindowOf(query, now);
+  const recent = win === null && REL_RECENT_RE.test(String(query));
+  if (win === null && !recent) return 0;
+  const top = Number(hits[0].score ?? 0);
+  if (!(top > 0)) return 0;
+  const byId = /* @__PURE__ */ new Map();
+  for (const d of docs) if (d && d.id !== void 0) byId.set(d.id, d);
+  let maxTs = 0;
+  if (recent) {
+    for (const h of hits) {
+      const t = relStampOf(byId.get(h.id) || h);
+      if (t > maxTs && t <= now) maxTs = t;
+    }
+    if (maxTs === 0) return 0;
+  }
+  let n = 0;
+  for (const h of hits) {
+    const t = relStampOf(byId.get(h.id) || h);
+    if (!(t > 0)) continue;
+    if (recent ? t !== maxTs : !(t >= win.from && t < win.to)) continue;
+    h.score = Number(h.score ?? 0) + w * top;
+    if (h.explain !== void 0) h.explain.relTime = recent ? "最近" : win.why;
+    n += 1;
+  }
+  return n;
+}
 function search(query, docs, opts = {}) {
   // [macro-fusion 0.6.7] 一条 null 不许把整次检索打成异常（账在 `liveDocs` 上方）
   docs = liveDocs(docs);
@@ -5098,6 +5173,8 @@ function search(query, docs, opts = {}) {
       orderPrior(boosted, docs, query, opts);
       // [macro-fusion 0.19.0 · F30] 枚举意图：问「哪些/分别」时，正文真的枚举了多条的那条加分。
       enumPrior(boosted, docs, query, opts);
+      // [macro-fusion 0.19.0 · F38] 相对时间：问「昨天 / 上周 / 上个月 / 最近一次」时按记录时间戳加分。
+      relTimePrior(boosted, docs, query, opts);
       // [macro-fusion 0.19.0 · F35] 与 sortByScoreThenNew 同口径：并列要有第三级 id 兜底，
       // 否则切 k 的那一刻由语料插入顺序决定谁进榜（probe-rigor R2 量的就是这条）。
       return boosted
@@ -6286,6 +6363,8 @@ function search(query, docs, opts = {}) {
   if (orderPrior(outHits, docs, query, opts) > 0) sortByBandThenNew(outHits);
   // [macro-fusion 0.19.0 · F30] 同上，纯函数路也加一层（只换位、不造条目）。
   if (enumPrior(outHits, docs, query, opts) > 0) sortByBandThenNew(outHits);
+  // [macro-fusion 0.19.0 · F38] 相对时间窗口（纯函数路同一条）。
+  if (relTimePrior(outHits, docs, query, opts) > 0) sortByBandThenNew(outHits);
   return outHits;
 }
 // ═══════════════ [macro-fusion 0.5.0 · P1] 换场景检索：词形桥的第二遍 ═══════════════
