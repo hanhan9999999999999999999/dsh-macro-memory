@@ -1,9 +1,9 @@
 {
   "dataset": {
     "name": "zh-local",
-    "version": 11,
+    "version": 12,
     "now": "2026-11-29T18:00:00+08:00",
-    "note": "v11：core 21 组 53 题（新增 causal：问「为什么」时正文带因为/因此/所以的那条 +0.5×榜首分，F40，含三条不问缘由的阴性对照）+ known 2 组（synonym 无声明 / zero-overlap）"
+    "note": "v12：core 22 组 57 题（新增 version-ref：问「上一版 / 老版本 / 最新版」时不带版本号，按三段式版本号定向 +0.5×榜首分，F42，含一条不问版本的阴性对照）+ known 2 组（synonym 无声明 / zero-overlap）"
   },
   "noise": [
     {
@@ -1834,6 +1834,93 @@
           "q": "为什么 chmod 那一步要包 try",
           "gold": [
             "ca-why-chmod"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "version-ref",
+      "note": "版本相对指代：问「上一版 / 老版本 / 最新版」时不带版本号，两条版本记录措辞逐字对称（只有份数不同），改动前 3.12 对 3.12 并列、新版靠 updated_at 赢——「上一版」在词法上零约束。现在版本指代先验按三段式版本号定向（旧向取最小、新向取最大）+0.5×榜首分，两条 version 题各自翻位；第四题是阴性对照（不问版本，一句都不动）。",
+      "docs": [
+        {
+          "id": "vr-018",
+          "level": "fact",
+          "title": "0.18.0 备份保留 3 份",
+          "content": "版本 0.18.0：备份保留 3 份，超出就丢最旧那份。",
+          "keywords": [
+            "0.18.0",
+            "备份",
+            "份数"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-20T10:00:00Z"
+        },
+        {
+          "id": "vr-019",
+          "level": "fact",
+          "title": "0.19.0 备份保留 12 份",
+          "content": "版本 0.19.0：备份保留 12 份，超出就丢最旧那份。",
+          "keywords": [
+            "0.19.0",
+            "备份",
+            "份数"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-29T10:00:00Z"
+        },
+        {
+          "id": "vr-rule",
+          "level": "fact",
+          "title": "备份落盘规则",
+          "content": "备份只留 D 盘，不放 C 盘。",
+          "keywords": [
+            "备份",
+            "D盘",
+            "C盘"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-21T10:00:00Z"
+        },
+        {
+          "id": "vr-dsh",
+          "level": "fact",
+          "title": "DSH 0.18.0 连接池",
+          "content": "DSH 本体 0.18.0：Web GUI 连接池调优，长连接空闲 90 秒回收；与宏记忆插件无关。",
+          "keywords": [
+            "DSH",
+            "连接池"
+          ],
+          "project": "DSH",
+          "importance": 1,
+          "updated_at": "2026-11-18T10:00:00Z"
+        }
+      ],
+      "qs": [
+        {
+          "q": "上一版备份保留几份",
+          "gold": [
+            "vr-018"
+          ]
+        },
+        {
+          "q": "老版本备份保留几份",
+          "gold": [
+            "vr-018"
+          ]
+        },
+        {
+          "q": "最新版备份保留几份",
+          "gold": [
+            "vr-019"
+          ]
+        },
+        {
+          "q": "备份只留哪个盘",
+          "gold": [
+            "vr-rule"
           ]
         }
       ]

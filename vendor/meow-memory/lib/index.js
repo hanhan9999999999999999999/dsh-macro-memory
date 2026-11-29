@@ -5216,6 +5216,71 @@ function causalPrior(hits, docs, query, opts = {}) {
   }
   return n;
 }
+// ═══════════ [macro-fusion 0.19.0 · F42] 版本指代：问「上一版 / 老版本 / 最新版」时按版本号定向 ═══════════
+// 缺口（`E:\Temp\f42-ver2.mjs` 实测，3 条文档）：两条版本记录措辞逐字对称（0.18.0 / 0.19.0，只有份数不同），
+// 问「上一版备份保留几份」是 3.12 对 3.12 并列，新版靠 `updated_at` 赢——「上一版」这三个字在词法上零约束。
+// F41 只保证两条都留下（不合并），「留下」不等于「找得到」：而历史版本最常见的问法恰恰是这种相对指代。
+//
+// 两侧都只认硬事实：
+//   · 问句侧：旧向 = 上一版 / 上个版本 / 前一版 / 老版本 / 旧版本 / 早期版本；
+//             新向 = 最新版 / 最新一版 / 新版本 / 当前版本 / 现在这版
+//   · 文档侧：正文或标题带三段式版本号（与 F41 同一个 `semverTokens` 口径，读数不算）
+// 语料里得有两个不同版本号才有「上一版」可言；目标 = 旧向取最小、新向取最大，命中就 `+0.5 × 榜首分`。
+// 不做「次新」推理：只认两端，中间版本请写全版本号（写全本来就答得准，见 `f42-ver.mjs` 的 17.84 对 5.69）。
+var VER_OLD_RE = /上一版|上个版本|前一版|老版本|旧版本|早期版本|当年那版/;
+var VER_NEW_RE = /最新版|最新一版|新版本|当前版本|现在这版/;
+var VER_W = 0.5;
+function parseSemver(v) {
+  const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(v ?? ""));
+  return m === null ? null : [Number(m[1]), Number(m[2]), Number(m[3])];
+}
+function cmpSemver(a, b) {
+  for (let i = 0; i < 3; i += 1) if (a[i] !== b[i]) return a[i] - b[i];
+  return 0;
+}
+function versionRefPrior(hits, docs, query, opts = {}) {
+  if (opts.versionRef === false || hits.length === 0) return 0;
+  const w = Number.isFinite(opts.versionRefW) ? opts.versionRefW : VER_W;
+  if (!(w > 0)) return 0;
+  const q = String(query);
+  const wantOld = VER_OLD_RE.test(q);
+  const wantNew = !wantOld && VER_NEW_RE.test(q);
+  if (!wantOld && !wantNew) return 0;
+  const byId = /* @__PURE__ */ new Map();
+  for (const d of docs) if (d && d.id !== void 0) byId.set(d.id, d);
+  const versionsOf = (row) => {
+    const text = String(row.content ?? "") + " " + String(row.title ?? "");
+    const out = [];
+    for (const v of semverTokens(text)) {
+      const p = parseSemver(v);
+      if (p !== null) out.push({ raw: v, num: p });
+    }
+    return out;
+  };
+  const seen = /* @__PURE__ */ new Map();
+  for (const d of docs) for (const v of versionsOf(d)) seen.set(v.raw, v.num);
+  if (seen.size < 2) return 0;
+  let target = null;
+  for (const num of seen.values()) {
+    if (target === null) {
+      target = num;
+      continue;
+    }
+    const c = cmpSemver(num, target);
+    if (wantOld ? c < 0 : c > 0) target = num;
+  }
+  const top = Number(hits[0].score ?? 0);
+  if (!(top > 0)) return 0;
+  let n = 0;
+  for (const h of hits) {
+    const d = byId.get(h.id) || h;
+    if (!versionsOf(d).some((v) => cmpSemver(v.num, target) === 0)) continue;
+    h.score = Number(h.score ?? 0) + w * top;
+    if (h.explain !== void 0) h.explain.versionRef = wantOld ? "上一版" : "最新版";
+    n += 1;
+  }
+  return n;
+}
 function search(query, docs, opts = {}) {
   // [macro-fusion 0.6.7] 一条 null 不许把整次检索打成异常（账在 `liveDocs` 上方）
   docs = liveDocs(docs);
@@ -5251,6 +5316,8 @@ function search(query, docs, opts = {}) {
       relTimePrior(boosted, docs, query, opts);
       // [macro-fusion 0.19.0 · F40] 因果意图：问「为什么」时，正文在讲缘由的那条加分。
       causalPrior(boosted, docs, query, opts);
+      // [macro-fusion 0.19.0 · F42] 版本指代：问「上一版 / 最新版」时按三段式版本号定向。
+      versionRefPrior(boosted, docs, query, opts);
       // [macro-fusion 0.19.0 · F35] 与 sortByScoreThenNew 同口径：并列要有第三级 id 兜底，
       // 否则切 k 的那一刻由语料插入顺序决定谁进榜（probe-rigor R2 量的就是这条）。
       return boosted
@@ -6443,6 +6510,8 @@ function search(query, docs, opts = {}) {
   if (relTimePrior(outHits, docs, query, opts) > 0) sortByBandThenNew(outHits);
   // [macro-fusion 0.19.0 · F40] 因果意图（纯函数路同一条）。
   if (causalPrior(outHits, docs, query, opts) > 0) sortByBandThenNew(outHits);
+  // [macro-fusion 0.19.0 · F42] 版本指代（纯函数路同一条）。
+  if (versionRefPrior(outHits, docs, query, opts) > 0) sortByBandThenNew(outHits);
   return outHits;
 }
 // ═══════════════ [macro-fusion 0.5.0 · P1] 换场景检索：词形桥的第二遍 ═══════════════

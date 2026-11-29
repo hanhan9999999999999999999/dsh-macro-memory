@@ -99,7 +99,7 @@
     "tools/probe-negation.mjs": 17,
     "tools/probe-context.mjs": 57,
     "tools/probe-mac.mjs": 27,
-    "tools/probe-local-bench.mjs": 13
+    "tools/probe-local-bench.mjs": 16
   },
   "ms": {
     "verify.mjs": 8480,
@@ -198,7 +198,7 @@
     "tools/probe-negation.mjs": 5776,
     "tools/probe-context.mjs": 187,
     "tools/probe-mac.mjs": 106,
-    "tools/probe-local-bench.mjs": 300
+    "tools/probe-local-bench.mjs": 373
   },
   "budgetMs": {
     "verify.mjs": 34000,

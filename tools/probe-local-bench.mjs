@@ -7,7 +7,7 @@
 // 所以这里既查结构，也钉住读数地板：核心 hit@1 ≥ 0.80、每组 hit@5 全中。
 // 只钉地板不钉逐位相等：题库会长，读数会涨，钉死逐位会让每次加题都红。
 //
-// 查的十一件事（L1–L11）：
+// 查的十二件事（L1–L12）：
 //   L1 数据集头（名字/版本/note）与规模（组数、题数、known 组数）
 //   L2 id 全局唯一、每个 gold 在自己组里可达
 //   L3 核心读数地板 + 每组 hit@5 全中（k=5）
@@ -20,6 +20,7 @@
 //   L9 声明桥：有 `A＝B` 时问 A 取得到，摘掉声明取不回
 //   L10 相对时间窗口（F38）：五个相对词各命中自己那天；关掉 relTime 后「上个月」不再命中
 //   L11 因果意图（F40）：问「为什么」时讲缘由的那条第一；关掉 causal 回落；不问缘由的不外溢
+//   L12 版本相对指代（F42）：问「上一版 / 最新版」时版本号对得上的那条第一；关掉 versionRef 回落；不问版本的不外溢
 import { root as ROOT } from './_root.mjs'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -47,11 +48,11 @@ const noise = data.noise ?? []
 const nQ = groups.reduce((a, g) => a + (g.qs ?? []).length, 0)
 
 // ── L1 ──
-ok('L1 数据集头与规模：name=zh-local、version≥11、21 组 53 题、known 2 组、noise ≥ 20',
+ok('L1 数据集头与规模：name=zh-local、version≥12、22 组 57 题、known 2 组、noise ≥ 20',
   data.dataset?.name === 'zh-local' &&
-  Number(data.dataset?.version) >= 11 &&
+  Number(data.dataset?.version) >= 12 &&
   String(data.dataset?.note ?? '').length > 20 &&
-  groups.length === 21 && nQ === 53 && known.length === 2 && noise.length >= 20,
+  groups.length === 22 && nQ === 57 && known.length === 2 && noise.length >= 20,
   `${groups.length} 组 / ${nQ} 题 / known ${known.length} / noise ${noise.length}`)
 
 // ── L2 ──
@@ -241,6 +242,40 @@ ok('L8 组内可答：摘掉噪声后每题金标都是 #1（声明桥组只要�
   ok('L11c 因果先验不外溢：不问缘由的问句在 causal 开 / 关两档下第一名一模一样',
     still.length === 2 && moved.length === 0,
     moved.length > 0 ? moved.map((c) => `${c.q} 换位了`).join(' | ') : '两条都对得上')
+}
+
+// ── L12 ──
+// [0.19.0 · F42] 版本相对指代：`vr-018` 与 `vr-019` 措辞逐字对称（只有份数不同），问「上一版备份保留几份」
+// 时两者 3.12 对 3.12 并列、新版靠 updated_at 赢。三件事一起钉：
+//   ① 四条金标都是 #1；② `versionRef:false` 之后第一题回落 vr-019（翻位来自这条先验）；
+//   ③ 不问版本的阴性对照（备份只留哪个盘）在两档下 top 完全不变（先验不外溢）。
+{
+  const g = groups.find((x) => x.id === 'version-ref')
+  const docs = [...(g?.docs ?? []), ...noise]
+  const cases = (g?.qs ?? []).map((q) => ({
+    q: String(q.q),
+    want: (q.gold ?? [])[0],
+    top: engine.search(String(q.q), docs, { k: K, ...SEARCH })[0]?.id,
+  }))
+  const bad = cases.filter((c) => c.top !== c.want)
+  ok('L12 版本指代：问「上一版 / 老版本 / 最新版」时版本号对得上的那条顶上来，四题金标都是 #1',
+    cases.length === 4 && bad.length === 0,
+    bad.length > 0
+      ? bad.map((c) => `${c.q}→${c.top ?? '(空)'} 要 ${c.want}`).join(' | ')
+      : '四条全中')
+  const flip = cases.find((c) => /上一版/.test(c.q))
+  const offTop = flip === void 0 ? void 0 : engine.search(flip.q, docs, { k: K, ...SEARCH, versionRef: false })[0]?.id
+  ok('L12b 版本指代的阴性对照：`versionRef:false` 之后「上一版备份保留几份」回落到新版 vr-019',
+    flip !== void 0 && offTop === 'vr-019',
+    flip === void 0 ? '没有这一题' : `关掉后第一名 ${offTop ?? '(空)'}（要 vr-019）`)
+  const still = cases.filter((c) => !/上一版|老版本|最新版|新版本|当前版本/.test(c.q))
+  const moved = still.filter((c) => {
+    const off = engine.search(c.q, docs, { k: K, ...SEARCH, versionRef: false })[0]?.id
+    return off !== c.top
+  })
+  ok('L12c 版本指代不外溢：不问版本的问句在开关两档下第一名一模一样',
+    still.length === 1 && moved.length === 0,
+    moved.length > 0 ? moved.map((c) => `${c.q} 换位了`).join(' | ') : '一条对得上')
 }
 
 console.log(fail === 0 ? `\nALL PASS  probe-local-bench：${pass}/${pass}` : `\nFAIL ${fail} / PASS ${pass}`)

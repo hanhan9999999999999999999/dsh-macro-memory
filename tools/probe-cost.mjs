@@ -68,7 +68,7 @@ check('C1 语料三档都成形（40 条真样张 / 复制到 400 / 1200）',
 // 而这支拿分数当「答案有没有被顺手改掉」的指纹——留着它们，一道「为什么」问句就能让 C5 四条快照
 // 全部换代，量到的就不再是开销。所以快照路径统一关掉这两道只动分数的先验；要量它们的效果，
 // 走 probe-local-bench L10/L11 与 probe-why 那一侧。
-const NB = { negation: false, relTime: false, causal: false }
+const NB = { negation: false, relTime: false, causal: false, versionRef: false }
 
 // ── 耗时：先热身一遍，再逐问计时 ────────────────────────────────────────────
 function bench(corpus, warm = 1) {

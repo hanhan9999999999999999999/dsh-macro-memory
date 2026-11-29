@@ -231,7 +231,7 @@ check(
 // 因果意图是后来才进候选集后处理链的，漏在这里的后果不是少测一条，而是 G24 那种「hybrid 与纯词法
 // 逐位相同」的判据被假红——`searchHybrid` 走 `keepBand` 早退、根本不进先验，纯 `search` 会进，
 // 一道带「为什么」的问句只在一边被抬分，两边就不同了（实测 11/12）。
-const PRIORS_OFF = { negation: false, answerTypeW: 0, statementW: 0, prox: false, order: false, enum: false, relTime: false, causal: false }
+const PRIORS_OFF = { negation: false, answerTypeW: 0, statementW: 0, prox: false, order: false, enum: false, relTime: false, causal: false, versionRef: false }
 const para = measure(fx.paraphrase, docs)
 for (const m of para.miss) console.log(`      换说法未中第 1：rank=${m.rank} ${m.q} → want ${m.want.join('/')}，got ${m.got.join(',')}`)
 check('G10 换说法也找得到：问句刻意避开正文用词时，hit@1 ≥ 0.45 / hit@3 ≥ 0.65 / MRR ≥ 0.52',
