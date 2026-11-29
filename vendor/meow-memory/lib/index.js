@@ -1326,9 +1326,9 @@ var CONFIG_DEFAULTS = {
   // 判不出就不打标，宁可漏、不误伤。
   negationBoost: true,
   // [macro-memory 0.19.0 · W5 F5] 会话上下文两段式：`contextExpand:false` 逐位退回 0.19.0 之前的单段路；
-  // `contextWindow` 是拼进来的邻轮半径（0 = 关，2 = 出厂：前一轮提问 + 后一轮补充）。
+  // `contextWindow` 是拼进来的邻轮半径（0 = 关，4 = 出厂：F45 起由 2 调到 4，理由见 `CONTEXT_WIN`）。
   contextExpand: true,
-  contextWindow: 2,
+  contextWindow: 4,
   // [macro-memory 0.17.0 · W3] 空手判定的行为开关（默认**关**，见 docs/PLAN-COMMERCIAL.md §1.4）。
   // 关着时 `verdictOf` 照样算（只读测量，计划 §1.2 B 第 1 步）——它只决定「要不要按绝对分线
   // 把拿不准的结果收掉」，不决定「要不要描述这一问属于哪一路空手」。
@@ -4745,7 +4745,12 @@ function hitBufDone() {
 // 纪律：底榜空就是空（`base.length === 0` 直接返回），不许靠宽榜把「本来没有的事」凑出回执；
 // 小库（< CONTEXT_MIN_DOCS）整段跳过，逐位退回单段路。
 const CONTEXT_W = 0.5;
-const CONTEXT_WIN = 2;
+// [macro-fusion 0.19.0 · F45] 出厂窗宽 2 → 4：LoCoMo 1,531 问三档同量（`--context-window=`）实测
+// k=5/10/20 一律 hit@1 0.4762→0.4801、MRR 0.5769/0.5863/0.5893→0.5786/0.5891/0.5925、
+// hit@20 0.8537→0.8622；代价是 hit@5 0.7420→0.7368（−0.52pp，宽榜把邻轮推进前五）。
+// 主人 2026-11-29 拍板接受这笔 trade（hit@1/MRR/hit@20 都涨，只换前五名次序）。
+// 上限仍是 5（schema `.max(5)`），0 = 关；`opts.contextWindow` 逐条覆盖，bench 靠它做两档对照。
+const CONTEXT_WIN = 4;
 // [macro-fusion 0.19.0 · F26a] 融合池的保底深度。原先是 40（`max(2k, 40)`），但池子深浅直接决定
 // 「把金标捞进池子」的广度：k=20 时 deep=40 相当于只捞 40 条候选，第 21–40 名之间的金标进得了宽榜、
 // 进不了融合池。读数（`E:\Temp\f26-depth.mjs`，n=1531）：deep 40 → h5 0.7309 / h10 0.8047；
@@ -12858,7 +12863,7 @@ var config = z.object({
   // [macro-memory 0.19.0 · W5 F4] 否定识别开关（默认开）：关掉即退回 0.18.0 的顺序与回执。
   negationBoost: z.boolean().default(true),
   contextExpand: z.boolean().default(true),
-  contextWindow: z.number().min(0).max(5).default(2),
+  contextWindow: z.number().min(0).max(5).default(4),
   /** 空手判定的行为开关（0.17.0 · W3，默认关）：开着才按绝对分线把拿不准的结果收掉；
    *  关着时 `verdictOf` 仍照算（只读测量），三句「不知道」照样说得清。 */
   emptyGuard: z.boolean().default(false),
@@ -13051,7 +13056,7 @@ function resolveConfig(config2) {
     hitWords: typeof c.hitWords === "boolean" ? c.hitWords : true,
     negationBoost: typeof c.negationBoost === "boolean" ? c.negationBoost : true,
   contextExpand: typeof c.contextExpand === "boolean" ? c.contextExpand : true,
-  contextWindow: Number.isFinite(c.contextWindow) ? c.contextWindow : 2,
+  contextWindow: Number.isFinite(c.contextWindow) ? c.contextWindow : 4,
     backup: {
       enabled: bk.enabled ?? false
     }

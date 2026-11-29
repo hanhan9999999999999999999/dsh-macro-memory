@@ -110,9 +110,9 @@ const PROX_DF = Number(flag('prox-df', NaN))
 const POOL = Number(flag('pool', NaN))
 // [macro-memory 0.19.0 · W5 F5] 会话上下文两段式的回滚面：`--context=on|off`（默认 on）。
 // 关掉时 `Meow.search` 走单段路，与 0.19.0 之前的读数逐位相同——这条是「能退回去」的唯一证据。
-// `--context-window=N` 只给实验用（默认 2，出厂的 `contextWindow` 也是 2）。
+// `--context-window=N` 只给实验用（默认 4，跟出厂的 `contextWindow` 一致；F45 起由 2 调到 4）。
 const CONTEXT = ONOFF('context', 'on')
-const CONTEXT_WINDOW = Number(flag('context-window', 2))
+const CONTEXT_WINDOW = Number(flag('context-window', 4))
 const DIAG = DEPTH !== K
 
 if (!DATA || !existsSync(DATA)) {

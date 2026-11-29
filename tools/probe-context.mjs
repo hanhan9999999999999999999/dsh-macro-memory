@@ -125,8 +125,8 @@ ok('C12 命中全部来自语料（不凭空造条）', on.every((h) => known.ha
 
 // C13/C14 结构：出厂默认 + resolveConfig 必须显式带出来（漏键的开关等于恒开，这条 F4 吃过一次）
 const engineSrc = readFileSync(join(ROOT, 'vendor', 'meow-memory', 'lib', 'index.js'), 'utf8')
-ok('C13 出厂默认 contextExpand=true、contextWindow=2',
-  Meow.CONFIG_DEFAULTS.contextExpand === true && Meow.CONFIG_DEFAULTS.contextWindow === 2,
+ok('C13 出厂默认 contextExpand=true、contextWindow=4',
+  Meow.CONFIG_DEFAULTS.contextExpand === true && Meow.CONFIG_DEFAULTS.contextWindow === 4,
   `${Meow.CONFIG_DEFAULTS.contextExpand}/${Meow.CONFIG_DEFAULTS.contextWindow}`)
 const slice = engineSrc.slice(engineSrc.indexOf('function resolveConfig('), engineSrc.indexOf('function workspaceOfAgent('))
 ok('C14 resolveConfig 里两个键都显式带出来（漏键=开关恒开）',
