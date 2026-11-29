@@ -20,6 +20,8 @@
 //   L3 切段：混排语料（全角、半角片假名、々/ー、emoji、星外字、孤立代理项、空串）逐串相同
 //   L4 惰性：模块起来时表还没建；第一次分类才建；此后 identity 不变（不重建）
 //   L5 退化：空串 / 纯标点 / 单字 / 星外字 / 孤立代理项 与参考实现同输出
+//   L6 中文数字别名（F37）：`十二份`/`三次`/`一百五十条` 生成阿拉伯别名，
+//      `千万不`/`万一`/`十分`/`一份`/`十份`/`三点` 不生成，且 tokenizeSegs 已接线
 import { readFileSync } from 'node:fs';
 
 let pass = 0;
@@ -229,6 +231,31 @@ function segsOf(text, cls) {
     'L5 退化：空串/纯标点/单字/星外字/孤立代理项与参考同输出；标点串 0 token、单汉字 0 token、两汉字 1 个二元组',
     bad === 0 && emptyTok && singleCjk && pairCjk,
     bad === 0 ? `${cases.length} 例 ok · 标点0=${emptyTok} · 单字0=${singleCjk} · 二元组=${pairCjk}` : `${bad} 例不一致 · 首例 ${first}`,
+  );
+}
+
+// ── L6 中文数字别名（F37）─────────────────────────────────────────────────────
+{
+  const a = ENGINE.indexOf('const CN_DIGIT');
+  const b = ENGINE.indexOf('function isLatinToken(');
+  const num = a >= 0 && b > a
+    ? new Function(`${ENGINE.slice(a, b)}\nreturn { cnNumeralValue, numeralAliases };`)()
+    : null;
+  const vals = [['十二', '12'], ['一百五十', '150'], ['两千零三', '2003'], ['十二万', '120000'], ['十', '10']];
+  const badVal = vals.filter(([s, want]) => num?.cnNumeralValue(s) !== want).map(([s, want]) => `${s}≠${want}`);
+  const emptyVals = ['百', '千', '零'].filter((s) => num?.cnNumeralValue(s) !== '');
+  const yes = [
+    ['备份保留十二份', '12'], ['重试三次就放弃', '3'], ['两天后复核', '2'], ['单批上限一百五十条', '150'],
+  ].filter(([s, want]) => JSON.stringify(num?.numeralAliases(s)) !== JSON.stringify([want])).map(([s]) => s);
+  const no = ['千万不', '万一', '十分重要', '每天只跑一份日报', '保留十份', '三点开会']
+    .filter((s) => num?.numeralAliases(s) !== null);
+  const wired = ENGINE.includes('const alias = numeralAliases(s.slice(i, j));');
+  ok(
+    'L6 中文数字别名：十二/一百五十/两千零三/十二万/十 解析对；只在「数字串+量词」位置生成；千万不/万一/十分/一份/十份/三点 不生成；tokenizeSegs 已接线',
+    num !== null && badVal.length === 0 && emptyVals.length === 0 && yes.length === 0 && no.length === 0 && wired,
+    num === null
+      ? '切不出 cnNumeralValue/numeralAliases'
+      : `解析错 ${badVal.join(',') || '0'} · 空值错 ${emptyVals.join(',') || '0'} · 正例漏 ${yes.join(',') || '0'} · 反例误伤 ${no.join(',') || '0'} · 接线=${wired}`,
   );
 }
 

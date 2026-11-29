@@ -1,8 +1,8 @@
 {
   "dataset": {
     "name": "zh-local",
-    "version": 7,
-    "note": "v7：core 17 组 33 题（新增 bridge：声明桥 `存档＝备份`）+ known 2 组（synonym 无声明 / zero-overlap）"
+    "version": 8,
+    "note": "v8：core 18 组 38 题（新增 cn-numeral：中文数字与阿拉伯数字互认，F37）+ known 2 组（synonym 无声明 / zero-overlap）"
   },
   "noise": [
     {
@@ -1448,6 +1448,99 @@
         }
       ],
       "skipSolo": true
+    },
+    {
+      "id": "cn-numeral",
+      "note": "中文数字与阿拉伯数字互认（F37）：库里写「十二份 / 二十份」，问句写「12 份 / 20 份」。改动前这两条同分并列——汉字段按二元组切（`十二`/`二份`），问句里的 `12` 是拉丁 token，交集为零；别名只在「数字串 + 量词」位置生成，`千万不` / `万一` / `十分` 不该被当数目。",
+      "docs": [
+        {
+          "id": "cn-12",
+          "level": "ops",
+          "title": "备份保留十二份",
+          "content": "备份保留十二份，放在冷存储，每季度复核一次。",
+          "keywords": [
+            "备份",
+            "保留",
+            "冷存储"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-29T08:00:00Z"
+        },
+        {
+          "id": "cn-20",
+          "level": "ops",
+          "title": "备份保留二十份",
+          "content": "备份保留二十份，放在冷存储，每季度复核一次。",
+          "keywords": [
+            "备份",
+            "保留",
+            "冷存储"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-29T08:01:00Z"
+        },
+        {
+          "id": "cn-150",
+          "level": "fact",
+          "title": "单批上限一百五十条",
+          "content": "单批上限一百五十条，超过就要拆成两批跑。",
+          "keywords": [
+            "批次",
+            "上限",
+            "拆分"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-29T08:02:00Z"
+        },
+        {
+          "id": "cn-3",
+          "level": "fact",
+          "title": "重试三次就放弃",
+          "content": "重试三次就放弃，别无限重试。",
+          "keywords": [
+            "重试",
+            "放弃"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-29T08:03:00Z"
+        }
+      ],
+      "qs": [
+        {
+          "q": "备份保留 12 份的是哪条",
+          "gold": [
+            "cn-12"
+          ]
+        },
+        {
+          "q": "备份保留 20 份的是哪条",
+          "gold": [
+            "cn-20"
+          ]
+        },
+        {
+          "q": "单批上限 150 条是多少",
+          "gold": [
+            "cn-150"
+          ]
+        },
+        {
+          "q": "重试 3 次就放弃吗",
+          "gold": [
+            "cn-3"
+          ]
+        },
+        {
+          "q": "单批上限一百五十条是多少",
+          "gold": [
+            "cn-150"
+          ]
+        }
+      ]
     }
   ],
   "known": [

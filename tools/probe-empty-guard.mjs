@@ -199,7 +199,7 @@ ok(CFG === true, 'E0h lib/core/config.js 的 defaultConfig 里也有 emptyGuard:
   }
 }
 
-// ── E5 两档切率总量：正题 1/38、负题 10/19（§9.302 的读数必须可复现）
+// ── E5 两档切率总量：正题 1/38、负题 8/19（19 道有命中，切掉 8 道；11 道首条是强档。§9.302 的读数必须可复现）
 {
   let pHit = 0, pCut = 0, nHit = 0, nCut = 0
   for (const q of POS) {
@@ -215,7 +215,7 @@ ok(CFG === true, 'E0h lib/core/config.js 的 defaultConfig 里也有 emptyGuard:
   eq(pHit, 38, 'E5a 正题有命中 38 道')
   eq(pCut, 1, 'E5b 正题只切 1 道（那条 1.48 的弱匹配）')
   eq(nHit, 19, 'E5c 负题有命中 19 道')
-  eq(nCut, 9, 'E5d 负题切掉 9 道（第 10 道「雪花形状」首条是强档，判据 C 不管）')
+  eq(nCut, 8, 'E5d 负题切掉 8 道（「雪花形状」与「Python 的 GIL 在 3.13 有变化吗」首条是强档，判据 C 不管——后者是 F37 的 13 别名让「十三份」也进了候选）')
   ok(pCut / pHit < 0.05, 'E5e 正题误切率 < 5%', String(pCut / pHit))
 }
 

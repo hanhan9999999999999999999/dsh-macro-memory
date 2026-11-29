@@ -1728,6 +1728,80 @@ function classify(cp) {
   var k = clsCode(cp);
   return k === CLS_CJK ? "cjk" : k === CLS_WORD ? "word" : "skip";
 }
+// [macro-fusion 0.19.0 · F37] 中文数字别名：库里写「十二份」、问句写「12 份」时要能对上。
+// 只在「数字串 + 量词」这种位置生成别名（`十二份` 要，`千万不` / `万一` 不要），
+// 单字只开二~九（`三次` / `两天` 是真数量；`一` / `十` 单用多是词的一部分，见下）。
+// 别名与阿拉伯数字同形（`12`），写入与查询两侧都走同一个 tokenize，所以「阿拉伯问、中文写」
+// 和反方向都命中。宁可漏（认不出就退回原来的二元组），别把「千万」「万一」「十分」当数目。
+// 这几位放在 isLatinToken 之前：verify 的 OR085 会把 isLatinToken→tokenizeSegs 与
+// isMostlyLatin→normalizeEn 两段各自切出来拼进同一个 Function，夹在两段之间会被声明两次。
+const CN_DIGIT = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+const CN_UNIT = { 十: 10, 百: 100, 千: 1000 };
+const CN_BIG = { 万: 10000, 亿: 100000000 };
+const CN_MEASURE = new Set("份个条次天年月日周週小时分秒钟版本项人张页行字节倍元块轮组支根套台本篇段处点层级位名家辆架艘间门道步招成折".split(""));
+// 单字数字只在「二」到「九」上开：`三次` / `两天` 是真数量，而 `一` 太容易是词的一部分
+// （一点 / 一时 / 一并 / 一概），`十` 单用则常是词缀（十分 / 十倍）——两者都不开，
+// 宁可漏掉 `一份` / `十份`，别给满库加假的 `1` / `10`。`分`、`点` 后面跟单字数字
+// 也多是「十分」「三点」这类说法，一并跳过。
+const CN_SINGLE = new Set("二两三三四五六七八九".split(""));
+const CN_AMBIG = new Set("分点".split(""));
+const CN_NUM_TEST = /[零〇一二两三四五六七八九十百千万亿]/;
+const CN_NUM_RUN = /[零〇一二两三四五六七八九十百千万亿]+/g;
+function cnNumeralValue(run) {
+  let total = 0;
+  let section = 0;
+  let num = 0;
+  let seen = false;
+  for (const ch of run) {
+    const d = CN_DIGIT[ch];
+    if (d !== undefined) {
+      num = d;
+      seen = true;
+      continue;
+    }
+    const u = CN_UNIT[ch];
+    if (u !== undefined) {
+      if (num === 0) {
+        if (!seen && u !== 10) return ""; // 「百」「千」打头不成数；「十」打头才是 10
+        num = 1;
+      }
+      section += num * u;
+      num = 0;
+      continue;
+    }
+    const big = CN_BIG[ch];
+    if (big !== undefined) {
+      section += num;
+      if (section === 0) return "";
+      total += section * big;
+      section = 0;
+      num = 0;
+      continue;
+    }
+    return "";
+  }
+  const v = total + section + num;
+  if (!Number.isSafeInteger(v) || v <= 0 || v > 1e12) return "";
+  return String(v);
+}
+function numeralAliases(seg) {
+  if (seg.length < 2 || !CN_NUM_TEST.test(seg)) return null;
+  let out = null;
+  CN_NUM_RUN.lastIndex = 0;
+  let m;
+  while ((m = CN_NUM_RUN.exec(seg)) !== null) {
+    const run = m[0];
+    if (run.length < 2 && !CN_SINGLE.has(run)) continue;
+    const next = seg[m.index + run.length];
+    if (!CN_MEASURE.has(next)) continue;
+    if (run.length < 2 && CN_AMBIG.has(next)) continue;
+    const v = cnNumeralValue(run);
+    if (v === "") continue;
+    if (out === null) out = [];
+    out.push(v);
+  }
+  return out;
+}
 // [macro-fusion 0.2.119] 词法归一的开关以前挂在「会话提示词语言」上：只有 promptLang 是 en 时
 // 才走 normalizeEn（英文停用词 + Porter 词干）。而 DEFAULT_LANG 就是 zh —— 于是中文用户存下的
 // 英文记忆永远不归一：researching 和 research 在索引里是两个词，camping 和 camp 也是，
@@ -1796,6 +1870,8 @@ function tokenizeSegs(text) {
         ps = k;
         k += w;
       }
+      const alias = numeralAliases(s.slice(i, j));
+      if (alias !== null) for (let a = 0; a < alias.length; a += 1) out.push(alias[a]);
     } else {
       out.push(s.slice(i, j).toLowerCase());
     }
