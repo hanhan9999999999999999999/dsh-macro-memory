@@ -8707,8 +8707,77 @@ function tokenDiff(a, b) {
 // [macro-memory 0.19.0 · F41] 版本并存：0.18.0 与 0.19.0 两段记录逐字只差几个字符，similarity 轻松过 0.8，
 // 合并就把旧版本那段「当时怎么想、读数多少」顶掉——留底表只保 3 版，检索也翻不回来。
 // 判据只认硬事实：两边都写了版本号、且不是同一组 → 不合并，各存一条（旧条目继续 active）。
-function versionsDiffer(a, b) {
-  const va = semverTokens(a);
+// [macro-fusion 0.2.49] 被流水线静默丢掉的字段必须点名。文案放在工具字面量外面：这些字每轮都随
+// schema 发给模型，probe-toolsize 量的正是这份字节，不是「代码总行数」。
+function updateDropped(parsed, found, importanceRaw) {
+  const has = (k) => parsed[k] !== void 0 && parsed[k] !== null;
+  const dropped = [];
+  if (has("content") && !(typeof parsed.content === "string" && parsed.content.trim())) {
+    dropped.push("content（给的是空串——整段替换会把它清空，所以这次没动它）");
+  }
+  if (has("status") && !["active", "archived", "stale"].includes(parsed.status)) {
+    dropped.push(`status（${String(parsed.status)} 不在 active/stale/archived 里）`);
+  }
+  if (has("importance") && importanceRaw === void 0) {
+    dropped.push(`importance（${String(parsed.importance)} 不是数字）`);
+  }
+  if (has("goal") && found.level !== "topic") {
+    dropped.push(`goal（只有 topic 层有目标句，这条是 ${found.level}）`);
+  }
+  if (has("project") && !(typeof parsed.project === "string" && (found.level === "project" || found.level === "fact" || found.level === "lesson" || found.level === "rules" || found.level === "topic"))) {
+    dropped.push(`project（${found.level} 层不接受项目归属）`);
+  }
+  if (has("keywords") && normalizeKeywords(parsed.keywords).length === 0) {
+    dropped.push("keywords（归一后是空列表——传空数组等于「不改」，要清空请传有意义的新词）");
+  }
+  return dropped;
+}
+// [macro-fusion 0.19.0 · F44] 就地改也会撞版本：`memory_update` 是提示词最常引导的写法，把
+// `版本 0.18.0：…` 整段换成 0.19.0，旧版那段当场消失——F41 只挡住了 remember 的合并路径。
+// 规则同一条硬事实、但判据更窄：只认带「版本/版/v」标记的三段式版本号（`0.2.135 交付态`
+// 这种状态快照不算——照它拦会打断取代链/冲突雷达/状态降权三条路）。命中就不覆盖，新版本另建一条。
+// 放在工具字面量外面：这段逻辑若写在 execute 里，会把整字面量顶过体积粗胖线。
+function versionSplitUpdate(db, found, patch, sessionId) {
+  if (typeof patch.content !== "string" || !labelVersionsDiffer(found.row.content, patch.content)) return null;
+  const row = db.insert({
+    level: found.level,
+    content: patch.content,
+    project: patch.project !== void 0 ? patch.project : found.row.project,
+    subcategory: found.row.subcategory,
+    goal: patch.goal !== void 0 ? patch.goal : found.row.goal,
+    importance: patch.importance !== void 0 ? patch.importance : found.row.importance,
+    corrected: found.row.corrected,
+    keywords: patch.keywords !== void 0 ? patch.keywords : found.row.keywords,
+    source_session: sessionId
+  });
+  const old8 = String(found.row.id).slice(0, 8);
+  const new8 = String(row.id).slice(0, 8);
+  const fromV = [...semverTokens(found.row.content)].join("/");
+  const toV = [...semverTokens(patch.content)].join("/");
+  return {
+    id: row.id,
+    note: `版本并存：没有覆盖 ${found.level} ${old8}（它写 ${fromV}），新版本 ${toV} 另存为 ${new8}——按「历史版本不覆写」，旧条一字未动、两条都在库里；读 ${old8} 能看到「版本沿革」把 ${new8} 串出来。真要就地改旧条，先把两边的版本号写成同一个。`
+  };
+}
+// [macro-fusion 0.19.0 · F44] 只认「带版本标记」的三段式版本号：`版本 0.18.0` / `0.18.0 版` / `v0.18.0`。
+// 为什么不复用 semverTokens：它把 `0.2.135` 这种交付态快照也算版本，于是普通的「把状态改成新数」
+// 会被误判成版本迭代——取代链、冲突雷达、状态降权三条路都会被截断（probe-fusion 的 RL/RM/RP 十二红）。
+function versionLabelTokens(text) {
+  const out = new Set();
+  for (const m of String(text).matchAll(/(?:版本|版|ver\.?|v)\s*(\d+\.\d+\.\d+)|(\d+\.\d+\.\d+)\s*版/gi)) {
+    out.add(m[1] ?? m[2]);
+  }
+  return out;
+}
+function labelVersionsDiffer(a, b) {
+  const va = versionLabelTokens(a);
+  const vb = versionLabelTokens(b);
+  if (va.size === 0 || vb.size === 0) return false;
+  for (const v of va) if (!vb.has(v)) return true;
+  for (const v of vb) if (!va.has(v)) return true;
+  return false;
+}
+function versionsDiffer(a, b) {  const va = semverTokens(a);
   const vb = semverTokens(b);
   if (va.size === 0 || vb.size === 0) return false;
   for (const v of va) if (!vb.has(v)) return true;
@@ -10088,27 +10157,13 @@ function updateTool(dir) {
       }
       // [macro-fusion 0.2.49] 这一段原来只回一个 ok 布尔：字段被这条流水线静默丢掉时，
       // patch 是空的，ok 仍然是 true，于是「一个字段都没写进去」被说成「✅ 已更新」。
-      // 过滤是必要的（goal 只有 topic 层有、user/soul 层没有项目归属），但不能闷着丢。
-      const has = (k) => parsed[k] !== void 0 && parsed[k] !== null;
       const changed = Object.keys(patch);
-      const dropped = [];
-      if (has("content") && !(typeof parsed.content === "string" && parsed.content.trim())) {
-        dropped.push("content（给的是空串——整段替换会把它清空，所以这次没动它）");
-      }
-      if (has("status") && !["active", "archived", "stale"].includes(parsed.status)) {
-        dropped.push(`status（${String(parsed.status)} 不在 active/stale/archived 里）`);
-      }
-      if (has("importance") && importanceRaw === void 0) {
-        dropped.push(`importance（${String(parsed.importance)} 不是数字）`);
-      }
-      if (has("goal") && found.level !== "topic") {
-        dropped.push(`goal（只有 topic 层有目标句，这条是 ${found.level}）`);
-      }
-      if (has("project") && !(typeof parsed.project === "string" && (found.level === "project" || found.level === "fact" || found.level === "lesson" || found.level === "rules" || found.level === "topic"))) {
-        dropped.push(`project（${found.level} 层不接受项目归属）`);
-      }
-      if (has("keywords") && normalizeKeywords(parsed.keywords).length === 0) {
-        dropped.push("keywords（归一后是空列表——传空数组等于「不改」，要清空请传有意义的新词）");
+      const dropped = updateDropped(parsed, found, importanceRaw);
+      // [macro-fusion 0.19.0 · F44] 版本不同 → 不覆盖，另存一条（判定与文案都在 versionSplitUpdate）
+      const split = versionSplitUpdate(db, found, patch, sessionId);
+      if (split) {
+        markWritten(workspace, sessionId ?? "unknown", [split.id], dir);
+        return { ok: true, id: split.id, level: found.level, changed, dropped, note: split.note };
       }
       let ok = false;
       let note;

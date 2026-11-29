@@ -246,6 +246,40 @@ const other1 = await call('memory_remember', { content: '版本 0.18.0 的做法
 const read3 = await call('memory_read', { id: other1.id })
 check('M13b 只在同一项目里串版本沿革（另一个项目的 0.18.0 不算同一条链）', read3.found === true && read3.note === void 0, JSON.stringify(read3.note))
 
+// ── M14：就地改也不许抹掉旧版本（0.19.0 · F44）──────────────────────────
+// F41 挡住的是 remember 的合并路径；提示词最常引导的 `memory_update` 反而能把旧版本整段覆盖掉。
+// 规则同一把尺：两边正文都带三段式版本号且不同 → 不覆盖，新版本另建一条、旧条一字不动。
+const V3 = '版本 0.20.0 的做法：摘要按 3 版折叠，超出就丢最旧那版，读数 hit@1 0.4801。'
+const upd = await call('memory_update', { id: vFirst.id, content: V3 })
+const afterUpd = V.getDb(workspace, '.dsh-meow').list('fact', { status: 'active' })
+const oldStill = afterUpd.find((r) => r.id === vFirst.id)
+const newRow = afterUpd.find((r) => r.id === upd.id)
+check('M14 就地改成新版本号时旧条不被覆盖，新版本另存一条',
+  upd.ok === true && upd.id !== vFirst.id && oldStill?.content === V1 && newRow?.content === V3,
+  `${String(upd.id ?? '').slice(0, 8)} / 旧条原样 ${oldStill?.content === V1}`)
+const noteUpd = String(upd.note ?? '')
+check('M14 回执说清「版本并存」、给出旧条 id 与两个版本号',
+  noteUpd.includes('版本并存') && noteUpd.includes(vFirst.id.slice(0, 8)) && noteUpd.includes('0.18.0') && noteUpd.includes('0.20.0'),
+  flat(noteUpd).slice(0, 160))
+const readOld = await call('memory_read', { id: vFirst.id })
+check('M14b 旧条没被孤立：版本沿革把 0.20.0 也串进来（0.18.0 → 0.19.0 → 0.20.0）',
+  /^版本沿革：0\.18\.0（.+，本条）\s*→\s*0\.19\.0（.+）\s*→\s*0\.20\.0（.+）$/.test(String(readOld.note)),
+  flat(String(readOld.note)))
+const sameV = await call('memory_update', { id: vFirst.id, content: '版本 0.18.0 的做法：摘要按 3 版折叠，超出就丢最旧那版（措辞微调）。' })
+const sameRow = V.getDb(workspace, '.dsh-meow').list('fact', { status: 'active' }).find((r) => r.id === vFirst.id)
+check('M14c 阴性对照：版本号没变时仍就地改（保护只认「版本不同」，不误挡措辞修订）',
+  sameV.ok === true && sameV.id === vFirst.id && sameRow?.content.includes('措辞微调') === true,
+  `${String(sameV.id ?? '').slice(0, 8)} / ${String(sameRow?.content ?? '').slice(-12)}`)
+const statusOnly = await call('memory_update', { id: vSecond.id, importance: 4 })
+const countV = V.getDb(workspace, '.dsh-meow').list('fact', { status: 'active' }).filter((r) => String(r.content).includes('0.19.0')).length
+check('M14d 阴性对照：不带 content 的更新照旧（不会凭空多一条同版本记录）',
+  statusOnly.ok === true && statusOnly.id === vSecond.id && countV === 1, `${countV} 条含 0.19.0`)
+
+const stateA = await call('memory_remember', { content: '交付态快照：0.2.135 的 check-all 读数。', level: 'fact', keywords: ['交付态'], importance: 2, project: '全局' })
+const stateB = await call('memory_update', { id: stateA.id, content: '交付态快照：0.2.140 的 check-all 读数。' })
+check('M14e 阴性对照：`0.2.135 交付态`这种快照更新仍就地改（只有「版本标记」才触发保护）',
+  stateB.ok === true && stateB.id === stateA.id, `${String(stateB.id ?? '').slice(0, 8)} / ${stateB.id === stateA.id}`)
+
 for (const dir of [home, stubDir]) {
   try {
     rmSync(dir, { recursive: true, force: true })

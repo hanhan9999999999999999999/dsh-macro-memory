@@ -20,7 +20,7 @@
     "tools/probe-tools.mjs": 22,
     "tools/probe-words.mjs": 20,
     "tools/probe-recall.mjs": 136,
-    "tools/probe-merge.mjs": 41,
+    "tools/probe-merge.mjs": 47,
     "tools/probe-dup.mjs": 22,
     "tools/probe-similar.mjs": 17,
     "tools/probe-ruler.mjs": 103,

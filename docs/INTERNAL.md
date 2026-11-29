@@ -16151,6 +16151,25 @@ score += 0.25 × 榜首分      // ANSWER_TYPE_W = 0.25，用榜首分做单位
 
 **踩的坑**：第一版只从 `docs` 建 id→正文的 Map，纯函数调用方只给 `hits` 时全员被跳过（Q1 报 `plan 10 / list 10`，一分没加）。改成「Map 里没有就退回 hit 自己」，与 `proximityPrior` 读 `h.content` 的口径对齐。
 
+### F44 · 就地改也不抹掉旧版本（0.19.0；`memory_update` 与写侧同一把尺，只认版本标记）
+
+**一句话**：F41 挡的是 `memory_remember` 的合并路径，`memory_update` 却仍敞着——把 `版本 0.18.0：…` 原地改成 0.19.0，旧版整段消失，F43 的「版本沿革」也跟着断链。这一轮 update 也认这条硬事实：版本变了 → 不覆盖，旧条不动、新版本另存一条。
+
+**判据**（`versionLabelTokens` `:8764`）：只认**带标记**的三段式版本号——`(?:版本|版|ver\.?|v)\s*(\d+\.\d+\.\d+)` 或 `(\d+\.\d+\.\d+)\s*版`；两边都得有、且集合不同（`labelVersionsDiffer` `:8771`）。
+- 为什么不复用 `semverTokens`（F41/F43 那把尺）：它把 `0.2.135 交付态` 里的数字也当版本。update 照它拦，`probe-fusion` 的取代链 RM、冲突雷达 RL、状态降权 RP 共十二条全红——那三条路喂的都是「把状态改新」（`0.2.132 交付态` → `0.2.135`），被误判成版本迭代就没有取代、没有冲突提示、状态权重也升不上来。
+- 三条阴性对照钉边界：快照 `交付态 0.2.135 → 0.2.140` 就地改（M14e）；同版本号改措辞就地改（M14c）；不带 `content` 的更新（只改关键词/重要度）不新增条目（M14d）。
+
+**实现**（`vendor/meow-memory/lib/index.js`）：
+- `versionSplitUpdate(db, found, patch, sessionId)` `:8739`：`patch.content` 非字符串或 `labelVersionsDiffer` 为假 → 返回 null 走原路；否则 `db.insert` 以旧条字段为底（level / content / project / subcategory / goal / importance / corrected / keywords / source_session），旧条一个字节都不写。
+- `memory_update` execute `:10162`：`const split = versionSplitUpdate(...); if (split) { markWritten(...[split.id]); return {...} }`——放在任何 `patch` 应用之前，保证旧条零写入。回执 `note` 写明旧条 id/版本、新条 id/版本，并指向 `memory_read` 的「版本沿革」。
+- `updateDropped(parsed, found, importanceRaw)` `:8712`：把原先写在工具字面量里的「字段被丢弃」六段文案搬出模块（字面量每轮随 schema 发给模型）；`probe-toolsize` 的整字面量读数 128,589 → **127,620 B**。
+
+**为什么旧条不自动 stale**：F43 的沿革链要求兄弟都 active 才串得起来；把旧条标 stale 等于把它从检索面撤下，问「0.18.0 当时怎么做」就只剩半条线索。版本不同不是「过时」，是「并存」——真正过时的判定留给 `supersedes` 与状态降权。
+
+**读数**：`probe-merge` **47/47**（M14 旧条不被覆盖 + 新条另存、M14 回执文案、M14b 三版串链 0.18.0 → 0.19.0 → 0.20.0、M14c 同版本号、M14d 无 content、M14e 快照阴性）；`probe-fusion` ALL PASS；`probe-toolsize` 25,112 / 127,620（限 25,200 / 128,700）。
+
+**回滚**：删掉 `:10162` 那三行早退即回到旧行为（`versionSplitUpdate` 随之成死代码，可一并删）；不设配置开关——这是正确性修正，不是可调口味。
+
 ### F45 · 注入窗宽 2 → 4（0.19.0；只改出厂值，排序逻辑零改动）
 
 **一句话**：会话上下文两段式的邻轮半径从 2 调到 4。词法层的重排/改写全试穿了（都不如不动），唯一稳的杠杆是「注入时多看两轮」——`hit@1`、`MRR`、`hit@20` 齐涨，代价是 `hit@5` 退 0.52pp。
