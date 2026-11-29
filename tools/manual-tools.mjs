@@ -97,4 +97,24 @@ export const MANUAL_TOOLS = [
     smoke: false,
     why: '把「恒失败题里哪些其实救得回来」算成 recoverable.json 的一次性分析（§9 V3）：要读仓库外的 LoCoMo 数据集与 --dump-hard 导出的快照，没有数据就无事可做；引擎一改快照就腐坏，须与 hard-cases 同批重跑，不进自动冒烟',
   },
+  {
+    file: 'tools/fetch-dense-model.mjs',
+    smoke: false,
+    why: '要联网从 HF 镜像下 24MB 的 bge-small-zh 量化模型，断网或镜像抽风都会失败，不是代码问题',
+  },
+  {
+    file: 'tools/probe-dense.mjs',
+    smoke: false,
+    why: '断言「模型就绪时中文换说法被兜底命中」；模型没下到 <home>/models 时只会验到静默回退那一支（要配 --expect=off）',
+  },
+  {
+    file: 'tools/analyze-miss.mjs',
+    smoke: false,
+    why: '吃 --rows 的逐题 JSON 做四维分桶，没有 rows 文件就空转；输出是人读报表，没有可断言的判决',
+  },
+  {
+    file: 'tools/probe-nullreject.mjs',
+    smoke: true,
+    why: '阴性对照：不存在的 id 一条都命中不了、错配金标后读数必须掉一半；纯本地毫秒级，默认吃 bench/zh-local.json',
+  },
 ]

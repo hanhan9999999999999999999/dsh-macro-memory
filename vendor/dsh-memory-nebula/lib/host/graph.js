@@ -1243,6 +1243,12 @@ export const HYGIENE_META = {
     label: '写得多收得少',
     hint: '近 30 天 fact 层条数增速是结论层（rules / lesson）的 3 倍以上：原子事实在堆，没人把它收成结论',
   },
+  // [0.22.3] 与 selfecho 互补：那条问「关键词是不是正文的复读」，这条问「关键词是不是全库的复读」。
+  // 泛词不靠黑名单定（词表永远漏），按文档频率现算——词出现在 20% 以上条目里就不是特征词，是背景音。
+  plainkw: {
+    label: '关键词夹泛词',
+    hint: 'keywords 里有词在 20% 以上的记忆里都出现（「用户」「项目」「问题」这类）：它对这个库没有区分力，只占掉一个额度',
+  },
 }
 
 const HY_MAX = 40
@@ -1693,6 +1699,36 @@ export function* auditHygieneSteps({ nodes, edges, nodeIds = null, tokensById = 
   const selfechoTotal = selfechoAll.length
   const selfecho = selfechoAll.slice(0, HY_MAX)
 
+  // 「关键词夹泛词」：一条记忆的关键词里，有几个词是「全库哪儿都在用」的。
+  // 为什么现算而不查黑名单：黑名单永远漏（今天漏「这块」，明天漏「那边」）。文档频率是现成的，
+  // 词只要出现在 ≤20% 的条目里才算对这个库有区分力；超过就已经是背景音，摆在 keywords 里
+  // 不扩召回面，只占额度（8–13 个位子很贵）。
+  // 与 selfecho 互补：selfecho 看「词是不是正文的复读机」，这一条看「词是不是全库的复读机」。
+  const PLAIN_DF_RATE = 0.2
+  const PLAIN_DF_MIN = 4
+  const PLAIN_KW_MIN = 3
+  const PLAIN_HIT_MIN = 3 // 至少 3 个泛词才报：只剩 2 个时还留着 2 个特征词，额度没被占满，报出来全是噪音
+  const memN = memories.length
+  const kwDF = new Map()
+  for (const n of memories) for (const k of kwOf(n)) kwDF.set(k, (kwDF.get(k) || 0) + 1)
+  const plainAll = []
+  for (const n of memories) {
+    const kws = kwOf(n)
+    // 只有 1–2 个关键词的条目，一个词就占一半，比例不是信号。
+    if (kws.length < PLAIN_KW_MIN) continue
+    const plain = []
+    for (const k of kws) {
+      const df = kwDF.get(k) || 0
+      if (df >= PLAIN_DF_MIN && df / memN >= PLAIN_DF_RATE) plain.push({ k, df, rate: Number((df / memN).toFixed(2)) })
+    }
+    if (plain.length < PLAIN_HIT_MIN) continue
+    plain.sort((a, b) => b.df - a.df)
+    plainAll.push({ id: n.id, label: n.label, ws: n.wsTitle, level: n.level, words: plain.slice(0, 4), n: plain.length, kws: kws.length })
+  }
+  plainAll.sort((a, b) => b.n / b.kws - a.n / a.kws || b.n - a.n)
+  const plainkwTotal = plainAll.length
+  const plainkw = plainAll.slice(0, HY_MAX)
+
   // 「召回过没人读」：命中过（排进过候选）却一次都没被 memory_read 打开。
   // 只对真记了 read_count 的源成立（meow 从 0.4.0 起）；别的适配器没这个数就不参与，
   // 否则 hits 一有就全部假阳。老库这一格偏大是必然的——以前的读没被记过。
@@ -1733,7 +1769,7 @@ export function* auditHygieneSteps({ nodes, edges, nodeIds = null, tokensById = 
       ]
     : []
 
-  const items = { dup, oversize, stale, unread, thin, orphan, selfecho, unused, inflate }
+  const items = { dup, oversize, stale, unread, thin, orphan, selfecho, unused, inflate, plainkw }
   // 计数用「全部命中」，列表只留前 HY_MAX 条：payload 有上限，数字不失真。
   const full = {
     dup: dupPairs.length,
@@ -1745,6 +1781,7 @@ export function* auditHygieneSteps({ nodes, edges, nodeIds = null, tokensById = 
     selfecho: selfechoTotal,
     unused: unusedTotal,
     inflate: inflateTotal,
+    plainkw: plainkwTotal,
   }
   const counts = {}
   const shown = {}

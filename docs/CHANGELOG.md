@@ -5,6 +5,13 @@
 
 ---
 
+> **0.22.3 · 第十格体检：关键词夹泛词（按文档频率现算，不靠词表）**：`selfecho` 问的是「关键词是不是正文的复读」，这一格问的是「关键词是不是全库的复读」——`keywords: ["用户","项目","问题","部署"]` 里前三个在 5 条记忆里都出现，它们对这个库没有区分力，只占掉一个额度。
+>
+> 判据全部现算，四条各自挡一种假阳：`PLAIN_DF_RATE = 0.2`（出现在 20% 以上条目里才算泛）、`PLAIN_DF_MIN = 4`（至少 4 条——小库里的 1/3 不是信号）、`PLAIN_KW_MIN = 3`（条目至少 3 个关键词才参与，1–2 个词时一个词就占一半）、`PLAIN_HIT_MIN = 3`（至少 3 个泛词才报，只剩 2 个时还留着 2 个特征词，报出来全是噪音）。**不用黑名单是有意的**：`用户/项目/问题` 能列，中文列不全，而且每个库的泛词不一样——只写插件的库，「插件」自己就是泛词；文档频率跟着库走，不需要维护词表。
+>
+> 读数：`tools/probe-hygiene.mjs` **18 → 22 条**（H19 阳性：5 条全带三泛词 → 每条 3/4 个词没区分力；H20 样本太小 3 条一条不报；H21 只剩 2 个泛词不报；H22 元信息），`tools/probe-words.mjs` 体检类目 **9 → 10**。
+>
+> 顺手补了三处旧洞：①`nebula_hygiene` 的 schema `enum` 只认 6 类，`selfecho/unused/inflate` 直接调用会被 schema 拒（`HYGIENE_META` 早就有 9 类）；②`memory_admin` 的 `kind.enum` 与 `HYGIENE_KINDS` 是两份手工维护的列表，现在 schema 引用常量，少一处能漂的地方；③`dup` 的尾注补上合并入口——`memory_remember` 带 `supersedes=[旧 id]` 写一条新的（旧条自动标 stale、正文留取代句），改写走 `memory_update`。
 > **0.22.2 · 检索回执说真话：配了重排却没跑，要自己讲清楚**：`onnxruntime-node` 缺失或模型没下完时，`provider()` 安静返回 `null`，引擎退回纯词法——**回执里一个字都不提**，用户以为语义重排一直开着。这不是小数点问题：中文 40 题上开/关重排的 hit@5 差 10 个点，英文 LoCoMo 差 4.6 个点，两种口径混着读数就不可比（PLAN-SCORE §7.4 第二个缺口）。
 >
 > 处方在出口，不在引擎：`lib/macro/defs/search.js` 新增 `rerankDegradeNote(rerankState)`，`execute` 在 `costTail` 之前把它拼进回执。只在三种「不是用户自己关的」情况下开口——`runtime === 'error'` 说「缺 onnxruntime-node（装上就有，不用改配置）」、`modelReady === false` 说「模型还没下完（约 33MB，首次用到时后台下载）」、其余未就绪说「运行时没就绪」；`rerank: false` 一个字不说，那是用户自己选的。状态经 `createUnifiedTools({ rerankState })` 从 `lib/index.js` 的 `rerank.status()` 现读，不缓存、不在宏观层另立口径。

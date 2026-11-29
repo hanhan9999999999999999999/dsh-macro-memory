@@ -118,7 +118,10 @@ ok(GUIDE_TEXT.includes(statusEnum), '手册：memory_update 的 status 与 schem
 
 const kindEnum = byName.memory_admin.parameters.properties.kind.enum
 const kindWords = (ACTIONS.hygiene.hint.match(/（([^）]+)）/) ?? [])[1] ?? ''
-ok(kindEnum.length === 9 && kindWords.split('/').length === 9, '手册：体检九类（schema 枚举 = 提示词里的九个中文类目）', kindEnum.length + ' vs ' + kindWords.split('/').length)
+// 类目数是契约：schema 的 enum 与提示词括号里的中文类目必须一样多。写死数字是有意的——
+// 两边同时漏掉一类时，靠这两条一起红才能发现（`plainkw` 落地时从 9 升到 10）。
+const HY_KINDS = 10
+ok(kindEnum.length === HY_KINDS && kindWords.split('/').length === HY_KINDS, '手册：体检十类（schema 枚举 = 提示词里的十个中文类目）', kindEnum.length + ' vs ' + kindWords.split('/').length)
 
 // ── 三、对外数字：README 与两份市场索引里写的常驻注入字符数，必须等于实测 ────────
 const guideLen = GUIDE_TEXT.length

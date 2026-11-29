@@ -533,13 +533,13 @@ export function apply(ctx) {
     ctx.tools.register({
       name: 'nebula_hygiene',
       description:
-        '记忆体检：把六类失效模式查出来给你——疑似重复、该更新了、关系是凑的、超重、没人读过、孤立。只诊断不改任何记忆；要不要合并、删掉、补连接由你或主人决定。',
+        '记忆体检：把十类失效模式查出来给你——疑似重复、该更新了、关系是凑的、超重、没人读过、孤立、关键词自证、召回过没人读、写得多收得少、关键词夹泛词。只诊断不改任何记忆；要不要合并、删掉、补连接由你或主人决定。',
       parameters: {
         type: 'object',
         properties: {
           kind: {
             type: 'string',
-            enum: ['dup', 'stale', 'thin', 'oversize', 'unread', 'orphan'],
+            enum: ['dup', 'stale', 'thin', 'oversize', 'unread', 'orphan', 'selfecho', 'unused', 'inflate', 'plainkw'],
             description: '只看某一类；不传就返回全部概览。',
           },
           limit: { type: 'number', description: '每类最多列多少条，默认 6。' },
@@ -589,6 +589,12 @@ export function apply(ctx) {
           const printed = Math.min(limit, arr.length)
           lines.push('', `${labelOf(k)}（${n}）`)
           for (const it of arr.slice(0, printed)) {
+            if (k === 'plainkw' && Array.isArray(it.words)) {
+              const ws = it.words.map((w) => `${String(w.k)}(${String(Math.round(Number(w.rate) * 100))}%)`).join('、')
+              lines.push(`- [${it.level || ''}] ${cut(it.label || '', 40)} · ${ws}（${String(it.n)}/${String(it.kws)} 个词没区分力）`)
+              lines.push(`  ${it.id}`)
+              continue
+            }
             if (k === 'dup' && it.a && it.b) {
               lines.push(`- ${cut(it.a.label || '', 40)} ⇄ ${cut(it.b.label || '', 40)}（相似 ${it.sim}）`)
               lines.push(`  A: ${it.a.id}`)
@@ -602,7 +608,7 @@ export function apply(ctx) {
           const tail = listTail(n, printed, limit)
           if (tail) lines.push(tail)
         }
-        lines.push('', '要动手就按 id 来：合并/改写属于别人的记忆库，先问主人；星图这边只提供 nebula_link(action="mute") 断掉错误关联。')
+        lines.push('', '要动手就按 id 来：合并走 memory_remember 带 supersedes=[旧 id] 写一条新的（旧条自动标 stale，正文留取代句）；改写走 memory_update；这两条都动主人的记忆库，先问一声。星图这边只提供 nebula_link(action="mute") 断掉错误关联。')
         if (pLim.note) lines.push('', pLim.note)
         return lines.join('\n')
       },

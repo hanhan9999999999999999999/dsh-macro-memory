@@ -16779,3 +16779,9 @@ for (const g of groups) for (const q of g.qs) {
 **两处坑**：
 - `npm i --no-save` 会 **prune** 掉 `node_modules` 里未声明的包——`@deepseek-ai/schemastery` 与 `@deepseek-ai/cosmokit` 两个 junction 就因此消失，`probe-fusion` 报 `Cannot find package '@deepseek-ai/schemastery' imported from lib/index.js`。重建：`New-Item -ItemType Directory -Force node_modules\@deepseek-ai` + `cmd /c mklink /J node_modules\@deepseek-ai\schemastery <repo>\vendor\schemastery`（cosmokit 同理）。这才是「裸 node 跑不了引擎」的真实原因，不是缺安装。
 - 用 pwsh 改 JS 时：`Set-Content -Encoding utf8` 在 PS 5.1 下**写 BOM**，一律改 `[IO.File]::WriteAllText($p,$t,(New-Object System.Text.UTF8Encoding($false)))`；`Get-Content` 读 UTF-8 中文显示成乱码（按 ANSI 解码），看内容用 `[IO.File]::ReadAllText`。
+
+## 9.307 0.22.3：体检的第十格——泛词按文档频率现算
+
+处方三步：①在 `auditHygieneSteps` 里自建 `kwDF`——`buildGraph` 内部的 `keywordDF`（`graph.js:268`）拿不到，体检是独立生成器；②四道闸分开写（`PLAIN_DF_RATE / PLAIN_DF_MIN / PLAIN_KW_MIN / PLAIN_HIT_MIN`），任何一条退化成「>0 就报」都会在真库上刷屏；③`nebula_hygiene` 的 schema `enum` 早就只剩 6 类（`selfecho/unused/inflate` 直接调会被拒），新增类目必须同时改 `enum` 与 `memory_admin` 的 `kind.enum`，而后者应直接引用 `HYGIENE_KINDS` 常量而不是再抄一份。
+
+三处踩坑：①`HYGIENE_META` 的插入锚点若写成 `\n}\n\nconst` 会 MIS——本仓 .js 是 **CRLF**，跨行锚点必须带 `\r\n`；②`$t.Split($old)` 在 PowerShell 5.1 下绑到 `Split(char[])`，静默不替换而 `$LASTEXITCODE` 仍是 0，判唯一命中要用 `IndexOf` 两次；③常量要插在 `\r\n` 之后，用 `IndexOf("`r`n")` 在混合行尾的文件上会落到下一行，结果是一颗定义在使用点之后的 `const` —— 报错长得像 `ReferenceError: Cannot access 'PLAIN_HIT_MIN' before initialization`，看着像作用域问题，其实是位置问题。
