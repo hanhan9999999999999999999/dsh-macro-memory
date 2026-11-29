@@ -16151,6 +16151,26 @@ score += 0.25 × 榜首分      // ANSWER_TYPE_W = 0.25，用榜首分做单位
 
 **踩的坑**：第一版只从 `docs` 建 id→正文的 Map，纯函数调用方只给 `hits` 时全员被跳过（Q1 报 `plan 10 / list 10`，一分没加）。改成「Map 里没有就退回 hit 自己」，与 `proximityPrior` 读 `h.content` 的口径对齐。
 
+### F46 · 版本指代分三档 + 先看见全池（0.19.0；收口前只许这一道先验碰池子）
+
+**一句话**：F42 把「最新版」和「其余」分开，于是「老版本」顶上来的是**次新**——两条版本记录时没错（次新就是最旧），三条以上就指错了；更要紧的是先验跑在 `trimByBand` **之后**，而候选池跟着 `k` 长，最旧那条在八条近重复里排第八、`k=5` 时连分都没算过，先验根本看不见它。
+
+**判据**：
+- 方向三档（`VER_PREV_RE` / `VER_OLD_RE` / `VER_NEW_RE`）：`最新版|最新一版|新版本|当前版本|现在这版` → 最大版本号；`上一版|上个版本|前一版` → 次新（`nums[len-2]`，两条时即最旧，与 F42 同解）；`老版本|旧版本|早期版本|当年那版` → 最旧。
+- 取池放大（`VER_POOL = 20`，`:5241` 附近）：只有**版本指代问句**内部把 `k` 抬到 `max(k, 20)`，出口再切回调用方要的 k；`versionRef:false` 时不抬也不提权。
+- 收口前同档提权：只换位置、不加分，`explain.versionRef` 与加分仍归收口后那一次（`VER_REF_DONE` 这只 `WeakSet` 防两遍叠加，叠两次会把 0.5×榜首变成 1×榜首）。
+
+**为什么不算推翻 F36**：F36 拒绝的是「六道先验整体前移、拿全量池重算归一化」（本地 hit@1 1.0000 → 0.9697、LoCoMo hit@5 0.7420 → 0.7387）。这里只有**一道**按三段式版本号精确认条目的规则碰过池子——它不看候选集归一化，池子变大不给它新自由度；其余五道仍在收口后跑。
+
+**实现**（`vendor/meow-memory/lib/index.js`）：
+- `versionTargetOf(docs, query)` `:5253`：返回 `{dir, target}`；没有方向词、或全库不足两个版本号 → null。`versionHitOf(row, target)` `:5275`：正文/标题命中目标三段式版本号（`0.20.0` ≠ `0.20`）。
+- `search` 入口 `:5307`：`const kAsk = opts.k ?? 5;` 与 `const k = … versionTargetOf(…) === null ? kAsk : Math.max(kAsk, VER_POOL);`；三个出口（上下文路 `:5342` 的 `.slice(0, kAsk)`、`keepBand` 路、纯函数路末尾的 `outHits.length = Math.round(kAsk)`）都切回 `kAsk`，且只在 `kAsk > 0` 时改 length（负数与缺省同义＝全量，直接改会抛 RangeError，`probe-hotpath` H21 钉住）。
+- 收口前：`const wantVer = opts.versionRef === false ? null : versionTargetOf(docs, query);` 命中时按 `_band` 升序 → 目标版本优先 → 分数 → 原序稳定排序，再 `trimByBand`。
+
+**读数**：本地题库新增 `long-doc`（400+ 字复盘 4/4 全 #1）与 `ver-scale`（八条近重复 + 五问）→ **24 组 66 题、核心 1.0000**（`--k=5` 与 `--k=10` 同）；`ver-scale` 由 4/5 到 5/5。LoCoMo 逐位不变（0.4801 / 0.7368 / 0.8132 / 0.8622、MRR 0.5925、recall@20 0.7344）。`probe-local-bench` 16 → **19**（L12d/L12e/L12f），其余探针全绿。
+
+**回滚**：`versionRef:false` 关掉整块（含取池放大）；或把 `k` 那行改回 `const k = kAsk;` 并删掉收口前那段排序，即逐位回到 F42。
+
 ### F44 · 就地改也不抹掉旧版本（0.19.0；`memory_update` 与写侧同一把尺，只认版本标记）
 
 **一句话**：F41 挡的是 `memory_remember` 的合并路径，`memory_update` 却仍敞着——把 `版本 0.18.0：…` 原地改成 0.19.0，旧版整段消失，F43 的「版本沿革」也跟着断链。这一轮 update 也认这条硬事实：版本变了 → 不覆盖，旧条不动、新版本另存一条。

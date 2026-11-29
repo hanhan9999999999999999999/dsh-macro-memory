@@ -13723,8 +13723,9 @@ dt063: {
     engSrc8.includes('return outHits;')
   // keepBand 那条提前返回必须还在（searchHybrid 要拿 `_band` 融合），水化在它之后不许动手。
   // [0.6.28] 这个出口前面多了一句 `hotScratchDone();`，返回语句本身没动。
-  const keepSlice = 'return hits.slice(0, Number.isFinite(k) && k > 0 ? Math.round(k) : hits.length);'
-  const keepOk = engSrc8.includes('if (opts.keepBand === true) return hits.slice(0, Number.isFinite(k) && k > 0 ? Math.round(k) : hits.length);') ||
+  // [0.19.0 · F46] 切的是 `kAsk`（调用方要的 k）——版本指代问句内部按 `VER_POOL` 取过池，出口必须缩回去。
+  const keepSlice = 'return hits.slice(0, Number.isFinite(kAsk) && kAsk > 0 ? Math.round(kAsk) : hits.length);'
+  const keepOk = engSrc8.includes('if (opts.keepBand === true) return hits.slice(0, Number.isFinite(kAsk) && kAsk > 0 ? Math.round(kAsk) : hits.length);') ||
     (engSrc8.includes('if (opts.keepBand === true) {') && engSrc8.includes(keepSlice) && engSrc8.includes('hotScratchDone();'))
   check(
     'OR077 引擎里命中对象先瘦后水化：扫描期只铺定档要用的六样加 _di，截断之后再按原键序水化；explain / keepBand 两条路仍走完整字面量',

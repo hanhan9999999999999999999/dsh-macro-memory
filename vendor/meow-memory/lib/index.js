@@ -5227,14 +5227,22 @@ function causalPrior(hits, docs, query, opts = {}) {
 // F41 只保证两条都留下（不合并），「留下」不等于「找得到」：而历史版本最常见的问法恰恰是这种相对指代。
 //
 // 两侧都只认硬事实：
-//   · 问句侧：旧向 = 上一版 / 上个版本 / 前一版 / 老版本 / 旧版本 / 早期版本；
+//   · 问句侧：上一版向 = 上一版 / 上个版本 / 前一版（**次新**，见 F46）；
+//             旧向 = 老版本 / 旧版本 / 早期版本 / 当年那版（最旧）；
 //             新向 = 最新版 / 最新一版 / 新版本 / 当前版本 / 现在这版
 //   · 文档侧：正文或标题带三段式版本号（与 F41 同一个 `semverTokens` 口径，读数不算）
-// 语料里得有两个不同版本号才有「上一版」可言；目标 = 旧向取最小、新向取最大，命中就 `+0.5 × 榜首分`。
-// 不做「次新」推理：只认两端，中间版本请写全版本号（写全本来就答得准，见 `f42-ver.mjs` 的 17.84 对 5.69）。
-var VER_OLD_RE = /上一版|上个版本|前一版|老版本|旧版本|早期版本|当年那版/;
+// 语料里得有两个不同版本号才有「上一版」可言；目标 = 上一版向取次新、旧向取最小、新向取最大，命中就 `+0.5 × 榜首分`。
+// [macro-fusion 0.19.0 · F46] 三条以上版本时「上一版」= 次新，不是最旧：8 条版本的链里问「上一版备份保留几份」，
+// 原先把最旧那条顶上来（2 条语料下两者同解，所以旧读数一直绿）。「老版本 / 早期版本」才指最旧。
+var VER_PREV_RE = /上一版|上个版本|前一版/;
+var VER_OLD_RE = /老版本|旧版本|早期版本|当年那版/;
 var VER_NEW_RE = /最新版|最新一版|新版本|当前版本|现在这版/;
 var VER_W = 0.5;
+// 版本指代问句取池的下限：八条近重复的版本条目同分，「老版本」那条常在第 6–8 名，k=5 根本看不见
+var VER_POOL = 20;
+// [macro-fusion 0.19.0 · F46] 先验可能跑两遍（收口前一次、收口后再一次，上下文路还会内外各一次）：
+// 用 WeakSet 记住已经加过的那几条，分数不许叠两次（叠两次会把 0.5×榜首变成 1×榜首，等于换了一条规则）。
+var VER_REF_DONE = /* @__PURE__ */ new WeakSet();
 function parseSemver(v) {
   const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(v ?? ""));
   return m === null ? null : [Number(m[1]), Number(m[2]), Number(m[3])];
@@ -5243,45 +5251,53 @@ function cmpSemver(a, b) {
   for (let i = 0; i < 3; i += 1) if (a[i] !== b[i]) return a[i] - b[i];
   return 0;
 }
+// [macro-fusion 0.19.0 · F46] 版本指代是**结构性指针**，得先看见全池再收口：近重复的版本条目分数
+// 咬得死紧（0.13.0…0.20.0 八条常同分），「老版本」要的那条排到第 6 名就被 `trimByBand` 先剪掉，
+// 收口后的先验连看都看不到（ver-scale 实测 hit@1 4/5）。所以收口前只做一件事：**同档内**把目标版本
+// 提到前面（跨档不越级），不加分也不写 explain——加分与解释仍归收口后那一次 `versionRefPrior`。
+// 这样 F36 拒绝的「六道先验整体前移」没有被推翻：池子只被这一道精确认版本号的规则碰过。
+function versionTargetOf(docs, query) {
+  const q = String(query);
+  const dir = VER_PREV_RE.test(q) ? "prev" : VER_OLD_RE.test(q) ? "old" : VER_NEW_RE.test(q) ? "new" : "";
+  if (dir === "") return null;
+  const seen = /* @__PURE__ */ new Map();
+  for (const d of docs) for (const v of semverTokens(String(d?.content ?? "") + " " + String(d?.title ?? ""))) {
+    const p = parseSemver(v);
+    if (p !== null) seen.set(v, p);
+  }
+  if (seen.size < 2) return null;
+  const nums = [...seen.values()].sort(cmpSemver);
+  // 上一版 = 次新（`nums.length === 2` 时就是最旧，与 F42 的旧读数同解）；老版本/早期版本 = 最旧；最新版 = 最大。
+  const target = dir === "new" ? nums[nums.length - 1] : dir === "prev" ? nums[Math.max(0, nums.length - 2)] : nums[0];
+  return { dir, target };
+}
+// 这一条正文里写着目标版本号吗（三段式；`0.20.0` 与 `0.20` 不算同一个）
+function versionHitOf(row, target) {
+  const text = String(row?.content ?? "") + " " + String(row?.title ?? "");
+  for (const v of semverTokens(text)) {
+    const p = parseSemver(v);
+    if (p !== null && cmpSemver(p, target) === 0) return true;
+  }
+  return false;
+}
 function versionRefPrior(hits, docs, query, opts = {}) {
   if (opts.versionRef === false || hits.length === 0) return 0;
   const w = Number.isFinite(opts.versionRefW) ? opts.versionRefW : VER_W;
   if (!(w > 0)) return 0;
-  const q = String(query);
-  const wantOld = VER_OLD_RE.test(q);
-  const wantNew = !wantOld && VER_NEW_RE.test(q);
-  if (!wantOld && !wantNew) return 0;
+  const want = versionTargetOf(docs, query);
+  if (want === null) return 0;
+  const { dir, target } = want;
   const byId = /* @__PURE__ */ new Map();
   for (const d of docs) if (d && d.id !== void 0) byId.set(d.id, d);
-  const versionsOf = (row) => {
-    const text = String(row.content ?? "") + " " + String(row.title ?? "");
-    const out = [];
-    for (const v of semverTokens(text)) {
-      const p = parseSemver(v);
-      if (p !== null) out.push({ raw: v, num: p });
-    }
-    return out;
-  };
-  const seen = /* @__PURE__ */ new Map();
-  for (const d of docs) for (const v of versionsOf(d)) seen.set(v.raw, v.num);
-  if (seen.size < 2) return 0;
-  let target = null;
-  for (const num of seen.values()) {
-    if (target === null) {
-      target = num;
-      continue;
-    }
-    const c = cmpSemver(num, target);
-    if (wantOld ? c < 0 : c > 0) target = num;
-  }
   const top = Number(hits[0].score ?? 0);
   if (!(top > 0)) return 0;
   let n = 0;
   for (const h of hits) {
-    const d = byId.get(h.id) || h;
-    if (!versionsOf(d).some((v) => cmpSemver(v.num, target) === 0)) continue;
+    if (VER_REF_DONE.has(h)) continue;
+    if (!versionHitOf(byId.get(h.id) || h, target)) continue;
     h.score = Number(h.score ?? 0) + w * top;
-    if (h.explain !== void 0) h.explain.versionRef = wantOld ? "上一版" : "最新版";
+    VER_REF_DONE.add(h);
+    if (h.explain !== void 0) h.explain.versionRef = dir === "new" ? "最新版" : dir === "prev" ? "上一版" : "旧版本";
     n += 1;
   }
   return n;
@@ -5289,7 +5305,11 @@ function versionRefPrior(hits, docs, query, opts = {}) {
 function search(query, docs, opts = {}) {
   // [macro-fusion 0.6.7] 一条 null 不许把整次检索打成异常（账在 `liveDocs` 上方）
   docs = liveDocs(docs);
-  const k = opts.k ?? 5;
+  const kAsk = opts.k ?? 5;
+  // [macro-fusion 0.19.0 · F46] 版本指代要先看见**全部**版本条目：候选池是跟着 k 长的（扫描期就截到 k），
+  // 「老版本」要的那条在近重复的八条里常落到第六名，k=5 时它连分都没算过，收口前那道同档提权也无从下手。
+  // 所以只有这类问句内部按 `VER_POOL` 取池，出口再切回调用方要的 k；别的问句 `k` 一字不改。
+  const k = opts.versionRef === false || versionTargetOf(docs, query) === null ? kAsk : Math.max(kAsk, VER_POOL);
   // [macro-fusion 0.19.0] 上下文扩展的隔离阀：`MEOW_CONTEXT=0` 时按关处理，给「量别的轴」的探针用
   // （冻结分数快照、顺序无关、haystack 计数这些判据必须与本特性解开）。用户开关仍是配置项
   // `contextExpand`；显式传 `opts.context` 优先于环境变量，bench 靠这条拿到两档对照。
@@ -5328,7 +5348,7 @@ function search(query, docs, opts = {}) {
       return boosted
         .sort((a, b) => (Number(b.score ?? 0) - Number(a.score ?? 0)) ||
           (stampOf(a) < stampOf(b) ? 1 : stampOf(a) > stampOf(b) ? -1 : 0) || cmpText(a.id, b.id))
-        .slice(0, k);
+        .slice(0, kAsk);
     }
   }
   const now = opts.now === void 0 ? Date.now() : opts.now;
@@ -6461,7 +6481,7 @@ function search(query, docs, opts = {}) {
   if (opts.keepBand === true) {
     hitBufDone();
     hotScratchDone();
-    return hits.slice(0, Number.isFinite(k) && k > 0 ? Math.round(k) : hits.length);
+    return hits.slice(0, Number.isFinite(kAsk) && kAsk > 0 ? Math.round(kAsk) : hits.length);
   }
   // [F36] 试过把收口挪到先验之后（让先验拿到完整榜、`band_keep` 开关不动名次），读数会掉：
   // 本地题库 hit@1 1.0000 → 0.9697（F26 那道掉到第 2）、LoCoMo hit@5 0.7420 → 0.7387、
@@ -6469,6 +6489,24 @@ function search(query, docs, opts = {}) {
   // 是**按当前候选集**归一化的，池子变大反而把本地题库那道压下去。所以收口仍在先验之前：
   // 先按档位切尾巴，再在切后的榜上算先验——`probe-gold` G25 因此只钉「集合是档位序的前缀」，
   // 不承诺与全量榜逐位同序（那条更强的说法要拿分数换，量过了，不换）。
+  // [macro-fusion 0.19.0 · F46] 收口前把「被指代的那个版本」在同档内提到前面（理由见 `versionTargetOf`
+  // 上方那段）：只换位置、不动分数，加分与说明仍归收口后那一次 `versionRefPrior`。`band_keep:false`
+  // 的调用方（`memory_search` 默认）也会因此把目标版本带进回执——它本来就该在。
+  const wantVer = opts.versionRef === false ? null : versionTargetOf(docs, query);
+  if (wantVer !== null && hits.length > 1) {
+    const docOf = /* @__PURE__ */ new Map();
+    for (const d of docs) if (d && d.id !== void 0) docOf.set(d.id, d);
+    const isWanted = /* @__PURE__ */ new Set();
+    for (const h of hits) if (versionHitOf(docOf.get(h.id) || h, wantVer.target)) isWanted.add(h);
+    if (isWanted.size > 0 && isWanted.size < hits.length) {
+      const bandKey = (h) => h._band === void 0 ? 0 : Number(h._band);
+      const order = /* @__PURE__ */ new Map();
+      hits.forEach((h, i) => order.set(h, i));
+      hits.sort((a, b) => (bandKey(a) - bandKey(b)) ||
+        (isWanted.has(b) ? 1 : 0) - (isWanted.has(a) ? 1 : 0) ||
+        (Number(b.score ?? 0) - Number(a.score ?? 0)) || (order.get(a) - order.get(b)));
+    }
+  }
   const outHits = trimByBand(hits, k, opts);
   // [macro-fusion 0.6.17] 截断之后再把入选的 k 条水化：整条命中的键序与原来那条字面量一致，
   // 数组本身不动（`trimmed` / `rescueAdded` 挂在数组上的非枚举属性要留着）。
@@ -6517,6 +6555,9 @@ function search(query, docs, opts = {}) {
   if (causalPrior(outHits, docs, query, opts) > 0) sortByBandThenNew(outHits);
   // [macro-fusion 0.19.0 · F42] 版本指代（纯函数路同一条）。
   if (versionRefPrior(outHits, docs, query, opts) > 0) sortByBandThenNew(outHits);
+  // [F46] 版本问句内部按 `VER_POOL` 取过池，出口切回调用方要的 k（别的问句两值相等，这里恒空转）。
+  // `k <= 0` 与缺省同义（全量），别拿负数去改 length——那会抛 RangeError。
+  if (Number.isFinite(kAsk) && kAsk > 0 && outHits.length > kAsk) outHits.length = Math.round(kAsk);
   return outHits;
 }
 // ═══════════════ [macro-fusion 0.5.0 · P1] 换场景检索：词形桥的第二遍 ═══════════════

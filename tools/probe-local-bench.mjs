@@ -48,11 +48,11 @@ const noise = data.noise ?? []
 const nQ = groups.reduce((a, g) => a + (g.qs ?? []).length, 0)
 
 // ── L1 ──
-ok('L1 数据集头与规模：name=zh-local、version≥12、22 组 57 题、known 2 组、noise ≥ 20',
+ok('L1 数据集头与规模：name=zh-local、version≥13、24 组 66 题、known 2 组、noise ≥ 20',
   data.dataset?.name === 'zh-local' &&
-  Number(data.dataset?.version) >= 12 &&
+  Number(data.dataset?.version) >= 13 &&
   String(data.dataset?.note ?? '').length > 20 &&
-  groups.length === 22 && nQ === 57 && known.length === 2 && noise.length >= 20,
+  groups.length === 24 && nQ === 66 && known.length === 2 && noise.length >= 20,
   `${groups.length} 组 / ${nQ} 题 / known ${known.length} / noise ${noise.length}`)
 
 // ── L2 ──
@@ -276,6 +276,28 @@ ok('L8 组内可答：摘掉噪声后每题金标都是 #1（声明桥组只要�
   ok('L12c 版本指代不外溢：不问版本的问句在开关两档下第一名一模一样',
     still.length === 1 && moved.length === 0,
     moved.length > 0 ? moved.map((c) => `${c.q} 换位了`).join(' | ') : '一条对得上')
+}
+// [0.19.0 · F46] 三条以上版本条目时才分方向的 `ver-scale`（0.13.0 … 0.20.0 八条近重复、分数咬死）：
+//   ① 方向必须分叉——「上一版」= 次新 vs-19、「老版本」= 最旧 vs-13、「最新版」= 最大 vs-20；
+//   ② 候选池跟着 k 长，k=5 时最旧那条常落到第 6 名、连分都没算过 → 版本问句内部按 VER_POOL 取池，
+//      出口再切回 k，所以 k=5 也要看见它；③ 阴性对照：`versionRef:false` 时不提权，第一名退回新版。
+{
+  const g = groups.find((x) => x.id === 'ver-scale')
+  const docs = [...(g?.docs ?? []), ...noise]
+  const dirs = [['上一版备份保留几份', 'vs-19', '次新'], ['老版本备份保留几份', 'vs-13', '最旧'], ['最新版备份保留几份', 'vs-20', '最大']]
+  const got = dirs.map(([q, want, name]) => ({ q, want, name, top: engine.search(q, docs, { k: K, ...SEARCH })[0]?.id }))
+  const wrong = got.filter((c) => c.top !== c.want)
+  ok('L12d 三个方向各自对得上：上一版=次新、老版本=最旧、最新版=最大（三档都 #1）',
+    g !== void 0 && wrong.length === 0,
+    wrong.length > 0 ? wrong.map((c) => `${c.name}→${c.top ?? '(空)'} 要 ${c.want}`).join(' | ') : '三条全中')
+  const small = engine.search('老版本备份保留几份', docs, { k: 5, ...SEARCH })
+  ok('L12e k=5 也看得见最旧那条：版本问句内部按 20 取池，出口切回 5，最旧版仍是 #1',
+    small.length === 5 && small[0]?.id === 'vs-13',
+    `k=5 回执 ${small.length} 条，第一名 ${small[0]?.id ?? '(空)'}（要 vs-13）`)
+  const offOld = engine.search('老版本备份保留几份', docs, { k: K, ...SEARCH, versionRef: false })[0]?.id
+  ok('L12f 版本指代的阴性对照：`versionRef:false` 之后「老版本」退回新版（翻位来自这条先验）',
+    offOld !== 'vs-13',
+    `关掉后第一名 ${offOld ?? '(空)'}（不该是 vs-13）`)
 }
 
 console.log(fail === 0 ? `\nALL PASS  probe-local-bench：${pass}/${pass}` : `\nFAIL ${fail} / PASS ${pass}`)
