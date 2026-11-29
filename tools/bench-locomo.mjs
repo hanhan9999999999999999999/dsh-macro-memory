@@ -216,6 +216,9 @@ const STRIP_Q = String(flag('strip-q', ''))
 const STRIP_RE = STRIP_Q ? new RegExp(STRIP_Q, 'gi') : null
 const DENSE_MODE = flag('dense', '') !== ''
 const DENSE_ALL = flag('dense-all', '') !== ''
+const RESCUE_MAX = Number(flag('rescue-max', NaN))
+const RESCUE_COS = Number(flag('rescue-cos', NaN))
+const RESCUE_COVER = Number(flag('rescue-cover', NaN))
 const qtext = (q) => {
   const s = String(q.question ?? '')
   if (!STRIP_RE) return s
@@ -355,7 +358,13 @@ if (DENSE_MODE) {
   proxDf: Number.isFinite(PROX_DF) ? PROX_DF : undefined,
   contextDeep: Number.isFinite(POOL) ? POOL : undefined,
   hop2: HOP2,
-  denseAll: DENSE_ALL }
+  denseAll: DENSE_ALL,
+  // [2026-11-29] 稠密兜底的三道门槛本来就是 opts 可覆盖的（引擎 :15266 / :15187 / :15188），
+  // 这里只是把旋钮接出来——量「救命」改成「补位」值不值得。
+  ...(Number.isFinite(RESCUE_MAX) ? { rescueMax: RESCUE_MAX } : {}),
+  ...(Number.isFinite(RESCUE_COS) ? { rescueCos: RESCUE_COS } : {}),
+  ...(Number.isFinite(RESCUE_COVER) ? { rescueCover: RESCUE_COVER } : {}),
+}
     const __t0 = performance.now()
     let hits = DENSE_MODE ? await Meow.searchHybrid(qtext(q), docs, SEARCH_OPTS) : Meow.search(qtext(q), docs, SEARCH_OPTS)
     latMs.push(performance.now() - __t0)
