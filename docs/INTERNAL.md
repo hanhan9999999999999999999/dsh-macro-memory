@@ -16677,3 +16677,33 @@ for (const g of groups) for (const q of g.qs) {
 **踩坑**：V4 的 `keep: 2` 必须显式传——`archiveVersion` 的默认值是常量 `VERSION_KEEP`，探针不传就永远看不到「删最老」这一步。
 
 **能红**：V2（同版本不重复）坏在「版本比较」；V4 坏在「上限只写索引不删文件」；V7 坏在落点。索引写失败时 `archiveVersion` 回 `error` 而文件仍在——探针不把这个当通过（V1 要求 `archived` 且索引里有那一版）。
+
+### W6 · F55 绝对日期锚（0.20.0）
+
+**病**：问句里点着日子，词法却看不出哪条对话发生在那个日子。LoCoMo 1,531 题里 188 题带显式日期，金标落在该日的 83.7%、落在该月的 83.3%——这是一条不需要模型的信号，之前一直白放着。
+
+**做法**（`vendor/meow-memory/lib/index.js`，插在 `relTimePrior` 之后）：`absDateOf(query)` 只认**绝对日期**三种写法（`8 May, 2023` / `May 8, 2023` / `May 2023`，裸 `in May` 不认，相对时间归 `relTimePrior` 管），`dateAnchorPrior(hits, docs, query, opts)` 用 `relStampOf` 取条目 `updated_at`、按**本地日历**取年月日比对；日命中 `+0.6 · top`、月命中 `+0.3 · top`（`top` = 加分前的榜首分，加成与原本的名次强弱同尺）。挂在两处出口、**在第二跳之前**——`hopTwoPrior` 会把榜首钉死，晚加就白加。
+
+**读数**（k=20，同一份带时间戳的库开/关）：hit@1 0.4788 → 0.4866、hit@5 0.7407 → 0.7590、hit@10 0.8138 → 0.8282、hit@20 0.8622 → 0.8713、MRR 0.5939 → 0.6035；`bench-fold` hit5 p=0、hitK p=0.0013、mrr [0.0051,0.0145]，5/5 同号。**过拟合闸**：带日期 180 题变动 155、不带日期 1,351 题**变动 0**；权重 0.3/0.6/0.9 = 0.4886/0.4866/0.4879（平台区，不是刀锋）。
+
+**没进引擎的三个候选**：查询视图集成（union_max / vote_sum / vote_min 全 ≤ 基线）、语义并集召回（全库编码 83s 只多 5 题）、问句形状惩罚（连金标一起罚——金标里 13.1% 本身就是问句形状）。
+
+**判据**：`tools/probe-date-anchor.mjs` 13 条——无日期问句开/关逐位相同、无时间戳永不加分、`dateAnchor:false` 与权重 0 逐位等于老行为、加的量恰好等于「权重 × 加分前榜首分」（误差 <1e-9）。
+
+**踩坑**：这一版把 `tools/probe-toolsize.mjs` 的整字面量上界从 128,700 抬到 130,300（实测 129,019），`verify.mjs` 里那条**写死旧值的源码断言**必须同步改，否则判据自己判自己红；改 `.mjs` 之后先 `node --check`——`edit` 的 `new_string` 里写成 `\\n` 会落盘成字面反斜杠 n，直接 SyntaxError。
+
+### W6 · F56 重排换 cross-encoder（0.21.0）
+
+**病**：召回率已经够，排序是短板——F55 之后召回侧的先验排到没有新信号，剩下的提升只在第二阶段。
+
+**做法**：发动机侧只留 `crossRerank(hits, docs, query, opts)`（`vendor/meow-memory/lib/index.js:2088`）——读 `opts.rerankScores`（`Map(id→logit)` 或 `(hits,docs)=>Map`），打分 `h.score += w · top · minmax(logit)`。归一放在**批内**：CE logit 的绝对水平跟问句难易挂钩，跨批不可比。没有分数、全同分（`hi==lo`）、`w=0`、`rerank:false` 一律返回 0 且分数逐位不变。模型与运行时全在插件侧 `lib/rerank/`（由 `lib/semantic/` 整目录改名）：`tokenizer.encodePair` 编 `[CLS] q [SEP] d [SEP]` 且**只从文档侧尾巴截断**（问句是被评的对象，切它等于换问题），`runtime.score(pairs)` 批量跑 ORT，`provider` 按 `sha1(query)+sha1(doc)` 缓存，工具层只对**前 100 条**打分（`RERANK_POOL`）。
+
+**模型**：`Xenova/ms-marco-MiniLM-L-6-v2` 的 `model_quantized.onnx` 22.1MB + `vocab.txt`，替掉 F54 的 34MB bge——一支模型、一个旋钮。
+
+**读数**（1,531 题、k=20、`--repeat=1`、两遍法：先取序 → 前 100 条打分 → 带分数重跑）：hit@1 0.4866 → 0.4931、hit@5 0.7590 → 0.7760、hit@10 0.8282 → 0.8361、hit@20 0.8713 → 0.8707（不显著）、MRR 0.6035 → 0.6110；`bench-fold` hit5 Δ+0.017 **p=0.0034**、hit10 Δ+0.0079 p=0.0807、mrr +0.0076 [0.0018,0.0132]，5/5 同号，四条判据全 PASS。`w=0.15` 的依据：0.08/0.15/0.2/0.25/0.4 的 hit@5 是 0.7727/0.7760/0.7701/0.7714/0.7570（0.08–0.25 平台、0.4 才崩），再按对话折半复核——两半最右点分别是 0.08 与 0.15，0.15 落在两半平台内。**代价**：cat3 多跳 hit@1 0.2247 → 0.2022（n=89），金标那轮字面不含答案的题 CE 帮不上。
+
+**离线实验室**（`E:\Temp\ort-probe\ce-rerank.mjs`，30,179 对）：CE 单独 hit@1 +1.31pp（p=0.0029）、叠加 bge 只再多 0.26pp（p=0.67）——所以只留一支模型。
+
+**判据**：`tools/probe-rerank.mjs` 20 条（不需模型、不联网，135ms）——R7 钉「默认 0.15 的公式按公式核」，R19 钉 `encodePair` 的形状与文档侧截断（合成 103 槽词表、maxLen 24 → len=24），R17/R18 钉模型缺失的降级与模型目录优先级。
+
+**踩坑**：①模型我先下到了 `models/…/onnx/model_quantized.onnx` 子目录，`modelReady` 判 false → 那一轮边下边跑，1,531 题全在「模型未就绪」下跑完、读数与关闭档逐位相同（假阴性），模型就位后复跑才对；②`tokenizer.js` 的 `encodePair` 返回 `{inputIds, attentionMask}` 而不是 `input_ids`，`fromVocabText(text, opts)` 不显式传 `{maxLen}` 会退回 256；③`sync-trees` 是 robocopy 只增不删——改名/删除的文件会在装机树里留 5 个孤儿（`lib/semantic/*.js` ×4 + 旧的语义探针（已 git rm）），`doctor` 会报「0 个漂移 / 5 个多余」，要手工清（先备份到 `D:\备份\`）。

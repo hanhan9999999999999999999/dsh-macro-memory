@@ -45,7 +45,9 @@
 import { readFileSync, existsSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
 
 const require = createRequire(import.meta.url)
 const here = fileURLToPath(new URL('.', import.meta.url))
@@ -68,27 +70,33 @@ const VERBOSE = flag('verbose', false) === true
 const CURVE = flag('curve', false) === true
 const CAT5 = flag('cat5', false) === true
 const DUMP_HARD = flag('dump-hard', '')
-// [semantic 0.20.0 · F54] 语义通道的评测接线：`--semantic=<file.json>` 读一支预编码向量
-// （`{"dim":384,"docs":{"<si>|<dia_id>":base64-f32},"queries":{"<si>|<question>":base64-f32}}`），
-// 把 `queryVector` / `vectorOf` 交给 `Meow.search`；`--semantic-alpha=N` 覆盖引擎默认 α=1.0。
-// 不给文件时一个字段都不传 —— 读数必须与引入语义通道之前逐位相同（这条是「默认关」的证据）。
-const SEMANTIC_FILE = flag('semantic', '')
-const SEMANTIC_ALPHA = Number(flag('semantic-alpha', NaN))
-const loadVectors = (path) => {
-  const raw = JSON.parse(readFileSync(path, 'utf8'))
-  const decode = (b64) => {
-    const buf = Buffer.from(b64, 'base64')
-    return new Float32Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.length))
-  }
-  const docs = new Map()
-  for (const [key, b64] of Object.entries(raw.docs ?? {})) docs.set(key, decode(b64))
-  const queries = new Map()
-  for (const [key, b64] of Object.entries(raw.queries ?? {})) queries.set(key, decode(b64))
-  return { dim: raw.dim, docs, queries }
-}
-const VECTORS = SEMANTIC_FILE ? loadVectors(String(SEMANTIC_FILE)) : null
-if (VECTORS) {
-  console.log(`[semantic] ${SEMANTIC_FILE} dim=${VECTORS.dim} docs=${VECTORS.docs.size} queries=${VECTORS.queries.size} alpha=${Number.isFinite(SEMANTIC_ALPHA) ? SEMANTIC_ALPHA : 'engine-default'}`)
+// [rerank 0.21.0 · F56] 重排通道的评测接线：`--rerank=on` 打开真通道（真模型 + 真 provider），
+// `--rerank-model=DIR` 给模型目录，`--rerank-require=DIR` 给装着 onnxruntime-node 的目录，
+// `--rerank-weight=N` 覆盖引擎默认 0.25。
+// 口径是**两遍法**：先用默认 opts 取一遍序，把前 `--rerank-pool` 条交给插件侧 provider 打分，
+// 再带着 `rerankScores` 重跑一次 `Meow.search` —— 与工具层 `memory_search` 的
+// 「取回 → 打分 → crossRerank → 重排」是同一段引擎代码，不是复刻。
+// 不给 `--rerank` 时一个字段都不传 —— 读数必须与引入重排之前逐位相同（这是「默认关」的证据）。
+const RERANK = flag('rerank', 'off') === 'on'
+const RERANK_MODEL = String(flag('rerank-model', ''))
+const RERANK_REQUIRE = String(flag('rerank-require', ''))
+const RERANK_WEIGHT = Number(flag('rerank-weight', NaN))
+const RERANK_POOL = Number(flag('rerank-pool', 100))
+let rerankProvider = null
+if (RERANK) {
+  const { createRerank } = await import(new URL('../lib/rerank/provider.js', import.meta.url).href)
+  const rr = createRerank({
+    modelDir: RERANK_MODEL || undefined,
+    weight: Number.isFinite(RERANK_WEIGHT) ? RERANK_WEIGHT : undefined,
+    requireFrom: RERANK_REQUIRE
+      ? pathToFileURL(join(RERANK_REQUIRE, 'package.json')).href
+      : import.meta.url,
+    memoryHome: join(tmpdir(), 'dsh-bench-rerank'),
+    log: (m) => console.log(m),
+    warn: (m) => console.warn(m),
+  })
+  rerankProvider = rr.provider
+  console.log(`[rerank] ${RERANK_MODEL || rr.modelDir} weight=${rr.status().weight} pool=${RERANK_POOL}`)
 }
 // [macro-memory 0.17.0 · W3] 两个回滚面的量化开关。计划 §1.4 明令「两档各跑一次、差值同框记进
 // docs/EVAL-CLAIMS.md，不许只报开着那一档」——所以这两个参数必须存在，且默认值就是出厂默认值。
@@ -259,7 +267,7 @@ for (const sample of data) {
       if (goldAll.length === 0) continue
       gold = goldAll
     }
-    const hits = Meow.search(String(q.question ?? ''), docs, { k: Math.max(DEPTH, 1), bandKeep: false, expose: EXPOSE, emptyGuard: GUARD, negation: NEGATION, context: CONTEXT, contextWindow: CONTEXT_WINDOW, statement: STATEMENT ? undefined : false, prox: PROX ? undefined : false, order: ORDER ? undefined : false, enum: ENUM ? undefined : false,
+    const SEARCH_OPTS = { k: Math.max(DEPTH, 1), bandKeep: false, expose: EXPOSE, emptyGuard: GUARD, negation: NEGATION, context: CONTEXT, contextWindow: CONTEXT_WINDOW, statement: STATEMENT ? undefined : false, prox: PROX ? undefined : false, order: ORDER ? undefined : false, enum: ENUM ? undefined : false,
       relTime: REL_TIME ? undefined : false, causal: CAUSAL ? undefined : false, versionRef: VER_REF ? undefined : false,
       // [macro-fusion 0.20.0 · F55] 绝对日期锚的回滚面与权重覆盖。
       dateAnchor: DATE_ANCHOR ? undefined : false,
@@ -268,11 +276,17 @@ for (const sample of data) {
   proxAdjW: Number.isFinite(PROX_ADJ) ? PROX_ADJ : undefined,
   proxDf: Number.isFinite(PROX_DF) ? PROX_DF : undefined,
   contextDeep: Number.isFinite(POOL) ? POOL : undefined,
-  // [semantic 0.20.0 · F54] 只在给了 --semantic 时注入；否则 undefined 三个字段都不生效。
-  queryVector: VECTORS ? VECTORS.queries.get(`${si}|${q.question}`) : undefined,
-  vectorOf: VECTORS ? (d) => VECTORS.docs.get(`${si}|${d.id}`) : undefined,
-  semanticAlpha: Number.isFinite(SEMANTIC_ALPHA) ? SEMANTIC_ALPHA : undefined,
-  hop2: HOP2 })
+  hop2: HOP2 }
+    let hits = Meow.search(String(q.question ?? ''), docs, SEARCH_OPTS)
+    // [rerank 0.21.0 · F56] 两遍法：第一遍取序 → 只把前 RERANK_POOL 条交给真 provider 打分 →
+    // 带着分数重跑一次（引擎在尾部 crossRerank 里按批内 min-max 加 `w·top`）。
+    if (RERANK && hits.length > 1) {
+      const pool = hits.slice(0, Math.max(2, RERANK_POOL))
+      const got = await rerankProvider({ query: String(q.question ?? ''), docs, hits: pool })
+      if (got && got.scores && got.scores.size > 0) {
+        hits = Meow.search(String(q.question ?? ''), docs, { ...SEARCH_OPTS, rerank: true, rerankWeight: got.weight, rerankScores: got.scores })
+      }
+    }
     let best = -1
     for (const g of gold) {
       const r = rankOf(hits, g)

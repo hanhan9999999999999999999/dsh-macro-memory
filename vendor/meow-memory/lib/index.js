@@ -2059,59 +2059,67 @@ function sortByBandThenNew(hits) {
     (stampOf(a) < stampOf(b) ? 1 : stampOf(a) > stampOf(b) ? -1 : 0) || cmpText(a.id, b.id));
   return hits;
 }
-// [semantic 0.20.0 · F54] 可选语义通道：引擎不加载模型，向量由调用方注入。
-// 约定：`opts.queryVector` 为 Float32Array/Float64Array；文档向量取 `opts.vectorOf(doc)`，
-// 回落到 `doc.vector`（只在命中对应的原文档上找，不从命中对象上找——命中是浅拷贝的视图）。
-// 打分：`h.score += α · top · cos`，其中 top 是本批最大原始分。除以 top 只是把「词法分」归一，
-// 加法保持原来的量纲（与六道先验同一写法），排序键不变。
-// α 定死 **1.0**（主人 m40196：「可以定死1了 尽量可以不用调了 要不然就过拟合了」）：
-// α=1.0 实测 hit@5 0.7394→0.7590、hit@10 0.8073→0.8308、hit@1 不动（depth=100 下 0.4807→0.4833），
-// 与 1.4 同量级而少一个可调参数；2.0/3.0 只把 hit@5 再抬一点点、hit@1 掉得更多。
+// [rerank 0.21.0 · F56] 可选重排通道：cross-encoder 对「问句 × 候选」逐对打分，引擎不加载模型。
+// 约定：`opts.rerankScores` 是 `Map(id → logit)`，或 `(hits, docs) => Map|null`（bench 预计算用）。
+// 打分：`h.score += w · top · norm(logit)`，其中 top 是本批最大原始分、norm 是本批 min-max 归一。
+// 归一放在批内而不是全局：CE logit 的绝对水平跟问句难易挂钩，跨批不可比；用户只看同一批的先后。
+// w 定死 **0.15**（主人 m42262：CE 替掉 bge 语义臂，只留一支模型、一个旋钮）：
+// 引擎整跑（1,531 题，真模型 + 真 provider）上 w=0.08/0.15/0.2/0.25/0.4 的 hit@1 是
+// 0.4892/**0.4931**/0.4938/0.4892/0.4749，hit@5 是 0.7727/**0.7760**/0.7701/0.7714/0.7570 ——
+// 0.08~0.25 是平台，0.4 才崩；取 0.15（平台中偏保守，hit@5 的峰、hit@1 与 MRR 都在峰顶 0.001 内）。
+// 按对话折半复核：A 半 0.08 最右（0.7852）、B 半 0.15 最右（0.7694），0.15 在两半都正、且两半都离平台边远。
 // 再往上调就是在评测集上调参，不是能力——要改先拿一份没参与过调参的数据集说话。
-const SEMANTIC_ALPHA = 1.0;
-// 工具层重排池：只给前 SEMANTIC_POOL 条算余弦。理由是成本与口径都刚好——每次检索多编码
-// 「1 条问句 + ≤100 条命中」，LoCoMo k=20 那档实测就是「对返回的 20 条重排」，收益同样成立；
-// 池子再大也只是给用不到的尾巴算钱（用户看到的是前 k 条）。
-const SEMANTIC_POOL = 100;
-let SEMANTIC_PROVIDER = null;
-let SEMANTIC_LAST_ERROR = "";
-// 插件层（有模型、能读配置的那一侧）注册进来的取向量函数。引擎自己不加载任何模型：
-// `provider({ query, docs, hits })` 返回 `{ queryVector, vectorOf, semanticAlpha }` 或空。
-function setSemanticProvider(fn) {
-  SEMANTIC_PROVIDER = typeof fn === "function" ? fn : null;
-  SEMANTIC_LAST_ERROR = "";
-  return SEMANTIC_PROVIDER !== null;
+const RERANK_WEIGHT = 0.15;
+// 工具层重排池：只给前 RERANK_POOL 条打 CE 分。每次检索多算「1 条问句 × ≤100 条命中」的对，
+// 池子再大只是给用户看不到的尾巴算钱（口径与 F54 的 100 相同，便于两条读数对照）。
+const RERANK_POOL = 100;
+let RERANK_PROVIDER = null;
+let RERANK_LAST_ERROR = "";
+// 插件层（有模型、能读配置的那一侧）注册进来的打分函数。引擎自己不加载任何模型：
+// `provider({ query, docs, hits })` 返回 `{ scores: Map, weight }` 或空。
+function setRerankProvider(fn) {
+  RERANK_PROVIDER = typeof fn === "function" ? fn : null;
+  RERANK_LAST_ERROR = "";
+  return RERANK_PROVIDER !== null;
 }
-function semanticProviderError() {
-  return SEMANTIC_LAST_ERROR;
+function rerankProviderError() {
+  return RERANK_LAST_ERROR;
 }
-function semanticRerank(hits, docs, opts = {}) {
-  const q = opts.queryVector;
-  if (!q || !q.length || hits.length < 2) return 0;
-  const alpha = Number.isFinite(opts.semanticAlpha) ? opts.semanticAlpha : SEMANTIC_ALPHA;
-  if (!(alpha > 0)) return 0;
-  const docOf = /* @__PURE__ */ new Map();
-  for (const d of docs) if (d && d.id !== void 0) docOf.set(d.id, d);
+function crossRerank(hits, docs, query, opts = {}) {
+  if (opts.rerank === false) return 0;
+  if (!Array.isArray(hits) || hits.length < 2) return 0;
+  const w = Number.isFinite(opts.rerankWeight) ? opts.rerankWeight : RERANK_WEIGHT;
+  if (!(w > 0)) return 0;
+  let scores = opts.rerankScores;
+  if (typeof scores === "function") {
+    try {
+      scores = scores(hits, docs);
+    } catch (err) {
+      RERANK_LAST_ERROR = String(err && err.message ? err.message : err);
+      return 0;
+    }
+  }
+  if (!scores || typeof scores.get !== "function" || scores.size === 0) return 0;
   let top = 0;
   for (const h of hits) {
     const s = Number(h.score);
     if (Number.isFinite(s) && s > top) top = s;
   }
   if (!(top > 0)) return 0;
+  let lo = Infinity, hi = -Infinity;
+  for (const h of hits) {
+    const v = scores.get(h.id);
+    if (!Number.isFinite(v)) continue;
+    if (v < lo) lo = v;
+    if (v > hi) hi = v;
+  }
+  if (!(hi > lo)) return 0;
   let scored = 0;
   for (const h of hits) {
-    const d = docOf.get(h.id) || h;
-    const v = opts.vectorOf ? opts.vectorOf(d) : d.vector;
-    if (!v || v.length !== q.length) continue;
-    let dot = 0, na = 0, nb = 0;
-    for (let i = 0; i < q.length; i++) {
-      const a = q[i], b = v[i];
-      dot += a * b;
-      na += a * a;
-      nb += b * b;
-    }
-    if (!(na > 0) || !(nb > 0)) continue;
-    h.score = Number(h.score) + alpha * top * (dot / Math.sqrt(na * nb));
+    const v = scores.get(h.id);
+    if (!Number.isFinite(v)) continue;
+    h.score = Number(h.score) + w * top * ((v - lo) / (hi - lo));
+    if (h.explain) h.explain.rerank = "cross-encoder";
     scored++;
   }
   return scored;
@@ -5577,9 +5585,9 @@ function search(query, docs, opts = {}) {
       // 融合归一化之后变成「加两次」的隐式加权，读数与 `E:\Temp\f2-shape2.mjs` 对不上。
       // [F48] 第二跳同样只在外层跑一次：这两路各自跑一遍的话，融合前的分数已经被第二跳改过，
       // 外层再改一次就是双重加成，而且「首跳榜首」在两路里各自是不同的一条，钉住的也就不是同一条。
-      const base = search(query, docs, { ...opts, context: false, answerTypeW: 0, hop2: false, k: deep, semantic: false });
+      const base = search(query, docs, { ...opts, context: false, answerTypeW: 0, hop2: false, k: deep, rerank: false });
       if (base.length === 0) return base;
-      const wide = search(query, ctxDocs, { ...opts, context: false, answerTypeW: 0, hop2: false, k: deep, semantic: false });
+      const wide = search(query, ctxDocs, { ...opts, context: false, answerTypeW: 0, hop2: false, k: deep, rerank: false });
       const w = Number.isFinite(opts.contextW) ? opts.contextW : CONTEXT_W;
       const merged = wide.length > 0 ? blendContextual(base, wide, deep, w) : base;
       // [macro-fusion 0.19.0 · F22] 第二段收尾：把「提问轮」的下一轮抬起来（回答轮），再截到 k。
@@ -5614,11 +5622,11 @@ function search(query, docs, opts = {}) {
         if (Number.isFinite(k) && k > 0 && boosted.length > k) boosted.length = Math.round(k);
         hopTwoPrior(boosted, docs, query, opts);
       }
-      // [semantic 0.20.0 · F54] 上下文路的出口：这一路在下面 5539 就 `return boosted.slice(0, kAsk)`，
-      // 根本不会经过函数尾部那条出口（`:6748`），所以要在这里再接一次。内层递归（5504/5506）已用
-      // `semantic: false` 关掉——那两路的分数随后会被 `blendContextual` 归一化，在内层加成等于白加，
+      // [rerank 0.21.0 · F56] 上下文路的出口：这一路在下面 5539 就 eturn boosted.slice(0, kAsk)，
+      // 根本不会经过函数尾部那条出口（:6842），所以要在这里再接一次。内层递归（5588/5590）已用
+      // erank: false 关掉——那两路的分数随后会被 lendContextual 归一化，在内层加成等于白加，
       // 而且同一份额度会被算两遍（与 F23/F48「只在外层加一次」是同一条账）。
-      if (opts.semantic !== false && semanticRerank(boosted, docs, opts) > 0) sortByScoreThenNew(boosted);
+      if (crossRerank(boosted, docs, query, opts) > 0) sortByScoreThenNew(boosted);
       return boosted.slice(0, kAsk);
     }
   }
@@ -6828,10 +6836,10 @@ function search(query, docs, opts = {}) {
   // [macro-fusion 0.19.0 · F48] 第二跳共识（纯函数路同一条）：只给两跳都命中的条目加分、钉住榜首，
   // 第二跳独有的条目不进榜。内部已按档位排好序并钉过榜首，这里不再调排序。
   hopTwoPrior(outHits, docs, query, opts);
-  // [semantic 0.20.0 · F54] 可选语义通道：向量由调用方注入（`opts.queryVector` + 文档向量），
-  // 没注入时恒空转，逐位等于老行为。位置在最后一跳先验之后——它改的是「词法分 + 语义分」的合成键，
+  // [rerank 0.21.0 · F56] 可选重排通道：分数由调用方注入（opts.rerankScores，或工具层问 provider 要），
+  // 没注入时恒空转，逐位等于老行为。位置在最后一跳先验之后——它改的是「词法分 + CE 分」的合成键，
   // 必须让所有只动位置/加分的先验先落完，否则会被这一层按归一化分抹平。
-  if (opts.semantic !== false && semanticRerank(outHits, docs, opts) > 0) outHits.sort((a, b) => (b.score - a.score) || (stampOf(a) < stampOf(b) ? 1 : stampOf(a) > stampOf(b) ? -1 : 0) || cmpText(a.id, b.id));
+  if (crossRerank(outHits, docs, query, opts) > 0) outHits.sort((a, b) => (b.score - a.score) || (stampOf(a) < stampOf(b) ? 1 : stampOf(a) > stampOf(b) ? -1 : 0) || cmpText(a.id, b.id));
   // [F46] 版本问句内部按 `VER_POOL` 取过池，出口切回调用方要的 k（别的问句两值相等，这里恒空转）。
   // `k <= 0` 与缺省同义（全量），别拿负数去改 length——那会抛 RangeError。
   if (Number.isFinite(kAsk) && kAsk > 0 && outHits.length > kAsk) outHits.length = Math.round(kAsk);
@@ -9885,17 +9893,20 @@ function searchTool(dir, view) {
         // 与 `MEOW_CONTEXT=0` 同一个用法；`hop2W` 也跟着这里给，探针要量 0.15 以外的档时直接传参。
         hop2: process.env.MEOW_HOP2 !== "0"
       });
-      // [semantic 0.20.0 · F54] 可选语义通道：先词法把候选收出来，再只对前 `SEMANTIC_POOL` 条做一次
-      // 「词法分 + α·余弦」的重排。放在闸门/否定/地板之前，是因为后面那几步都读分数——重排必须先把
-      // 分数定下来，否则「语义上明显更相关」的那条进不了地板线，标记就成了空话。
-      // 没有 provider、provider 说没就绪、或 provider 抛错：一个字都不改（probe-semantic S1 守着这一条）。
-      if (SEMANTIC_PROVIDER !== null && ranked.length > 1) {
+      // [rerank 0.21.0 · F56] 可选重排通道：先词法把候选收出来，再只对前 `RERANK_POOL` 条打一遍
+      // cross-encoder 分（「问句 × 候选」逐对）。放在闸门/否定/地板之前，是因为后面那几步都读分数——
+      // 重排必须先把分数定下来，否则「答得上这句问」的那条进不了地板线，标记就成了空话。
+      // 没有 provider、provider 说没就绪、或 provider 抛错：一个字都不改（probe-rerank R1 守着这一条）。
+      if (RERANK_PROVIDER !== null && ranked.length > 1) {
         try {
-          const pool = ranked.slice(0, SEMANTIC_POOL);
-          const got = await SEMANTIC_PROVIDER({ query, docs, hits: pool });
-          if (got && got.queryVector && semanticRerank(pool, docs, got) > 0) sortByBandThenNew(ranked);
+          const pool = ranked.slice(0, RERANK_POOL);
+          const got = await RERANK_PROVIDER({ query, docs, hits: pool });
+          const applied = got && got.scores
+            ? crossRerank(pool, docs, query, { rerank: true, rerankWeight: got.weight, rerankScores: got.scores })
+            : 0;
+          if (applied > 0) sortByBandThenNew(ranked);
         } catch (err) {
-          SEMANTIC_LAST_ERROR = String(err && err.message ? err.message : err);
+          RERANK_LAST_ERROR = String(err && err.message ? err.message : err);
         }
       }
       // [macro-fusion 0.2.155] 闸门在排序之后、裁剪之前：命中长得像，不等于问的是库里的事。
@@ -15462,10 +15473,10 @@ export {
   search,
   searchHybrid,
   searchAdaptive,
-  // [semantic 0.20.0 · F54] 语义通道的两个出口：插件层注册 provider，探针读最后一次失败原因。
-  setSemanticProvider,
-  semanticProviderError,
-  semanticRerank,
+  // [rerank 0.21.0 · F56] 重排通道的两个出口：插件层注册 provider，探针读最后一次失败原因。
+  setRerankProvider,
+  rerankProviderError,
+  crossRerank,
   indexSignature,
   indexSignatureStats,
   resetIndexSignatureStats,

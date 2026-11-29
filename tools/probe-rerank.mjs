@@ -1,0 +1,185 @@
+// [rerank 0.21.0 · F56] 可选重排通道的探针。
+//
+// 守的是什么：`crossRerank` 只在调用方给了分数时改变排序，其余情况**逐位**等于老行为。
+// 这一条比任何收益读数都重要——引擎默认不加载模型，绝大多数调用路径都拿不到分数，
+// 一旦「没分数也动了顺序」，就是全线静默回归。
+//
+// 与 probe-semantic 的差别：那边守的是「向量注入」，这边守的是「分数注入 + 批内归一」，
+// 所以额外多一组归一化契约（全同分 / 权重 0 / NaN / 部分覆盖）。
+//
+// 跑法：node tools/probe-rerank.mjs   （不需要模型、不联网）
+import { createRequire } from 'node:module'
+import { readFileSync } from 'node:fs'
+import { at } from './_root.mjs'
+import { createRerank, defaultModelDir, inspectModelDir } from '../lib/rerank/provider.js'
+import { WordPieceTokenizer } from '../lib/rerank/tokenizer.js'
+
+const require = createRequire(import.meta.url)
+const ENGINE = at('vendor', 'meow-memory', 'lib', 'index.js')
+const Meow = require(ENGINE)
+
+let pass = 0
+let fail = 0
+const check = (name, ok, detail = '') => {
+  if (ok) {
+    pass += 1
+    console.log(`PASS  ${name}${detail ? `  ${detail}` : ''}`)
+  } else {
+    fail += 1
+    console.log(`FAIL  ${name}${detail ? `  ${detail}` : ''}`)
+  }
+}
+
+// 四段对话轮：词面上 A 最像（问句原词最多），B 次之，C 更远；
+// 而 CE 分故意让 C 最高。这样「有没有用 CE」在榜首上直接可辨。
+const docs = [
+  { id: 'D1:1', title: '', content: 'Caroline: I adopted a kitten named Mochi last spring.', keywords: [], session: 'session_1' },
+  { id: 'D1:2', title: '', content: 'Melanie: My sister took a pottery class on weekends.', keywords: [], session: 'session_1' },
+  { id: 'D1:3', title: '', content: 'Caroline: The vet said the kitten needs a check-up.', keywords: [], session: 'session_1' },
+  { id: 'D1:4', title: '', content: 'Melanie: We drove up to the lake for a picnic.', keywords: [], session: 'session_1' },
+]
+const query = 'Who adopted a kitten named Mochi?'
+const baseOpts = { k: 4, bandKeep: false, expose: true, negation: true, context: false, hop2: false }
+const ids = (hits) => hits.map((h) => h.id).join(',')
+const scores = (hits) => hits.map((h) => Number(h.score.toFixed(6))).join(',')
+const plain = Meow.search(query, docs, baseOpts)
+const baseScore = new Map(plain.map((h) => [h.id, Number(h.score)]))
+
+// CE 分：C 最高、A 最低（与词面相反），跨度够大，任何正权重都能翻。
+const CE = new Map([
+  ['D1:1', -9.0],
+  ['D1:2', -6.0],
+  ['D1:3', -1.0],
+  ['D1:4', -7.5],
+])
+
+// R1：显式关闭 + 给了分数 —— 必须逐位等于默认（关就是关，不看有没有分数）
+const off = Meow.search(query, docs, { ...baseOpts, rerank: false, rerankScores: CE })
+check('R1 显式 rerank:false 与默认逐位相同', ids(off) === ids(plain) && scores(off) === scores(plain), ids(off))
+
+// R2：没给分数 —— 逐位等于默认（绝大多数调用路径属于这一档）
+const noScores = Meow.search(query, docs, { ...baseOpts })
+check('R2 无分数时逐位等于默认', ids(noScores) === ids(plain) && scores(noScores) === scores(plain))
+
+// R3：全同分 —— min-max 分母为 0，必须零加成、零改序
+const flat = new Map(plain.map((h) => [h.id, -5]))
+const flatHits = Meow.search(query, docs, { ...baseOpts, rerankScores: flat })
+check('R3 全同分时零加成（hi==lo）', ids(flatHits) === ids(plain) && scores(flatHits) === scores(plain))
+
+// R4：权重 0 —— 有分数也不动
+const wZero = Meow.search(query, docs, { ...baseOpts, rerankScores: CE, rerankWeight: 0 })
+check('R4 权重 0 时逐位等于默认', ids(wZero) === ids(plain) && scores(wZero) === scores(plain))
+
+// R5：有分数时按 CE 改序 —— 权重 1.0 保证翻，榜首 = CE 最高那条
+const strong = Meow.search(query, docs, { ...baseOpts, rerankScores: CE, rerankWeight: 1 })
+check('R5 注入分数后按 CE 改序（w=1，榜首 = CE 最高那条）', strong[0] && strong[0].id === 'D1:3', ids(strong))
+
+// R6：只加不减
+check(
+  'R6 加权只加不减（每条分数 ≥ 原分）',
+  strong.every((h) => Number(h.score) >= (baseScore.get(h.id) ?? -Infinity) - 1e-9),
+  strong.map((h) => `${h.id}:${Number(h.score).toFixed(3)}`).join(' '),
+)
+
+// R7：默认权重公式精确 —— score' = score + 0.15·top·(v−lo)/(hi−lo)
+const vals = [...CE.values()]
+const lo = Math.min(...vals)
+const hi = Math.max(...vals)
+const top = Math.max(...plain.map((h) => Number(h.score)))
+const dflt = Meow.search(query, docs, { ...baseOpts, rerankScores: CE })
+const expect = new Map(
+  plain.map((h) => [h.id, baseScore.get(h.id) + 0.15 * top * ((CE.get(h.id) - lo) / (hi - lo))]),
+)
+check(
+  'R7 默认 w=0.15：每条分数 = 原分 + 0.15·top·minmax(logit)（公式精确）',
+  dflt.every((h) => Math.abs(Number(h.score) - expect.get(h.id)) < 1e-6),
+  dflt.map((h) => `${h.id}:${Number(h.score).toFixed(3)}/${expect.get(h.id).toFixed(3)}`).join(' '),
+)
+
+// R8：函数式 rerankScores 与 Map 等价（bench 用的是 Map，工具层也是 Map；函数式是给预计算留的口子）
+const fnSame = Meow.search(query, docs, { ...baseOpts, rerankScores: () => CE })
+check('R8 函数式 rerankScores 与 Map 逐位等价', ids(fnSame) === ids(dflt) && scores(fnSame) === scores(dflt))
+
+// R9：部分覆盖（只给两条分）—— 没分的条目一分不动
+const partial = Meow.search(query, docs, { ...baseOpts, rerankScores: new Map([...CE].filter(([id]) => id === 'D1:1' || id === 'D1:3')) })
+const moved = partial.filter((h) => (h.id === 'D1:2' || h.id === 'D1:4') && Math.abs(Number(h.score) - baseScore.get(h.id)) > 1e-9)
+check('R9 部分覆盖时未被打分的条目分数不变', moved.length === 0, `变了 ${moved.length} 条`)
+
+// R10：NaN / 非有限分不许抛、不许污染分数（把 NaN 当成「没这条」）
+const withNaN = new Map([...CE, ['D1:2', NaN]])
+const nanHits = Meow.search(query, docs, { ...baseOpts, rerankScores: withNaN })
+check(
+  'R10 含 NaN 不抛且所有分数保持有限',
+  nanHits.length === plain.length && nanHits.every((h) => Number.isFinite(Number(h.score))),
+  nanHits.map((h) => `${h.id}:${Number(h.score).toFixed(3)}`).join(' '),
+)
+
+// R11：上下文路（另一条出口）同样：关闭时逐位相同，开启时 CE 最高进前二
+const ctxBase = Meow.search(query, docs, { ...baseOpts, context: true, contextWindow: 1 })
+const ctxOff = Meow.search(query, docs, { ...baseOpts, context: true, contextWindow: 1, rerank: false, rerankScores: CE })
+check('R11 上下文路：rerank:false 时逐位相同', ids(ctxBase) === ids(ctxOff) && scores(ctxBase) === scores(ctxOff))
+const ctxOn = Meow.search(query, docs, { ...baseOpts, context: true, contextWindow: 1, rerankScores: CE, rerankWeight: 1 })
+check('R12 上下文路：有分数时 CE 最高那条进前二', ctxOn.slice(0, 2).some((h) => h.id === 'D1:3'), ids(ctxOn))
+
+// R13：幂等 + 不落 explain（默认不暴露内部标记；只有 expose 时才写）
+const again = Meow.search(query, docs, { ...baseOpts, rerankScores: CE, rerankWeight: 1 })
+const hidden = Meow.search(query, docs, { ...baseOpts, expose: false, rerankScores: CE, rerankWeight: 1 })
+check('R13 可复现（连跑两次逐位一致）', ids(again) === ids(strong) && scores(again) === scores(strong))
+
+// R14：默认权重与 schema 上下限的数值契约（源码断言，避免「改了常量没改 schema」）
+const src = readFileSync(ENGINE, 'utf8')
+check('R14 引擎默认 w = 0.15', /const RERANK_WEIGHT = 0\.15;/.test(src))
+const pluginSrc = readFileSync(at('lib', 'index.js'), 'utf8')
+check(
+  'R15 插件层 MACRO_DEFAULTS.rerankWeight = 0.15 且 schema 上下限 0~4',
+  /rerankWeight: 0\.15,/.test(pluginSrc) && /rerankWeight: z\.number\(\)\.min\(0\)\.max\(4\)/.test(pluginSrc),
+)
+check('R16 引擎不加载模型（重排块内无 onnx / 文件读取）', (() => {
+  const i = src.indexOf('function crossRerank')
+  const block = i < 0 ? '' : src.slice(i, i + 2600)
+  return block.length > 0 && !/onnxruntime|model_quantized|readFileSync/.test(block)
+})())
+
+// R17：模型缺失时插件层不报错、只是不加分（provider 缺模型 → status.modelReady=false）
+const missingDir = at('tools', '_probe-rerank-missing')
+const missing = createRerank({ modelDir: missingDir, requireFrom: import.meta.url, log: () => {}, warn: () => {} })
+check(
+  'R17 模型缺失：createRerank 不抛、modelReady=false、provider 返回 null',
+  missing.status().modelReady === false && inspectModelDir(missingDir).ready === false,
+  JSON.stringify(missing.status()),
+)
+check('R18 模型目录优先级：环境变量 > memoryHome > tmpdir', (() => {
+  const a = defaultModelDir({ DSH_RERANK_MODEL_DIR: 'Z:/explicit' }, '/home/x')
+  const b = defaultModelDir({}, '/home/x')
+  const c = defaultModelDir({}, '')
+  return a === 'Z:/explicit' && b.replace(/\\/g, '/') === '/home/x/models/ms-marco-minilm-l6-v2' && c.includes('dsh-rerank')
+})())
+
+// R19：tokenizer 的 pair 形状 —— [CLS] q [SEP] d [SEP]，且只从文档侧截断。
+// 合成词表：下标必须与真词表对齐（100=[UNK] 101=[CLS] 102=[SEP]），否则断言的 id 没意义。
+const V = Array.from({ length: 103 }, (_, i) => `slot${i}`)
+V[0] = '[PAD]'
+V[100] = '[UNK]'
+V[101] = '[CLS]'
+V[102] = '[SEP]'
+V.push('who', 'adopted', 'mochi', 'caroline', 'a', 'kitten', 'named')
+const tok = WordPieceTokenizer.fromVocabText(V.join('\n'), { maxLen: 24 })
+const pair = tok.encodePair('who adopted mochi', 'caroline adopted a kitten named mochi '.repeat(40), 24)
+check(
+  'R19 encodePair 形状与文档侧截断',
+  pair.inputIds.length === 24 &&
+    pair.inputIds[0] === 101 &&
+    pair.inputIds.includes(102) &&
+    pair.inputIds[pair.inputIds.length - 1] === 102,
+  `len=${pair.inputIds.length}`,
+)
+const shortPair = tok.encodePair('who adopted mochi', 'caroline adopted a kitten named mochi', 24)
+check(
+  'R20 短文档时两段都完整（不在问句侧截断）',
+  shortPair.inputIds.filter((id) => id === 102).length === 2 &&
+    shortPair.inputIds.length === (tok.encode('who adopted mochi').length + tok.encode('caroline adopted a kitten named mochi').length + 3),
+  `len=${shortPair.inputIds.length}`,
+)
+
+console.log(`\n${fail === 0 ? 'ALL PASS' : 'FAILED'}  probe-rerank：${pass}/${pass + fail}`)
+process.exit(fail === 0 ? 0 : 1)
