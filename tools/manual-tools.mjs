@@ -61,6 +61,12 @@ export const MANUAL_TOOLS = [
     why: '仓库改名时的一次性连带改写（package.json 的 repository/homepage/bugs、两份市场索引里的 github 地址、描述里的 npx 写法）；默认只体检不写盘，--apply 才写，写前先 git ls-remote 探新地址，探不到要 --force',
   },
   {
+    file: 'tools/audit-priors.mjs',
+    smoke: true,
+    args: ['--bench=local'],
+    why: '留一审计（F53）：把每道先验单独关掉、与默认档做配对 McNemar，中文档跑十档约 10s；它只产表，判定与地板由 probe-local-bench 钉着，没有自己的裁决',
+  },
+  {
     file: 'tools/bench-locomo.mjs',
     smoke: false,
     why: '英文独立量尺：数据集（LoCoMo locomo10.json）在仓库外，没有 --data 时按设计 exit=2 打用法——自动冒烟必然报「跑不起来」，与脚本好坏无关',

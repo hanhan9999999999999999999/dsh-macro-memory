@@ -13,7 +13,7 @@
 //   node tools/bench-local.mjs --k=3 --verbose
 //   node tools/bench-local.mjs --group=ver-history
 //   node tools/bench-local.mjs --json
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { dirname, join, resolve } from 'node:path'
 
@@ -29,6 +29,31 @@ const K = Number(arg('k', 5))
 const ONLY = arg('group', '')
 const JSON_OUT = flag('json')
 const VERBOSE = flag('verbose') || Boolean(ONLY)
+const ROWS_OUT = arg('rows', '')
+// [macro-fusion 0.19.0 · F53] 留一审计的开关面：与 `bench-locomo` 同名同义（`--<名>=on|off`，默认 on）。
+// 关掉某一道先验时给引擎传 `false`（F52 补齐的八道硬关），所以这里量的是「这道先验本身」，
+// 不是「把它的权重调小」。中文题库是这五道中文专用先验（order / enum / rel-time / causal /
+// version-ref）唯一能落到实处的尺子——LoCoMo 的问句是英文，它们的闸根本不开（见 bench/README.md）。
+const ONOFF = (name, dflt) => {
+  const v = arg(name, dflt)
+  if (v === 'on') return true
+  if (v === 'off') return false
+  console.error(`--${name} 只认 on / off，收到：${JSON.stringify(v)}`)
+  process.exit(2)
+}
+const PRIOR = {
+  statement: ONOFF('statement', 'on'),
+  prox: ONOFF('prox', 'on'),
+  order: ONOFF('order', 'on'),
+  enum: ONOFF('enum', 'on'),
+  hop2: ONOFF('hop2', 'on'),
+  context: ONOFF('context', 'on'),
+  negation: ONOFF('negation', 'on'),
+  relTime: ONOFF('rel-time', 'on'),
+  causal: ONOFF('causal', 'on'),
+  versionRef: ONOFF('version-ref', 'on'),
+}
+const OFF = (on) => (on ? undefined : false)
 
 const Meow = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
 const engine = Meow.default ?? Meow
@@ -37,17 +62,35 @@ const data = JSON.parse(readFileSync(DATA, 'utf8'))
 // 的窗口必须相对一个固定时刻算，否则同一份题今天算「昨天」、明天就算「前天」，读数会随日历漂。
 // 没给 `now` 的旧数据集行为不变（引擎自己取 Date.now()）。
 const NOW = data.dataset?.now ? Date.parse(data.dataset.now) : NaN
-const SEARCH = { ...(Number.isFinite(NOW) ? { now: NOW } : {}) }
+const SEARCH = {
+  ...(Number.isFinite(NOW) ? { now: NOW } : {}),
+  statement: OFF(PRIOR.statement),
+  prox: OFF(PRIOR.prox),
+  order: OFF(PRIOR.order),
+  enum: OFF(PRIOR.enum),
+  hop2: OFF(PRIOR.hop2),
+  context: OFF(PRIOR.context),
+  negation: OFF(PRIOR.negation),
+  relTime: OFF(PRIOR.relTime),
+  causal: OFF(PRIOR.causal),
+  versionRef: OFF(PRIOR.versionRef),
+}
 
 const rankOf = (hits, id) => {
   for (let i = 0; i < hits.length; i += 1) if (hits[i].id === id) return i
   return -1
 }
-const runGroup = (g) => {
+const flat = []
+const runGroup = (g, record = false) => {
   const rows = []
   const docs = [...g.docs, ...(data.noise ?? [])]
   for (const q of g.qs) {
     const hits = engine.search(String(q.q), docs, { k: Math.max(K, 1), ...SEARCH })
+    // 逐题行（`--rows=`）：与 bench-locomo 同形（s / q / ids / gold），bench-fold 只读这两项，
+    // 所以中文题库和 LoCoMo 能共用同一把配对检验尺子。多跳题没有单一 gold，`gold` 记 `need`
+    // 整组——它在 `hit@k` 上等价于「任一条进池」，真正的「全都要进」由 `rec` 那一列看。
+    // 只记计分题（`known` 那两段是已知接不上的靶子，混进来会让每档都固定少一题）。
+    if (record) flat.push({ s: flat.length, c: g.id, q: String(q.q), ids: hits.map((h) => h.id), gold: q.gold ?? q.need })
     // 多跳题：`need` 列两条以上，**每一条都要进前 k** 才算答上（一条答案要两条记忆拼）。
     if (Array.isArray(q.need)) {
       const got = hits.slice(0, Math.max(K, 1)).map((h) => h.id)
@@ -69,7 +112,7 @@ const groups = (data.groups ?? []).filter((g) => !ONLY || g.id === ONLY)
 const known = (data.known ?? []).filter((g) => !ONLY || g.id === ONLY)
 
 const scored = []
-for (const g of groups) scored.push({ id: g.id, note: g.note, rows: runGroup(g) })
+for (const g of groups) scored.push({ id: g.id, note: g.note, rows: runGroup(g, true) })
 const gaps = []
 for (const g of known) gaps.push({ id: g.id, note: g.note, rows: runGroup(g) })
 
@@ -113,4 +156,18 @@ if (JSON_OUT) {
       if (VERBOSE) for (const r of g.rows) console.log(`   ${r.rank === null ? 'miss' : '#' + r.rank}  ${r.q}${r.missing?.length ? `（缺 ${r.missing.join(',')}）` : ''}`)
     }
   }
+}
+
+if (ROWS_OUT) {
+  const out = {
+    tool: 'bench-local-rows',
+    version: 1,
+    dataset: data.dataset?.name ?? 'zh-local',
+    k: K,
+    params: Object.fromEntries(Object.entries(PRIOR)),
+    n: flat.length,
+    rows: flat,
+  }
+  writeFileSync(resolve(ROWS_OUT), JSON.stringify(out), 'utf8')
+  console.error(`已写出 ${flat.length} 条逐题行 → ${ROWS_OUT}`)
 }

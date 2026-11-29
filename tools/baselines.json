@@ -99,7 +99,7 @@
     "tools/probe-negation.mjs": 17,
     "tools/probe-context.mjs": 60,
     "tools/probe-mac.mjs": 27,
-    "tools/probe-local-bench.mjs": 22,
+    "tools/probe-local-bench.mjs": 25,
     "tools/probe-hop.mjs": 8,
     "tools/probe-fold.mjs": 8
   },
@@ -200,7 +200,7 @@
     "tools/probe-negation.mjs": 5748,
     "tools/probe-context.mjs": 244,
     "tools/probe-mac.mjs": 97,
-    "tools/probe-local-bench.mjs": 310,
+    "tools/probe-local-bench.mjs": 1400,
     "tools/probe-hop.mjs": 114,
     "tools/probe-fold.mjs": 452
   },

@@ -105,6 +105,12 @@ const ORDER = ONOFF('order', 'on')
 // 枚举词（哪些/分别/各），LoCoMo 的问句是英文，两档本应逐位相同——这条开关就是用来量
 // 「本应」到底成不成立。
 const ENUM = ONOFF('enum', 'on')
+// [macro-fusion 0.19.0 · F53] P1 留一审计的三个回滚面（默认 on）。F52 之前这三道先验只能靠
+// 数值旋钮间接关（relW:0 / causalW:0 / versionRefW:0），量不清「关掉它」与「权重调小」的差别；
+// 硬关到位后每道先验都能单独摘掉，逐道跑一次就能读出各自的边际贡献。
+const REL_TIME = ONOFF('rel-time', 'on')
+const CAUSAL = ONOFF('causal', 'on')
+const VER_REF = ONOFF('version-ref', 'on')
 // F26 三根旋钮（只给网格用，出厂值就在引擎常量里）：0 表示这一项不参与。
 const PROX_RARE = Number(flag('prox-rare', NaN))
 const PROX_ADJ = Number(flag('prox-adj', NaN))
@@ -211,7 +217,8 @@ for (const sample of data) {
       if (goldAll.length === 0) continue
       gold = goldAll
     }
-    const hits = Meow.search(String(q.question ?? ''), docs, { k: Math.max(DEPTH, 1), bandKeep: false, expose: EXPOSE, emptyGuard: GUARD, negation: NEGATION, context: CONTEXT, contextWindow: CONTEXT_WINDOW, statementW: STATEMENT ? undefined : 1, prox: PROX ? undefined : false, order: ORDER ? undefined : false, enum: ENUM ? undefined : false,
+    const hits = Meow.search(String(q.question ?? ''), docs, { k: Math.max(DEPTH, 1), bandKeep: false, expose: EXPOSE, emptyGuard: GUARD, negation: NEGATION, context: CONTEXT, contextWindow: CONTEXT_WINDOW, statement: STATEMENT ? undefined : false, prox: PROX ? undefined : false, order: ORDER ? undefined : false, enum: ENUM ? undefined : false,
+      relTime: REL_TIME ? undefined : false, causal: CAUSAL ? undefined : false, versionRef: VER_REF ? undefined : false,
   proxRareW: Number.isFinite(PROX_RARE) ? PROX_RARE : undefined,
   proxAdjW: Number.isFinite(PROX_ADJ) ? PROX_ADJ : undefined,
   proxDf: Number.isFinite(PROX_DF) ? PROX_DF : undefined,

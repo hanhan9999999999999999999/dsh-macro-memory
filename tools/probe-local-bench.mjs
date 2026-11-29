@@ -7,7 +7,7 @@
 // 所以这里既查结构，也钉住读数地板：核心 hit@1 ≥ 0.80、每组 hit@5 全中。
 // 只钉地板不钉逐位相等：题库会长，读数会涨，钉死逐位会让每次加题都红。
 //
-// 查的十二件事（L1–L12）：
+// 查的二十五件事（L1–L15，带 b/c 展开）：
 //   L1 数据集头（名字/版本/note）与规模（组数、题数、known 组数）
 //   L2 id 全局唯一、每个 gold 在自己组里可达
 //   L3 核心读数地板 + 每组 hit@5 全中（k=5）
@@ -21,8 +21,14 @@
 //   L10 相对时间窗口（F38）：五个相对词各命中自己那天；关掉 relTime 后「上个月」不再命中
 //   L11 因果意图（F40）：问「为什么」时讲缘由的那条第一；关掉 causal 回落；不问缘由的不外溢
 //   L12 版本相对指代（F42）：问「上一版 / 最新版」时版本号对得上的那条第一；关掉 versionRef 回落；不问版本的不外溢
+//       三个方向分叉、k=5 也看得见最旧那条（L12d–L12f，F46）
+//   L13 相对时间三档（F47）：六题各命中自己那条、关掉 relTime 后回落、换写法也认（L13b/L13c）
+//   L14 留一审计的行口（F53）：`bench-local --rows=` 吐 72 条计分题、字段与 bench-fold 同形、params 十项
+//   L15 审计接线（F53）：十档开关都在 bench-local 上（L15）；audit-priors 复用 compareRows 且被账本登记（L15b）
 import { root as ROOT } from './_root.mjs'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -323,6 +329,49 @@ ok('L8 组内可答：摘掉噪声后每题金标都是 #1（声明桥组只要�
   ok('L13c 换写法也认：「两个星期前」与「2 周前」落到同一条（认的是窗口，不是字面）',
     alt === 'rs-w2',
     `换写法后第一名 ${alt ?? '(空)'}（要 rs-w2）`)
+}
+
+// [0.19.0 · F53] 留一审计的接线：`bench-local --rows=` 必须真的吐出 bench-fold 认的行
+// （`s` / `q` / `ids` / `gold`），且只吐计分题（72 条，不含 known 那两段）；十档开关的名字
+// 必须都在——这套东西掉一个，`tools/audit-priors.mjs` 就会静默退化成「每档都零差异」，
+// 而零差异恰恰是最容易被误读成「先验没用」的读数。
+{
+  const tmp = mkdtempSync(join(tmpdir(), 'macro-bench-rows-'))
+  const out = join(tmp, 'rows.json')
+  const r = spawnSync(process.execPath, [join(ROOT, 'tools', 'bench-local.mjs'), `--rows=${out}`], { cwd: ROOT, stdio: 'ignore' })
+  let rows = []
+  let head = {}
+  try {
+    const parsed = JSON.parse(readFileSync(out, 'utf8'))
+    rows = parsed.rows ?? []
+    head = parsed
+  } catch {
+    rows = []
+  }
+  const shape = rows[0] ?? {}
+  ok('L14 `bench-local --rows=` 吐 bench-fold 认的行：72 条计分题（不含 known）、字段 s/q/ids/gold 齐、params 十项',
+    r.status === 0 &&
+      head.tool === 'bench-local-rows' &&
+      head.n === 72 && rows.length === 72 &&
+      ['s', 'q', 'ids', 'gold'].every((key) => key in shape) &&
+      Array.isArray(shape.ids) && Array.isArray(shape.gold) &&
+      Object.keys(head.params ?? {}).length === 10,
+    `exit=${r.status} n=${rows.length} params=${Object.keys(head.params ?? {}).length}`)
+  rmSync(tmp, { recursive: true, force: true })
+  const benchSrc = read('tools/bench-local.mjs')
+  const switches = ['statement', 'prox', 'order', 'enum', 'hop2', 'context', 'negation', 'rel-time', 'causal', 'version-ref']
+  const missing = switches.filter((name) => !benchSrc.includes(`ONOFF('${name}', 'on')`))
+  ok('L15 十档开关都在 bench-local 上（漏一档，那种先验的边际贡献就永远量不到）',
+    missing.length === 0,
+    missing.length > 0 ? `缺：${missing.join('、')}` : '十档齐')
+  const auditSrc = read('tools/audit-priors.mjs')
+  const manual = read('tools/manual-tools.mjs')
+  ok('L15b 审计工具在位且被账本登记：audit-priors 复用 compareRows、两档都列了先验、manual-tools 有它',
+    /from '\.\/bench-fold\.mjs'/.test(auditSrc) &&
+      /compareRows\(/.test(auditSrc) &&
+      /local: \{/.test(auditSrc) && /locomo: \{/.test(auditSrc) &&
+      /tools\/audit-priors\.mjs/.test(manual),
+    `compareRows=${/compareRows\(/.test(auditSrc)} 账本=${/tools\/audit-priors\.mjs/.test(manual)}`)
 }
 
 console.log(fail === 0 ? `\nALL PASS  probe-local-bench：${pass}/${pass}` : `\nFAIL ${fail} / PASS ${pass}`)

@@ -16151,6 +16151,30 @@ score += 0.25 × 榜首分      // ANSWER_TYPE_W = 0.25，用榜首分做单位
 
 **踩的坑**：第一版只从 `docs` 建 id→正文的 Map，纯函数调用方只给 `hits` 时全员被跳过（Q1 报 `plan 10 / list 10`，一分没加）。改成「Map 里没有就退回 hit 自己」，与 `proximityPrior` 读 `h.content` 的口径对齐。
 
+### F53 · 留一审计（P1）：十道先验逐个摘掉，量它自己挣了什么（0.19.0）
+
+**一句话**：F52 补齐八道硬关之后，第一次能「整段摘掉一道先验」；于是把反方向的问句补上——不是「加上它读数没变差」，而是「拿掉它，会少什么」。
+
+**两把尺子各按自己的主指标判**：中文档 `bench/zh-local.json`（25 组 72 题，k=5）的主指标是 **hit@1**，因为 hit@5 在这批题上恒为 1.0000（72 题里每个金标都在前 5），拿它判等于拿一把没有刻度的尺子；英文档 LoCoMo 1,531 题、k=20，沿用 hit@5。口径：A = 关掉该先验，B = 默认档，Δ > 0 表示关掉会掉 = 这道先验在这批题上起了作用；α 沿用 F52 的 0.01。
+
+**读数（中文档）**：唯一显著的是 `rel-time`——hit@1 `+0.1250`（0 赢 9 输，p=0.0039），MRR `+0.0847 [0.0366, 0.1394]`，一关就掉 9 题。`version-ref` 掉 4 题但 p=0.125 落在噪声里；`prox` / `order` / `enum` / `causal` 各只压着 1 题（p=1，MRR `+0.0069 [0, 0.0208]`）；`statement` / `hop2` / `context` / `negation` 一题都没动。
+
+**读数（英文档）**：三道有落点，但 p 全远大于 α——`prox` 动 133 题（hit@1 `+0.0111`，17/34，p=0.0241；hit@5 0 赢 0 输，p=1）、`statement` 动 119 题（hit@1 `+0.0033`，20/25，p=0.5515）、`hop2` 动 91 题（hit@5 `+0.0045`，10/17，p=0.2478）。五道中文先验逐位零差异。
+
+**五道零差异是设计如此，不是缺陷**：`ORDER_Q` `vendor/meow-memory/lib/index.js:5067`、`ORDER_DOC` `:5068`、`ENUM_Q` `:5094`、`REL_RECENT_RE` `:5133`、`CAUSAL_ASK_RE` `:5239`、`CAUSAL_DOC_RE` `:5240`、`VER_NEW_RE` `:5277` 认的全是中文词，英文语料里它们本来就不该开火（对应函数 `orderPrior` `:5069`、`enumPrior` `:5106`、`relTimePrior` `:5196`、`causalPrior` `:5242`、`versionRefPrior` `:5321`）。哪天英文档不再零差异，说明闸把中文放进了英文语料——那是缺陷，不是本事。
+
+**为什么结论是「冻结新增先验」而不是「删掉没用的」**：两把尺子的主指标都饱和（中文档 hit@1 = 1.0000；LoCoMo hit@5 即使把三道有刻度的全关掉仍是 0.7413），零差异只能说明**这批题不需要它**——题太容易或语种不对。反过来，唯一 p<0.01 的 `rel-time` 一关就掉 9 题：拿零差异当「没用」的证据，下一步就会删掉真正在干活的那道。所以 P1 的产出是**先把中文题库扩到有刻度余量，再谈加先验**——尺子没有刻度时，加一道和删一道都无法被证伪。
+
+**配套改动**：
+- `tools/bench-locomo.mjs`：`const ENUM = ONOFF('enum','on')`（:107）之后新增 `REL_TIME` / `CAUSAL` / `VER_REF` 三档（注释标 `[macro-fusion 0.19.0 · F53]`），`Meow.search(...)`（:214 起）接成 `relTime: REL_TIME ? undefined : false` 等；`statementW: STATEMENT ? undefined : 1` 改成 `statement: STATEMENT ? undefined : false`（S4b 已证等价；1,531 行逐行 `[s,q,ids,gold,rank]` diff 0，文件级 sha 只因 params 字段不同）。
+- `tools/bench-local.mjs`：新增 `ONOFF` + `PRIOR` 十档（statement / prox / order / enum / hop2 / context / negation / rel-time / causal / version-ref，默认全 on）与 `const OFF = (on) => (on ? undefined : false)`，`SEARCH` 把十档全展开成 opts；新增 `--rows=` 导出逐题行（`{tool:'bench-local-rows',version:1,dataset,k,params,n,rows}`，只读 `s/q/ids/gold` 兼容 `bench-fold`），`runGroup(g, record)` 只给计分组记行——`known` 组不计分，记了会每档固定多一道 miss。
+- 新工具 `tools/audit-priors.mjs`：`PLAN` 两档（local k=5 / primary hit1 / 十先验，locomo k=20 / primary hit5 / 八先验），base 跑一次、每档 off 跑一次（`spawnSync(..., { stdio: 'inherit' })`），逐档 `compareRows(off, base, { k, primary, pAlpha })`，表列 hit@1 / hit@5 / MRR / 判定（`留（关掉显著掉分）` / `无证据`），末行打「有刻度」题数（`hit@1 + hit@K + MRR` 任一掉的题数）；`--reuse` 复用已有行只重算表，`--rows-dir=` 默认 `tmpdir()/macro-audit-rows`。
+- 探针：`tools/probe-local-bench.mjs` 22 → **25** 条——L14（spawn `bench-local --rows=<tmp>`：exit 0、`tool==='bench-local-rows'`、`n===72` 且 rows 72 条、字段齐、params 十项）、L15（十档开关都在 bench-local 源码里）、L15b（audit-priors 的 `compareRows` 接线、`local:` / `locomo:` 两档、且 `tools/manual-tools.mjs` 登记了它——`probe-tools` 要求每个 `tools/*.mjs` 可归类）。L15b 是**接线断言**：新工具没登记就没人跑它，等于没写。
+
+**能红**：L14 红了说明行导出形状变了（`bench-fold` 会读不到 `ids/gold`）；L15 红了说明某档开关被删（那一档的 LOO 静默变成「默认档」，表象是「零贡献」）；L15b 红了说明审计工具脱离账本。`bench/README.md` 的「留一审计（F53）」段同时写明两条命令与两张表，并修掉一处过期门槛（`hit@1 ≥ 0.92` → `0.80`）。
+
+**断言账**：5,391 → **5,394**。
+
 ### F52 · 过拟合治理（P0）：门槛收紧、参数绑定、第八道硬关（0.19.0）
 
 **一句话**：这一版**不动任何读数**（前后逐题行 sha 同为 `3c48c1e40c46`、diff 0），只做三件让「定向拟合」变难的结构改动。
