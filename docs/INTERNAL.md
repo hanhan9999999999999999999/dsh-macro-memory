@@ -16151,6 +16151,22 @@ score += 0.25 × 榜首分      // ANSWER_TYPE_W = 0.25，用榜首分做单位
 
 **踩的坑**：第一版只从 `docs` 建 id→正文的 Map，纯函数调用方只给 `hits` 时全员被跳过（Q1 报 `plan 10 / list 10`，一分没加）。改成「Map 里没有就退回 hit 自己」，与 `proximityPrior` 读 `h.content` 的口径对齐。
 
+### F51 · 必填关卡从一支工具上提到装配层（0.19.0）
+
+**一句话**：F50 只给 `memory_remember` 装了一道预检；「字段整段没发 → 到深处才报一句参数必填」是**一类**问题，八支工具都过同一道协议层，关卡该装在装配处，而不是某一支的身子里。
+
+**为什么一处能管八支**：每个工具定义本身就带 `parameters`（JSON Schema，含 `required`）——这就是现成的清单。`lib/macro/tools.js` 里加 `withRequiredArgs(def)`，`createUnifiedTools` 的返回数组 `.map(withRequiredArgs)`：按 `def.parameters.required` 找值为 `undefined` / `null` 的键，缺就抛「`<name>`：这次调用缺少必填参数 `缺谁`（实收参数：`实收`）。`该补什么`」，一枪不打上游。
+
+**各工具实际要什么**（实测）：`memory_admin` → `action`；`memory_link` → `action`；`memory_project` → `project`；`memory_read` → `id`；`memory_remember` → `content` / `project` / `keywords` / `importance`；`memory_update` → `id`（`lib/macro/defs/update.js:66`；同文件 `:24` 那条 `required: ['find']` 是**嵌套子 schema**，不是工具级）；`memory_search` / `memory_dream` 无必填。关卡真正补到的是 `memory_read` / `memory_project` / `memory_update` 这三支——其余四支原本就有自己的话术。
+
+**给 `memory_link` 让路**（`GATE_SKIP`）：它缺参时按 a / b / action 三态点名，比通用文案具体得多。这不是猜的——不加 skip 时 `probe-fusion` 在 `tools/probe-fusion.mjs:4355` 直接抛 `Error: memory_link：这次调用缺少必填参数 action（实收参数：a、b）`，exit 1。通用关卡把更好的话说掉了，所以让路；理由记在 `docs/REJECTED.md` R6。
+
+**单一来源**：`lib/macro/defs/remember.js` 里的 F50 预检删掉，只留两行注释指向 `withRequiredArgs`；`keywords` 那句 8–13 词的指引搬进 `tools.js` 的 `REQUIRED_HINTS`（按 `工具名.键名` 索引，现在只有一条）。
+
+**能红**：`tools/probe-supersede.mjs` 的 S16 改成测真装配面（`createUnifiedTools` + 桩 bridge：`call` 一被调用就抛「不该打上游」、同时计 `calls`），断言含 `缺少必填参数 keywords` / `实收参数` / `content` / `8–13` / `calls === 0`；新增 S17（`memory_update` 缺 `id` 走同一道关）。16 → **17 条**；旁证 `probe-consolidate` 12 条、`probe-fusion`、`probe-tools` 全绿。
+
+**断言账**：5,386 → **5,387**。
+
 ### F50 · 写入前置自证：keywords 漏发不再只回「参数必填」（0.19.0）
 
 **一句话**：`memory_remember` 的 schema 把 `keywords` 列为 required，但协议层不校验它；字段整段没发时，只有 meow 深处报一句「参数必填」，回执里看不出「这次到底收到了什么」，于是重试照样漏。

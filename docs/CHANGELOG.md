@@ -7,7 +7,9 @@
 
 > **0.19.0 里程碑（开发中）**：命中第一次**说得清**——同一条记忆被取上来，回执会交代是哪几个词把它捞上来的。
 >
-> **0.19.0 · F50 写入前置自证（keywords 漏发不再只回「参数必填」）**：2026-11-29 实测里 `memory_remember` 连续 9 次报「keywords 参数必填」，照着重试还是照样漏。翻会话日志（`session.v4.jsonl.zstd` 是多帧 zstd 拼接，要按 `dsh-session-persistence-jsonl/src/zstd.ts` 的 `scanZstdFrames` 逐帧切、逐帧解）才看清：同一会话 723 次调用里前 696 次都带 7–12 个关键词数组，只有最后 9 次整段没发这个字段；归一化（数组 / 逗号串 / JSON 串都收）和桥接（`bridge.call` 直接透传 `execute`）都不丢，丢点在「产出工具参数」那一步。插件侧补的不是兜底猜词，而是**自证**：`createRemember` 在委派前先查 `keywords` 在不在，缺了就把实收键名写进报错（「实收参数：content、project、importance」），一枪上游都不打；空数组与坏形状仍交给 meow 的 `normalizeKeywords` 带 received 报。`probe-supersede` 新增 S16 钉住（先写会红的断言再补实现，红时 `calls=1`、绿时 `calls=0`）。断言 5,385 → **5,386**。
+> **0.19.0 · F51 必填关卡从一支工具上提到装配层**：F50 只给 memory_remember 装了一道预检，可「字段整段没发 → 到深处才报一句参数必填」是**一类**问题，八支工具都过同一道协议层。于是关卡挪到装配处（lib/macro/tools.js 的 withRequiredArgs）：按各工具**自己声明的** parameters.required 查，一处代码管全部，报错统一成「缺了谁 + 实收参数 + 该补什么」；keywords 的 8–13 词指引留在提示表里，memory_link 按 a / b / action 三态点名的措辞留在它自己手里（关卡给 link 让路——实测它的话更具体）。漏发这件事从此只有一份实现。probe-supersede 的 S16 改成测真装配面、新增 S17（memory_update 缺 id 走同一道关），16 → 17 条。断言 5,386 → **5,387**。
+>
+> > **0.19.0 · F50 写入前置自证（keywords 漏发不再只回「参数必填」）**：2026-11-29 实测里 `memory_remember` 连续 9 次报「keywords 参数必填」，照着重试还是照样漏。翻会话日志（`session.v4.jsonl.zstd` 是多帧 zstd 拼接，要按 `dsh-session-persistence-jsonl/src/zstd.ts` 的 `scanZstdFrames` 逐帧切、逐帧解）才看清：同一会话 723 次调用里前 696 次都带 7–12 个关键词数组，只有最后 9 次整段没发这个字段；归一化（数组 / 逗号串 / JSON 串都收）和桥接（`bridge.call` 直接透传 `execute`）都不丢，丢点在「产出工具参数」那一步。插件侧补的不是兜底猜词，而是**自证**：`createRemember` 在委派前先查 `keywords` 在不在，缺了就把实收键名写进报错（「实收参数：content、project、importance」），一枪上游都不打；空数组与坏形状仍交给 meow 的 `normalizeKeywords` 带 received 报。`probe-supersede` 新增 S16 钉住（先写会红的断言再补实现，红时 `calls=1`、绿时 `calls=0`）。断言 5,385 → **5,386**。
 >
 > **0.19.0 · F49 配对尺子（5 折 McNemar）+ 三处结构集成的判定 + 旋钮冻结**：先把「漏在哪」量清楚——1,531 题 miss@20 共 211 题，其中**与金标零词面交集只有 2 题（0.9%）**、弱交集（≤34%）152 题，瓶颈不是召回而是排序；长度也量了（top1 平均 17.3 词对金标 19.0，金标落在 2–20 名的 585 题里只有 35.4% 更长），榜单本来偏短，「长文档压人」不成立；稀有词也量了（575 道未进前 5 的题里榜首稀有度更高 404 题、金标更高 59 题），加权方向相反。
 >

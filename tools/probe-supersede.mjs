@@ -12,12 +12,22 @@
 //
 // 不做的事：不连主人的真库（hits 全是桩）、不看 wall clock（日期是字面量）。
 import { root } from './_root.mjs'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+
+// 沙箱 DSH_HOME：S16/S17 装配的是真工具面（`createUnifiedTools`），而装配会去读
+// `DSH_HOME` 下这个工作区的库——不换到家目录就可能在主人的真库上留东西。桩 bridge
+// 已经保证「一枪不打上游」，这里再断掉路径，两道保险。
+const tmpHome = mkdtempSync(join(tmpdir(), 'macro-supersede-home-'))
+process.env.DSH_HOME = tmpHome
+process.on('exit', () => { try { rmSync(tmpHome, { recursive: true, force: true }) } catch {} })
 
 const sp = await import(pathToFileURL(join(root, 'lib', 'macro', 'supersede.js')).href)
 const rem = await import(pathToFileURL(join(root, 'lib', 'macro', 'defs', 'remember.js')).href)
 const meow = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
+const toolsMod = await import(pathToFileURL(join(root, 'lib', 'macro', 'tools.js')).href)
 
 let pass = 0
 let fail = 0
@@ -258,20 +268,44 @@ const searchesOf = (flow) => flow.calls.filter((c) => c.name === 'memory_search'
   )
 }
 
-// ── S16：缺 keywords 先在本层自证（2026-11-29 实测：连续 9 次调用整段没发这个字段）──
+// ── S16–S17：必填参数在统一关口自证（0.19.0 F51：八支工具共用一份，不是 remember 特判）──
 {
-  const flow = mkFlow({})
-  const tool = rem.createRemember({ flow, config: { consolidate: 'off', autoSupersede: 'off' } })
-  let msg = ''
-  try {
-    await tool.execute({ content: '一句没有关键词的话', project: 'p3', importance: 2 }, {})
-  } catch (err) {
-    msg = String(err?.message ?? err)
+  const bridge = {
+    calls: 0,
+    async call(name) {
+      bridge.calls += 1
+      throw new Error(`不该打上游：${name}`)
+    },
+    has: () => false,
+    get: () => undefined,
   }
+  const tools = toolsMod.createUnifiedTools({ bridge, config: {}, meowDir: () => '.dsh-meow' })
+  const defOf = (name) => tools.find((t) => t.name === name)
+  const caught = async (name, args) => {
+    try {
+      await defOf(name).execute(args, {})
+      return ''
+    } catch (err) {
+      return String(err?.message ?? err)
+    }
+  }
+
+  const msg = await caught('memory_remember', { content: '一句没有关键词的话', project: 'p3', importance: 2 })
   check(
-    'S16 缺 keywords 在本层就拦下：报错列出实收键名，且一枪上游都没打',
-    msg.includes('keywords') && msg.includes('content') && msg.includes('project') && flow.calls.length === 0,
-    `msg=${msg.slice(0, 60)} calls=${flow.calls.length}`,
+    'S16 缺 keywords 在统一关口拦下：说清缺哪个 + 列出实收键名，且一枪上游都没打',
+    msg.includes('缺少必填参数 keywords') &&
+      msg.includes('实收参数') &&
+      msg.includes('content') &&
+      msg.includes('8–13') &&
+      bridge.calls === 0,
+    `msg=${msg.slice(0, 60)} calls=${bridge.calls}`,
+  )
+
+  const msg2 = await caught('memory_update', { content: '改点什么' })
+  check(
+    'S17 同一个关口管别的工具：memory_update 缺 id 也当场说清（没被特判漏掉）',
+    msg2.includes('memory_update') && msg2.includes('缺少必填参数 id') && bridge.calls === 0,
+    `msg=${msg2.slice(0, 60)} calls=${bridge.calls}`,
   )
 }
 
