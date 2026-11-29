@@ -198,7 +198,13 @@ const MIN_BUDGET_MS = 30_000
  * 于是一次超时被记成「断言数回退」。给它一个 90s 的地板：这条线量的是「账本对不对」，
  * 不是「115 个脚本多久跑完」，用耗时漂移去卡它没有意义。
  */
-const BUDGET_FLOOR = { 'tools/probe-tools.mjs': 90_000 }
+/**
+ * 全量跑时的地板：这两支在单独跑是 15s 上下（10s 里 8s 是插件冷启动 + 建库），
+ * 但排在 100 支后面跑时，磁盘与杀软对新临时库的压力会把它们推到 60s 以上——
+ * 连续两轮全量都正好卡在 4× 预算上被杀，而 --only 单跑 3 轮全是 15s。
+ * 4× 那条公式是按「同一台机器同一负载」写的，这里负载差得太多，写死地板。
+ */
+const BUDGET_FLOOR = { 'tools/probe-tools.mjs': 90_000, 'tools/probe-delete.mjs': 180_000, 'tools/probe-evidence.mjs': 180_000 }
 /**
  * 完全没有预算记录的脚本（新加的、或第一次跑）给 3 分钟。
  * 这里踩过：第一版用 20s 下限，直接把自己两支慢脚本（probe-graph 49.7s、param-audit 20.6s）杀了——
@@ -233,7 +239,17 @@ const home = mkdtempSync(join(tmpdir(), 'macro-check-all-'))
  * 现在根只有 tools/_root.mjs 一个出处，cwd 故意给一个无关的空目录：
  * 谁再偷用 cwd，这一支立刻红。
  */
-const neutralCwd = mkdtempSync(join(tmpdir(), 'macro-neutral-cwd-'))
+/**
+ * 每一支单独一个 cwd（0.22.4）。
+ *
+ * 上面那条「无关目录」只解决了一半：目录无关，但**所有支共用同一个**。
+ * 结果 probe-delete 会在里面留下东西，紧接着跑的 probe-evidence 就从 16s 变 180s 超时——
+ * 全量跑连续两轮都正好卡这两支，而 `--only=probe-evidence` 单跑三轮都是 15s。
+ * 实测对照：同 cwd 先跑 delete 再跑 evidence → evidence 卡死；
+ * 两个各自的空 cwd → delete 13.8s、evidence 16s 全绿。
+ * 每支一个新目录，「不依赖 cwd」这条判据一点没松，跨支的污染没有了。
+ */
+const newCwd = () => mkdtempSync(join(tmpdir(), 'macro-cwd-'))
 const t0 = Date.now()
 
 /** 跑一支：预算、超时、断言条数、耗时都按传入的基线算（收敛轮会传刚写盘的新基线）。 */
@@ -242,10 +258,11 @@ const measure = (file, what, bl) => {
   const errFile = join(home, `${file.replace(/[\\/]/g, '_')}.err.log`)
   const fd = openSync(outFile, 'w')
   const fdErr = openSync(errFile, 'w')
+  const stepCwd = newCwd()
   const budget = budgetFor(bl, file)
   const started = Date.now()
   const run = spawnSync(process.execPath, [join(root, file)], {
-    cwd: neutralCwd,
+    cwd: stepCwd,
     // 关键：不用 'pipe'（沙箱下 EPERM）；stdout 与 stderr 各一个文件 fd。
     // 0.6.68 修：两者共用同一个 fd 时，子进程的 stderr（引擎告警、`[macro-memory]` 日志）
     // 会把 stdout 的断言行从中间撕开，`countPass` 收尾数出来就少几条——每跑一次少 3~4 条，
@@ -259,6 +276,8 @@ const measure = (file, what, bl) => {
   })
   closeSync(fdErr)
   closeSync(fd)
+  // 这一支的 cwd 用完就删：留下东西就是下一支的污染源（见 newCwd 上面那段）。
+  try { rmSync(stepCwd, { recursive: true, force: true, maxRetries: 1, retryDelay: 10 }) } catch {}
   const ms = Date.now() - started
   const output = readFileSync(outFile, 'utf8')
   const errText = readFileSync(errFile, 'utf8')

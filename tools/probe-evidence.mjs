@@ -258,8 +258,9 @@ check('E3b 证据数与 memory_link(path) 说的是同一件事', pathOut.includ
 
 // ── 收尾 ────────────────────────────────────────────────────
 console.log(`\n${failures === 0 ? 'ALL PASS' : 'FAILURES'}: ${checks - failures}/${checks}`)
+try { Meow.closeAllDbs?.() } catch {}
 try {
-  rmSync(home, { recursive: true, force: true, maxRetries: 5 })
-  rmSync(stubDir, { recursive: true, force: true, maxRetries: 5 })
+  rmSync(home, { recursive: true, force: true, maxRetries: 1, retryDelay: 10 })
+  rmSync(stubDir, { recursive: true, force: true, maxRetries: 1, retryDelay: 10 })
 } catch {}
 process.exit(failures === 0 ? 0 : 1)

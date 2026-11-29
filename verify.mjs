@@ -1005,7 +1005,10 @@ function makeHostCtx() {
   //    只看代码行不看注释——注释里恰好写着反例（"以前这里写 cwd: root"），
   //    拿整段文本判真假会被自己的说明文绊倒（0.2.23 栽过一次）。
   const optLines = checkAll.split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*|\*\/)/.test(l))
-  const neutral = optLines.some((l) => l.includes('cwd: neutralCwd'))
+  // 0.22.4 起每一支各有自己的空目录（stepCwd = newCwd()），跨支不再共享——
+// 判据仍要求「cwd 是 tmpdir 下的 mkdtemp 目录，不是 root、不是仓库」。
+const neutral = optLines.some((l) => l.includes('cwd: neutralCwd') || /cwd:\s*stepCwd\b/.test(l))
+  && (checkAll.includes("mkdtempSync(join(tmpdir(), 'macro-cwd-')") || checkAll.includes("mkdtempSync(join(tmpdir(), 'macro-neutral-cwd-')"))
   const stillRoot = optLines.some((l) => /cwd:\s*root\b/.test(l))
   check(
     '根: check-all 用中性 cwd 跑每一支（不替被检查者补环境）',
@@ -3611,7 +3614,7 @@ function makeHostCtx() {
   )
   check(
     'search: 尾注与成本账都在薄壳里各拼一次（十几个出口不必各写一遍）',
-    /const notes = modeNotes\(mode\.name, args, flags\)\s*\n\s*const body = notes\.length > 0 \? `\$\{text\}\\n\\n\$\{notes\.join\('\\n'\)\}` : text\s*\n\s*return costTail\(body, \{ budget, flags \}\)/.test(
+    /const notes = modeNotes\(mode\.name, args, flags\)\s*\n\s*let body = notes\.length > 0 \? `\$\{text\}\\n\\n\$\{notes\.join\('\\n'\)\}` : text[\s\S]{0,400}?return costTail\(body, \{ budget, flags \}\)/.test(
       searchSrc,
     ),
     'wrapper',
@@ -3684,8 +3687,8 @@ function makeHostCtx() {
   )
   check(
     'mq: 配置真的接进了检索工具（不是只写在 schema 里）',
-    toolsSrcMq.includes('createSearch({ flow, config, meowDir })') &&
-      searchSrcMq.includes("export function createSearch({ flow, config = {}, meowDir = () => '.dsh-meow' })") &&
+    toolsSrcMq.includes('createSearch({ flow, config, meowDir, rerankState })') &&
+      searchSrcMq.includes("export function createSearch({ flow, config = {}, meowDir = () => '.dsh-meow', rerankState = () => null })") &&
       /const text = await runSearch\(flow, args, exec, flags, budget, config, shorten(?:, \{ config, meowDir \})?\)/.test(searchSrcMq),
     'plumbing',
   )
@@ -3959,7 +3962,7 @@ function makeHostCtx() {
       const kinds = m ? m[1].split(',').map((x) => x.trim().replace(/['"\s]/g, '')).filter(Boolean) : []
       const e = adminSrcHy.match(/kind: \{ type: 'string', enum: \[([^\]]*)\]/)
       const enums = e ? e[1].split(',').map((x) => x.trim().replace(/['"\s]/g, '')).filter(Boolean) : []
-      return kinds.length === 9 && enums.length === 9 && kinds.join(',') === enums.join(',')
+      const refs = /kind: \{ type: 'string', enum: HYGIENE_KINDS/.test(adminSrcHy); return kinds.length === 10 && (refs || (enums.length === 10 && kinds.join(',') === enums.join(',')))
     })(),
     'whitelist-sync',
   )
@@ -4819,7 +4822,7 @@ function makeHostCtx() {
   const fusionSrc64 = readFileSync(join(root, 'tools', 'probe-fusion.mjs'), 'utf8')
   check(
     'hyg: 体检的类别按白名单守，不认识的当场说清「没跑」',
-    adminSrc64.includes("const HYGIENE_KINDS = ['dup', 'stale', 'thin', 'oversize', 'unread', 'orphan', 'selfecho', 'unused', 'inflate']") &&
+    adminSrc64.includes("const HYGIENE_KINDS = ['dup', 'stale', 'thin', 'oversize', 'unread', 'orphan', 'selfecho', 'unused', 'inflate', 'plainkw']") &&
       /function guardHygiene\(args\)/.test(adminSrc64) &&
       /const name = raw\.trim\(\)\.toLowerCase\(\)/.test(adminSrc64) &&
       adminSrc64.includes('if (!HYGIENE_KINDS.includes(name)) {') &&

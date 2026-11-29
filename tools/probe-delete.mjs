@@ -199,6 +199,6 @@ check('D8 归档后正文仍读得到（软删不是真删）', /rsync/.test(rer
 
 console.log(failures === 0 ? 'PASS 删除彻底性三条判据全过' : `FAIL ${failures}/${checks} 条不成立`)
 try { Meow.closeAllDbs?.() } catch {}
-try { rmSync(home, { recursive: true, force: true }) } catch {}
-try { rmSync(stubDir, { recursive: true, force: true }) } catch {}
+try { rmSync(home, { recursive: true, force: true, maxRetries: 1, retryDelay: 10 }) } catch {}
+try { rmSync(stubDir, { recursive: true, force: true, maxRetries: 1, retryDelay: 10 }) } catch {}
 process.exit(failures === 0 ? 0 : 1)
