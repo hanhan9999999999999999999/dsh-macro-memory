@@ -48,11 +48,11 @@ const noise = data.noise ?? []
 const nQ = groups.reduce((a, g) => a + (g.qs ?? []).length, 0)
 
 // ── L1 ──
-ok('L1 数据集头与规模：name=zh-local、version≥13、24 组 66 题、known 2 组、noise ≥ 20',
+ok('L1 数据集头与规模：name=zh-local、version≥14、25 组 72 题、known 2 组、noise ≥ 20',
   data.dataset?.name === 'zh-local' &&
-  Number(data.dataset?.version) >= 13 &&
+  Number(data.dataset?.version) >= 14 &&
   String(data.dataset?.note ?? '').length > 20 &&
-  groups.length === 24 && nQ === 66 && known.length === 2 && noise.length >= 20,
+  groups.length === 25 && nQ === 72 && known.length === 2 && noise.length >= 20,
   `${groups.length} 组 / ${nQ} 题 / known ${known.length} / noise ${noise.length}`)
 
 // ── L2 ──
@@ -298,6 +298,31 @@ ok('L8 组内可答：摘掉噪声后每题金标都是 #1（声明桥组只要�
   ok('L12f 版本指代的阴性对照：`versionRef:false` 之后「老版本」退回新版（翻位来自这条先验）',
     offOld !== 'vs-13',
     `关掉后第一名 ${offOld ?? '(空)'}（不该是 vs-13）`)
+}
+
+// [0.19.0 · F47] 相对时间的周 / 月 / 年三档（`rel-scale`，v14 从 known 提进 core）：
+//   ① 六个相对词各命中自己那条；② `relTime:false` 之后「2 周前」不再指向 rs-w2（阴性对照）；
+//   ③ 同一句话换个写法（「两个星期前」≈「2 周前」）也落到同一条，证明认的是窗口不是字面。
+{
+  const g = groups.find((x) => x.id === 'rel-scale')
+  const docs = [...(g?.docs ?? []), ...noise]
+  const cases = (g?.qs ?? []).map((q) => ({
+    q: String(q.q),
+    want: (q.gold ?? [])[0],
+    top: engine.search(String(q.q), docs, { k: K, ...SEARCH })[0]?.id,
+  }))
+  const bad = cases.filter((c) => c.top !== c.want)
+  ok('L13 相对时间三档：N 周前 / N 个月前 / N 年前 / N 天前各自命中那条，六题全中',
+    g !== void 0 && cases.length === 6 && bad.length === 0,
+    bad.length > 0 ? bad.map((c) => `${c.q}→${c.top ?? '(空)'} 要 ${c.want}`).join(' | ') : '六条全中')
+  const offTop = g === void 0 ? void 0 : engine.search('2 周前那次收口把备份放哪了', docs, { k: K, ...SEARCH, relTime: false })[0]?.id
+  ok('L13b 相对时间的阴性对照：`relTime:false` 之后「2 周前」不再指向 rs-w2（窗口先验起的作​用）',
+    offTop !== void 0 && offTop !== 'rs-w2',
+    `关掉后第一名 ${offTop ?? '(空)'}（不该是 rs-w2）`)
+  const alt = engine.search('两个星期前那次收口把备份放哪了', docs, { k: K, ...SEARCH })[0]?.id
+  ok('L13c 换写法也认：「两个星期前」与「2 周前」落到同一条（认的是窗口，不是字面）',
+    alt === 'rs-w2',
+    `换写法后第一名 ${alt ?? '(空)'}（要 rs-w2）`)
 }
 
 console.log(fail === 0 ? `\nALL PASS  probe-local-bench：${pass}/${pass}` : `\nFAIL ${fail} / PASS ${pass}`)

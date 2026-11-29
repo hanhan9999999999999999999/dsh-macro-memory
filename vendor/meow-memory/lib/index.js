@@ -5121,6 +5121,16 @@ function enumPrior(hits, docs, query, opts = {}) {
 var REL_W = 0.5;
 var REL_DAY = 864e5;
 var REL_RECENT_RE = /最近|刚刚|刚才|最新|上次|上一次/;
+// 「三天前」这种中文数词：只收个位与十位，够用且不会把「十一点前」这类时刻误当日期
+var REL_CN_NUM = { 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
+function relNumOf(raw) {
+  const s = String(raw ?? "");
+  if (/^\d+$/.test(s)) return Number(s);
+  if (s.length === 1) return REL_CN_NUM[s] ?? 0;
+  if (s.length === 2 && s[0] === "十") return 10 + (REL_CN_NUM[s[1]] ?? 0);
+  if (s.length === 2 && s[1] === "十") return (REL_CN_NUM[s[0]] ?? 0) * 10;
+  return 0;
+}
 function relWindowOf(query, now) {
   const q = String(query ?? "");
   const d = new Date(now);
@@ -5142,10 +5152,28 @@ function relWindowOf(query, now) {
   if (/本月|这个月/.test(q)) return { from: monthStart, to: new Date(y, m + 1, 1).getTime(), why: "本月" };
   if (/去年/.test(q)) return { from: prevYearStart, to: yearStart, why: "去年" };
   if (/今年/.test(q)) return { from: yearStart, to: new Date(y + 1, 0, 1).getTime(), why: "今年" };
-  const nd = /(\d{1,3})\s*天前/.exec(q);
+  const nd = /(\d{1,3}|[一二两三四五六七八九十]{1,2})\s*天前/.exec(q);
   if (nd !== null) {
-    const gap = Number(nd[1]);
+    const gap = relNumOf(nd[1]);
     if (gap > 0) return { from: dayStart - gap * REL_DAY, to: dayStart - (gap - 1) * REL_DAY, why: `${gap} 天前` };
+  }
+  // [0.19.0 · F47] 周 / 月 / 年三档：原先只认「N 天前」，「两周前」「三个月前」「一年前」全落空、
+  // 悄悄退回「最近一次」，答案就指向今天那条。周按自然周倒推，月 / 年按自然月 / 自然年倒推
+  //（与上面「上周 / 上个月 / 去年」同一把尺，避免 30 天近似在月底附近抖一天）。
+  const nw = /(\d{1,2}|[一二两三四五六七八九十]{1,2})\s*(?:个)?\s*(?:周|星期|礼拜)前/.exec(q);
+  if (nw !== null) {
+    const gap = relNumOf(nw[1]);
+    if (gap > 0) return { from: weekStart - gap * 7 * REL_DAY, to: weekStart - (gap - 1) * 7 * REL_DAY, why: `${gap} 周前` };
+  }
+  const nm = /(\d{1,2}|[一二两三四五六七八九十]{1,2})\s*(?:个)?\s*月前/.exec(q);
+  if (nm !== null) {
+    const gap = relNumOf(nm[1]);
+    if (gap > 0) return { from: new Date(y, m - gap, 1).getTime(), to: new Date(y, m - gap + 1, 1).getTime(), why: `${gap} 个月前` };
+  }
+  const ny = /(\d{1,2}|[一二两三四五六七八九十]{1,2})\s*(?:个)?\s*年前/.exec(q);
+  if (ny !== null) {
+    const gap = relNumOf(ny[1]);
+    if (gap > 0) return { from: new Date(y - gap, 0, 1).getTime(), to: new Date(y - gap + 1, 0, 1).getTime(), why: `${gap} 年前` };
   }
   return null;
 }
@@ -5302,6 +5330,85 @@ function versionRefPrior(hits, docs, query, opts = {}) {
   }
   return n;
 }
+// ═══════════════ [macro-fusion 0.19.0 · F48] 第二跳发起器（改写器） ═══════════════
+// 这一层管的不是「怎么给已经捞到的东西排序」，而是**决定这一跳之后拿什么词再搜一次**。
+// 做法与读数（2026-11-29，LoCoMo 全量 1,531 问、k=20、零 key）：
+//   ① 首跳照旧；② 从首跳前三条的正文里挑「问句里没有、库里又不常见」的词（`df` 2 ~ 35%），
+//   按 1/(1+名次) 累加再乘 idf，取前 6 个拼成第二跳问句；③ 真跑一次第二跳；④ **只给两跳都命中的条目**
+//   加 `0.15 × 第二跳分`——第二跳独有的条目不进榜（试过补尾：hit@10 −1.1pp、hit@20 −2.2pp，掉分）。
+// 为什么是 0.15 而不是更大：实测 w=0.05/0.15/0.3/0.6 四档，hit@5 分别 73.94 / **74.53** / 74.46 / 73.55，
+// 0.15 是拐点；再大就把首跳的语义压过去。
+// 为什么钉住榜首：放开榜首时 hit@1 48.01 → 47.88（2 题），钉住后逐位不变——
+// 第二跳只该在「第二到第 k 名」里说话，榜首是首跳自己给出的最强证据。
+// 成本：多一次全库检索（1,531 问 10.8s → 24.4s）；`hop2:false` / `hop2W:0` 一键退回。
+var HOP2_W = 0.15;
+var HOP2_POOL = 20;
+var HOP2_SEED = 3;
+var HOP2_TERMS = 6;
+var HOP2_MAX_SHARE = 0.35;
+// 不用 WeakSet 记「已经加过」：命中的对象可能被引擎复用，跨调用留下的记号会让同一条问句第二次
+// 起就不再加分（`probe-hop` H6「连跑两次逐位相同」正是钉这件事）。这道先验每条路只调一次，
+// 重入由 `hop2:false` 负责挡（上下文两路、词形桥那一路都显式关掉）。
+function hopTermsOf(docs, query, hits, opts = {}) {
+  const seed = Math.min(HOP2_SEED, hits.length);
+  if (seed === 0) return [];
+  const index = searchIndexOf(docs, opts);
+  const N = Math.max(1, index.docToks.length);
+  const df = index.df;
+  const qSet = new Set(tokenize(String(query ?? "")));
+  const cand = /* @__PURE__ */ new Map();
+  for (let i = 0; i < seed; i += 1) {
+    for (const t of new Set(tokenize(String(hits[i].content ?? "")))) {
+      if (qSet.has(t)) continue;
+      const d = df.get(t) ?? 0;
+      if (d < 2 || d > N * HOP2_MAX_SHARE) continue;
+      cand.set(t, (cand.get(t) ?? 0) + 1 / (1 + i));
+    }
+  }
+  if (cand.size === 0) return [];
+  return [...cand.entries()]
+    .map(([t, s]) => [t, s * (1 + Math.log(1 + N / Math.max(1, df.get(t) ?? 1)))])
+    .sort((a, b) => (b[1] - a[1]) || cmpText(a[0], b[0]))
+    .slice(0, HOP2_TERMS)
+    .map(([t]) => t);
+}
+function hopTwoPrior(hits, docs, query, opts = {}) {
+  if (opts.hop2 !== true && !(Number.isFinite(opts.hop2W) && opts.hop2W > 0)) return 0;
+  const w = Number.isFinite(opts.hop2W) ? opts.hop2W : HOP2_W;
+  if (!(w > 0) || hits.length < HOP2_SEED) return 0;
+  if (String(query ?? "").trim() === "") return 0;
+  if (typeof hits[0].content !== "string") return 0;
+  // 先把榜按「档位 → 分数」排一遍再取榜首：上下文路里的 `boosted` 顺序不是分数序（混合回来的数组
+  // 按融合序摆着），直接拿 index 0 当榜首会把一条分数更低的条目钉上去（实测 hit@1 −7pp）。
+  sortByBandThenNew(hits);
+  const head = hits[0];
+  const terms = hopTermsOf(docs, query, hits, opts);
+  if (terms.length === 0) return 0;
+  // 词源挂到榜首的 `explain` 上（只在 `explain` 开着时写）：量「拼了哪些词」的探针与排障都靠它，
+  // 不给出口的话外面只能靠名次反推，量不出「词是从哪来的」。
+  if (opts.explain && head.explain !== void 0) head.explain.hop2Terms = terms.slice();
+  const ask = Math.max(1, hits.length);
+  const h2 = search(`${query} ${terms.join(" ")}`, docs, { ...opts, hop2: false, k: ask });
+  if (h2.length === 0) return 0;
+  const second = /* @__PURE__ */ new Map();
+  for (const h of h2) second.set(h.id, Number(h.score ?? 0));
+  let n = 0;
+  for (const h of hits) {
+    const s = second.get(h.id);
+    if (s === void 0) continue;
+    h.score = Number(h.score ?? 0) + w * s;
+    if (h.explain !== void 0) h.explain.hop2 = "第二跳共识";
+    n += 1;
+  }
+  if (n === 0) return 0;
+  sortByBandThenNew(hits);
+  const at = hits.indexOf(head);
+  if (at > 0) {
+    hits.splice(at, 1);
+    hits.unshift(head);
+  }
+  return n;
+}
 function search(query, docs, opts = {}) {
   // [macro-fusion 0.6.7] 一条 null 不许把整次检索打成异常（账在 `liveDocs` 上方）
   docs = liveDocs(docs);
@@ -5309,7 +5416,15 @@ function search(query, docs, opts = {}) {
   // [macro-fusion 0.19.0 · F46] 版本指代要先看见**全部**版本条目：候选池是跟着 k 长的（扫描期就截到 k），
   // 「老版本」要的那条在近重复的八条里常落到第六名，k=5 时它连分都没算过，收口前那道同档提权也无从下手。
   // 所以只有这类问句内部按 `VER_POOL` 取池，出口再切回调用方要的 k；别的问句 `k` 一字不改。
-  const k = opts.versionRef === false || versionTargetOf(docs, query) === null ? kAsk : Math.max(kAsk, VER_POOL);
+  const verPool = opts.versionRef === false || versionTargetOf(docs, query) === null ? kAsk : Math.max(kAsk, VER_POOL);
+  // [macro-fusion 0.19.0 · F48] 第二跳要「看得见第 6~20 名」才谈得上换位：它只在两跳共识的条目之间
+  // 重新排，池子若只有 k 条，命中的集合一模一样、顺序也不会动（k=5 时收益归零）。所以开着 hop2 时
+  // 内部按 `HOP2_POOL` 取池，出口再切回调用方要的 k——与 F46 的 `VER_POOL` 共用一条出口规矩。
+  // 出厂默认**关**（`hop2:true` 才开）：它改的是排序结果，而 `probe-gold`/`probe-hotpath` 那批
+  // 「开关两档逐位相同」「阴性对照必须变差」的判据都拿 `Meow.search` 直接对照，默认开会让两边同时
+  // 被第二跳抬起来、对照失效。工具层 `memory_search` 自己显式打开（与 `emptyGuard` 同一套分工）。
+  const hopOn = opts.hop2 === true || (opts.hop2 !== false && Number.isFinite(opts.hop2W) && opts.hop2W > 0);
+  const k = hopOn ? Math.max(verPool, HOP2_POOL) : verPool;
   // [macro-fusion 0.19.0] 上下文扩展的隔离阀：`MEOW_CONTEXT=0` 时按关处理，给「量别的轴」的探针用
   // （冻结分数快照、顺序无关、haystack 计数这些判据必须与本特性解开）。用户开关仍是配置项
   // `contextExpand`；显式传 `opts.context` 优先于环境变量，bench 靠这条拿到两档对照。
@@ -5320,9 +5435,11 @@ function search(query, docs, opts = {}) {
       const deep = Math.max(k * 2, Number.isFinite(opts.contextDeep) ? opts.contextDeep : CONTEXT_DEEP);
       // 递归这两路把 F23 关掉：形态先验只在外层加一次，否则 base / wide 各自先加一遍，
       // 融合归一化之后变成「加两次」的隐式加权，读数与 `E:\Temp\f2-shape2.mjs` 对不上。
-      const base = search(query, docs, { ...opts, context: false, answerTypeW: 0, k: deep });
+      // [F48] 第二跳同样只在外层跑一次：这两路各自跑一遍的话，融合前的分数已经被第二跳改过，
+      // 外层再改一次就是双重加成，而且「首跳榜首」在两路里各自是不同的一条，钉住的也就不是同一条。
+      const base = search(query, docs, { ...opts, context: false, answerTypeW: 0, hop2: false, k: deep });
       if (base.length === 0) return base;
-      const wide = search(query, ctxDocs, { ...opts, context: false, answerTypeW: 0, k: deep });
+      const wide = search(query, ctxDocs, { ...opts, context: false, answerTypeW: 0, hop2: false, k: deep });
       const w = Number.isFinite(opts.contextW) ? opts.contextW : CONTEXT_W;
       const merged = wide.length > 0 ? blendContextual(base, wide, deep, w) : base;
       // [macro-fusion 0.19.0 · F22] 第二段收尾：把「提问轮」的下一轮抬起来（回答轮），再截到 k。
@@ -5345,10 +5462,17 @@ function search(query, docs, opts = {}) {
       versionRefPrior(boosted, docs, query, opts);
       // [macro-fusion 0.19.0 · F35] 与 sortByScoreThenNew 同口径：并列要有第三级 id 兜底，
       // 否则切 k 的那一刻由语料插入顺序决定谁进榜（probe-rigor R2 量的就是这条）。
-      return boosted
-        .sort((a, b) => (Number(b.score ?? 0) - Number(a.score ?? 0)) ||
-          (stampOf(a) < stampOf(b) ? 1 : stampOf(a) > stampOf(b) ? -1 : 0) || cmpText(a.id, b.id))
-        .slice(0, kAsk);
+      boosted.sort((a, b) => (Number(b.score ?? 0) - Number(a.score ?? 0)) ||
+        (stampOf(a) < stampOf(b) ? 1 : stampOf(a) > stampOf(b) ? -1 : 0) || cmpText(a.id, b.id));
+      // [macro-fusion 0.19.0 · F48] 第二跳共识：**先按分数切到池宽**再动分数——它只该在「本来就会进榜的
+      // 那 20 条」里换位；留着深层池的尾巴被抬进来，top-20 的集合就变了（实测 hit@20 −0.33pp）。
+      // 顺序反过来（先切后排）更糟：`boosted` 进来时是融合序不是分数序，前 20 并不是分数前 20。
+      // `hopTwoPrior` 内部已排好序并钉住首跳榜首，这之后不许再排序。
+      if (hopOn) {
+        if (Number.isFinite(k) && k > 0 && boosted.length > k) boosted.length = Math.round(k);
+        hopTwoPrior(boosted, docs, query, opts);
+      }
+      return boosted.slice(0, kAsk);
     }
   }
   const now = opts.now === void 0 ? Date.now() : opts.now;
@@ -6555,6 +6679,9 @@ function search(query, docs, opts = {}) {
   if (causalPrior(outHits, docs, query, opts) > 0) sortByBandThenNew(outHits);
   // [macro-fusion 0.19.0 · F42] 版本指代（纯函数路同一条）。
   if (versionRefPrior(outHits, docs, query, opts) > 0) sortByBandThenNew(outHits);
+  // [macro-fusion 0.19.0 · F48] 第二跳共识（纯函数路同一条）：只给两跳都命中的条目加分、钉住榜首，
+  // 第二跳独有的条目不进榜。内部已按档位排好序并钉过榜首，这里不再调排序。
+  hopTwoPrior(outHits, docs, query, opts);
   // [F46] 版本问句内部按 `VER_POOL` 取过池，出口切回调用方要的 k（别的问句两值相等，这里恒空转）。
   // `k <= 0` 与缺省同义（全量），别拿负数去改 length——那会抛 RangeError。
   if (Number.isFinite(kAsk) && kAsk > 0 && outHits.length > kAsk) outHits.length = Math.round(kAsk);
@@ -6599,7 +6726,9 @@ function searchAdaptive(query, docs, opts = {}) {
   // 给它双尺度 idf 会让「补位候选」按另一套稀有度重排，把补位的名额压掉。第一遍按簇算、第二遍按全库算。
   // 第二遍（词形桥）只吃全局 idf：实测双遍并不比单遍更好（换说法 hit@3 的微小差异只有 1 题，
   // 却把改动面翻倍），所以定稿为「只有第一遍按簇重排」。
-  const alt = search(query, docs, { ...opts, synFormBridge: true, adaptiveIdf: false });
+  // [F48] 桥这一遍不跑第二跳：词形桥只「补位」，第二跳的收益已经在第一遍里拿过，再跑一遍等于
+  // 为同一条问句花第三次全库检索，而两遍的榜首各自钉住还可能打架（`hop2:false`）。
+  const alt = search(query, docs, { ...opts, synFormBridge: true, adaptiveIdf: false, hop2: false });
   if (alt.length === 0) return first;
   // 融合而不是替换：第一遍的排序是主（权重 1），第二遍按名次补位（权重 FORM_MERGE_W）。
   // 为什么不用「第二遍更确定就整份替换」：实测替换会把第一遍排第一的挤下去（财务「发票丢了
@@ -9600,7 +9729,11 @@ function searchTool(dir, view) {
         // 关掉 `contextExpand` 时逐位退回单段路（那是这条的能力回滚面，不是性能开关）。
         // `MEOW_CONTEXT=0` 是探针隔离阀（见 `search()` 里同一句注释），与用户开关并列。
         context: process.env.MEOW_CONTEXT !== "0" && view?.()?.contextExpand !== false,
-        contextWindow: Number.isFinite(view?.()?.contextWindow) ? view().contextWindow : void 0
+        contextWindow: Number.isFinite(view?.()?.contextWindow) ? view().contextWindow : void 0,
+        // [macro-fusion 0.19.0 · F48] 第二跳发起器：出厂在这个出口上开着（`Meow.search` 自己的默认是关，
+        // 见 `search()` 顶那段——那批「两档逐位相同」的判据要拿裸引擎对照）。`MEOW_HOP2=0` 是回滚面，
+        // 与 `MEOW_CONTEXT=0` 同一个用法；`hop2W` 也跟着这里给，探针要量 0.15 以外的档时直接传参。
+        hop2: process.env.MEOW_HOP2 !== "0"
       });
       // [macro-fusion 0.2.155] 闸门在排序之后、裁剪之前：命中长得像，不等于问的是库里的事。
       const gate = await denseGate(query, docs, { k: docs.length, explain });

@@ -16151,6 +16151,46 @@ score += 0.25 × 榜首分      // ANSWER_TYPE_W = 0.25，用榜首分做单位
 
 **踩的坑**：第一版只从 `docs` 建 id→正文的 Map，纯函数调用方只给 `hits` 时全员被跳过（Q1 报 `plan 10 / list 10`，一分没加）。改成「Map 里没有就退回 hit 自己」，与 `proximityPrior` 读 `h.content` 的口径对齐。
 
+### F48 · 第二跳发起器（0.19.0；只认两跳共识，回滚面 `hop2:false`）
+
+**一句话**：六道先验都在管「取上来之后怎么排」，没人管**用什么词去搜**——问句由调用方给，引擎照着算；同一条记忆换个说法提出来就捞不到。
+
+**判据（五条被否掉的路，附读数，下轮别重走）**：
+- 拼词再全库搜一遍**混排**（`E:\Temp\expand-exp.mjs`）：hit@1 0.4801 → 0.4722–0.4788、MRR 0.5925 → 0.5832–0.5898——混排把首跳的榜首稀释掉了。
+- 保首跳前 N 条、第二跳只**补尾**（`expand-fill.mjs`）：anchor 5/8/10 的 hit@20 = 84.00/85.11/85.56，全低于 base 86.22。
+- **便宜近似**打分（`cheap-agree.mjs`，只在首跳池里按稀有词重合度算）：hit@5 73.68 → 73.15；第二跳只对首跳池打分（`agree4-exp.mjs`）→ 65.90，大掉。
+- **去虚词重写**（`rewrite-exp.mjs`）：content-only 44.48（掉），boost-content 47.75（平）——引擎自己的 idf 已经把虚词中和掉，剥词没有信息量。
+- **margin 门控**（`agree-gate.mjs`）：gate 0.30/0.20/0.12 → hit@5 74.33/74.20/73.94，触发越少越差，耗时也只从 23.3s 降到 21.5s——门控省不下成本，只削弱收益。
+- 唯一站得住的形态（`agree3-exp.mjs`）：**候选集不扩**，只给两跳都命中的条目 `+w × 第二跳分`，再把首跳榜首钉回 0 位。
+
+**实现**（`vendor/meow-memory/lib/index.js`）：
+- 常量 `:5344`：`HOP2_W = 0.15`、`HOP2_POOL = 20`、`HOP2_SEED = 3`、`HOP2_TERMS = 6`、`HOP2_MAX_SHARE = 0.35`。
+- `hopTermsOf(docs, query, hits, opts)` `:5352`：只看首跳前 `HOP2_SEED` 条；跳过问句里的词（`qSet`）、`df < 2`、`df > N × 0.35`；按 `1/(1+i)` 累加、乘 `1 + Math.log(1 + N/df)` 降序，`cmpText` 兜底，取前 6。
+- `hopTwoPrior(hits, docs, query, opts)` `:5375`：非显式开（`opts.hop2 !== true`）且 `hop2W ≤ 0` → 返回 0；**先 `sortByBandThenNew(hits)` 再取 `head`**（排序前取会钉错，hit@1 −7pp）；第二跳问句 = 原问句 + 拼词，递归带 `hop2:false`；命中则 `h.score += w × 第二跳分` 并写 `explain.hop2`；末尾排序后把 `head` 提回 0 位；`explain` 开着时 `head.explain.hop2Terms` 给出词源（探针与排障的唯一出口）。
+- 入口 `:5419`：`verPool` 之后 `const hopOn = opts.hop2 === true || (opts.hop2 !== false && Number.isFinite(opts.hop2W) && opts.hop2W > 0);`，`const k = hopOn ? Math.max(verPool, HOP2_POOL) : verPool;`。
+- 上下文路 `:5473`：先按分数全序排 → `boosted.length = k` → `hopTwoPrior` → `slice(0, kAsk)`。**顺序不能换**：不切直接对 80 条深层池加分 hit@20 0.8622 → 0.8589；先切后排序 → 0.8406（融合序的前 20 不是分数前 20）。
+- 纯函数路 `:6684`：`versionRefPrior` 之后接同一句；`keepBand` 路不接（那条路的回执语义是「按档收口」，加成留在别的路）。
+- 三处递归都带 `hop2:false`：`base`、`wide`、`searchAdaptive` 的词形桥 `alt`。否则同一句问句全库检索三遍、两遍还各钉各的榜首（`hop-cmp.mjs` / `hop-order.mjs` 逐题对照时看到 hop2 每条问句打三行才发现）。
+- 工具层 `:9736`：`hop2: process.env.MEOW_HOP2 !== "0"`，不新增 schema 键（守住 `probe-toolsize` 的 25,200 预算）。
+
+**读数**：k=20 `--hop2=on` → **0.4801 / 0.7413 / 0.8138 / 0.8622、MRR 0.5946、recall@20 0.7344**；`off` → 0.4801 / 0.7368 / 0.8132 / 0.8622、0.5925、0.7344（hit@1、hit@20、recall 逐位不变，hit@5 +0.45pp、hit@10 +0.06pp）。k=5：on 0.4801 / 0.7413 / MRR 0.5813 / recall@5 0.6398，off 0.4801 / 0.7368 / 0.5786 / 0.6352。本地题库 25 组 72 题仍 **1.0000**。新增 `tools/probe-hop.mjs` **8/8**。
+
+**默认面与回滚**：`Meow.search` 出厂**关**，工具层 `memory_search` 打开——与 `emptyGuard` 同一分工（引擎默认关、工具层开）。默认开会让 `probe-gold` 的 G13/G14/G20/G21/G24/G25 与 `probe-hotpath` 的 H16/H19 变红，那些判据写的是「两档逐位相同 / 阴性对照必须变差」，第二跳把对照两侧一起抬高，不是算错。回滚面三个：`hop2:false`、`hop2W:0`、`MEOW_HOP2=0`。
+
+### F47 · 相对时间认周 / 月 / 年（0.19.0；与「上周 / 上个月 / 去年」同一把尺）
+
+**一句话**：`relWindowOf` 只认「N 天前」，问「2 周前 / 3 个月前 / 1 年前」全落空，悄悄退回「最近一次」——答错还看得出来，答得理直气壮才最难发现。
+
+**判据**：
+- 周按自然周倒推：`weekStart - gap×7d` 到 `weekStart - (gap-1)×7d`；月按自然月：`new Date(y, m-gap, 1)` 到 `new Date(y, m-gap+1, 1)`；年按自然年：`new Date(y-gap, 0, 1)` 到 `new Date(y-gap+1, 0, 1)`。**不用 30 天近似**——月底不会抖一天，也与既有的「上周 / 上个月 / 去年」用同一把尺。
+- 数字认阿拉伯与中文：`REL_CN_NUM`（一…十，`两` = 2）+ `relNumOf(raw)`（纯数字 / 单字查表 / `十X` = 10+X / `X十` = X×10，其余 0），所以「三天前」与「3 天前」同解、「两个星期前」与「2 周前」同解。
+
+**实现**（`vendor/meow-memory/lib/index.js`）：`REL_CN_NUM` / `relNumOf` `:5125`–`:5131`；`relWindowOf` `:5134` 里「N 天前」正则放宽成 `(\d{1,3}|[一二两三四五六七八九十]{1,2})\s*天前` 并改用 `relNumOf`，其后三档 `nw` `:5163`、`nm` `:5168`、`ny` `:5173`。
+
+**读数**：本地题库新增 `rel-scale`（5 条正文逐字相同、只有 `updated_at` 不同：11-29 / 11-26 / 11-12 / 08-15 / 2025-11-20，6 问），从 known 提进 core → **25 组 72 题、核心 1.0000**（`--k=5` / `--k=10` 同）。`probe-local-bench` 19 → **22**：L13 六题全中、L13b `relTime:false` 之后「2 周前」不再指向 `rs-w2`、L13c「两个星期前」与「2 周前」同一条（证明认的是窗口不是字面）。
+
+**回滚**：`relTime:false` 关掉整块；删掉 `nw`/`nm`/`ny` 三段即退回只有「N 天前」的 F38 口径。
+
 ### F46 · 版本指代分三档 + 先看见全池（0.19.0；收口前只许这一道先验碰池子）
 
 **一句话**：F42 把「最新版」和「其余」分开，于是「老版本」顶上来的是**次新**——两条版本记录时没错（次新就是最旧），三条以上就指错了；更要紧的是先验跑在 `trimByBand` **之后**，而候选池跟着 `k` 长，最旧那条在八条近重复里排第八、`k=5` 时连分都没算过，先验根本看不见它。

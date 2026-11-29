@@ -180,7 +180,9 @@ check('D1 不传 adaptiveIdf 与显式关逐位相同（宽池/窄池/合成）'
   // ①rankForSearch 产品入口默认打开 ②searchAdaptive 的词形桥那遍显式关掉（§8 未决 3）。
   const src = readFileSync(join(root, 'vendor', 'meow-memory', 'lib', 'index.js'), 'utf8')
   const entryOn = /const o = opts\.adaptiveIdf === false \? opts : \{ \.\.\.opts, adaptiveIdf: true \};/.test(src)
-  const bridgeOff = /search\(query, docs, \{ \.\.\.opts, synFormBridge: true, adaptiveIdf: false \}\)/.test(src)
+  // 词形桥那行允许再挂别的 opts（F48 之后多了一个 `hop2: false`：桥只补位，不该再跑一遍第二跳），
+  // 断言的落点是「这一遍显式关掉 adaptiveIdf」，不是这一行的末尾长什么样。
+  const bridgeOff = /search\(query, docs, \{ \.\.\.opts, synFormBridge: true, adaptiveIdf: false[^}]*\}\)/.test(src)
   check(
     'D12 接线点还在：产品入口默认开、词形桥那遍显式关',
     entryOn && bridgeOff,

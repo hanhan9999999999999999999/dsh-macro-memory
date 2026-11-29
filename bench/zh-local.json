@@ -1,9 +1,9 @@
 {
   "dataset": {
     "name": "zh-local",
-    "version": 13,
+    "version": 14,
     "now": "2026-11-29T18:00:00+08:00",
-    "note": "v13：core 24 组 66 题（v12 基础上新增 long-doc：一条 400+ 字复盘埋着 hit@5 读数的长文档对照；ver-scale：0.13.0–0.20.0 八条近重复版本记录，问「上一版 / 老版本 / 最新版 / 某个具体版本」，F42+F46）+ known 2 组（synonym 无声明 / zero-overlap）"
+    "note": "v14：core 25 组 72 题（v12 基础上新增 long-doc：一条 400+ 字复盘埋着 hit@5 读数的长文档对照；ver-scale：0.13.0–0.20.0 八条近重复版本记录，问「上一版 / 老版本 / 最新版 / 某个具体版本」，F42+F46）+ known 2 组（synonym 无声明 / zero-overlap）；rel-scale（v14 从 known 提进 core：正文一字不差、只有 updated_at 不同，问「N 周前 / N 个月前 / N 年前 / N 天前」，F47 之后三档都有窗口）。"
   },
   "noise": [
     {
@@ -2058,7 +2058,10 @@
           "level": "fact",
           "title": "版本 0.13.0 的保留策略",
           "content": "版本 0.13.0：备份保留 2 份，恢复演练每季一次。",
-          "keywords": ["备份", "版本"],
+          "keywords": [
+            "备份",
+            "版本"
+          ],
           "project": "宏记忆",
           "importance": 1,
           "updated_at": "2026-11-10T10:00:00Z"
@@ -2068,7 +2071,10 @@
           "level": "fact",
           "title": "版本 0.14.0 的保留策略",
           "content": "版本 0.14.0：备份保留 3 份，恢复演练每季一次。",
-          "keywords": ["备份", "版本"],
+          "keywords": [
+            "备份",
+            "版本"
+          ],
           "project": "宏记忆",
           "importance": 1,
           "updated_at": "2026-11-11T10:00:00Z"
@@ -2078,7 +2084,10 @@
           "level": "fact",
           "title": "版本 0.15.0 的保留策略",
           "content": "版本 0.15.0：备份保留 3 份，恢复演练每月一次。",
-          "keywords": ["备份", "版本"],
+          "keywords": [
+            "备份",
+            "版本"
+          ],
           "project": "宏记忆",
           "importance": 1,
           "updated_at": "2026-11-12T10:00:00Z"
@@ -2088,7 +2097,10 @@
           "level": "fact",
           "title": "版本 0.16.0 的保留策略",
           "content": "版本 0.16.0：备份保留 4 份，恢复演练每月一次。",
-          "keywords": ["备份", "版本"],
+          "keywords": [
+            "备份",
+            "版本"
+          ],
           "project": "宏记忆",
           "importance": 1,
           "updated_at": "2026-11-13T10:00:00Z"
@@ -2098,7 +2110,10 @@
           "level": "fact",
           "title": "版本 0.17.0 的保留策略",
           "content": "版本 0.17.0：备份保留 6 份，恢复演练每两周一次。",
-          "keywords": ["备份", "版本"],
+          "keywords": [
+            "备份",
+            "版本"
+          ],
           "project": "宏记忆",
           "importance": 1,
           "updated_at": "2026-11-14T10:00:00Z"
@@ -2108,7 +2123,10 @@
           "level": "fact",
           "title": "版本 0.18.0 的保留策略",
           "content": "版本 0.18.0：备份保留 6 份，恢复演练每周一次。",
-          "keywords": ["备份", "版本"],
+          "keywords": [
+            "备份",
+            "版本"
+          ],
           "project": "宏记忆",
           "importance": 1,
           "updated_at": "2026-11-15T10:00:00Z"
@@ -2118,7 +2136,10 @@
           "level": "fact",
           "title": "版本 0.19.0 的保留策略",
           "content": "版本 0.19.0：备份保留 12 份，恢复演练每周一次。",
-          "keywords": ["备份", "版本"],
+          "keywords": [
+            "备份",
+            "版本"
+          ],
           "project": "宏记忆",
           "importance": 1,
           "updated_at": "2026-11-16T10:00:00Z"
@@ -2128,7 +2149,10 @@
           "level": "fact",
           "title": "版本 0.20.0 的保留策略",
           "content": "版本 0.20.0：备份保留 12 份，恢复演练每周一次。",
-          "keywords": ["备份", "版本"],
+          "keywords": [
+            "备份",
+            "版本"
+          ],
           "project": "宏记忆",
           "importance": 1,
           "updated_at": "2026-11-17T10:00:00Z"
@@ -2137,23 +2161,127 @@
       "qs": [
         {
           "q": "0.15.0 那版备份保留几份",
-          "gold": ["vs-15"]
+          "gold": [
+            "vs-15"
+          ]
         },
         {
           "q": "0.17.0 那版恢复演练多久一次",
-          "gold": ["vs-17"]
+          "gold": [
+            "vs-17"
+          ]
         },
         {
           "q": "上一版备份保留几份",
-          "gold": ["vs-19"]
+          "gold": [
+            "vs-19"
+          ]
         },
         {
           "q": "最新版备份保留几份",
-          "gold": ["vs-20"]
+          "gold": [
+            "vs-20"
+          ]
         },
         {
           "q": "老版本备份保留几份",
-          "gold": ["vs-13"]
+          "gold": [
+            "vs-13"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rel-scale",
+      "note": "相对时间三档：正文一字不差、只有 updated_at 不同，问「N 周前 / N 个月前 / N 年前 / N 天前」。改动前只认「N 天前」，周月年三档全落空、悄悄退回「最近一次」（答案指向今天那条）；现在按自然周 / 自然月 / 自然年倒推窗口。数据集 now 钉在 2026-11-29T18:00+08:00（周日），周窗口从 11-23 起算",
+      "docs": [
+        {
+          "id": "rs-today",
+          "level": "topic",
+          "title": "收口备份",
+          "content": "那次收口把 vendor 与 docs 备份到 D:\\备份。",
+          "keywords": [],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-29T08:00:00Z"
+        },
+        {
+          "id": "rs-3d",
+          "level": "topic",
+          "title": "收口备份",
+          "content": "那次收口把 vendor 与 docs 备份到 D:\\备份。",
+          "keywords": [],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-26T10:00:00Z"
+        },
+        {
+          "id": "rs-w2",
+          "level": "topic",
+          "title": "收口备份",
+          "content": "那次收口把 vendor 与 docs 备份到 D:\\备份。",
+          "keywords": [],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-12T10:00:00Z"
+        },
+        {
+          "id": "rs-m3",
+          "level": "topic",
+          "title": "收口备份",
+          "content": "那次收口把 vendor 与 docs 备份到 D:\\备份。",
+          "keywords": [],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-08-15T10:00:00Z"
+        },
+        {
+          "id": "rs-y1",
+          "level": "topic",
+          "title": "收口备份",
+          "content": "那次收口把 vendor 与 docs 备份到 D:\\备份。",
+          "keywords": [],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2025-11-20T10:00:00Z"
+        }
+      ],
+      "qs": [
+        {
+          "q": "2 周前收口备份到哪了",
+          "gold": [
+            "rs-w2"
+          ]
+        },
+        {
+          "q": "两个星期前收口备份到哪了",
+          "gold": [
+            "rs-w2"
+          ]
+        },
+        {
+          "q": "3 个月前收口备份到哪了",
+          "gold": [
+            "rs-m3"
+          ]
+        },
+        {
+          "q": "1 年前收口备份到哪了",
+          "gold": [
+            "rs-y1"
+          ]
+        },
+        {
+          "q": "三天前收口备份到哪了",
+          "gold": [
+            "rs-3d"
+          ]
+        },
+        {
+          "q": "最近一次收口备份是哪次",
+          "gold": [
+            "rs-today"
+          ]
         }
       ]
     }
@@ -2290,5 +2418,6 @@
         }
       ]
     }
+
   ]
 }
