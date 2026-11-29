@@ -53,6 +53,14 @@ const require = createRequire(import.meta.url)
 const here = fileURLToPath(new URL('.', import.meta.url))
 const ENGINE = here + '../vendor/meow-memory/lib/index.js'
 const Meow = require(ENGINE)
+// [R0 · §4.7] dense 口径标记：bench 走同步 `search`（纯词法），线上走 `searchHybrid`（dense 兜底）。
+// 未就绪时读数必须自己能说清「这是纯词法」，否则读的人会以为量的是线上那条路。
+let DENSE_STATE = 'unknown'
+try {
+  DENSE_STATE = String((await Meow.denseStatus())?.state ?? 'unknown')
+} catch {
+  DENSE_STATE = 'unknown'
+}
 
 const args = process.argv.slice(2)
 const flag = (name, dflt) => {
@@ -191,14 +199,27 @@ const sessionStamp = (conv, key) => {
   if (mo === undefined) return 0
   return new Date(Number(m[3]), mo, Number(m[1]), 12, 0, 0).getTime()
 }
+// [R2 · 2026-11-29] 窗口粒度开关：`--win=1` 是原行为（逐位一致），`--win=3` = 前后各一轮拼进同一条文档。
+const WIN = Number(flag('win', 1))
 const turnsOf = (sample) => {
   const out = []
   const conv = sample.conversation ?? {}
   for (const key of Object.keys(conv)) {
     if (!/^session_\d+$/.test(key)) continue
     const ts = sessionStamp(conv, key)
-    for (const t of conv[key] ?? []) {
-      const row = { id: t.dia_id, title: '', content: `${t.speaker}: ${t.text}`, keywords: [], session: key }
+    const arr = conv[key] ?? []
+    for (let i = 0; i < arr.length; i += 1) {
+      const t = arr[i]
+      // [R2 · 2026-11-29] 单轮切片是多跳题接不上的直接原因：两条证据分属两个 dia_id，一次检索只命得中一条。
+      // 先把同 session 的前后邻居拼进同一条文档，量「块粒度值多少」；`--win=1` 时逐字节与旧行为一致。
+      const content =
+        WIN > 1
+          ? arr
+              .slice(Math.max(0, i - (WIN - 1)), Math.min(arr.length, i + WIN))
+              .map((x) => `${x.speaker}: ${x.text}`)
+              .join(' ')
+          : `${t.speaker}: ${t.text}`
+      const row = { id: t.dia_id, title: '', content, keywords: [], session: key }
       if (ts > 0) row.updated_at = ts
       out.push(row)
     }
@@ -212,7 +233,10 @@ const rankOf = (hits, id) => {
 const pct = (n, d) => (d > 0 ? n / d : 0)
 const f4 = (x) => x.toFixed(4)
 
-const ks = [1, 5, 10, K].filter((k, i, a) => k > 0 && a.indexOf(k) === i).sort((a, b) => a - b)
+// [R0 · 2026-11-29] hit@3：hit@1 与 hit@5 之间那 1pp 差距到底是多少题，只有 hit@3 能回答；
+// 延迟单独收一份样本（只计引擎本体那一次，不算 rerank 的第二遍）。
+const latMs = []
+const ks = [1, 3, 5, 10, K].filter((k, i, a) => k > 0 && a.indexOf(k) === i).sort((a, b) => a - b)
 const agg = {
   n: 0,
   docs: 0,
@@ -232,6 +256,14 @@ const agg = {
   hops: { h1: { n: 0, hit: 0, all: 0 }, h2: { n: 0, hit: 0, all: 0 }, h3: { n: 0, hit: 0, all: 0 } },
   allHit: 0,
 }
+// [R0 · 2026-11-29] 分类号 → 官方名字。CHANGELOG 里裸写「cat3」指的是哪一批，必须靠这张表钉死：
+// LoCoMo 官方 cat1=multi-hop / cat2=temporal / cat3=open-domain / cat4=single-hop / cat5=adversarial。
+const CAT_NAME = { 1: 'multi-hop', 2: 'temporal', 3: 'open-domain', 4: 'single-hop', 5: 'adversarial' }
+const catLabel = (c) => {
+  const n = Number(String(c).replace(/^cat/, ''))
+  return Number.isFinite(n) && CAT_NAME[n] ? `${c}·${CAT_NAME[n]}` : c
+}
+const skippedByCat = new Map()
 const byCat = new Map()
 const byGold = new Map()
 const bySize = new Map()
@@ -264,7 +296,13 @@ for (const sample of data) {
       goldAll = []
     } else {
       goldAll = [...new Set((q.evidence ?? []).filter((e) => goldIds.has(e)))]
-      if (goldAll.length === 0) continue
+      if (goldAll.length === 0) {
+        // 证据里的 dia_id 在 turnsOf 构造的 docs 里找不到 → 这道题没有可判定的金标，必须记账，
+        // 否则读者只会看到「1,531 问」而不知道官方是 1,540（cat3 少 7、cat1/cat2 各少 1）。
+        const sk = `cat${q.category ?? '?'}`
+        skippedByCat.set(sk, (skippedByCat.get(sk) ?? 0) + 1)
+        continue
+      }
       gold = goldAll
     }
     const SEARCH_OPTS = { k: Math.max(DEPTH, 1), bandKeep: false, expose: EXPOSE, emptyGuard: GUARD, negation: NEGATION, context: CONTEXT, contextWindow: CONTEXT_WINDOW, statement: STATEMENT ? undefined : false, prox: PROX ? undefined : false, order: ORDER ? undefined : false, enum: ENUM ? undefined : false,
@@ -277,7 +315,9 @@ for (const sample of data) {
   proxDf: Number.isFinite(PROX_DF) ? PROX_DF : undefined,
   contextDeep: Number.isFinite(POOL) ? POOL : undefined,
   hop2: HOP2 }
+    const __t0 = performance.now()
     let hits = Meow.search(String(q.question ?? ''), docs, SEARCH_OPTS)
+    latMs.push(performance.now() - __t0)
     // [rerank 0.21.0 · F56] 两遍法：第一遍取序 → 只把前 RERANK_POOL 条交给真 provider 打分 →
     // 带着分数重跑一次（引擎在尾部 crossRerank 里按批内 min-max 加 `w·top`）。
     if (RERANK && hits.length > 1) {
@@ -415,6 +455,11 @@ const result = {
     avgRetrieved: Number(pct(agg.retrieved, N).toFixed(2)),
     emptyRate: Number(f4(pct(agg.empty, N))),
   },
+  latency: (() => {
+    const s = [...latMs].sort((a, b) => a - b)
+    const qp = (p) => (s.length ? Number(s[Math.min(s.length - 1, Math.floor(p * s.length))].toFixed(2)) : null)
+    return { n: s.length, p50: qp(0.5), p95: qp(0.95), max: s.length ? Number(s[s.length - 1].toFixed(2)) : null }
+  })(),
   byCategory: Object.fromEntries(
     [...byCat].sort().map(([c, a]) => [
       c,
@@ -520,13 +565,22 @@ if (JSON_OUT) {
   const t = result.total
   const pre = DIAG ? '(诊断口径) ' : ''
   console.log(
-    `数据集 ${dataSha} · ${sampleSeen} 段对话 / ${agg.docs} 条对话轮 / ${N} 问（剔 cat5${CAT5 ? '；本次只跑 cat5' : ''}）· k=${K}${DIAG ? ` depth=${DEPTH}` : ''} · negation=${NEGATION ? 'on' : 'off'} · context=${CONTEXT ? 'on' : 'off'}@${CONTEXT_WINDOW}`,
+    `数据集 ${dataSha} · ${sampleSeen} 段对话 / ${agg.docs} 条对话轮 / ${N} 问（剔 cat5${CAT5 ? '；本次只跑 cat5' : ''}）· k=${K}${DIAG ? ` depth=${DEPTH} deep=${Math.max(DEPTH * 2, 80)}` : ''} · negation=${NEGATION ? 'on' : 'off'}${WIN > 1 ? ` · win=${WIN}` : ''} · dense=${DENSE_STATE === 'ready' ? 'ready（仍走纯词法）' : 'off'} · context=${CONTEXT ? 'on' : 'off'}@${CONTEXT_WINDOW}`,
   )
   console.log(
-    `  hit@1 ${f4(t.hitAt['1'])}  hit@5 ${f4(t.hitAt['5'] ?? 0)}  hit@10 ${f4(t.hitAt['10'] ?? 0)}  hit@${K} ${f4(t.hitAt[String(K)])}  MRR ${f4(t.mrr)}  ${pre}recall@${K} ${f4(t[`recallAt${K}`])}  ${pre}平均取回 ${t.avgRetrieved}  空回 ${f4(t.emptyRate)}`,
+    `  hit@1 ${f4(t.hitAt['1'])}  hit@3 ${f4(t.hitAt['3'] ?? 0)}  hit@5 ${f4(t.hitAt['5'] ?? 0)}  hit@10 ${f4(t.hitAt['10'] ?? 0)}  hit@${K} ${f4(t.hitAt[String(K)])}  MRR ${f4(t.mrr)}  ${pre}recall@${K} ${f4(t[`recallAt${K}`])}  ${pre}平均取回 ${t.avgRetrieved}  空回 ${f4(t.emptyRate)}`,
   )
+  {
+    const L = result.latency
+    console.log(`  检索耗时 p50 ${L.p50}ms  p95 ${L.p95}ms  max ${L.max}ms  n=${L.n}（只计引擎本体那一次，不含 rerank 第二遍）`)
+  }
+  if (skippedByCat.size > 0) {
+    const parts = [...skippedByCat].sort().map(([c, n]) => `${catLabel(c)}=${n}`)
+    const total = [...skippedByCat.values()].reduce((s, n) => s + n, 0)
+    console.log(`  跳过 ${total} 题（evidence 里的 dia_id 不在 turnsOf 的 docs 里，无可判定金标）：${parts.join('  ')}`)
+  }
   for (const [c, a] of Object.entries(result.byCategory))
-    console.log(`  ${c} n=${a.n} hit@1 ${a.hitAt1} hit@${K} ${a[`hitAt${K}`]}`)
+    console.log(`  ${catLabel(c)} n=${a.n} hit@1 ${a.hitAt1} hit@${K} ${a[`hitAt${K}`]}`)
   for (const [c, a] of Object.entries(result.byGoldCount))
     console.log(`  ${c} n=${a.n} hit@${K} ${a[`hitAt${K}`]} ${pre}recall@${K} ${a[`recallAt${K}`]}`)
   for (const [c, a] of Object.entries(result.byCorpusSize)) console.log(`  ${c} n=${a.n} hit@${K} ${a[`hitAt${K}`]}`)

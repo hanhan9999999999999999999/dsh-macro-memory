@@ -84,14 +84,20 @@ const metricOf = (row, k) => {
 const keyOf = (row) => `${row.s}|${row.q}`
 
 /** 核心：两组逐题行 → 配对统计。不打印、不退出，便于独立探针复用。 */
-export function compareRows(rowsA, rowsB, { folds = 5, k = 20, primary = 'hit5', pAlpha = 0.01 } = {}) {
+export function compareRows(rowsA, rowsB, { folds = 5, k = 20, primary = 'hit5', pAlpha = 0.01, holdout = null } = {}) {
   const mapB = new Map(rowsB.map((r) => [keyOf(r), r]))
-  const pairs = []
+  const all = []
   for (const a of rowsA) {
     const b = mapB.get(keyOf(a))
     if (!b) continue
-    pairs.push({ s: a.s, c: a.c, a: metricOf(a, k), b: metricOf(b, k) })
+    all.push({ s: a.s, c: a.c, a: metricOf(a, k), b: metricOf(b, k) })
   }
+  // [R0 · 2026-11-29] 留出段按**对话序号**整段剔除，不按题均匀切：
+  // 同一段对话的题共享三百多条上下文，按题切会把同段信息漏到决策侧。
+  // 代价是留出题数由段大小决定（s=5 那一段约 150 题，占 10% 段数），不是「1,531/6 ≈ 255」。
+  const holdSet = holdout === null || holdout === undefined || holdout === '' ? null : new Set(String(holdout).split(',').map((x) => Number(x.trim())))
+  const pairs = holdSet ? all.filter((p) => !holdSet.has(Number(p.s))) : all
+  const holdPairs = holdSet ? all.filter((p) => holdSet.has(Number(p.s))) : []
   const n = pairs.length
   const hitVal = (m, name) =>
     name === 'hit1' ? m.hit1 : name === 'hit5' ? (m.rank >= 0 && m.rank < 5 ? 1 : 0) : name === 'hit10' ? (m.rank >= 0 && m.rank < 10 ? 1 : 0) : m.hit
@@ -153,7 +159,30 @@ export function compareRows(rowsA, rowsB, { folds = 5, k = 20, primary = 'hit5',
     { id: '③ 折间同号 ≥ 4/5', ok: positive >= folds - 1, detail: `${positive}/${folds} 折为正（负 ${negative}）` },
     { id: '④ 单档非负', ok: pm.delta >= 0, detail: `${primary} Δ${pm.delta}` },
   ]
-  return { n, folds: foldStats, metrics, checks, adopt: checks.every((c) => c.ok), primary }
+  // 留出段读数：只报告、不参与决策（不进 checks，也不影响 adopt）
+  const holdoutStat = holdSet
+    ? {
+        segments: [...holdSet].sort((x, y) => x - y),
+        n: holdPairs.length,
+        metrics: Object.fromEntries(
+          ['hit1', 'hit5', 'hit10', 'hitK', 'mrr', 'rec'].map((name) => {
+            const den = Math.max(1, holdPairs.length)
+            if (name === 'mrr' || name === 'rec') {
+              const a = holdPairs.reduce((s, p) => s + p.a[name], 0) / den
+              const b = holdPairs.reduce((s, p) => s + p.b[name], 0) / den
+              return [name, { a: f4(a), b: f4(b), delta: Number((b - a).toFixed(4)) }]
+            }
+            const fa = (m) => hitVal(m, name)
+            const a = holdPairs.reduce((s, p) => s + fa(p.a), 0) / den
+            const b = holdPairs.reduce((s, p) => s + fa(p.b), 0) / den
+            const wins = holdPairs.filter((p) => fa(p.a) === 1 && fa(p.b) === 0).length
+            const losses = holdPairs.filter((p) => fa(p.a) === 0 && fa(p.b) === 1).length
+            return [name, { a: f4(a), b: f4(b), delta: Number((b - a).toFixed(4)), wins, losses, p: Number(binomTwoSided(wins, losses).toFixed(4)) }]
+          }),
+        ),
+      }
+    : null
+  return { n, folds: foldStats, metrics, checks, adopt: checks.every((c) => c.ok), primary, holdout: holdoutStat }
 }
 
 // ── CLI（被 import 时不跑）──────────────────────────────────────────────
@@ -181,6 +210,7 @@ if (isMain) {
     k: Number(flag('k', 20)),
     primary: String(flag('primary', 'hit5')),
     pAlpha: PALPHA,
+    holdout: flag('holdout', null),
   })
   if (flag('json', false) === true) {
     console.log(JSON.stringify(res, null, 2))
@@ -193,6 +223,15 @@ if (isMain) {
     }
     console.log(`  折间：${res.folds.map((f) => `#${f.fold} ${f.delta >= 0 ? '+' : ''}${f.delta}(n=${f.n})`).join('  ')}`)
     for (const c of res.checks) console.log(`  ${c.ok ? 'PASS' : 'FAIL'}  ${c.id} —— ${c.detail}`)
+    if (res.holdout) {
+      const H = res.holdout
+      console.log(`  ── 留出段（对话 ${H.segments.join(',')}，${H.n} 题，**不参与判定**）──`)
+      for (const [name, m] of Object.entries(H.metrics)) {
+        const p = m.p === undefined ? '' : ` p=${m.p}`
+        const wl = m.wins === undefined ? '' : ` 赢${m.wins}/输${m.losses}`
+        console.log(`    ${name.padEnd(5)} A=${m.a} B=${m.b} Δ=${m.delta >= 0 ? '+' : ''}${m.delta}${wl}${p}`)
+      }
+    }
     console.log(`  判定：${res.adopt ? '采纳' : '拒收'}`)
   }
   process.exit(res.adopt ? 0 : 1)
