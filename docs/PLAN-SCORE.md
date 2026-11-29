@@ -544,10 +544,10 @@ hit@5 −10pp、MRR −4.5pp。已在 `lib/rerank/provider.js` 的 `provider()`�
 
 | 项 | 内容 |
 |---|---|
-| **现状** | `owner` / `scope`（private/workspace/global）/ `visibility`、RRF 三段融合、`serve` 单写者 + FIFO |
-| **缺口** | ①**冲突可见性**：两个 agent 同时写同一条，只有一个赢，输的那次没有任何痕迹；②**跨 agent 的手工连线**：`memory_link` 不记是谁连的；③`memory_search` 的 `private_boost` 在 RRF 里的行为对用户不可预测 |
-| **动作** | ①写入冲突时留一条 `conflict` 记录（谁、何时、原文）；②`memory_link` 记 `by`（agent 名）；③`explain:true` 时打印 RRF 三段的各自名次 |
-| **判据** | 两个 agent 先后写同一 id，第二次必须能在 `memory_admin(action:"sources")` 或 revision 里看到第一次的原文 |
+| **现状（2026-11-30 实测）** | ①`owner` / `scope`（private/workspace/global）/ `visibility`、RRF 三段融合（`SEG_RRF_K = 60`、`SEG_PRIVATE_BOOST = 1.3`，`vendor/meow-memory/lib/index.js:8838-8839`，融合在 `rankScoped` `:8867`，只吃名次不吃绝对分）、`serve` 单写者 + FIFO；②**改前留底已经做了**：`lib/macro/revisions.js` 整层（`REVISION_KEEP = 3`、`SHRINK_FLOOR = 0.7`、`saveRevision` / `revisionContent` / `revisionCount` / `revisionNote`），`lib/macro/defs/update.js:128` 在写正文前调 `saveRevision`，回执 `:153` 说「能退 N 版」；③回执里已经标了段来源：private 打 `` `[self]` ``、global 打 `` `[global]` ``（workspace 不打）。 |
+| **缺口（原三条已证伪两条）** | ①**「谁改的」做不到**：`lib/index.js` 全文没有 `sessionId`，`lib/macro/bridge.js` 的 `ctx` 也不带 agent 标识——插件层拿不到写者身份。所以 `memory_revisions` 只有 `reason`（`content`/`patch`/`append`/`restore`/`merge-overwrite`），`memory_link` 只有 `note`，**都记不了 by**。这不是漏做，是没有来源。②**段内名次没打**：`explain:true` 的渲染在 `vendor/meow-memory/lib/index.js:9750-9753`，只打 `bm25/importance/recencyWeight/status/score` 五项，没有「这段从哪来、段内第几、private 的 boost 是多少」。我试过在 `rankScoped` 的融合返回（`:8903`）挂 `explain.rrf` 并在渲染处补一行「分段：private#1×1.3  rrf=0.0164」，**实测回执里没出现**——说明实际调用没走到那个融合分支，或者 explain 在半路的瘦对象路径（`:6258-6309` 那段为省内存只在 explain 为真时保留完整字面量）被剥掉了。**没验证成功的东西不进主干，改动已回滚**（`D:\备份\20261130-011800-rrf-explain\meow-index.js.orig`，sha256 前 16 位 `A8A1236457554922`，859,022 B，已核对逐位一致）。 |
+| **判据** | ①「第二次必须能看到第一次的原文」→ **已成立**（`saveRevision` 写前留底，`restore:N` 退回去，`REVISION_KEEP = 3`）；②「段来源可见」→ **部分成立**（`[self]`/`[global]` 已标），「段内名次 + boost」未做且**价值低**（回执里 `[self]` 已经够回答「为什么这条在榜上」，名次只在 debug 时才有用）。 |
+| **留给下一轮** | 若真要做「谁改的」，只能在宿主侧要一个稳定标识（`sessionId` 或 agent 名）经 `bridge` 传进来——那是 DSH 主程序面的改动，不在插件边界内。 |
 
 ### 7.6 写入端质量
 
