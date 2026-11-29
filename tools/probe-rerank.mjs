@@ -81,17 +81,17 @@ check(
   strong.map((h) => `${h.id}:${Number(h.score).toFixed(3)}`).join(' '),
 )
 
-// R7：默认权重公式精确 —— score' = score + 0.15·top·(v−lo)/(hi−lo)
+// R7：默认权重公式精确 —— score' = score + 0.8·top·(v−lo)/(hi−lo)
 const vals = [...CE.values()]
 const lo = Math.min(...vals)
 const hi = Math.max(...vals)
 const top = Math.max(...plain.map((h) => Number(h.score)))
 const dflt = Meow.search(query, docs, { ...baseOpts, rerankScores: CE })
 const expect = new Map(
-  plain.map((h) => [h.id, baseScore.get(h.id) + 0.15 * top * ((CE.get(h.id) - lo) / (hi - lo))]),
+  plain.map((h) => [h.id, baseScore.get(h.id) + 0.8 * top * ((CE.get(h.id) - lo) / (hi - lo))]),
 )
 check(
-  'R7 默认 w=0.15：每条分数 = 原分 + 0.15·top·minmax(logit)（公式精确）',
+  'R7 默认 w=0.8：每条分数 = 原分 + 0.8·top·minmax(logit)（公式精确）',
   dflt.every((h) => Math.abs(Number(h.score) - expect.get(h.id)) < 1e-6),
   dflt.map((h) => `${h.id}:${Number(h.score).toFixed(3)}/${expect.get(h.id).toFixed(3)}`).join(' '),
 )
@@ -128,11 +128,11 @@ check('R13 可复现（连跑两次逐位一致）', ids(again) === ids(strong) 
 
 // R14：默认权重与 schema 上下限的数值契约（源码断言，避免「改了常量没改 schema」）
 const src = readFileSync(ENGINE, 'utf8')
-check('R14 引擎默认 w = 0.15', /const RERANK_WEIGHT = 0\.15;/.test(src))
+check('R14 引擎默认 w = 0.8', /const RERANK_WEIGHT = 0\.8;/.test(src))
 const pluginSrc = readFileSync(at('lib', 'index.js'), 'utf8')
 check(
-  'R15 插件层 MACRO_DEFAULTS.rerankWeight = 0.15 且 schema 上下限 0~4',
-  /rerankWeight: 0\.15,/.test(pluginSrc) && /rerankWeight: z\.number\(\)\.min\(0\)\.max\(4\)/.test(pluginSrc),
+  'R15 插件层 MACRO_DEFAULTS.rerankWeight = 0.8 且 schema 上下限 0~4',
+  /rerankWeight: 0\.8,/.test(pluginSrc) && /rerankWeight: z\.number\(\)\.min\(0\)\.max\(4\)/.test(pluginSrc),
 )
 check('R16 引擎不加载模型（重排块内无 onnx / 文件读取）', (() => {
   const i = src.indexOf('function crossRerank')
@@ -152,7 +152,7 @@ check('R18 模型目录优先级：环境变量 > memoryHome > tmpdir', (() => {
   const a = defaultModelDir({ DSH_RERANK_MODEL_DIR: 'Z:/explicit' }, '/home/x')
   const b = defaultModelDir({}, '/home/x')
   const c = defaultModelDir({}, '')
-  return a === 'Z:/explicit' && b.replace(/\\/g, '/') === '/home/x/models/ms-marco-minilm-l6-v2' && c.includes('dsh-rerank')
+  return a === 'Z:/explicit' && b.replace(/\\/g, '/') === '/home/x/models/ms-marco-minilm-l12-v2' && c.includes('dsh-rerank')
 })())
 
 // R19：tokenizer 的 pair 形状 —— [CLS] q [SEP] d [SEP]，且只从文档侧截断。

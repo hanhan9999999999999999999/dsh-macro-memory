@@ -16692,6 +16692,22 @@ for (const g of groups) for (const q of g.qs) {
 
 **踩坑**：这一版把 `tools/probe-toolsize.mjs` 的整字面量上界从 128,700 抬到 130,300（实测 129,019），`verify.mjs` 里那条**写死旧值的源码断言**必须同步改，否则判据自己判自己红；改 `.mjs` 之后先 `node --check`——`edit` 的 `new_string` 里写成 `\\n` 会落盘成字面反斜杠 n，直接 SyntaxError。
 
+### W6 · F57 重排换 12 层（0.22.0）
+
+**病**：F56 的 6 层 CE 把 hit@5 抬了 1.7pp，但对「金标那一轮字面不含答案」的多跳题是负的（cat3 0.2247 → 0.2022）。这一轮本来奔着多跳召回去，四条路线全部实测否掉，最后在重排器本身找到空间。
+
+**做法**：`lib/rerank/download.js` 的 REPO 改 `Xenova/ms-marco-MiniLM-L-12-v2`；`provider.js` 模型目录名 `ms-marco-minilm-l12-v2`；`runtime.js` 的 `MODEL_FILES['model_quantized.onnx']` 下限 20MB → 30MB（实际 32.6MB）；引擎 `RERANK_WEIGHT` 0.15 → 0.8、插件 `MACRO_DEFAULTS.rerankWeight` 同步。`vocab.txt` 与 6 层**逐字节相同**（sha256 `07ECED375CEC144D27C900241F3E339478DEC958F92FDDBC551F295C992038A3`），所以自写 WordPiece 不用动。
+
+**读数**（1,531 题、k=20、`--repeat=1`、真模型 + 真 provider、前 100 条打分）：基线 hit@1 0.4866 / hit@5 0.7590 / hit@10 0.8282 / hit@20 0.8713 / MRR 0.6035 → 12 层 @0.8 **0.5278 / 0.8047 / 0.8472 / 0.8713 / 0.6466**；五折 hit5 Δ+0.0457 p=0、hit1 +0.034 p=0、hit10 +0.0196 p=0.0001、MRR +0.0385［0.0303,0.0465］，5/5 折同号；hit@20 与 recall@20 逐位不动。cat3 0.2247 → 0.2584（6 层是 0.2022）、cat1 +7.8pp、cat2 +4.1pp、cat4 +3.0pp。
+
+**权重**：12 层 logit 分布更宽，平台从 F56 的 0.08–0.25 右移到 0.5–1.2。整跑扫 0.3/0.5/0.8/1.2：hit@5 0.7949/0.8047/0.8047/0.8001、hit@1 0.5082/0.5206/0.5278/0.5278、MRR 0.6294/0.6419/0.6466/0.6446；取 0.8。
+
+**四条被否掉的召回路线**（都写进了日志，别再走一遍）：①邻轮窗口（文档侧加上一轮、90 字符，prev@0.25）：hit@5 34 胜 27 负 p=0.4426、cat3 只 2 胜 0 负 p=0.5；②问句侧拼基线 top-1 正文（qfull@0.4）：hit@5 p=0.2203、cat3 一题不动；③第二跳 6 词扩句再检索：union@40 召回 0.8713 → 0.8955、cat3 0.5506 → 0.6180、独家带回金标 37 条，但打折并回 20 条后 cat3 仍 0.5506（新条永远排不进前 20）；④池放宽 + 6L CE：最好 w=0.5 · CE0.3 时 hit@1 0.4951、cat3 仍 0.2247、新金标进前五 0/10。**机制结论**：`hopTwoPrior`（`:5520`）只给已在池里的条目加分、不引入新候选；cat3 的天花板在 recall@20 0.5506，重排只能在池内换序。
+
+**判据**：`tools/probe-rerank.mjs` 20 条——R7 改成「默认 0.8 的公式按公式核」、R14/R15 常量、R18 目录名；断言仍 5,427（探针条数没变）。
+
+**踩坑**：①不能用 `Get-Content -Raw | Set-Content` 改中文源文件——PowerShell 默认按 ANSI 写回，UTF-8 中文会变成 `�`（这次把 `provider.js`/`runtime.js` 写坏后 `git checkout --` 还原、改用 edit 工具逐处改）；②模型目录必须是 `model_quantized.onnx` + `vocab.txt` 平铺，Xenova 仓库的 `onnx/` 子目录要复制出来，否则 `modelReady` 判 false；③探针借 ORT 时 `requireFrom` 要指到**装着 `onnxruntime-node` 的目录里的 package.json**（`file:///E:/Temp/ort-probe/package.json`）。
+
 ### W6 · F56 重排换 cross-encoder（0.21.0）
 
 **病**：召回率已经够，排序是短板——F55 之后召回侧的先验排到没有新信号，剩下的提升只在第二阶段。
