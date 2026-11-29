@@ -8717,6 +8717,37 @@ function semverTokens(text) {
   for (const v of factTokens(text).versions) if (/^\d+\.\d+\.\d+$/.test(v)) out.add(v);
   return out;
 }
+// [macro-memory 0.19.0 · F43] 版本沿革：F41 让不同版本的记录各存一条，但「读一条时看不见旁边还有几版」——
+// 想回溯的人得先搜到另一条才知道它存在。读路径补一行「版本沿革」：同层、同项目、各自正文各带一个三段式
+// 版本号的条目，按版本号升序排开（含本条），一条都没有就整行不出现。
+// 只在「本条自己带版本号」时才列：读一条普通经验不该被版本列表打扰。
+function versionSiblings(db, row) {
+  const project = String(row.project ?? "").trim();
+  if (!project) return [];
+  let rows;
+  try {
+    rows = db.list(row.level, {});
+  } catch {
+    return [];
+  }
+  const seen = new Set();
+  const out = [];
+  for (const r of rows) {
+    if (r.status === "archived") continue;
+    if (String(r.project ?? "").trim() !== project) continue;
+    const vs = [...semverTokens(String(r.content ?? "") + " " + String(r.title ?? ""))];
+    if (vs.length !== 1) continue;
+    const v = parseSemver(vs[0]);
+    if (v === null) continue;
+    if (seen.has(vs[0])) continue;
+    seen.add(vs[0]);
+    out.push({ id: r.id, version: vs[0], title: r.title ?? "", self: r.id === row.id, num: v });
+  }
+  if (out.length < 2) return [];
+  if (!out.some((x) => x.self)) return [];
+  out.sort((a, b) => cmpSemver(a.num, b.num));
+  return out.map((x) => ({ id: x.id, version: x.version, title: x.title, self: x.self }));
+}
 function conflictCandidates(rows, content, project, limit = CONFLICT_MAX) {
   const mine = factTokens(content);
   const proj = typeof project === "string" ? project.trim() : "";
@@ -9887,8 +9918,7 @@ function readTool(dir) {
           goal: { type: "string" },
           corrected: { type: "boolean" },
           created_at: { type: "number" },
-          updated_at: { type: "number" },
-          ambiguous: { type: "boolean" },
+          updated_at: { type: "number" },          ambiguous: { type: "boolean" },
           candidates: { type: "array", items: { type: "string" } },
           note: { type: "string" }
         }
@@ -9903,6 +9933,7 @@ function readTool(dir) {
         if (v.project) parts.push(`\u9879\u76EE\uFF1A${String(v.project)}`);
         if (v.goal) parts.push(`\u76EE\u6807\uFF1A${String(v.goal)}`);
         parts.push(String(v.content ?? ""));
+        if (v.note) parts.push(String(v.note));
         parts.push(hint);
         return [{ type: "text", text: parts.join("\n") }];
       }
@@ -9954,7 +9985,8 @@ function readTool(dir) {
       // [macro-fusion 0.4.0] 读到正文才记一次 read：这是 unused 体检（hit_count>0 却从没读过）
       // 唯一的记账点，所以只放在这里——检索、注入、面板都不许冒充「读」。
       db.bumpRead(row.level, row.id);
-      return {
+      const vs = versionSiblings(db, row);
+      const out = {
         found: true,
         id: row.id,
         level: row.level,
@@ -9969,6 +10001,8 @@ function readTool(dir) {
         created_at: row.created_at,
         updated_at: row.updated_at
       };
+      if (vs.length) out.note = "版本沿革：" + vs.map((x) => x.version + "（" + String(x.id).slice(0, 8) + (x.self ? "，本条" : "") + "）").join(" → ");
+      return out;
     },
     presentCall(args) {
       const parsed = args;

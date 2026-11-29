@@ -227,6 +227,25 @@ const metric1 = await call('memory_remember', { content: '本地题库当前读�
 const metric2 = await call('memory_remember', { content: '本地题库当前读数 hit@1 为 0.4801，其余不变。', level: 'fact', keywords: ['读数'], importance: 2, project: '全局' })
 check('M11b 只差读数（0.4762 → 0.4801）不算版本不同，照旧合并', metric2.merged === true && metric2.id === metric1.id, metric2.id?.slice(0, 8))
 
+// ── M12：版本沿革（0.19.0 · F43）────────────────────────────────────────
+// F41 让不同版本的记录各存一条，可「读一条时看不见旁边还有几版」——想回溯得先搜到另一条。
+// 读路径补 `note` 里的「版本沿革」：同层、同项目、各自正文各带一个三段式版本号，按版本号升序（含本条）。
+const read1 = await call('memory_read', { id: vFirst.id })
+const note1 = String(read1.note ?? '')
+check('M12 读 0.18.0 那条时回执列出同一项目的整条版本沿革，按版本号升序', /^版本沿革：0\.18\.0（.+，本条）\s*→\s*0\.19\.0（.+）$/.test(note1), flat(note1))
+check('M12b 沿革里标出「本条」（读哪条，「本条」就落在哪条后面）',
+  note1.includes(`0.18.0（${vFirst.id.slice(0, 8)}，本条）`) && !note1.includes(`0.19.0（${vSecond.id.slice(0, 8)}，本条）`),
+  flat(note1))
+const read2 = await call('memory_read', { id: vSecond.id })
+const note2 = String(read2.note ?? '')
+check('M12c 读 0.19.0 那条给出同一条链（顺序不随「读哪条」变，只是「本条」换了位置）',
+  /^版本沿革：0\.18\.0（.+）\s*→\s*0\.19\.0（.+，本条）$/.test(note2), flat(note2))
+const readPlain = await call('memory_read', { id: plain1.id })
+check('M13 阴性对照：读一条不带版本号的记忆时没有版本沿革（不打扰普通条目）', readPlain.found === true && readPlain.note === void 0, JSON.stringify(readPlain.note))
+const other1 = await call('memory_remember', { content: '版本 0.18.0 的做法：别的项目的摘要按 5 版折叠。', level: 'fact', keywords: ['版本'], importance: 2, project: '乙项目' })
+const read3 = await call('memory_read', { id: other1.id })
+check('M13b 只在同一项目里串版本沿革（另一个项目的 0.18.0 不算同一条链）', read3.found === true && read3.note === void 0, JSON.stringify(read3.note))
+
 for (const dir of [home, stubDir]) {
   try {
     rmSync(dir, { recursive: true, force: true })
