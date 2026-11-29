@@ -16151,6 +16151,20 @@ score += 0.25 × 榜首分      // ANSWER_TYPE_W = 0.25，用榜首分做单位
 
 **踩的坑**：第一版只从 `docs` 建 id→正文的 Map，纯函数调用方只给 `hits` 时全员被跳过（Q1 报 `plan 10 / list 10`，一分没加）。改成「Map 里没有就退回 hit 自己」，与 `proximityPrior` 读 `h.content` 的口径对齐。
 
+### F50 · 写入前置自证：keywords 漏发不再只回「参数必填」（0.19.0）
+
+**一句话**：`memory_remember` 的 schema 把 `keywords` 列为 required，但协议层不校验它；字段整段没发时，只有 meow 深处报一句「参数必填」，回执里看不出「这次到底收到了什么」，于是重试照样漏。
+
+**取证（不猜，量）**：报错文案在 `vendor/meow-memory/lib/prompts/zh/labels.md:104`，抛点在 `vendor/meow-memory/lib/index.js:9252-9255`（`normalizeKeywords(parsed.keywords)` 为空 → `L("remember.error.keywords")`）。归一化本身很宽（`normalizeKeywords` `:8619`：数组 / 逗号·顿号·分号·换行串 / JSON 数组串都收）；桥接 `lib/macro/bridge.js:117` 是 `entry.def.execute(args, exec)` 直接透传，`pick`（`lib/macro/shared.js:37`）只跳过 `undefined`——三处都不丢字段。
+
+于是翻会话日志：`D:\dsh-home\sessions\--D-document-DSH~0020Memory~0020Macro-Regulation~0020System--\session-1cc2e0d2-…\session.v4.jsonl.zstd`（41 MB）。该文件是**多帧 zstd 拼接**，Node 的 `createZstdDecompress` 会报 `ZSTD_error_prefix_unknown`；按 `D:\DSH\DSH NEXT\resources\app\node_modules\@deepseek-ai\dsh-session-persistence-jsonl\src\zstd.ts` 的 `scanZstdFrames`（`:48`）逐帧切、每帧 `zstdDecompressSync` 后得到读数：**723 次调用，前 696 次都带 keywords（7–12 个），最后 9 次（日志每条存 3 份 → 27 行）只剩 content/importance/level/project/goal**。随后带 keywords 重发一次立即成功（`0mx1hfyf4-…`）→ 通道没问题，丢点在「产出工具参数」那一步。
+
+**改动（10 行，`lib/macro/defs/remember.js` 的 `execute` 首行）**：`args.keywords === undefined || null` 时把实收键名拼进报错（「实收参数：content、project、importance」）并直接抛，一枪上游都不打；空数组与坏形状仍交给 meow 的 `normalizeKeywords` 带 `received` 报——**不做兜底猜词**（从正文里编关键词会污染检索，也把漏发这件事藏起来）。
+
+**能红**：`tools/probe-supersede.mjs` 新增 S16（15 → 16 条）。先写断言再补实现：未改代码时 `FAIL … calls=1`（照打上游、不报错），补上预检后 `PASS … calls=0`。旁证：`probe-consolidate` 12 条全绿（同样跑 `createRemember` 的写入路径没被这道闸影响）。
+
+**断言账**：5,385 → **5,386**。
+
 ### F49 · 配对尺子 + 三处结构性集成的判定 + 旋钮冻结（0.19.0）
 
 **一句话**：F48 之后提分的瓶颈已经不是「召回」而是「排序」——而排序改动的效应量已经掉到 1pp 以下，总分口径分辨不了信号和抖动。

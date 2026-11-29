@@ -23,7 +23,7 @@
 
 | 项 | 读数 | 日期 | 版本 / commit | 复核命令 |
 |---|---|---|---|---|
-| 健康基线 | 99 支 suite / **5,385 断言** / failed 0 / 与 baseline 逐支一致（约 490s，实测 432–493s） | 2026-11-29 | 0.19.0-dev | `node tools/check-all.mjs` |
+| 健康基线 | 99 支 suite / **5,386 断言** / failed 0 / 与 baseline 逐支一致（约 490s，实测 432–493s） | 2026-11-29 | 0.19.0-dev | `node tools/check-all.mjs` |
 | 改动的判定尺子 | 5 折配对 McNemar（`fold = s % 5`，10 段对话每折约 300 题）加 MRR/recall 配对 bootstrap，四条判据全中才算赢：主指标 p<0.05 且为正 / 护栏（hit@1、hit@20、recall、MRR）无显著负向 / ≥4/5 折同号 / k=5 与 k=20 都不为负。用它判否了两处结构集成：`hop2Shrink` k=20 hit@5 0.7413→0.7400、MRR −0.0018（CI [−0.0031,−0.0006]）、1/5 折正；`hop2RankBlend` hit@5 赢 1 输 1、hit@10 赢 1 输 2（无效应）。稀有词加权按诊断判「此路不通」：575 道未进前 5 的题里，榜首稀有度更高 404 题、金标更高 59 题 | 2026-11-29 | 0.19.0-dev · F49 | `node tools/bench-locomo.mjs --data=… --rows=A.json`（改前）与 `--rows=B.json`（改后，k=20 / k=5 各一轮）→ `node tools/bench-fold.mjs --a=A.json --b=B.json --k=20`；判据自检 `node tools/probe-fold.mjs`（7 条） |
 | 两棵树同步 | drift 0 / extra 0（同步后） | 2026-11-24 18:00 | 0.6.32 | `node tools/doctor.mjs`（结果 PASS）；`node tools/sync-trees.mjs --apply` |
 | 库变大后的照抄召回（新尺子） | 同一批 52 问、真库快照 660 条 active：照抄 **hit@1 0.895 → 0.921**、MRR 0.934 → 0.947；换说法 **0.333 → 0.417**、MRR 0.528 → 0.569；时间锚 0.500 不动；**救回 2 / 误伤 0 / 移位 0**（逐题只有两条 #2→#1）。关掉即回 0.5.0 逐位相同（52/52）。同尺横比 v0.3.0 / v0.4.0 / v0.5.0 三档逐位相同、只有本节双升 | 2026-11-23 22:00 | 0.6.0 · meow 补丁（局部 idf，`adaptiveIdf` 产品路径默认开） | `node tools/probe-idf.mjs`（D1–D12 十四条；读数见 `docs/PLAN-0.6.md` §1） |

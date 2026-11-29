@@ -258,6 +258,23 @@ const searchesOf = (flow) => flow.calls.filter((c) => c.name === 'memory_search'
   )
 }
 
+// ── S16：缺 keywords 先在本层自证（2026-11-29 实测：连续 9 次调用整段没发这个字段）──
+{
+  const flow = mkFlow({})
+  const tool = rem.createRemember({ flow, config: { consolidate: 'off', autoSupersede: 'off' } })
+  let msg = ''
+  try {
+    await tool.execute({ content: '一句没有关键词的话', project: 'p3', importance: 2 }, {})
+  } catch (err) {
+    msg = String(err?.message ?? err)
+  }
+  check(
+    'S16 缺 keywords 在本层就拦下：报错列出实收键名，且一枪上游都没打',
+    msg.includes('keywords') && msg.includes('content') && msg.includes('project') && flow.calls.length === 0,
+    `msg=${msg.slice(0, 60)} calls=${flow.calls.length}`,
+  )
+}
+
 console.log('')
 if (fail > 0) {
   console.log(`${fail} FAILED / ${pass} passed`)
