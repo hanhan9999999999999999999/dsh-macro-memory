@@ -6488,11 +6488,13 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   //   合计 24,500 → 25,200（实测 24,920），粗胖线 124,000 → 127,000（实测 125,743）；单项仍是 7,800。
   // 0.19.0 W5·F21：memory_search 多两个可选参数（`context` 两段式开合 / `context_window` 邻居窗口），
   //   单项 7,800 → 7,960（实测 7,877）、整字面量 127,000 → 128,700（实测 127,472）；合计线不动。
+  // 0.20.0·F55 收口：整字面量 128,700 → 130,300（实测 129,019）；schema 两条线**不动**
+  //   （25,112 ≤ 25,200、7,877 ≤ 7,960）——涨的是回执说明文字，没多一个参数。
   check(
-    '脚本: 体积判据量的是 schema（25,200 + 单项 7,960），整字面量另有粗胖线 128,700',
+    '脚本: 体积判据量的是 schema（25,200 + 单项 7,960），整字面量另有粗胖线 130,300',
     probeSrc.includes('const BUDGET_BYTES = 25200') &&
       probeSrc.includes('const TOOL_BUDGET = { memory_search: 7960 }') &&
-      probeSrc.includes('const LITERAL_CEIL = 128700') &&
+      probeSrc.includes('const LITERAL_CEIL = 130300') &&
       probeSrc.includes('ok(sum <= BUDGET_BYTES') &&
       probeSrc.includes("'体积：单项 schema ' + name + ' 没有膨胀'"),
   )

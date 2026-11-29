@@ -102,7 +102,8 @@
     "tools/probe-local-bench.mjs": 25,
     "tools/probe-hop.mjs": 8,
     "tools/probe-fold.mjs": 8,
-    "tools/probe-semantic.mjs": 14
+    "tools/probe-semantic.mjs": 14,
+    "tools/probe-date-anchor.mjs": 13
   },
   "ms": {
     "verify.mjs": 8901,
@@ -204,7 +205,8 @@
     "tools/probe-local-bench.mjs": 1400,
     "tools/probe-hop.mjs": 114,
     "tools/probe-fold.mjs": 452,
-    "tools/probe-semantic.mjs": 345
+    "tools/probe-semantic.mjs": 345,
+    "tools/probe-date-anchor.mjs": 124
   },
   "budgetMs": {
     "verify.mjs": 36000,
@@ -306,6 +308,7 @@
     "tools/probe-local-bench.mjs": 30000,
     "tools/probe-hop.mjs": 30000,
     "tools/probe-fold.mjs": 30000,
-    "tools/probe-semantic.mjs": 30000
+    "tools/probe-semantic.mjs": 30000,
+    "tools/probe-date-anchor.mjs": 30000
   }
 }

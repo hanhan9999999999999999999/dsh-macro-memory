@@ -148,6 +148,11 @@ const CONTEXT_WINDOW = Number(flag('context-window', 4))
 // 有了逐题行，`tools/bench-fold.mjs` 才能在**同一批题**上算配对的赢/输（McNemar），
 // 而不是拿「两次总分之差」当证据——总分把 1,531 题压成一个数，噪声约 1.1pp 就埋在里头。
 const ROWS_OUT = String(flag('rows', ''))
+// [macro-fusion 0.20.0 · F55] 绝对日期锚的评测面：`--date-anchor=off` 关掉（老口径），
+// `--date-anchor-w=N` 覆盖权重。LoCoMo 的对话轮本身没有时间戳，这里按 `session_N_date_time`
+// 给每轮挂上「那天中午」——同一会话同一天，正是这条先验要认的东西。
+const DATE_ANCHOR = ONOFF('date-anchor', 'on')
+const DATE_ANCHOR_W = Number(flag('date-anchor-w', NaN))
 const DIAG = DEPTH !== K
 
 if (!DATA || !existsSync(DATA)) {
@@ -165,14 +170,29 @@ const raw = readFileSync(DATA, 'utf8')
 const dataSha = createHash('sha256').update(raw).digest('hex').slice(0, 12)
 const data = JSON.parse(raw)
 
-/** 一条对话轮 → 一条记忆。`title` 留空，`keywords` 留空：这里量的是正文的词面。 */
+/** 一条对话轮 → 一条记忆。`title` 留空，`keywords` 留空：这里量的是正文的词面。
+ *  [F55] 顺带把 `session_N_date_time`（形如 `1:56 pm on 8 May, 2023`）解析成本地时间戳挂在
+ *  `updated_at` 上：绝对日期锚要的就是「这条属于哪一天」。解析不出来的会话不挂时间戳，
+ *  那条先验对它们恒空转（与没有时间戳的老库同一行为）。 */
+const MONTHS = { january: 0, february: 1, march: 2, april: 3, may: 4, june: 5, july: 6, august: 7, september: 8, october: 9, november: 10, december: 11 }
+const sessionStamp = (conv, key) => {
+  const raw = String(conv[`${key}_date_time`] ?? '')
+  const m = /(\d{1,2})\s+([A-Za-z]+),?\s*(\d{4})/.exec(raw)
+  if (!m) return 0
+  const mo = MONTHS[m[2].toLowerCase()]
+  if (mo === undefined) return 0
+  return new Date(Number(m[3]), mo, Number(m[1]), 12, 0, 0).getTime()
+}
 const turnsOf = (sample) => {
   const out = []
   const conv = sample.conversation ?? {}
   for (const key of Object.keys(conv)) {
     if (!/^session_\d+$/.test(key)) continue
+    const ts = sessionStamp(conv, key)
     for (const t of conv[key] ?? []) {
-      out.push({ id: t.dia_id, title: '', content: `${t.speaker}: ${t.text}`, keywords: [], session: key })
+      const row = { id: t.dia_id, title: '', content: `${t.speaker}: ${t.text}`, keywords: [], session: key }
+      if (ts > 0) row.updated_at = ts
+      out.push(row)
     }
   }
   return out
@@ -241,6 +261,9 @@ for (const sample of data) {
     }
     const hits = Meow.search(String(q.question ?? ''), docs, { k: Math.max(DEPTH, 1), bandKeep: false, expose: EXPOSE, emptyGuard: GUARD, negation: NEGATION, context: CONTEXT, contextWindow: CONTEXT_WINDOW, statement: STATEMENT ? undefined : false, prox: PROX ? undefined : false, order: ORDER ? undefined : false, enum: ENUM ? undefined : false,
       relTime: REL_TIME ? undefined : false, causal: CAUSAL ? undefined : false, versionRef: VER_REF ? undefined : false,
+      // [macro-fusion 0.20.0 · F55] 绝对日期锚的回滚面与权重覆盖。
+      dateAnchor: DATE_ANCHOR ? undefined : false,
+      dateAnchorW: Number.isFinite(DATE_ANCHOR_W) ? DATE_ANCHOR_W : undefined,
   proxRareW: Number.isFinite(PROX_RARE) ? PROX_RARE : undefined,
   proxAdjW: Number.isFinite(PROX_ADJ) ? PROX_ADJ : undefined,
   proxDf: Number.isFinite(PROX_DF) ? PROX_DF : undefined,

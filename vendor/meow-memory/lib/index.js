@@ -5281,6 +5281,72 @@ function relTimePrior(hits, docs, query, opts = {}) {
   }
   return n;
 }
+// ═══════════════ [macro-fusion 0.20.0 · F55] 绝对日期锚：问句点名了哪一天，就别拿别的日子交差 ═══════════════
+// 缺口（`E:\Temp\rows-base.json` 逐题行，1,531 问）：带显式日期的 188 问里，金标所在会话的日期
+// 与问句说到的日子吻合 83.7%（日精度 77/92、月/年精度 80/96）；但 top1 已经落在那一天的只有
+// 43/92、40/96——也就是说「日子对不上」这一支还压着约 50 题，词法上完全看不出区别
+// （`What painting did Melanie show to Caroline on October 13, 2023?` 的 top3 全在别的会话，
+// 而金标 D17:12 就在 10 月 13 日那个会话里）。
+// 做法只认问句里的**绝对**日期（相对日期归 `relTimePrior`）：日精度 / 月+年精度两档，
+// 命中就 `score += w × 榜首分`——与别的先验同一把尺（用榜首分做单位，不写死绝对值）。
+// 没时间戳的条目不参与（老库、LoCoMo 那种只有轮次的不受影响）；`opts.dateAnchor:false` 一键回旧口径。
+var ABS_MON = {
+  january: 0, february: 1, march: 2, april: 3, may: 4, june: 5,
+  july: 6, august: 7, september: 8, october: 9, november: 10, december: 11,
+  jan: 0, feb: 1, mar: 2, apr: 3, jun: 5, jul: 6, aug: 7, sep: 8, sept: 8, oct: 9, nov: 10, dec: 11,
+};
+var ABS_W_DAY = 0.6;
+var ABS_W_MONTH = 0.3;
+var ABS_MONTH_ALT = "january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec";
+var ABS_RE_DMY = new RegExp(`\\b(\\d{1,2})\\s+(${ABS_MONTH_ALT})\\.?,?\\s*(\\d{4})\\b`, "i");
+var ABS_RE_MDY = new RegExp(`\\b(${ABS_MONTH_ALT})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s*(\\d{4})\\b`, "i");
+var ABS_RE_MY = new RegExp(`\\b(${ABS_MONTH_ALT})\\.?,?\\s+(\\d{4})\\b`, "i");
+function absDateOf(query) {
+  const q = String(query ?? "");
+  let m = ABS_RE_DMY.exec(q);
+  if (m !== null) {
+    const mo = ABS_MON[m[2].toLowerCase()];
+    if (mo !== void 0) return { y: Number(m[3]), mo, d: Number(m[1]), prec: "day", why: m[0] };
+  }
+  m = ABS_RE_MDY.exec(q);
+  if (m !== null) {
+    const mo = ABS_MON[m[1].toLowerCase()];
+    if (mo !== void 0) return { y: Number(m[3]), mo, d: Number(m[2]), prec: "day", why: m[0] };
+  }
+  m = ABS_RE_MY.exec(q);
+  if (m !== null) {
+    const mo = ABS_MON[m[1].toLowerCase()];
+    if (mo !== void 0) return { y: Number(m[2]), mo, d: null, prec: "month", why: m[0] };
+  }
+  return null;
+}
+function dateAnchorPrior(hits, docs, query, opts = {}) {
+  if (opts.dateAnchor === false || hits.length === 0) return 0;
+  const t = absDateOf(query);
+  if (t === null) return 0;
+  const w = Number.isFinite(opts.dateAnchorW) && opts.dateAnchorW >= 0
+    ? opts.dateAnchorW
+    : t.prec === "day" ? ABS_W_DAY : ABS_W_MONTH;
+  if (!(w > 0)) return 0;
+  const top = Number(hits[0].score ?? 0);
+  if (!(top > 0)) return 0;
+  const byId = /* @__PURE__ */ new Map();
+  for (const d of docs) if (d && d.id !== void 0) byId.set(d.id, d);
+  let n = 0;
+  for (const h of hits) {
+    const ts = relStampOf(byId.get(h.id) || h);
+    if (!(ts > 0)) continue;
+    const dt = new Date(ts);
+    const hit = t.prec === "day"
+      ? dt.getFullYear() === t.y && dt.getMonth() === t.mo && dt.getDate() === t.d
+      : dt.getFullYear() === t.y && dt.getMonth() === t.mo;
+    if (!hit) continue;
+    h.score = Number(h.score ?? 0) + w * top;
+    if (h.explain !== void 0) h.explain.dateAnchor = t.why;
+    n += 1;
+  }
+  return n;
+}
 // ═══════════════ [macro-fusion 0.19.0 · F40] 因果意图：问「为什么」，答的在讲缘由吗 ═══════════════
 // 缺口（`E:\Temp\f40-why.mjs` 实测，4 条文档）：问「为什么备份放 D 盘」，金标那条写着
 // 「C 盘只剩旧残留…因此备份统一放 D 盘」，却输给只写「备份目录是 D:\备份\…」的那条
@@ -5534,6 +5600,8 @@ function search(query, docs, opts = {}) {
       causalPrior(boosted, docs, query, opts);
       // [macro-fusion 0.19.0 · F42] 版本指代：问「上一版 / 最新版」时按三段式版本号定向。
       versionRefPrior(boosted, docs, query, opts);
+      // [macro-fusion 0.20.0 · F55] 绝对日期锚：问句点名了哪一天，就按时间戳把候选钉到那一天。
+      dateAnchorPrior(boosted, docs, query, opts);
       // [macro-fusion 0.19.0 · F35] 与 sortByScoreThenNew 同口径：并列要有第三级 id 兜底，
       // 否则切 k 的那一刻由语料插入顺序决定谁进榜（probe-rigor R2 量的就是这条）。
       boosted.sort((a, b) => (Number(b.score ?? 0) - Number(a.score ?? 0)) ||
@@ -6754,6 +6822,9 @@ function search(query, docs, opts = {}) {
   if (causalPrior(outHits, docs, query, opts) > 0) sortByBandThenNew(outHits);
   // [macro-fusion 0.19.0 · F42] 版本指代（纯函数路同一条）。
   if (versionRefPrior(outHits, docs, query, opts) > 0) sortByBandThenNew(outHits);
+  // [macro-fusion 0.20.0 · F55] 绝对日期锚（纯函数路同一条）。位置在第二跳钉榜首之前——
+  // 它要能改榜首，钉住之后加的分就只影响榜内次序。
+  if (dateAnchorPrior(outHits, docs, query, opts) > 0) sortByBandThenNew(outHits);
   // [macro-fusion 0.19.0 · F48] 第二跳共识（纯函数路同一条）：只给两跳都命中的条目加分、钉住榜首，
   // 第二跳独有的条目不进榜。内部已按档位排好序并钉过榜首，这里不再调排序。
   hopTwoPrior(outHits, docs, query, opts);
