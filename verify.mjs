@@ -10144,8 +10144,8 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     meowSrc136.indexOf('const mergeNote = applyMerge(') < meowSrc136.indexOf('const conflictNote = conflictWarn('),
   )
   check(
-    'FB 源码: 回执把跨层提醒与冲突提醒都带上',
-    meowSrc136.includes('note: noteOf([crossNote, conflictNote].filter((s) => s.length > 0).join("\\n"))'),
+    'FB 源码: 回执把版本并存 / 跨层提醒与冲突提醒都带上（F41 之后三句一起进 note）',
+    meowSrc136.includes('note: noteOf([versionNote, crossNote, conflictNote].filter((s) => s.length > 0).join("\\n"))'),
   )
 
   const pkg136 = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))

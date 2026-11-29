@@ -8630,6 +8630,24 @@ function tokenDiff(a, b) {
   if (mineD.length > 0 && theirsD.length > 0) return { kind: "\u65E5\u671F", mine: mineD, theirs: theirsD };
   return null;
 }
+// [macro-memory 0.19.0 · F41] 版本并存：0.18.0 与 0.19.0 两段记录逐字只差几个字符，similarity 轻松过 0.8，
+// 合并就把旧版本那段「当时怎么想、读数多少」顶掉——留底表只保 3 版，检索也翻不回来。
+// 判据只认硬事实：两边都写了版本号、且不是同一组 → 不合并，各存一条（旧条目继续 active）。
+function versionsDiffer(a, b) {
+  const va = semverTokens(a);
+  const vb = semverTokens(b);
+  if (va.size === 0 || vb.size === 0) return false;
+  for (const v of va) if (!vb.has(v)) return true;
+  for (const v of vb) if (!va.has(v)) return true;
+  return false;
+}
+// 只认「三段式」版本号：factTokens 的 VERSION_TOKEN 是 \d+\.\d+，会把 0.4762 这种读数也当版本。
+// 读数变了不该挡住去重，版本号变了才该各存一条——差别就在有没有第三段。
+function semverTokens(text) {
+  const out = /* @__PURE__ */ new Set();
+  for (const v of factTokens(text).versions) if (/^\d+\.\d+\.\d+$/.test(v)) out.add(v);
+  return out;
+}
 function conflictCandidates(rows, content, project, limit = CONFLICT_MAX) {
   const mine = factTokens(content);
   const proj = typeof project === "string" ? project.trim() : "";
@@ -8931,8 +8949,13 @@ function rememberTool(dir) {
       if (project && !isGlobalProject(project) && !project.includes(",")) setCurrentProject(workspace, source_session ?? "unknown", project, dir);
       const existing = db.list(level, { status: "active" });
       let merged;
+      let versionKept = null;
       for (const r of existing) {
         if (similarity(r.content, content) >= DEDUP_THRESHOLD) {
+          if (versionsDiffer(r.content, content)) {
+            versionKept = r;
+            continue;
+          }
           merged = r;
           break;
         }
@@ -8966,6 +8989,9 @@ function rememberTool(dir) {
       markWritten(workspace, source_session ?? "unknown", [row.id], dir);
       const crossNote = crossLevelNote(crossLevelDupe(db, level, content), db);
       const conflictNote = conflictWarn(conflictCandidates(existing, content, project), db);
+      const versionNote = versionKept === null
+        ? ""
+        : `版本并存：与 ${uniqueShortId(db, level, versionKept.id)} 内容相近，但版本号不同（它写 ${[...semverTokens(versionKept.content)].join("/")}，这条写 ${[...semverTokens(content)].join("/")}）——按「历史版本不覆写」各存一条，两条都还在库里。`;
       return {
         ok: true,
         id: row.id,
@@ -8974,7 +9000,7 @@ function rememberTool(dir) {
         keywords: row.keywords,
         ...row.project ? { project: row.project } : {},
         dropped,
-        note: noteOf([crossNote, conflictNote].filter((s) => s.length > 0).join("\n"))
+        note: noteOf([versionNote, crossNote, conflictNote].filter((s) => s.length > 0).join("\n"))
       };
     },
     presentCall(args) {

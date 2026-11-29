@@ -7,6 +7,12 @@
 
 > **0.19.0 里程碑（开发中）**：命中第一次**说得清**——同一条记忆被取上来，回执会交代是哪几个词把它捞上来的。
 >
+> **0.19.0 · F41 版本并存（版本变了就各存一条，不许合并顶掉）**：版本迭代期写下的记录有个固定形状——同一句话、只换版本号（`0.18.0` 的做法 / `0.19.0` 的做法）。这类两条逐字重复度 96%，轻松过写入侧的 0.8 合并线，于是**旧版本那段当场消失**；PLAN-HISTORY 的留底只保一条记忆的最近 3 版，整库层面则要靠版本档（12 份上限），都救不回「0.18.0 当时是怎么想的、读数多少」。这一轮在写侧加一条窄规则：**两边都写了三段式版本号、且不是同一组 → 不合并，各存一条**（旧条目继续 active，检索时两条都能被召回），回执补一句「版本并存：与 X 内容相近，但版本号不同（它写 0.18.0，这条写 0.19.0）——按「历史版本不覆写」各存一条，两条都还在库里」。
+>
+> 判据刻意窄，只认硬事实：①必须**三段式**（`\d+\.\d+\.\d+`，所以 `0.4762` 这种读数不会被当成版本，否则每更新一次读数就多一条）；②两边都得有，单边有版本号不触发（那通常是新写一条补充，不是版本并存）；③同一组版本号仍走合并（同版复述不该堆成两条）。两条保护不重叠：版本不同 → 不合并；版本相同但内容变短 → 仍由 PLAN-HISTORY 的「变短不换」挡着。
+>
+> 读数：`tools/probe-merge.mjs` **36/36**（新增 M9–M11b：不同版本号各存一条且都 active、回执报两个版本号、同版本号仍合并、不带版本号的近似句照旧合并、只差读数照旧合并）；本地题库 `bench-local` 与 LoCoMo 不受影响（这条规则只在**写入**路径，检索与被合并过的库才是行为差异）。边界与实现写在 `docs/INTERNAL.md` §F41。
+>
 > **0.19.0 · mac 适配（PLAN-MAC，M1–M6）**：把「参考旧版基座做过的 mac 适配」按同等能力落进当前版本，只借思路不拷文件。六件事：①`lib/macro/platform.js` 补 7 个平台函数（`isMac` / `isLinux` / `currentArch` / `udsMaxPathBytes`（darwin 104、linux 108）/ `normalizePathNFC` / `browserOpenSpec` / `macGuiPath`），平台事实仍只出自这一个文件；②`serve` 建 UDS 前量 `sun_path` 字节、超长只留 TCP 并把 `socketSkipped` 写进发现文件、socket 权限 `0600`、关闭时踢空闲连接；③客户端发现文件改「tmp → rename → 0600」，UDS 连不上按 7 个回退码回退 TCP（业务错不吞）；④信任键与引擎五处工作区键统一 `NFC`（mac 的 APFS 给 NFD，不归一会库分家）；⑤新增 `lib/core/daemon.js`：`serve --install-agent` 按平台写 launchd plist / systemd --user unit / 计划任务 VBS，`--dry-run` 零副作用，`--uninstall-agent` 只删服务定义与发现文件、**绝不删库**；`ui --open` 交给系统浏览器；`doctor` 多一行 mac PATH 体检；⑥产物链三步（注入前 `codesign --remove-signature`、postject 带 `--macho-segment-name NODE_SEA`、注入后 `codesign --force --sign -`）+ SEA 引导器临时目录按 uid 分家、CJS 垫片转发 ESM。
 >
 > 读数：`tools/probe-mac.mjs` **27/27**（M1–M5 五本账，每本带阴性对照，全部在 Windows 上跑）；同轮无回归——`probe-platform 23/23`、`probe-serve 17/17`、`probe-share 23/23`、`probe-ui 12/12`、`probe-core 30/30`。`serve --install-agent --dry-run` 真跑一遍确认一个字节不写、`doctor` 退出码 0。

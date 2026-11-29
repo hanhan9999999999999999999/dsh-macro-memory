@@ -204,6 +204,29 @@ for (const lang of ['zh', 'en', 'pt-br']) {
   check(`M8 ${lang} 文案里有 memory_remember.param.overwrite（缺了 T() 会直接抛）`, md.includes('- memory_remember.param.overwrite:'), `${md.length} 字符`)
 }
 
+// ── M9–M11：版本并存（0.19.0 · F41）──────────────────────────────────────
+// 为什么单独一段：版本迭代期两条记录常常逐字只差版本号，重复度过 0.8 就被合并，
+// 旧版本那段「当时怎么想、读数多少」直接被顶掉（留底只保 3 版，检索也翻不回来）。
+// 这一段的判据只认硬事实：两边都写了版本号、且不是同一组 → 各存一条。
+const V1 = '版本 0.18.0 的做法：摘要按 3 版折叠，超出就丢最旧那版，读数 hit@1 0.4762。'
+const V2 = '版本 0.19.0 的做法：摘要按 3 版折叠，超出就丢最旧那版，读数 hit@1 0.4762。'
+const vFirst = await call('memory_remember', { content: V1, level: 'fact', keywords: ['版本', '摘要'], importance: 2, project: '全局' })
+const vSecond = await call('memory_remember', { content: V2, level: 'fact', keywords: ['版本', '摘要'], importance: 2, project: '全局' })
+check('M9 版本号不同就不合并（0.18.0 与 0.19.0 各存一条）', vSecond.merged === false && vSecond.id !== vFirst.id, `${vFirst.id?.slice(0, 8)} / ${vSecond.id?.slice(0, 8)}`)
+const vRows = V.getDb(workspace, '.dsh-meow').list('fact', { status: 'active' }).filter((r) => r.content === V1 || r.content === V2)
+check('M9 两条都还在库里且都是 active（旧版本没被顶成 stale/archived）', vRows.length === 2, `${vRows.length} 条`)
+const noteV = String(vSecond.note ?? '')
+check('M10 回执要说清「版本并存」并报出两个版本号', noteV.includes('版本并存') && noteV.includes('0.18.0') && noteV.includes('0.19.0'), flat(noteV).slice(0, 140))
+const vAgain = await call('memory_remember', { content: `${V2}（复述）`, level: 'fact', keywords: ['版本'], importance: 2, project: '全局' })
+check('M10 同一个版本号再写仍走合并（保护只对「版本不同」生效，不误挡同版更新）', vAgain.merged === true && vAgain.id === vSecond.id, vAgain.id?.slice(0, 8))
+const plain1 = await call('memory_remember', { content: '摘要折叠只留 3 版，超出就丢最旧那版。', level: 'fact', keywords: ['摘要'], importance: 2, project: '全局' })
+const plain2 = await call('memory_remember', { content: '摘要折叠只留 3 版，超出就丢最旧那版，其余不动。', level: 'fact', keywords: ['摘要'], importance: 2, project: '全局' })
+check('M11 阴性对照：不带版本号的近似句照旧合并（判据没把普通去重一起关掉）', plain2.merged === true && plain2.id === plain1.id, plain2.id?.slice(0, 8))
+// M11b：读数是小数不是版本号——两条只有读数不同，仍应合并（否则每次更新读数都会多一条）
+const metric1 = await call('memory_remember', { content: '本地题库当前读数 hit@1 为 0.4762，其余不变。', level: 'fact', keywords: ['读数'], importance: 2, project: '全局' })
+const metric2 = await call('memory_remember', { content: '本地题库当前读数 hit@1 为 0.4801，其余不变。', level: 'fact', keywords: ['读数'], importance: 2, project: '全局' })
+check('M11b 只差读数（0.4762 → 0.4801）不算版本不同，照旧合并', metric2.merged === true && metric2.id === metric1.id, metric2.id?.slice(0, 8))
+
 for (const dir of [home, stubDir]) {
   try {
     rmSync(dir, { recursive: true, force: true })
