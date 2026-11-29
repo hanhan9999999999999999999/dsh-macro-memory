@@ -536,7 +536,7 @@ hit@5 −10pp、MRR −4.5pp。已在 `lib/rerank/provider.js` 的 `provider()`�
 | 项 | 内容 |
 |---|---|
 | **现状** | 命中词（F5）、证据计数（F14）、否定标记（F4）、三种「不知道」、空手闸（W3）、分档可见（W1） |
-| **缺口** | ①**延迟不透明**：CE 100 条约 0.6s，用户不知道慢在哪；②~~**降级不提示**~~ **已修（0.22.2）**：`rerankDegradeNote` 在回执尾部明写「这次没有语义重排」+ 原因 + 装法，`rerank: false` 时不说；判据 `probe-rerank` R21–R25 + `probe-fusion` D101–D103；③**命中解释只有「哪些词」，没有「为什么这条排在第二条」** |
+| **缺口** | ①**延迟不透明** —— **判定不做（2026-11-30）**：实测全量 1,531 题 p50 **13.54ms** / p95 19.15ms，开重排后 p50 21.15ms，`rpool=100` 也才 21ms，**没有一条落在用户能感觉到的区间**；真慢的只有首次加载 `onnxruntime-node` + 模型（一次性，且已有 `probe-load` 与 `bench-locomo --rerank` 的 latency 输出可查）。往每条回执加毫秒数等于给 99% 正常的检索挂一条永久噪声，违背 `costTail` 自己的「够小就不报」。②~~**降级不提示**~~ **已修（0.22.2）**：`rerankDegradeNote` 在回执尾部明写「这次没有语义重排」+ 原因 + 装法，`rerank: false` 时不说；判据 `probe-rerank` R21–R25 + `probe-fusion` D101–D103。③~~**命中解释只有「哪些词」**~~ **已存在**：`memory_search` 的 `explain: true`（`lib/macro/defs/search.js:958`）透传到引擎，边缘检索还另有 `min_rel` / `dedupe` / `band_keep` / `rrf` 四个可解释旋钮（`memory_search` 的 `explain` 在 `LOCAL_ONLY_PARAMS` 里，非 local 模式会明说「用不上」） |
 | **动作** | ①`memory_search` 回执加一行耗时（`· 12ms（词法 3 / 重排 9）`）；②降级时在回执里明写「本次未启用语义重排（原因：缺 onnxruntime-node）」；③`explain:true` 时给出「这条的分数构成」（bm25 / CE / 先验各占多少） |
 | **判据** | 关掉 `onnxruntime-node` 后，回执必须出现降级说明；`explain` 的分数构成加起来必须等于最终分（误差 <1e-6） |
 
