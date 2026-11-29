@@ -68,6 +68,28 @@ const VERBOSE = flag('verbose', false) === true
 const CURVE = flag('curve', false) === true
 const CAT5 = flag('cat5', false) === true
 const DUMP_HARD = flag('dump-hard', '')
+// [semantic 0.20.0 · F54] 语义通道的评测接线：`--semantic=<file.json>` 读一支预编码向量
+// （`{"dim":384,"docs":{"<si>|<dia_id>":base64-f32},"queries":{"<si>|<question>":base64-f32}}`），
+// 把 `queryVector` / `vectorOf` 交给 `Meow.search`；`--semantic-alpha=N` 覆盖引擎默认 α=1.0。
+// 不给文件时一个字段都不传 —— 读数必须与引入语义通道之前逐位相同（这条是「默认关」的证据）。
+const SEMANTIC_FILE = flag('semantic', '')
+const SEMANTIC_ALPHA = Number(flag('semantic-alpha', NaN))
+const loadVectors = (path) => {
+  const raw = JSON.parse(readFileSync(path, 'utf8'))
+  const decode = (b64) => {
+    const buf = Buffer.from(b64, 'base64')
+    return new Float32Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.length))
+  }
+  const docs = new Map()
+  for (const [key, b64] of Object.entries(raw.docs ?? {})) docs.set(key, decode(b64))
+  const queries = new Map()
+  for (const [key, b64] of Object.entries(raw.queries ?? {})) queries.set(key, decode(b64))
+  return { dim: raw.dim, docs, queries }
+}
+const VECTORS = SEMANTIC_FILE ? loadVectors(String(SEMANTIC_FILE)) : null
+if (VECTORS) {
+  console.log(`[semantic] ${SEMANTIC_FILE} dim=${VECTORS.dim} docs=${VECTORS.docs.size} queries=${VECTORS.queries.size} alpha=${Number.isFinite(SEMANTIC_ALPHA) ? SEMANTIC_ALPHA : 'engine-default'}`)
+}
 // [macro-memory 0.17.0 · W3] 两个回滚面的量化开关。计划 §1.4 明令「两档各跑一次、差值同框记进
 // docs/EVAL-CLAIMS.md，不许只报开着那一档」——所以这两个参数必须存在，且默认值就是出厂默认值。
 //   --expose=on|off  → `bandExpose`（默认 on）
@@ -223,6 +245,10 @@ for (const sample of data) {
   proxAdjW: Number.isFinite(PROX_ADJ) ? PROX_ADJ : undefined,
   proxDf: Number.isFinite(PROX_DF) ? PROX_DF : undefined,
   contextDeep: Number.isFinite(POOL) ? POOL : undefined,
+  // [semantic 0.20.0 · F54] 只在给了 --semantic 时注入；否则 undefined 三个字段都不生效。
+  queryVector: VECTORS ? VECTORS.queries.get(`${si}|${q.question}`) : undefined,
+  vectorOf: VECTORS ? (d) => VECTORS.docs.get(`${si}|${d.id}`) : undefined,
+  semanticAlpha: Number.isFinite(SEMANTIC_ALPHA) ? SEMANTIC_ALPHA : undefined,
   hop2: HOP2 })
     let best = -1
     for (const g of gold) {
@@ -320,6 +346,7 @@ for (const sample of data) {
         rank: best,
         gold: gold ?? [],
         ids: hits.map((h) => h.id),
+        scores: hits.map((h) => (Number.isFinite(h.score) ? Number(h.score.toFixed(6)) : null)),
       })
     }
     if (DUMP_HARD && !CAT5 && best < 0) {

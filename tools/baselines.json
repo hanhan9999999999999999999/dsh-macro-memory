@@ -101,7 +101,8 @@
     "tools/probe-mac.mjs": 27,
     "tools/probe-local-bench.mjs": 25,
     "tools/probe-hop.mjs": 8,
-    "tools/probe-fold.mjs": 8
+    "tools/probe-fold.mjs": 8,
+    "tools/probe-semantic.mjs": 14
   },
   "ms": {
     "verify.mjs": 8901,
@@ -202,7 +203,8 @@
     "tools/probe-mac.mjs": 97,
     "tools/probe-local-bench.mjs": 1400,
     "tools/probe-hop.mjs": 114,
-    "tools/probe-fold.mjs": 452
+    "tools/probe-fold.mjs": 452,
+    "tools/probe-semantic.mjs": 345
   },
   "budgetMs": {
     "verify.mjs": 36000,
@@ -303,6 +305,7 @@
     "tools/probe-mac.mjs": 30000,
     "tools/probe-local-bench.mjs": 30000,
     "tools/probe-hop.mjs": 30000,
-    "tools/probe-fold.mjs": 30000
+    "tools/probe-fold.mjs": 30000,
+    "tools/probe-semantic.mjs": 30000
   }
 }
