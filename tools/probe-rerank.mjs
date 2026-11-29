@@ -181,5 +181,19 @@ check(
   `len=${shortPair.inputIds.length}`,
 )
 
+// [0.22.2] 降级说明：配了重排却没跑时，回执必须说出来（PLAN-SCORE 7.4 第二个缺口）。
+// 三种「不是用户自己关的」都要开口；用户自己设 rerank:false 时一个字不说。
+const { rerankDegradeNote } = await import('../lib/macro/defs/search.js')
+const missOrt = rerankDegradeNote(() => ({ enabled: true, runtime: 'error', modelReady: true }))
+check(
+  'R21 缺 onnxruntime-node 时明写原因与去处',
+  missOrt.includes('没有语义重排') && missOrt.includes('onnxruntime-node'),
+  missOrt.slice(0, 60),
+)
+const noModel = rerankDegradeNote(() => ({ enabled: true, runtime: 'ready', modelReady: false }))
+check('R22 模型没下完时说的是下载而不是报错', noModel.includes('还没下完'), noModel.slice(0, 40))
+check('R23 用户自己关掉重排时不提示（那是他选的）', rerankDegradeNote(() => ({ enabled: false, runtime: 'error', modelReady: false })) === '')
+check('R24 一切就绪时不多嘴', rerankDegradeNote(() => ({ enabled: true, runtime: 'ready', modelReady: true })) === '')
+check('R25 拿不到状态时按不吭声处理', rerankDegradeNote(() => null) === '' && rerankDegradeNote(() => { throw new Error('x') }) === '')
 console.log(`\n${fail === 0 ? 'ALL PASS' : 'FAILED'}  probe-rerank：${pass}/${pass + fail}`)
 process.exit(fail === 0 ? 0 : 1)

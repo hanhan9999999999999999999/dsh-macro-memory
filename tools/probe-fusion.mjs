@@ -1357,7 +1357,7 @@ try {
   // 有条数、有耗时，没有「这次检索占了多少上下文」，于是「多查几次也无所谓」永远是一句空话。
   const { createUnifiedTools: costTools } = await import(pathToFileURL(join(root, 'lib/macro/tools.js')).href)
   const costStore = { calls: [], rigid: false }
-  function costTool() {
+  function costTool(rerankState) {
     const entries = new Map()
     const add = (name, fn) => entries.set(name, { name, vendor: 'stub', def: { name, execute: fn }, options: {} })
     add('memory_search', async (a) => {
@@ -1421,13 +1421,29 @@ try {
       },
       promptDeclarations: () => [],
     }
-    return costTools({ bridge, config: { toolWaitMs: 10, linkWaitMs: 10 } }).find(
+    return costTools({ bridge, config: { toolWaitMs: 10, linkWaitMs: 10 }, rerankState }).find(
       (t) => t.name === 'memory_search',
     )
   }
   const costSearch = costTool()
   const costRun = async (args) => String((await costSearch.execute(args, {})) ?? '')
 
+  // D101–D103（0.22.2）：配了重排却没跑，回执必须自己说出来。三种「不是用户自己关的」要开口，
+  // 用户设 rerank: false 时一个字不说——提示的意义是「你以为打开的那条路其实没通」，不是报怨。
+  const degRun = async (rerankState) => {
+    const t = costTool(rerankState)
+    return String((await t.execute({ query: '大', k: 3, content_max: 60, expand: false }, {})) ?? '')
+  }
+  const degOrt = await degRun(() => ({ enabled: true, runtime: 'error', modelReady: true }))
+  check(
+    'D101 缺运行时：回执尾部明写这次没有语义重排，并给出装法',
+    degOrt.includes('这次没有语义重排') && degOrt.includes('onnxruntime-node'),
+    degOrt.slice(-80),
+  )
+  const degReady = await degRun(() => ({ enabled: true, runtime: 'ready', modelReady: true }))
+  check('D102 一切就绪时不多这一行', !degReady.includes('没有语义重排'))
+  const degOff = await degRun(() => ({ enabled: false, runtime: 'error', modelReady: false }))
+  check('D103 用户自己关掉重排时不提示（那是他选的）', !degOff.includes('没有语义重排'))
   const costBig = await costRun({ query: '大', k: 10, content_max: 300, expand: false })
   check(
     'D58 大回执自带成本尾注，并说过 1200 才建议收紧：省 token 先要知道花了多少',

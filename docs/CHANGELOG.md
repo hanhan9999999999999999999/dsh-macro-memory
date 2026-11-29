@@ -5,6 +5,13 @@
 
 ---
 
+> **0.22.2 · 检索回执说真话：配了重排却没跑，要自己讲清楚**：`onnxruntime-node` 缺失或模型没下完时，`provider()` 安静返回 `null`，引擎退回纯词法——**回执里一个字都不提**，用户以为语义重排一直开着。这不是小数点问题：中文 40 题上开/关重排的 hit@5 差 10 个点，英文 LoCoMo 差 4.6 个点，两种口径混着读数就不可比（PLAN-SCORE §7.4 第二个缺口）。
+>
+> 处方在出口，不在引擎：`lib/macro/defs/search.js` 新增 `rerankDegradeNote(rerankState)`，`execute` 在 `costTail` 之前把它拼进回执。只在三种「不是用户自己关的」情况下开口——`runtime === 'error'` 说「缺 onnxruntime-node（装上就有，不用改配置）」、`modelReady === false` 说「模型还没下完（约 33MB，首次用到时后台下载）」、其余未就绪说「运行时没就绪」；`rerank: false` 一个字不说，那是用户自己选的。状态经 `createUnifiedTools({ rerankState })` 从 `lib/index.js` 的 `rerank.status()` 现读，不缓存、不在宏观层另立口径。
+>
+> 判据 `probe-rerank` R21–R25（五态：缺 ORT / 没模型 / 自己关 / 就绪 / 拿不到状态）与 `probe-fusion` D101–D103（端到端走真装配，缺运行时那一条同时验「明写原因」与「给出装法」）。两处合计 28 条，全绿。
+>
+> 顺带修掉一处环境坑：`npm i --no-save` 会 prune 掉 `node_modules` 里未声明的包，`@deepseek-ai/schemastery` 与 `@deepseek-ai/cosmokit` 两个 junction 因此消失、`probe-fusion` 报 `ERR_MODULE_NOT_FOUND`——用 `mklink /J` 重建即可，这也是「裸 node 跑不了引擎」的真实原因。
 > **0.22.1 · 中文语言门：重排与稠密两条通道都先看语言**：0.22.0 的默认配置对中文用户是**净负**——重排模型 `ms-marco-MiniLM-L-12-v2` 是英文 cross-encoder，对中文配对的打分近似随机，而 `crossRerank` 的融合是**批内 minmax**（`h.score += w · top · ((v-lo)/(hi-lo))`），随机分被放大成 0.8 权重的扰动，把原本正确的词法序打散。zh 题库（`_bench/zh/`，10 段 / 232 轮 / 40 题）同数据只换口径：`--rerank=on` hit@1 **0.3750** / hit@5 **0.7000** / MRR 0.5377，`--rerank=off` 是 **0.4000 / 0.8000 / 0.5849**——hit@5 掉 10 个点。
 >
 > 处方：`lib/rerank/provider.js` 加 `RERANK_CJK_RATIO = 0.3` + `mostlyCjk()`，`provider()` 在中性检查后直接 `return null`（引擎回退纯词法，与「没装模型」同一条路），`DSH_RERANK_CJK=1` 可强行开启。稠密侧 `searchHybrid` 加同一个判据的 `DENSE_CJK_RATIO` 门，非中文一次都不进向量通道。加门后中文回到 **0.4000 / 0.7250 / 0.8000 / 0.9250 / 0.9250 / MRR 0.5876**（hit@10 反比关重排高 2.5pp，个别混英文的题仍走重排并受益）；英文 LoCoMo 1,531 题 hit@1 0.4892 / hit@10 0.8282（与纯词法逐位一致）/ hit@20 0.8726 / MRR 0.6036，`probe-rerank` 20/20 仍绿。

@@ -16765,3 +16765,17 @@ for (const g of groups) for (const q of g.qs) {
 **新工具**：`tools/fetch-dense-model.mjs`（一条命令取 `bge-small-zh-v1.5` 的 5 个必要文件到 `<home>/models/`，只下 `model_quantized.onnx` 24 MB，`--dry` 只检查，curl 断点续传）；`tools/probe-dense.mjs`（断言模型就绪 / dim 512 / 中文换说法被兜底 / 英文语言门与词法逐位一致，`--expect=off` 验静默回退）。
 
 **判据**：`probe-dense` 四组；`probe-rerank` 20/20 仍绿（英文路径未动）；`bench-locomo` 新增 `--dense` / `--dense-all` 与头行 `dense=on/off（纯词法）`。
+## 9.306 0.22.2：检索回执说真话（配了重排却没跑，要自己讲清楚）
+
+**问题**：`onnxruntime-node` 缺失或模型没下完时，`provider()` 返回 `null`，引擎静默退回纯词法。回执里没有一行说这件事，用户以为语义重排一直开着。实测代价：中文 40 题开/关重排 hit@5 差 10 个点（0.7000 vs 0.8000），英文 LoCoMo 差 4.6 个点（0.8047 vs 0.7590，反过来的方向），两种口径混着读数不可比。
+
+**处方（三处接线，都在出口，不碰排序）**：
+1. `lib/macro/defs/search.js` 新增 `export function rerankDegradeNote(rerankState)`：`enabled !== true` 或 `runtime === 'ready' && modelReady === true` 时返回空串；否则按 `runtime === 'error'` / `modelReady === false` / 其余未就绪分三句，每句都带**去处**（怎么装、下多大）。
+2. 同文件 `createSearch({ …, rerankState = () => null })`；`execute` 里把 `const body` 改 `let body`，在 `costTail(body, …)` **之前**拼 `· 这次没有语义重排：…`。
+3. `lib/macro/tools.js` 的 `createUnifiedTools({ …, rerankState = () => null })` 透传给 `createSearch`；`lib/index.js` 装配处传 `rerankState: () => rerank.status()`（**现读不缓存**——重排状态会随模型下载完成而变）。
+
+**判据**：`tools/probe-rerank.mjs` R21–R25 五态（缺 ORT / 没模型 / 自己关 / 就绪 / 拿不到状态，含 `null` 与抛错两种坏输入）；`tools/probe-fusion.mjs` D101–D103 走真装配端到端（`costTool(rerankState)` 加参数透传）。
+
+**两处坑**：
+- `npm i --no-save` 会 **prune** 掉 `node_modules` 里未声明的包——`@deepseek-ai/schemastery` 与 `@deepseek-ai/cosmokit` 两个 junction 就因此消失，`probe-fusion` 报 `Cannot find package '@deepseek-ai/schemastery' imported from lib/index.js`。重建：`New-Item -ItemType Directory -Force node_modules\@deepseek-ai` + `cmd /c mklink /J node_modules\@deepseek-ai\schemastery <repo>\vendor\schemastery`（cosmokit 同理）。这才是「裸 node 跑不了引擎」的真实原因，不是缺安装。
+- 用 pwsh 改 JS 时：`Set-Content -Encoding utf8` 在 PS 5.1 下**写 BOM**，一律改 `[IO.File]::WriteAllText($p,$t,(New-Object System.Text.UTF8Encoding($false)))`；`Get-Content` 读 UTF-8 中文显示成乱码（按 ANSI 解码），看内容用 `[IO.File]::ReadAllText`。
