@@ -205,6 +205,22 @@ const sessionStamp = (conv, key) => {
 }
 // [R2 · 2026-11-29] 窗口粒度开关：`--win=1` 是原行为（逐位一致），`--win=3` = 前后各一轮拼进同一条文档。
 const WIN = Number(flag('win', 1))
+// [R3 · 2026-11-29] 软上下文：内容不动（返回的仍是单轮），只把前后各 N 轮的**原文**挂进
+// `keywords`——引擎把 keywords 拼进词频与 rerank 的 hay，于是「问题词在邻居轮里、答案在本轮」
+// 这类中文多轮题能匹配上。这是 R2「块粒度」的替代形态：块给召回，轮给展示。
+const SOFTCTX = Number(flag('softctx', 0))
+// [R4 · 2026-11-29] 疑问词剥离：中文问句里的「几点/什么/多少/为什么」是**提问格式**，
+// 不是记忆里会出现的内容（金标写的是「十二点半睡」，不会写「几点睡」）。剥掉它们，
+// 让 query 落回真正承载语义的那几个词。参数是正则源串，空 = 不剥（默认，逐位不变）。
+const STRIP_Q = String(flag('strip-q', ''))
+const STRIP_RE = STRIP_Q ? new RegExp(STRIP_Q, 'gi') : null
+const DENSE_MODE = flag('dense', '') !== ''
+const DENSE_ALL = flag('dense-all', '') !== ''
+const qtext = (q) => {
+  const s = String(q.question ?? '')
+  if (!STRIP_RE) return s
+  return s.replace(STRIP_RE, ' ').replace(/\s+/g, ' ').trim()
+}
 const turnsOf = (sample) => {
   const out = []
   const conv = sample.conversation ?? {}
@@ -224,6 +240,13 @@ const turnsOf = (sample) => {
               .join(' ')
           : `${t.speaker}: ${t.text}`
       const row = { id: t.dia_id, title: '', content, keywords: [], session: key }
+      if (SOFTCTX > 0) {
+        const lo = Math.max(0, i - SOFTCTX)
+        const hi = Math.min(arr.length, i + SOFTCTX + 1)
+        const kw = []
+        for (let j = lo; j < hi; j += 1) if (j !== i) kw.push(arr[j].text)
+        row.keywords = kw
+      }
       if (ts > 0) row.updated_at = ts
       out.push(row)
     }
@@ -282,6 +305,18 @@ let sampleSeen = 0
 for (const sample of data) {
   const si = sampleSeen
   const docs = turnsOf(sample)
+// [2026-11-29 实测] rerank 的配对文本只有 content（`lib/rerank/provider.js:33` textOf），
+// 所以 keywords 只影响召回、不影响精排——不需要额外开关去「让精排只看轮」。
+// [2026-11-29] bench 把 docs 直接传进引擎，绕过了插件的写入路径，所以向量一条都没编过
+// （denseRank 只对「已有向量」的条目算余弦，见引擎 :15006/:15011）。要量稠密，先显式预热一次。
+if (DENSE_MODE) {
+  const warm = await Meow.denseWarm(docs, {})
+  const st = Meow.denseStatus()
+  DENSE_STATE = st.state
+  console.log(`[dense] warm state=${warm.state} embedded=${warm.embedded} cached=${warm.cached} model=${st.model} dim=${st.dim}`)
+}
+// 所以 keywords 只影响召回、不影响精排 —— 不需要额外开关去「让精排只看轮」。
+
   agg.docs += docs.length
   const goldIds = new Set(docs.map((d) => d.id))
   const sidOf = new Map(docs.map((d) => [d.id, d.session]))
@@ -319,17 +354,19 @@ for (const sample of data) {
   proxAdjW: Number.isFinite(PROX_ADJ) ? PROX_ADJ : undefined,
   proxDf: Number.isFinite(PROX_DF) ? PROX_DF : undefined,
   contextDeep: Number.isFinite(POOL) ? POOL : undefined,
-  hop2: HOP2 }
+  hop2: HOP2,
+  denseAll: DENSE_ALL }
     const __t0 = performance.now()
-    let hits = Meow.search(String(q.question ?? ''), docs, SEARCH_OPTS)
+    let hits = DENSE_MODE ? await Meow.searchHybrid(qtext(q), docs, SEARCH_OPTS) : Meow.search(qtext(q), docs, SEARCH_OPTS)
     latMs.push(performance.now() - __t0)
     // [rerank 0.21.0 · F56] 两遍法：第一遍取序 → 只把前 RERANK_POOL 条交给真 provider 打分 →
     // 带着分数重跑一次（引擎在尾部 crossRerank 里按批内 min-max 加 `w·top`）。
     if (RERANK && hits.length > 1) {
       const pool = hits.slice(0, Math.max(2, Number.isFinite(RPOOL) ? RPOOL : RERANK_POOL))
-      const got = await rerankProvider({ query: String(q.question ?? ''), docs, hits: pool })
+      const got = await rerankProvider({ query: qtext(q), docs, hits: pool })
       if (got && got.scores && got.scores.size > 0) {
-        hits = Meow.search(String(q.question ?? ''), docs, { ...SEARCH_OPTS, k: Number.isFinite(RPOOL) ? K : FIRST_K, rerank: true, rerankWeight: got.weight, rerankScores: got.scores })
+        const second = { ...SEARCH_OPTS, k: Number.isFinite(RPOOL) ? K : FIRST_K, rerank: true, rerankWeight: got.weight, rerankScores: got.scores }
+        hits = DENSE_MODE ? await Meow.searchHybrid(qtext(q), docs, second) : Meow.search(qtext(q), docs, second)
       }
     }
     let best = -1
@@ -570,7 +607,7 @@ if (JSON_OUT) {
   const t = result.total
   const pre = DIAG ? '(诊断口径) ' : ''
   console.log(
-    `数据集 ${dataSha} · ${sampleSeen} 段对话 / ${agg.docs} 条对话轮 / ${N} 问（剔 cat5${CAT5 ? '；本次只跑 cat5' : ''}）· k=${K}${DIAG ? ` depth=${DEPTH} deep=${Math.max(DEPTH * 2, 80)}` : ''} · negation=${NEGATION ? 'on' : 'off'}${WIN > 1 ? ` · win=${WIN}` : ''} · dense=${DENSE_STATE === 'ready' ? 'ready（仍走纯词法）' : 'off'} · context=${CONTEXT ? 'on' : 'off'}@${CONTEXT_WINDOW}`,
+    `数据集 ${dataSha} · ${sampleSeen} 段对话 / ${agg.docs} 条对话轮 / ${N} 问（剔 cat5${CAT5 ? '；本次只跑 cat5' : ''}）· k=${K}${DIAG ? ` depth=${DEPTH} deep=${Math.max(DEPTH * 2, 80)}` : ''} · negation=${NEGATION ? 'on' : 'off'}${WIN > 1 ? ` · win=${WIN}` : ''} · dense=${DENSE_MODE ? (DENSE_STATE === 'ready' ? 'on' : 'on（模型未就绪，实际回退词法）') : 'off（纯词法）'} · context=${CONTEXT ? 'on' : 'off'}@${CONTEXT_WINDOW}`,
   )
   console.log(
     `  hit@1 ${f4(t.hitAt['1'])}  hit@3 ${f4(t.hitAt['3'] ?? 0)}  hit@5 ${f4(t.hitAt['5'] ?? 0)}  hit@10 ${f4(t.hitAt['10'] ?? 0)}  hit@${K} ${f4(t.hitAt[String(K)])}  MRR ${f4(t.mrr)}  ${pre}recall@${K} ${f4(t[`recallAt${K}`])}  ${pre}平均取回 ${t.avgRetrieved}  空回 ${f4(t.emptyRate)}`,

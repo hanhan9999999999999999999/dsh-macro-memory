@@ -21,5 +21,9 @@ _*.mjs
 coverage/
 
 # 仓库外评测数据与产物（身份说明见 _bench/locomo/README.md）
-_bench/
+# 例外：zh/ 是自己写的题库（30 KB，可复现），必须入库；里面的 rows*.json 是跑出来的产物，不入。
+_bench/*
+!_bench/zh/
+!_bench/zh/**
+_bench/zh/rows*.json
 !_bench/**/README.md

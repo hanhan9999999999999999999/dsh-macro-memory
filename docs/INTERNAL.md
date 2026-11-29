@@ -16737,3 +16737,31 @@ for (const g of groups) for (const q of g.qs) {
 **读数**（1,531 题，`rows-r0-baseline.json` + `rows-depth300-off.json`）：cat4 841 / cat2 320 / cat1 281 / cat3 89；miss@20 197 题里**可救 130（66.0%，在深池里排 20-279 名）/ 真死 61（31.0%，300 条也捞不到）/ 口径矛盾 6（3.0%）**。分类别 void 占比：cat3 open-domain 19/89=21.3% 最差、cat1 16/281=5.7%。阴性对照 zh-local 69 题：正常 hit@1 **100%** / 错配 **17.4%** / 幽灵 **0%**，4 条全绿——同时暴露 zh-local 核心题已饱和，对提分没有信息量。
 
 **坑**：①`--holdout=5` 只有 **123 题**，不是 1,531/6=255 题（各段题数 `{0:149,1:81,2:152,3:199,4:178,5:123,6:150,7:191,8:153,9:155}`），PLAN 里 6 处 255 已全改成 123、SE 从 3.1pp 改 4.5pp；②`(Get-Content -Raw).Length` 与 `Measure-Object -Character` 会把文件体积算多 4 B，量体积只认 `[IO.File]::ReadAllBytes().Length`；③`npm` 直接调会被 PowerShell 执行策略挡（`npm.ps1` UnauthorizedAccess），要用 `& npm.cmd`。
+
+## 9.245 0.22.1：中文语言门（重排与稠密两条通道都要看语言）
+
+**症状**：0.22.0 的默认配置对中文用户是**负收益**。zh 题库（`_bench/zh/zh-cases.json`，10 段 / 232 轮 / 40 题）同一份数据只换口径：
+
+| 口径 | hit@1 | hit@3 | hit@5 | hit@10 | hit@20 | MRR |
+|---|---|---|---|---|---|---|
+| `--rerank=on`（0.22.0 默认） | 0.3750 | 0.6750 | 0.7000 | 0.8500 | 0.9250 | 0.5377 |
+| `--rerank=off` | **0.4000** | **0.7250** | **0.8000** | 0.9000 | 0.9250 | **0.5849** |
+| `--rerank=on` + 语言门 | **0.4000** | **0.7250** | **0.8000** | 0.9250 | 0.9250 | 0.5876 |
+
+**病根**：`ms-marco-MiniLM-L-12-v2` 是英文 cross-encoder。中文配对在它眼里近似随机，而 `crossRerank`（`vendor/meow-memory/lib/index.js:2121`）的融合是 `h.score += w * top * ((v - lo) / (hi - lo))`——**批内 minmax**，随机分被放大成 0.8 权重的扰动，直接把原本正确的词法序打散。hit@5 掉 10 个点是这个放大机制的账，不是模型「弱一点」。
+
+**处方**：`lib/rerank/provider.js` 加与稠密同一个判据的语言门。
+
+1. 模块级 `RERANK_CJK_RATIO = 0.3` + `mostlyCjk(s)`（`charCodeAt` 落在 `0x3400–0x9fff` 或 `0xf900–0xfaff` 计 CJK，跳过 `<= 32` 的空白，占比 ≥30% 算中文）。
+2. `createRerank` 的 state 加 `allowCjk: opts.allowCjk === true || process.env.DSH_RERANK_CJK === '1'`。
+3. `provider({query,docs,hits})` 在 `list.length < 1` 之后、取 `prompt` 之后直接 `if (!state.allowCjk && mostlyCjk(prompt)) return null`——返回 null 时引擎按纯词法走，与「没装模型」完全同一条路。
+
+**稠密侧的同一条门**：`searchHybrid`（`:15271`）里 `DENSE_CJK_RATIO = 0.3` + `mostlyCjk(query)`，非中文且 `!opts.denseAll` 时直接 `trimByBand(lex, opts.k, opts)`。加门后 LoCoMo 1,531 题：hit@1 0.4892 / hit@5 0.7551 / hit@10 **0.8282（与纯词法逐位一致）** / hit@20 0.8726 / MRR 0.6036。
+
+**顺带修掉的真缺陷**：`denseRescueWanted`（`:15259`）原为 `if (lexHits.length === 0) return false`——词法一条都没召回到的题（最需要兜底的场合）直接放弃兜底。改成 `return true`。
+
+**踩坑三条**：①**「提升」必须同口径对比**。本轮先得出「中文稠密 hit@5 +10pp」的结论，回头发现是拿 `--rerank=on` 的 0.3750 当基线，而同口径纯词法是 0.4000——dense 的真实贡献是 **0**（三组对照：纯 `search` / `searchHybrid`+`MEOW_DENSE=0` / `searchHybrid`+dense，40 题上逐位相同）。基线错了，结论方向就反了。②**`searchHybrid` 与 `search` 不逐位相同**：前者走 `trimByBand`（0.2.165 既有设计），语言门只保证「不进稠密」，不保证「等于纯词法」。③**bench 直接传 docs 绕过了插件写入路径**，`denseRank` 只对已有向量的条目算余弦（`:15006`/`:15011`），必须显式 `await Meow.denseWarm(docs)`，否则 `vecs: 0`、稠密一声不出——第一次跑出的「dense 无变化」正是这个原因叠加门控太保守。
+
+**新工具**：`tools/fetch-dense-model.mjs`（一条命令取 `bge-small-zh-v1.5` 的 5 个必要文件到 `<home>/models/`，只下 `model_quantized.onnx` 24 MB，`--dry` 只检查，curl 断点续传）；`tools/probe-dense.mjs`（断言模型就绪 / dim 512 / 中文换说法被兜底 / 英文语言门与词法逐位一致，`--expect=off` 验静默回退）。
+
+**判据**：`probe-dense` 四组；`probe-rerank` 20/20 仍绿（英文路径未动）；`bench-locomo` 新增 `--dense` / `--dense-all` 与头行 `dense=on/off（纯词法）`。

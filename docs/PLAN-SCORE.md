@@ -404,11 +404,40 @@ const row = { id: t.dia_id, title: '', content: `${t.speaker}: ${t.text}`, keywo
 
 ### R-L5 dense 臂（向量通道）
 
-**机制**：`DENSE_TOP_DOCS=30`（`:14763`）——只对前 30 条做稠密编码。如果 L1 显示池深有意义，这个值也该扩。
+**2026-11-29 实测（本轮已跑，不是推测）**：bench 补 `--dense` / `--dense-all`，先
+`await Meow.denseWarm(docs)` 编出向量（LoCoMo 6,114 条 / 中文 232 条），再走
+`searchHybrid`。模型 `bge-small-zh-v1.5`（量化 24 MB，512 维），落点
+`<home>/models/bge-small-zh-v1.5/`。
 
-**注意**：`DENSE_WEIGHT_DEFAULT=0.25`，权重已经很低。0.19.0 的 F54 实测显示 α 从 1.0 涨到 2.0 只让 hit@5 多 0.2pp、hit@1 掉 0.4pp——**这条臂的边际收益已经很小**。
+| 数据集 | 口径 | hit@1 | hit@5 | hit@10 | hit@20 | MRR |
+|---|---|---|---|---|---|---|
+| LoCoMo 1,531 | 纯词法 | 0.4866 | 0.7590 | 0.8282 | 0.8713 | 0.6035 |
+| LoCoMo 1,531 | dense（无门） | 0.4892 | 0.7524 | 0.8184 | 0.8583 | 0.6020 |
+| LoCoMo 1,531 | dense + CJK 门 | 0.4892 | 0.7551 | 0.8282 | 0.8726 | 0.6036 |
+| 中文 40 | 纯词法 | 0.4000 | 0.8000 | 0.9000 | 0.9250 | 0.5849 |
+| 中文 40 | dense | 0.4000 | 0.8000 | 0.9000 | 0.9250 | 0.5849 |
 
-**结论**：排在 L1–L3 之后，只在「扩池后 hit@20 涨了但 hit@1 没涨」时才动它。
+**英文净负**（hit@5 −0.66pp、hit@10 −0.98pp），**中文完全没变化**。原因不是模型差，
+是**兜底形态太保守**：`denseRescueWanted`（`:15259`）只在「词法空手」或
+`cover < DENSE_RESCUE_COVER=0.2` 时触发，且只从空头补 `DENSE_RESCUE_MAX=2` 条、
+`cos ≥ DENSE_RESCUE_COS=0.45`。它设计成「救命」，不是「提分」。
+
+顺带修掉一个真缺陷：`denseRescueWanted` 原来 `if (lexHits.length === 0) return false`
+—— 词法一个字都没召回到的题（最需要兜底的场合）直接放弃。已改成 `return true`。
+
+**已加的约束**：`searchHybrid` 里 `DENSE_CJK_RATIO=0.3` 语言门，非中文问句一次都不进稠密，
+行为与「没装模型」完全相同（上表第三行 hit@10 与纯词法逐位一致即是证据）。
+
+**下一步**：要让它真提分，得把「救命」改成「补位」——`MAX` 2→5、`cos` 0.45→0.35、
+cover 阈值 0.2→0.5，然后在中文 40 题上量。**`DENSE_TOP_DOCS=30`（`:14763`）不是瓶颈**
+（本轮 encode 的是全量 docs，不受它限制）。
+
+### R-L5b 重排的语言门（本轮新增）
+
+`ms-marco-MiniLM-L-12-v2` 是英文模型。中文 40 题同数据对照：开重排 hit@1 −2.5pp、
+hit@5 −10pp、MRR −4.5pp。已在 `lib/rerank/provider.js` 的 `provider()`（`:121`）加
+与稠密同一个判据的 CJK 门（CJK 占比 ≥30% 直接 `return null`），`DSH_RERANK_CJK=1` 可覆盖。
+加门后中文 hit@10 反而比关掉重排还高 2.5pp（个别混杂英文的题仍走重排并受益）。
 
 ### R-L6 查询改写 / 扩展
 

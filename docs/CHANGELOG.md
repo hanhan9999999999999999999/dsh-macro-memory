@@ -5,6 +5,16 @@
 
 ---
 
+> **0.22.1 · 中文语言门：重排与稠密两条通道都先看语言**：0.22.0 的默认配置对中文用户是**净负**——重排模型 `ms-marco-MiniLM-L-12-v2` 是英文 cross-encoder，对中文配对的打分近似随机，而 `crossRerank` 的融合是**批内 minmax**（`h.score += w · top · ((v-lo)/(hi-lo))`），随机分被放大成 0.8 权重的扰动，把原本正确的词法序打散。zh 题库（`_bench/zh/`，10 段 / 232 轮 / 40 题）同数据只换口径：`--rerank=on` hit@1 **0.3750** / hit@5 **0.7000** / MRR 0.5377，`--rerank=off` 是 **0.4000 / 0.8000 / 0.5849**——hit@5 掉 10 个点。
+>
+> 处方：`lib/rerank/provider.js` 加 `RERANK_CJK_RATIO = 0.3` + `mostlyCjk()`，`provider()` 在中性检查后直接 `return null`（引擎回退纯词法，与「没装模型」同一条路），`DSH_RERANK_CJK=1` 可强行开启。稠密侧 `searchHybrid` 加同一个判据的 `DENSE_CJK_RATIO` 门，非中文一次都不进向量通道。加门后中文回到 **0.4000 / 0.7250 / 0.8000 / 0.9250 / 0.9250 / MRR 0.5876**（hit@10 反比关重排高 2.5pp，个别混英文的题仍走重排并受益）；英文 LoCoMo 1,531 题 hit@1 0.4892 / hit@10 0.8282（与纯词法逐位一致）/ hit@20 0.8726 / MRR 0.6036，`probe-rerank` 20/20 仍绿。
+>
+> 顺带修掉一个真缺陷：`denseRescueWanted` 原为 `if (lexHits.length === 0) return false`——词法一条都没召回到的题（最需要兜底的场合）直接放弃兜底，改成 `return true`。
+>
+> **一处结论纠错**：本轮先得出「中文稠密 hit@5 +10pp」，回头发现基线取错（拿了 `--rerank=on` 的 0.3750，而同口径纯词法是 0.4000）。三组同口径对照（纯 `search` / `searchHybrid`+`MEOW_DENSE=0` / `searchHybrid`+dense）在 40 题上**逐位相同** ⇒ 稠密在当前门槛（`MAX=2`、`cos≥0.45`、`cover<0.2`）下对中文的贡献是 **0**。原因是形态是「救命」不是「补位」，详见 `docs/BENCH-ZH.md` §2.2。
+>
+> 新增工具：`tools/fetch-dense-model.mjs`（一条命令取 `bge-small-zh-v1.5` 量化版 24 MB 到 `<home>/models/`）、`tools/probe-dense.mjs`（模型就绪 / 中文兜底 / 英文门逐位一致）；bench 加 `--dense` / `--dense-all` 与头行 `dense=on/off（纯词法）`。`package.json` 的 `optionalDependencies` 补 `@huggingface/transformers ^4.3.2`。
+>
 > **0.19.0 里程碑（开发中）**：命中第一次**说得清**——同一条记忆被取上来，回执会交代是哪几个词把它捞上来的。
 >
 > **0.22.0 · F57 重排换 12 层 + 权重平台右移（hit@5 0.7760 → 0.8047，五折 p=0）**：F56 的 6 层 cross-encoder 把排序从「谁字面更像」推到「谁语义更像」，但它对多跳题（cat3）是负的（0.2247 → 0.2022）。先试了四条多跳召回路线（邻轮窗口 / 问句侧拼 top-1 / 第二跳扩词 / 池放宽），配对检验全部落在噪声内，机制诊断把天花板定位在**召回**：cat3 基线 recall@20 只有 0.5506，扩句能带回 6 条独家金标，但打折并回 20 条截断处永远进不了前 20。于是掉头只换重排器：同一批候选、同一段 `crossRerank`，模型 `Xenova/ms-marco-MiniLM-L-6-v2` → `Xenova/ms-marco-MiniLM-L-12-v2`（int8 32.6MB + `vocab.txt`，词表与 6 层逐字节相同，sha256 `07ECED37…`）。

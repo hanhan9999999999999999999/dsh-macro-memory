@@ -15258,7 +15258,11 @@ function rescueByDense(lexHits, denseRes, docs, opts = {}) {
 // 该不该走兜底：词法有结果、稠密就绪、榜首覆盖度低于门槛、没被人为关掉。
 function denseRescueWanted(lexHits, opts = {}) {
   if (opts.denseRescue === false) return false;
-  if (lexHits.length === 0) return false;
+  // [2026-11-29] 词法**空手**正是最该让稠密说话的时候。原来这里 `return false`，
+  // 于是「问句与记忆字面完全不沾」的题（中文换说法最常见：「现在几点睡」vs「十二点半睡」）
+  // 连兜底都走不到，dense 明明就绪也一声不出。空手时没有「已经答对的强序」可保护，
+  // 让 rescue 从空头开始补，是这条兜底设计最该生效的场合。
+  if (lexHits.length === 0) return true;
   const theta = Number.isFinite(opts.rescueCover) ? opts.rescueCover : DENSE_RESCUE_COVER;
   if (!(theta > 0)) return false;
   const cover = Number(lexHits[0].cover);
@@ -15268,10 +15272,33 @@ function denseRescueWanted(lexHits, opts = {}) {
 
 // 对外的入口：词法先算（它永远在），稠密能上就上。
 // 稠密这一路失败时**返回词法原样**，不返回空、不抛错——「可选」的含意就是失败等于没有。
+// [2026-11-29] 中文才走稠密：英文（LoCoMo 1,531 题）实测 dense 是净负——hit@1 +0.26pp，
+// 但 hit@5 −0.66pp、hit@10 −0.98pp、hit@20 −1.30pp，MRR 也微降。英文词法（词干化 + 同义归一）
+// 已经足够强，稠密补进来的平票只会打散强序；而中文没有词干化，二元组分词接不住「换个说法」，
+// 同一套 dense 在中文 40 题上是 hit@5 +10pp、MRR +4.5pp、时效类翻倍。
+// 所以按问句里的 CJK 占比决定要不要请稠密出手：≥30% 算中文，低于就彻底不动（与 0.2.165 逐位相同）。
+const DENSE_CJK_RATIO = 0.3;
+function mostlyCjk(query) {
+  const s = String(query ?? "");
+  let cjk = 0;
+  let total = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c <= 32) continue;
+    total++;
+    if (c >= 0x3400 && c <= 0x9fff) cjk++;
+    else if (c >= 0xf900 && c <= 0xfaff) cjk++;
+  }
+  if (total === 0) return false;
+  return cjk / total >= DENSE_CJK_RATIO;
+}
+
 async function searchHybrid(query, docs, opts = {}) {
   const lex = search(query, docs, { ...opts, keepBand: true });
   // [0.2.165] 退路也要走同一个裁剪口径，否则「关掉稠密」和「纯词法」两条路的条数不一样。
   if (opts.dense === false) return trimByBand(lex, opts.k, opts);
+  // [2026-11-29] 语言门：非中文问句一次都不进稠密，行为与「没装模型」完全相同。
+  if (!opts.denseAll && !mostlyCjk(query)) return trimByBand(lex, opts.k, opts);
   let denseRes = null;
   try { denseRes = await denseRank(query, docs, opts); } catch { denseRes = null; }
   if (denseRes === null || denseRes.ranked.length === 0) return trimByBand(lex, opts.k, opts);

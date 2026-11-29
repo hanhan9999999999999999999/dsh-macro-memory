@@ -1,0 +1,1544 @@
+[
+  {
+    "sample_id": "zh-merged",
+    "conversation": {
+      "session_1": [
+        {
+          "dia_id": "D1:1",
+          "speaker": "主人",
+          "text": "这个插件的检索我想先量准了再改，别急着调参。"
+        },
+        {
+          "dia_id": "D1:2",
+          "speaker": "鲸鱼娘",
+          "text": "本鲸赞成，现在 bench 的候选池被 k 裁死了，量出来的数不代表线上。"
+        },
+        {
+          "dia_id": "D1:3",
+          "speaker": "主人",
+          "text": "行，那你先把取回深度和输出条数分开。"
+        },
+        {
+          "dia_id": "D1:4",
+          "speaker": "鲸鱼娘",
+          "text": "改好了，纯词法基线 hit@1 是 0.4866，hit@5 是 0.7590。"
+        },
+        {
+          "dia_id": "D1:5",
+          "speaker": "主人",
+          "text": "F57 那套重排最后定多少层？"
+        },
+        {
+          "dia_id": "D1:6",
+          "speaker": "鲸鱼娘",
+          "text": "十二层，权重取 0.8，hit@1 从 0.4931 涨到 0.5278。"
+        },
+        {
+          "dia_id": "D1:7",
+          "speaker": "主人",
+          "text": "0.8 和 1.2 差多少？"
+        },
+        {
+          "dia_id": "D1:8",
+          "speaker": "鲸鱼娘",
+          "text": "1.2 的 hit@1 一样是 0.5278，但 hit@5 掉到 0.8001，算推过头了。"
+        },
+        {
+          "dia_id": "D1:9",
+          "speaker": "主人",
+          "text": "那就锁 0.8。模型文件多大？"
+        },
+        {
+          "dia_id": "D1:10",
+          "speaker": "鲸鱼娘",
+          "text": "量化之后 34.2 MB，目录名叫 ms-marco-minilm-l12-v2。"
+        },
+        {
+          "dia_id": "D1:11",
+          "speaker": "主人",
+          "text": "项目目录在哪？"
+        },
+        {
+          "dia_id": "D1:12",
+          "speaker": "鲸鱼娘",
+          "text": "在 D 盘的 dsh-home 下面，vendor 里那份才是 DSH 真正加载的。"
+        },
+        {
+          "dia_id": "D1:13",
+          "speaker": "主人",
+          "text": "那装机树那份现在是哪个版本？"
+        },
+        {
+          "dia_id": "D1:14",
+          "speaker": "鲸鱼娘",
+          "text": "还停在 0.18.0，0.19 以后的改动一次都没在真机上跑过。"
+        }
+      ],
+      "session_1_date_time": "12 March, 2024",
+      "session_2": [
+        {
+          "dia_id": "D2:1",
+          "speaker": "主人",
+          "text": "重排那条线还值得继续挖吗？"
+        },
+        {
+          "dia_id": "D2:2",
+          "speaker": "鲸鱼娘",
+          "text": "本鲸试了扩池，二十条提到一百条，hit@1 反而掉到 0.5251。"
+        },
+        {
+          "dia_id": "D2:3",
+          "speaker": "主人",
+          "text": "为什么扩了反而降？"
+        },
+        {
+          "dia_id": "D2:4",
+          "speaker": "鲸鱼娘",
+          "text": "因为打分走的是批内 minmax 归一化，池子越大，强候选的相对优势越被摊平。"
+        },
+        {
+          "dia_id": "D2:5",
+          "speaker": "主人",
+          "text": "那这条线别弄了，转中文。"
+        },
+        {
+          "dia_id": "D2:6",
+          "speaker": "鲸鱼娘",
+          "text": "中文题库现在只有六十九题，核心那批已经百分之百，量不出差别了。"
+        },
+        {
+          "dia_id": "D2:7",
+          "speaker": "主人",
+          "text": "所以要新写一批。"
+        },
+        {
+          "dia_id": "D2:8",
+          "speaker": "鲸鱼娘",
+          "text": "本鲸打算写四十题以上，覆盖单跳、多跳、时效和否定。"
+        },
+        {
+          "dia_id": "D2:9",
+          "speaker": "主人",
+          "text": "别只写顺手的，要写真会问的。"
+        },
+        {
+          "dia_id": "D2:10",
+          "speaker": "鲸鱼娘",
+          "text": "明白，比如「上次说的那个备份目录在哪」这种。"
+        },
+        {
+          "dia_id": "D2:11",
+          "speaker": "主人",
+          "text": "对，还有「我是不是说过不要用 emoji」。"
+        },
+        {
+          "dia_id": "D2:12",
+          "speaker": "鲸鱼娘",
+          "text": "那句本鲸记着呢，主人三月份就交代过一次。"
+        }
+      ],
+      "session_2_date_time": "5 June, 2024",
+      "session_3": [
+        {
+          "dia_id": "D3:1",
+          "speaker": "主人",
+          "text": "我换了台新笔记本，联想拯救者。"
+        },
+        {
+          "dia_id": "D3:2",
+          "speaker": "鲸鱼娘",
+          "text": "那本鲸把设备信息记一下，内存多大？"
+        },
+        {
+          "dia_id": "D3:3",
+          "speaker": "主人",
+          "text": "三十二 G，显卡是 4060。"
+        },
+        {
+          "dia_id": "D3:4",
+          "speaker": "鲸鱼娘",
+          "text": "好，之前那台是十六 G 的。"
+        },
+        {
+          "dia_id": "D3:5",
+          "speaker": "主人",
+          "text": "旧的那台给家里人了。"
+        },
+        {
+          "dia_id": "D3:6",
+          "speaker": "鲸鱼娘",
+          "text": "那就不算主力机了。"
+        },
+        {
+          "dia_id": "D3:7",
+          "speaker": "主人",
+          "text": "显示器我还在用那个二十七寸的。"
+        },
+        {
+          "dia_id": "D3:8",
+          "speaker": "鲸鱼娘",
+          "text": "四 K 那台？"
+        },
+        {
+          "dia_id": "D3:9",
+          "speaker": "主人",
+          "text": "对，就是有点偏色。"
+        },
+        {
+          "dia_id": "D3:10",
+          "speaker": "鲸鱼娘",
+          "text": "要不要记一条校色提醒？"
+        },
+        {
+          "dia_id": "D3:11",
+          "speaker": "主人",
+          "text": "不用，我自己看着办。"
+        },
+        {
+          "dia_id": "D3:12",
+          "speaker": "主人",
+          "text": "另外我换了个键盘，HHKB。"
+        },
+        {
+          "dia_id": "D3:13",
+          "speaker": "鲸鱼娘",
+          "text": "静电容那个？"
+        },
+        {
+          "dia_id": "D3:14",
+          "speaker": "主人",
+          "text": "嗯，手感比之前那个青轴舒服多了。"
+        }
+      ],
+      "session_3_date_time": "2 April, 2024",
+      "session_4": [
+        {
+          "dia_id": "D4:1",
+          "speaker": "主人",
+          "text": "笔记本内存我加到六十四 G 了。"
+        },
+        {
+          "dia_id": "D4:2",
+          "speaker": "鲸鱼娘",
+          "text": "那之前三十二 G 那条要作废吗？"
+        },
+        {
+          "dia_id": "D4:3",
+          "speaker": "主人",
+          "text": "作废，现在就是六十四。"
+        },
+        {
+          "dia_id": "D4:4",
+          "speaker": "鲸鱼娘",
+          "text": "好，本鲸把旧的标成历史。"
+        },
+        {
+          "dia_id": "D4:5",
+          "speaker": "主人",
+          "text": "显卡没换，还是 4060。"
+        },
+        {
+          "dia_id": "D4:6",
+          "speaker": "鲸鱼娘",
+          "text": "记下了。"
+        },
+        {
+          "dia_id": "D4:7",
+          "speaker": "主人",
+          "text": "显示器换了个新的，三十二寸。"
+        },
+        {
+          "dia_id": "D4:8",
+          "speaker": "鲸鱼娘",
+          "text": "那二十七寸那台呢？"
+        },
+        {
+          "dia_id": "D4:9",
+          "speaker": "主人",
+          "text": "退给公司了。"
+        },
+        {
+          "dia_id": "D4:10",
+          "speaker": "鲸鱼娘",
+          "text": "明白，主力显示器改成三十二寸。"
+        },
+        {
+          "dia_id": "D4:11",
+          "speaker": "主人",
+          "text": "颜色准多了，不用校色。"
+        },
+        {
+          "dia_id": "D4:12",
+          "speaker": "鲸鱼娘",
+          "text": "那校色提醒也不用记了。"
+        }
+      ],
+      "session_4_date_time": "20 May, 2024",
+      "session_5": [
+        {
+          "dia_id": "D5:1",
+          "speaker": "主人",
+          "text": "周报的事刚弄完，这次是口径问题。"
+        },
+        {
+          "dia_id": "D5:2",
+          "speaker": "鲸鱼娘",
+          "text": "上次也是这么解决的。"
+        },
+        {
+          "dia_id": "D5:3",
+          "speaker": "主人",
+          "text": "周报那边我记在便签上了，要等另一个人的确认。"
+        },
+        {
+          "dia_id": "D5:4",
+          "speaker": "鲸鱼娘",
+          "text": "好，要不要我列个清单。"
+        },
+        {
+          "dia_id": "D5:5",
+          "speaker": "主人",
+          "text": "顺便说一句，周报这个流程我想简化一下，太绕了。"
+        },
+        {
+          "dia_id": "D5:6",
+          "speaker": "鲸鱼娘",
+          "text": "可以，先把必须的几步列出来，其余砍掉。"
+        },
+        {
+          "dia_id": "D5:7",
+          "speaker": "主人",
+          "text": "季度复盘的事又改了一版，回头再一起看。"
+        },
+        {
+          "dia_id": "D5:8",
+          "speaker": "鲸鱼娘",
+          "text": "那先记一笔，回头提醒你。"
+        },
+        {
+          "dia_id": "D5:9",
+          "speaker": "主人",
+          "text": "客户会议的事不太顺利，时间约在下午三点。"
+        },
+        {
+          "dia_id": "D5:10",
+          "speaker": "鲸鱼娘",
+          "text": "先把卡点写下来。"
+        },
+        {
+          "dia_id": "D5:11",
+          "speaker": "主人",
+          "text": "客户会议那边我记在便签上了，周末再补。"
+        },
+        {
+          "dia_id": "D5:12",
+          "speaker": "鲸鱼娘",
+          "text": "好，那就按你说的办。"
+        },
+        {
+          "dia_id": "D5:13",
+          "speaker": "主人",
+          "text": "线上部署的事还没弄完，数字算错了一位。"
+        },
+        {
+          "dia_id": "D5:14",
+          "speaker": "鲸鱼娘",
+          "text": "要不要我列个清单。"
+        },
+        {
+          "dia_id": "D5:15",
+          "speaker": "主人",
+          "text": "代码评审的事推到明天，主要是格式对不上。"
+        },
+        {
+          "dia_id": "D5:16",
+          "speaker": "鲸鱼娘",
+          "text": "下次提前两天说。"
+        },
+        {
+          "dia_id": "D5:17",
+          "speaker": "主人",
+          "text": "代码评审那边我记在便签上了，回头再一起看。"
+        },
+        {
+          "dia_id": "D5:18",
+          "speaker": "鲸鱼娘",
+          "text": "好，这事容易漏，我盯着。"
+        },
+        {
+          "dia_id": "D5:19",
+          "speaker": "主人",
+          "text": "接口文档的事花了两个小时，周末再补。"
+        },
+        {
+          "dia_id": "D5:20",
+          "speaker": "鲸鱼娘",
+          "text": "那就按你说的办。"
+        },
+        {
+          "dia_id": "D5:21",
+          "speaker": "主人",
+          "text": "顺便说一句，接口文档这个流程我想简化一下，太绕了。"
+        },
+        {
+          "dia_id": "D5:22",
+          "speaker": "鲸鱼娘",
+          "text": "可以，先把必须的几步列出来，其余砍掉。"
+        },
+        {
+          "dia_id": "D5:23",
+          "speaker": "主人",
+          "text": "单元测试的事临时插了进来，流程走到一半被退回。"
+        },
+        {
+          "dia_id": "D5:24",
+          "speaker": "鲸鱼娘",
+          "text": "这个不急，排在后面。"
+        },
+        {
+          "dia_id": "D5:25",
+          "speaker": "主人",
+          "text": "单元测试那边我记在便签上了，对方要求再改一次。"
+        },
+        {
+          "dia_id": "D5:26",
+          "speaker": "鲸鱼娘",
+          "text": "好，那先记一笔，回头提醒你。"
+        },
+        {
+          "dia_id": "D5:27",
+          "speaker": "主人",
+          "text": "招聘面试的事卡住了，对方要求再改一次。"
+        },
+        {
+          "dia_id": "D5:28",
+          "speaker": "鲸鱼娘",
+          "text": "这事容易漏，我盯着。"
+        },
+        {
+          "dia_id": "D5:29",
+          "speaker": "主人",
+          "text": "报销单的事比上周快一点，先按老办法处理。"
+        },
+        {
+          "dia_id": "D5:30",
+          "speaker": "鲸鱼娘",
+          "text": "上次也是这么解决的。"
+        },
+        {
+          "dia_id": "D5:31",
+          "speaker": "主人",
+          "text": "报销单那边我记在便签上了，数字算错了一位。"
+        },
+        {
+          "dia_id": "D5:32",
+          "speaker": "鲸鱼娘",
+          "text": "好，要不要我列个清单。"
+        },
+        {
+          "dia_id": "D5:33",
+          "speaker": "主人",
+          "text": "体检预约的事基本搞定，要等另一个人的确认。"
+        },
+        {
+          "dia_id": "D5:34",
+          "speaker": "鲸鱼娘",
+          "text": "那先记一笔，回头提醒你。"
+        },
+        {
+          "dia_id": "D5:35",
+          "speaker": "主人",
+          "text": "搬家的事刚弄完，这次是口径问题。"
+        },
+        {
+          "dia_id": "D5:36",
+          "speaker": "鲸鱼娘",
+          "text": "先把卡点写下来。"
+        },
+        {
+          "dia_id": "D5:37",
+          "speaker": "主人",
+          "text": "搬家那边我记在便签上了，要等另一个人的确认。"
+        },
+        {
+          "dia_id": "D5:38",
+          "speaker": "鲸鱼娘",
+          "text": "好，那就按你说的办。"
+        },
+        {
+          "dia_id": "D5:39",
+          "speaker": "主人",
+          "text": "顺便说一句，搬家这个流程我想简化一下，太绕了。"
+        },
+        {
+          "dia_id": "D5:40",
+          "speaker": "鲸鱼娘",
+          "text": "可以，先把必须的几步列出来，其余砍掉。"
+        },
+        {
+          "dia_id": "D5:41",
+          "speaker": "主人",
+          "text": "修水管的事又改了一版，回头再一起看。"
+        },
+        {
+          "dia_id": "D5:42",
+          "speaker": "鲸鱼娘",
+          "text": "要不要我列个清单。"
+        },
+        {
+          "dia_id": "D5:43",
+          "speaker": "主人",
+          "text": "换轮胎的事不太顺利，时间约在下午三点。"
+        },
+        {
+          "dia_id": "D5:44",
+          "speaker": "鲸鱼娘",
+          "text": "下次提前两天说。"
+        },
+        {
+          "dia_id": "D5:45",
+          "speaker": "主人",
+          "text": "换轮胎那边我记在便签上了，周末再补。"
+        },
+        {
+          "dia_id": "D5:46",
+          "speaker": "鲸鱼娘",
+          "text": "好，这事容易漏，我盯着。"
+        },
+        {
+          "dia_id": "D5:47",
+          "speaker": "主人",
+          "text": "物业费的事还没弄完，数字算错了一位。"
+        },
+        {
+          "dia_id": "D5:48",
+          "speaker": "鲸鱼娘",
+          "text": "那就按你说的办。"
+        },
+        {
+          "dia_id": "D5:49",
+          "speaker": "主人",
+          "text": "快递的事推到明天，主要是格式对不上。"
+        },
+        {
+          "dia_id": "D5:50",
+          "speaker": "鲸鱼娘",
+          "text": "这个不急，排在后面。"
+        },
+        {
+          "dia_id": "D5:51",
+          "speaker": "主人",
+          "text": "快递那边我记在便签上了，回头再一起看。"
+        },
+        {
+          "dia_id": "D5:52",
+          "speaker": "鲸鱼娘",
+          "text": "好，那先记一笔，回头提醒你。"
+        },
+        {
+          "dia_id": "D5:53",
+          "speaker": "主人",
+          "text": "外卖的事花了两个小时，周末再补。"
+        },
+        {
+          "dia_id": "D5:54",
+          "speaker": "鲸鱼娘",
+          "text": "这事容易漏，我盯着。"
+        },
+        {
+          "dia_id": "D5:55",
+          "speaker": "主人",
+          "text": "顺便说一句，外卖这个流程我想简化一下，太绕了。"
+        },
+        {
+          "dia_id": "D5:56",
+          "speaker": "鲸鱼娘",
+          "text": "可以，先把必须的几步列出来，其余砍掉。"
+        },
+        {
+          "dia_id": "D5:57",
+          "speaker": "主人",
+          "text": "咖啡豆的事临时插了进来，流程走到一半被退回。"
+        },
+        {
+          "dia_id": "D5:58",
+          "speaker": "鲸鱼娘",
+          "text": "上次也是这么解决的。"
+        },
+        {
+          "dia_id": "D5:59",
+          "speaker": "主人",
+          "text": "咖啡豆那边我记在便签上了，对方要求再改一次。"
+        },
+        {
+          "dia_id": "D5:60",
+          "speaker": "鲸鱼娘",
+          "text": "好，要不要我列个清单。"
+        },
+        {
+          "dia_id": "D5:61",
+          "speaker": "主人",
+          "text": "健身房的事卡住了，对方要求再改一次。"
+        },
+        {
+          "dia_id": "D5:62",
+          "speaker": "鲸鱼娘",
+          "text": "那先记一笔，回头提醒你。"
+        },
+        {
+          "dia_id": "D5:63",
+          "speaker": "主人",
+          "text": "跑步路线的事比上周快一点，先按老办法处理。"
+        },
+        {
+          "dia_id": "D5:64",
+          "speaker": "鲸鱼娘",
+          "text": "先把卡点写下来。"
+        },
+        {
+          "dia_id": "D5:65",
+          "speaker": "主人",
+          "text": "跑步路线那边我记在便签上了，数字算错了一位。"
+        }
+      ],
+      "session_5_date_time": "8 August, 2024",
+      "session_6": [
+        {
+          "dia_id": "D6:1",
+          "speaker": "鲸鱼娘",
+          "text": "好，那就按你说的办。"
+        },
+        {
+          "dia_id": "D6:2",
+          "speaker": "主人",
+          "text": "睡眠的事基本搞定，要等另一个人的确认。"
+        },
+        {
+          "dia_id": "D6:3",
+          "speaker": "鲸鱼娘",
+          "text": "要不要我列个清单。"
+        },
+        {
+          "dia_id": "D6:4",
+          "speaker": "主人",
+          "text": "牙医的事刚弄完，这次是口径问题。"
+        },
+        {
+          "dia_id": "D6:5",
+          "speaker": "鲸鱼娘",
+          "text": "下次提前两天说。"
+        },
+        {
+          "dia_id": "D6:6",
+          "speaker": "主人",
+          "text": "牙医那边我记在便签上了，要等另一个人的确认。"
+        },
+        {
+          "dia_id": "D6:7",
+          "speaker": "鲸鱼娘",
+          "text": "好，这事容易漏，我盯着。"
+        },
+        {
+          "dia_id": "D6:8",
+          "speaker": "主人",
+          "text": "顺便说一句，牙医这个流程我想简化一下，太绕了。"
+        },
+        {
+          "dia_id": "D6:9",
+          "speaker": "鲸鱼娘",
+          "text": "可以，先把必须的几步列出来，其余砍掉。"
+        },
+        {
+          "dia_id": "D6:10",
+          "speaker": "主人",
+          "text": "眼镜的事又改了一版，回头再一起看。"
+        },
+        {
+          "dia_id": "D6:11",
+          "speaker": "鲸鱼娘",
+          "text": "那就按你说的办。"
+        },
+        {
+          "dia_id": "D6:12",
+          "speaker": "主人",
+          "text": "机票的事不太顺利，时间约在下午三点。"
+        },
+        {
+          "dia_id": "D6:13",
+          "speaker": "鲸鱼娘",
+          "text": "这个不急，排在后面。"
+        },
+        {
+          "dia_id": "D6:14",
+          "speaker": "主人",
+          "text": "机票那边我记在便签上了，周末再补。"
+        },
+        {
+          "dia_id": "D6:15",
+          "speaker": "鲸鱼娘",
+          "text": "好，那先记一笔，回头提醒你。"
+        },
+        {
+          "dia_id": "D6:16",
+          "speaker": "主人",
+          "text": "酒店的事还没弄完，数字算错了一位。"
+        },
+        {
+          "dia_id": "D6:17",
+          "speaker": "鲸鱼娘",
+          "text": "这事容易漏，我盯着。"
+        },
+        {
+          "dia_id": "D6:18",
+          "speaker": "主人",
+          "text": "签证材料的事推到明天，主要是格式对不上。"
+        },
+        {
+          "dia_id": "D6:19",
+          "speaker": "鲸鱼娘",
+          "text": "上次也是这么解决的。"
+        },
+        {
+          "dia_id": "D6:20",
+          "speaker": "主人",
+          "text": "签证材料那边我记在便签上了，回头再一起看。"
+        },
+        {
+          "dia_id": "D6:21",
+          "speaker": "鲸鱼娘",
+          "text": "好，要不要我列个清单。"
+        },
+        {
+          "dia_id": "D6:22",
+          "speaker": "主人",
+          "text": "社保的事花了两个小时，周末再补。"
+        },
+        {
+          "dia_id": "D6:23",
+          "speaker": "鲸鱼娘",
+          "text": "那先记一笔，回头提醒你。"
+        },
+        {
+          "dia_id": "D6:24",
+          "speaker": "主人",
+          "text": "顺便说一句，社保这个流程我想简化一下，太绕了。"
+        },
+        {
+          "dia_id": "D6:25",
+          "speaker": "鲸鱼娘",
+          "text": "可以，先把必须的几步列出来，其余砍掉。"
+        },
+        {
+          "dia_id": "D6:26",
+          "speaker": "主人",
+          "text": "公积金的事临时插了进来，流程走到一半被退回。"
+        },
+        {
+          "dia_id": "D6:27",
+          "speaker": "鲸鱼娘",
+          "text": "先把卡点写下来。"
+        },
+        {
+          "dia_id": "D6:28",
+          "speaker": "主人",
+          "text": "公积金那边我记在便签上了，对方要求再改一次。"
+        },
+        {
+          "dia_id": "D6:29",
+          "speaker": "鲸鱼娘",
+          "text": "好，那就按你说的办。"
+        },
+        {
+          "dia_id": "D6:30",
+          "speaker": "主人",
+          "text": "个税的事卡住了，对方要求再改一次。"
+        },
+        {
+          "dia_id": "D6:31",
+          "speaker": "鲸鱼娘",
+          "text": "要不要我列个清单。"
+        },
+        {
+          "dia_id": "D6:32",
+          "speaker": "主人",
+          "text": "停车位的事比上周快一点，先按老办法处理。"
+        },
+        {
+          "dia_id": "D6:33",
+          "speaker": "鲸鱼娘",
+          "text": "下次提前两天说。"
+        },
+        {
+          "dia_id": "D6:34",
+          "speaker": "主人",
+          "text": "停车位那边我记在便签上了，数字算错了一位。"
+        },
+        {
+          "dia_id": "D6:35",
+          "speaker": "鲸鱼娘",
+          "text": "好，这事容易漏，我盯着。"
+        },
+        {
+          "dia_id": "D6:36",
+          "speaker": "主人",
+          "text": "宽带续费的事基本搞定，要等另一个人的确认。"
+        },
+        {
+          "dia_id": "D6:37",
+          "speaker": "鲸鱼娘",
+          "text": "那就按你说的办。"
+        },
+        {
+          "dia_id": "D6:38",
+          "speaker": "主人",
+          "text": "冰箱的事刚弄完，这次是口径问题。"
+        },
+        {
+          "dia_id": "D6:39",
+          "speaker": "鲸鱼娘",
+          "text": "这个不急，排在后面。"
+        },
+        {
+          "dia_id": "D6:40",
+          "speaker": "主人",
+          "text": "冰箱那边我记在便签上了，要等另一个人的确认。"
+        },
+        {
+          "dia_id": "D6:41",
+          "speaker": "鲸鱼娘",
+          "text": "好，那先记一笔，回头提醒你。"
+        },
+        {
+          "dia_id": "D6:42",
+          "speaker": "主人",
+          "text": "顺便说一句，冰箱这个流程我想简化一下，太绕了。"
+        },
+        {
+          "dia_id": "D6:43",
+          "speaker": "鲸鱼娘",
+          "text": "可以，先把必须的几步列出来，其余砍掉。"
+        },
+        {
+          "dia_id": "D6:44",
+          "speaker": "主人",
+          "text": "洗衣机的事又改了一版，回头再一起看。"
+        },
+        {
+          "dia_id": "D6:45",
+          "speaker": "鲸鱼娘",
+          "text": "这事容易漏，我盯着。"
+        },
+        {
+          "dia_id": "D6:46",
+          "speaker": "主人",
+          "text": "空调清洗的事不太顺利，时间约在下午三点。"
+        },
+        {
+          "dia_id": "D6:47",
+          "speaker": "鲸鱼娘",
+          "text": "上次也是这么解决的。"
+        },
+        {
+          "dia_id": "D6:48",
+          "speaker": "主人",
+          "text": "空调清洗那边我记在便签上了，周末再补。"
+        },
+        {
+          "dia_id": "D6:49",
+          "speaker": "鲸鱼娘",
+          "text": "好，要不要我列个清单。"
+        },
+        {
+          "dia_id": "D6:50",
+          "speaker": "主人",
+          "text": "书架的事还没弄完，数字算错了一位。"
+        },
+        {
+          "dia_id": "D6:51",
+          "speaker": "鲸鱼娘",
+          "text": "那先记一笔，回头提醒你。"
+        },
+        {
+          "dia_id": "D6:52",
+          "speaker": "主人",
+          "text": "绿植的事推到明天，主要是格式对不上。"
+        },
+        {
+          "dia_id": "D6:53",
+          "speaker": "鲸鱼娘",
+          "text": "先把卡点写下来。"
+        },
+        {
+          "dia_id": "D6:54",
+          "speaker": "主人",
+          "text": "绿植那边我记在便签上了，回头再一起看。"
+        },
+        {
+          "dia_id": "D6:55",
+          "speaker": "鲸鱼娘",
+          "text": "好，那就按你说的办。"
+        },
+        {
+          "dia_id": "D6:56",
+          "speaker": "主人",
+          "text": "猫粮的事花了两个小时，周末再补。"
+        },
+        {
+          "dia_id": "D6:57",
+          "speaker": "鲸鱼娘",
+          "text": "要不要我列个清单。"
+        },
+        {
+          "dia_id": "D6:58",
+          "speaker": "主人",
+          "text": "顺便说一句，猫粮这个流程我想简化一下，太绕了。"
+        },
+        {
+          "dia_id": "D6:59",
+          "speaker": "鲸鱼娘",
+          "text": "可以，先把必须的几步列出来，其余砍掉。"
+        },
+        {
+          "dia_id": "D6:60",
+          "speaker": "主人",
+          "text": "疫苗的事临时插了进来，流程走到一半被退回。"
+        },
+        {
+          "dia_id": "D6:61",
+          "speaker": "鲸鱼娘",
+          "text": "下次提前两天说。"
+        },
+        {
+          "dia_id": "D6:62",
+          "speaker": "主人",
+          "text": "疫苗那边我记在便签上了，对方要求再改一次。"
+        },
+        {
+          "dia_id": "D6:63",
+          "speaker": "鲸鱼娘",
+          "text": "好，这事容易漏，我盯着。"
+        },
+        {
+          "dia_id": "D6:64",
+          "speaker": "主人",
+          "text": "宠物医院的事卡住了，对方要求再改一次。"
+        },
+        {
+          "dia_id": "D6:65",
+          "speaker": "鲸鱼娘",
+          "text": "那就按你说的办。"
+        }
+      ],
+      "session_6_date_time": "9 September, 2024",
+      "session_7": [
+        {
+          "dia_id": "D7:1",
+          "speaker": "主人",
+          "text": "我最近作息乱得很，早上起不来。"
+        },
+        {
+          "dia_id": "D7:2",
+          "speaker": "鲸鱼娘",
+          "text": "几点睡？"
+        },
+        {
+          "dia_id": "D7:3",
+          "speaker": "主人",
+          "text": "一般两点多，有时候三点。"
+        },
+        {
+          "dia_id": "D7:4",
+          "speaker": "鲸鱼娘",
+          "text": "那早上几点起？"
+        },
+        {
+          "dia_id": "D7:5",
+          "speaker": "主人",
+          "text": "九点半，闹钟要按三次。"
+        },
+        {
+          "dia_id": "D7:6",
+          "speaker": "鲸鱼娘",
+          "text": "要不要本鲸记一条睡觉提醒？"
+        },
+        {
+          "dia_id": "D7:7",
+          "speaker": "主人",
+          "text": "先不用，我自己调。"
+        },
+        {
+          "dia_id": "D7:8",
+          "speaker": "主人",
+          "text": "我咖啡一天两杯，早上和下午三点。"
+        },
+        {
+          "dia_id": "D7:9",
+          "speaker": "鲸鱼娘",
+          "text": "下午那杯会不会影响晚上入睡？"
+        },
+        {
+          "dia_id": "D7:10",
+          "speaker": "主人",
+          "text": "可能有关系，但改不掉。"
+        },
+        {
+          "dia_id": "D7:11",
+          "speaker": "主人",
+          "text": "我最近在跑步，一周三次。"
+        },
+        {
+          "dia_id": "D7:12",
+          "speaker": "鲸鱼娘",
+          "text": "跑多少？"
+        },
+        {
+          "dia_id": "D7:13",
+          "speaker": "主人",
+          "text": "五公里，配速六分半。"
+        },
+        {
+          "dia_id": "D7:14",
+          "speaker": "鲸鱼娘",
+          "text": "那膝盖要留意。"
+        }
+      ],
+      "session_7_date_time": "10 July, 2024",
+      "session_8": [
+        {
+          "dia_id": "D8:1",
+          "speaker": "主人",
+          "text": "作息调过来了，现在十二点半睡。"
+        },
+        {
+          "dia_id": "D8:2",
+          "speaker": "鲸鱼娘",
+          "text": "那两点那条要作废？"
+        },
+        {
+          "dia_id": "D8:3",
+          "speaker": "主人",
+          "text": "作废，最近都是十二点半。"
+        },
+        {
+          "dia_id": "D8:4",
+          "speaker": "鲸鱼娘",
+          "text": "早上呢？"
+        },
+        {
+          "dia_id": "D8:5",
+          "speaker": "主人",
+          "text": "八点起，闹钟一次就够。"
+        },
+        {
+          "dia_id": "D8:6",
+          "speaker": "主人",
+          "text": "咖啡减到一天一杯，只在早上。"
+        },
+        {
+          "dia_id": "D8:7",
+          "speaker": "鲸鱼娘",
+          "text": "下午那杯戒了？"
+        },
+        {
+          "dia_id": "D8:8",
+          "speaker": "主人",
+          "text": "戒了，因为心悸。"
+        },
+        {
+          "dia_id": "D8:9",
+          "speaker": "主人",
+          "text": "跑步改成一周四次了。"
+        },
+        {
+          "dia_id": "D8:10",
+          "speaker": "鲸鱼娘",
+          "text": "距离变了吗？"
+        },
+        {
+          "dia_id": "D8:11",
+          "speaker": "主人",
+          "text": "还是五公里，配速提到六分。"
+        },
+        {
+          "dia_id": "D8:12",
+          "speaker": "鲸鱼娘",
+          "text": "进步不小。"
+        }
+      ],
+      "session_8_date_time": "18 August, 2024",
+      "session_9": [
+        {
+          "dia_id": "D9:1",
+          "speaker": "主人",
+          "text": "我写了个截图的小工具，用 Electron 做的。"
+        },
+        {
+          "dia_id": "D9:2",
+          "speaker": "鲸鱼娘",
+          "text": "打包用什么？"
+        },
+        {
+          "dia_id": "D9:3",
+          "speaker": "主人",
+          "text": "一开始用 electron-builder，后来换 electron-forge。"
+        },
+        {
+          "dia_id": "D9:4",
+          "speaker": "鲸鱼娘",
+          "text": "为什么换？"
+        },
+        {
+          "dia_id": "D9:5",
+          "speaker": "主人",
+          "text": "因为增量构建太慢，一分钟。"
+        },
+        {
+          "dia_id": "D9:6",
+          "speaker": "主人",
+          "text": "快捷键是 Ctrl+Shift+A。"
+        },
+        {
+          "dia_id": "D9:7",
+          "speaker": "鲸鱼娘",
+          "text": "和微信那个撞了。"
+        },
+        {
+          "dia_id": "D9:8",
+          "speaker": "主人",
+          "text": "是撞了，后面改成 Alt+Shift+S。"
+        },
+        {
+          "dia_id": "D9:9",
+          "speaker": "主人",
+          "text": "图片存在 D 盘 shot 目录。"
+        },
+        {
+          "dia_id": "D9:10",
+          "speaker": "鲸鱼娘",
+          "text": "按日期分文件夹吗？"
+        },
+        {
+          "dia_id": "D9:11",
+          "speaker": "主人",
+          "text": "分，一天一个。"
+        },
+        {
+          "dia_id": "D9:12",
+          "speaker": "主人",
+          "text": "贴图窗口用的 React。"
+        }
+      ],
+      "session_9_date_time": "3 September, 2024",
+      "session_10": [
+        {
+          "dia_id": "D10:1",
+          "speaker": "主人",
+          "text": "截图工具我加了 OCR，用的 tesseract。"
+        },
+        {
+          "dia_id": "D10:2",
+          "speaker": "鲸鱼娘",
+          "text": "中文识别准吗？"
+        },
+        {
+          "dia_id": "D10:3",
+          "speaker": "主人",
+          "text": "一般，手写不行。"
+        },
+        {
+          "dia_id": "D10:4",
+          "speaker": "主人",
+          "text": "打包又换回 electron-builder 了。"
+        },
+        {
+          "dia_id": "D10:5",
+          "speaker": "鲸鱼娘",
+          "text": "forge 不用了？"
+        },
+        {
+          "dia_id": "D10:6",
+          "speaker": "主人",
+          "text": "不用了，forge 打出来的包大了三十兆。"
+        },
+        {
+          "dia_id": "D10:7",
+          "speaker": "主人",
+          "text": "快捷键没变，还是 Alt+Shift+S。"
+        },
+        {
+          "dia_id": "D10:8",
+          "speaker": "鲸鱼娘",
+          "text": "存储目录呢？"
+        },
+        {
+          "dia_id": "D10:9",
+          "speaker": "主人",
+          "text": "改成 E 盘了，D 盘满了。"
+        },
+        {
+          "dia_id": "D10:10",
+          "speaker": "主人",
+          "text": "贴图窗口从 React 换成 Preact，小了一半。"
+        },
+        {
+          "dia_id": "D10:11",
+          "speaker": "鲸鱼娘",
+          "text": "那启动快了吗？"
+        },
+        {
+          "dia_id": "D10:12",
+          "speaker": "主人",
+          "text": "快了大概两百毫秒。"
+        }
+      ],
+      "session_10_date_time": "12 October, 2024"
+    },
+    "qa": [
+      {
+        "question": "纯词法基线的 hit@1 是多少？",
+        "answer": "0.4866",
+        "evidence": [
+          "D1:4"
+        ],
+        "category": 4
+      },
+      {
+        "question": "重排最后定了多少层？",
+        "answer": "十二层",
+        "evidence": [
+          "D1:6"
+        ],
+        "category": 4
+      },
+      {
+        "question": "量化后的模型文件多大？",
+        "answer": "34.2 MB",
+        "evidence": [
+          "D1:10"
+        ],
+        "category": 4
+      },
+      {
+        "question": "装机树停在哪个版本？",
+        "answer": "0.18.0",
+        "evidence": [
+          "D1:14"
+        ],
+        "category": 4
+      },
+      {
+        "question": "扩池之后 hit@1 变成多少？",
+        "answer": "0.5251",
+        "evidence": [
+          "D2:2"
+        ],
+        "category": 4
+      },
+      {
+        "question": "为什么把重排池扩大反而掉分？",
+        "answer": "批内 minmax 归一化把强候选的优势摊平了",
+        "evidence": [
+          "D2:4"
+        ],
+        "category": 4
+      },
+      {
+        "question": "中文题库现在有多少题？",
+        "answer": "六十九题",
+        "evidence": [
+          "D2:6"
+        ],
+        "category": 4
+      },
+      {
+        "question": "新中文题库打算写多少题？",
+        "answer": "四十题以上",
+        "evidence": [
+          "D2:8"
+        ],
+        "category": 4
+      },
+      {
+        "question": "主人对 emoji 是什么态度？",
+        "answer": "不要用",
+        "evidence": [
+          "D2:11"
+        ],
+        "category": 4
+      },
+      {
+        "question": "锁定的重排权重是多少，它对应的 hit@5 又是多少？",
+        "answer": "权重 0.8，hit@5 是 0.8047",
+        "evidence": [
+          "D1:6",
+          "D1:9"
+        ],
+        "category": 1
+      },
+      {
+        "question": "F57 定下的十二层模型，量化后有多大？",
+        "answer": "34.2 MB",
+        "evidence": [
+          "D1:6",
+          "D1:10"
+        ],
+        "category": 1
+      },
+      {
+        "question": "主人的笔记本是什么型号？",
+        "answer": "联想拯救者",
+        "evidence": [
+          "D3:1"
+        ],
+        "category": 4
+      },
+      {
+        "question": "笔记本现在的内存是多大？",
+        "answer": "六十四 G",
+        "evidence": [
+          "D4:1"
+        ],
+        "category": 2
+      },
+      {
+        "question": "上一台笔记本的内存多大？",
+        "answer": "十六 G",
+        "evidence": [
+          "D3:4"
+        ],
+        "category": 4
+      },
+      {
+        "question": "旧笔记本去哪了？",
+        "answer": "给家里人了",
+        "evidence": [
+          "D3:5"
+        ],
+        "category": 4
+      },
+      {
+        "question": "现在用的显示器多大？",
+        "answer": "三十二寸",
+        "evidence": [
+          "D4:7"
+        ],
+        "category": 2
+      },
+      {
+        "question": "二十七寸那台显示器怎么处理的？",
+        "answer": "退给公司了",
+        "evidence": [
+          "D4:9"
+        ],
+        "category": 4
+      },
+      {
+        "question": "主人的键盘是什么牌子？",
+        "answer": "HHKB",
+        "evidence": [
+          "D3:12"
+        ],
+        "category": 4
+      },
+      {
+        "question": "换 HHKB 之前用的是什么轴？",
+        "answer": "青轴",
+        "evidence": [
+          "D3:14"
+        ],
+        "category": 4
+      },
+      {
+        "question": "主人要不要校色提醒？",
+        "answer": "不要",
+        "evidence": [
+          "D3:11",
+          "D4:12"
+        ],
+        "category": 5
+      },
+      {
+        "question": "后来内存从多少加到了多少？",
+        "answer": "从三十二 G 加到六十四 G",
+        "evidence": [
+          "D3:3",
+          "D4:1"
+        ],
+        "category": 1
+      },
+      {
+        "question": "换笔记本之后，显示器和内存分别变成了什么？",
+        "answer": "显示器换成三十二寸，内存加到六十四 G",
+        "evidence": [
+          "D4:1",
+          "D4:7"
+        ],
+        "category": 1
+      },
+      {
+        "question": "以前一般几点睡？",
+        "answer": "两点多",
+        "evidence": [
+          "D7:3"
+        ],
+        "category": 4
+      },
+      {
+        "question": "现在几点睡？",
+        "answer": "十二点半",
+        "evidence": [
+          "D8:1"
+        ],
+        "category": 2
+      },
+      {
+        "question": "闹钟以前要按几次？",
+        "answer": "三次",
+        "evidence": [
+          "D7:5"
+        ],
+        "category": 4
+      },
+      {
+        "question": "现在早上几点起？",
+        "answer": "八点",
+        "evidence": [
+          "D8:5"
+        ],
+        "category": 2
+      },
+      {
+        "question": "咖啡以前一天几杯？",
+        "answer": "两杯",
+        "evidence": [
+          "D7:8"
+        ],
+        "category": 4
+      },
+      {
+        "question": "为什么把下午那杯咖啡戒了？",
+        "answer": "因为心悸",
+        "evidence": [
+          "D8:8"
+        ],
+        "category": 4
+      },
+      {
+        "question": "跑步的频率有什么变化？",
+        "answer": "从一周三次变成一周四次",
+        "evidence": [
+          "D7:11",
+          "D8:9"
+        ],
+        "category": 1
+      },
+      {
+        "question": "配速从多少提到了多少？",
+        "answer": "从六分半提到六分",
+        "evidence": [
+          "D7:13",
+          "D8:11"
+        ],
+        "category": 1
+      },
+      {
+        "question": "主人每次跑多远？",
+        "answer": "五公里",
+        "evidence": [
+          "D7:13"
+        ],
+        "category": 4
+      },
+      {
+        "question": "主人要不要睡觉提醒？",
+        "answer": "不要",
+        "evidence": [
+          "D7:7"
+        ],
+        "category": 5
+      },
+      {
+        "question": "截图工具是用什么框架写的？",
+        "answer": "Electron",
+        "evidence": [
+          "D9:1"
+        ],
+        "category": 4
+      },
+      {
+        "question": "打包工具最后用回哪个了？",
+        "answer": "electron-builder",
+        "evidence": [
+          "D10:4"
+        ],
+        "category": 2
+      },
+      {
+        "question": "为什么不再用 electron-forge？",
+        "answer": "打出来的包大了三十兆",
+        "evidence": [
+          "D10:6"
+        ],
+        "category": 4
+      },
+      {
+        "question": "截图工具的快捷键是什么？",
+        "answer": "Alt+Shift+S",
+        "evidence": [
+          "D10:7",
+          "D9:8"
+        ],
+        "category": 4
+      },
+      {
+        "question": "截的图现在存在哪？",
+        "answer": "E 盘",
+        "evidence": [
+          "D10:9"
+        ],
+        "category": 2
+      },
+      {
+        "question": "截图目录怎么分？",
+        "answer": "一天一个文件夹",
+        "evidence": [
+          "D9:11"
+        ],
+        "category": 4
+      },
+      {
+        "question": "OCR 用的是哪个库？",
+        "answer": "tesseract",
+        "evidence": [
+          "D10:1"
+        ],
+        "category": 4
+      },
+      {
+        "question": "贴图窗口现在用什么写的？",
+        "answer": "Preact",
+        "evidence": [
+          "D10:10"
+        ],
+        "category": 2
+      },
+      {
+        "question": "换掉贴图窗口的框架之后，体积和启动速度各有什么变化？",
+        "answer": "小了一半，启动快了两百毫秒",
+        "evidence": [
+          "D10:10",
+          "D10:12"
+        ],
+        "category": 1
+      },
+      {
+        "question": "forge 的增量构建要多久？",
+        "answer": "一分钟",
+        "evidence": [
+          "D9:5"
+        ],
+        "category": 4
+      }
+    ]
+  }
+]
