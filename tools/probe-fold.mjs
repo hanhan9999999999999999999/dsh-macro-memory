@@ -12,6 +12,8 @@
 //   S3 只有 3/5 折改善 → 拒收（折间不同号 = 噪声）
 //   S4 主指标涨但 hit@20 全灭 → 拒收（护栏一票否决）
 //   S5 一致退化 → 拒收
+//   S6 门槛本身就是那条线：10 赢 1 输（p=0.0117）在 α=0.01 下拒收、在 α=0.05 下采纳
+//      —— 构造必须同时钉住两边，否则改完 α 你分不清是「门槛拦住了」还是「别处红了」。
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { root as ROOT } from './_root.mjs'
@@ -85,6 +87,24 @@ for (let s = 0; s < 10; s += 1) for (let q = 0; q < 30; q += 1) base.push(mk(s, 
   const worse = base.map((r) => (r.rank < 8 ? mk(r.s, r.q, r.rank + 12) : r))
   const r = compareRows(base, worse)
   ok('S5 一致退化 → 拒收', r.adopt === false, `hit5 Δ${r.metrics.hit5.delta}`)
+}
+
+// ── S6 α 门槛本身：10 赢 1 输，p = 0.0117 ──
+// 每段对话拿 1 题从第 5 名抬到第 4 名（进前 5 = 赢），另拿 1 题从第 4 名压到第 5 名（输），
+// 于是 10 赢 1 输、五折全为正（折 0 是 2 赢 1 输，仍为正）。这个量级正是「总分看着白赚」的典型：
+// 0.05 下过得去，0.01 下必须被拦。两边都断言，才能把「门槛」和「别处红了」分开。
+{
+  const smallWin = base.map((r) => {
+    if (r.q === 5) return mk(r.s, r.q, 4)
+    if (r.s === 0 && r.q === 4) return mk(r.s, r.q, 5)
+    return r
+  })
+  const strict = compareRows(base, smallWin)
+  const loose = compareRows(base, smallWin, { pAlpha: 0.05 })
+  const only1 = strict.checks.find((c) => c.id.startsWith('①'))
+  ok('S6 10 赢 1 输（p=0.0117）在 α=0.01 下拒收、α=0.05 下采纳（门槛就是那条线）',
+    strict.adopt === false && only1.ok === false && loose.adopt === true,
+    `p=${strict.metrics.hit5.p} 严格=${strict.adopt} 宽松=${loose.adopt} 折间 ${strict.folds.map((f) => f.delta).join(',')}`)
 }
 
 console.log(fail === 0 ? `\nALL PASS  probe-fold：${pass}/${pass}` : `\nFAIL ${fail} 条`)

@@ -11,10 +11,16 @@
  * 切折按对话序号：`fold = s % folds`（默认 5 折，10 段对话 → 每折 2 段）。
  *
  * ── 采纳判据（四条全中才算赢，任何一条不满足就是拒收）────────────────────
- *   ① 主指标（默认 hit@5）合并后 p < 0.05 且方向为正；
- *   ② 护栏指标（hit@1 / hit@20 / recall@20 / MRR）没有任何一项显著变差（p < 0.05 且为负）；
+ *   ① 主指标（默认 hit@5）合并后 p < 0.01 且方向为正；
+ *   ② 护栏指标（hit@1 / hit@20 / recall@20 / MRR）没有任何一项显著变差（p < α 且为负）；
  *   ③ 5 折里至少 4 折与主指标方向同号（折间不稳定 = 噪声）；
  *   ④ k=5 与 k=20 两档都不为负——这条靠**跑两次**（各自 dump rows）来满足，本工具只管单档。
+ *
+ * ── 为什么 α 是 0.01（F52）────────────────────────────────────────────
+ * 这个窗口累计试过 30~50 个变体，每个都按 0.05 判一次，族错误率 `1 - 0.95^40 ≈ 87%`——
+ * 「至少放进来一个假赢」几乎是必然。单次检验自己修正不了族错误率，能做的是把单次门槛
+ * 收紧到 0.01（同样 40 次 ≈ 33%），并且永远把「不显著变差」当**没证据**，不当成「有效」。
+ * 门槛再紧也只能拒绝，不能证明——别把它当真理。
  *
  * 用法：
  *   node tools/bench-locomo.mjs --data=... --rows=E:\Temp\r\v0.json
@@ -78,7 +84,7 @@ const metricOf = (row, k) => {
 const keyOf = (row) => `${row.s}|${row.q}`
 
 /** 核心：两组逐题行 → 配对统计。不打印、不退出，便于独立探针复用。 */
-export function compareRows(rowsA, rowsB, { folds = 5, k = 20, primary = 'hit5', pAlpha = 0.05 } = {}) {
+export function compareRows(rowsA, rowsB, { folds = 5, k = 20, primary = 'hit5', pAlpha = 0.01 } = {}) {
   const mapB = new Map(rowsB.map((r) => [keyOf(r), r]))
   const pairs = []
   for (const a of rowsA) {
@@ -169,15 +175,17 @@ if (isMain) {
   }
   const rowsA = JSON.parse(readFileSync(A, 'utf8')).rows
   const rowsB = JSON.parse(readFileSync(B, 'utf8')).rows
+  const PALPHA = Number(flag('palpha', 0.01))
   const res = compareRows(rowsA, rowsB, {
     folds: Number(flag('folds', 5)),
     k: Number(flag('k', 20)),
     primary: String(flag('primary', 'hit5')),
+    pAlpha: PALPHA,
   })
   if (flag('json', false) === true) {
     console.log(JSON.stringify(res, null, 2))
   } else {
-    console.log(`配对检验：${res.n} 题（A=${A.split(/[\\/]/).pop()} vs B=${B.split(/[\\/]/).pop()}，主指标 ${res.primary}）`)
+    console.log(`配对检验：${res.n} 题（A=${A.split(/[\\/]/).pop()} vs B=${B.split(/[\\/]/).pop()}，主指标 ${res.primary}，α=${PALPHA}）`)
     for (const [name, m] of Object.entries(res.metrics)) {
       const ci = m.ci95 ? ` [${m.ci95[0]}, ${m.ci95[1]}]` : ''
       const p = m.p === undefined ? '' : ` p=${m.p}`

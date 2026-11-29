@@ -133,8 +133,9 @@ ok('C14 resolveConfig 里两个键都显式带出来（漏键=开关恒开）',
   slice.includes('typeof c.contextExpand === "boolean"') && slice.includes('Number.isFinite(c.contextWindow)'))
 
 // C15 一份逻辑一个出口：常数只有一处，且是实测值
-const wCount = (engineSrc.match(/const CONTEXT_W = /g) ?? []).length
-ok('C15 融合权重只在一处且等于 0.5', wCount === 1 && /const CONTEXT_W = 0\.5;/.test(engineSrc), `${wCount} 处`)
+const wCount = (engineSrc.match(/const CONTEXT_W = PRIOR_STRONG_W;/g) ?? []).length
+ok('C15 融合权重只在一处，且绑到共用强度 PRIOR_STRONG_W（值 0.5 只写一次）',
+  wCount === 1 && /const PRIOR_STRONG_W = 0\.5;/.test(engineSrc), `${wCount} 处`)
 
 // ── F22：提问轮的下一轮是回答轮（只在上下文扩展打开时生效）──
 // 语料：同一个 session 里，提问轮「Bob: Did you teach the pottery class at the community center, Alice?」
@@ -226,8 +227,8 @@ ok('C27 非形态问句两档逐位相同（对普通问句是空操作）',
   idsOf(shapePlainOn).slice(0, 3).join(','))
 // C28 系数与四个问句形态各只有一处，且是实测值
 ok('C28 系数 0.25 与四种问句形态各只有一处',
-  (engineSrc.match(/const ANSWER_TYPE_W = /g) ?? []).length === 1 &&
-  /const ANSWER_TYPE_W = 0\.25;/.test(engineSrc) &&
+  (engineSrc.match(/const ANSWER_TYPE_W = PRIOR_WEAK_W;/g) ?? []).length === 1 &&
+  /const PRIOR_WEAK_W = 0\.25;/.test(engineSrc) &&
   ['ANSWER_TYPE_WHEN_Q', 'ANSWER_TYPE_DUR_Q', 'ANSWER_TYPE_NUM_Q', 'ANSWER_TYPE_WHERE_Q']
     .every((n) => (engineSrc.match(new RegExp(`const ${n} = `, 'g')) ?? []).length === 1))
 
@@ -252,19 +253,25 @@ const stmtHits = [
   { id: 'D5:q', content: 'Ann: Did you go hiking last weekend?', score: 2 },
 ]
 const stmtDocsPure = stmtDocs()
-const stmtN = Meow.statementPrior(stmtHits, stmtDocsPure, STMT_Q, Meow.STATEMENT_W)
+const stmtN = Meow.statementPrior(stmtHits, stmtDocsPure, STMT_Q, { statementW: Meow.STATEMENT_W })
 ok('S2 只乘陈述句：陈述条 ×1.1，问句条一分不动',
   stmtN === 1 && Math.abs(stmtHits[0].score - 2.2) < 1e-9 && Math.abs(stmtHits[1].score - 2) < 1e-9,
   `改了 ${stmtN} 条 / ${stmtHits[0].score} vs ${stmtHits[1].score}`)
 const stmtHits2 = stmtHits.map((h) => ({ ...h, score: 2 }))
-const stmtSkip = Meow.statementPrior(stmtHits2, stmtDocsPure, '部署脚本', Meow.STATEMENT_W)
+const stmtSkip = Meow.statementPrior(stmtHits2, stmtDocsPure, '部署脚本', { statementW: Meow.STATEMENT_W })
 ok('S3 问句不像提问就整段跳过（真库里的命令式检索不吃这一招）',
   stmtSkip === 0 && stmtHits2.every((h) => Math.abs(h.score - 2) < 1e-9),
   `改了 ${stmtSkip} 条`)
 const stmtHits3 = stmtHits.map((h) => ({ ...h, score: 2 }))
 ok('S4 w≤1 等于关档（回滚面是乘数，不是另一条代码路）',
-  Meow.statementPrior(stmtHits3, stmtDocsPure, STMT_Q, 1) === 0 && stmtHits3.every((h) => Math.abs(h.score - 2) < 1e-9) &&
-  Meow.statementPrior([], stmtDocsPure, STMT_Q, Meow.STATEMENT_W) === 0)
+  Meow.statementPrior(stmtHits3, stmtDocsPure, STMT_Q, { statementW: 1 }) === 0 && stmtHits3.every((h) => Math.abs(h.score - 2) < 1e-9) &&
+  Meow.statementPrior([], stmtDocsPure, STMT_Q, { statementW: Meow.STATEMENT_W }) === 0)
+// S4b 硬关优先于数值：`statement:false` 必须和 `statementW:1` 同解，哪怕同时传了更大的 w。
+// 这条是 F52 加出口时补的——`hop2` 那次栈溢出就是「只判数值、不判硬关」踩出来的。
+const stmtHits4 = stmtHits.map((h) => ({ ...h, score: 2 }))
+ok('S4b `statement: false` 是硬关：与 `statementW: 1` 同解，分数一分不动（大 w 也压不住它）',
+  Meow.statementPrior(stmtHits4, stmtDocsPure, STMT_Q, { statement: false, statementW: 5 }) === 0 &&
+  stmtHits4.every((h) => Math.abs(h.score - 2) < 1e-9))
 // 端到端只验「乘到了谁身上、乘了几倍」：这两句都走 `context: false`，把上下文两段式那条路摘掉，
 // 免得 F22 的加成掺进乘积里（两段式那条路由 S5c 单独验：关档比 1.1 只是近似，因为宽榜那一份也乘过）。
 const stmtOn = Meow.search(STMT_Q, stmtDocs(), { k: 10, context: false })
@@ -421,13 +428,39 @@ const deadEnum = [{ id: 'x', content: 'Alice: I like cats.', score: 5 }]
 ok('R6 阴性对照 + 不造条目：正文没枚举就一分不动，hits 长度与成员不变',
   Meow.enumPrior(deadEnum, [], '哪些脚本', {}) === 0 && deadEnum[0].score === 5 &&
   (() => { const hs = enumMake(); const before = hs.map((h) => h.id).join(','); Meow.enumPrior(hs, [], '哪些脚本', {}); return hs.length === 2 && hs.map((h) => h.id).join(',') === before })())
-ok('R7 系数只有一处且 =0.25；两处调用（上下文段 + 纯函数路）都在；四个符号在导出表',
-  (engineSrc.match(/var ENUM_W = /g) ?? []).length === 1 &&
-  /var ENUM_W = 0\.25;/.test(engineSrc) &&
+ok('R7 系数只有一处，且绑到共用弱档 PRIOR_WEAK_W；两处调用（上下文段 + 纯函数路）都在；四个符号在导出表',
+  (engineSrc.match(/var ENUM_W = PRIOR_WEAK_W;/g) ?? []).length === 1 &&
+  /const PRIOR_WEAK_W = 0\.25;/.test(engineSrc) &&
   /opts\.enum === false/.test(engineSrc) &&
   (engineSrc.match(/enumPrior\(boosted, docs, query, opts\)/g) ?? []).length === 1 &&
   (engineSrc.match(/enumPrior\(outHits, docs, query, opts\)/g) ?? []).length === 1 &&
   /\n  enumPrior,/.test(engineSrc) && /\n  enumStrength,/.test(engineSrc) && /\n  ENUM_Q,/.test(engineSrc))
+
+// ── F52：先验强度只有两档（参数绑定）+ 八道先验各有硬关 ─────────────────────
+// 这两条钉的是**结构**，不是读数：六个槽位原本各自写死一个数字，等于给「只把 causalPrior
+// 从 0.5 调到 0.6」这种定向拟合留了门（R5 那一圈扫描就是这么来的）。绑成两档之后，
+// 谁想再单独调一个先验，就必须先把这两条断言改掉——改动会留在 diff 里，藏不住。
+{
+  const bound = [
+    'const CONTEXT_W = PRIOR_STRONG_W;',
+    'var REL_W = PRIOR_STRONG_W;',
+    'var CAUSAL_W = PRIOR_STRONG_W;',
+    'var VER_W = PRIOR_STRONG_W;',
+    'const ANSWER_TYPE_W = PRIOR_WEAK_W;',
+    'var ENUM_W = PRIOR_WEAK_W;',
+  ]
+  const once = (lit) => (engineSrc.match(new RegExp(lit.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')) ?? []).length === 1
+  ok('F52 六个先验强度槽位全部绑到两档，0.5 与 0.25 各只写一处（单点定向拟合被结构挡住）',
+    bound.every(once) &&
+    (engineSrc.match(/const PRIOR_STRONG_W = 0\.5;/g) ?? []).length === 1 &&
+    (engineSrc.match(/const PRIOR_WEAK_W = 0\.25;/g) ?? []).length === 1,
+    `绑 ${bound.filter(once).length}/6`)
+  // 硬关：八道先验一个都不能少。缺一道，LOO 审计就没法量它的边际贡献。
+  const offs = ['statement', 'prox', 'order', 'enum', 'relTime', 'causal', 'versionRef', 'hop2']
+  ok('F52b 八道先验各有 `opts.<name> === false` 硬关出口（硬关优先于数值旋钮）',
+    offs.every((n) => new RegExp(`opts\\.${n} === false`).test(engineSrc)),
+    offs.filter((n) => !new RegExp(`opts\\.${n} === false`).test(engineSrc)).join(',') || '八道齐')
+}
 
 console.log(fail === 0 ? `\nALL PASS  probe-context：${pass}/${pass}` : `\nFAIL ${fail} / PASS ${pass}`)
 process.exit(fail === 0 ? 0 : 1)

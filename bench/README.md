@@ -96,7 +96,7 @@ v11 加 `causal`（F40）：`ca-rule-d`（「备份只留 D 盘，不放 C 盘�
 node tools\bench-locomo.mjs --data=<locomo10.json> --k=20 --rows=A.json   # 改前
 node tools\bench-locomo.mjs --data=<locomo10.json> --k=20 --rows=B.json   # 改后
 node tools\bench-fold.mjs --a=A.json --b=B.json --k=20                    # 判定，退出码=是否采纳
-node tools\bench-fold.mjs --selftest                                      # 判据自检 5 例
+node tools\probe-fold.mjs                                                 # 判据自检 8 例（尺子的闸）
 ```
 
 `--rows` 默认不写，写出来的每行是 `{s,q,c,rank,gold,ids}`：`s` 对话序号、`q` 问句序号、
@@ -106,14 +106,20 @@ node tools\bench-fold.mjs --selftest                                      # 判�
 判定按 `fold = s % 5` 切 5 折（10 段对话 → 每折两段、约 300 题），跑**配对 McNemar**（精确
 双尾）与 MRR / recall 的配对 bootstrap，四条同时满足才算赢：
 
-1. 主指标（默认 hit@5）p < 0.05 且方向为正；
+1. 主指标（默认 hit@5）p < 0.01 且方向为正（`--palpha=` 可改，判定行会打印实际用的 α）；
 2. 护栏（hit@1 / hit@20 / recall / MRR）没有显著变差；
 3. 至少 4/5 折同号；
 4. k=5 与 k=20 两档都不为负（所以跑两次）。
 
+**为什么是 0.01 而不是 0.05**：这个窗口累计试过 30~50 个变体，每个都按 0.05 判一次，
+族错误率 `1 - 0.95^40 ≈ 87%`——「至少放进来一个假赢」几乎是必然。单次检验自己修正不了族
+错误率，能做的是把单次门槛收紧到 0.01（同样 40 次 ≈ 33%）；「不显著变差」永远只是**没证据**，
+不是「有效」。
+
 任何一条踩空就不进默认，**读数照实写进 `docs/REJECTED.md`，代码删掉**——被否的开关留在
-分支里只会变成下轮重走的坑。判据自身由 `tools/probe-fold.mjs` 的 7 条断言钉住（含「只有
-3 折改善必须拒」的构造，证明判据真能红）。
+分支里只会变成下轮重走的坑。判据自身由 `tools/probe-fold.mjs` 的 8 条断言钉住（含「只有
+3 折改善必须拒」与「10 赢 1 输 p=0.0117 在 α=0.01 下必须拒、α=0.05 下才放」两处构造，
+证明判据与门槛都真能红）。
 
 ## 加题的规矩
 

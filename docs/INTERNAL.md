@@ -16151,6 +16151,20 @@ score += 0.25 × 榜首分      // ANSWER_TYPE_W = 0.25，用榜首分做单位
 
 **踩的坑**：第一版只从 `docs` 建 id→正文的 Map，纯函数调用方只给 `hits` 时全员被跳过（Q1 报 `plan 10 / list 10`，一分没加）。改成「Map 里没有就退回 hit 自己」，与 `proximityPrior` 读 `h.content` 的口径对齐。
 
+### F52 · 过拟合治理（P0）：门槛收紧、参数绑定、第八道硬关（0.19.0）
+
+**一句话**：这一版**不动任何读数**（前后逐题行 sha 同为 `3c48c1e40c46`、diff 0），只做三件让「定向拟合」变难的结构改动。
+
+**① 尺子门槛 0.05 → 0.01**：`tools/bench-fold.mjs:81` 的 `pAlpha` 默认值改成 0.01。理由不是「更严格更好」，而是族错误率的算术：本窗口累计试过 30~50 个变体，每个按 0.05 判一次，`1-0.95^40 ≈ 87%`——至少混进一个假赢几乎必然。单次检验没法自己修正族错误率，只能收紧单次门槛（同样 40 次 ≈ 33%）。**「不显著变差」永远只是没证据**，不是「有效」。CLI 补 `--palpha=`，判定行打印实际 α（以前只打印主指标 Δ 与 p，没有 α，复核时看不出用的是哪把尺）。闸在 `tools/probe-fold.mjs` S6：构造 10 赢 1 输（p=0.0117，五折全正），断言 `α=0.01` 拒收、`α=0.05` 采纳——两边都钉，才能把「门槛拦住了」与「别处红了」分开。
+
+**② 参数绑定（六槽 → 两档）**：`CONTEXT_W` `vendor/meow-memory/lib/index.js:4755`、`REL_W` `:5131`、`CAUSAL_W` `:5241`、`VER_W` `:5278` 都是 0.5；`ANSWER_TYPE_W` `:4913`、`ENUM_W` `:5093` 都是 0.25。六个槽位各写一个数字，等于允许「只把 `CAUSAL_W` 从 0.5 调到 0.6」——R5 那一圈扫描就是绕着同一批题单点拧旋钮拧出来的。现改为 `const PRIOR_STRONG_W = 0.5` / `const PRIOR_WEAK_W = 0.25`（`vendor/meow-memory/lib/index.js:4753-4754`），六个槽位全部指向这两个常量；0.5 与 0.25 全文各只出现一处。读数逐位不变（同一批数），搜索空间 6 维 → 2 维：要动强度只能两档一起动。闸是 `tools/probe-context.mjs` 的 F52（六个绑定字面量各命中一次 + 两个数值各只写一处），顺带把 C15 / C28 / R7 三条老断言从「检查某个槽位等于 0.5/0.25」改成「检查它指向共用常量」——原来那三条在生产代码换个数字时会静默通过，现在是**结构不变量**。
+
+**③ 第八道硬关 `statementPrior`**：八道先验里七道早已有 `opts.<name> === false`（`prox` `vendor/meow-memory/lib/index.js:5010`、`order` `:5070`、`enum` `:5107`、`relTime` `:5197`、`causal` `:5243`、`versionRef` `:5322`、`hop2` `:5392`），只有 `statementPrior` 把权重当**位置参数**收（`(hits, docs, query, w)`），压根看不见 opts。改成 `(hits, docs, query, opts = {})`，内部解析 `opts.statementW`，并在第一行加 `if (opts.statement === false) return 0;`（`vendor/meow-memory/lib/index.js:4965`）——硬关优先于数值旋钮（`hop2` 那次栈溢出就是「只判数值、不判硬关」踩出来的）。两处调用点（`vendor/meow-memory/lib/index.js:5467` 上下文段、`:6686` 纯算路）同步改成传 opts。这是**导出的纯函数签名变更**：`probe-context` 四处直调从 `Meow.statementPrior(hits, docs, q, 1.1)` 改成 `…, { statementW: 1.1 })`；新增 S4b 断言 `{ statement: false, statementW: 5 }` 仍返回 0 且分数不动。F52b 断言八道 `opts.<name> === false` 一个不缺——缺一道，下一版（P1）的 LOO 边际贡献审计就量不出那一支。
+
+**能红 / 不动读数**：`probe-fold` 7 → **8**（S6）、`probe-context` 57 → **60**（S4b、F52、F52b）；`bench-locomo` 重跑 1,531 行与改前逐题相同（`ids`/`gold`/`rank` 全等，diff 0）。`probe-hop`、`probe-supersede` 不动。
+
+**断言账**：5,387 → **5,391**。
+
 ### F51 · 必填关卡从一支工具上提到装配层（0.19.0）
 
 **一句话**：F50 只给 `memory_remember` 装了一道预检；「字段整段没发 → 到深处才报一句参数必填」是**一类**问题，八支工具都过同一道协议层，关卡该装在装配处，而不是某一支的身子里。
