@@ -122,5 +122,22 @@ ok('D22 中文问句 → arm 是「参与过」的那几种',
   ['not-ready', 'confident', 'rescue', 'fuse'].includes(cjkArm.arm),
   `arm=${cjkArm.arm} cover=${cjkArm.cover}`)
 ok('D23 arm 留痕把问句原样记下来', cjkArm.query === '备份放在哪', JSON.stringify(cjkArm.query))
+// [0.22.7 · 模型发现] D24–D25：**零配置找得到模型**才算「语义检索能用」。
+// 背景：`activeHomeDir()` 是引擎自己的家目录（默认 `~/.dsh-meow`），而装配式插件把库与模型放在
+// `<DSH_HOME>/macro-memory/` 下。两者不一致时用户明明把 48MB 模型放对了地方，`denseStatus().state`
+// 还是 `off`，报错只有一句「候选目录里没有 config.json」——这条判据钉住「DSH_HOME 那条必须在候选里」。
+const cands = Meow.denseModelCandidates()
+const norm = (s) => String(s).replace(/\\/g, '/')
+ok('D24 候选里包含 <DSH_HOME>/macro-memory/models/bge-small-zh-v1.5（插件数据目录零配置可用）',
+  cands.some((p) => norm(p).endsWith('/macro-memory/models/bge-small-zh-v1.5')),
+  JSON.stringify(cands.map(norm)))
+ok('D25 显式 MEOW_VEC_MODEL_DIR 时只有一条（指哪用哪，不去猜第二个地方）', (() => {
+  const old = process.env.MEOW_VEC_MODEL_DIR
+  process.env.MEOW_VEC_MODEL_DIR = 'Z:/only-this'
+  const list = Meow.denseModelCandidates()
+  if (old === undefined) delete process.env.MEOW_VEC_MODEL_DIR
+  else process.env.MEOW_VEC_MODEL_DIR = old
+  return list.length === 1 && list[0] === 'Z:/only-this'
+})(), JSON.stringify(cands.length))
 console.log(`\n${pass} 通过 / ${fail} 失败`)
 process.exit(fail === 0 ? 0 : 1)

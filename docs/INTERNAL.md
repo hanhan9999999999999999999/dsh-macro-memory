@@ -16995,3 +16995,146 @@ return trimByBand(...)` 的一行式，加了 `mark()` 之后变两行，改成�
 
 `MEOW_DENSE=0` 或调用时 `dense:false`，行为与 0.22.5 逐位相同：`searchHybrid` 的每条出口返回的东西
 一个字节都没动，只是多记了一个 arm；`denseDegradeNote` 在那两种情况下必定沉默。
+
+
+## 9.311 0.22.7：模型装一次，全机可用（附 P2-1 的负结果）
+
+**一句话**：0.22.5 让中文第一次真用上稠密，但那是靠在这台机器上 **建了一个 junction** 蒙过去的；
+这一版把「用户可能把模型放在哪」写进候选表，让「零配置可用」成为**代码里的承诺**，而不是运维记忆。
+顺带把计划里 P2-1（换成按名次归一）量完，结论是**负的**，默认不动。
+
+### 一、junction 不是产品行为
+
+0.22.5 的变更记录写得很老实：「修法是建 junction 到
+`D:\dsh-home\storages\meow-memory\models\bge-small-zh-v1.5`」。问题在于——
+
+- junction 只存在于**这台机器**。换机器、换 `DSH_HOME`、或者家目录指针一变（本机 `.dsh` 里那个
+  `meow-memory-home.json` 就指着一个早已删掉的临时目录），48MB 的模型原地不动，
+  `denseStatus().state` 又是 `off`。
+- `off` 的表现是**静默退回纯词法**：检索照常出结果，用户只会觉得「语义检索好像没什么用」。
+  这正是 0.22.6 刚给 `not-ready` 补上的那句提示想救的那类沉默——只不过当时本机是 `ready`
+  （junction 撑着），提示不出来，也就没人发现候选表本来就是窄的。
+
+实测复现：本仓默认环境 `activeHomeDir()` = `C:\Users\Administrator\.dsh-meow`，
+`denseModelCandidates()` 只有三条（`~/.dsh-meow/dense-model`、
+`~/.dsh-meow/models/bge-small-zh-v1.5`、`~/.dsh-meow/dense/models/bge-small-zh-v1.5`），
+模型在 `D:\dsh-home\macro-memory\models\`，`state: off`，`err` 只有一句
+「候选目录里没有 config.json」——**模型就在那儿，通道永远关着**。
+
+### 二、候选链怎么排（稠密侧，引擎 `vendor/meow-memory/lib/index.js`）
+
+`denseModelCandidates(opts)` 3 → 7 条，新加的两组：
+
+| 位置 | 谁放的 | 为什么在这里 |
+|---|---|---|
+| `MEOW_VEC_MODEL_DIR`（显式） | 用户 | 最优先，且**只有一条**（D25：指哪用哪，不去猜第二个地方） |
+| `<home>/dense-model`、`<home>/models/<repo>`、`<home>/dense/models/<repo>` | 引擎自己（0.22.5 前的三条） | 引擎独立使用时的老位置，一个都不许挪 |
+| `<DSH_HOME>/macro-memory/models/<repo>` 与 `<DSH_HOME>/macro-memory/models` | 装配式插件 | 插件把库和模型都归在 `DSH_HOME` 下——**这一条让「零配置」成立** |
+| `MEOW_MODEL_HOME` > `%LOCALAPPDATA%\dsh-macro-memory\models` > `~/.cache/dsh-macro-memory/models` | 用户/系统 | 用户级共享位：装一次，所有工作区都看得见 |
+
+`DSH_HOME` 的读法：`process.env.DSH_HOME` 优先，缺省 `join(homedir(), '.dsh')`——
+**插件侧不许自己拼**（`verify` 有「只有 platform.js 读 DSH_HOME」那条），引擎侧没有这层约束，
+它是独立库、要能单独跑。
+
+实测（本机，零环境变量，只把 `DSH_HOME` 指向真插件数据目录）：
+`state` 从 **`off`** 变 **`ready`**、`model: "bge-small-zh-v1.5#q8"`、`dim: 512`、
+`vecs: 6119`、预热 **344ms**。
+
+### 三、重排那边是同一个病，只是更贵
+
+`docs/PLAN-SCORE.md:570` 早记过：`memoryHome` 是引擎的 `projectDir`，默认 `.dsh-meow`、
+**相对工作区**。于是 34MB 的 `ms-marco-MiniLM-L-12-v2` 落在 `<工作区>/.dsh-meow/models/`——
+用户换一个项目就重下一遍，而重排默认是开的，等于每个新工作区开场都白等一次下载。
+
+`lib/rerank/provider.js` 新增三个导出，**`defaultModelDir()` 的语义一个字没动**：
+
+- `sharedModelRoot(env, platform, homedir)`：`DSH_MACRO_MODEL_HOME` > win32 的
+  `%LOCALAPPDATA%\dsh-macro-memory\models` > `~/.cache/dsh-macro-memory/models`
+- `modelCandidates(env, memoryHome, platform, homedir)`：显式时只回一条；否则
+  `[<memoryHome>/models/<repo>, <shared>/<repo>]`
+- `resolveModelDir(env, memoryHome, isReady, …)`：取第一个 `isReady()` 为真的；**都没就绪就回首个
+  下载点**（库目录旁）——下载目标和以前逐位相同，老用户升级不多出一份 34MB，新装的照旧下在原处，
+  只是别的库也能看见它
+
+`createRerank` 的 `modelDir:` 从 `defaultModelDir(...)` 改成 `resolveModelDir(...)`：
+**查找多看两处，下载点照旧**。这条区分很重要——「换个更好找的地方」和「换个更占地方的地方」
+在用户眼里是两件完全不同的事。
+
+### 四、被自己的判据抓住的一处结构违例
+
+第一版 `sharedModelRoot` 的默认参数写了 `platform = process.platform`，`probe-platform` P8 与
+`probe-mac` M1 立刻红：
+
+```
+FAIL  P8 process.platform / arch 只在 platform.js 里问：lib/rerank/provider.js
+FAIL  M1 平台事实只在 platform.js 里读：别的 lib 文件不许再问一次 process.platform/arch
+```
+
+判据的口径是「分散读＝以后一定会漏改一处」，`lib/macro/platform.js` 是唯一允许问平台的模块。
+改成 `import { currentPlatform, isWindows } from '../macro/platform.js'` 后**还是红**——
+因为**注释里**写了 `process.platform` 这个词，而判据是纯文本正则。把注释改成「这里连默认参数都不
+自己读平台」才过。这条值得记：判据做词面扫描时，注释也算数；想绕过它改注释是最容易走上的歪路，
+正确做法是不再出现这个词。
+
+### 五、P2-1 量完了：负，不换
+
+计划的推断是「`min-max` 被离群点绑架，改成按名次给分更稳」。在 1,531 题、`pool=100`、真模型真
+provider 上三档同框（`tools/bench-locomo.mjs --rerank-norm=minmax|rank|rank-centered`）：
+
+| 批内归一 | hit@1 | hit@3 | hit@5 | MRR |
+|---|---|---|---|---|
+| **minmax（保留）** | **0.5278** | **0.7472** | **0.8047** | **0.6466** |
+| rank | 0.5095 | 0.7315 | 0.7988 | 0.6326 |
+| rank-centered | 0.5082 | 0.7329 | 0.8027 | 0.6329 |
+
+丢掉幅值反而掉 **1.83pp hit@1 / 1.40pp MRR**——说明 CE logit 的**绝对差值本身带信号**：
+「这条比那条好很多」和「这条比那条只好一点」确实该给不同的分，压成名次就把这个差别抹平了。
+三档都留在引擎里（`opts.rerankNorm`），默认仍是 `minmax`；按计划 §8 记「已试，负」，不再回头。
+
+落点：`crossRerank` 里 `h.score = Number(h.score) + w * top * t`，`t` 由 `rerankNorm` 决定：
+`minmax` → `(v - lo) / (hi - lo)`（`hi <= lo` 仍 `return 0`，整批不动）；
+`rank` → `(nRank - 1 - rankOf(h.id)) / (nRank - 1)`；
+`rank-centered` → 同上再 `- 0.5`（加量均值为 0，能把「词法高分但 CE 判低」的往下压）。
+`h.explain.rerank` 在非 `minmax` 时写 `cross-encoder:<mode>`，回执里看得见用的哪一档。
+
+### 六、判据
+
+- `tools/probe-dense.mjs` **24 → 26 条**：D24 候选里包含 `<DSH_HOME>/macro-memory/models/bge-small-zh-v1.5`
+  （按 `endsWith` 判，与 `DSH_HOME` 有没有设无关）、D25 显式 `MEOW_VEC_MODEL_DIR='Z:/only-this'` 时
+  只有一条。为了让判据能写，引擎把 `denseModelCandidates` 导出了——**「模型找不找得到」是产品承诺，
+  不该只是内部实现细节**，判据要能对着「候选里有没有那一条」写，而不是靠真下模型才验证。
+- `tools/probe-rerank.mjs` **25 → 28 条**：R26 候选顺序（库目录旁在前、共享位在后）、R27 显式只有一条、
+  R28 `resolveModelDir` 选已就绪那个、都没就绪时回首个下载点（含 win32 的
+  `C:/Users/u/AppData/Local/dsh-macro-memory/models` 与 `DSH_MACRO_MODEL_HOME` 两条断言）。
+- `probe-platform` **23/23**、`probe-mac` **27/27**（P8/M1 两条重新变绿）。
+
+### 七、中文侧的一次独立 A/B（自建 52 题真库）
+
+`E:\Temp\cmp\corpus.json`（52 题 / 660 文档），纯词法 vs 稠密融合：
+
+| 档 | 纯词法 hit@1 | 稠密融合 hit@1 |
+|---|---|---|
+| 全部 52 题 | 0.7692 | **0.7885**（+1.93pp） |
+| 照抄 38 题 | 0.8947 | **0.9211** |
+| 换说法 12 题 | 0.4167 | 0.4167（hit@3 0.5 → **0.5833**，MRR 0.4819 → 0.4889） |
+| 时间锚 2 题 | 0.5 | 0.5 |
+
+稠密在真库上确有收益，且**换说法档的 hit@1 一点没涨**——说明 52 题这一档只有 12 条样本，
+还不足以说「改写问句也能捞回来」；要拿这条当结论，得先把 `P3-1`（中文题库扩到 hit@1 ≤ 0.85）
+做完。
+
+### 八、一次差点毁掉文件的踩坑
+
+用 PowerShell `(Get-Content -Raw) -replace … | Set-Content -Encoding utf8` 改
+`vendor/meow-memory/lib/index.js`：Windows PowerShell 5.1 的 `Get-Content` 按 **ANSI** 解码
+UTF-8 文件，重写时中文注释全变 mojibake，**15,782 行塌成 13,720 行**，`node --check` 报
+`index.js:467 SyntaxError: Unexpected token 'function'`。救法：`git checkout --` 还原（该文件
+受 git 管理、工作区此前干净），再用 `edit` 工具重打两处。
+
+**规矩**：源码一律只用 `edit` 工具改；PowerShell 只用于只读查询与纯 ASCII 的 `.cjs` 补丁脚本；
+要让 Node 写文件就用 `fs.writeFileSync(p, s, 'utf8')`，别让 PowerShell 中转。
+
+### 回滚
+
+`MEOW_VEC_MODEL_DIR=<老路径>` 立刻退回 0.22.6 的查找行为；`DSH_RERANK_MODEL_DIR=<老路径>` 同理；
+`rerankNorm` 不传就是 `minmax`，与 0.22.6 逐位相同。

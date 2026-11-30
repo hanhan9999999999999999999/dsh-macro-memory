@@ -5,6 +5,35 @@
 
 ---
 
+> **0.22.7 里程碑** · 模型装一次，全机可用（顺带把 P2-1 的「批内归一」量完，结论是负的，默认不动）
+>
+> **一、0.22.5 的中文稠密是靠一个 junction 蒙混过去的。** 那一版的变更记录写得很老实：「修法是建 junction 到 `D:\dsh-home\storages\meow-memory\models\bge-small-zh-v1.5`」。问题在于 junction 是**这台机器上的手工动作**，不是产品行为——换一台机器、换一个 `DSH_HOME`、或者家目录指针一变，48MB 的模型还在原地，`denseStatus().state` 就又是 `off`，而 `off` 的表现是**静默退回纯词法**：检索照常出结果，用户只会觉得「语义检索好像没什么用」。实测本仓默认环境就是这样：候选表只有 `~/.dsh-meow/...` 三条，模型在 `D:\dsh-home\macro-memory\models\`，`state: off`，`err` 只有一句「候选目录里没有 config.json」。
+>
+> **二、把「用户可能把模型放在哪」写进候选表，而不是写进运维手册。** `denseModelCandidates()` 从 3 条扩到 7 条，新加两组：
+> ① `<DSH_HOME>/macro-memory/models/bge-small-zh-v1.5` 与 `<DSH_HOME>/macro-memory/models` —— 装配式插件把库和模型都归在 `DSH_HOME` 下，这一条让**零配置**成立；
+> ② `%LOCALAPPDATA%\dsh-macro-memory\models\...`（非 Windows 落 `~/.cache/dsh-macro-memory/models`）—— 用户级共享位，可用 `MEOW_MODEL_HOME` 整体搬走。
+> 显式 `MEOW_VEC_MODEL_DIR` 仍然最优先，且只有一条：**指哪用哪，不去猜第二个地方**（D25 钉着）。
+>
+> **三、重排那边是同一个病，只是更贵。** `docs/PLAN-SCORE.md:570` 早就记过：`memoryHome` 是引擎的 `projectDir`，默认 `.dsh-meow`、**相对工作区**，于是 34MB 的 `ms-marco-MiniLM-L-12-v2` 落在 `<工作区>/.dsh-meow/models/`——用户换一个项目就重下一遍，而重排是默认开的，等于每个新工作区开场都白等一次下载。新增 `sharedModelRoot()` / `modelCandidates()` / `resolveModelDir()`：**查找**多看两处（库目录旁的老位置 + 用户级共享位），**下载点**保持老行为不变——老用户升级不会多出一份 34MB，新装的照旧下在库目录旁，只是别的库也能看见它。`defaultModelDir()` 的语义一个字没动（R18 那条老判据仍然逐位通过）。
+>
+> **四、实测（本机，零环境变量）：**
+> - 稠密：`DSH_HOME=D:\dsh-home` → `denseStatus().state` 从 **`off`** 变成 **`ready`**（`bge-small-zh-v1.5#q8`、dim 512、缓存 6,119 条向量、预热 **344ms**）
+> - 中文真库 52 题（照抄 38 / 换说法 12 / 时间锚 2）：纯词法 hit@1 **0.7692** → 稠密融合 **0.7885**（+1.93pp）；照抄档 0.8947 → **0.9211**，换说法档 hit@3 0.5 → **0.5833**、MRR 0.4819 → 0.4889，时间锚两题不变
+>
+> **五、P2-1「rank 归一化替 min-max」量完了：负，不换。** 计划原本的推断是「min-max 被离群点绑架，改成按名次给分更稳」。在 1,531 题、pool=100、真模型真 provider 上三档同框（`tools/bench-locomo.mjs --rerank-norm=`）：
+>
+> | 批内归一 | hit@1 | hit@3 | hit@5 | MRR |
+> |---|---|---|---|---|
+> | **minmax（保留）** | **0.5278** | **0.7472** | **0.8047** | **0.6466** |
+> | rank | 0.5095 | 0.7315 | 0.7988 | 0.6326 |
+> | rank-centered | 0.5082 | 0.7329 | 0.8027 | 0.6329 |
+>
+> 丢掉幅值反而掉 1.83pp hit@1、MRR 掉 1.40pp——说明 CE logit 的**绝对差值本身带信号**：「这条比那条好很多」和「这条比那条只好一点」确实该给不同的分。三档都留在引擎里（`opts.rerankNorm`），默认仍是 `minmax`；这条按计划 §8「已试，负」记档，不再回头调。
+>
+> 判据：`probe-dense` **24 → 26 条**（D24 候选里有 `DSH_HOME` 那条、D25 显式配置时只有一条）；`probe-rerank` **25 → 28 条**（R26 候选顺序、R27 显式只有一条、R28 `resolveModelDir` 选已就绪的那个、都没就绪时回首个下载点）。
+>
+> 回滚：`MEOW_VEC_MODEL_DIR=<老路径>` 立刻退回 0.22.6 的查找行为；`DSH_RERANK_MODEL_DIR=<老路径>` 同理。`rerankNorm` 不传就是老口径，逐位相同。
+
 > **0.22.6 里程碑** · 「配了语义检索」和「这一趟真用上了」是两件事（PLAN-RECALL 的 P0-1 稠密那半，重排那半 0.22.2 已修），外加四支探针的断言第一次真进账。
 >
 > **一、七条返回路径，五条是「稠密没参与」，而它们全都安静返回。** `searchHybrid`（`vendor/meow-memory/lib/index.js`）只在 cover < 0.6 时才让稠密并票——0.22.5 实测真库 2,116 条自检索里 **89.3% 的查询 cover ≥ 0.6**，也就是说绝大多数检索稠密一次都不出手。用户配好了模型、回执里也有像样的命中，就会以为语义检索一直在帮忙；而 0.22.5 那 +3.92pp 全部来自「少数覆盖度不足」的那一档。`denseStatus()` 只答「模型装没装」，答不了「这一条问句走没走」。

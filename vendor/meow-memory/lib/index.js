@@ -2233,13 +2233,47 @@ function crossRerank(hits, docs, query, opts = {}) {
     if (v < lo) lo = v;
     if (v > hi) hi = v;
   }
-  if (!(hi > lo)) return 0;
+  // [0.22.7 · P2-1] 批内归一有三种口径，`opts.rerankNorm` 选：
+  //   minmax        （默认，0.21.0 起的口径）(v-lo)/(hi-lo)
+  //   rank          按 CE 分数排名给分 (n-1-r)/(n-1)
+  //   rank-centered 同上再减 0.5 —— 唯一一个**能把词法高分但 CE 认为不对的条目往下压**的口径
+  //
+  // 为什么要有后两种：min-max 的形状由**一个离群点**决定。批里只要有一条 CE logit 特别高，
+  // 其余全被压向 0，CE 信号退化成「只有榜首是 1、别人都接近 0」——等于用 0.8 的权重只奖励一条。
+  // 而 CE logit 的绝对水平跟问句难易挂钩（同一段文字在难题里 2.0、在易题里 8.0），
+  // 批内 min-max 把这种跨问句不可比的东西放大成批内差距。
+  //
+  // rank 口径丢掉幅值只留次序：对离群点不敏感（这就是「正则化」那一面），代价是
+  // 「第二名比第三名好很多」这类信息也没了。centered 再往前一步：加的量均值为 0，
+  // 于是 CE 与词法是**投票**关系而不是「只加分」——词法榜首若被 CE 判到中位以下，
+  // 它会被真往下压。dense 那边 RRF 早已是同一思路（`DENSE_RRF_K`），这里是补上 CE 这一半。
+  //
+  // 三档谁赢由 `tools/bench-locomo.mjs --rerank-norm=` 在 1,531 题上量，不靠手感；
+  // 默认值保持在 minmax 直到有数据支持换（默认值一改，所有既有读数就不可比了）。
+  const normMode = opts.rerankNorm === "rank" || opts.rerankNorm === "rank-centered" ? "rank" : "minmax";
+  if (normMode === "minmax" && !(hi > lo)) return 0;
+  const ranked = [];
+  if (normMode === "rank") {
+    for (const h of hits) if (Number.isFinite(scores.get(h.id))) ranked.push(h);
+    ranked.sort((a, b) => (Number(scores.get(b.id)) - Number(scores.get(a.id))) ||
+      (stampOf(a) < stampOf(b) ? 1 : stampOf(a) > stampOf(b) ? -1 : 0) || cmpText(a.id, b.id));
+  }
+  const rankOf = new Map();
+  for (let i = 0; i < ranked.length; i++) rankOf.set(ranked[i].id, i);
+  const nRank = ranked.length;
   let scored = 0;
   for (const h of hits) {
     const v = scores.get(h.id);
     if (!Number.isFinite(v)) continue;
-    h.score = Number(h.score) + w * top * ((v - lo) / (hi - lo));
-    if (h.explain) h.explain.rerank = "cross-encoder";
+    let t;
+    if (normMode === "rank") {
+      t = nRank > 1 ? (nRank - 1 - (rankOf.get(h.id) ?? 0)) / (nRank - 1) : 1;
+      if (opts.rerankNorm === "rank-centered") t -= 0.5;
+    } else {
+      t = (v - lo) / (hi - lo);
+    }
+    h.score = Number(h.score) + w * top * t;
+    if (h.explain) h.explain.rerank = normMode === "minmax" ? "cross-encoder" : `cross-encoder:${opts.rerankNorm}`;
     scored++;
   }
   return scored;
@@ -14939,6 +14973,32 @@ function denseModelCandidates(opts) {
       out.push(home + '/dense-model', home + '/models/bge-small-zh-v1.5', home + '/dense/models/bge-small-zh-v1.5');
     }
   } catch { /* 家目录拿不到就只剩显式路径 */ }
+  // [0.22.7] 第三条：DSH 自己的数据目录（`DSH_HOME`，默认 `~/.dsh`）。
+  // 为什么是它：装配式插件把「库」与「模型」都归到 `<DSH_HOME>/macro-memory/` 下，
+  // 而引擎的 `activeHomeDir()` 是**另一套**家目录（默认 `~/.dsh-meow`）。两者不一致时，
+  // 用户明明把 48MB 模型放在插件数据目录里，引擎却在别处找——报错只说「候选目录里没有 config.json」，
+  // 用户看到的就是「语义检索配了没用」。这一条把「插件数据目录」补进候选，零配置可用。
+  try {
+    const dsh = typeof process !== 'undefined'
+      ? (String(process.env?.DSH_HOME ?? '').trim() || join(homedir(), '.dsh'))
+      : '';
+    if (dsh.length > 0) out.push(join(dsh, 'macro-memory', 'models', 'bge-small-zh-v1.5'), join(dsh, 'macro-memory', 'models'));
+  } catch { /* 拿不到 DSH_HOME 就跳过这一条 */ }
+  // [0.22.7] 用户级共享模型库：装一次、全机可用。
+  // 为什么必须补这一条：`activeHomeDir()` 是引擎的 projectDir，默认 `.dsh-meow` **相对工作区**。
+  // 于是 48MB 的 bge-small-zh 落在 `<工作区>/.dsh-meow/models/`——用户换项目就得重新下一遍，
+  // 而「装不上」的表现是 `denseStatus().state === 'off'`，静默退回纯词法，用户只会觉得「语义检索没什么用」。
+  // 共享位与插件侧重排（`lib/rerank/provider.js` 的 `sharedModelRoot`）**同一位置**：两个模型放一起，
+  // 用户想手动搬家只搬一个目录。显式 `MEOW_VEC_MODEL_DIR` 仍然最优先，指哪用哪。
+  try {
+    const shared = typeof process !== 'undefined' ? String(process.env?.MEOW_MODEL_HOME ?? '').trim() : '';
+    const localApp = typeof process !== 'undefined' ? String(process.env?.LOCALAPPDATA ?? '').trim() : '';
+    const root = shared.length > 0 ? shared
+      : (typeof process !== 'undefined' && process.platform === 'win32' && localApp.length > 0
+        ? join(localApp, 'dsh-macro-memory', 'models')
+        : join(homedir(), '.cache', 'dsh-macro-memory', 'models'));
+    if (root.length > 0) out.push(root + '/bge-small-zh-v1.5', root + '/dense-model');
+  } catch { /* 共享位算不出来就算了，显式与家目录两条照旧 */ }
   return out;
 }
 function denseCachePath(opts) {
@@ -15519,6 +15579,9 @@ export {
   denseNearest,
   denseStatus,
   denseCallInfo,
+  // [0.22.7] 候选目录清单导出去给探针读：模型找不找得到是**产品承诺**（零配置可用），
+  // 不能只是内部实现细节——判据要能对着「候选里有没有那一条」写，而不是靠真下模型才验证。
+  denseModelCandidates,
   denseWarm,
   // [W3] 门控判据单独导出，好让 tools/probe-dense.mjs 直接量阈值行为，不必真起一次推理。
   denseFuseWanted,

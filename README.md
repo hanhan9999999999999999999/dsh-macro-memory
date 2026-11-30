@@ -8,7 +8,7 @@
 
 ![version](https://img.shields.io/npm/v/macro-memory?color=3BAEF0) ![license](https://img.shields.io/npm/l/macro-memory?color=2BD9C3) ![node](https://img.shields.io/badge/node-%E2%89%A524-0B1B2B) ![mcp](https://img.shields.io/badge/MCP-2025--06--18-3BAEF0) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2BD9C3)
 
-当前版本 **0.22.6**（每一版的代价、读数与回滚都记在 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)）。
+当前版本 **0.22.7**（每一版的代价、读数与回滚都记在 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)）。
 
 ![宏记忆](docs/images/hero.png)
 
@@ -309,7 +309,7 @@ Windows、macOS、Linux 装的是同一份包、同一套代码：**没有原生
 
 | 卡在哪 | 表现 | 修法 |
 | --- | --- | --- |
-| 模型目录不在 `denseModelCandidates` 的候选里 | `denseLoad()` 找不到 `config.json`，落成 `state:'off'`，一声不响 | 建 junction 到「全局 home 的 `models/bge-small-zh-v1.5`」这个候选 |
+| 模型目录不在 `denseModelCandidates` 的候选里 | `denseLoad()` 找不到 `config.json`，落成 `state:'off'`，一声不响 | 0.22.5 靠建 junction 蒙过去；**0.22.7 写进候选表**（见下） |
 | transformers.js 要 `tokenizer.json` | 缺它直接报 `file was not found locally` | 补下 439KB |
 | onnx 必须落在 `onnx/` 子目录 | 同上，路径拼不上 | 补目录结构 |
 
@@ -360,6 +360,37 @@ hit@1 上涨**（0.068→0.259、0.191→0.238、0.356→0.386…）；**高于 
 **英文一位没动**（0.4866 → 0.4892，≤0.39pp 在噪声内）——语言门先于一切，英文压根不进稠密分支。
 四个中文分档也全涨，其中 multi-hop +8.54pp 最多。
 
+### 装一次，全机可用（0.22.7）
+
+上一节那张表的第一条修法其实是**在这台机器上建了个 junction**——换个环境就不成立。0.22.7 把它变成
+代码里的承诺：**模型放在哪，插件自己去找**。
+
+| 你把它放在哪 | 认不认 |
+| --- | --- |
+| `MEOW_VEC_MODEL_DIR` / `DSH_RERANK_MODEL_DIR`（显式配置） | 认，而且**只认这一条**（指哪用哪，不去猜第二个地方） |
+| `<DSH_HOME>/macro-memory/models/`（插件自己的数据目录） | 认，**零配置** |
+| `%LOCALAPPDATA%\dsh-macro-memory\models\`（Windows）或 `~/.cache/dsh-macro-memory/models/`（macOS/Linux） | 认，用户级共享位，装一次所有工作区都看得见 |
+| `<库目录>/models/`（老位置，0.22.6 及以前） | 照旧认，升级不逼你搬家，也不会多下一份 |
+
+实测：同一个仓库，只把 `DSH_HOME` 指向真插件数据目录，`denseStatus().state` 从 `off` 变 `ready`
+（`bge-small-zh-v1.5`，dim 512，6,119 条向量，预热 **344ms**）。中文真库 52 题：纯词法 hit@1
+0.7692 → 稠密 **0.7885**，其中「照抄原话」那档 0.8947 → **0.9211**。
+
+重排那边是同一个病、只是更贵（34MB，且默认为开）：以前 `memoryHome` 是**相对工作区**的
+`.dsh-meow`，换个项目就重下一遍。现在查找多看两处，**下载点一个字没改**——老用户升级不多出一份。
+
+**顺带把「按名次归一」这条路量死了**：计划里原本推测 min-max 会被离群点绑架、改成按名次给分更稳。
+1,531 题真模型实测三档同框：
+
+| 批内归一 | hit@1 | hit@3 | hit@5 | MRR |
+| --- | --- | --- | --- | --- |
+| **minmax（保留）** | **0.5278** | **0.7472** | **0.8047** | **0.6466** |
+| rank | 0.5095 | 0.7315 | 0.7988 | 0.6326 |
+| rank-centered | 0.5082 | 0.7329 | 0.8027 | 0.6329 |
+
+丢掉幅值反而掉 1.83pp——说明「这条比那条好很多」和「只好一点」确实该给不同的分。三档都留着
+（`rerankNorm`），默认还是 `minmax`，这条按「已试，负」记档，不再回头。
+
 ### 准在哪
 
 自建 gold：**146 条**（含 **106 条干扰**），四档问法各跑一遍，`hit@1`：
@@ -389,6 +420,7 @@ hit@1 上涨**（0.068→0.259、0.191→0.238、0.356→0.386…）；**高于 
 | **0.22.4** | **101** | 见 `tools/baselines.json` |
 | **0.22.5** | **102** | 见 `tools/baselines.json` |
 | **0.22.6** | **105** | 见 `tools/baselines.json` |
+| **0.22.7** | **105** | 见 `tools/baselines.json` |
 
 > 这张表从 0.22.4 起不再逐版手抄：断言的真实基线在 [`tools/baselines.json`](tools/baselines.json)，
 > `node tools/check-all.mjs` 会逐支比对「PASS 行数有没有掉」——掉了直接判红，
@@ -438,8 +470,8 @@ hit@1 上涨**（0.068→0.259、0.191→0.238、0.356→0.386…）；**高于 
 
 | 项 | 现在 |
 | --- | --- |
-| 版本 | 0.22.6 |
-| 自证规模 | **105 支自检 / 5,508 条可执行断言** |
+| 版本 | 0.22.7 |
+| 自证规模 | **105 支自检 / 5,513 条可执行断言** |
 | 手册 | 1,280 字符（模型每轮看到的全部手册） |
 | 工具 schema | 8 个，合计 15,245 B |
 | 检索 | 2.9 ms（p50，1,200 条库；热问句不重拼索引） |

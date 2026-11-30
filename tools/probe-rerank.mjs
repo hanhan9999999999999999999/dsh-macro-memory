@@ -11,7 +11,7 @@
 import { createRequire } from 'node:module'
 import { readFileSync } from 'node:fs'
 import { at } from './_root.mjs'
-import { createRerank, defaultModelDir, inspectModelDir } from '../lib/rerank/provider.js'
+import { createRerank, defaultModelDir, inspectModelDir, modelCandidates, resolveModelDir, sharedModelRoot } from '../lib/rerank/provider.js'
 import { WordPieceTokenizer } from '../lib/rerank/tokenizer.js'
 
 const require = createRequire(import.meta.url)
@@ -154,6 +154,36 @@ check('R18 模型目录优先级：环境变量 > memoryHome > tmpdir', (() => {
   const c = defaultModelDir({}, '')
   return a === 'Z:/explicit' && b.replace(/\\/g, '/') === '/home/x/models/ms-marco-minilm-l12-v2' && c.includes('dsh-rerank')
 })())
+
+// [0.22.7 · 模型共享] R26–R28：「装一次、全机可用」这条承诺的三段判据。
+// 背景（`docs/PLAN-SCORE.md:570`）：`memoryHome` 默认是相对工作区的 `.dsh-meow`，模型落在
+// `<工作区>/.dsh-meow/models/…`，用户换项目就重下 34MB。修法不是搬走老位置，而是**加一个共享查找位**——
+// 老用户已经下好的不动，其它工作区也能看见同一份。
+check('R26 候选顺序：显式 > 库目录旁（老位置）> 用户级共享缓存', (() => {
+  const list = modelCandidates({}, '/home/x', 'linux', '/home/u')
+  return (
+    list.length === 2 &&
+    list[0].replace(/\\/g, '/') === '/home/x/models/ms-marco-minilm-l12-v2' &&
+    list[1].replace(/\\/g, '/') === '/home/u/.cache/dsh-macro-memory/models/ms-marco-minilm-l12-v2'
+  )
+})(), JSON.stringify(modelCandidates({}, '/home/x', 'linux', '/home/u')))
+check('R27 显式配置只有一条：说在哪就在哪，不去猜第二个地方', (() => {
+  const list = modelCandidates({ DSH_RERANK_MODEL_DIR: 'Z:/explicit' }, '/home/x', 'linux', '/home/u')
+  return list.length === 1 && list[0] === 'Z:/explicit'
+})(), JSON.stringify(modelCandidates({ DSH_RERANK_MODEL_DIR: 'Z:/explicit' }, '/home/x', 'linux', '/home/u')))
+check('R28 resolveModelDir 选**已就绪**的那个；都没就绪时回首个下载点（保持老行为）', (() => {
+  const ready = (p) => String(p).replace(/\\/g, '/').includes('/home/u/.cache')
+  const picked = resolveModelDir({}, '/home/x', ready, 'linux', '/home/u')
+  const none = resolveModelDir({}, '/home/x', () => false, 'linux', '/home/u')
+  const win = sharedModelRoot({ LOCALAPPDATA: 'C:\\Users\\u\\AppData\\Local' }, 'win32', '/home/u')
+  const custom = sharedModelRoot({ DSH_MACRO_MODEL_HOME: 'D:/models' }, 'linux', '/home/u')
+  return (
+    String(picked).replace(/\\/g, '/') === '/home/u/.cache/dsh-macro-memory/models/ms-marco-minilm-l12-v2' &&
+    String(none).replace(/\\/g, '/') === '/home/x/models/ms-marco-minilm-l12-v2' &&
+    win.replace(/\\/g, '/') === 'C:/Users/u/AppData/Local/dsh-macro-memory/models' &&
+    custom === 'D:/models'
+  )
+})(), JSON.stringify({ picked: resolveModelDir({}, '/home/x', (p) => String(p).includes('.cache'), 'linux', '/home/u') }))
 
 // R19：tokenizer 的 pair 形状 —— [CLS] q [SEP] d [SEP]，且只从文档侧截断。
 // 合成词表：下标必须与真词表对齐（100=[UNK] 101=[CLS] 102=[SEP]），否则断言的 id 没意义。
