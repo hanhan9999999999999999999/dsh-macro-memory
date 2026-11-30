@@ -16907,3 +16907,91 @@ return trimByBand(fuseDenseHits(lex, denseRes, docs, opts), opts.k, opts);
 **验收**：`tools/probe-dense.mjs` 14 条（D1 空命中并票 / D2 cover 0.8 拦 / D3 cover 0.3 并 / D4 恰好 0.6 拦（严格小于）/ D5 `denseFuseCover:0` 一律不并 / D6 收阈不并 / D7 放阈并 / D8 cover NaN 不猜 / D8b 无 cover 字段不猜 / D9 稠密不可用逐字等于词法 / D10 非 CJK 不动 / D11 默认不触发 rescue / D12 默认不折尾 / D13 `denseRescue:true` 仍可开）；`bench-locomo` 新增 `--fuse-cover` / `--cover-calib` / `--dense-fuse` / `--dense-rescue` / `--rescue-tail` 五个旋钮。`check-all` 105 支、`probe-gold` 36/36、`probe-degrade` 25/25、`probe-cache` 9/9、`probe-tx` 9/9、`verify.mjs` 2,027 条全绿。
 
 **顺带清掉的两处死重**：`lib/semantic/{download,provider,runtime,tokenizer}.js` 与 `tools/probe-semantic.mjs` 自 0.21.0 起被 `createRerank` 取代、全仓零调用点，`tools/doctor.mjs` 的 `NOT_SHIPPED` 白名单把它们排除在「装机树必须一致」之外，`probe-semantic` 也从 `check-all` 挪进 `manual-tools.mjs`（`smoke:false`，理由「验的是死分支，装机树里没这个目录」）；`vendor/meow-memory/lib/index_head_chk.mjs`（806,012 B，一次性转译副本）移出仓库到 `E:\Temp`，`NOT_SHIPPED` 同样登记。硬拷这三样进装机树，等于把死代码装到用户机器上，下次 `pnpm` 重装又会消失，漂移会再红一次。
+
+## 9.310 0.22.6：配上了，和这一趟用上了，是两件事
+
+PLAN-RECALL §4 列了五处静默降级，§6 的 P0-1 是「三处给可见提示」。重排那半在 0.22.2 已经修完
+（`rerankDegradeNote`），这一版补稠密那半。做完之后还剩两处没动：`index.js:14750`（无模型时静默回退）
+与 `index.js:2116`（`hi<=lo` 整批不动），都在 P0-1 的清单里但优先级排在后面。
+
+### 一个真实存在的「用户以为在跑」
+
+0.22.5 的读数是 hit@1 0.3468 → 0.3860，看着像「中文语义检索上线了」。但那 +3.92pp 全部来自
+`cover < 0.6` 的那一档——门控就是为了「词法已经很强时别让稠密插话」。真库自检索实测（2,116 条可用
+记忆里抽 300 条自己找自己）：**cover ≥ 0.9 占 89.0%、≥ 0.6 占 89.3%**。也就是说日常使用时，**九成
+的检索稠密一次都不出手**，而回执对此一个字不提。用户看到的是「装了 30MB 模型、命中也挺准」，
+实际那条路走的是纯词法。这不是小数点问题：审计时把「开稠密」与「关稠密」两跑混着比，读数就不可比。
+
+`denseStatus()` 答的是另一个问题。它回 `{state, err, model, dim, vecs, cache, cacheLoaded, cacheDirty}`，
+全部是「进程级」的事实：模型装没装、向量缓存多大。**它不知道这一条问句走没走**——模型 ready、
+问句也进了稠密通道，但覆盖度 0.85 被闸门挡在门外，从 status 上一个字都看不出来。
+
+### 做法：arm 由引擎给，不由回执猜
+
+`searchHybrid` 有七条返回路径，逐条 `mark(arm)` 之后全局只剩一个 `denseCall = {query, arm, cover}`，
+经 `denseCallInfo()` 导出。八个取值（比路径多一个，见下）：
+
+| arm | 哪条路 | 回执要不要说 |
+|---|---|---|
+| `off` | 调用方 `dense:false` | 不说（用户自己关的） |
+| `off-env` | `MEOW_DENSE=0` | 不说（同上） |
+| `gate-en` | 非中文，语言门整段跳过（`:15457`） | 说，每进程一次 |
+| `not-ready` | 没就绪 / 没模型 / 编码抛错 | 说，带 `status.err` 原话 |
+| `rescue` | 覆盖度过低走兜底 | 不说（正常干活） |
+| `fuse-off` | 调用方 `denseFuse:false` | 不说（用户自己关的） |
+| `confident` | 词法有把握，稠密不许插话 | 不说（设计如此） |
+| `fuse` | 真并票了 | 不说（正常干活） |
+
+**`off-env` 单独列出来是有意的。** `denseRank` 内部本来就会判 `denseDisabled()` 并交 null，与这里
+提前 return 逐位相同，所以从行为上看这一条完全多余。差别在记账：不单独认，它就落进 `not-ready`，
+而回执会把「你设了 MEOW_DENSE=0」说成「模型装不上」——**把用户的选择说成环境的失败，是假话的
+一种**，而且会让用户去重装一个他亲手关掉的东西。
+
+同样的理由，`off` / `off-env` / `fuse-off` 三种「用户自己的选择」在回执里一律沉默。这与 0.22.2 的
+`rerank: false` 沉默是同一条规矩：提示只用来交代「你以为它在跑、其实没跑」，不用来说教。
+
+`gate-en` 每进程只说一次，用一个模块级 `denseGateEnTold` 兜住。英文用户每问一句都看一遍「这次没有
+语义兜底」属于噪声；而这个事实又是静态的（语言门是部署属性，不是某一条问句的属性），说一次够。
+
+### 并发时的张冠李戴
+
+`denseCall` 是模块级变量，两路检索并发时后跑的那条会覆盖先跑的。回执里用 `last.query === query`
+比对，对不上就沉默——宁可少说一句，也不要用上一次的 arm 去解释这一条问句。D18 钉的就是这条。
+
+### 顺带把四支探针的账修了
+
+`probe-dense` / `probe-cache` / `probe-tx` / `probe-degrade` 四支都是 0.22.4–0.22.5 新写的，
+写法统一用 `  ok   ` / `  FAIL `（缩进两格对齐好看）。而 `tools/check-all.mjs:187` 的
+`countPass = (text) => (text.match(/^(?:PASS|WARN)/gm) ?? []).length` 只数**顶格**的行。
+结果这四支在 `tools/baselines.json` 里一直记 **0 条**：红了确实会靠非零退出码兜住，但
+「断言从 25 掉到 20」这种事在账面上完全看不见——而基线机制存在的意义就是发现这种事。
+
+这四个数字 0 / 0 / 0 / 0 还做了一件更糟的事：全量汇总「5,440 条」里，这 57 条判据实际上没被算进去，
+README 上那个数字与「真的跑了多少条」差着 57。改成顶格 `PASS` 后 **24 + 9 + 9 + 25 = 67** 全部计入
+（`probe-dense` 同时新增了 10 条，所以是 67 不是 57）。
+
+### 判据
+
+`tools/probe-dense.mjs` 14 → **24 条**，新增十项：
+
+- D14 `not-ready` 带 err → 回执含「没有语义兜底」与那条 err 原话
+- D15 `not-ready` 不带 err → 也不能哑（退回通用措辞）
+- D16 `off` / `off-env` / `fuse-off` 三种用户选择 → 一律沉默
+- D17 `fuse` / `rescue` / `confident` 三种正常路径 → 一律沉默
+- D18 `last.query` 与这次问句对不上 → 沉默
+- D19 `denseState` 没接线（返回 null 或 undefined）→ 沉默，不许把检索带崩
+- D20 引擎侧 `dense:false` → `arm=off`
+- D21 英文问句 → `arm=gate-en`
+- D22 中文问句 → arm 落在 `not-ready` / `confident` / `rescue` / `fuse` 四种之一（本机这一跑是
+  `not-ready`，因为候选路径里没有模型）
+- D23 arm 把问句原样记下（并发比对的前提）
+
+`verify.mjs` 2027 条全绿，两处签名自指判据跟着改：`createSearch({ …, rerankState })` → 加 `denseState`，
+`tools.js` 与 `search.js` 两处都改；HZ 那条「三条走法同时在位」原来是钉 `if (opts.denseFuse === false)
+return trimByBand(...)` 的一行式，加了 `mark()` 之后变两行，改成新旧两种写法都认——**判的是契约不是
+排版**，arm 的取值另有 D20–D23 钉着，不会因为放宽格式而漏判。
+
+### 回滚
+
+`MEOW_DENSE=0` 或调用时 `dense:false`，行为与 0.22.5 逐位相同：`searchHybrid` 的每条出口返回的东西
+一个字节都没动，只是多记了一个 arm；`denseDegradeNote` 在那两种情况下必定沉默。

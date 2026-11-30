@@ -5,6 +5,20 @@
 
 ---
 
+> **0.22.6 里程碑** · 「配了语义检索」和「这一趟真用上了」是两件事（PLAN-RECALL 的 P0-1 稠密那半，重排那半 0.22.2 已修），外加四支探针的断言第一次真进账。
+>
+> **一、七条返回路径，五条是「稠密没参与」，而它们全都安静返回。** `searchHybrid`（`vendor/meow-memory/lib/index.js`）只在 cover < 0.6 时才让稠密并票——0.22.5 实测真库 2,116 条自检索里 **89.3% 的查询 cover ≥ 0.6**，也就是说绝大多数检索稠密一次都不出手。用户配好了模型、回执里也有像样的命中，就会以为语义检索一直在帮忙；而 0.22.5 那 +3.92pp 全部来自「少数覆盖度不足」的那一档。`denseStatus()` 只答「模型装没装」，答不了「这一条问句走没走」。
+>
+> **二、arm 由引擎给，不由回执猜。** 新增 `denseCall` 留痕与 `denseCallInfo()` 导出，八个取值一一对应上面的路径：`off`（调用方 `dense:false`）/ `off-env`（`MEOW_DENSE=0`）/ `gate-en`（非中文，语言门整段跳过）/ `not-ready`（没就绪、没模型、编码抛错）/ `rescue`（覆盖度过低走兜底）/ `fuse-off`（调用方 `denseFuse:false`）/ `confident`（词法有把握，设计如此）/ `fuse`（真并票了）。`off-env` 是单独认出来的：`denseRank` 内部本来也会判这一条并交 null，但那样记下来是 `not-ready`——**把「用户主动关掉」说成「装不上」，是假话的一种**。
+>
+> **三、回执只在两种情况下说话。** `lib/macro/defs/search.js` 新增 `denseDegradeNote(denseState, query)`，与 0.22.2 的 `rerankDegradeNote` 同构：`not-ready` 全说（带 `status.err` 原话），`gate-en` 每进程只说一次（英文用户不必每问一句看一遍）。`off` / `off-env` / `fuse-off` 是用户自己的选择，一个字不说；`confident` / `rescue` / `fuse` 是正常干活，也不说。并发两路检索时靠 `last.query === query` 比对，拿上一次的 arm 解释这一条问句会张冠李戴。
+>
+> **四、四支探针的断言第一次真进账（顺带修的账）。** `probe-dense` / `probe-cache` / `probe-tx` / `probe-degrade` 原来打印缩进两格的 `  ok   `，而 `tools/check-all.mjs:187` 的 `countPass` 只数**顶格** `PASS|WARN`——于是这四支在 `tools/baselines.json` 里一直记 **0 条**：红了确实会靠退出码兜住，但「条数掉没掉」在账面完全看不出来，正是「读数不可比」的一种。改成顶格后 **24 / 9 / 9 / 25** 全部计入。
+>
+> 判据：`probe-dense` **14 → 24 条**（新增 D14–D23：not-ready 带 err 与不带 err 各一条、用户关掉时沉默、跑起来或有把握时沉默、query 对不上就沉默、没接线时沉默、`dense:false → arm=off`、英文 → `arm=gate-en`、中文 → arm 落在「参与过」的四种、arm 把问句原样记下）。`verify.mjs` 两处签名自指判据跟着改（`createSearch` 多了 `denseState`，`tools.js` 与 `search.js` 两处）；HZ 那条「三条走法同时在位」改成新旧两种写法都认——判的是契约不是排版，arm 的取值另有 D20–D23 钉着。
+>
+> 回滚：`MEOW_DENSE=0` 或调用时 `dense:false`，行为与 0.22.5 逐位相同（`searchHybrid` 的每条出口结果没动一个字节，只是多记了一个 arm）。
+
 > **0.22.5 里程碑** · 中文第一次真正用上语义检索（命中率 +3.92pp，四个分档全涨，英文一位没动）。这一版的技术含量不在「换了个更好的模型」，而在**把三处「模型明明在，却一条都用不上」的门槛找出来，并且发现此前融合逻辑自己把结果砍坏了**。
 >
 > **一、三处门槛，任何一处不通都等于没装模型。**

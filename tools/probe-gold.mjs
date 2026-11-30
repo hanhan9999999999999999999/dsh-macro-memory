@@ -1032,8 +1032,10 @@ if (denseUsable) {
   // 三条走法都必须同时在位，缺一条就是回退到旧行为或一律并票。
   if (occur('var DENSE_FUSE_COVER = 0.6;') !== 1) wrong.push('并票门槛不是唯一来源')
   if (occur('function denseFuseWanted(') !== 1) wrong.push('denseFuseWanted 没有唯一实现')
-  if (!eng.includes('if (opts.denseFuse === false) return trimByBand(lex, opts.k, opts);')) wrong.push('denseFuse:false 没有硬出口')
-  if (!eng.includes('if (opts.denseFuse !== true && !denseFuseWanted(lex, opts)) return trimByBand(lex, opts.k, opts);')) wrong.push('默认没有走 cover 门控（要么一律并票、要么一律不并）')
+  if (!(eng.includes("if (opts.denseFuse === false) { mark('fuse-off'); return trimByBand(lex, opts.k, opts); }")
+    || eng.includes('if (opts.denseFuse === false) return trimByBand(lex, opts.k, opts);'))) wrong.push('denseFuse:false 没有硬出口')
+  if (!(eng.includes("if (opts.denseFuse !== true && !denseFuseWanted(lex, opts)) { mark('confident'); return trimByBand(lex, opts.k, opts); }")
+    || eng.includes('if (opts.denseFuse !== true && !denseFuseWanted(lex, opts)) return trimByBand(lex, opts.k, opts);'))) wrong.push('默认没有走 cover 门控（要么一律并票、要么一律不并）')
   if (!eng.includes('return trimByBand(fuseDenseHits(lex, denseRes, docs, opts), opts.k, opts);')) wrong.push('门控通过后没有并票')
   if (occur('denseRescueWanted(lex, opts)') !== 1) wrong.push('searchHybrid 没有走闸门')
   if (!eng.includes('for (const h of lexHits.slice(head))')) wrong.push('兜底没有把词法找到的尾巴接回来')

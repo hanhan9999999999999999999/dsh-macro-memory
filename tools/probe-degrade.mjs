@@ -24,10 +24,10 @@ function ok(id, fn) {
   try {
     fn()
     pass += 1
-    console.log(`  ok   ${id}`)
+    console.log(`PASS   ${id}`)
   } catch (err) {
     fails.push(`${id}: ${err.message}`)
-    console.log(`  FAIL ${id} — ${err.message}`)
+    console.log(`FAIL   ${id} — ${err.message}`)
   }
 }
 

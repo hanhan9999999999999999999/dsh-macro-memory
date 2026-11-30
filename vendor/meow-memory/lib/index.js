@@ -14964,6 +14964,27 @@ function denseStatus() {
   };
 }
 
+// [0.22.6 · P0-1] 「这一趟稠密到底出没出手」必须留痕。
+//
+// 为什么需要：searchHybrid 有七条返回路径，其中五条是「稠密没参与」，而它们全都安静返回词法结果。
+// denseStatus() 只说「模型装没装」——装在、也在跑，但这一条中文问句因为覆盖度够高被闸门挡在门外，
+// 从 status 上完全看不出来。用户看到的是「我配了语义检索」，实际那次是纯词法，回执一个字不提。
+// 0.22.2 已经给重排补过同一课（rerankDegradeNote），这里是稠密那一半。
+//
+// arm 的七个取值都对应上面那七条路径，命名跟着判据走，别改成 a/b/c：
+//   off       调用方显式 dense:false（用户自己关的，回执不说）
+//   off-env   MEOW_DENSE=0（同上，用户自己的选择）
+//   gate-en   问句非中文，语言门整段跳过（index.js:15457）
+//   not-ready 稠密没就绪 / 没模型 / 编码抛错，denseRank 交了 null 或空
+//   rescue    覆盖度过低，走了兜底补位
+//   fuse-off  调用方显式 denseFuse:false（用户自己关的）
+//   confident 词法有把握（cover ≥ 门槛），稠密不许插话——设计如此
+//   fuse      真并票了
+var denseCall = { query: '', arm: '', cover: null };
+function denseCallInfo() {
+  return { query: denseCall.query, arm: denseCall.arm, cover: denseCall.cover };
+}
+
 function clearDenseCache() {
   const n = denseVecs.size;
   denseVecs.clear();
@@ -15451,15 +15472,25 @@ function mostlyCjk(query) {
 
 async function searchHybrid(query, docs, opts = {}) {
   const lex = search(query, docs, { ...opts, keepBand: true });
+  // [0.22.6 · P0-1] 每条返回路径都留痕：arm 见 denseCall 那段注释。cover 记的是词法榜首覆盖度
+  // （闸门判据就是这个数），没命中时是 null——排查「为什么这题没用上稠密」时它比 arm 更有用。
+  const topCover = Number(lex?.[0]?.cover);
+  const mark = (arm) => {
+    denseCall = { query: String(query ?? ''), arm, cover: Number.isFinite(topCover) ? topCover : null };
+  };
   // [0.2.165] 退路也要走同一个裁剪口径，否则「关掉稠密」和「纯词法」两条路的条数不一样。
-  if (opts.dense === false) return trimByBand(lex, opts.k, opts);
+  if (opts.dense === false) { mark('off'); return trimByBand(lex, opts.k, opts); }
   // [2026-11-29] 语言门：非中文问句一次都不进稠密，行为与「没装模型」完全相同。
-  if (!opts.denseAll && !mostlyCjk(query)) return trimByBand(lex, opts.k, opts);
+  if (!opts.denseAll && !mostlyCjk(query)) { mark('gate-en'); return trimByBand(lex, opts.k, opts); }
+  // [0.22.6 · P0-1] MEOW_DENSE=0 单独认出来：denseRank 内部也会判这一条并交 null，行为逐位相同，
+  // 但那样记下来的 arm 会是 not-ready——把「用户主动关掉」说成「装不上」，正是假话的一种。
+  if (denseDisabled()) { mark('off-env'); return trimByBand(lex, opts.k, opts); }
   let denseRes = null;
   try { denseRes = await denseRank(query, docs, opts); } catch { denseRes = null; }
-  if (denseRes === null || denseRes.ranked.length === 0) return trimByBand(lex, opts.k, opts);
+  if (denseRes === null || denseRes.ranked.length === 0) { mark('not-ready'); return trimByBand(lex, opts.k, opts); }
   // [0.2.166] 词法自己说「这题我没把握」时走兜底：head 不动，只重排尾巴。
   if (denseRescueWanted(lex, opts)) {
+    mark('rescue');
     return trimByBand(rescueByDense(lex, denseRes, docs, opts), opts.k, { ...opts, bandKeep: false });
   }
   // 词法有把握的时候，稠密不许插话：并列投票会把已经排好的强序打散——真库自找池
@@ -15469,8 +15500,9 @@ async function searchHybrid(query, docs, opts = {}) {
   // [W3 · 2026-11-30] 但「有把握」和「没把握」之间原来是硬切：要么 rescue（cover<0.2），
   // 要么纯词法。中文 LoCoMo 上落在这两档之间的题占了多数——词法命中了但覆盖不全，
   // 正是最该让稠密并票的场合。现在中间这档走 fuse（cover < DENSE_FUSE_COVER）。
-  if (opts.denseFuse === false) return trimByBand(lex, opts.k, opts);
-  if (opts.denseFuse !== true && !denseFuseWanted(lex, opts)) return trimByBand(lex, opts.k, opts);
+  if (opts.denseFuse === false) { mark('fuse-off'); return trimByBand(lex, opts.k, opts); }
+  if (opts.denseFuse !== true && !denseFuseWanted(lex, opts)) { mark('confident'); return trimByBand(lex, opts.k, opts); }
+  mark('fuse');
   return trimByBand(fuseDenseHits(lex, denseRes, docs, opts), opts.k, opts);
 }
 
@@ -15486,6 +15518,7 @@ export {
   denseGate,
   denseNearest,
   denseStatus,
+  denseCallInfo,
   denseWarm,
   // [W3] 门控判据单独导出，好让 tools/probe-dense.mjs 直接量阈值行为，不必真起一次推理。
   denseFuseWanted,

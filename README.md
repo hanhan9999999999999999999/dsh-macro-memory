@@ -8,7 +8,7 @@
 
 ![version](https://img.shields.io/npm/v/macro-memory?color=3BAEF0) ![license](https://img.shields.io/npm/l/macro-memory?color=2BD9C3) ![node](https://img.shields.io/badge/node-%E2%89%A524-0B1B2B) ![mcp](https://img.shields.io/badge/MCP-2025--06--18-3BAEF0) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2BD9C3)
 
-当前版本 **0.22.5**（每一版的代价、读数与回滚都记在 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)）。
+当前版本 **0.22.6**（每一版的代价、读数与回滚都记在 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)）。
 
 ![宏记忆](docs/images/hero.png)
 
@@ -388,12 +388,16 @@ hit@1 上涨**（0.068→0.259、0.191→0.238、0.356→0.386…）；**高于 
 | 0.9.2 | 80 | 4,872 |
 | **0.22.4** | **101** | 见 `tools/baselines.json` |
 | **0.22.5** | **102** | 见 `tools/baselines.json` |
+| **0.22.6** | **105** | 见 `tools/baselines.json` |
 
 > 这张表从 0.22.4 起不再逐版手抄：断言的真实基线在 [`tools/baselines.json`](tools/baselines.json)，
 > `node tools/check-all.mjs` 会逐支比对「PASS 行数有没有掉」——掉了直接判红，
 > 多了则要求你用 `--update-baselines` 显式确认。比一张会漂的表更可信。
 > 0.22.4 新增三支：`probe-degrade` 25 条、`probe-cache` 9 条、`probe-tx` 9 条。
 > 0.22.5 新增 `probe-dense` 14 条（九条门控边界 + 回退路径 + 语言门 + 两个开关的显式启用）。
+> 0.22.6 修了一个记账错：`probe-dense` / `probe-cache` / `probe-tx` / `probe-degrade` 四支的断言行原来缩进两格，
+> 而 `countPass` 只数顶格 `PASS|WARN`，四支因此在基线上一直记 **0 条**（红了靠退出码兜住，但条数掉没掉看不见）。
+> 改成顶格后 **24 / 9 / 9 / 25** 全部计入，`probe-dense` 同时补到 24 条。
 
 断言只用一套实现（`tools/criteria.mjs`），每条都要能「被打红」才算成立：给它造一个只该弄红那一条的输入，没红就说明这条判据是恒真的。
 
@@ -434,8 +438,9 @@ hit@1 上涨**（0.068→0.259、0.191→0.238、0.356→0.386…）；**高于 
 
 | 项 | 现在 |
 | --- | --- |
-| 版本 | 0.22.5 |
-| 自证规模 | **105 支自检 / 5,440 条可执行断言**入 | 1,280 字符（模型每轮看到的全部手册） |
+| 版本 | 0.22.6 |
+| 自证规模 | **105 支自检 / 5,507 条可执行断言** |
+| 手册 | 1,280 字符（模型每轮看到的全部手册） |
 | 工具 schema | 8 个，合计 15,245 B |
 | 检索 | 2.9 ms（p50，1,200 条库；热问句不重拼索引） |
 | 每轮固定开销 | 约 0.4K token |

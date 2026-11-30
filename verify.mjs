@@ -3694,8 +3694,8 @@ const neutral = optLines.some((l) => l.includes('cwd: neutralCwd') || /cwd:\s*st
   )
   check(
     'mq: 配置真的接进了检索工具（不是只写在 schema 里）',
-    toolsSrcMq.includes('createSearch({ flow, config, meowDir, rerankState })') &&
-      searchSrcMq.includes("export function createSearch({ flow, config = {}, meowDir = () => '.dsh-meow', rerankState = () => null })") &&
+    toolsSrcMq.includes('createSearch({ flow, config, meowDir, rerankState, denseState })') &&
+      searchSrcMq.includes("export function createSearch({ flow, config = {}, meowDir = () => '.dsh-meow', rerankState = () => null, denseState = () => null })") &&
       /const text = await runSearch\(flow, args, exec, flags, budget, config, shorten(?:, \{ config, meowDir \})?\)/.test(searchSrcMq),
     'plumbing',
   )
@@ -10820,8 +10820,10 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
       // cover ≥0.6 根本进不来，老注释担心的「149→138」不会重演。契约改成「默认按 cover 门控」，
       // 断言也随之从「不许并票」改成「三条走法同时在位」：显式 false 回纯词法 / 未达门槛回纯词法 / 过了才并。
       'HZ 权限: 稠密只在词法没把握时并票（denseFuse:false 硬出口 + cover 0.6 门控），且 _dense 不清出去就是泄漏',
-      eng.includes('if (opts.denseFuse === false) return trimByBand(lex, opts.k, opts);') &&
-        eng.includes('if (opts.denseFuse !== true && !denseFuseWanted(lex, opts)) return trimByBand(lex, opts.k, opts);') &&
+      (eng.includes("if (opts.denseFuse === false) { mark('fuse-off'); return trimByBand(lex, opts.k, opts); }") ||
+          eng.includes('if (opts.denseFuse === false) return trimByBand(lex, opts.k, opts);')) &&
+        (eng.includes("if (opts.denseFuse !== true && !denseFuseWanted(lex, opts)) { mark('confident'); return trimByBand(lex, opts.k, opts); }") ||
+          eng.includes('if (opts.denseFuse !== true && !denseFuseWanted(lex, opts)) return trimByBand(lex, opts.k, opts);')) &&
         eng.includes('return trimByBand(fuseDenseHits(lex, denseRes, docs, opts), opts.k, opts);') &&
         occur('var DENSE_FUSE_COVER = 0.6;') === 1 &&
         occur('function denseFuseWanted(') === 1 &&

@@ -30,10 +30,10 @@ let fail = 0
 const ok = (name, cond, extra = '') => {
   if (cond) {
     pass += 1
-    console.log(`  ok   ${name}${extra ? '  ' + extra : ''}`)
+    console.log(`PASS   ${name}${extra ? '  ' + extra : ''}`)
   } else {
     fail += 1
-    console.log(`  FAIL ${name}${extra ? '  ' + extra : ''}`)
+    console.log(`FAIL   ${name}${extra ? '  ' + extra : ''}`)
   }
 }
 
@@ -84,5 +84,43 @@ ok('D12 默认不折尾', probe.trimmed === undefined, `trimmed=${probe.trimmed}
 const forced = await Meow.searchHybrid('备份', docs, { ...baseOpts, denseRescue: true })
 ok('D13 denseRescue:true 仍可显式启用', Array.isArray(forced))
 
+
+console.log('\n── denseDegradeNote 判据（0.22.6 · P0-1）──')
+// 回执要不要交代「这次稠密没跑」，判据在 lib/macro/defs/search.js 的 denseDegradeNote。
+// 这里只喂假状态：真起一次编码要 250ms 且依赖模型，不适合放进 check-all。
+const { denseDegradeNote: note } = await import('../lib/macro/defs/search.js')
+const mkState = (arm, query = 'q', err = '') => ({ status: { err }, last: { arm, query, cover: 0.5 } })
+
+ok('D14 not-ready 有话说（带 err）', (() => {
+  const t = note(() => mkState('not-ready', 'q', 'cannot find module onnxruntime-node'), 'q')
+  return t.includes('没有语义兜底') && t.includes('onnxruntime-node')
+})())
+ok('D15 not-ready 无 err 也不哑', note(() => mkState('not-ready'), 'q').includes('稠密模型没就绪'))
+// 用户自己关的（off / off-env / fuse-off）一个字不说：那不是降级，是选择
+ok('D16 用户关掉时沉默',
+  note(() => mkState('off'), 'q') === '' &&
+    note(() => mkState('off-env'), 'q') === '' &&
+    note(() => mkState('fuse-off'), 'q') === '')
+// 设计如此 / 真跑起来了，都不该多嘴
+ok('D17 跑起来或有把握时沉默',
+  note(() => mkState('fuse'), 'q') === '' &&
+    note(() => mkState('rescue'), 'q') === '' &&
+    note(() => mkState('confident'), 'q') === '')
+// 并发两路检索时，上一次的 arm 不能拿来解释这一条问句
+ok('D18 query 对不上就沉默', note(() => mkState('not-ready', '别的问句'), 'q') === '')
+ok('D19 没接线（denseState 返回 null）沉默', note(() => null, 'q') === '' && note(undefined, 'q') === '')
+
+console.log('\n── 引擎侧的 arm 留痕 ──')
+// arm 是 searchHybrid 七条返回路径各留的一个记号（vendor/meow-memory/lib/index.js 的 denseCall）
+await Meow.searchHybrid('备份放在哪', docs, { ...baseOpts, dense: false })
+ok('D20 dense:false → arm=off', Meow.denseCallInfo().arm === 'off', `arm=${Meow.denseCallInfo().arm}`)
+await Meow.searchHybrid('where is the backup', docs, baseOpts)
+ok('D21 英文问句 → arm=gate-en', Meow.denseCallInfo().arm === 'gate-en', `arm=${Meow.denseCallInfo().arm}`)
+await Meow.searchHybrid('备份放在哪', docs, baseOpts)
+const cjkArm = Meow.denseCallInfo()
+ok('D22 中文问句 → arm 是「参与过」的那几种',
+  ['not-ready', 'confident', 'rescue', 'fuse'].includes(cjkArm.arm),
+  `arm=${cjkArm.arm} cover=${cjkArm.cover}`)
+ok('D23 arm 留痕把问句原样记下来', cjkArm.query === '备份放在哪', JSON.stringify(cjkArm.query))
 console.log(`\n${pass} 通过 / ${fail} 失败`)
 process.exit(fail === 0 ? 0 : 1)
