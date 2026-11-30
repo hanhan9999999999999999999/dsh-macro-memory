@@ -113,17 +113,23 @@ if (isRepo) {
   const has = git('cat-file', '-e', `${source.commit}^{commit}`)
   // 同一份代码常有两棵工作树（阅读树 / vendor 源树），.git 不跟着文件同步走，
   // 旧工作副本里那套 .git 会冻在某个老版本上 —— 于是「commit 查不到」其实是「跑错树」。
-  // 只念一句缘由，不新增断言（断言数变化会打穿基线）。
+  // 这里原先是「条件成立才 warn」，于是这一支的断言数随仓库状态在 48 / 49 之间跳：
+  // 干净树上少一行，`countPass` 就记少一条，基线跟着抖（0.22.6 出锅的那次正是
+  // 索引提交后从 49 掉到 48）。改成**无论好坏都记一条**：好是 PASS，坏是 WARN，
+  // 断言数与仓库状态无关——读数可比，才谈得上「掉没掉」。
+  let staleClone = false
   if (has.status !== 0) {
     const headSubject = git('log', '-1', '--format=%s').stdout.trim()
     const headVersion = /(\d+\.\d+\.\d+)/.exec(headSubject)?.[1] ?? ''
-    if (headVersion !== '' && headVersion !== pkg.version) {
+    staleClone = headVersion !== '' && headVersion !== pkg.version
+    if (staleClone) {
       warn(
         `这棵树的 .git 疑似旧克隆（HEAD 在 ${headVersion}，包是 ${pkg.version}）`,
         'commit 查不到的常见原因是跑错了树：.git 不随文件同步，请在带完整历史的那棵树里跑这一支',
       )
     }
   }
+  if (!staleClone) pass('这棵树的 .git 不是旧克隆（commit 查得到就不必怀疑跑错树）', has.status === 0 ? '与包同版' : '旧版但对得上')
   check(has.status === 0, 'commit 在本仓里真实存在', source.commit)
   const head = git('rev-parse', 'HEAD').stdout.trim()
   check(/^[0-9a-f]{40}$/.test(head), 'HEAD 有提交', head)
@@ -133,7 +139,11 @@ if (isRepo) {
   const tracked = git('ls-files', '--error-unmatch', 'plugin-market/index.json')
   check(tracked.status === 0, '索引文件已被 git 跟踪', 'plugin-market/index.json')
   const dirty = git('status', '--porcelain', '--', 'plugin-market/index.json').stdout.trim()
-  if (dirty !== '') warn('索引有未提交改动', dirty)
+  // 同上：原来「脏了才 warn」，干净时少一行 → 断言数又从 49 掉到 48。
+  // 发版流程里「提交前索引是脏的、提交后是干净的」是同一支的两个时刻，
+  // 两个时刻必须记同样多的条数，否则 --update-baselines 记下来的是「那一刻」，不是「这一支」。
+  if (dirty !== '') warn('索引有未提交改动（发版第二段提交前就是这样，正常）', dirty)
+  else pass('索引没有未提交改动（发版完成后的状态）', 'plugin-market/index.json 与 HEAD 一致')
 }
 check(source.url === entry.repository?.url, '安装源地址与 repository.url 一致', source.url)
 check((entry.homepage ?? '').startsWith(source.url), 'homepage 指向同一仓库', entry.homepage)
