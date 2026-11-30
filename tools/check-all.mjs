@@ -235,6 +235,18 @@ const budgetFor = (base, file) => {
 
 const home = mkdtempSync(join(tmpdir(), 'macro-check-all-'))
 /**
+ * 本轮所有探针的临时家都落在这个根下，跑完整棵删掉（0.22.6）。
+ *
+ * 病：`tools/` 里 121 处 `mkdtempSync(join(tmpdir(), …))`，绝大多数探针建完就走、
+ * 从不清理。实测 `E:\Temp` 下攒了 **77,867 个 `macro-*` 目录、25.1 GB**——
+ * 多到全盘搜索 `memory.db` 扫三分钟都收不了尾（一次教训就是这么来的）。
+ *
+ * 治法不打算去改那 121 行：`os.tmpdir()` 认的是 `TEMP` / `TMP` 环境变量，
+ * 把子进程的这两个变量指到这里，探针一个字节都不用动就自动落进来。
+ * 单跑某个探针时仍会留在系统临时目录——那是人在调试，本来就该留着看现场。
+ */
+const runTmp = mkdtempSync(join(tmpdir(), 'macro-run-'))
+/**
  * 每一支都在这个「与自己无关的目录」里跑（0.2.27）。
  *
  * 以前这里写 `cwd: root`：看起来贴心，实际上把「脚本偷偷依赖 cwd」这件事盖住了——
@@ -272,7 +284,8 @@ const measure = (file, what, bl) => {
     // 会把 stdout 的断言行从中间撕开，`countPass` 收尾数出来就少几条——每跑一次少 3~4 条，
     // 于是「断言数回退」这支钟一直在晃，`--update-baselines` 记进去的还是个抖动的数。
     stdio: ['ignore', fd, fdErr],
-    env: { ...process.env },
+    // TEMP / TMP 指到本轮专属的根：探针各自 mkdtemp 出来的目录就全落在那儿（见 runTmp）
+    env: { ...process.env, TEMP: runTmp, TMP: runTmp },
     windowsHide: true,
     // 超过预算直接杀掉：宁可给一条「超时」的红，也不要让整条验收命令停在那里
     timeout: budget,
@@ -445,11 +458,7 @@ bad = results.filter((r) => !r.ok)
 regressed = results.filter((r) => r.base !== undefined && r.pass < r.base)
 grown = results.filter((r) => r.base !== undefined && r.pass > r.base)
 
-try {
-  rmSync(home, { recursive: true, force: true, maxRetries: 5 })
-} catch {
-  /* 临时目录删不掉不影响结论 */
-}
+// 日志目录的处置挪到末尾（跟着 verdict 走）：原来这里无条件删，红了也说「留着排查」但目录早没了
 
 const secs = ((Date.now() - t0) / 1000).toFixed(1)
 
@@ -520,6 +529,15 @@ if (json) {
     console.log('  说明：这一条不判红，退出码不受影响。先看是不是机器忙/首次跑/杀毒在扫；真的每次都慢就去查是哪一段退化，')
     console.log('        别直接 --update-baselines 把「慢」记成「正常」——那等于把尺子改短。')
   }
+}
+
+// 本轮探针的临时家整棵删掉（见 runTmp 上头那段）。
+try { rmSync(runTmp, { recursive: true, force: true, maxRetries: 2, retryDelay: 50 }) } catch {}
+// 日志目录：绿了就一起收（否则每跑一轮 `E:\Temp` 就多一个）；红了留着——有人要按路径去看哪一条断。
+if (verdict) {
+  try { rmSync(home, { recursive: true, force: true, maxRetries: 2, retryDelay: 50 }) } catch {}
+} else {
+  console.log(`\n日志目录（这一趟红了，留着排查）：${home}`)
 }
 
 process.exit(verdict ? 0 : 1)
