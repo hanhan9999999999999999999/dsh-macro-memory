@@ -985,6 +985,13 @@ function makeHostCtx() {
   'tools/probe-sigrow.mjs': '只经相对 import 与 import.meta.url 取引擎（0.6.20），不拼仓内路径',
   'tools/probe-lex.mjs': '只经相对 import 与 import.meta.url 取引擎（0.6.21），不拼仓内路径',
   'tools/probe-cold.mjs': '只经相对 import 与 import.meta.url 取引擎（0.6.22），不拼仓内路径',
+  // [0.22.4 / 0.22.5] 这四支是同一种写法：只用 `../lib/...`、`../vendor/...` 这种相对 import
+  // 把被测模块拉进来，脚本里一个仓内路径都不拼，所以没有「根从哪来」的问题。
+  // 归到 NO_ROOT 而不是硬塞一个 `_root.mjs` import——那会造出「引了但没用」的死依赖。
+  'tools/probe-cache.mjs': '只经相对 import 取 MemoryDb（0.22.4），不拼仓内路径',
+  'tools/probe-tx.mjs': '只经相对 import 取 MemoryDb（0.22.4），不拼仓内路径',
+  'tools/probe-degrade.mjs': '只经相对 import 取 rerank provider 与 search 定义（0.22.x），不拼仓内路径',
+  'tools/probe-dense.mjs': '只经显式路径 import 引擎并调 denseFuseWanted（0.22.5），不拼仓内路径',
   }
   const needRoot = steps.filter((f) => !(f in NO_ROOT))
   const notImported = needRoot.filter((f) => !/from '[^']*_root\.mjs'/.test(read(f)))
@@ -10807,8 +10814,17 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
         occur('function denseRescueWanted(') === 1,
     )
     check(
-      'HZ 权限: 稠密就绪也不许默认并列融合（老 RRF 只在 denseFuse:true 时走），且 _dense 不清出去就是泄漏',
-      eng.includes('if (opts.denseFuse !== true) return trimByBand(lex, opts.k, opts);') &&
+      // [0.22.5 改判] 原来是「稠密就绪也不许默认并列融合」——钉的是 `if (opts.denseFuse !== true) return ...`，
+      // 即只有调用方显式 denseFuse:true 才并票。LoCoMo 实测（k=20 / 5,882 轮）证明纯词法在 cover 低时
+      // 本来就靠不住：按 cover<0.6 门控并票 hit@1 +3.92pp、四个分档全涨，而真库自找池 89.3% 的查询
+      // cover ≥0.6 根本进不来，老注释担心的「149→138」不会重演。契约改成「默认按 cover 门控」，
+      // 断言也随之从「不许并票」改成「三条走法同时在位」：显式 false 回纯词法 / 未达门槛回纯词法 / 过了才并。
+      'HZ 权限: 稠密只在词法没把握时并票（denseFuse:false 硬出口 + cover 0.6 门控），且 _dense 不清出去就是泄漏',
+      eng.includes('if (opts.denseFuse === false) return trimByBand(lex, opts.k, opts);') &&
+        eng.includes('if (opts.denseFuse !== true && !denseFuseWanted(lex, opts)) return trimByBand(lex, opts.k, opts);') &&
+        eng.includes('return trimByBand(fuseDenseHits(lex, denseRes, docs, opts), opts.k, opts);') &&
+        occur('var DENSE_FUSE_COVER = 0.6;') === 1 &&
+        occur('function denseFuseWanted(') === 1 &&
         eng.includes('if (!(r.cos >= minCos)) break;') &&
         occur('delete h._dense;') === 1 &&
         eng.includes('for (const h of lexHits.slice(head))'),
@@ -11909,8 +11925,13 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     )
   }
   check(
+    // [0.22.4 改判] 原来钉的是两步 `return rows.map((r) => this.fromRow(level, r));`。
+    // 给 list() 加读缓存时它被并成一句链式 `.all(...args).map((r) => this.fromRow(level, r))`，
+    // 判据本意（raw row 不许直通 search、keywords 必须 JSON.parse）没变，
+    // 所以钉「map(fromRow) 在位」而不是钉某一种代码形状——钉形状会把等价重构判成回退。
     'HC 取数口径: 库里的行只有一条出口——list() 必须过 fromRow，keywords 在那里才被 JSON.parse 成数组',
-    eng.includes('return rows.map((r) => this.fromRow(level, r));') &&
+    ((eng.match(/\.all\([^)]*\)\.map\(\(r\) => this\.fromRow\(level, r\)\)/g) ?? []).length >= 1 ||
+      eng.includes('return rows.map((r) => this.fromRow(level, r));')) &&
       eng.includes('keywords = JSON.parse(String(r.keywords ?? "[]"))') &&
       eng.split('Array.isArray(d.keywords)').length - 1 >= 2 &&
       eng.split('Array.isArray(d?.keywords)').length - 1 >= 1,

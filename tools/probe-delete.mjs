@@ -143,7 +143,14 @@ const rb = text(await run('memory_remember', {
 const idA = (ra.match(/id=([0-9a-z][0-9a-z-]{5,})/) ?? [])[1]
 const idB = (rb.match(/id=([0-9a-z][0-9a-z-]{5,})/) ?? [])[1]
 check('D1 两条记忆写入', Boolean(idA && idB), `${idA} / ${idB}`)
-const sidA = String(idA ?? '').slice(0, 8)
+// 回执里的短 id 是「最短唯一前缀」（`lib/macro/shortid.js` 的 `shortIdsOf`：8 位起，撞车就往下加长）。
+// 这里不能硬切 8 位——同一批写入的两条 id 前缀常常在 8 位上撞车（都是同一个 base36 时间戳开头），
+// 那样 A 的 8 位前缀正好是 B 唯一前缀的前缀，检索结果里出现 B 就会被判成「返回了已归档的 A」。
+// 探针的库是干净的临时库，只有这两条，所以「B 不以它为前缀」就是最短唯一前缀。
+let sidLen = 8
+const idAStr = String(idA ?? '')
+while (sidLen < idAStr.length && String(idB ?? '').startsWith(idAStr.slice(0, sidLen))) sidLen += 1
+const sidA = idAStr.slice(0, sidLen)
 
 await waitForGraph('首轮建图', 60000)
 

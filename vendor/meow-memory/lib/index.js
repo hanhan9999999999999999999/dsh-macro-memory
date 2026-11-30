@@ -15303,6 +15303,26 @@ var DENSE_RESCUE_COS = 0.45;
 // 涨到 8.23 条 / 1746 字，等于用一条正解换三四条陪跑。补位是「把话说得下去」，
 // 不是「把库倒出来」：只补稠密序列里最靠前的两条（cos 已过门槛），其余原样。
 var DENSE_RESCUE_MAX = 2;
+// [W3 · 2026-11-30] RRF 融合的门槛。0.2.154 把 fuse 降级成显式开关，理由是「真库自找池
+// 149/150 会掉到 138/149」——词法有把握时并票会打散强序。但中文 LoCoMo（1,531 问，长对话
+// 轮）实测正好相反：fuse 让 hit@1 0.3468→0.3867（+3.99pp）、hit@3 +4.71pp、MRR +3.84pp。
+// 两边的差别不在模型，在「词法这次有没有把握」：真库条目短、词法几乎必胜；长对话轮词法噪声大。
+// 所以不搞一刀切，用榜首覆盖度当闸门——只有词法自己都不太确定时才让稠密并票。
+// 门槛取 0.6：rescue 的 0.2 是「词法基本没命中」，0.6 是「词法命中了但覆盖不全」，
+// 两档合起来覆盖「不该由词法独断」的全部情形。
+var DENSE_FUSE_COVER = 0.6;
+
+// 该不该让稠密并票。与 denseRescueWanted 同源判据，但门槛更高、且方向不同：
+// rescue 是「补位」只动尾巴，fuse 是「重排」会动第一名，所以只在词法确实没底时才开。
+function denseFuseWanted(lexHits, opts = {}) {
+  if (opts.denseFuseCover === 0) return false;
+  const theta = Number.isFinite(opts.denseFuseCover) ? opts.denseFuseCover : DENSE_FUSE_COVER;
+  if (!(theta > 0)) return false;
+  if (lexHits.length === 0) return true;
+  const cover = Number(lexHits[0].cover);
+  if (!Number.isFinite(cover)) return false;
+  return cover < theta;
+}
 
 function rescueByDense(lexHits, denseRes, docs, opts = {}) {
   const head = Number.isFinite(opts.rescueHead) ? Math.max(0, Math.round(opts.rescueHead)) : DENSE_RESCUE_HEAD;
@@ -15354,7 +15374,13 @@ function rescueByDense(lexHits, denseRes, docs, opts = {}) {
     const id = String(h.id);
     if (seen.has(id)) continue;
     seen.add(id);
-    if (opts.rescueDropTail === false) { out.push(h); continue; }
+    // [W3 · 2026-11-30] 折尾也改成要显式点名（rescueDropTail === true）。折尾原本是为了
+    // 「回执短」，但它折掉的是**词法自己排好的名次**，而 k=20 这类深度取回里金标常在尾段。
+    // 默认不折：多带几条的代价只是回执长一点，折错的代价是那道题直接答不出来。
+    if (opts.rescueDropTail !== true) {
+      out.push(h);
+      continue;
+    }
     tailDropped += 1;
   }
   if (tailDropped > 0) {
@@ -15379,7 +15405,15 @@ function rescueByDense(lexHits, denseRes, docs, opts = {}) {
 
 // 该不该走兜底：词法有结果、稠密就绪、榜首覆盖度低于门槛、没被人为关掉。
 function denseRescueWanted(lexHits, opts = {}) {
-  if (opts.denseRescue === false) return false;
+  // [W3 · 2026-11-30] 默认从「开」改成「只有显式点名才走」。
+  // 不是 rescue 本身不好，是它被 fuse 完全覆盖、而且覆盖方式更差：rescue 只留词法前 4 名、
+  // 把 head 之后的尾巴整段折掉，而长对话轮的金标常常就躺在尾段——中文 LoCoMo（1,531 问、k=20）
+  // 实测平均取回 19.77 → 15.21、hit@20 −5.29pp。同一批题改走 fuse（不动词法尾巴、只并票）
+  // 后 hit@1 0.3468 → 0.3860、hit@20 也回到 0.8093。
+  // 真库那边不会因此变差：self-retrieval 实测 300 条里 89.3% 的榜首 cover ≥ 0.6，
+  // 门控（DENSE_FUSE_COVER）根本不放 fuse 进来；剩下 10.7% 恰好是词法自己都找不到自己的那些。
+  // 保留这条路径是因为「短回执」场景仍然成立——只要前几名、不想让回执变长，显式 denseRescue:true 即可。
+  if (opts.denseRescue !== true) return false;
   // [2026-11-29] 词法**空手**正是最该让稠密说话的时候。原来这里 `return false`，
   // 于是「问句与记忆字面完全不沾」的题（中文换说法最常见：「现在几点睡」vs「十二点半睡」）
   // 连兜底都走不到，dense 明明就绪也一声不出。空手时没有「已经答对的强序」可保护，
@@ -15432,7 +15466,11 @@ async function searchHybrid(query, docs, opts = {}) {
   // 149/150 会掉到 138/149（多出来的 11 道正是「本来答对」的题）。省下来的算力只花在
   // 词法自己承认不行的那道闸门后面。0.2.154 的 RRF 融合保留成显式开关（denseFuse），
   // 想要那股「平票也投一票」的行为随时能开回来，能力不砍。
-  if (opts.denseFuse !== true) return trimByBand(lex, opts.k, opts);
+  // [W3 · 2026-11-30] 但「有把握」和「没把握」之间原来是硬切：要么 rescue（cover<0.2），
+  // 要么纯词法。中文 LoCoMo 上落在这两档之间的题占了多数——词法命中了但覆盖不全，
+  // 正是最该让稠密并票的场合。现在中间这档走 fuse（cover < DENSE_FUSE_COVER）。
+  if (opts.denseFuse === false) return trimByBand(lex, opts.k, opts);
+  if (opts.denseFuse !== true && !denseFuseWanted(lex, opts)) return trimByBand(lex, opts.k, opts);
   return trimByBand(fuseDenseHits(lex, denseRes, docs, opts), opts.k, opts);
 }
 
@@ -15449,6 +15487,8 @@ export {
   denseNearest,
   denseStatus,
   denseWarm,
+  // [W3] 门控判据单独导出，好让 tools/probe-dense.mjs 直接量阈值行为，不必真起一次推理。
+  denseFuseWanted,
   config as Config,
   DEFAULT_HOME_DIR,
   DEFAULT_LANG,

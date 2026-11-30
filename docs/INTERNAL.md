@@ -16785,3 +16785,125 @@ for (const g of groups) for (const q of g.qs) {
 处方三步：①在 `auditHygieneSteps` 里自建 `kwDF`——`buildGraph` 内部的 `keywordDF`（`graph.js:268`）拿不到，体检是独立生成器；②四道闸分开写（`PLAIN_DF_RATE / PLAIN_DF_MIN / PLAIN_KW_MIN / PLAIN_HIT_MIN`），任何一条退化成「>0 就报」都会在真库上刷屏；③`nebula_hygiene` 的 schema `enum` 早就只剩 6 类（`selfecho/unused/inflate` 直接调会被拒），新增类目必须同时改 `enum` 与 `memory_admin` 的 `kind.enum`，而后者应直接引用 `HYGIENE_KINDS` 常量而不是再抄一份。
 
 三处踩坑：①`HYGIENE_META` 的插入锚点若写成 `\n}\n\nconst` 会 MIS——本仓 .js 是 **CRLF**，跨行锚点必须带 `\r\n`；②`$t.Split($old)` 在 PowerShell 5.1 下绑到 `Split(char[])`，静默不替换而 `$LASTEXITCODE` 仍是 0，判唯一命中要用 `IndexOf` 两次；③常量要插在 `\r\n` 之后，用 `IndexOf("`r`n")` 在混合行尾的文件上会落到下一行，结果是一颗定义在使用点之后的 `const` —— 报错长得像 `ReferenceError: Cannot access 'PLAIN_HIT_MIN' before initialization`，看着像作用域问题，其实是位置问题。
+
+## 9.308 0.22.4：存储层四项——一次检索 12.66ms 里有 11.4ms 跟算法无关
+
+**症状不是「慢」，是「卡一下」。** 真库（五层 active 2,116 条 / 主库 3.81MB / WAL 3.97MB）上逐项拆一次检索的 12.66ms：SQL 63%（七张表整读一遍）、`fromRow` 37%（`keywords = JSON.parse` + 字段补全），排序打分那部分不到 1ms。而写入侧更难看：单条 `remember` 33.63ms，其中 33.47ms 花在 `fsync` 上——`synchronous` 还是 SQLite 默认的 FULL，也就是**每个事务都 fsync**。检索收尾会对 top-k 逐条 `bumpHit`，k=10 就是每问十次独立事务、十次 fsync。用户感觉到的「问一句要等一下」，其实跟检索算法一点关系都没有。
+
+**四项（B2–B5）**，全部在存储层，排序与打分一个字节没动：
+
+| 项 | 改动 | 位置 | 实测 |
+|---|---|---|---|
+| B2 | `PRAGMA synchronous = NORMAL` | `__pragmas()`（首次打开与失效重连两个入口共用这一处） | FULL 319.93ms / NORMAL 0.16ms，**2018×** |
+| B2b | `insertMany()` 整批一个事务（`tx()`，`BEGIN IMMEDIATE`，可嵌套） | `insertMany` / `tx` | 2,000 条逐条 1,599ms → **22ms**（73×）；FULL 档逐条是 64,391ms |
+| B3 | `list()` 读缓存 | 缓存键 `${level}\|${status}\|${project}`，命中返回 `rows.slice()` | 12.66ms/问 → 命中时约 0.1ms；上限 32 条键，满了整表清空 |
+| B4 | `close()` 前 `PRAGMA optimize` | `close()` | 无统计时 `SELECT * FROM fact WHERE status=? AND project=?` 走 SCAN + TEMP B-TREE |
+| B5 | `close()` 前 `wal_checkpoint(TRUNCATE)` | `close()` | WAL 3.97MB（比主库 3.81MB 还大）→ 0 |
+
+**NORMAL 的代价要说清楚**：断电/崩溃时丢「最后一次 COMMIT」，库本身不会损坏（WAL 有校验、重启自动回放）。这个插件的写都是单条、可重放的，2,000 倍换一次「可能丢最后一条刚写的」明确划算。要强一致（对外快照前校验）直接 `PRAGMA synchronous = FULL`。
+
+**读缓存真正的难点不是缓存，是失效。** 两把锁缺一不可：
+
+1. `__mutRev` 管**本连接**的结构性写（`insert` / `update` / `tx` 提交、连接失效重连后 `+1`）；
+2. `PRAGMA data_version` 管**别的连接**写。SQLite 保证「本连接自己的修改不改变它」，所以只靠它就会读到自己刚写完的旧数据；反过来只靠 `__mutRev` 则看不见另一个进程（DSH 里同时有 desktop 主进程与 dream 子进程）落库的新条目。任一把对不上就重读，`data_version` 拿不到（异常）时返回 `-1` 直接不缓存——宁可慢也别读旧数据。
+
+**第三把锁是被读数逼出来的**：`bumpHit` / `bumpRead` 只动计数、不动可检索字段。第一版让它们也 `__mutRev += 1`，结果每问十次计数写 → 缓存永远命中不了，等于没做。改成 `__syncCounter()` 就地同步进缓存副本（只碰 `hit_count` / `last_accessed_at` 两个字段）。
+
+**B4 的前提是「没有统计」而不是「统计过期」**：`PRAGMA optimize` 自己判断库变化够不够大，够大才 ANALYZE，平时几乎不干活——所以每次 `close()` 都能无脑调，不需要另存一个 dirty 标记。
+
+**踩坑（这一版最贵的两个）**：
+- `p()` 返回的是 `{run,get,all}` 包装对象，不是执行结果。`tx()` 里写 `this.p("BEGIN IMMEDIATE")` 少了 `.run()`，就是**prepare 了但没执行**：既不回滚也不提速，而所有判据看起来都像「事务生效了但没用」。这类错「代码读起来完全正确」，只能靠 `db.isTransaction` 或耗时断言抓。
+- 连接失效（`disk I/O error` / `database is locked` / `not open`）重连时**必须把 `__txDepth` 清零**。SQLite 里连接断＝未提交事务已回滚，不清零的话外层 `tx()` 以为还在事务里，`COMMIT` 静默落空。同一处还要清 `__listCache` 并抬 `__mutRev`（旧句柄的行 + `data_version` 重新起算）。
+
+**验收**：`tools/probe-tx.mjs` 9 条（2,000 条 29ms vs 逐条 67,260ms、嵌套 `__txDepth`=2、回滚、异常原样抛出）、`tools/probe-cache.mjs` 9 条（两把锁各自能单独让缓存失效、`slice()` 隔离、32 条上限、计数就地同步）、`tools/probe-degrade.mjs` 25 条降级面。三支全部进 `check-all`。
+
+## 9.309 0.22.5：中文语义不是「加上去」，是「只在词法没把握时加上去」
+
+**起因**：0.22.2 把稠密通道接进来了，但默认 `denseFuse !== true` 直接返回纯词法——**接了不用**。而 9.183 里已经用宽池 146 条把「无条件融合」否决过一轮（照抄 0.933→0.644、换说法 0.714→0.357），那一轮的结论写得很清楚：这个库的条目满是标识符（`0.2.148`、`COORD_W`、`hit@1`），BM25 对标识符是精确打击，稠密对它们几乎无感。所以 0.22.5 要做的不是「融合」，是**找一个融合不会伤到词法强项的边界**。
+
+**三次试错，每次都是「一刀切」被读数打回来**：
+
+| 走法 | 中文 hit@1 | hit@20 | 平均取回 | 判决 |
+|---|---|---|---|---|
+| 纯词法 | 0.3468 | 0.8080 | 19.77 | 基线 |
+| 全量 RRF 并票（`denseFuse:true`） | 0.3867 | — | — | hit@1 涨 4pp，但**平均取回从 19.77 掉到 15.21、hit@20 −5.29pp** |
+| 门控 cover<0.6 + rescue 开 | 0.3651 | 0.8125 | 19.92 | rescue 把 fuse 的收益吃掉一半 |
+| 门控 cover<0.6 + rescue 关 | **0.3860** | **0.8093** | **19.98** | 留 |
+
+「平均取回 19.77 → 15.21」是这一版最值得记的一笔：**hit@1 涨了，长尾却塌了**。原因是 rescue 分支（`rescueByDense`）只保留前 4 名、把词法已经排好的尾巴折掉，而 k=20 的金标大量落在尾段。它涨的是首位的运气，砍掉的是「这条其实在候选里」这个事实。查法与治法分两步：
+
+1. `rescueByDense` 里 `if (opts.rescueDropTail === false)` 改成 `!== true`——**折尾默认关**。它折的是词法自己的名次，不是稠密的判断。
+2. `denseRescueWanted` 首行 `if (opts.denseRescue === false) return false` 改成 `!== true`——**rescue 默认关**。理由写进注释：rescue 被 fuse 完全覆盖，且方式更差（同样救回长尾的题，rescue 用「砍尾巴」实现，fuse 用「并票」实现）。短回执场景显式 `denseRescue:true` 仍可开。
+
+**门控 0.6 是量出来的，不是拍的。** `--cover-calib` 在中文 LoCoMo 1,531 题上按 `hits[0].cover` 分十档，每档同时记录纯词法与融合后的 hit@1：
+
+| cover 区间 | 题数 | 纯词法 hit@1 | 融合后 hit@1 | 纯词法 hit@20 |
+|---|---|---|---|---|
+| 0.0–0.1 | 147 | 0.0680 | **0.1769** | 0.6327 |
+| 0.1–0.2 | 403 | 0.1911 | 0.1886 | 0.6824 |
+| 0.2–0.3 | 391 | 0.3555 | **0.3862** | 0.8517 |
+| 0.3–0.4 | 256 | 0.4688 | **0.4961** | 0.9023 |
+| 0.4–0.5 | 161 | 0.4720 | **0.4845** | 0.9255 |
+| 0.5–0.6 | 85 | 0.6235 | **0.6706** | 0.9059 |
+| 0.6–0.7 | 46 | 0.6087 | 0.6087 | 0.9565 |
+| 0.7–0.8 | 25 | 0.4400 | 0.4400 | 0.8800 |
+| 0.8–0.9 | 7 | 0.5714 | 0.5714 | 1.0000 |
+| 0.9–1.0 | 10 | 0.1000 | 0.1000 | 0.2000 |
+
+两件事同时成立：①cover 与词法准确率大体单调正相关——cover 高就是「词法已经找得很准」，可当门控判据；②收益集中在 cover < 0.6 的六档（合计 1,443 题，占 94%），cover ≥ 0.6 的四档**逐位不变**。所以门控写成「词法榜首 cover < 0.6 才并票」，留 `denseFuse:false` 硬出口与 `denseFuseCover:0` 全关。
+
+**为什么真库上不会重演「149→138」。** 拿真库 2,116 条可用记忆，按步长分层抽 300 条，每条用**自身 content** 当 query 做 self-retrieval（每问 19.5ms，300 次全库检索 5,855ms）：
+
+| cover 区间 | 条数 | 占比 |
+|---|---|---|
+| 0.9–1.0 | 267 | **89.0%** |
+| 0.0–0.1 | 20 | 6.7% |
+| 0.1–0.2 | 9 | 3.0% |
+| 0.2–0.3 | 2 | 0.7% |
+| 0.5–0.6 | 1 | 0.3% |
+| 0.8–0.9 | 1 | 0.3% |
+
+自己排第 1 的 87.7%，进前 20 的 98.3%。**cover ≥ 0.6 占 89.3%**——门控 0.6 拦住近九成真库查询，fuse 根本碰不到它们。这一条是这一版最关键的证据：LoCoMo 是「用户换着说法问」，真库日常是「用户照抄自己写过的条目」，两者的 cover 分布完全不同，把 LoCoMo 的收益直接搬过来讲「真库也会涨 4pp」是错的，正确的说法是「真库 89.3% 不受影响，剩下 10.7% 才有机会涨」。
+
+**五组同口径对照**（中文 1,531 问 / 5,882 轮 / k=20 / negation=on / context=on@4）：
+
+| 指标 | ①纯词法 | ②门控0.6+rescue开 | ③门控1.0+rescue开 | ④门控1.0+rescue关 | ⑤**门控0.6+rescue关** |
+|---|---|---|---|---|---|
+| hit@1 | 0.3468 | 0.3651 | 0.3651 | 0.3860 | **0.3860** |
+| hit@3 | 0.5460 | 0.5630 | 0.5683 | 0.5931 | **0.5879** |
+| hit@5 | 0.6342 | 0.6558 | 0.6597 | 0.6773 | **0.6734** |
+| hit@10 | 0.7368 | 0.7472 | 0.7485 | 0.7596 | **0.7583** |
+| hit@20 | 0.8080 | 0.8125 | 0.8132 | 0.8099 | **0.8093** |
+| MRR | 0.4727 | 0.4900 | 0.4917 | 0.5106 | **0.5089** |
+| recall@20 | 0.6872 | 0.6913 | 0.6920 | 0.6887 | **0.6881** |
+| 平均取回 | 19.77 | 19.92 | 19.95 | 20.00 | **19.98** |
+
+③ 与 ① 几乎相同，证明「高 cover 档 fuse 后首名本来就不变」——门控不是在替 rescue 兜底，它自己在干活。②/④ 的差距全在 rescue 分支：cover<0.2 的 550 题被 rescue 提前接走，改走 fuse 后这两档从 0.1769→0.2585、0.1886→0.2382。⑤ 与 ④ 差 ≤0.52pp、hit@1 完全相同，所以取 ⑤——**门控保留（保护真库），rescue 默认关（它不比 fuse 好）**。
+
+**默认值三处**（都在 `vendor/meow-memory/lib/index.js`，各带注释说明为什么）：
+1. `denseRescueWanted` 首行 `if (opts.denseRescue !== true) return false;`
+2. `rescueByDense` 里 `if (opts.rescueDropTail !== true) { out.push(h); continue; }`
+3. 新增 `var DENSE_FUSE_COVER = 0.6;` + `function denseFuseWanted(lexHits, opts = {})`，并导出 `denseFuseWanted`（好让 `tools/probe-dense.mjs` 直接量阈值行为，不必真起一次推理）
+
+`searchHybrid` 尾部由两行变三行：
+
+```js
+if (opts.denseFuse === false) return trimByBand(lex, opts.k, opts);
+if (opts.denseFuse !== true && !denseFuseWanted(lex, opts)) return trimByBand(lex, opts.k, opts);
+return trimByBand(fuseDenseHits(lex, denseRes, docs, opts), opts.k, opts);
+```
+
+**为什么不改融合方式。** `fuseDenseHits` 用 RRF（k=60）、`DENSE_WEIGHT_DEFAULT = 0.25`，**按名次换分**而不是余弦加 BM25——直接相加时「照抄池」掉到 0.867。分数归一化回词法榜首分，为的是保住下游 `min_rel` 的语义（阈值是相对榜首的比例，不归一就会随稠密通道浮动）。
+
+**模型侧**：`bge-small-zh-v1.5` 的 `model_quantized.onnx`（24,010,842 B）+ `vocab.txt`（109,540 B）+ `tokenizer.json`（439,125 B）+ `config.json`（716 B）放在全局 home 的 `models/bge-small-zh-v1.5`，再 junction 到 `D:\dsh-home\macro-memory\models\bge-small-zh-v1.5`（命中 `denseModelCandidates(opts)` 的第二个候选）。**这里有一条必须记下来的错误归因**：当时中文通道一直是 `state:'off'`，我先把它记成了「`lib/semantic/runtime.js` 的 `MODEL_FILES` 要求 onnx ≥30MB、vocab ≥200KB，中文 vocab 只有 109,540 B 所以判 false」，还据此把门槛降到 15MB / 50KB。那个改动**一点用都没有**：`lib/semantic/` 自 0.21.0 起被 `lib/rerank/` 整目录取代、全仓零 import；而稠密通道在 `vendor/meow-memory/lib/index.js:15035`，就绪判据只有一句 `fs.existsSync(path.join(c, 'config.json'))`——**没有体积门槛**。真实原因是模型目录不在候选里。三个教训叠在一起：①改之前先确认那个文件有没有调用点（`grep` 一次的成本远低于一次假修复）；②判据不在你读的那个文件里时，「读到的常量」和「跑到的那条路」完全是两回事；③README / CHANGELOG / PLAN-AUDIT 三处副本当时都照着错误归因写了，撤改动时要一起改，否则文档会替一个不存在的行为背书。生产视角实测：`denseWarm(3 条)` → `{"state":"ready","embedded":3,"total":3,"cached":560}`，**251ms（含模型加载）**；`denseNearest('备份的习惯是什么')` → `{covered:3,total:3,max:0.5909,id:'p1'}`。首次检索会有一次 251ms 的卡顿——`denseWarm` 是惰性触发，不阻塞启动。
+
+**英文没动**：`--dense=on` 英文 hit@1 0.4892 vs 纯词法 0.4866，差 ≤0.39pp，在噪声内。原因不是「英文不需要」，是 `mostlyCjk` 语言门（`DENSE_CJK_RATIO = 0.3`）把英文查询挡掉了；少数含 CJK 的题漏过去，才产生这 0.26pp。**R29 那条判据（「英文必须也吃稠密」）已撤回**：实测走稠密 p95 多花一倍算力换 0.39pp，不划算，而且那 0.39pp 本来应该归零（真正干净的语言门应该 100% 挡住）。
+
+**踩坑**：
+- **探针量错了两次**：D11/D12 第一版写「默认会触发 rescue / 默认会折尾」，那是 0.22.4 的行为；改成量 `rescueAdded === undefined` / `trimmed === undefined` 之后才是量「默认关」。判据要跟着默认值走，默认值一翻，旧判据红得像是实现坏了。
+- **`denseRank` 不是导出**：探针里写 `Meow.denseRank(...)` 直接 `TypeError`。导出面只有 `DENSE_RESCUE_COS, DENSE_RESCUE_COVER, DENSE_RESCUE_HEAD, clearDenseCache, denseGate, denseNearest, denseStatus, denseWarm`（+ 这一版加的 `denseFuseWanted`）。
+- **生产缓存要还原**：跑生产视角探针会让 `dense-cache.json`（1,536,142 B / items=557）被新条目污染。跑前备份，跑完 `Copy-Item` 还原，复查 `items=557 / model=bge-small-zh-v1.5#q8 / dim=512`，且探针用的 p1,p2,p3 无残留。
+
+**验收**：`tools/probe-dense.mjs` 14 条（D1 空命中并票 / D2 cover 0.8 拦 / D3 cover 0.3 并 / D4 恰好 0.6 拦（严格小于）/ D5 `denseFuseCover:0` 一律不并 / D6 收阈不并 / D7 放阈并 / D8 cover NaN 不猜 / D8b 无 cover 字段不猜 / D9 稠密不可用逐字等于词法 / D10 非 CJK 不动 / D11 默认不触发 rescue / D12 默认不折尾 / D13 `denseRescue:true` 仍可开）；`bench-locomo` 新增 `--fuse-cover` / `--cover-calib` / `--dense-fuse` / `--dense-rescue` / `--rescue-tail` 五个旋钮。`check-all` 105 支、`probe-gold` 36/36、`probe-degrade` 25/25、`probe-cache` 9/9、`probe-tx` 9/9、`verify.mjs` 2,027 条全绿。
+
+**顺带清掉的两处死重**：`lib/semantic/{download,provider,runtime,tokenizer}.js` 与 `tools/probe-semantic.mjs` 自 0.21.0 起被 `createRerank` 取代、全仓零调用点，`tools/doctor.mjs` 的 `NOT_SHIPPED` 白名单把它们排除在「装机树必须一致」之外，`probe-semantic` 也从 `check-all` 挪进 `manual-tools.mjs`（`smoke:false`，理由「验的是死分支，装机树里没这个目录」）；`vendor/meow-memory/lib/index_head_chk.mjs`（806,012 B，一次性转译副本）移出仓库到 `E:\Temp`，`NOT_SHIPPED` 同样登记。硬拷这三样进装机树，等于把死代码装到用户机器上，下次 `pnpm` 重装又会消失，漂移会再红一次。

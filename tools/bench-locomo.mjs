@@ -219,6 +219,18 @@ const DENSE_ALL = flag('dense-all', '') !== ''
 const RESCUE_MAX = Number(flag('rescue-max', NaN))
 const RESCUE_COS = Number(flag('rescue-cos', NaN))
 const RESCUE_COVER = Number(flag('rescue-cover', NaN))
+// [W3 · 2026-11-30] 结论已定：rescue 默认关、折尾默认不折（都改成要在参数里点名才生效）。
+// 保留这两个旗标是为了还能复现旧读数：
+//   --dense-rescue=on   显式走 rescueByDense（旧的「补 2 条 + 折尾」路径）
+//   --rescue-tail=drop  显式折尾（配合上面那条才有意义）
+//   --dense-fuse        显式全量 RRF（跳过覆盖度门控）
+const RESCUE_TAIL = String(flag('rescue-tail', 'keep'))
+const DENSE_FUSE = flag('dense-fuse', '') !== ''
+const DENSE_RESCUE_ON = String(flag('dense-rescue', '')) === 'on'
+// [W3] fuse 的覆盖度闸门：不传走引擎默认 0.6；传 0 等于「词法有把握时绝不并票」。
+const FUSE_COVER = Number(flag('fuse-cover', NaN))
+const COVER_CALIB = flag('cover-calib', '') !== ''
+const calib = []
 const qtext = (q) => {
   const s = String(q.question ?? '')
   if (!STRIP_RE) return s
@@ -364,6 +376,10 @@ if (DENSE_MODE) {
   ...(Number.isFinite(RESCUE_MAX) ? { rescueMax: RESCUE_MAX } : {}),
   ...(Number.isFinite(RESCUE_COS) ? { rescueCos: RESCUE_COS } : {}),
   ...(Number.isFinite(RESCUE_COVER) ? { rescueCover: RESCUE_COVER } : {}),
+  ...(DENSE_FUSE ? { denseFuse: true } : {}),
+  ...(RESCUE_TAIL === 'drop' ? { rescueDropTail: true } : {}),
+  ...(DENSE_RESCUE_ON ? { denseRescue: true } : {}),
+  ...(Number.isFinite(FUSE_COVER) ? { denseFuseCover: FUSE_COVER } : {}),
 }
     const __t0 = performance.now()
     let hits = DENSE_MODE ? await Meow.searchHybrid(qtext(q), docs, SEARCH_OPTS) : Meow.search(qtext(q), docs, SEARCH_OPTS)
@@ -382,6 +398,25 @@ if (DENSE_MODE) {
     for (const g of gold) {
       const r = rankOf(hits, g)
       if (r >= 0 && (best < 0 || r < best)) best = r
+    }
+    // [W3] 词法置信度标定：门控 fuse 用 `hits[0].cover` 当闸门，但「cover 高就代表词法答得对」
+    // 这个前提一直没被量过。这里额外跑一遍纯词法（只取 cover，不算分），把「榜首 cover」和
+    // 「纯词法自己的名次」成对存下来，最后分桶看每个阈值下的精确率——门控该设 0.6 还是 0.2
+    // 由数据说，不由手感说。只有 --cover-calib 时才跑，默认零开销。
+    if (COVER_CALIB) {
+      const lex0 = Meow.search(qtext(q), docs, { ...SEARCH_OPTS, k: K })
+      let lexBest = -1
+      for (const g of gold) {
+        const r = rankOf(lex0, g)
+        if (r >= 0 && (lexBest < 0 || r < lexBest)) lexBest = r
+      }
+      calib.push({
+        cover: lex0.length > 0 ? Number(lex0[0].cover ?? -1) : -1,
+        lex1: lexBest === 0 ? 1 : 0,
+        lexIn: lexBest >= 0 && lexBest < K ? 1 : 0,
+        best,
+        n: gold.length,
+      })
     }
     agg.n += 1
     agg.retrieved += hits.length
@@ -635,6 +670,28 @@ if (JSON_OUT) {
   for (const [c, a] of Object.entries(result.byGoldCount))
     console.log(`  ${c} n=${a.n} hit@${K} ${a[`hitAt${K}`]} ${pre}recall@${K} ${a[`recallAt${K}`]}`)
   for (const [c, a] of Object.entries(result.byCorpusSize)) console.log(`  ${c} n=${a.n} hit@${K} ${a[`hitAt${K}`]}`)
+
+  // [W3] cover 标定表：每一档「词法榜首覆盖度」下面，词法自己答对多少、融合之后答对多少。
+  // 门控阈值的正确读法就在这里——如果高 cover 档的 lex1 并没有更高，那 cover 就不是好闸门。
+  if (COVER_CALIB && calib.length > 0) {
+    const edges = [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0001, Infinity]
+    console.log(`  ── 词法置信度标定（n=${calib.length}）──`)
+    console.log(`  cover区间            题数  纯词法hit@1  融合后hit@1  纯词法hit@${K}`)
+    for (let i = 0; i < edges.length - 1; i += 1) {
+      const lo = edges[i]
+      const hi = edges[i + 1]
+      const rows = calib.filter((x) => x.cover >= lo && x.cover < hi)
+      if (rows.length === 0) continue
+      const n = rows.length
+      const lex1 = rows.reduce((s, x) => s + x.lex1, 0) / n
+      const fus1 = rows.reduce((s, x) => s + (x.best === 0 ? 1 : 0), 0) / n
+      const lexIn = rows.reduce((s, x) => s + x.lexIn, 0) / n
+      const label = Number.isFinite(hi) ? `${lo.toFixed(1)}–${Math.min(hi, 1).toFixed(1)}` : `${lo.toFixed(1)}+`
+      console.log(`  ${label.padEnd(20)} ${String(n).padStart(5)}  ${f4(lex1).padStart(10)}  ${f4(fus1).padStart(11)}  ${f4(lexIn).padStart(11)}`)
+    }
+    const empty = calib.filter((x) => x.cover < 0)
+    if (empty.length > 0) console.log(`  cover=-1（空回）    ${String(empty.length).padStart(5)}  题`)
+  }
 
   if (withCurve) {
     const d = result.nineDims

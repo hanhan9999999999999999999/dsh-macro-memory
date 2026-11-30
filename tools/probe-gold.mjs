@@ -902,7 +902,13 @@ if (denseUsable) {
   // ⑨ 取数口径：关键词通道只认数组。库里 keywords 是 JSON 文本，必须经过 fromRow 解析；
   //    谁绕过 fromRow 把 raw row 喂进 search，关键词通道会安静地整条失效（0.2.163 的真库读数就是这么错的）。
   const kwSites = eng.split('Array.isArray(').length - 1
-  if (!(eng.includes('keywords = JSON.parse(String(r.keywords ?? "[]"))') && eng.includes('return rows.map((r) => this.fromRow(level, r));'))) {
+  // [0.22.4 改判] 原断言钉的是两步写法：`return rows.map((r) => this.fromRow(level, r));`。
+  // 0.22.4 给 list() 加读缓存时把它并成了一句链式 `.all(...args).map((r) => this.fromRow(level, r))`，
+  // 判据的本意（不许有 raw row 直通 search，keywords 必须经过 JSON.parse）一个字没变。
+  // 所以钉「map(fromRow) 在位」而不是钉某一种代码形状——钉形状会把等价重构判成回退。
+  const fromRowInline = (eng.match(/\.all\([^)]*\)\.map\(\(r\) => this\.fromRow\(level, r\)\)/g) ?? []).length
+  const fromRowTwoStep = eng.split('return rows.map((r) => this.fromRow(level, r));').length - 1
+  if (!(eng.includes('keywords = JSON.parse(String(r.keywords ?? "[]"))') && (fromRowInline >= 1 || fromRowTwoStep >= 1))) {
     wrong.push('取数口径没有「fromRow 解析 keywords」这条线')
   }
   const kwOnlyDoc = [{ id: 'kw-only-doc', level: 'fact', title: '', content: '这条正文一个问句词都没有。', keywords: ['舵轮校准'], importance: 2, status: 'active' }]
@@ -1018,7 +1024,17 @@ if (denseUsable) {
   if (occur('function denseRescueWanted(') !== 1) wrong.push('denseRescueWanted 没有唯一实现')
   if (occur('if (!(r.cos >= minCos)) break;') !== 1) wrong.push('兜底没有在余弦跌破门槛时停手')
   if (occur('delete h._dense;') !== 1) wrong.push('内部字段 _dense 没清出回执')
-  if (!eng.includes('if (opts.denseFuse !== true) return trimByBand(lex, opts.k, opts);')) wrong.push('稠密就绪时仍默认并列融合（强序会被打散）')
+  // [0.22.5 改判] 原断言是「默认永不并列融合」：`if (opts.denseFuse !== true) return trimByBand(...)`，
+  // 即只有调用方显式 denseFuse:true 才并票。那时把「RRF 打散词法强序」当成绝对代价。
+  // LoCoMo 实测（k=20 / 5,882 轮 / 1,531 问）推翻了这条：纯词法在 cover 低时本来就靠不住，
+  // 按 cover<0.6 门控并票 hit@1 +3.92pp、四个分档全涨；而真库自找池 89.3% 的查询 cover ≥0.6，
+  // 门一关根本不进来，「149→138」那种伤法不会重演。所以契约改成「默认按 cover 门控」，
+  // 三条走法都必须同时在位，缺一条就是回退到旧行为或一律并票。
+  if (occur('var DENSE_FUSE_COVER = 0.6;') !== 1) wrong.push('并票门槛不是唯一来源')
+  if (occur('function denseFuseWanted(') !== 1) wrong.push('denseFuseWanted 没有唯一实现')
+  if (!eng.includes('if (opts.denseFuse === false) return trimByBand(lex, opts.k, opts);')) wrong.push('denseFuse:false 没有硬出口')
+  if (!eng.includes('if (opts.denseFuse !== true && !denseFuseWanted(lex, opts)) return trimByBand(lex, opts.k, opts);')) wrong.push('默认没有走 cover 门控（要么一律并票、要么一律不并）')
+  if (!eng.includes('return trimByBand(fuseDenseHits(lex, denseRes, docs, opts), opts.k, opts);')) wrong.push('门控通过后没有并票')
   if (occur('denseRescueWanted(lex, opts)') !== 1) wrong.push('searchHybrid 没有走闸门')
   if (!eng.includes('for (const h of lexHits.slice(head))')) wrong.push('兜底没有把词法找到的尾巴接回来')
 
@@ -1038,6 +1054,15 @@ if (denseUsable) {
     return a === b
   }))).every(Boolean)
   if (!offOk) wrong.push('denseRescue:false 不等于纯词法')
+
+  // 行为②b（0.22.5 新增）：denseFuse:false 是硬出口——不管 cover 多低都回纯词法。
+  // 这条与 ② 分开断言，因为两者管的是不同开关：②管「补位」，②b 管「并票」。
+  const fuseOffOk = (await Promise.all(fx.queries.slice(0, 8).map(async ({ q }) => {
+    const a = (await V.searchHybrid(q, docs, { k: 10, denseFuse: false, ...PRIORS_OFF })).map((h) => h.id).join(',')
+    const b = V.search(q, docs, { k: 10, ...PRIORS_OFF }).map((h) => h.id).join(',')
+    return a === b
+  }))).every(Boolean)
+  if (!fuseOffOk) wrong.push('denseFuse:false 不等于纯词法')
 
   // 行为③：门槛旋钮两头都不越界（0 = 关；1 = 全开也只重排、不回超 k）
   const wide = await V.searchHybrid(fx.queries[0].q, docs, { k: 5, rescueCover: 1, rescueHead: 0 })

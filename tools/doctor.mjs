@@ -83,6 +83,19 @@ const FILES_AT_ROOT = [
 // 立刻成了旧值，下一轮 doctor 必红，而且红得没道理（源码一个字没动）。
 // 真正必须对齐的是三样：版本、每支脚本的断言数、耗时预算。实测耗时本来就该各自不同。
 const GEN_MEASURED = 'tools/baselines.json'
+// [0.22.5] 有六样东西只住在开发树、本来就不该装进 profile，逐条列明白免得下次误判成「同步漏了」：
+//   lib/semantic/{download,provider,runtime,tokenizer}.js —— 0.21.0 起 createSemantic 已无调用点，
+//       整支被 createRerank 取代，是死代码；装机树里没有它，dense/rerank 照样跑。
+//   tools/probe-semantic.mjs —— 同一批死代码的探针。
+//   vendor/meow-memory/lib/index_head_chk.mjs —— 802KB 一次性临时脚本，已在 .gitignore 里。
+// 处理方式是**列白名单**而不是「硬拷过去」：拷过去等于把死代码与临时大文件装进用户机器，
+// 而且下次 pnpm 从 vendor 重装又会消失，漂移照样再红一次。白名单是「本来就不该同步」的显式记录。
+const NOT_SHIPPED = [
+  /^lib\/semantic\//,
+  /^tools\/probe-semantic\.mjs$/,
+  /^vendor\/meow-memory\/lib\/index_head_chk\.mjs$/,
+]
+const shippable = (rel) => !NOT_SHIPPED.some((re) => re.test(rel))
 function canonicalMeasuredText(text) {
   try {
     const b = JSON.parse(String(text).replace(/^\uFEFF/, ''))
@@ -107,6 +120,7 @@ function treeSync(aRoot, bRoot) {
       // 只比 lib/tools 的话，「vendor 改了忘了同步」会静默漏过去。
       .concat(walk(join(r, 'vendor')).map((p) => `vendor/${p}`))
       .concat(FILES_AT_ROOT.filter((f) => existsSync(join(r, f))))
+      .filter(shippable)
   const mine = list(aRoot)
   const theirs = list(bRoot)
   const drift = []

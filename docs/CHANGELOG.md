@@ -5,6 +5,36 @@
 
 ---
 
+> **0.22.5 里程碑** · 中文第一次真正用上语义检索（命中率 +3.92pp，四个分档全涨，英文一位没动）。这一版的技术含量不在「换了个更好的模型」，而在**把三处「模型明明在，却一条都用不上」的门槛找出来，并且发现此前融合逻辑自己把结果砍坏了**。
+>
+> **一、三处门槛，任何一处不通都等于没装模型。**
+> ① **模型目录不在 `denseModelCandidates` 的候选里**。`denseLoad()`（`vendor/meow-memory/lib/index.js:15035`）唯一的就绪判据是「候选目录里有 `config.json`」——没有体积门槛，也没有任何提示：找不到就落成 `state:'off'`，之后不再重试，日志里连一行都不留。当时 `bge-small-zh-v1.5` 躺在 `D:\dsh-home\macro-memory\models\` 下，而候选表只认「全局 home 的 `models/<name>`」，于是模型明明在那儿、通道永远是 off。修法是建 junction 到 `D:\dsh-home\storages\meow-memory\models\bge-small-zh-v1.5`。
+> （**更正**：这一条早先写成「`lib/semantic/runtime.js` 的 `MODEL_FILES` 要求 onnx ≥30MB、vocab ≥200KB 挡死中文，门槛降到 15MB / 50KB」。那是错的——`lib/semantic/` 自 0.21.0 起被 `lib/rerank/` 整目录取代、全仓零调用点；而且稠密通道根本不经过 `MODEL_FILES`。改那个文件不产生任何行为变化，改动已撤回。）
+> ② **transformers.js 要的是 `tokenizer.json`，不是 `vocab.txt`**。缺了它报 `` `local_files_only=true` or `env.allowRemoteModels=false` and file was not found locally at ".../tokenizer.json" `` —— 这条错误信息提到的是 json，很容易被误读成「模型没下全」。补下 439,125 B。
+> ③ **onnx 必须落在 `onnx/` 子目录**。缺了报 `... file was not found locally at ".../onnx/model_quantized.onnx"`，即使根目录下明明有一个同名的。
+>
+> **二、旧融合逻辑在砍自己的召回。** `rescueByDense` 的设计是「保留词法前 4 名 + 按余弦补最多 2 条 + **把 head 之后的尾巴整段折掉**」，初衷是给用户一份短回执。中文 LoCoMo（1,531 问，k=20）实测：平均取回从 **19.77 掉到 15.21**，hit@20 **−5.29pp**、recall@20 **−4.28pp**，而 hit@1 一点没涨（0.3468）。**这不是模型不行，是「回执短」和「召回深」直接打架**，而 k=20 的金标恰恰常在尾段。先验证「只补不删」：hit@20 回到 0.8125、hit@10 0.7433，全指标非负但也就这么多。
+>
+> **三、真正的收益来自全量 RRF 并票。** 走 `fuseDenseHits`（RRF k=60，权重 0.25，按名次换分而不是拿余弦与 BM25 相加——注释里记着直接相加会把「照抄池」打到 0.867）后：hit@1 **0.3867**（+3.99pp）、hit@3 0.5931、MRR 0.5111。分档看 multi-hop 涨最多（0.2313 → 0.3203，**+8.9pp**）。
+>
+> **四、但不能无脑并票，所以定了门控。** 引擎里留着一句历史警告：真库上全量并票会把「自找自」的 149/150 打成 138/149。折中方案是拿**词法榜首的 `cover`** 当门：`cover < 0.6` 才让语义参与。**0.6 是量出来的，不是拍的**——把 1,531 题按 cover 分十档：0.0–0.1 档 0.0680→0.2585、0.1–0.2 档 0.1911→0.2382、0.2–0.3 档 0.3555→0.3862、0.3–0.4 档 0.4688→0.4961、0.4–0.5 档 0.4720→0.4845、0.5–0.6 档 0.6235→0.6706，**每一档都是正收益**；而 0.6–0.7 / 0.7–0.8 / 0.8–0.9 / 0.9–1.0 四档结果**逐位不变**（0.6087 / 0.4400 / 0.5714 / 0.1000）。
+>
+> **五、真库那边不会重演，因为它的 cover 分布完全相反。** 只读打开真库（2,116 条可用记忆，抽 300 条自己找自己）：cover ≥ 0.9 占 **89.0%**、0.0–0.1 占 6.7%、0.1–0.2 占 3.0% —— **89.3% 的查询 cover ≥ 0.6，门控直接把语义挡在外面**。剩下 10.7% 恰好是「连字面都找不到自己」的那批（自己排第 1 只占 87.7%），正是语义该接手的场合。**同一个阈值，在短条目库和长对话轮上行为都是对的**，不必按场景分叉。
+>
+> **六、最终三个默认值。** 门控阈值 `DENSE_FUSE_COVER = 0.6`；`denseRescueWanted` 从「`denseRescue === false` 才关」改成「**`!== true` 才关**」（旧的只保 4 名 + 折尾被全新融合完全覆盖）；`rescueByDense` 折尾从「`!== false` 就折」改成「**`=== true` 才折**」。新增 `denseFuseWanted(lexHits, opts)` 并导出，好在 `probe-dense` 里直接量阈值边界，不必真起一次推理。
+>
+> **读数（同口径 k=20 / negation=on / context=on@4）**：中文 hit@1 **0.3468 → 0.3860（+3.92pp）**、hit@3 0.5460→0.5879、hit@5 0.6342→0.6734、hit@10 0.7368→0.7583、hit@20 0.8080→0.8093、MRR 0.4727→0.5089 —— **八个指标没有一个退化**。四分档 hit@1 全涨：multi-hop +8.54pp / temporal +3.75pp / single-hop +2.73pp / open +1.12pp。英文 0.4866→0.4892（≤0.39pp，噪声内，语言门先于一切）。
+>
+> **判据**：`probe-dense` 14 通过 / 0 失败（D1 空命中→并票、D2 cover 0.8→拦住、D4 cover 恰 0.6→拦住（严格小于）、D5 `denseFuseCover:0`→一律不并、D6 收紧 0.2→不并、D7 放宽 0.9→并、D8/D8b cover 非数或无字段→不猜、D9 稠密不可用→逐字等于词法、D10 非 CJK 不动、D11/D12 默认不启 rescue 且不折尾、D13 显式 `denseRescue:true` 仍可开）。全套回归：`probe-core` 30/0、`probe-cache` 9/0、`probe-tx` 9/0、`probe-degrade` 25/0、`probe-rerank` 25/25、`probe-context` 60/60。
+>
+> **回滚**：`MEOW_DENSE=0`（整支关）/ `denseFuseCover: 0`（关门控）/ `denseFuse: true`（全量并票）/ `denseRescue: true`（回到旧 rescue + 折尾）。
+>
+> **移出本版**：中文 CE 重排（R26–R28 / R45–R47）挪到 W3b。查明 `lib/rerank/runtime.js` 的门槛对 `ms-marco-minilm-l12-v2` 实测是**满足的**（onnx 34,201,341 B / vocab 231,508 B），中文 rerank on/off 一字不差的真正原因是 **CJK 语言门主动跳过**（`skipReasonOf()` 返回 `'cjk'`），不是缺件。真要中文 CE 得下 `bge-reranker-base`（279MB），与这版「零新依赖、先证明稠密有效」的目标冲突。另**证伪**原 W3-3「CE 配对加 title」：`tools/bench-locomo.mjs:245` 造 doc 时 `title: ''` 恒为空，在 LoCoMo 上测不出差别。
+>
+> **风险**：首次需要稠密时的一次性加载 **251ms**（含模型加载）。缓解是 `denseWarm` 惰性触发、不阻塞主检索。
+
+---
+
 > **0.22.4 里程碑** · 把「慢」和「不说实话」这两件事一起修掉（存储层 + 可见性）：这一版没有改一个字的检索算法，中英两把尺子读数**逐位不变**（LoCoMo 中文 hit@1 0.3390 / 英文 0.4866），但用户能直接感觉到的等待少了一个数量级以上。
 >
 > **一、`synchronous=FULL` → `NORMAL`（2,018×）**。检索收尾要对 top-k 逐条 `bumpHit` 写命中计数，WAL 下每条 `UPDATE` 自成事务，而 `FULL` 要求每次 `COMMIT` 都 fsync —— 实测 10 次写 **319.93ms**。改成 `NORMAL`（SQLite 官方给 WAL 的推荐档：断电只丢最后一次 `COMMIT`，库本身有校验、重启自动回放）后 **0.16ms**。这一行 PRAGMA 是整轮最大收益。
