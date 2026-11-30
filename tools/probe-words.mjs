@@ -93,7 +93,9 @@ ok(actionsInGuide === actionKeys, '手册：memory_admin 的 action 枚举与动
 ok(Object.values(ACTIONS).every((a) => typeof a.label === 'string' && a.label.length > 0) && new Set(Object.values(ACTIONS).map((a) => a.label)).size === Object.keys(ACTIONS).length, '手册：动作表的中文标签唯一且非空（面板抬头只有一套名字）', Object.keys(ACTIONS).length + ' 个')
 
 const linkEnum = byName.memory_link.parameters.properties.action.enum.join('|')
-const linkInGuide = (GUIDE_TEXT.match(/memory_link（action=([a-z|]+)）/) ?? [])[1] ?? ''
+// 字符类要含大写：0.9.3 的 fixDebt 是第一个驼峰动作名，
+// 原来写成 [a-z|] 会让匹配停在 fix 上、整条正则返 false（判据假红）
+const linkInGuide = (GUIDE_TEXT.match(/memory_link（action=([A-Za-z|]+)）/) ?? [])[1] ?? ''
 ok(linkEnum === linkInGuide, '手册：memory_link 的 action 与 schema 枚举一致', linkEnum)
 
 const modeEnum = byName.memory_search.parameters.properties.mode.enum
@@ -116,7 +118,10 @@ ok(GUIDE_TEXT.includes(statusEnum), '手册：memory_update 的 status 与 schem
 
 const kindEnum = byName.memory_admin.parameters.properties.kind.enum
 const kindWords = (ACTIONS.hygiene.hint.match(/（([^）]+)）/) ?? [])[1] ?? ''
-ok(kindEnum.length === 9 && kindWords.split('/').length === 9, '手册：体检九类（schema 枚举 = 提示词里的九个中文类目）', kindEnum.length + ' vs ' + kindWords.split('/').length)
+// 类目数是契约：schema 的 enum 与提示词括号里的中文类目必须一样多。写死数字是有意的——
+// 两边同时漏掉一类时，靠这两条一起红才能发现（`plainkw` 落地时从 9 升到 10）。
+const HY_KINDS = 10
+ok(kindEnum.length === HY_KINDS && kindWords.split('/').length === HY_KINDS, '手册：体检十类（schema 枚举 = 提示词里的十个中文类目）', kindEnum.length + ' vs ' + kindWords.split('/').length)
 
 // ── 三、对外数字：README 与两份市场索引里写的常驻注入字符数，必须等于实测 ────────
 const guideLen = GUIDE_TEXT.length

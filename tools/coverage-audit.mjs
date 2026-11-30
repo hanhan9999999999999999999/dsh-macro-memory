@@ -167,7 +167,12 @@ const spy = {
   promptDeclarations: () => [{ vendor: 'meow', decl: { name: 'x', text: 't' } }],
 }
 const spied = new Map(createUnifiedTools({ bridge: spy, config: {} }).map((d) => [d.name, d]))
-const exec = { agent: { session: { header: { cwd: root } } } }
+// [0.18.0 · W4-B] 真的执行工具时，工作区也必须一起沙箱：这里原来写 `cwd: root`，
+// memory_admin(home/stats) 一跑就会在仓库根建出 `.dsh-meow/memory.db`（空库 + 152 KB WAL），
+// doctor 的「假现场①」于是每轮都红，还会被误读成「探针在仓库里写库」。
+// 这支审计只证明「17 个原工具的调用路径都走得到」，不需要真仓库。
+const ws = mkdtempSync(join(tmpdir(), 'macro-audit-ws-'))
+const exec = { agent: { session: { header: { cwd: ws } } } }
 const invoke = async (tool, args) => {
   const def = spied.get(tool)
   try {
@@ -220,6 +225,7 @@ console.log(`\n${failures === 0 ? 'ALL PASS' : failures + ' FAILED'}`)
 if (failures === 0) {
   try {
     rmSync(home, { recursive: true, force: true, maxRetries: 5 })
+    rmSync(ws, { recursive: true, force: true, maxRetries: 5 })
   } catch {
     /* Windows 句柄偶尔锁住，下次启动会重新建 */
   }

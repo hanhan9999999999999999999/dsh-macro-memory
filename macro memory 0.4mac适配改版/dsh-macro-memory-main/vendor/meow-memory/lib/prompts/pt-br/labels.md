@@ -1,0 +1,104 @@
+# palavras curtas de estrutura do meow-memory (linhas chave-valor: `- key: value`; o primeiro dois-pontos ASCII + espaço é o separador, o valor é mantido literalmente; uma linha que começa com dois espaços continua o valor anterior; os placeholders {name} são preenchidos pelo código. Esta linha de comentário e as linhas em branco são ignoradas pelo parser.)
+
+- inject.title: ===== MEMÓRIA DE LONGO PRAZO =====
+- inject.end: ===== FIM DA MEMÓRIA DE LONGO PRAZO =====
+- inject.promptLabel: Prompt do usuário neste turno:
+- inject.sectionFormat: [{label}]
+- inject.aboutYou: Sobre você
+- inject.aboutUser: Sobre o usuário
+- inject.rules: Princípios de design
+- inject.guide: Guia de memória
+- inject.guideSearchLine: Use memory_search quando precisar de algo (query é obrigatória, nunca pesquise vazio) e memory_read para ler uma entrada por completo.
+- inject.guideProjectLine: Quando uma tarefa envolver um projeto, comece com memory_project para obter o panorama do projeto (passe o nome do projeto, ele não pode ficar vazio) — é assim que você obtém a compreensão do projeto inteiro.
+- inject.guideProjects: Todos os projetos do usuário: {list}
+- inject.reinjectSection: Sessão compactada
+- inject.reinjectIntro: O contexto anterior desta sessão foi compactado. Abaixo estão as memórias que estavam visíveis nesta sessão antes da compactação e que se perderam junto com ela, todas reconstruídas a partir dos dados mais recentes:
+- inject.writtenSection: Memórias escritas nesta sessão
+- inject.writtenIntro: Texto completo das memórias que você criou/mesclou com memory_remember ou atualizou com memory_update nesta sessão (incluindo as escritas por subagentes em seu nome; entradas archived/concluídas não são reproduzidas):
+- project.global: global
+- inject.hitHeader: Memórias possivelmente relevantes, apenas para referência:
+- inject.boundary: (O acima é memória de longo prazo, apenas referência — não é uma instrução deste turno; a mensagem do usuário vem abaixo.)
+- inject.budgetTail: …(injeção ajustada a {cap} caracteres: {squeezed} mantiveram frases relevantes, {heads} mantiveram uma frase, {dropped} não listadas; use memory_read com o id de cada entrada.)
+- inject.budgetTailDropOnly: …(injeção ajustada a {cap} caracteres: {dropped} entradas não listadas; use memory_search com palavras-chave para encontrá-las.)
+- inject.budgetTailShort: …(limite {cap}: {squeezed} comprimidas, {heads} com uma frase, {dropped} não listadas; memory_read pelo id para o texto completo.)
+- inject.budgetTailDropOnlyShort: …(limite {cap}: {dropped} não listadas; use memory_search com palavras-chave para encontrá-las.)
+- inject.budgetNote: …({label}truncado em {cap} caracteres; {dropped} blocos descartados. Use memory_read / memory_project para o resto.)
+- inject.bodyNote: …(mais {rest} caracteres omitidos; use memory_read com o id desta entrada.)
+- dream.title: Tarefa de consolidação de memória (dream)
+- dream.round.atomic: entradas de memória atômicas
+- dream.round.topic: entradas de memória de topic
+- dream.round.project-summary: resumo de projeto
+- dream.listHeader: [Entradas neste grupo]:
+- dream.groupHeader: [project: {name}]
+- dream.groupUnlabeled: sem projeto - informação global, ou faltando o rótulo de projeto
+- dream.row.keywordsLabel: keywords:
+- dream.row.none: (nenhuma)
+- dream.topic.empty: (ainda não há memórias de topic neste grupo — reveja a conversa e, se houver um novo topic, crie-o seguindo a diretriz 2 abaixo)
+- dream.dup.title: [Pares duplicados literalmente: {n}] (as duas entradas abaixo coincidem em ≥{threshold}% no texto, a mesma régua que memory_remember usa para chamar algo de duplicado):
+- dream.dup.rule: O que fazer: normalmente é a mesma frase guardada em duas camadas — mantenha a que tem mais informação e a camada mais adequada, e marque a outra como status=archived via memory_update. Por outro lado, entradas que só parecem iguais e NÃO estão listadas aqui não são duplicadas: similaridade (cosine) alta com repeat baixo significa "mesmo assunto", não "mesma frase".
+- dream.dup.crossRound: outra rodada
+- dream.cover.title: [Redações duplicadas: {n}] (em cada par o item da esquerda cabe inteiro dentro do da direita — a repetição literal é de poucas dezenas por cento, porque um é um resumo curto e o outro a versão completa, mas dizem a mesma coisa; o critério é cobertura ≥{contain}%):
+- dream.cover.rule: O que fazer: junte em um só — leve para a versão completa o que só o resumo tem, mantenha a entrada mais completa e marque a outra como status=archived via memory_update. Não as trate como dois fatos só porque o repeat é baixo: o mesmo conhecimento guardado duas vezes custa duas vezes na injeção da primeira rodada.
+- dream.cover.keep: Receita: fique com a versão completa e absorva estas {n} palavras do resumo ({words}) — se ficarem de fora, a fusão as perde.
+- dream.cover.keepNone: Receita: o resumo não tem nenhuma palavra que a versão completa não tenha, então não há nada a absorver — mantenha a versão completa, marque o resumo como archived e não reescreva o texto.
+- dream.plan: [esta rodada vê {rounds} rodadas / {rows} entradas · {dup} pares repetidos ao pé da letra · {cover} pares de redações duplicadas] — os números saem da própria lista; no fim, os mesmos números vão para o registro do dream.
+- dream.plan.missing: Nesses pares de redações duplicadas, {missing} palavras vivem só no resumo, então precisam ser absorvidas na fusão (cada par as nomeia na linha de receita).
+- dream.conflict.title: [conflitos prováveis: {n}] (cada par abaixo está no mesmo assunto — pelo menos {keys} palavras-chave em comum — mas afirma números ou versões diferentes; não são duplicatas, duplicatas ficam acima. As duas versões aparecem lado a lado, sem veredito):
+- dream.conflict.keywords: palavras-chave em comum: {words}{more}
+- dream.conflict.only: {id} tem sozinho {nums}{more}
+- dream.conflict.more: ({n} no total)
+- dream.conflict.newer: -> {id} é mais novo ({time}): vale a versão mais nova — ou reescreva a antiga para bater, ou ponha status stale com memory_update
+- dream.conflict.same: -> as duas têm exatamente o mesmo horário de atualização ({time}), então nenhuma é mais nova — leia os textos e decida você mesmo
+- dream.conflict.rule: Régua — mesmo assunto + números/versões diferentes + nem duplicata literal nem resumo-com-redação. Redação diferente com números idênticos **não** conta como conflito (é reescrita); entrada arquivada também não é reportada (arquivar já é o desfecho). Como quer que resolva, deixe na entrada alterada um rastro do porquê.
+- dream.plan.conflicts: mais {n} conflitos prováveis (mesmo assunto, números/versões diferentes — nomeados na lista).
+- dream.chain.title: 【{n} cadeias de sucessão quebradas】(estas entradas dizem "substituída por <id8>", mas essa sucessora não está mais no acervo, ou os 8 primeiros caracteres colidem com várias entradas e não dá para saber qual — os blocos acima comparam redação, o que não pega este caso):
+- dream.chain.absent: diz que {who} assumiu ({day}), mas essa entrada não está mais no acervo (apagada ou movida) — ou esta entrada é a conclusão atual (volte para active), ou reescreva uma vez com supersedes para uma nova entrada assumir.
+- dream.chain.ambiguous: diz que {who} assumiu ({day}), mas esse prefixo casa com {hits} entradas do acervo (entradas gravadas no mesmo segundo sempre compartilham os 8 primeiros caracteres) — confira você mesmo o início「{head}」e escolha a certa; não edite a entrada errada só pelo prefixo.
+- dream.chain.more: mais {n} quebradas do mesmo jeito; resolva as de cima primeiro.
+- dream.chain.rule: Régua — o corpo traz uma linha de sucessão, e o prefixo casa com 0 entradas (absent) ou ≥2 sem casar o início (ambiguous). Uma única correspondência, ou colisão cujo início casa, não é reportada (a cadeia está boa). Nenhum dos dois casos é "precisa organizar": é "já foi organizado errado" — ou reescreva a sucessão uma vez, ou diga o que esta entrada é agora; não deixe uma linhagem apontando para o vazio.
+- dream.repeat.title: O que esta rodada escreveu já existe na biblioteca ({n} entradas) — isso não é conhecimento novo:
+- dream.repeat.line: {id} · {level} ⇔ {oid} · {olevel} ({day}, {status}) sobreposição {pct}%
+- dream.repeat.keep: A outra continua ativa: mescle este conteúdo em {oid} (união, não sobrescreva), marque esta como stale e escreva "substituída por {oid}" — não deixe duas entradas paralelas.
+- dream.repeat.revive: {oid} foi aposentada e esta rodada escreveu quase a mesma coisa: decida se é um retorno (volte {oid} para active e mescle) ou uma conclusão nova (explique a diferença em vez de reescrever).
+- dream.repeat.more: mais {n} do mesmo tipo não listadas (ordenadas por sobreposição).
+- dream.repeat.rule: Das duplicatas fica uma: mescle primeiro, depois aponte para ela com supersedes; "já escrito" não quer dizer "escrever de novo fica mais claro".
+- project.unlabeled: sem rótulo
+- project.header: [project: {name}]
+- project.empty: [project: {name}] Ainda não há entradas de memória para este projeto.
+- project.section.overview: Visão geral
+- project.section.structure: Estrutura
+- project.section.decisions: Decisões técnicas
+- project.section.quotes: As palavras do próprio usuário
+- project.section.ops: Implantação e dados
+- project.section.todo: Progresso do projeto
+- project.todoDone: Concluído:
+- project.todoOpen: Lista de tarefas:
+- time.none: sem timestamp
+- time.justNow: agora mesmo
+- time.minutes: há {n} min
+- time.hours: há {n} h
+- time.days: há {n} d
+- reflect.noProjects: (nenhum ainda)
+- reflect.incidentHead: ⚠️ Algo quebrou nesta rodada, então o plugin chamou esta reflexão por conta própria (não é cadência de passos):
+- reflect.incidentTools: · {count} falha(s) de ferramenta{detail}
+- reflect.incidentDetail:  ({detail})
+- reflect.incidentTurnError: · A rodada terminou em erro.
+- reflect.incidentCue: · O usuário usou tom de correção ou de incidente — algo que ele não quer ver de novo pode ter acabado de acontecer.
+- reflect.incidentAsk: Decida primeiro: incidente real ou oscilação que se recuperou sozinha? Incidente real vira lesson (sintoma → causa raiz → correção → como perceber antes da próxima vez); oscilação entra numa entrada existente, sem virar ruído novo.
+- reflect.incidentRepeat: · Não é a primeira vez: {detail}. Uma oscilação isolada não explica isso — escreva uma lesson (sintoma → causa raiz → correção → como perceber antes da próxima vez) em vez de mais uma frase solta.
+- reflect.incidentNoFollowup: · Você já refletiu antes e não escreveu nada na memória depois ({count} vez(es) no registro) — aquela reflexão foi perdida; não pare em impressões desta vez.
+- reflect.unknownTool: uma ferramenta
+- conflict.kindVersion: versão
+- conflict.kindDate: data
+- conflict.join: ; 
+- conflict.item: {level} {id} ({kind}: ele diz {theirs}, você acabou de escrever {mine})
+- search.statusDown: {n} destes resultados não estão em uso (stale = concluído ou substituído, archived = anulado): foram rebaixados para {stale} / {arch} e ordenados depois — não os trate como conclusão atual; use status:"active" para ver só os vigentes.
+- search.dedupeKept: outros {n} registros são quase idênticos (sobreposição ≥{th}%) e não foram repetidos: mantido {kept} (escolhido por em uso → mais novo → maior nota), descartados {dropped}. Use dedupe: false para ver tudo.
+- search.floorLift: mais {n} ficaram abaixo de {pct}% do topo, mas são as entradas sucessoras nomeadas por alguma acima ({ids}), então também são mostradas — não trate a entrada substituída acima como conclusão.
+- conflict.head: ⚠️ O acervo já diz a mesma coisa de outro jeito: {items}. Esta entrada foi gravada mesmo assim — mas se a antiga foi substituída por esta, o correto é passar supersedes (ou marcar status=stale via memory_update: nada é apagado, dá para voltar atrás), em vez de deixar duas versões lado a lado; ignore se forem coisas diferentes.
+- conflict.headUpdate: ⚠️ Depois desta edição o acervo ainda diz a mesma coisa de outro jeito: {items}. A edição foi aplicada mesmo assim — mas duas versões lado a lado fazem a próxima busca não saber em qual confiar: se aquelas entradas foram substituídas por esta edição, marque status=stale nelas (nada é apagado, dá para voltar atrás; uma nova gravação também resolve em um passo com supersedes), em vez de deixar as duas; ignore se forem coisas diferentes.
+- remember.error.content: memory_remember: content é obrigatório — acrescente o que você quer lembrar e tente de novo
+- remember.error.project: memory_remember: project é obrigatório — use "{global}" para informações aplicáveis globalmente, ou o nome do projeto (separe vários projetos por vírgula) — acrescente e tente de novo
+- remember.error.keywords: memory_remember: keywords é obrigatório — dê de 8 a 13 palavras-chave de conteúdo para a recuperação (não use o nome do projeto como palavra-chave) — acrescente-as e tente de novo
+- remember.error.keywordsEmpty: memory_remember: keywords chegou, mas não deu para extrair nenhuma palavra-chave dele (recebido {received}) — passe um array de strings, ou o texto das palavras-chave separadas por vírgula, e tente de novo
+- remember.error.importance: memory_remember: importance é obrigatório — avalie: 4=linha vermelha fatal / saúde e segurança, 3=enfatizado pelo usuário / aplicável globalmente, 2=uma decisão do usuário ou uma conclusão abstrata, 1=trivialidade — acrescente e tente de novo

@@ -1,6 +1,6 @@
 // src/index.ts
-import { boundContextSummary, createUserMessage as createUserMessage3 } from "@deepseek-ai/dsh-llm";
-import z from "@deepseek-ai/schemastery";
+import { boundContextSummary, createUserMessage as createUserMessage3 } from "../../../lib/core/compat/dsh-llm.js";
+import z from "../../../vendor/schemastery/lib/index.mjs";
 import { appendFileSync as appendFileSync2, existsSync as existsSync9, mkdirSync as mkdirSync6, readFileSync as readFileSync8, renameSync as renameSync6, statSync as statSync3, unlinkSync, writeFileSync as writeFileSync5 } from "node:fs";
 import { homedir as homedir4 } from "node:os";
 import { dirname as dirname6, join as join9 } from "node:path";
@@ -484,11 +484,55 @@ function memoryDbPath(workspace, dir = ".dsh-meow") {
 var MemoryDb = class {
   db;
   path;
+  /** [0.22.4 · B3] 读缓存见 list()。失效靠两把锁：__mutRev 管本连接的结构性写，
+   *  PRAGMA data_version 管别的连接（daemon / 快照 / 第二个 workspace 句柄）。 */
+  __listCache = new Map();
+  __mutRev = 0;
+  /** [0.22.4 · B2b] 事务嵌套深度。批量写走 tx()，2,000 条实测 1,599ms → 22ms（73×）。
+   *  单条 remember 不包（NORMAL 档下一条只要 0.8ms，包了反而多一次 BEGIN/COMMIT）。 */
+  __txDepth = 0;
   /** #104：node:sqlite 的连接在长会话/WAL 反复增长/外部 checkpoint 后可能进入不可用
    *  状态（此后每条语句抛 "disk I/O error"），而库文件本身完好（integrity_check ok、
    *  外部进程可写）——重启即恢复证明只需重建连接。所有运行时语句经此包装：命中
    *  瞬时失效（disk I/O / locked / not open）时重连一次并重放本条语句。
    *  prepare 放在 try 内：连接已死时 prepare 本身就会抛，同样走重连。 */
+  /** 连接级 PRAGMA：首次打开与失效重连两个入口必须逐字一致，所以只写这一处。
+   *
+   *  [0.22.4 · B2] `synchronous = NORMAL` 是 SQLite 官方给 WAL 的推荐档位，默认的 FULL
+   *  是「每个事务都 fsync」——而检索收尾会对 top-k 逐条 `bumpHit`（每问 10 次独立事务），
+   *  副本实测：FULL 319.93ms / NORMAL 0.16ms，**2018×**。这是用户能直接感觉到的卡顿，
+   *  却跟检索算法一点关系都没有。
+   *
+   *  代价：断电/崩溃时丢「最后一次 COMMIT」，库本身不会损坏（WAL 有校验、重启自动回放）。
+   *  记忆插件的写都是单条、可重放的，这个代价换 2,000 倍明确划算。
+   *  想回到 FULL（例如做对外快照前的强一致校验）就 `PRAGMA synchronous = FULL`。 */
+  __pragmas() {
+    this.db.exec("PRAGMA journal_mode = WAL");
+    this.db.exec("PRAGMA synchronous = NORMAL");
+    this.db.exec("PRAGMA busy_timeout = 5000");
+  }
+  /** 别的连接动过库没有。SQLite 保证「本连接自己的修改不改变它」，所以本连接的写要靠
+   *  __mutRev 自己记——两把锁缺一不可。任何异常都返回 -1（＝不缓存，宁可慢也别读旧数据）。 */
+  __dataVersion() {
+    try {
+      return Number(this.db.prepare("PRAGMA data_version").get()?.data_version ?? -1);
+    } catch {
+      return -1;
+    }
+  }
+  /** bumpHit / bumpRead 只动计数、不动可检索字段，所以不整体失效缓存，就地同步进缓存副本。
+   *  （否则每问一次写十次计数 → 缓存永远命中不了，等于没做。） */
+  __syncCounter(level, id, field) {
+    if (this.__listCache.size === 0) return;
+    const want = String(id);
+    for (const entry of this.__listCache.values()) {
+      if (entry.level !== level) continue;
+      for (const row of entry.rows) {
+        if (String(row.id) !== want) continue;
+        row[field] = (Number(row[field]) || 0) + 1;
+      }
+    }
+  }
   p(sql) {
     const exec = (m, args) => {
       try {
@@ -501,8 +545,13 @@ var MemoryDb = class {
         } catch {
         }
         this.db = new DatabaseSync(this.path);
-        this.db.exec("PRAGMA journal_mode = WAL");
-        this.db.exec("PRAGMA busy_timeout = 5000");
+        this.__pragmas();
+        // 连接换了：缓存里的行来自旧句柄，且 data_version 会重新起算，一律作废。
+        this.__listCache?.clear();
+        this.__mutRev = (this.__mutRev ?? 0) + 1;
+        // 事务跟着旧句柄一起没了（SQLite 里连接断＝未提交的事务回滚），
+        // 不清零的话外层 tx() 会以为还在事务里，COMMIT 静默落空。
+        this.__txDepth = 0;
         return this.db.prepare(sql)[m](...args);
       }
     };
@@ -516,8 +565,7 @@ var MemoryDb = class {
     this.path = path;
     mkdirSync3(dirname3(path), { recursive: true });
     this.db = new DatabaseSync(path);
-    this.db.exec("PRAGMA journal_mode = WAL");
-    this.db.exec("PRAGMA busy_timeout = 5000");
+    this.__pragmas();
     for (const level of LEVELS) this.db.exec(SCHEMAS[level]);
     this.db.exec(`CREATE TABLE IF NOT EXISTS dream_log (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -635,7 +683,11 @@ var MemoryDb = class {
       updated_at: row.updated_at ?? now,
       last_accessed_at: row.last_accessed_at ?? null
     };
-    this.db.prepare(
+    // [0.22.4 · B6] 走 p() 而不是裸 this.db.prepare：这是**唯一**写记忆正文的入口，
+    // 连接进入 #104 那种「disk I/O error」假死状态时，裸连接会直接把用户这条记忆丢掉，
+    // 而 p() 会重连一次再重放。其余元数据表（windows / dream_meta / dream_log）失败可重试，
+    // 暂留裸连接（见 PLAN-AUDIT B6）。
+    this.p(
       `INSERT INTO ${full.level} (id, title, content, importance, keywords, status, source_session, hit_count, created_at, updated_at, last_accessed_at
           ${full.level === "project" ? ", project, subcategory" : ""}
           ${full.level === "fact" || full.level === "lesson" || full.level === "rules" ? ", project" : ""}
@@ -664,7 +716,45 @@ var MemoryDb = class {
       ...full.level === "lesson" ? [full.corrected] : [],
       ...full.level === "topic" ? [full.goal, full.project] : []
     );
+    this.__mutRev += 1;
     return full;
+  }
+  /** [0.22.4 · B2b] 批量写入：整批一个事务。
+   *  副本实测 2,000 条 —— 逐条 1,599ms（NORMAL 档，已比 FULL 的 64,391ms 快 40×），
+   *  包一个事务 **22ms**（再快 73×）。差的不是 fsync 而是每次 COMMIT 的 WAL 帧开销。
+   *  只给「一次性大批量」用：迁移、外部入库、还原。日常 remember 单条不要包。 */
+  insertMany(items) {
+    const list = Array.from(items ?? []);
+    if (list.length === 0) return [];
+    if (list.length === 1) return [this.insert(list[0])];
+    return this.tx(() => list.map((it) => this.insert(it)));
+  }
+  /** [0.22.4 · B2b] 把 fn 包进一个事务，支持嵌套（内层既不开也不提交）。
+   *  `BEGIN IMMEDIATE` 会立刻拿写锁 —— fn 里不要做慢活（网络、目录遍历），
+   *  单批别超过几千条，否则同库的其他连接要一起吃满 busy_timeout(5s)。
+   *  fn 抛错时整批回滚，异常原样抛出（调用方拿得到原始原因）。 */
+  tx(fn) {
+    const depth = (this.__txDepth ?? 0) + 1;
+    this.__txDepth = depth;
+    // 注意 p() 返回的是 {run,get,all} 包装对象，不是执行结果 —— 必须显式 .run()。
+    // 少了这个 .run() 会「prepare 了但没执行」，isTransaction 仍是 false：
+    // 既不回滚也不提速，而所有判据看起来都像「事务生效了但没用」，极难查。
+    if (depth === 1) this.p("BEGIN IMMEDIATE").run();
+    try {
+      const out = fn();
+      this.__txDepth -= 1;
+      if (this.__txDepth === 0) this.p("COMMIT").run();
+      return out;
+    } catch (err) {
+      this.__txDepth = Math.max(0, (this.__txDepth ?? 1) - 1);
+      if (this.__txDepth === 0) {
+        try {
+          this.p("ROLLBACK").run();
+        } catch {
+        }
+      }
+      throw err;
+    }
   }
   /** 跨表定位（UUID 全局唯一，扫描全部表）。id 支持 8 位前缀匹配
    *  （快照/检索结果给的是截断 id；前缀碰撞时取第一个）。 */
@@ -722,6 +812,7 @@ var MemoryDb = class {
       targetId = matches[0].id;
     }
     const res = this.p(`UPDATE ${level} SET ${sets.join(", ")} WHERE id = ?`).run(...args, targetId);
+    if (res.changes > 0) this.__mutRev += 1;
     return res.changes > 0;
   }
   list(level, opts = {}) {
@@ -736,8 +827,21 @@ var MemoryDb = class {
       args.push(opts.project);
     }
     const sql = `SELECT * FROM ${level}${where.length ? " WHERE " + where.join(" AND ") : ""} ORDER BY created_at DESC`;
-    const rows = this.p(sql).all(...args);
-    return rows.map((r) => this.fromRow(level, r));
+    // [0.22.4 · B3] 检索前把七张表整读一遍是唯一的固定大开销（副本实测 12.66ms/问，
+    // SQL 63% + fromRow 37%），而库在一轮对话里通常一个字都没变——表没变就把上一次的
+    // 行数组还回去。返回 slice()：调用方 push/sort 的是自己的数组，缓存那份不受影响。
+    const key = `${level}|${opts.status ?? ""}|${opts.project ?? ""}`;
+    const dv = this.__dataVersion();
+    if (dv >= 0) {
+      const hit = this.__listCache.get(key);
+      if (hit !== void 0 && hit.rev === this.__mutRev && hit.dv === dv) return hit.rows.slice();
+    }
+    const rows = this.p(sql).all(...args).map((r) => this.fromRow(level, r));
+    if (dv >= 0) {
+      if (this.__listCache.size >= 32) this.__listCache.clear();
+      this.__listCache.set(key, { level, rev: this.__mutRev, dv, rows });
+    }
+    return rows.slice();
   }
   /** 全部 active 条目（dream / 注入用），按 level 分组。 */
   allActive() {
@@ -791,6 +895,7 @@ var MemoryDb = class {
       Date.now(),
       id
     );
+    this.__syncCounter(level, id, "hit_count");
   }
   /** [macro-fusion 0.4.0] 真被 read 打开一次。与 bumpHit 分开记：
    *  检索命中不等于读——命中只证明「排进了候选」，读过才证明「这段正文进过上下文」。
@@ -800,6 +905,7 @@ var MemoryDb = class {
       Date.now(),
       id
     );
+    this.__syncCounter(level, id, "read_count");
   }
   count(level) {
     const row = this.p(`SELECT COUNT(*) AS n FROM ${level}`).get();
@@ -987,6 +1093,20 @@ var MemoryDb = class {
     return (Number(before?.n) || 0) + 1;
   }
   close() {
+    // [0.22.4 · B4] 关库前让 SQLite 自己决定要不要更新统计：库变化大时它才 ANALYZE，
+    // 平时几乎不干活。没有统计时规划器只能猜（实测 `SELECT * FROM fact WHERE status=? AND
+    // project=?` 一路 SCAN + TEMP B-TREE），有了才可能选对路径。
+    try {
+      this.db.exec("PRAGMA optimize");
+    } catch {
+    }
+    // [0.22.4 · B5] 把 WAL 并回主库并截断。默认的 autocheckpoint 只**复用** WAL 的页、
+    // 不缩文件——真库 WAL 曾涨到 3.97MB（比主库 3.81MB 还大），会被一起备份、一起占盘。
+    // TRUNCATE 在还有人读时收不干净，只是这次白跑，不影响关闭。
+    try {
+      this.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    } catch {
+    }
     try {
       this.db.close();
     } catch {
@@ -1259,6 +1379,28 @@ var CONFIG_DEFAULTS = {
   projectDir: ".dsh-meow",
   hitTopK: 2,
   titleMax: 40,
+  injectMaxChars: 0,
+  // [macro-fusion 0.6.40] 命中闸门：低于此分的命中不注入（0 = 关，逐位等同旧行为）。
+  // [macro-fusion 0.6.45] 0.45 → 0.35，标定见 INJECT_FLOOR_DEF 那一段（真库读数逐位相同、gold 召回 +2.9 点）。
+  // 这里写死字面值而不是引 INJECT_FLOOR_DEF：本对象在模块求值时先于那一行执行。
+  injectFloor: 0.35,
+  // [macro-fusion 0.6.60] 问句降档系数（0–1，1 = 关）：带疑问词的问句按 injectFloor × 本系数判。
+  // 实测真问句（「git push 在 pwsh 里卡住怎么办」）0.26–0.29，被 0.35 挡在门外；祈使句同分照旧挡。
+  injectQuestionFloor: 0.6,
+  // [macro-fusion 0.6.41] 单条正文上限（0 = 不限，逐位等同 0.6.40 的整条注入）。
+  // 同样写死字面值：本对象求值早于 INJECT_BODY_MAX_DEF 那一行。
+  injectBodyMax: 240,
+  injectIndexLineCap: 200,
+  injectIndexByteCap: 25600,
+  // [macro-fusion 0.6.44] 会话累计预算（字；0 = 不限）：整个会话里命中注入一共允许多少字。
+  // 与 injectMaxChars 是两层账——那个管「这一次注入多大」，这个管「一整个会话一共花多少」。
+  injectSessionBudget: 0,
+  // [macro-fusion 0.6.44] 同话题延续判定（0–1；1 = 关）：上一轮问句与本轮词面重合到这个程度，
+  // 就只注入「明显更相关」的条目（见 injectRepeatBoost）。同 1264 行，写死字面值。
+  injectRepeatSim: 0.25,
+  // [macro-fusion 0.6.73] 陪跑线（0–1；0 = 关；默认 0.2）：第一名分数远超第二名时，第二名只是
+  // 陪跑、不该占额度。标定见 buildHitInjection 闸③的注释。同 1264 行，写死字面值。
+  injectMarginRatio: 0.2,
   reflect: true,
   reflectTurns: 7,
   autoMigrate: true,
@@ -1280,7 +1422,37 @@ var CONFIG_DEFAULTS = {
   backup: { enabled: false },
   /** 工作区停用名单（#28）：列出的工作区（cwd 归一匹配）完全停用记忆——读/整理/写
    *  全部拒绝（含手动 /dream）。用于一次性任务的工作区，避免污染记忆库。 */
-  disabledWorkspaces: []
+  disabledWorkspaces: [],
+  // [macro-memory 0.17.0 · W3] 档位露出的独立回滚面（默认**开**：档位是 0.9.2 W1 起就在的
+  // 既有行为，这里只是给它一条能单独关掉的路，关掉即逐位退回 0.9.1 的回执形状）。
+  //
+  // 语义边界有一条：**它管「说不说」，不管「怎么排」，也不管「算不算档」**。排序键 `_bandTmp`
+  // 照旧当首键，关掉开关也不会改变任何一条命中的先后——`orderOf` 读的是 `_bandTmp`，与这里无关。
+  // `_bandOut`（判据载体）照旧无条件写——切它等于把空手判定一起关掉（见 bandize 尾注那段事故）。
+  // 关掉之后只有两处变化：`memory_search` 不给 `hits[].band`、头行不再缀「· 强/中/弱」。
+  bandExpose: true,
+  // [macro-memory 0.19.0 · W5 F5] 命中词：每条回执多一行「命中词：A、B」——问句里真正出现在这条
+  // 记忆（标题 / 正文 / 关键词）里的词，按问句顺序、最长匹配优先，最多 6 个。
+  //
+  // 为什么默认**开**：分档只回答「强/中/弱」，不回答「凭什么」；这一行是唯一让人自己复核的证据。
+  // 开销是每条命中一行十几字（W7 会统一算这笔账），关掉即逐位退回 0.18.0 的回执形状。
+  // 它只管「说不说」，不影响任何一条命中的先后与分数（matched 是渲染期现算的，不进排序）。
+  hitWords: true,
+  // [macro-memory 0.19.0 · W5 F4] 否定识别：命中词前面紧挨着 不 / 没 / 别 / 未 / 无 / 勿 / 甭 /
+  // not / never / no 的那条，分数乘 0.85 并就地重排——「我不吃辣」不该排在「我爱吃辣」前面。
+  //
+  // 与 bandExpose / hitWords 不同，这个开关**管排序**：关掉之后顺序与回执逐位退回 0.18.0
+  // （阻尼不施加、`negated` 字段不出现）。判据是窄的（只认紧邻），代价也因此有界：
+  // 判不出就不打标，宁可漏、不误伤。
+  negationBoost: true,
+  // [macro-memory 0.19.0 · W5 F5] 会话上下文两段式：`contextExpand:false` 逐位退回 0.19.0 之前的单段路；
+  // `contextWindow` 是拼进来的邻轮半径（0 = 关，4 = 出厂：F45 起由 2 调到 4，理由见 `CONTEXT_WIN`）。
+  contextExpand: true,
+  contextWindow: 4,
+  // [macro-memory 0.17.0 · W3] 空手判定的行为开关（默认**关**，见 docs/PLAN-COMMERCIAL.md §1.4）。
+  // 关着时 `verdictOf` 照样算（只读测量，计划 §1.2 B 第 1 步）——它只决定「要不要按绝对分线
+  // 把拿不准的结果收掉」，不决定「要不要描述这一问属于哪一路空手」。
+  emptyGuard: false
 };
 function factoryDefaultOf(spec) {
   const scope = spec.sub === void 0 ? CONFIG_DEFAULTS : CONFIG_DEFAULTS[spec.sub];
@@ -1615,7 +1787,7 @@ async function ensureV0SessionsMigrated(projectDir, log) {
 }
 
 // src/dream.ts
-import { createUserMessage } from "@deepseek-ai/dsh-llm";
+import { createUserMessage } from "../../../lib/core/compat/dsh-llm.js";
 import { appendFileSync, existsSync as existsSync6, readdirSync as readdirSync4, readFileSync as readFileSync6 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
 import { join as join7 } from "node:path";
@@ -1627,10 +1799,128 @@ import { dirname as dirname5, join as join6 } from "node:path";
 // src/bm25.ts
 var CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3005\u30fc]/u;
 var WORD = /[\p{L}\p{N}]/u;
+// [macro-fusion 0.6.21] 词法分类不再逐字符跑两条 Unicode 正则。
+// 病根：tokenize 每遇到一个码点就调一次 classify，classify 里先 CJK.test(cp) 再 WORD.test(cp)——
+// 两条 Unicode 属性正则的入口开销（每次 ~0.6µs）乘上「一万条正文 × 每条 30 字 × 每问 300 问」，
+// 在 --cpu-prof 里 classify 88.7ms / 6.2%（行视图 line 1631 独占 71.4ms）。
+// 处方：BMP（0x0000–0xFFFF）造一张 64KB 的字节表，0=skip / 1=cjk / 2=word，首次非 ASCII
+// 分类时才建（惰性），此后一次下标取数代替两条正则；星外码点与孤立代理项仍走原正则。
+// 表由这两条正则自己扫出来，不是手抄区间 —— 语义等价是构造出来的，不是猜出来的。
+var CLS_SKIP = 0;
+var CLS_CJK = 1;
+var CLS_WORD = 2;
+var clsBmp = null;
+function buildClsBmp() {
+  var t = new Uint8Array(65536);
+  var s = "";
+  for (var c = 0; c < 65536; c += 1) s += String.fromCharCode(c);
+  for (var run of s.matchAll(new RegExp(CJK.source + "+", "gu"))) t.fill(CLS_CJK, run.index, run.index + run[0].length);
+  for (var run2 of s.matchAll(new RegExp(WORD.source + "+", "gu"))) {
+    var end = run2.index + run2[0].length;
+    for (var k = run2.index; k < end; k += 1) if (t[k] === CLS_SKIP) t[k] = CLS_WORD;
+  }
+  return t;
+}
+// [macro-fusion 0.6.27] 按下标直接分类，不再为「一个码点」造字符串：
+// `s[i]` 每次调用都会造一只单字符字符串对象，星外字符还要 `s.slice(i, i + 2)`；
+// 一万条正文 × 每条几十个码点 × 每个码点被看一眼，全落成堆上的临时串。
+// 这里只读 `charCodeAt`，BMP 直接查同一张表；只有「高位代理 + 紧跟低位代理」才走
+// 原来的码点路径（`clsCode(s.slice(i, i + 2))`），口径与逐字符版逐位相同。
+function clsAt(s, i) {
+  var c = s.charCodeAt(i);
+  if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
+    var d = s.charCodeAt(i + 1);
+    if (d >= 0xdc00 && d <= 0xdfff) return clsCode(s.slice(i, i + 2));
+  }
+  var t = clsBmp === null ? (clsBmp = buildClsBmp()) : clsBmp;
+  return t[c];
+}
+function clsCode(cp) {
+  if (cp.length === 1) {
+    var t = clsBmp === null ? (clsBmp = buildClsBmp()) : clsBmp;
+    return t[cp.charCodeAt(0)];
+  }
+  if (CJK.test(cp)) return CLS_CJK;
+  if (WORD.test(cp)) return CLS_WORD;
+  return CLS_SKIP;
+}
 function classify(cp) {
-  if (CJK.test(cp)) return "cjk";
-  if (WORD.test(cp)) return "word";
-  return "skip";
+  var k = clsCode(cp);
+  return k === CLS_CJK ? "cjk" : k === CLS_WORD ? "word" : "skip";
+}
+// [macro-fusion 0.19.0 · F37] 中文数字别名：库里写「十二份」、问句写「12 份」时要能对上。
+// 只在「数字串 + 量词」这种位置生成别名（`十二份` 要，`千万不` / `万一` 不要），
+// 单字只开二~九（`三次` / `两天` 是真数量；`一` / `十` 单用多是词的一部分，见下）。
+// 别名与阿拉伯数字同形（`12`），写入与查询两侧都走同一个 tokenize，所以「阿拉伯问、中文写」
+// 和反方向都命中。宁可漏（认不出就退回原来的二元组），别把「千万」「万一」「十分」当数目。
+// 这几位放在 isLatinToken 之前：verify 的 OR085 会把 isLatinToken→tokenizeSegs 与
+// isMostlyLatin→normalizeEn 两段各自切出来拼进同一个 Function，夹在两段之间会被声明两次。
+const CN_DIGIT = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+const CN_UNIT = { 十: 10, 百: 100, 千: 1000 };
+const CN_BIG = { 万: 10000, 亿: 100000000 };
+const CN_MEASURE = new Set("份个条次天年月日周週小时分秒钟版本项人张页行字节倍元块轮组支根套台本篇段处点层级位名家辆架艘间门道步招成折".split(""));
+// 单字数字只在「二」到「九」上开：`三次` / `两天` 是真数量，而 `一` 太容易是词的一部分
+// （一点 / 一时 / 一并 / 一概），`十` 单用则常是词缀（十分 / 十倍）——两者都不开，
+// 宁可漏掉 `一份` / `十份`，别给满库加假的 `1` / `10`。`分`、`点` 后面跟单字数字
+// 也多是「十分」「三点」这类说法，一并跳过。
+const CN_SINGLE = new Set("二两三三四五六七八九".split(""));
+const CN_AMBIG = new Set("分点".split(""));
+const CN_NUM_TEST = /[零〇一二两三四五六七八九十百千万亿]/;
+const CN_NUM_RUN = /[零〇一二两三四五六七八九十百千万亿]+/g;
+function cnNumeralValue(run) {
+  let total = 0;
+  let section = 0;
+  let num = 0;
+  let seen = false;
+  for (const ch of run) {
+    const d = CN_DIGIT[ch];
+    if (d !== undefined) {
+      num = d;
+      seen = true;
+      continue;
+    }
+    const u = CN_UNIT[ch];
+    if (u !== undefined) {
+      if (num === 0) {
+        if (!seen && u !== 10) return ""; // 「百」「千」打头不成数；「十」打头才是 10
+        num = 1;
+      }
+      section += num * u;
+      num = 0;
+      continue;
+    }
+    const big = CN_BIG[ch];
+    if (big !== undefined) {
+      section += num;
+      if (section === 0) return "";
+      total += section * big;
+      section = 0;
+      num = 0;
+      continue;
+    }
+    return "";
+  }
+  const v = total + section + num;
+  if (!Number.isSafeInteger(v) || v <= 0 || v > 1e12) return "";
+  return String(v);
+}
+function numeralAliases(seg) {
+  if (seg.length < 2 || !CN_NUM_TEST.test(seg)) return null;
+  let out = null;
+  CN_NUM_RUN.lastIndex = 0;
+  let m;
+  while ((m = CN_NUM_RUN.exec(seg)) !== null) {
+    const run = m[0];
+    if (run.length < 2 && !CN_SINGLE.has(run)) continue;
+    const next = seg[m.index + run.length];
+    if (!CN_MEASURE.has(next)) continue;
+    if (run.length < 2 && CN_AMBIG.has(next)) continue;
+    const v = cnNumeralValue(run);
+    if (v === "") continue;
+    if (out === null) out = [];
+    out.push(v);
+  }
+  return out;
 }
 // [macro-fusion 0.2.119] 词法归一的开关以前挂在「会话提示词语言」上：只有 promptLang 是 en 时
 // 才走 normalizeEn（英文停用词 + Porter 词干）。而 DEFAULT_LANG 就是 zh —— 于是中文用户存下的
@@ -1638,35 +1928,321 @@ function classify(cp) {
 // BM25 各算各的 idf，两条本该互相命中的记忆彼此看不见（LoCoMo 实测：问「What did Caroline
 // research?」，记忆里写的是 Researching adoption agencies，零词交集，直接不进候选）。
 // 语言该由这段文本自己说，不是由谁在问：拉丁字母占多数的文本照样归一，中日韩二元组原样保留。
-function isMostlyLatin(tokens) {
-  if (tokens.length === 0) return false;
-  let latin = 0;
-  for (const t of tokens) if (/^[a-z]+$/.test(t)) latin += 1;
-  return latin * 2 >= tokens.length;
+// [macro-fusion 0.6.25] 「这个词是不是纯小写拉丁字母」不再逐词跑 `/^[a-z]+$/`：一万条正文 ×
+// 三个字段 × 三四趟，光是这条正则就在 --cpu-prof 里占 8.8ms。改成按码点判（97–122），
+// 判据与那条正则逐例同值（`$` 在 JS 里是严格串尾，换行不算例外——probe-cold C8 钉这一条）。
+function isLatinToken(t) {
+  const len = t.length;
+  if (len === 0) return false;
+  for (let i = 0; i < len; i++) {
+    const c = t.charCodeAt(i);
+    if (c < 97 || c > 122) return false;
+  }
+  return true;
 }
-function tokenize(text) {
-  const cps = Array.from(text.normalize("NFKC"));
+function isMostlyLatin(tokens) {
+  const ln = tokens.length;
+  if (ln === 0) return false;
+  let latin = 0;
+  for (let i = 0; i < ln; i++) {
+    if (isLatinToken(tokens[i])) latin += 1;
+    // 拉丁词只增不减，过半就是定局——纯英文库这一趟只走一半
+    if (latin * 2 >= ln) return true;
+  }
+  return false;
+}
+// [macro-fusion 0.6.22] 切词拆成两段：「分段」只看本串（纯函数、逐码点），「英文化」那一趟
+// （isMostlyLatin → normalizeEn）看的是整张词表的成分比例。分开之后建索引时一个字段只分段一遍，
+// 需要成词的地方再各自补一次英文化——原来 content 段两遍、title 段两遍、keywords 段两遍，白付。
+function tokenizeSegs(text) {
+  // [macro-fusion 0.6.24] 不再 `Array.from(normalize(...))` 把整串拆成一堆单字符：
+  // 那一步在 --cpu-prof 里独占 39.8ms/5.4%（一万条正文 × 标题 × 关键词，每条 30 字上下，
+  // 每字一个字符串对象，切完还各自 slice / join 回去）。改成在归一后的字符串上按下标走：
+  // 码点宽度用 codePointAt 判（>0xFFFF 的星外字符占两位），段边界按「连续同类码点」推进，
+  // 切出来照样是字符串。逐位结果与 Array.from 版相同（probe-lex 与 colddiff 都钉这一条）。
+  const s = text.normalize("NFKC");
   const out = [];
+  const nS = s.length;
   let i = 0;
-  while (i < cps.length) {
-    const cls = classify(cps[i]);
-    if (cls === "skip") {
-      i++;
+  while (i < nS) {
+    // [macro-fusion 0.6.27] 每个位置只算一次码点宽度、分类只按下标取表（见 clsAt）：
+    // 老写法同一个字符要 `codePointAt` 两三遍、分类时还要 `s[i]` / `s.slice(i, i + 2)` 造串。
+    const w0 = s.codePointAt(i) > 65535 ? 2 : 1;
+    const cls = clsAt(s, i);
+    if (cls === CLS_SKIP) {
+      i += w0;
       continue;
     }
-    let j = i + 1;
-    while (j < cps.length && classify(cps[j]) === cls) j++;
-    const run = cps.slice(i, j);
-    if (cls === "cjk") {
-      if (run.length >= 2) {
-        for (let k = 0; k + 1 < run.length; k++) out.push(run[k] + run[k + 1]);
+    let j = i + w0;
+    while (j < nS && clsAt(s, j) === cls) {
+      j += s.codePointAt(j) > 65535 ? 2 : 1;
+    }
+    if (cls === CLS_CJK) {
+      // [macro-fusion 0.6.25] 汉字段按码点两两成词，直接切「相邻两个码点」这一段连续子串：
+      // 老写法先把前一个码点切出来（`s.slice(k, k + w)`）再 `prev + cur` 拼回去，每个二元组
+      // 要造三只字符串（两只切片 + 一次拼接），而相邻子串的拼接本身就等于这一段连续切片——
+      // 逐位同串（probe-lex L1 / colddiff 钉这一条），少掉两只临时对象。
+      let ps = i;
+      let k = i + w0;
+      while (k < j) {
+        const w = s.codePointAt(k) > 65535 ? 2 : 1;
+        out.push(s.slice(ps, k + w));
+        ps = k;
+        k += w;
       }
+      const alias = numeralAliases(s.slice(i, j));
+      if (alias !== null) for (let a = 0; a < alias.length; a += 1) out.push(alias[a]);
     } else {
-      out.push(run.join("").toLowerCase());
+      out.push(s.slice(i, j).toLowerCase());
     }
     i = j;
   }
+  return out;
+}
+function finishToks(out) {
   return isMostlyLatin(out) ? normalizeEn(out) : out;
+}
+function tokenize(text) {
+  return finishToks(tokenizeSegs(text));
+}
+// [macro-memory 0.19.0 · W5 F5] 命中词：问句里**真正出现在这条记忆里**的词，按问句顺序、最长匹配优先。
+//
+// 为什么不用 tokenize 的结果直接当展示词：汉字是二元组（`部署脚本` → `部署`/`署脚`/`脚本`），
+// 直接印会漏出「署脚」这种跨词碎片，看起来像 bug。这里改成在原串上做最长前缀匹配：
+// 先试 12 字、逐字回退，命中了就整段推过去——`部署脚本` 就整段留下，不会拆成碎片。
+// 西文词仍走 tokenize 的同一套（小写 + 词干），只把判存在换成「词干出现在正文里」。
+// 硬上限 6 个：这一行是让人复核用的证据，不是把问句抄一遍。
+function hitWordsOf(query, row, max = 6) {
+  const q = String(query ?? "").normalize("NFKC");
+  if (q.length === 0) return [];
+  const hay = `${String(row?.title ?? "")} ${String(row?.content ?? "")} ${Array.isArray(row?.keywords) ? row.keywords.join(" ") : ""}`
+    .normalize("NFKC")
+    .toLowerCase();
+  if (hay.trim().length === 0) return [];
+  const out = [];
+  const pushWord = (w) => {
+    const t = String(w).trim();
+    if (t.length < 2) return;
+    if (out.includes(t)) return;
+    out.push(t);
+  };
+  // 汉字段：最长前缀优先，命中后整段推过去
+  for (const run of q.match(/[\u4e00-\u9fff]{2,}/g) ?? []) {
+    let i = 0;
+    while (i < run.length - 1 && out.length < max) {
+      let hit = "";
+      for (let len = Math.min(run.length - i, 12); len >= 2; len -= 1) {
+        const cand = run.slice(i, i + len);
+        if (hay.includes(cand)) {
+          hit = cand;
+          break;
+        }
+      }
+      if (hit.length > 0) {
+        pushWord(hit);
+        i += hit.length;
+      } else {
+        i += 1;
+      }
+    }
+    if (out.length >= max) break;
+  }
+  // 西文 / 数字词
+  for (const w of q.toLowerCase().match(/[a-z][a-z0-9_-]{1,}/g) ?? []) {
+    if (out.length >= max) break;
+    if (EN_STOPWORDS.has(w)) continue;
+    let stem = w;
+    try {
+      stem = isLatinToken(w) ? stemEn(w) : w;
+    } catch {
+      stem = w;
+    }
+    if (hay.includes(stem) || hay.includes(w)) pushWord(w);
+  }
+  return out.slice(0, max);
+}
+// [macro-memory 0.19.0 · W5 F4] 否定识别：同一条记忆里，「命中词」前面紧挨着否定词，就说明这条
+// 记的是**否定面**（`我不吃辣`），而不是用户在找的那一面（`我爱吃辣`）。
+//
+// 为什么只看命中词前一字，不看整句感情：这是一个**排序阻尼**，不是语义理解。宁可少打标
+// （判据窄、代价小），也不要大面积误伤——把「不错」「不仅」当成否定的代价远高于漏掉一次。
+// 所以判据只有一条：命中词在正文里每次出现，往前跳过空白看那一个字。
+//   · 汉字：不 / 没 / 别 / 未 / 无 / 勿 / 甭（`不吃`、`没去`、`别删`、`未提交`、`无权限`）
+//   · 西文：同一小句内、命中词前 24 字以内出现 `not` / `never` / `no` / `n't`
+//     为什么要窗口而不是紧邻：英文语序是 `do not like spicy`——否定词和命中词之间隔着动词，
+//     紧邻判据在英文里基本不触发（实测 `I do not like spicy food` 判 false）。
+//     窗口只在本小句内找（遇到 ，。；等就停），所以 `not spicy, but I love spicy` 不会因为
+//     后半句的 spicy 被判成否定。
+// 只认「紧邻 / 同一小句」是刻意的保守方向：`不是不吃辣`（双重否定）里命中词前一位是「不」，
+// 于是打标——这条规则读的是「字面上有没有否定面」，不做语义推理；判据窄，误伤面就窄。
+//
+// 系数为什么是 0.6 而不是计划里先写的 0.85：
+// 实测同一对相反句（`我不吃辣…` / `我爱吃辣…`，同长同关键词结构）BM25 是 0.838 vs 0.542，
+// 差 1.55 倍；乘 0.85 之后 0.712 仍高于 0.542，**排序翻不过来**——也就是计划那条「能红」
+// 的例子在 0.85 下根本不会红。0.6 乘完 0.503 < 0.542，稳定翻位，同时也不会把这条压到
+// 无关条目后面（它只是从「同义相反」退一位）。数字是量出来的，不是拍的。
+const NEGATION_DAMPEN = 0.6;
+const NEGATION_CJK = "不没别未无勿甭";
+const NEGATION_EN = /(?:^|[^a-z])(?:not|never|no)(?![a-z])|n't(?![a-z])/;
+const NEGATION_CLAUSE = /[，。；！？,;!?、\n]/;
+function negatedOf(query, row) {
+  const words = hitWordsOf(query, row, 6);
+  if (words.length === 0) return false;
+  const hay = `${String(row?.title ?? "")} ${String(row?.content ?? "")} ${Array.isArray(row?.keywords) ? row.keywords.join(" ") : ""}`
+    .normalize("NFKC")
+    .toLowerCase();
+  if (hay.trim().length === 0) return false;
+  const negatedAt = (idx) => {
+    // 往前跳过空白（`不 吃辣` 这种断行 / 空格写法也算紧邻）
+    let j = idx - 1;
+    while (j >= 0 && /\s/.test(hay[j])) j -= 1;
+    if (j < 0) return false;
+    const ch = hay[j];
+    if (NEGATION_CJK.includes(ch)) return true;
+    // 西文：取本小句内命中词之前的一小段（最多 24 字），看有没有否定词
+    let start = Math.max(0, j - 23);
+    for (let k = j; k >= start; k -= 1) {
+      if (NEGATION_CLAUSE.test(hay[k])) {
+        start = k + 1;
+        break;
+      }
+    }
+    return NEGATION_EN.test(hay.slice(start, j + 1));
+  };
+  for (const w of words) {
+    const needle = String(w).toLowerCase();
+    if (needle.length === 0) continue;
+    let from = 0;
+    for (;;) {
+      const at = hay.indexOf(needle, from);
+      if (at < 0) break;
+      if (negatedAt(at)) return true;
+      from = at + 1;
+    }
+  }
+  return false;
+}
+// [macro-memory 0.19.0 · W5 F4] 否定降权：**一份逻辑，两个出口**。
+//
+// 为什么要有这个函数（而不是在 `searchTool` 里就地写一段循环）：`Meow.search` 是纯函数层的
+// 出口，bench（`tools/bench-locomo.mjs`）量的就是它；工具层走的是 `rankScoped` 的另一条路。
+// 两处各写一遍 = 「量化量到的」和「工具里跑到的」不是同一份逻辑——W3 的空手闸（`emptyGuardFires`）
+// 已经踩过这个坑并把判据抽成了共用函数（见 L5685-5689 的注释），这里照同一条规矩办。
+//
+// 语义只有一条：命中词在这条记忆里是被否定的那一面 → 分数乘 `NEGATION_DAMPEN`、挂 `_negated`
+// 供回执渲染。**降权不是过滤**：被降的照样留在榜上，只是往后站。
+// `on === false` 时原样返回 0，逐位退回 0.18.0（`negationBoost: false` / `--negation=off`）。
+function applyNegationDamp(hits, query, docs, opts = {}) {
+  if (opts.on === false || !Array.isArray(hits) || hits.length === 0) return 0;
+  const byId = new Map();
+  if (Array.isArray(docs)) for (const d of docs) if (d != null) byId.set(String(d.id), d);
+  let dampened = 0;
+  for (const h of hits) {
+    if (h == null) continue;
+    const row = h.content !== void 0 || h.title !== void 0 ? h : byId.get(String(h.id));
+    if (row === void 0) continue;
+    if (negatedOf(query, row) !== true) continue;
+    h.score = Number(h.score ?? 0) * NEGATION_DAMPEN;
+    h._negated = true;
+    dampened += 1;
+  }
+  return dampened;
+}
+// 排序口径与工具层逐字一致：分数降序，并列时更新的在前（`searchTool` 的 `reordered` 那行）。
+//
+// [macro-fusion 0.19.0 · F35] 第三级键补上 id：`updated_at` 在大多数条目上是空的（题库、bench 语料、
+// LoCoMo 轮次都没有），少了它并列就由 `Array#sort` 的稳定性兜底——「谁先写进语料谁在前」。于是同一批
+// 文档换个插入顺序，hit@1 能从 0.9275 跳到 0.9420（`probe-rigor` R2 量的就是这个）。四个键——分数、
+// 更新时间、id——全是数据本身的属性，与语料顺序无关；与分档路（`orderOf`，见 L3428）逐字同口径。
+function sortByScoreThenNew(hits) {
+  hits.sort((a, b) => (b.score - a.score) ||
+    (stampOf(a) < stampOf(b) ? 1 : stampOf(a) > stampOf(b) ? -1 : 0) || cmpText(a.id, b.id));
+  return hits;
+}
+// [macro-fusion 0.19.0 · F36] 尾部先验的排序口径：**特权档（`_band` < 0）永远在前，其余按分数**。
+//
+// 为什么要单开一个：`_band` = -1 是两把刀刻意给的「免档特权」——指认（问句点名的那条 id）与
+// 主语位指认（正文以点名的标识符开头）。它表达的是「问的就是这一条」，与「词面像不像答案」不是
+// 一回事，先验再大也不该把它按下去。老写法六道先验全用 `sortByScoreThenNew`（纯分数），
+// `probe-recall` R10 就是这样红的：正文以版本号开头的那条拿到免档（-1），却被句中提名那条
+// 靠陈述/相邻先验加的 8 分按回第二名。
+// 只认 -1，不认 0/1/2 的先后：那三档是「同一批候选里相对强弱」的连续桶，先验换位本就是设计
+// （`probe-decl` / 本地题库量到的收益全在这一层）；把它们也钉成硬序会掉分（试过，见 CHANGELOG F36）。
+// 判据读 `_bandOut`：bandize 无条件写它，`trimByBand` 删 `_band` 时不动（见 L3509 那段的来龙去脉）；
+// 没有档位的命中（keepBand 路、外部拼进来的对象）按普通处理。
+function bandRankOf(h) {
+  const b = h && typeof h._bandOut === 'number' ? h._bandOut : h && typeof h._band === 'number' ? h._band : 0;
+  return Number.isFinite(b) && b < 0 ? 0 : 1;
+}
+function sortByBandThenNew(hits) {
+  hits.sort((a, b) => (bandRankOf(a) - bandRankOf(b)) || (b.score - a.score) ||
+    (stampOf(a) < stampOf(b) ? 1 : stampOf(a) > stampOf(b) ? -1 : 0) || cmpText(a.id, b.id));
+  return hits;
+}
+// [rerank 0.21.0 · F56] 可选重排通道：cross-encoder 对「问句 × 候选」逐对打分，引擎不加载模型。
+// 约定：`opts.rerankScores` 是 `Map(id → logit)`，或 `(hits, docs) => Map|null`（bench 预计算用）。
+// 打分：`h.score += w · top · norm(logit)`，其中 top 是本批最大原始分、norm 是本批 min-max 归一。
+// 归一放在批内而不是全局：CE logit 的绝对水平跟问句难易挂钩，跨批不可比；用户只看同一批的先后。
+// w 定死 **0.8**（主人 m42262：CE 替掉 bge 语义臂，只留一支模型、一个旋钮）：
+// F56 用 6 层模型时 0.08~0.25 是平台、0.4 才崩，所以取 0.15；
+// F57 换 12 层（`Xenova/ms-marco-MiniLM-L-12-v2`）后引擎整跑（1,531 题，真模型 + 真 provider）
+// 的权重平台整体右移到 0.5~1.2：w=0.3/0.5/0.8/1.2 的 hit@5 是 0.7949/0.8047/**0.8047**/0.8001，
+// hit@1 是 0.5082/0.5206/**0.5278**/0.5278，MRR 0.6294/0.6419/**0.6466**/0.6446。
+// 取 0.8（平台中段、hit@1 与 MRR 的最右点）；1.2 起 hit@5/hit@10 回落，再往上就是在评测集上调参。
+const RERANK_WEIGHT = 0.8;
+// 工具层重排池：只给前 RERANK_POOL 条打 CE 分。每次检索多算「1 条问句 × ≤100 条命中」的对，
+// 池子再大只是给用户看不到的尾巴算钱（口径与 F54 的 100 相同，便于两条读数对照）。
+const RERANK_POOL = 100;
+let RERANK_PROVIDER = null;
+let RERANK_LAST_ERROR = "";
+// 插件层（有模型、能读配置的那一侧）注册进来的打分函数。引擎自己不加载任何模型：
+// `provider({ query, docs, hits })` 返回 `{ scores: Map, weight }` 或空。
+function setRerankProvider(fn) {
+  RERANK_PROVIDER = typeof fn === "function" ? fn : null;
+  RERANK_LAST_ERROR = "";
+  return RERANK_PROVIDER !== null;
+}
+function rerankProviderError() {
+  return RERANK_LAST_ERROR;
+}
+function crossRerank(hits, docs, query, opts = {}) {
+  if (opts.rerank === false) return 0;
+  if (!Array.isArray(hits) || hits.length < 2) return 0;
+  const w = Number.isFinite(opts.rerankWeight) ? opts.rerankWeight : RERANK_WEIGHT;
+  if (!(w > 0)) return 0;
+  let scores = opts.rerankScores;
+  if (typeof scores === "function") {
+    try {
+      scores = scores(hits, docs);
+    } catch (err) {
+      RERANK_LAST_ERROR = String(err && err.message ? err.message : err);
+      return 0;
+    }
+  }
+  if (!scores || typeof scores.get !== "function" || scores.size === 0) return 0;
+  let top = 0;
+  for (const h of hits) {
+    const s = Number(h.score);
+    if (Number.isFinite(s) && s > top) top = s;
+  }
+  if (!(top > 0)) return 0;
+  let lo = Infinity, hi = -Infinity;
+  for (const h of hits) {
+    const v = scores.get(h.id);
+    if (!Number.isFinite(v)) continue;
+    if (v < lo) lo = v;
+    if (v > hi) hi = v;
+  }
+  if (!(hi > lo)) return 0;
+  let scored = 0;
+  for (const h of hits) {
+    const v = scores.get(h.id);
+    if (!Number.isFinite(v)) continue;
+    h.score = Number(h.score) + w * top * ((v - lo) / (hi - lo));
+    if (h.explain) h.explain.rerank = "cross-encoder";
+    scored++;
+  }
+  return scored;
 }
 var EN_STOPWORDS = /* @__PURE__ */ new Set([
   "a",
@@ -1810,7 +2386,7 @@ function normalizeEn(tokens) {
   const out = [];
   for (const t of tokens) {
     if (EN_STOPWORDS.has(t)) continue;
-    out.push(/^[a-z]+$/.test(t) ? stemEn(t) : t);
+    out.push(isLatinToken(t) ? stemEn(t) : t);
   }
   return out;
 }
@@ -1904,8 +2480,42 @@ function stemEn(word) {
   if (/ll$/.test(w) && MGR1.test(w)) w = w.slice(0, -1);
   return w;
 }
+// [macro-fusion 0.6.6] keywords 的形态不止一种：真数组、逗号/顿号分隔的一整串、甚至 JSON 字符串。
+// 引擎里凡是「把 keywords 当词表用」的地方都必须走这一个入口——形态不同不该等于这条记忆不存在。
+function kwList(d) {
+  const raw = d?.keywords;
+  if (Array.isArray(raw)) return raw.filter((w) => typeof w === "string" && w.length > 0);
+  if (typeof raw !== "string") return [];
+  const s = raw.trim();
+  if (s === "") return [];
+  if (s.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(s);
+      if (Array.isArray(parsed)) return parsed.filter((w) => typeof w === "string" && w.length > 0);
+    } catch {
+      // 不是合法 JSON 就按分隔符切，别把整串丢掉
+    }
+  }
+  return s.split(/[,，、;；]/).map((w) => w.trim()).filter((w) => w.length > 0);
+}
+// [macro-fusion 0.6.7] 库是一条条记录的集合，其中一条是 null/undefined/标量（坏行、半写行、调用方拼错），
+// 不该让整次检索抛异常：入口把非对象元素筛掉。原数组本来就干净时**返回同一个引用**，
+// 索引缓存（按数组身份判等）不会被这次过滤悄悄打掉。
+function liveDocs(docs) {
+  if (!Array.isArray(docs)) return [];
+  for (let i = 0; i < docs.length; i++) {
+    const d = docs[i];
+    if (!d || typeof d !== "object") {
+      return docs.filter((x) => x && typeof x === "object");
+    }
+  }
+  return docs;
+}
 function docText(d) {
-  return [d.title ?? "", d.content, ...d.keywords].join(" ");
+  // [macro-fusion 0.6.6] 一条脏记忆不许把整次检索打成异常：老库里 keywords 可能是 null / undefined /
+  // 逗号串（导入的行、别的插件写的行、调用方自己拼的 docs），而这里原来直接 `...d.keywords`——
+  // 一条缺字段的条目就让 verbatimInputs 在遍历时抛 TypeError，整个 search 变异常而不是「少一条」。
+  return [d.title ?? "", d.content ?? "", kwList(d).join(" ")].join(" ");
 }
 // [macro-fusion 0.2.131] 会话主题扩展：一条 20 字的短条目接不住问句的三四个实词——数据侧证据是
 // omni33/34/35（LoCoMo 649 题同题配对）：把「这一段对话里 tf-idf 最高的 12 个实词」补给条目，
@@ -1925,19 +2535,73 @@ function sessionTopicTerms(docs, docToks) {
   }
   if (bySess.size === 0) return null;
   const total = bySess.size;
-  const sessDf = /* @__PURE__ */ new Map();
-  for (const [, idxs] of bySess) {
-    const seen = /* @__PURE__ */ new Set();
-    for (const i of idxs) for (const t of docToks[i]) seen.add(t);
-    for (const t of seen) sessDf.set(t, (sessDf.get(t) ?? 0) + 1);
+  // [macro-fusion 0.6.27] 这一趟每个 token 只查一次表：词 → 整数词号（第一次见才登记），
+  // 计数与「跨了几个会话」都落在按词号下标的普通数组上。老写法每个 token 要付
+  // `tf.get` + `tf.set` 两次字符串键哈希（真库里几千个词、十万级 token），现在一次。
+  // 计数那一趟算不出分数：`sdf` 是「这个词一共跨了几个会话」，得等全部会话都走完才定。
+  // 所以够门槛的会话只把「本会话的触碰序 + 计数」拷一份留着（老写法留的是整张 Map，
+  // 拷的规模一样、但更省对象），第二轮再按最终 sdf 打分。
+  // 排名仍按「本会话第一次触碰」的顺序（等于老写法里 tf 的插入序），并列的先后不变。
+  const tid = /* @__PURE__ */ new Map();
+  const tById = [];
+  const cnt = [];
+  const sdf = [];
+  const touched = [];
+  const sessKeys = [];
+  const sessIds = [];
+  const sessCnt = [];
+  for (const [sess, idxs] of bySess) {
+    // [macro-fusion 0.19.0 · F35] 会话内先归一到**规范序**（时间戳 → id），再算「第一次触碰序」。
+    // 原来直接吃传入顺序：同一批条目换个插入顺序，触碰序就换一套，`slice(0, SESS_TOPIC_TERMS)`
+    // 截到的主题词跟着换，注入 docToks 后 df / avgdl 一起漂（probe-rigor R7 量的就是这条：
+    // 「交付」正序 df=40 / 倒序 df=5）。生产里传入顺序本就是写入序，与 (时间, id) 同向，
+    // 所以读数不动；变动只发生在「同毫秒并列」的那一档，那里本来就没有正确的先后。
+    idxs.sort((a, b) => (stampOf(docs[a]) - stampOf(docs[b])) || cmpText(String(docs[a]?.id ?? ''), String(docs[b]?.id ?? '')));
+    // 复位只碰上一圈真的用过的那些词号，不扫全表。
+    for (let k = 0; k < touched.length; k++) cnt[touched[k]] = 0;
+    touched.length = 0;
+    for (const i of idxs) {
+      const toks = docToks[i];
+      for (let k = 0; k < toks.length; k++) {
+        const t = toks[k];
+        let id = tid.get(t);
+        if (id === void 0) {
+          id = tById.length;
+          tid.set(t, id);
+          tById.push(t);
+          cnt.push(0);
+          sdf.push(0);
+        }
+        if (cnt[id] === 0) {
+          sdf[id] += 1;
+          touched.push(id);
+        }
+        cnt[id] += 1;
+      }
+    }
+    if (idxs.length < SESS_TOPIC_MIN) continue;
+    const ids = touched.slice();
+    const cs = new Array(ids.length);
+    for (let k = 0; k < ids.length; k++) cs[k] = cnt[ids[k]];
+    sessKeys.push(sess);
+    sessIds.push(ids);
+    sessCnt.push(cs);
   }
   const out = /* @__PURE__ */ new Map();
-  for (const [sess, idxs] of bySess) {
-    if (idxs.length < SESS_TOPIC_MIN) continue;
-    const tf = /* @__PURE__ */ new Map();
-    for (const i of idxs) for (const t of docToks[i]) tf.set(t, (tf.get(t) ?? 0) + 1);
-    const ranked = [...tf.entries()].filter(([t]) => t.length >= 2 && !EN_STOPWORDS.has(t)).map(([t, f]) => [t, f * Math.log(1 + total / (sessDf.get(t) ?? 1))]).sort((a, b) => b[1] - a[1]).slice(0, SESS_TOPIC_TERMS).map(([t]) => t);
-    if (ranked.length > 0) out.set(sess, ranked);
+  for (let si = 0; si < sessKeys.length; si++) {
+    const ids = sessIds[si];
+    const cs = sessCnt[si];
+    const ranked = [];
+    for (let k = 0; k < ids.length; k++) {
+      const t = tById[ids[k]];
+      if (t.length < 2 || EN_STOPWORDS.has(t)) continue;
+      ranked.push([t, cs[k] * Math.log(1 + total / sdf[ids[k]])]);
+    }
+    // 并列仍按「本会话第一次触碰序」（等于老写法里 tf 的插入序）——触碰序本身已经是规范序了，
+    // 见上面 `idxs.sort(...)`：这样既保住原语义，又不再由语料插入顺序决定。
+    ranked.sort((a, b) => (b[1] - a[1]));
+    const words = ranked.slice(0, SESS_TOPIC_TERMS).map(([t]) => t);
+    if (words.length > 0) out.set(sessKeys[si], words);
   }
   return out.size > 0 ? out : null;
 }
@@ -2326,7 +2990,7 @@ function synMapOf() {
 // [macro-fusion 0.4.0 · P5] 两个来源合流：手工表是种子（管「人已经确定的等价说法」），
 // 共现表是自学习（管「新领域、新术语、新缩写——从来没人告诉过我它们是一回事」）。
 // 第四参 cooc 缺省 null 时，行为与 0.3.0 一字不差：老探针和外部脚本调三个参数照样跑。
-function synExpandOf(qTerms, df, n, cooc, forms) {
+function synExpandOf(qTerms, df, n, cooc, forms, extra) {
   const map = synMapOf();
   const cap = Number.isFinite(n) && n > 0 ? Math.max(1, Math.floor(n * SYN_MAX_DF_RATIO)) : Infinity;
   const out = /* @__PURE__ */ new Map();
@@ -2352,7 +3016,11 @@ function synExpandOf(qTerms, df, n, cooc, forms) {
   for (const t of qTerms) {
     const use = [];
     for (const a of map.get(t) ?? []) push(use, a);
-    if (cooc instanceof Map) {
+    // [macro-fusion 0.6.37 · P1] 明确声明的对照（`A＝B`）比统计共现更可信：这个词在对照表里有对端时，
+    // 共现层让位。两层叠着投会把同域里词汇最全的条目抬到真答案前面——实测纯池换说法 hit@1
+    // 60% 而「关共现」70%，差的那 1 题就是被共现顶上来的（天文「照片一放大就发白」tw08 压 tw03）。
+    const ownBridge = extra instanceof Map ? extra.get(t) : void 0;
+    if (cooc instanceof Map && !(ownBridge !== void 0 && ownBridge.length > 0)) {
       for (const a of cooc.get(t) ?? []) push(use, a);
       // 问句里的碎片先落回整词，再查那个整词的邻居：降糖 → 降糖药 → 二甲双胍。
       if (forms instanceof Map) {
@@ -2363,6 +3031,31 @@ function synExpandOf(qTerms, df, n, cooc, forms) {
       }
     }
     if (use.length > 0) out.set(t, use.slice(0, SYN_MAX_PER_TERM));
+  }
+  // [macro-fusion 0.6.37 · P1] 第六参是「术语对照桥」：库里的 `口语＝术语` 对。这一层不管 fragOk——
+  // 表里存的是整词（二甲双胍），而打分坐标系是碎片（二甲/甲双/双胍），不切碎就一个也命中不了。
+  // 放在最后投，名额（SYN_MAX_PER_TERM）已被手工表与共现表占多少算多少：桥要窄，这层只是补位。
+  if (extra instanceof Map) {
+    for (const t of qTerms) {
+      const use = out.get(t);
+      const list = use === void 0 ? [] : use;
+      let grew = false;
+      for (const a of extra.get(t) ?? []) {
+        if (typeof a !== "string" || a.length === 0) continue;
+        if (list.length >= SYN_MAX_PER_TERM) break;
+        if (usable(a, list)) {
+          list.push(a);
+          grew = true;
+        }
+        for (const f of tokenize(a)) {
+          if (list.length >= SYN_MAX_PER_TERM) break;
+          if (f.length < 2 || f === a || !usable(f, list)) continue;
+          list.push(f);
+          grew = true;
+        }
+      }
+      if (grew && use === void 0) out.set(t, list);
+    }
   }
   return out.size > 0 ? out : null;
 }
@@ -2375,6 +3068,212 @@ var FORM_MERGE_W = 0.5;
 var FORM_RRF_K = 60;
 var KW_TF_W = 0.35;
 var FIELD_KW_W_DEF = 0.6;
+// ═══════════ [macro-fusion 0.6.37 · P1] 术语对照桥：把「口语＝术语」型条目从抢位者改回桥 ═══════════
+// 记忆库里天然长着这种条目：`口语对照：发白＝过曝；小尾巴＝拖线；跟踪跑偏＝极轴误差`。它有两种身份——
+// ①是**桥**：里面有用户嘴里说得出、正文里却写不出的说法，该拿去扩词；②是**答案**：只有在真问
+// 「这词啥意思」时才是。0.6.36 之前引擎只认第二种，于是这类条目一边吸收掉问句里的全部口语词、
+// 一边因为「短而密」拿到最高分，把真答案挤到 2–3 名：`probe-adapt` 冷域换说法 15 问里 13 问的
+// 第一名就是同域的对照条目，hit@1 **0.0%**（hit@3 却有 80%——说明桥通、排序不通）。
+// 挖表不靠人手工枚举（`SYN_GROUPS` 那 18 组是 0.4.0 的老账）：直接扫库里的 `A＝B` / `A=B`，
+// 两侧都短、都真在库里出现才算一对；一条里对表占了正文三成以上的，判「对照型」并降权。
+// 开关：opts.lookupBridge === false 关掉这一层（关掉后与 0.6.36 逐位相同）。
+// 降权系数是量出来的，不是拍的（冷域换说法 10 问，`E:\Temp\cmp\sweep37.mjs`）：
+// 1.0（不降）0% → 0.55 10% → 0.45 20% → 0.35 30% → 0.25 **50%** → 0.15 50% → 0.05 50%。
+// 0.25 之后不再涨，说明剩下的 miss 不是对照条目造成的（是同域词面干扰，留给下一版）；
+// 同词池（15 问）与 `probe-gold` 的照抄/锚点池在整个扫档里一处不动。
+var LOOKUP_PEN_DEF = 0.25;
+var LOOKUP_TYPE_RATIO = 0.35;
+// [macro-fusion 0.19.0 · F34] 「一句话就说完了的对照」也是桥。原来这条降权要求 got.length >= 2，
+// 于是「口语对照：存档＝备份。」这种单对条目**永远不降权**——实测问「存档放在哪个目录」时，
+// 它拿 10.33 分压过真答案 9.78，用户第一眼看到的是词典而不是答案。单对条目正文基本就是
+// 这张对照表（body ≤ 40 字），比多对条目更该当桥，所以按 body 长度另开一道口：
+// 短单对 → 降权；长正文里顺口提一句的（body 长、对端占比低）照旧不降权。
+var LOOKUP_TYPE_BODY = 40;
+// ═══════════ [macro-fusion 0.6.39 · P1] 声明对照的对端与直接词同权：同域词面干扰的根在这里 ═══════════
+// 0.6.37 把对照条目从「答案」降回「桥」，但桥搭好之后**走到对岸的词只拿 0.6 的扩词权重**，
+// 于是「类名命中标题」总能压过「具体术语命中标题」：冷域问 `降糖药第一次吃多少量`，
+// `降糖药调整原则`（md02，库里只有这一条沾「降糖药」且它在标题里）bm25 16.50 压住
+// `二甲双胍起始`（md01，正解，靠 降糖药＝二甲双胍 这一对声明桥命中，标题里就写着 二甲双胍）
+// 的 5.78；问 `星点老是跑偏怎么回事` 同理被 马赛克拼接（正文里出现「星点对齐」）压住。
+// 病根不是「扩词太多」，是**声明桥与直接命中的待遇不对称**——用户亲口说「降糖药」，库里写着
+// 「降糖药＝二甲双胍」，那 二甲双胍 就是这句话的另一种说法，不是「差不多相关」的邻居。
+// 处方两条，都只作用于**声明对照（`A＝B`）**这一层，共现自学习层一个字不动（共现本来就宽，抬权会泛）：
+//   ① `SYN_W_LOOKUP`：声明对端的权重从 synW（默认 0.6）提到 1.0，与直接词平权；
+//   ② `BRIDGE_FIELD`：对端命中落在**标题/关键词**字段时，吃与直接词一样的字段加成
+//      （`fw += FIELD_TITLE_W` / `fw += FIELD_KW_W`）——「这条的中心词就是那个对端」比
+//      「正文里顺带提了一句」强得多，字段加成不该只有直接词能拿。
+// 关掉：`opts.synWLookup`（设 1 恢复旧权重）、`opts.bridgeField === false`（不吃字段加成）。
+var SYN_W_LOOKUP_DEF = 1;
+var BRIDGE_FIELD_DEF = true;
+// 歧义类名的直接命中折扣（见 P2）。0.7 是量出来的：冷域十题 hit@1 0.70 →（0.7）0.90 →（0.5）0.90
+// 且 0.5 会把「同词池」里本来就对的题压低（照抄池 hit@1 1.00 → 0.93），所以取 0.7——够把类名从
+// 「压死人」降到「让位」，又不至于把字面命中当噪声。
+var DECL_DIRECT_W_DEF = 0.7;
+// 单字桥（P4）：只在罕用词上建（df ≤ 8），只给「库里根本没有」的问句词用，权重很低。
+var CHAR_BRIDGE_DF_MAX = 8;
+var CHAR_BRIDGE_W_DEF = 0.3;
+var CHAR_BRIDGE_CAP = 8;
+// 单字桥一行里最多按几个词累加（超过就封顶）：命中多个罕用词才说明「讲的是同一件事」，
+// 但一条靠字面巧合也能撞上三四个，所以封在 best × 3。
+var CHAR_BRIDGE_SUM_CAP = 3;
+// 中心语素桥是「补齐」，不是「硬凑」：问句里大半的词本库根本没有时（光合作用 / 七言绝句），
+// 这件事就是没有，桥不许把它连出个答案来。只在「至少四分之一的词有落点」时开工。
+// 短问句（少到 4 个词以下）不看比例——「缺肥」两个字就是全部，按比例算必然是 0。
+var CHAR_BRIDGE_ANCHOR_RATIO = 0.25;
+var CHAR_BRIDGE_ANCHOR_MIN_TOK = 4;
+// 问句自己在问「这词等于什么」时不降权：这时候对照条目就是标准答案。
+// [macro-fusion 0.19.0 · F39] 补上最常写的一种问法「X 是什么」——原来只认「是什么意思」，
+// 于是「DSH 是什么」把定义条目按 0.25 压掉，答成隔壁那条。`是什么时候 / 是什么时间 / 是什么原因`
+// 问的是时间或缘由，不是定义，用否定前瞻挡掉。
+var LOOKUP_ASK_RE = /(对照|术语|别名|又叫|怎么称呼|叫什么|等于什么|是什么意思|指的是什么|啥意思|是什么(?!时候|时间|日期|原因))/;
+var LOOKUP_PAIR_RE = /([^\s；;，,、。：:（）()＝=]{2,10})[＝=]([^\s；;，,、。：:（）()＝=]{2,10})/g;
+function lookupPairsOf(text) {
+  const out = [];
+  LOOKUP_PAIR_RE.lastIndex = 0;
+  let m;
+  while ((m = LOOKUP_PAIR_RE.exec(text)) !== null) {
+    if (m[1] !== m[2]) out.push([m[1], m[2]]);
+  }
+  return out;
+}
+// [macro-fusion 0.19.0 · F39] `＝` 之外，中文正文里另一种常见对照写法是定义动词：
+// `DeepSeek Harness（简称 DSH）`、`GIL 全称全局解释器锁`、`回滚面 又称 回退面`。
+// 三条边界，都是量出来的（`E:\Temp\f39-alias.mjs`）：
+//   ① 只认 又称 / 又名 / 也叫 / 亦称 / 简称 / 全称(为) / 俗称 这七个动词。**`即` 故意不收**：
+//      「重启即恢复」「改完即生效」在记忆正文里太常见，收了会把两个不相干的词连成桥；
+//   ② 两侧都得是「词」：含 的/了/是/在/和/这/那/会/要 这类功能字的一律不算（「这个版本也叫 X」跳过）；
+//   ③ 单侧最长 24 字（拉丁全称允许空格，`DeepSeek Harness` 要整体进桥，碎片另由 tokenize 拆）。
+var ALIAS_VERB = "(?:又称|又名|也叫|亦称|简称|全称(?:为)?|俗称)";
+var ALIAS_GAP = "[\\s（(]*";
+var ALIAS_TAIL = "[\\s）)]*";
+var ALIAS_DEF_RE = new RegExp("([^\\s；;，,、。：:（）()＝=]{2,12})" + ALIAS_GAP + ALIAS_VERB + "\\s*([^\\s；;，,、。：:（）()＝=]{2,12})", "g");
+var ALIAS_LATIN_RE = new RegExp("([A-Za-z][A-Za-z0-9._-]*(?: [A-Za-z][A-Za-z0-9._-]*){0,3})" + ALIAS_GAP + ALIAS_VERB + ALIAS_TAIL + "\\s*([A-Za-z][A-Za-z0-9._-]*)", "g");
+var ALIAS_STOP_CH = /* @__PURE__ */ new Set("的了是在有和与也就都还很更最不没我你他它这那哪个些么什怎为以对从到被把让使可会能要想说做".split(""));
+function aliasTermOk(s) {
+  if (s.length < 2 || s.length > 24) return false;
+  if (/^[\d._-]+$/.test(s)) return false;
+  for (const ch of s) if (ALIAS_STOP_CH.has(ch)) return false;
+  return true;
+}
+function aliasPairsOf(text) {
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  const push = (a, b) => {
+    if (a === b || !aliasTermOk(a) || !aliasTermOk(b)) return;
+    const key = a < b ? a + "\u0000" + b : b + "\u0000" + a;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push([a, b]);
+  };
+  ALIAS_LATIN_RE.lastIndex = 0;
+  let m;
+  while ((m = ALIAS_LATIN_RE.exec(text)) !== null) push(m[1].trim(), m[2].trim());
+  ALIAS_DEF_RE.lastIndex = 0;
+  while ((m = ALIAS_DEF_RE.exec(text)) !== null) push(m[1], m[2]);
+  return out;
+}
+// 一趟过全库：出「词 → 对端词」的双向桥表，以及「这条是不是对照型」的权重表。
+// 权重表用 Float64Array（热路一次元素读），1 = 不降权。桥表只在扩词侧用，不进覆盖度、不进候选。
+function addBridge(map, key, val, cap) {
+  const max = Number.isFinite(cap) && cap > 0 ? cap : 6;
+  const cur = map.get(key);
+  if (cur === void 0) map.set(key, [val]);
+  else if (cur.length < max && !cur.includes(val)) cur.push(val);
+}
+function buildLookupBridge(docs, n, opts) {
+  const penW = Number.isFinite(opts.lookupPen) && opts.lookupPen >= 0 && opts.lookupPen <= 1 ? opts.lookupPen : LOOKUP_PEN_DEF;
+  const syn = /* @__PURE__ */ new Map();
+  const pen = new Float64Array(n).fill(1);
+  let pairs = 0;
+  let hitDocs = 0;
+  for (let i = 0; i < n; i++) {
+    const d = docs[i];
+    const text = String(d?.title ?? "") + " " + String(d?.content ?? "");
+    const got = lookupPairsOf(text).concat(aliasPairsOf(text));
+    if (got.length === 0) continue;
+    hitDocs += 1;
+    let chars = 0;
+    for (let k = 0; k < got.length; k++) {
+      const a = got[k][0];
+      const b = got[k][1];
+      chars += a.length + b.length;
+      pairs += 1;
+      // 名额按「一条对照表里一个词最多几个对端」算：对端给六个够宽了，再多只是噪声。
+      addBridge(syn, a, b);
+      addBridge(syn, b, a);
+      // 问句进 `synExpandOf` 时是碎片坐标系（降糖/糖药），表里却是整词（降糖药）：碎片也得登记，
+      // 否则这张对表永远查不到。碎片只指向对端，不指向自己那一侧。
+      for (const f of tokenize(a)) if (f !== a && f.length >= 2) addBridge(syn, f, b);
+      for (const f of tokenize(b)) if (f !== b && f.length >= 2) addBridge(syn, f, a);
+    }
+    const body = text.replace(/\s+/g, "").length;
+    // 两道口子都通向「这是术语表不是答案」：多对且对端占比高（chars/body ≥ 0.35），
+    // 或者只有一对但整条正文就这么一句话（body ≤ 40）。后者是 F34 补的——原来它永远进不来。
+    const shortOne = opts.lookupOnePair !== false && got.length === 1 && body <= LOOKUP_TYPE_BODY;
+    if (body > 0 && (shortOne || (got.length >= 2 && chars / body >= LOOKUP_TYPE_RATIO))) pen[i] = penW;
+  }
+  return { syn: syn.size > 0 ? syn : null, pen, pairs, docs: hitDocs };
+}
+// [macro-fusion 0.6.39 · P4] 单字桥：库是两字碎片制的，问句里那种库里根本没有的词（缺肥）本来一个候选
+// 都点不亮。汉字词的可解释单位是字，所以按**罕用单字**拆开落到库里真有的词上（肥 → 氮肥/施肥）。
+// 三条例律：①只收 df ≤ CHAR_BRIDGE_DF_MAX 的词（常用字上的词连成一张网，连了就全是噪声）；
+// ②只给 OOV 问句词用（库里有的词自己有倒排，不需要这层）；③权重 CHAR_BRIDGE_W 只有 0.3，
+// 它负责「让够不着的东西被看见」，不负责「把它推到第一名」。
+function buildCharBridge(docs) {
+  // 候选词只从**关键词**里取，不从倒排的 df 里取。这是 0.6.39 量出来的：倒排是两字碎片制，
+  // 按 df 建表等于把「径的 / 人要 / 份要」这种碎片也当成词，于是「明天北京…」这类
+  // 与库毫无关系的问句也能撞上「径的」拿分，空手闸门整排失效（probe-gold G8 从 10/14 掉到 0/14）。
+  // 关键词是主人自己写的真词（施肥 / 氮肥过量 / 堆肥），落点才对得上。
+  // 只按**词尾字**建表：汉语复合词是「修饰语 + 中心语」，中心语素在尾巴上——
+  // 缺肥↔施肥/氮肥 同类，缺肥↔肥配 不同类。位置不对义就不同，宁可少连。
+  const seen = /* @__PURE__ */ new Map();
+  for (let i = 0; i < docs.length; i++) {
+    const ks = docs[i]?.keywords;
+    if (!Array.isArray(ks)) continue;
+    for (let j = 0; j < ks.length; j++) {
+      const w = String(ks[j]);
+      const len = w.length;
+      if (len < 2 || len > 4) continue;
+      let cjk = true;
+      for (let ci = 0; ci < len; ci++) {
+        if (w.charCodeAt(ci) < 11904) { cjk = false; break; }
+      }
+      if (!cjk) continue;
+      seen.set(w, (seen.get(w) ?? 0) + 1);
+    }
+  }
+  const acc = /* @__PURE__ */ new Map();
+  for (const [w, d] of seen) {
+    if (d > CHAR_BRIDGE_DF_MAX) continue;
+    // 整词在碎片倒排里查不到（「氮肥过量」只有 氮肥/肥过/过量），所以把它的碎片按各自的
+    // 中心语素收下：氮肥挂 肥、过量挂 量。碎片是「真词的碎片」，不是「正文里随便碰上的
+    // 两个字」，落点才对；每个碎片仍然只按自己的词尾字当键，位置不对义就不同。
+    for (let ci = 0; ci + 2 <= w.length; ci++) {
+      const frag = w.slice(ci, ci + 2);
+      const fch = frag[1];
+      let cur = acc.get(fch);
+      if (cur === void 0) { cur = []; acc.set(fch, cur); }
+      let dup = false;
+      for (let qi = 0; qi < cur.length; qi++) if (cur[qi][0] === frag) { dup = true; break; }
+      if (!dup && cur.length < CHAR_BRIDGE_CAP * 3) cur.push([frag, d]);
+    }
+  }
+  const out = /* @__PURE__ */ new Map();
+  for (const [ch, list] of acc) {
+    // 同一个中心语素上的候选按「几条记忆用它」升序取前 CAP 个：越罕用越像「同义的另一种说法」。
+    list.sort((x, y) => x[1] - y[1] || (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0));
+    const keep = [];
+    for (let i = 0; i < list.length && keep.length < CHAR_BRIDGE_CAP; i++) keep.push(list[i][0]);
+    out.set(ch, keep);
+  }
+  return out.size > 0 ? out : null;
+}
+function lookupTypeOf(docs) {
+  const got = buildLookupBridge(docs, docs.length, {});
+  let demoted = 0;
+  for (let i = 0; i < got.pen.length; i++) if (got.pen[i] < 1) demoted += 1;
+  return { pairs: got.pairs, docs: got.docs, demoted, penW: LOOKUP_PEN_DEF };
+}
 function hintWordsOf(hit, query) {
   const raw = hit && hit.keywords;
   let list = [];
@@ -2443,6 +3342,100 @@ function weakNoteOf(hits, opts) {
   return safeKeyed("search.weak", "这次弱命中：{why}。它可能只沾了一两个词，先看正文确认，别直接当结论。{words}要更准就换个词，或者收窄 level / project / days。", { why: whyText, words });
 }
 
+// [macro-memory 0.9.2 · W1] 档号 → 人话。三档语义写进回执图例：强（与榜首同档）/ 中 / 弱。
+// 兜住两头：`-1`（指认 / 主体命中，词分为 0 也算最强证据）归「强」；`≥2` 一律归「弱」
+// （档号上限无界，库大时能到 3、4）。非有限数 / 缺失一律返回空串 = 这一条不给档，
+// 由调用方把整个字段省掉——宁可不给，也不许编一个「强」出来。
+function bandLabelOf(band) {
+  if (typeof band !== "number" || !Number.isFinite(band)) return "";
+  if (band <= 0) return "强";
+  if (band === 1) return "中";
+  return "弱";
+}
+
+// [macro-memory 0.9.2 · W1] 三种「不知道」：空手要说得出**是哪一种空手**。
+//
+// 现状（0.9.2 之前）零命中只有一句话，外加 0.2.51 的「只在某几层里查」与 0.2.123 的闸门说明；
+// 三件完全不同的事被说成同一句「没查到」，读者只能自己猜：
+//
+//   ① `库空`         —— 这个工作区一条记忆都没有（`docs.length === 0`）。用户该做的是**写一条**，
+//                       而不是换词重查。现在回执却在教他换词 / 收窄 level，等于把人往错路上推。
+//   ② `库里没有`     —— 库里有东西，但这个问句的实词**一次都没在库里出现过**（所有实词 df=0）。
+//                       该做的是换词，并给几个库里真实的词当参照。
+//   ③ `有但没排上来` —— 库里有、这个词也出现过，但拿到的那几条全落在弱档（`_band >= 2`），
+//                       或干脆被收口折掉了。该做的是「降低门槛看弱候选」，不是换词。
+//
+// 判据全部来自本次检索已经算过的量（`docs` / 词表 / `_band`），不新增一次全库扫描、不改打分：
+// 这个函数只**描述**发生了什么，一个字节都不影响排出来的结果。
+//
+// `df` 由调用方传进来更好（引擎内部有倒排）；没有就自己数一遍（`tokenize` 归一 + `Set` 去重），
+// 结果与倒排口径一致：一个词出现在**多少条文档**里。
+function verdictOf(docs, query, hits, opts = {}) {
+  const list = Array.isArray(hits) ? hits : [];
+  const docCount = Array.isArray(docs) ? docs.length : 0;
+  const bands = list.map((h) => (typeof h._bandOut === "number" ? h._bandOut : h._band));
+  const bandCounts = { strong: 0, mid: 0, weak: 0, none: 0 };
+  for (const b of bands) {
+    if (typeof b !== "number" || !Number.isFinite(b)) bandCounts.none++;
+    else if (b <= 0) bandCounts.strong++;
+    else if (b === 1) bandCounts.mid++;
+    else bandCounts.weak++;
+  }
+  const dropped = Number(opts.dropped) || 0;
+  const found = list.length + (dropped > 0 ? dropped : 0);
+  // 空手三路里 ② 需要一个「这个词在库里出现过吗」的证据：实词集合与词频。
+  const qTerms = [];
+  {
+    const seen = new Set();
+    for (const t of tokenize(String(query ?? ""))) {
+      if (t.length < 1 || seen.has(t)) continue;
+      if (EN_STOPWORDS.has(t) || CJK_FUNC_WORDS.has(t)) continue;
+      seen.add(t);
+      qTerms.push(t);
+    }
+  }
+  let dfs = opts.df ?? null;
+  if (dfs === null) {
+    dfs = new Map();
+    if (Array.isArray(docs) && qTerms.length > 0) {
+      for (const d of docs) {
+        const hay = new Set(tokenize(`${String(d.title ?? "")} ${String(d.content ?? "")} ${Array.isArray(d.keywords) ? d.keywords.join(" ") : ""} ${String(d.project ?? "")}`));
+        for (const t of qTerms) if (hay.has(t)) dfs.set(t, (dfs.get(t) ?? 0) + 1);
+      }
+    }
+  }
+  const seenTerms = qTerms.filter((t) => (dfs.get(t) ?? 0) > 0);
+  const dfSeen = seenTerms.length;
+  const dfTotal = qTerms.length;
+  // 三条路的分派顺序不能换：先问「库是不是空的」（它对任何问句都成立），
+  // 再问「词出现过吗」（有命中时不成立，所以先判 ①，再判「有没有命中」），最后才是「有但全弱」。
+  //
+  // 第二条要小心「有候选但一条都没进回执」：`found` 算的是 `hits.length + dropped`，
+  // 所以 `dropped>0` 而 `hits` 空 = 全被收口折掉，这仍然是「有但没排上来」（词在库里、
+  // 也排上过候选，只是没进回执），**不是**「库里没有」。只判 `found===0` 会把这一路判成 `ok`
+  // ——那是这版第一次跑探针时 V2b 抓到的真错，记在这里防回归。
+  let kind;
+  if (docCount === 0) kind = "emptyLib";
+  else if (found === 0 && dfSeen === 0) kind = "noSuchWord";
+  // 「拿到手的全是无档条目」不是「有但没排上来」：档号缺失说明这次没算档（调用方没走
+  // bandize / 走了 keepBand），拿它当证据说「这几条很弱」是编的。宁可不给判定，也不许替它下结论。
+  // 所以 notRanked 只认**确实带档且确实弱**（`weak > 0`），`found > 0` 本身不算证据。
+  else if (bandCounts.strong + bandCounts.mid > 0) kind = "ok";
+  else if (bandCounts.weak > 0) kind = "notRanked";
+  // 一条带档的都没有、但回执与候选都空：词在库里出现过（dfSeen>0）就是「没排上来」，
+  // 否则是「库里没有」。dropped>0 归前者——它排上过候选，只是被收口折掉了。
+  // 剩下的最后一种：回执里有条目但一条都没带档（`none>0`）→ 这次没算档，判不了强弱，
+  // 按「有命中」处理（`ok`）——不许因为「没有档」就说人家弱。
+  else if (found === 0 && dropped === 0) kind = dfSeen > 0 ? "notRanked" : "noSuchWord";
+  else if (bandCounts.none > 0) kind = "ok";
+  else kind = "notRanked";
+  const out = { kind, docCount, found, dropped, bandCounts, dfSeen, dfTotal };
+  // 最接近的几个词：只在 ② 里有用，而且必须来自**库里真有**的词——编不出来就留空。
+  if (kind === "noSuchWord" && dfTotal > 0) out.terms = qTerms.slice(0, 4);
+  if (opts.explain === true) out.seenTerms = seenTerms;
+  return out;
+}
+
 // 按证据分档：先按词分排，再从头扫，凡是掉到本档锚点 85% 以下就开新档。
 // 档号升序即证据强度降序；权重只在同档内比较，跨档永远不许越级。
 // [macro-fusion 0.2.165] 回执裁剪的唯一落点：按 band 收口，最少 RESULT_MIN_KEEP 条。
@@ -2462,6 +3455,9 @@ function trimByBand(hits, k, opts = {}) {
     delete h._ident;
     delete h._band;
     delete h._dense;
+    // [macro-memory 0.9.2 · W1] `_bandOut` 故意不在这里删（见 bandize 末尾的说明）：
+    // 它是档位唯一能活到回执层的出口，删了 W1 就白做。`_` 前缀保证它不会自己漏进
+    // 对外回执——回执字段是 `memory_search` 显式列的，多一个键也不会被 toString 带出去。
   }
   // [macro-fusion 0.2.167] 折掉的条数要跟着回执走：0.2.165 那道收口一直在切，
   // 但切完什么都不说——读者只看到「只给了 5 条」，不知道自己还少看了几条，
@@ -2495,16 +3491,252 @@ function trimByBand(hits, k, opts = {}) {
   return out;
 }
 
-function bandize(hits, rawKey) {
-  if (hits.length < 2) return hits;
+// [macro-fusion 0.6.12] 定序只排前 k。
+//
+// 症状（`E:\Temp\cmp\prof012b.mjs` + `--cpu-prof`，10,000 条 / 300 问，单次 `search` 27.4ms）：
+// 三个调用点（`search`、`literalFallback`、`keywordHitScore`）都是「bandize 全量 → 取前 k」，
+// 而 bandize 内部把**全量**排了两遍：先按 `_raw` 排一遍定档（16.5% + 7.7% 采样），
+// 再按 (档, 分数, 时间, id) 排一遍定序（16.1%）——加起来占一次热检索的四成，
+// 全部花在「注定被 trimByBand 的 slice(0, k) 丢掉的那些条目」上。
+//
+// 处方两条，都不改口径：
+//  ① 档位不再挂 Map<对象, 档>：算出来直接写在条目自己身上（`_bandTmp`），定序比较读属性而不是查表。
+//     同一个 Map 在瓶颈里既是 set 热点（bandize 自证 4.9ms）又是 comparator 里的 get 热点。
+//  ② 定序改成**有界堆选前 k**：档位仍按全量算（档是「相对榜首 85%」定义的，跳不掉），
+//     但排序只对入选的 k 条做一次。传入 `limit`（= 调用点接下来要取的 k）时 hits 会被截到 k 条，
+//     与 `trimByBand` 的 `slice(0, want)` / `keepBand` 的 `slice(0, k)` 逐位一致。
+//
+// 为什么截断是安全的：三个调用点在 bandize 之后**只**碰前 k 条（`trimByBand` 里
+// `sliced.length - out.length` 用的也是 min(k, hits.length)），没有任何一处回头读第 k 条以后的东西。
+// 判据 `tools/probe-order.mjs` O1–O8：与「全量排序再取前 k」的参考实现在 500 组随机语料上逐位对拍。
+// [macro-fusion 0.6.13] 定档不再靠「全量对象排序」。
+//
+// 症状（0.6.12 之后复测 `E:\Temp\cmp\prof012b.mjs` + `--cpu-prof`，10,000 条 / 300 问）：
+// bandize 仍占一次热检索的 21.5%，而其中大头是 `hits.slice().sort((a, b) => b[rawKey] - a[rawKey])`
+// 那把**只为定档**的全量排序——为一堆注定进不了前 k 的条目，逐对调比较器、逐对读对象字段。
+//
+// 处方：档号其实只由「排序后的不同 raw 值」决定，于是
+//  ① 把 raw 抄进 `Float64Array`，用 TypedArray 原生 `.sort()`（无比较器、纯数值排序）；
+//  ② 按降序走一遍阈值链（`a_0 = max`、`a_{i+1} = 最大的 < 0.85·a_i`），得到锚点表；
+//  ③ 每条用自己的 v 在锚点表上二分，档号 = 该锚点之后的锚点数（`m - 1 - lo`）——一次 log m 比较，不再排序。
+//
+// 退回路：raw 不是有限非负数（NaN / undefined / 负数）时阈值链「锚点严格下降」的前提不成立
+// （负数时 `0.85·a_i > a_i`），此时退回 `setBandsBySort` 的老全量排序，口径一字不改。
+// 指认（`_ident` / `_subj === 1`）照旧恒 -1 档，且不进阈值链（与老代码 `continue` 同义）。
+//
+// [macro-fusion 0.6.19] 定档不再靠「全量数值排序」。
+//
+// 症状（0.6.18 之后复测 `E:\Temp\cmp\prof012b.mjs` + `--cpu-prof`，10,000 条 / 300 问）：
+// `setBandsByThreshold` 仍占 235.6ms（14.0%），其中 `vals.sort()` 一行独占 **164.9ms**——
+// 锚点链只用到「排序后的不同值」，却先替一万条付一整趟全量排序。
+//
+// 处方：桶计数排序 + 桶内分段，全程不做全量排序。
+//  ① 非负有限 double 的 IEEE 位模式与数值同序，取高 32 位再右移 16 位当桶号：同桶内最坏相差
+//     6.25%，小于 `1 - IMP_BAND = 15%`，于是「同一桶里最多一个锚点，且桶内比该桶最大值小的那些
+//     一律不够档」（0.941·a > 0.85·a）。
+//  ② 计数排序把值按桶号攒进连续区间（桶内不排），再沿桶号从高到低走一趟：每个桶扫自己的分段，
+//     取「< 0.85·上一个锚点」的最大值——那就是下一个锚点。整条链只往下走一趟，所有分段合计 n。
+//  ③ 桶 0（0 与全部次正规数）相对跨度无上界，单独把该段排一遍再走链。
+//
+// 与「`vals.sort()` 后走阈值链」逐位一致：`tools/probe-band.mjs` B1–B6 拿随机语料（含 0、重复值、
+// 次正规数、跨 1e±300 量级）与参考实现逐位对拍；`tools/probe-order.mjs` O1–O8 继续守「定档 + 定序
+// vs 全量参考」。不是小端机器时退回原生排序，口径不变。
+const RAWK_SHIFT = 16;
+const RAWK_NB = 1 << (32 - RAWK_SHIFT);
+// 1.0 的 IEEE 位模式是 0x3FF0000000000000：小端下 byte[7] = 0x3F、byte[6] = 0xF0。
+const RAWK_LE = (() => {
+  const b = new ArrayBuffer(8);
+  const u = new Uint8Array(b);
+  u[6] = 0xf0;
+  u[7] = 0x3f;
+  return new Float64Array(b)[0] === 1;
+})();
+const rawkHist = new Uint32Array(RAWK_NB);
+const rawkBits = new Float64Array(1);
+const rawkBitsU = new Uint32Array(rawkBits.buffer);
+let rawkOut = new Float64Array(0);
+let rawkTail = new Float64Array(0);
+let rawkVals = new Float64Array(0);
+// [macro-fusion 0.6.31] 上一趟碰过的最大的桶号：`rawkHist` 只清这一段（见 `anchorChainOf`）。
+let rawkTopPrev = -1;
+
+/** 值的桶号（高 32 位右移 16 位 → 16 位桶号，桶内最坏相差 6.25%）。 */
+function rawkBucketOf(v) {
+  rawkBits[0] = v;
+  return rawkBitsU[1] >>> RAWK_SHIFT;
+}
+
+/** 排序版阈值链（0.6.12–0.6.18 的做法；小端缺席时仍用它）。 */
+function anchorChainSorted(vals, n) {
+  const anchors = []; // 先降序压进来，再翻成升序给二分用
+  let anchor = -1;
+  for (let i = n - 1; i >= 0; i--) {
+    const v = vals[i];
+    if (anchors.length === 0 || v < IMP_BAND * anchor) {
+      anchors.push(v);
+      anchor = v;
+    }
+  }
+  anchors.reverse();
+  return anchors;
+}
+
+/** 桶计数排序 + 桶内分段求锚点链（与 `anchorChainSorted` 逐位一致，但不做全量排序）。 */
+function anchorChainOf(vals, n) {
+  if (!RAWK_LE) {
+    vals.subarray(0, n).sort(); // 只排前 n 个：rawkVals 是复用缓冲，尾巴上是上一轮的残值
+    return anchorChainSorted(vals, n);
+  }
+  // [macro-fusion 0.6.31] 桶表只清「上一趟真碰过的那段」：`rawkHist` 是 65,536 格，
+  // 老写法每问都整表 `fill(0)`（31.7ms / 3,000 问）再把 65,536 格累加成前缀和（26.4ms）——
+  // 而一趟只碰 `0..top` 这么多桶（top 是这一趟最大的桶号），其余格子本来就是 0。
+  // 清掉上一趟的 `0..rawkTopPrev` 之后，桶表回到「上一趟之前」的全零状态，前缀和也只需走到 `top`。
+  if (rawkTopPrev >= 0) {
+    rawkHist.fill(0, 0, rawkTopPrev + 1);
+    rawkTopPrev = -1;
+  }
+  if (rawkOut.length < n) rawkOut = new Float64Array(n);
+  const out = rawkOut;
+  let top = -1;
+  for (let i = 0; i < n; i++) {
+    const b = rawkBucketOf(vals[i]);
+    rawkHist[b] += 1;
+    if (b > top) top = b;
+  }
+  let sum = 0;
+  for (let b = 0; b <= top; b++) {
+    const c = rawkHist[b];
+    rawkHist[b] = sum;
+    sum += c;
+  }
+  for (let i = 0; i < n; i++) {
+    const v = vals[i];
+    out[rawkHist[rawkBucketOf(v)]++] = v;
+  }
+  // 此刻 rawkHist[b] = 桶 b 的结束位置；桶 b 的区间是 [b === 0 ? 0 : rawkHist[b - 1], rawkHist[b])
+  const desc = [];
+  let anchor = -1;
+  for (let b = top; b >= 0; b--) {
+    const end = rawkHist[b];
+    const begin = b === 0 ? 0 : rawkHist[b - 1];
+    if (begin === end) continue;
+    if (b === 0) {
+      const len = end - begin;
+      if (rawkTail.length < len) rawkTail = new Float64Array(len);
+      for (let i = 0; i < len; i++) rawkTail[i] = out[begin + i];
+      const seg = rawkTail.subarray(0, len);
+      seg.sort();
+      for (let i = len - 1; i >= 0; i--) {
+        const v = seg[i];
+        if (anchor < 0 || v < IMP_BAND * anchor) {
+          desc.push(v);
+          anchor = v;
+        }
+      }
+      continue;
+    }
+    const t = anchor < 0 ? Infinity : IMP_BAND * anchor;
+    let best = -1;
+    for (let i = begin; i < end; i++) {
+      const v = out[i];
+      if (v < t && v > best) best = v;
+    }
+    if (best < 0) continue; // 这一桶全部 ≥ t，没有值能当锚点
+    desc.push(best);
+    anchor = best;
+  }
+  rawkTopPrev = top;
+  desc.reverse();
+  return desc;
+}
+
+function setBandsByThreshold(hits, rawKey) {
+  const total = hits.length;
+  // [macro-fusion 0.6.31] 校验与抄值合成一趟：老写法先整表校一遍（`_ident` / `_subj` / raw 三读），
+  // 再整表抄一遍（又三读）——同一批刚分配好的命中对象要过两次手，第二次全在等内存。
+  // 现在边校验边往 `vals` 里抄，校验失败直接 `return false`（这条路上 `vals` 写得半截也无妨：
+  // 只有 `return true` 之后才有人读它，而 `anchorChainOf` 只认前 `plain` 格）。
+  // 缓冲按 `total` 备而不是按 `plain` 备：`plain === total` 是常态，按 total 备就永远不用二次扩容。
+  if (rawkVals.length < total) rawkVals = new Float64Array(total);
+  const vals = rawkVals;
+  let plain = 0;
+  for (let i = 0; i < total; i++) {
+    const h = hits[i];
+    if (h._ident === true || h._subj === 1) {
+      h._bandTmp = -1;
+      continue;
+    }
+    const r = h[rawKey];
+    if (typeof r !== "number" || !Number.isFinite(r) || r < 0) return false;
+    vals[plain++] = r;
+  }
+  if (plain === 0) return true;
+  const anchors = anchorChainOf(vals, plain); // 逐位同「vals.sort() + 阈值链」，见上方 0.6.19 说明
+  const m = anchors.length;
+  // [macro-fusion 0.6.28] 同分批量：档号是 raw 的纯函数，连着几条 raw 一模一样时只该二分一次。
+  // 老实现每条都从头二分（`mid` / `anchors[mid]` / 比较三件套各一次），而候选里同分的很多
+  // （分数只由少数几个量决定，10,000 条同构语料上大量并列）。一行记忆「上一值的档号」，
+  // 相同就抄，不同才二分——`lastV` 用 -1 当哨兵（非指认的 raw 都是有限非负数）。
+  let lastV = -1;
+  let lastBand = 0;
+  // [macro-fusion 0.6.30] 定档的定位从「每次纯二分」改成「先按比例猜一个下标，再在猜出来的那一半里二分」。
+  // anchors 是升序去重表，raw 与它同源，所以 `(v - anchors[0]) / (anchors[m-1] - anchors[0])` 大体就是
+  // v 在表里的相对位置。猜到的那一格先比一次：`anchors[est] >= v` 说明解在 [0, est]，否则解在 [est+1, m-1]
+  // ——两个区间都由这次比较保证「里面一定有解」，所以区间内二分出来的下标与全量二分逐位相同（band 因此也逐位相同）。
+  // 行级读数（0.6.29 剖面，`setBandsByThreshold` 六行合计 568ms / 9.4%）：`anchors[mid] >= v` 116.1、
+  // 二分循环 101.2、`lo < hi` 99.0、`mid + 1` 89.5——都是「一条候选要走十几轮」的固定梯子。
+  // 分布越平（raw 由少数几个量决定，本来就偏平），猜中率越高；猜偏了也只是区间变大，退回二分，仍然有界。
+  const a0v = anchors[0];
+  const aLv = anchors[m - 1];
+  const spanV = aLv - a0v;
+  const posScale = spanV > 0 ? (m - 1) / spanV : 0;
+  for (let i = 0; i < total; i++) {
+    const h = hits[i];
+    if (h._ident === true || h._subj === 1) continue;
+    const v = h[rawKey];
+    if (v === lastV) {
+      h._bandTmp = lastBand;
+      continue;
+    }
+    let lo;
+    if (!(v > a0v)) lo = 0;
+    else if (v > aLv) lo = m;
+    else {
+      let est = ((v - a0v) * posScale) | 0;
+      if (est > m - 1) est = m - 1;
+      else if (est < 0) est = 0;
+      let loI;
+      let hiI;
+      if (anchors[est] >= v) {
+        loI = 0;
+        hiI = est;
+      } else {
+        loI = est + 1;
+        hiI = m - 1;
+      }
+      while (loI < hiI) {
+        const mid = (loI + hiI) >> 1;
+        if (anchors[mid] >= v) hiI = mid;
+        else loI = mid + 1;
+      }
+      lo = loI;
+    }
+    lastV = v;
+    lastBand = m - 1 - lo;
+    h._bandTmp = lastBand;
+  }
+  return true;
+}
+
+/** 退回路：老的全量对象排序定档（0.6.12 及以前的做法，逐位保留）。 */
+function setBandsBySort(hits, rawKey) {
   const byRaw = hits.slice().sort((a, b) => b[rawKey] - a[rawKey]);
-  const bandOf = new Map();
   let band = -1;
   let anchorRaw = 0;
   for (const h of byRaw) {
     // [macro-fusion 0.2.150] 指认（问的正是这条 id）是最强证据形态，词分为 0 也不许被扫到最后一档。
     if (h._ident === true || h._subj === 1) {
-      bandOf.set(h, -1);
+      h._bandTmp = -1;
       continue;
     }
     const r = h[rawKey];
@@ -2512,11 +3744,191 @@ function bandize(hits, rawKey) {
       band += 1;
       anchorRaw = r;
     }
-    bandOf.set(h, band);
+    h._bandTmp = band;
   }
-  for (const [h, b] of bandOf) { h._band = b; if (h.explain !== void 0) h.explain.band = b; }
-  hits.sort((a, b) => (bandOf.get(a) - bandOf.get(b)) || (b.score - a.score));
+}
+
+function bandize(hits, rawKey, limit = Infinity, opts = {}) {
+  // [macro-memory 0.17.0 · W3] 这个函数**不吃** `expose`：档位照算，`_band` / `_bandOut`
+  // 一个不少（见末尾那段注释）。露出面在「读出」的两个点切（hits 序列化 / render 头行）。
+  // 签名里保留 `opts.expose` 只是让老调用点不必改参数形状——本函数不读它。
+  const total = hits.length;
+  if (total < 2) return hits;
+  if (!setBandsByThreshold(hits, rawKey)) setBandsBySort(hits, rawKey);
+  // [macro-fusion 0.6.3] 并列时不许「谁先进语料谁在前」：同一问句在两种插入顺序下会给出两套前十，
+  // 而 docs 的顺序在生产里是存储层给的（更新会改 rowid、VACUUM/分页会改顺序），于是「同一问句同一答案」
+  // 这条产品承诺就不成立，所有对外读数也变成「抽到的那一次」。定序改成 分档 → 分数 → 记忆更新得更晚的
+  // 在前 → id 字典序，四个键全是数据本身的属性，与语料顺序无关（`probe-determinism` 钉住）。
+  const orderOf = (a, b) => (a._bandTmp - b._bandTmp) || (b.score - a.score) ||
+    (stampOf(a) < stampOf(b) ? 1 : stampOf(a) > stampOf(b) ? -1 : 0) || cmpText(a.id, b.id);
+  // limit<=0 不许走有界路：`trimByBand` 在 k<=0 时 want=hits.length，等于要全序。
+  const want = Number.isFinite(limit) && limit > 0 ? Math.round(limit) : total;
+  if (want >= total) {
+    hits.sort(orderOf);
+  } else {
+    // 有界堆：根是「当前入选里最差」的那条（orderOf 更大 = 更靠后）。
+    const heap = [];
+    const swap = (i, j) => { const t = heap[i]; heap[i] = heap[j]; heap[j] = t; };
+    const siftUp = (i) => {
+      while (i > 0) {
+        const p = (i - 1) >> 1;
+        if (orderOf(heap[i], heap[p]) <= 0) break;
+        swap(i, p);
+        i = p;
+      }
+    };
+    const siftDown = (i) => {
+      for (;;) {
+        const l = i * 2 + 1;
+        if (l >= heap.length) break;
+        const r = l + 1;
+        let m = i;
+        if (orderOf(heap[l], heap[m]) > 0) m = l;
+        if (r < heap.length && orderOf(heap[r], heap[m]) > 0) m = r;
+        if (m === i) break;
+        swap(i, m);
+        i = m;
+      }
+    };
+    for (const h of hits) {
+      if (heap.length < want) {
+        heap.push(h);
+        siftUp(heap.length - 1);
+      } else if (orderOf(h, heap[0]) < 0) {
+        heap[0] = h;
+        siftDown(0);
+      }
+    }
+    heap.sort(orderOf);
+    hits.length = heap.length;
+    for (let i = 0; i < heap.length; i++) hits[i] = heap[i];
+  }
+  const kept = hits.length;
+  for (let i = 0; i < kept; i++) {
+    const h = hits[i];
+    h._band = h._bandTmp;
+    if (h.explain !== void 0) h.explain.band = h._band;
+    // [macro-memory 0.9.2 · W1] 档位得有一条活到回执层的路。
+    // `trimByBand`（下面 :2839 附近）出口会把 `_raw` / `_ident` / `_band` 一并删掉——那是内部字段，
+    // 该删。问题是档位本身是用户要看的：实测 `search(keepBand:false)` 与 `searchHybrid(...)` 两条路
+    // 回来的 hit 上 `_band` 全是 undefined，唯一活到序列化的是 `explain.band`，而 explain 只在
+    // explain=true 时才存在。于是另开一条不参与裁剪的出口 `_bandOut`，只在 bandize 这一处写。
+    // 键名带 `_` 前缀是内部约定（不进对外回执的字段表），回执层由 `memory_search` 显式取用。
+    //
+    // [macro-memory 0.17.0 · W3] 露出面开关：`bandExpose:false` **不在这里切**。
+    //
+    // 第一次实现时把这一行写成 `if (expose) h._bandOut = h._band;`，探针 S3c/S3e 当场抓住：
+    // 关掉之后 `verdictOf` 数出 `{strong:0,mid:0,weak:0,none:3}`——因为 `trimByBand` 在上一站
+    // 就把 `_band` 删了（那行注释写得很清楚），`verdictOf` 的 `typeof h._bandOut === "number"
+    // ? h._bandOut : h._band` 兜底实际上**只依赖 `_bandOut`**。切在这里等于把「算档」一起关了：
+    // 第三种「不知道」（有命中但全在弱档）会退化成 `ok`，空手判定失去地基。
+    //
+    // 所以 `_bandOut` 是**判据载体**，无条件都写；`expose` 只在两个「读出」的点生效：
+    // ① `memory_search` 序列化 hits 时的 `band` 字段；② render 头行里的 `· 强/中/弱`。
+    // 这也是本仓一以贯之的那条：回滚开关要切在「读出」一侧，不切「算出」一侧。
+    h._bandOut = h._band;
+    delete h._bandTmp;
+  }
   return hits;
+}
+
+// [macro-memory 0.17.0 · W3] 空手判定的绝对分线（硬闸）——**判据只有这一份**。
+//
+// `memory_search` 工具与纯函数 `search()` 都调它，两处不许各写一套：计划 §1.4 要求
+// `--guard=on/off` 两档各跑一次 LoCoMo，而 bench 走的是 `Meow.search`（不进工具层），
+// 判据若在工具里，量化就量不到——那正是「只报开着那一档」的另一种写法。
+//
+// 为什么要有这一刀：`verdictOf` 只认「有档且弱」，可实测里最脏的不是弱档，是**噪音命中**——
+// 152 道与库无关的题里有 19 道能撞上候选（133 道本来就零命中，verdictOf 已经处理了），
+// 这 19 道的首分从 1.42 排到 4.85，全靠「沾了一两个常见词」挤进回执，档位还可能是「强」。
+// 让它们过闸，读者拿到的就是「找到 3 条」，而这三条没有一条答得上问题。
+//
+// 阈值怎么来的（`docs/INTERNAL.md` §9.302 记着完整读数）：同一份 40 条语料、192 道题上
+// 把三套判据 × 十档线全跑了一遍：
+//   · 判据 A（只看首分）线 5.0 → 负题 19/19 全拦，但正题误切 4 道
+//     （2.81 maskNonCode / 3.28 基线宽裕系数 / 4.30 快照留几份 / 5.73 写盘前做什么，全是真答案）；
+//   · 判据 B（首分低且首条非强档）/ C（首条无档且首分低）读数**完全一样**，
+//     线 5.5 → 正题误切 1 道、负题拦下 9/19。
+// 也就是说「强档」不代表真相关：负题 9 条噪音是强档（相机光圈 1.45 / 汇率 1.45 / 雪花 1.56 /
+// 火星 2.08 / 身份证 2.45 / 衣服缩水 2.51 / 海浪 2.60 / 极光 2.77 / 北极熊 3.52 / 彩虹 3.59），
+// 正题低端也有强档（2.81/3.28/4.30）。所以取 **判据 C**：优先保正题（宁可少拦，不可错切真答案），
+// 线画 **5.5**——被切掉的那 1 道是「多久换一次气」1.48，本来就是弱匹配；漏过的仍走 `notRanked` 文告。
+//
+// 顺带记一笔反直觉的事实：`bandize` 在 `hits.length < 2` 时直接返回，所以**高分也可能无档**
+// （「潮汐表怎么看高低潮」14.58 分、`none:1`），判据 C 的「无档」不必然等于「低分」——
+// 两个条件必须同时成立才判空，这是它误伤率低的原因。
+const EMPTY_GUARD_FLOOR = 5.5;
+
+/** 一档命中的档号：`_bandOut` 优先（`trimByBand` 会删 `_band`，见 bandize 尾注），退到 `_band`。 */
+function bandNoOf(h) {
+  if (h === null || h === void 0) return void 0;
+  return h._bandOut === void 0 ? h._band : h._bandOut;
+}
+
+/**
+ * 这一问该不该当空手（纯判据，不碰输入）。
+ *
+ * @returns {{fires: boolean, top: number, floor: number}} `top` 是首条分数（没有命中时 0）。
+ *
+ * 三条自我保护：
+ *  ① `floor <= 0` 时整刀不生效（等于关）；
+ *  ② 首条必须**没有档位**（`bandLabelOf` 空）才算「沾了个词」；有档就说明 `bandize` 认过它，
+ *     交给下游 `notRanked` / `weakNote` 去说，不在这里硬切；
+ *  ③ 判据只读分数与档位，不改任何一条（清零由调用方做）。
+ */
+function emptyGuardFires(hits, opts = {}) {
+  const floor = Number.isFinite(opts.floor) ? opts.floor : EMPTY_GUARD_FLOOR;
+  const top = Array.isArray(hits) && hits.length > 0 ? hits[0] : null;
+  const score = top === null ? 0 : Number(top.score);
+  if (!(opts.on === true) || !(floor > 0) || top === null) return { fires: false, top: score, floor };
+  const band = bandNoOf(top);
+  const bare = typeof band !== "number" && bandLabelOf(band) === "";
+  return { fires: Number.isFinite(score) && score < floor && bare, top: score, floor };
+}
+
+/** 两条记忆谁排前面：更新得更晚的在前，同刻按 id 自然序（下标版，给只拿得到 docs 下标的排序用）。 */
+function laterFirst(docs, x, y) {
+  const sx = stampOf(docs[x]);
+  const sy = stampOf(docs[y]);
+  if (sx !== sy) return sx > sy ? -1 : 1;
+  return cmpText(docs[x].id, docs[y].id);
+}
+
+/** 记忆的「更新时刻」按毫秒数比：数字原样、ISO 字符串解析、其余算 0（缺字段的共同起跑线）。 */
+function stampOf(h) {
+  const v = h === null || h === void 0 ? void 0 : h.updated_at;
+  if (typeof v === "number") return Number.isFinite(v) ? v : 0;
+  if (typeof v === "string" && v !== "") {
+    const t = Date.parse(v);
+    return Number.isFinite(t) ? t : 0;
+  }
+  return 0;
+}
+
+/** 字典序比较：按码元，不按 locale（locale 会随机器变，定序也就跟着变）；数字段按数值比，
+ *  这样 `D1:2` 排在 `D1:10` 前面——纯码元序会把 10 排到 2 前面，与「时间先后」正好相反。 */
+function cmpText(a, b) {
+  const x = a === null || a === void 0 ? "" : String(a);
+  const y = b === null || b === void 0 ? "" : String(b);
+  if (x === y) return 0;
+  const xa = x.match(/\d+|\D+/g) ?? [];
+  const ya = y.match(/\d+|\D+/g) ?? [];
+  for (let i = 0; i < Math.min(xa.length, ya.length); i++) {
+    const p = xa[i];
+    const q = ya[i];
+    if (p === q) continue;
+    const pd = p.charCodeAt(0) >= 48 && p.charCodeAt(0) <= 57;
+    const qd = q.charCodeAt(0) >= 48 && q.charCodeAt(0) <= 57;
+    if (pd && qd) {
+      const pn = Number(p);
+      const qn = Number(q);
+      if (pn !== qn) return pn < qn ? -1 : 1;
+      if (p.length !== q.length) return p.length < q.length ? -1 : 1;
+      continue;
+    }
+    return p < q ? -1 : 1;
+  }
+  return xa.length === ya.length ? 0 : xa.length < ya.length ? -1 : 1;
 }
 var IDENT_RES = [
   /[A-Za-z]:\\[^\s，。；、）)\]】]+/g,
@@ -2565,13 +3977,42 @@ function verbatimOf(idents, hay) {
   }
   return { ratio: idents.length === 0 ? 0 : Math.min(1, sum / idents.length), matched };
 }
-function verbatimInputs(query, docs, opts, textOf) {
-  const idents = opts.verbatim === false ? [] : identsOf(query);
+// [macro-fusion 0.6.11] 「库里有什么」的那一半，不该每问一次重拼一遍。
+// 读数（`E:\Temp\cmp\scale011.mjs` / `scale011b.mjs`，660 / 2,000 / 5,000 / 10,000 条同构语料）：
+// 问句里带标识符时（英文问句基本都带），原样匹配通道占一次热检索的 **35.7% / 50.6% / 42.7% / 42.9%**；
+// 这一块里「逐条拼 haystack + toLowerCase」占 **5.78ms / 10.49ms ≈ 55%**，真正的逐条比标识符只要 0.51ms。
+// 也就是钱全花在「把每条记忆重新拼成一个字符串」——而这件事跟问什么毫无关系，只跟库有什么有关，
+// 它本来就该跟切词表、倒排表一起待在索引里。
+// 三条命门（和 0.6.10 同一个道理，但落点不同）：
+//   ① haystack 只由「这条记忆的字段」决定：id + project + docText（标题/正文/关键词），全小写。
+//   ② 它待在索引里，就必须被签名覆盖：project 原先不在签名里——这是 0.6.10 没暴露的洞，
+//      因为老实现每问现拼所以看不出来，一旦搬进索引，「改 project 不重建」就成了拿旧串答新库。
+//   ③ 懒建 + 记账：没有标识符的问句一条 haystack 都不许建（中文问句占绝大多数），
+//      有标识符时只建真正参与比较的条目，且同一张库连问多次只付一次钱。
+const verbStats = { calls: 0, built: 0, reused: 0 };
+function verbatimHayStats() {
+  return { ...verbStats };
+}
+function resetVerbatimHayStats() {
+  verbStats.calls = 0;
+  verbStats.built = 0;
+  verbStats.reused = 0;
+}
+function verbatimInputs(query, docs, opts, textOf, hayFor = null, identsIn = null) {
+  verbStats.calls++;
+  const idents = identsIn ?? (opts.verbatim === false ? [] : identsOf(query));
   return {
     idents,
-    verbHay: idents.length === 0 ? null : docs.map((d) => textOf(d).toLowerCase()),
-    rawVerbatim: docs.map(() => null),
-    subjRatio: docs.map(() => 0)
+    // 语义与老实现逐字相同（`docs.map((d) => textOf(d).toLowerCase())` 的下标版）：
+    // 给了 `hayFor`（索引里的懒建访问器）就用它，否则退回现拼——keywordHitScore 走的就是后者，
+    // 它的 haystack 少 id/project、只含标题/正文/关键词。
+    hayOf: idents.length === 0 ? null : (hayFor ?? ((di) => textOf(docs[di]).toLowerCase())),
+    // [macro-fusion 0.6.30] 这两张账是「每问一次、按库的大小铺一遍」的：`docs.map(() => null)` 与
+    // `docs.map(() => 0)` 各自要走一遍 map 回调（10,000 条 = 20,000 次闭包调用，行级读数 262.3ms / 4.1%），
+    // 而它们要的只是一张铺满同值的定长表。`new Array(n).fill(v)` 是同值铺表的原生快路：结果逐位相同
+    // （同样的长度、同样的下标、同样的 `null` / `0`），只是不再为每个下标调一次函数。
+    rawVerbatim: new Array(docs.length).fill(null),
+    subjRatio: new Array(docs.length).fill(0)
   };
 }
 // [macro-fusion 0.2.153] 检索的固定开销：以前每问一次就把整库重新切一遍词、重建 tf/df——
@@ -2580,34 +4021,199 @@ function verbatimInputs(query, docs, opts, textOf) {
 // 所以把「跟问句无关的那一半」提出来做成一张索引：同一次会话里连问五个问题，
 // 只该付一次切词的钱。索引带签名（条数 + 每条 id/更新时间/正文长度的哈希），
 // 签名不对就重建——宁可多花 30ms，也不许拿旧表答新库。
-function indexSignature(docs) {
+//
+// [macro-fusion 0.6.10] 签名自己也要记账：签名是**每问一次**都要算的固定开销，
+// 而它算的东西（「库还是不是上一张库」）绝大多数时候答案是「没变」。
+// 实测（660 / 2,000 / 5,000 / 10,000 条同构语料，`E:\Temp\cmp\scale010.mjs`）：
+// 签名占一次热检索的 **28.8%–30.6%**，且随条数线性涨（0.96 / 2.84 / 7.04 / 14.16ms）。
+// 钱花在两处：①每条都要切头 40、切尾 40、把关键词 join 成串——三次分配；
+// ②逐字符 Math.imul 的 FNV 混算。既然「同一条记忆、字段没动」就该给出同一个数，
+// 那就按**条**记账：WeakMap 以 doc 对象为键，存「上次算出的条级哈希 + 参与计算的字段快照」，
+// 下次来先做值比较（字符串 === 在原生侧是 memcmp，比 JS 逐字符混算便宜一个量级），
+// 全等就直接复用条级哈希。三条命门：
+//   ① 比较的必须是**值**不是对象身份：同一对象就地改 content / 就地改 keywords 数组，
+//      对象还是那个对象，值已经变了——签名必须跟着变，否则「拿旧表答新库」。
+//   ② 条级哈希必须**与外部状态无关**才能缓存：老实现把每条一路 XOR/imul 进同一个滚动值里，
+//      同一条的贡献随「前面有谁」变化，天然不可缓存。改成「每条先算自己的 32 位哈希，
+//      再折进总账」，条级值就只由这条自己决定。
+//   ③ 不参与缓存的形状（字段是对象、keywords 元素不是标量）走直算路径：缓存只许接
+//      「值比较就能判断有没有变」的条目，判不了就别猜。
+const SIG_DOC_CACHE = new WeakMap();
+const sigStats = { calls: 0, hashed: 0, reused: 0, rebuilt: 0 };
+function indexSignatureStats() {
+  return { ...sigStats };
+}
+function resetIndexSignatureStats() {
+  sigStats.calls = 0;
+  sigStats.hashed = 0;
+  sigStats.reused = 0;
+  sigStats.rebuilt = 0;
+}
+function sigPrim(v) {
+  const t = typeof v;
+  return v === null || v === undefined || t === 'string' || t === 'number' || t === 'boolean';
+}
+// [macro-fusion 0.6.27] 混算提成模块级纯函数、首尾各 40 字按区间直接混：
+// 老写法每条都要现造两只闭包（put / sep），content 的首尾还要各 `slice` 出一只临时串。
+// 一万条 = 两万只闭包 + 两万只临时串，全落在 GC 账上。算术一位没动（FNV 同乘同异或）。
+function sigMixStr(h, s) {
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h;
+}
+function sigMixRange(h, s, from, to) {
+  for (let i = from; i < to; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h;
+}
+function sigSep(h) {
+  h ^= 0x7c;
+  return Math.imul(h, 16777619) >>> 0;
+}
+// 条级哈希：字段、顺序、分隔符与 0.2.153 那版逐字相同（探针拿参考实现横比），只是不再共享滚动值。
+function sigDocHash(d, kw) {
   let h = 2166136261 >>> 0;
-  const mix = (x) => {
-    const str = String(x ?? '');
-    for (let i = 0; i < str.length; i++) {
-      h ^= str.charCodeAt(i);
+  // 只看长度会把「同一秒内等长改写」当成同一张库：字数一样、头尾一动就漏。
+  // 取「长度 + 头 40 + 尾 40 + 标题全文 + 关键词全文 + 会话」——比全量哈希便宜一个量级，
+  // 又把「等长改写」压到几乎不可能（真要撞上，得同时保住字数、首尾 80 字与标题关键词）。
+  h = sigSep(sigMixStr(h, String(d?.id ?? '')));
+  h = sigSep(sigMixStr(h, String(d?.updated_at ?? d?.updatedAt ?? '')));
+  const content = String(d?.content ?? '');
+  h = sigSep(sigMixStr(h, String(content.length)));
+  h = sigSep(sigMixRange(h, content, 0, content.length < 40 ? content.length : 40));
+  h = sigSep(sigMixRange(h, content, content.length < 40 ? 0 : content.length - 40, content.length));
+  h = sigSep(sigMixStr(h, String(d?.title ?? '')));
+  // [macro-fusion 0.6.6] 关键词也走 kwList：字符串形态的词表换了内容同样是「另一张库」，
+  // 只认数组会让「逗号串被改写」漏过签名、拿旧索引答新库。
+  for (let i = 0; i < kw.length; i++) {
+    if (i > 0) h = sigMixStr(h, '\u0001');
+    h = sigMixStr(h, String(kw[i] ?? ''));
+  }
+  h = sigSep(h);
+  h = sigSep(sigMixStr(h, String(d?.source_session ?? '')));
+  // [macro-fusion 0.6.11] project 也进签名：它不进切词表，但进「原样匹配」那份 haystack。
+  // 索引里存了 haystack 之后，project 一改而签名不变，就等于拿旧 haystack 答新库
+  // （探针 `probe-verbatim` V4 就是拿这一条当红样本：去掉这行立刻红）。
+  h = sigSep(sigMixStr(h, String(d?.project ?? '')));
+  return h >>> 0;
+}
+function sigKwSame(raw, store) {
+  if (Array.isArray(raw)) {
+    if (!Array.isArray(store)) return false;
+    if (raw.length !== store.length) return false;
+    for (let i = 0; i < raw.length; i++) if (raw[i] !== store[i]) return false;
+    return true;
+  }
+  return raw === store;
+}
+function sigDocOf(d) {
+  sigStats.hashed++;
+  const obj = d !== null && typeof d === 'object';
+  const cacheable = obj && sigPrim(d.id) && sigPrim(d.updated_at) && sigPrim(d.updatedAt) &&
+    sigPrim(d.content) && sigPrim(d.title) && sigPrim(d.source_session) && sigPrim(d.project);
+  if (!cacheable) {
+    sigStats.rebuilt++;
+    return sigDocHash(d, kwList(d));
+  }
+  // 关键词元素也得是标量才敢缓存：元素是对象时 String() 可能随它自己的状态变，值比较判不出来。
+  const rawKw = d.keywords;
+  const kwOk = Array.isArray(rawKw) ? rawKw.every(sigPrim) : sigPrim(rawKw);
+  const prev = kwOk ? SIG_DOC_CACHE.get(d) : void 0;
+  if (prev !== void 0 && prev.id === d.id && prev.u1 === d.updated_at && prev.u2 === d.updatedAt &&
+      prev.c === d.content && prev.t === d.title && prev.s === d.source_session && prev.p === d.project &&
+      prev.kwOk === kwOk && sigKwSame(rawKw, prev.kw)) {
+    sigStats.reused++;
+    return prev.h;
+  }
+  const kw = kwList(d);
+  const h = sigDocHash(d, kw);
+  sigStats.rebuilt++;
+  if (!kwOk) return h;
+  SIG_DOC_CACHE.set(d, {
+    id: d.id, u1: d.updated_at, u2: d.updatedAt, c: d.content, t: d.title, s: d.source_session, p: d.project,
+    kwOk, kw: Array.isArray(rawKw) ? rawKw.slice() : rawKw, h
+  });
+  return h;
+}
+// [macro-fusion 0.6.20] 条级哈希的对齐行缓存：同一张库连问 N 个问题，不要再走 N 遍 WeakMap。
+// 病根：`sigDocOf` 占热检索采样 17.4%（10,000 条 × 每问一遍），其中大头是「每条一次 WeakMap.get」
+// ——键是文档对象，10,000 条就是 10,000 次哈希表查找，而同一个数组第 2 次进来时这些位置一模一样。
+// 处方：按「数组下标」对齐的侧表（`new Array(n)`），行里存的就是 `SIG_DOC_CACHE` 里那份条级记录；
+// 校验还是逐字段比（id / updated_at / updatedAt / content / title / source_session / project / 关键词），
+// 只是把「查表」换成「按下标取」。
+// 三条不许省的：
+//   ① 只有**同一个数组**第 2 次进来才铺行（`visits >= 2`）。调用方每次新建数组时（真库里很常见），
+//      多铺一张 10,000 格的空表纯属反过来变慢，所以首次访问只记一格计数、不分配。
+//   ② 行缓存不放过任何一条不该缓存的：非标量字段、关键词元素不是标量的条目，行里留空、照旧现算，
+//      计数（hashed / reused / rebuilt）与不带行缓存时逐次相同——`verify.mjs` 钉着 calls 2 / 复用 1 / 重算 1。
+//   ③ 合并顺序必须与原来逐条异或的顺序一致（行缓存只换「取值方式」，不换顺序），否则签名会变，
+//      `probe-signature` 与索引缓存的键一起崩。
+const SIG_ROW_CACHE = new WeakMap();
+function sigRowFor(docs, n) {
+  let slot = SIG_ROW_CACHE.get(docs);
+  if (slot === void 0 || slot.n !== n) {
+    slot = { n, visits: 0, row: null };
+    SIG_ROW_CACHE.set(docs, slot);
+  }
+  slot.visits++;
+  if (slot.row === null && slot.visits >= 2) slot.row = new Array(n);
+  return slot;
+}
+// 行命中时计数与 `sigDocOf` 完全同口径：hashed++（每条都算一次）+ reused++（复用上次的哈希）。
+function sigDocOfRow(row, i, d) {
+  const e = row[i];
+  // 非对象的 d 一律照旧现算：条级记录只对「字段全是标量的对象」才有意义，
+  // 拿 undefined 互相比会把两条形状完全不同的脏值认成同一条。
+  if (e !== void 0 && d !== null && typeof d === 'object' &&
+      e.id === d.id && e.u1 === d.updated_at && e.u2 === d.updatedAt &&
+      e.c === d.content && e.t === d.title && e.s === d.source_session && e.p === d.project &&
+      sigKwSame(d.keywords, e.kw)) {
+    sigStats.hashed++;
+    sigStats.reused++;
+    return e.h;
+  }
+  const h = sigDocOf(d);
+  const fresh = d !== null && typeof d === 'object' ? SIG_DOC_CACHE.get(d) : void 0;
+  row[i] = fresh === void 0 ? void 0 : fresh;
+  return h;
+}
+function indexSignature(docs) {
+  sigStats.calls++;
+  const n = docs.length;
+  // [macro-fusion 0.6.36] 盖章快路：稳定数组的签名版本这一趟没动过，就说明 10,000 格的内容一格都没变，
+  // 上一趟算出来的签名逐字有效，直接还回去——不比字段，也不混一遍哈希（1.0ms/问 → 一次查表）。
+  let seal = null;
+  if (Array.isArray(docs)) {
+    seal = DOCS_SEAL.get(docs);
+    if (seal !== void 0 && seal.n === n && seal.sig !== '' && seal.sigVer === seal.ver) {
+      sigSealStats.hit += 1;
+      return seal.sig;
+    }
+    sigSealStats.miss += 1;
+  }
+  let h = 2166136261 >>> 0;
+  h ^= n;
+  h = Math.imul(h, 16777619) >>> 0;
+  if (Array.isArray(docs)) {
+    const row = sigRowFor(docs, n).row;
+    for (let i = 0; i < n; i++) {
+      h ^= row === null ? sigDocOf(docs[i]) : sigDocOfRow(row, i, docs[i]);
       h = Math.imul(h, 16777619) >>> 0;
     }
-    h ^= 0x7c;
-    h = Math.imul(h, 16777619) >>> 0;
-  };
-  h ^= docs.length;
-  h = Math.imul(h, 16777619) >>> 0;
-  for (const d of docs) {
-    mix(d?.id);
-    mix(d?.updated_at ?? d?.updatedAt ?? '');
-    // 只看长度会把「同一秒内等长改写」当成同一张库：字数一样、头尾一动就漏。
-    // 取「长度 + 头 40 + 尾 40 + 标题全文 + 关键词全文 + 会话」——比全量哈希便宜一个量级，
-    // 又把「等长改写」压到几乎不可能（真要撞上，得同时保住字数、首尾 80 字与标题关键词）。
-    const content = String(d?.content ?? '');
-    mix(content.length);
-    mix(content.slice(0, 40));
-    mix(content.slice(-40));
-    mix(String(d?.title ?? ''));
-    mix(Array.isArray(d?.keywords) ? d.keywords.join('\u0001') : -1);
-    mix(d?.source_session);
+    const out = `${n}:${h >>> 0}`;
+    // 算完把章续上：签名版本记成「算的时候看到的那个版本」，下一趟没内容变化就地命中。
+    if (seal !== void 0) { seal.n = n; seal.sig = out; seal.sigVer = seal.ver; }
+    return out;
   }
-  return `${docs.length}:${h >>> 0}`;
+  for (const d of docs) {
+    h ^= sigDocOf(d);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return `${n}:${h >>> 0}`;
 }
 
 // [macro-fusion 0.4.0 · P5] 自学习扩词：等价说法不再只靠手工表。
@@ -2721,37 +4327,87 @@ function buildCoocSyn(docs, n, opts) {
   // 混在一张表里按比例排序的话，项目层的词会把同条层的桥词挤出前六——实测宽池换说法因此从
   // 14/14 掉回 13/14（救回来的那一题正是被项目层顶掉的）。
   const projPairs = new Map();
+  // [macro-fusion 0.6.23] 「共享汉字」按词对只算一次：同一个词对在项目层会被访问上万次
+  // （每个同项目文档都要为它重跑两条正则 + 逐字符包含），而它只由 (a, b) 决定、且是对称的。
+  // 记忆表只存布尔，「降权值」仍由调用点的基数决定（同条层 2、项目层 1），所以两层的打分不变。
+  // [macro-fusion 0.6.26] 这一层内部的键一律换成整数词号：同一个词对要回表上万次，字符串键每次
+  // 都得按内容哈希一遍，而词号是整数，Map 直接按数值取。词号按「第一次出现」的顺序发（遍历顺序
+  // 与老写法一致），输出那一刻再换回原词，所以键的插入序与老写法逐位相同。
+  const wid = new Map();
+  const wById = [];
+  const idOf = (w) => {
+    let id = wid.get(w);
+    if (id === void 0) {
+      id = wById.length;
+      wid.set(w, id);
+      wById.push(w);
+    }
+    return id;
+  };
+  // 共享汉字记忆表：a 那一行在一整圈内层循环里被查上千次，回表只该回一次（0.6.23 的按词记忆、
+  // 0.6.26 的按行提表，防的是同一笔钱的两截）。
+  const hanMemo = [];
+  const hanRow = (a) => {
+    let row = hanMemo[a];
+    if (row === void 0) {
+      row = /* @__PURE__ */ new Map();
+      hanMemo[a] = row;
+    }
+    return row;
+  };
+  const hanHas = (row, a, b) => {
+    let got = row.get(b);
+    if (got === void 0) {
+      got = coocShareHan(wById[a], wById[b]);
+      row.set(b, got);
+    }
+    return got;
+  };
   const bumpIn = (map, a, b, w) => {
     const cur = map.get(a);
     if (cur === void 0) map.set(a, /* @__PURE__ */ new Map([[b, w]]));
     else cur.set(b, (cur.get(b) ?? 0) + w);
   };
   const pairUp = (list, w) => {
-    for (let i = 0; i < list.length; i++) {
-      for (let j = i + 1; j < list.length; j++) {
-        const a = list[i];
+    const ln = list.length;
+    for (let i = 0; i < ln; i++) {
+      const a = list[i];
+      // [macro-fusion 0.6.25] a 这一行在这个内层循环里要被写 ln-1 次，回表取行只该取一次
+      // （与 0.6.23 项目层内层提行同一个道理，只是这一层当时漏了）。建行时机不变——
+      // 第一次真要写这一行时才建，所以键的插入序与老写法逐位相同。
+      let rowA = pairs.get(a);
+      const rowH = hanRow(a);
+      for (let j = i + 1; j < ln; j++) {
         const b = list[j];
         if (a === b) continue;
-        const ww = coocShareHan(a, b) ? Math.min(w, COOC_SHARE_HAN_W) : w;
-        bumpIn(pairs, a, b, ww);
+        const ww = hanHas(rowH, a, b) ? Math.min(w, COOC_SHARE_HAN_W) : w;
+        if (rowA === void 0) {
+          rowA = /* @__PURE__ */ new Map([[b, ww]]);
+          pairs.set(a, rowA);
+        } else rowA.set(b, (rowA.get(b) ?? 0) + ww);
         bumpIn(pairs, b, a, ww);
       }
     }
   };
   const kwDf = new Map();
   // 表里一律存原词（不切碎）：语义与「每词几个邻居」的名额都靠原词撑住，碎片桥在查表时补（buildCoocForms）。
-  const wordsOf = (d) => coocWordsOf(d);
-  for (const d of docs) {
-    const words = wordsOf(d);
+  // [macro-fusion 0.6.23] 每条的词表只解一遍：原来同条层与项目层各调一次 coocWordsOf，
+  // 真库里 keywords 是逗号串 / JSON 串时等于把同一份字符串解析两遍。
+  const wordsArr = docs.map((d) => coocWordsOf(d).map(idOf));
+  for (let i = 0; i < docs.length; i++) {
+    const words = wordsArr[i];
     if (words.length === 0) continue;
-    for (const w of words) kwDf.set(w, (kwDf.get(w) ?? 0) + 1);
+    for (let k = 0; k < words.length; k++) {
+      const id = words[k];
+      kwDf.set(id, (kwDf.get(id) ?? 0) + 1);
+    }
     pairUp(words, COOC_W_SAME);
   }
   const byProject = new Map();
-  for (const d of docs) {
-    const words = wordsOf(d);
+  for (let i = 0; i < docs.length; i++) {
+    const words = wordsArr[i];
     if (words.length === 0) continue;
-    const p = String(d.project ?? "全局");
+    const p = String(docs[i].project ?? "全局");
     if (!byProject.has(p)) byProject.set(p, []);
     byProject.get(p).push(words);
   }
@@ -2761,13 +4417,33 @@ function buildCoocSyn(docs, n, opts) {
     for (const ws of list) for (const w of ws) union.add(w);
     const unionArr = [...union];
     for (const ws of list) {
-      const self = new Set(ws);
-      const others = unionArr.filter((w) => !self.has(w));
-      if (others.length === 0) continue;
+      // [macro-fusion 0.6.27] 不再为每条造一只 `self` Set 与一只 `others` 数组：
+      // 老写法 10000 条就是 20000 只临时对象，而且 `unionArr.filter(...)` 每条都要把整个
+      // 并集扫一遍（真库里同一项目几百个词，扫一万遍就是几百万次空跑）。
+      // 现在直接按并集的顺序走、用 `ws.indexOf(b)` 跳掉自己那几个词——并集顺序不变，
+      // 跳过的位置也不变，所以写进表里的键序与老写法逐位相同。
+      // 顺带把「自己那几个词恰好覆盖整个并集」这一种情况先判掉，与老写法的 `continue` 同义。
+      let onlySelf = true;
+      for (let k = 0; k < unionArr.length; k++) {
+        if (ws.indexOf(unionArr[k]) < 0) {
+          onlySelf = false;
+          break;
+        }
+      }
+      if (onlySelf) continue;
       for (const a of ws) {
-        for (const b of others) {
-          const ww = coocShareHan(a, b) ? Math.min(COOC_W_PROJ, COOC_SHARE_HAN_W) : COOC_W_PROJ;
-          bumpIn(projPairs, a, b, ww);
+        // [macro-fusion 0.6.23] a 这一行在这一圈里要被写 unionArr.length 次（真库几十次），
+        // 回表取行只该取一次；对称的那一行（b）每次都不同，照旧回表。
+        // 建行的时机不变（第一次真要写这一行时才建），所以键的插入序与老写法逐位相同。
+        let rowA = projPairs.get(a);
+        const rowH = hanRow(a);
+        for (const b of unionArr) {
+          if (ws.indexOf(b) >= 0) continue;
+          const ww = hanHas(rowH, a, b) ? Math.min(COOC_W_PROJ, COOC_SHARE_HAN_W) : COOC_W_PROJ;
+          if (rowA === void 0) {
+            rowA = /* @__PURE__ */ new Map([[b, ww]]);
+            projPairs.set(a, rowA);
+          } else rowA.set(b, (rowA.get(b) ?? 0) + ww);
           bumpIn(projPairs, b, a, ww);
         }
       }
@@ -2782,9 +4458,12 @@ function buildCoocSyn(docs, n, opts) {
       if (c < COOC_MIN_COUNT) continue;
       const ratio = c / dfa;
       if (ratio < COOC_MIN_RATIO) continue;
-      keep.push([b, ratio]);
+      keep.push([b, ratio, c]);
     }
-    keep.sort((x, y) => y[1] - x[1]);
+    // [macro-fusion 0.19.0 · F35] 同比例先看共现次数、再看词面：`sort` 是稳定的，缺这两级
+    // 兜底时并列的先后由「谁先在语料里出现」决定——同一批文档换个插入顺序，桥词表就换人。
+    // 用次数当第二级是因为它和比例同源、语义上更硬（比例相同、次数多的更可信）。
+    keep.sort((x, y) => (y[1] - x[1]) || (y[2] - x[2]) || cmpText(wById[x[0]], wById[y[0]]));
     return keep.map(([b]) => b);
   };
   const out = new Map();
@@ -2802,7 +4481,10 @@ function buildCoocSyn(docs, n, opts) {
       seen.add(w);
       list.push(w);
     }
-    out.set(a, list.slice(0, COOC_TOP_PER_TERM));
+    // 出门这一刻才换回原词：外面看到的仍是一张「词 → 桥词数组」的表，一模一样。
+    // 用 map 而不是 new Array + 逐位赋值——后者出来的是 holey 数组，热路读它要多做一次洞检查。
+    const words = list.slice(0, COOC_TOP_PER_TERM).map((id) => wById[id]);
+    out.set(wById[a], words);
   }
   return out.size > 0 ? out : null;
 }
@@ -2811,67 +4493,172 @@ function buildSearchIndex(docs, opts = {}, sig = null) {
   const n = docs.length;
   const useField = opts.fieldBoost !== false;
   const kwTfW = Number.isFinite(opts.kwTfW) && opts.kwTfW >= 0 ? opts.kwTfW : KW_TF_W;
-  const dText = opts.kwSeparate === false
-    ? docText
-    : (d) => [String(d.title ?? ''), String(d.content ?? '')].join(' ');
-  const plainToks = docs.map((d) => tokenize(dText(d)));
+  // [macro-fusion 0.6.22] 每个字段只「分段」一遍：title / content / keywords 各切一次，成词的地方
+  // 在各自最终的词表上补一趟英文化。原来 content 切两遍（plainToks 一遍、数 bodyLen 又一遍）、
+  // title 切两遍（plainToks + titleSets）、keywords 切两遍（kwToks 与 kwSets 那两处表达式一字不差）。
+  // 等价依据：空格是可跳字符、词不错跨（分段与拼接可交换），而英文化只看整表成分比例，
+  // 所以「先拼后切」=「先切后拼、末了对整表跑一次英文化」——判据 probe-cold 的 C2/C3 钉这一条。
+  const kwSep = opts.kwSeparate !== false;
+  // kwToks / kwSets 要的是「逐个关键词各自成词」（老口径就是逐个 tokenize），
+  // 而 plainToks 在 kwSeparate:false 时要的是「关键词拼起来再成词」——两者不是一回事，各留一份。
+  const kwFlatArr = kwSep || useField
+    ? docs.map((d) => kwList(d).flatMap((w) => tokenize(String(w ?? ''))))
+    : null;
+  // 单趟下来：plainToks / bodyLen / titleSets 一起填满，中间那几份分段不留引用（原地走掉就没 GC 压力）。
+  const plainToks = new Array(n);
+  const bodyLen = new Array(n);
+  const titleSets = useField ? new Array(n) : null;
+  for (let i = 0; i < n; i++) {
+    const d = docs[i];
+    const ts = tokenizeSegs(String(d.title ?? ''));
+    const cs = tokenizeSegs(String(d.content ?? ''));
+    const body = finishToks(cs);
+    bodyLen[i] = body.length > 0 ? body.length : 1;
+    // [macro-fusion 0.6.25] 标题那份词表就在这儿原地接上正文（老写法 `ts.concat(cs)` 每条多造
+    // 一只数组）。标题集合必须先取——取的是「还没接正文」的那一份，与老口径同序同元素。
+    if (titleSets !== null) titleSets[i] = new Set(finishToks(ts));
+    if (kwSep) {
+      for (let k = 0; k < cs.length; k++) ts.push(cs[k]);
+    } else {
+      const extra = kwList(d).flatMap((w) => tokenizeSegs(String(w ?? '')));
+      for (let k = 0; k < cs.length; k++) ts.push(cs[k]);
+      for (let k = 0; k < extra.length; k++) ts.push(extra[k]);
+    }
+    plainToks[i] = finishToks(ts);
+  }
   const sessTopics = opts.sessionTopic === false ? null : sessionTopicTerms(docs, plainToks);
   const docToks = sessTopics ? docs.map((d, i) => {
     const extra = sessTopics.get(d.source_session);
     return extra ? plainToks[i].concat(extra) : plainToks[i];
   }) : plainToks;
   const avgdl = docToks.reduce((s2, t) => s2 + t.length, 0) / n || 1;
-  const bodyLen = docs.map((d) => {
-    const t = tokenize(String(d.content ?? ''));
-    return t.length > 0 ? t.length : 1;
-  });
   const avgBody = bodyLen.reduce((s2, x) => s2 + x, 0) / n || 1;
+  // [macro-fusion 0.6.34] 打了 3,000 问之后，长度归一那一行的 self 时间是 176.4ms——每条候选都要
+  // `docToks[di].length`：先取数组对象指针、再读它的 length 槽，一趟变两次访存。词表长度在建索引时
+  // 就是死数（`docToks` 建完不再变形），先摊成 Int32Array，热路改成一次元素读：值逐位不变
+  // （`Array#length` 与这里的整数同值），`docToks` 本身照旧留着给需要整份词表的地方用。
+  const tokLen = new Int32Array(n);
+  for (let i = 0; i < n; i++) tokLen[i] = docToks[i].length;
 
+  // [macro-fusion 0.6.16] 字段命中（标题 / 关键词）在建索引时一次算进倒排条目，热路不再
+  // 每条每个词查两次 Set。两个集合本来就只由 docs 决定，提前建不影响任何读法。
+  // [macro-fusion 0.6.22] 标题集合在上面那趟里就地建好；关键词集合直接由 kwFlatArr 建，不再重切一遍。
+  const kwSets = useField ? kwFlatArr.map((t) => new Set(t)) : null;
   const df = new Map();
   const tf = [];
-  const kwToks = opts.kwSeparate === false ? null : docs.map((d) => (Array.isArray(d.keywords) ? d.keywords : []).flatMap((w) => tokenize(String(w ?? ''))));
-  // 倒排：词 → 出现过它的条目下标。打分只碰「问句里那几个词真的出现过」的条目，
-  // 而不是把整库每条都乘一遍。opts.inverted === false 可关掉，用于阴性对照。
+  const kwToks = kwSep ? kwFlatArr : null;
+  // 倒排：词 → 出现过它的条目（`d` 下标、`f` 该条的词频、`t` 该条的字段命中位：1=标题 2=关键词）。
+  // 打分只碰「问句里那几个词真的出现过」的条目，而不是把整库每条都乘一遍。
+  // opts.inverted === false 可关掉，用于阴性对照。
+  // [macro-fusion 0.6.16] 以前这里只记下标，热路再回 `tf[di]` 查词频、回 titleSets/kwSets 查字段——
+  // 同一趟里每个（条, 词）对要三次哈希查找，其中大多数还是「这个词这条根本没有」的空手。
+  // 词频与字段命中位都是建索引时就定死的，记在倒排里，热路就只剩数组读 + 浮点乘加。
+  // 字段权重值本身不预乘（opts.fieldKwW 是每问参数），这里只记「命中了哪几个字段」。
   const postings = opts.inverted === false ? null : new Map();
+  // [macro-fusion 0.6.22] 不再给每条配一个 seen Set：`m` 里「键还不存在」本身就等价于
+  // 「这个词这条第一次出现」（两次写入都是 m.set，从来只增不减），一次 m.get 就判完了。
+  // 原来每个（条, 词）对要付 m.get + m.set + seen.has + seen.add 四次哈希查找，现在两次。
+  // [macro-fusion 0.6.24] 收尾那趟不再「回头看第二次」：首见时就把倒排条目本身记进 refs
+  // （一条一个位置，下标正好等于 m 的插入序），落词频与命中位时按下标直接取，省掉
+  // `postings.get(t)` 这第二次哈希查找。refs 是同一只数组、每换一条只把 length 归零——
+  // 不为一万条各配一只小数组（那笔 GC 会把省下的钱吃掉）。
+  const refs = postings === null ? null : [];
   for (let di = 0; di < docToks.length; di++) {
     const m = new Map();
-    const seen = new Set();
-    for (const t of docToks[di]) {
-      m.set(t, (m.get(t) ?? 0) + 1);
-      if (!seen.has(t)) {
-        seen.add(t);
-        df.set(t, (df.get(t) ?? 0) + 1);
-        const p = postings?.get(t);
-        if (p) p.push(di);
-        else postings?.set(t, [di]);
-      }
+    const toks = docToks[di];
+    let refN = 0;
+    for (let ti = 0; ti < toks.length; ti++) {
+      const t = toks[ti];
+      const cur = m.get(t);
+      if (cur === void 0) {
+        m.set(t, 1);
+        if (refs === null) df.set(t, (df.get(t) ?? 0) + 1);
+        else {
+          let p = postings.get(t);
+          if (p === void 0) {
+            p = { d: [di], f: [], t: [] };
+            postings.set(t, p);
+          } else p.d.push(di);
+          refs[refN++] = p;
+        }
+      } else m.set(t, cur + 1);
     }
     if (kwToks !== null) {
-      for (const t of kwToks[di]) {
-        m.set(t, (m.get(t) ?? 0) + kwTfW);
-        if (!seen.has(t)) {
-          seen.add(t);
-          df.set(t, (df.get(t) ?? 0) + 1);
-          const p = postings?.get(t);
-          if (p) p.push(di);
-          else postings?.set(t, [di]);
-        }
+      const kts = kwToks[di];
+      for (let ti = 0; ti < kts.length; ti++) {
+        const t = kts[ti];
+        // 关键词支路只在首见时记 df / 倒排；词频照老口径一行写成「打折后累加」，
+        // 与正文支路的 cur + 1 同义（0.6.22 起正文支路才走 `m.get` 首见判据）。
+        const cur = m.get(t);
+        if (cur === void 0) {
+          if (refs === null) df.set(t, (df.get(t) ?? 0) + 1);
+          else {
+            let p = postings.get(t);
+            if (p === void 0) {
+              p = { d: [di], f: [], t: [] };
+              postings.set(t, p);
+            } else p.d.push(di);
+            refs[refN++] = p;
+          }
+          m.set(t, kwTfW);
+        } else m.set(t, cur + kwTfW);
       }
+    }
+    if (postings !== null) {
+      // 这一条的最终词频（含 kwTfW 加成）与字段命中位一次落进倒排；`m` 的插入序与 refs、
+      // 与 `p.d` 同下标对齐。
+      const ts = titleSets === null ? null : titleSets[di];
+      const ks = kwSets === null ? null : kwSets[di];
+      let k = 0;
+      for (const [t, v] of m) {
+        const p = refs[k++];
+        p.f.push(v);
+        p.t.push((ts !== null && ts.has(t) ? 1 : 0) | (ks !== null && ks.has(t) ? 2 : 0));
+      }
+      refs.length = 0;
     }
     tf.push(m);
   }
-  const titleSets = useField ? docs.map((d) => new Set(tokenize(String(d.title ?? '')))) : null;
-  const kwSets = useField ? docs.map((d) => new Set((Array.isArray(d.keywords) ? d.keywords : []).flatMap((w) => tokenize(String(w ?? ''))))) : null;
+  // [macro-fusion 0.6.24] df 就是「这个词出现在几条里」，而倒排的 `d` 正好一条一个下标：
+  // 有倒排时按 `d.length` 一次摊出来，首见那一段不再每次 df.get + df.set。
+  // 键序仍是各词首次出现的顺序，与老写法逐位相同（判据 probe-cold C3 钉这一条）。
+  if (postings !== null) for (const [t, p] of postings) df.set(t, p.d.length);
   // [macro-fusion 0.4.0 · P5] 共现表跟索引一起建（库一变就重算，不需要额外失效逻辑）。
   // coocLearn:false 一键回到「只有手工表」的旧口径，用来做开/关对照。
   const coocSyn = opts.coocLearn === false ? null : buildCoocSyn(docs, n, opts);
   // [macro-fusion 0.5.0 · P1] 碎片 → 整词的桥（opts.coocForms === false 可单独关掉，用来量这一层值多少分）。
   const coocForms = opts.coocForms === false ? null : buildCoocForms(docs, coocSyn);
+  // [macro-fusion 0.6.37 · P1] 术语对照桥与索引同寿命：它只由 docs 决定，库一变签名就变、这张表跟着重建。
+  // 关掉（opts.lookupBridge === false）时两张都是 null，热路一个字节都不多读。
+  const lookup = opts.lookupBridge === false ? null : buildLookupBridge(docs, n, opts);
+  // [macro-fusion 0.6.39 · P4] 单字桥与索引同寿命（只由 docs 决定）；关掉用 opts.charBridge === false。
+  const charBridge = opts.charBridge === false || opts.inverted === false ? null : buildCharBridge(docs);
+  // [macro-fusion 0.6.11] 原样匹配的 haystack：懒建、随索引缓存（账在 `verbStats` 上方）。
+  // 只在「问句里有标识符」时才被碰到；没碰过的条目一个字节都不占。
+  const hayArr = new Array(n);
+  const hayAt = (di) => {
+    const got = hayArr[di];
+    if (got !== void 0) {
+      verbStats.reused++;
+      return got;
+    }
+    const d = docs[di];
+    const s = (String(d?.id ?? '') + ' ' + String(d?.project ?? '') + ' ' + docText(d)).toLowerCase();
+    hayArr[di] = s;
+    verbStats.built++;
+    return s;
+  };
   return {
     __n: n,
     __sig: sig ?? indexSignature(docs),
-    __opts: `${useField ? 1 : 0}${opts.kwSeparate === false ? 0 : 1}${opts.sessionTopic === false ? 0 : 1}${kwTfW}${opts.coocLearn === false ? 0 : 1}${opts.coocForms === false ? 0 : 1}`,
-    plainToks, docToks, avgdl, bodyLen, avgBody, df, tf, kwToks, kwTfW, titleSets, kwSets, postings, useField, coocSyn, coocForms
+    __opts: `${useField ? 1 : 0}${opts.kwSeparate === false ? 0 : 1}${opts.sessionTopic === false ? 0 : 1}${kwTfW}${opts.coocLearn === false ? 0 : 1}${opts.coocForms === false ? 0 : 1}${opts.lookupBridge === false ? 0 : 1}${opts.lookupOnePair === false ? 0 : 1}`,
+    plainToks, docToks, tokLen, avgdl, bodyLen, avgBody, df, tf, kwToks, kwTfW, titleSets, kwSets, postings, useField, coocSyn, coocForms,
+    // [macro-fusion 0.6.37 · P1] 对照桥的两张表：`lookupSyn` 只在扩词侧用，`lookupPen` 是「这条是不是
+    // 对照型」的权重（1 = 不是，<1 要乘进分数）。关掉时两张都是 null。
+    lookupSyn: lookup === null ? null : lookup.syn,
+    lookupPen: lookup === null ? null : lookup.pen,
+    charBridge,
+    hayAt
   };
 }
 
@@ -2882,17 +4669,22 @@ function buildSearchIndex(docs, opts = {}, sig = null) {
 const SEARCH_INDEX_CACHE_MAX = 4;
 const searchIndexCache = new Map();
 
-function indexPathKey(docs, opts) {
-  return `${indexSignature(docs)}|${opts.fieldBoost === false ? 0 : 1}${opts.kwSeparate === false ? 0 : 1}${opts.sessionTopic === false ? 0 : 1}${Number.isFinite(opts.kwTfW) && opts.kwTfW >= 0 ? opts.kwTfW : KW_TF_W}${opts.inverted === false ? 0 : 1}${opts.coocLearn === false ? 0 : 1}${opts.coocForms === false ? 0 : 1}`;
+// [macro-fusion 0.6.20] 签名只算一次：`indexPathKey` 与「传进来的表还能不能用」判的是同一个签名，
+// 原来一问算两遍（`--cpu-prof` 里 `sigDocOf` 249.9ms/16.4%，其中一半是自己算两遍付的）。
+// 签名是 docs 的纯函数（条级哈希走 SIG_DOC_CACHE，同样的 d 必得同样的数），所以算一遍传进来
+// 与算两遍逐位相同——判据 `probe-sig` 的 S3 就钉这一条：两处签名必须是同一份。
+function indexPathKey(docs, opts, sig) {
+  return `${sig === void 0 ? indexSignature(docs) : sig}|${opts.fieldBoost === false ? 0 : 1}${opts.kwSeparate === false ? 0 : 1}${opts.sessionTopic === false ? 0 : 1}${Number.isFinite(opts.kwTfW) && opts.kwTfW >= 0 ? opts.kwTfW : KW_TF_W}${opts.inverted === false ? 0 : 1}${opts.coocLearn === false ? 0 : 1}${opts.coocForms === false ? 0 : 1}${opts.lookupBridge === false ? 0 : 1}${opts.lookupOnePair === false ? 0 : 1}`;
 }
 
 // 调用方也可以直接传 opts.index（自己缓存那张表）；签名或口径对不上就自己重建——
 // 传错表比慢更要命，所以这里宁可多算一次签名，也不"信任调用方"。
 function searchIndexOf(docs, opts) {
-  const key = indexPathKey(docs, opts);
+  const sig = indexSignature(docs);
+  const key = indexPathKey(docs, opts, sig);
   const given = opts.index;
-  if (given && given.__n === docs.length && given.__sig === indexSignature(docs) &&
-      given.__opts === `${opts.fieldBoost === false ? 0 : 1}${opts.kwSeparate === false ? 0 : 1}${opts.sessionTopic === false ? 0 : 1}${Number.isFinite(opts.kwTfW) && opts.kwTfW >= 0 ? opts.kwTfW : KW_TF_W}${opts.coocLearn === false ? 0 : 1}${opts.coocForms === false ? 0 : 1}`) {
+  if (given && given.__n === docs.length && given.__sig === sig &&
+      given.__opts === `${opts.fieldBoost === false ? 0 : 1}${opts.kwSeparate === false ? 0 : 1}${opts.sessionTopic === false ? 0 : 1}${Number.isFinite(opts.kwTfW) && opts.kwTfW >= 0 ? opts.kwTfW : KW_TF_W}${opts.coocLearn === false ? 0 : 1}${opts.coocForms === false ? 0 : 1}${opts.lookupBridge === false ? 0 : 1}${opts.lookupOnePair === false ? 0 : 1}`) {
     return given;
   }
   if (opts.cache === false) return buildSearchIndex(docs, opts, key);
@@ -2923,8 +4715,1041 @@ function clearSearchIndexCache() {
   return n;
 }
 
+// ═══════════ [macro-fusion 0.6.0 · P1] 规模自适应 idf：库变大时，idf 在自己的簇里再算一遍 ═══════════
+// 问题不是「排序算法不准」，而是**同一个词的稀有度会随库变大而失真**：40 条样张里「剂量」只在 1 条出现，
+// 它几乎就是答案的指纹；578 条真库里「剂量」出现在 30 条、「医生」80 条——idf 一起掉下去，而十条各命中
+// 五个常见词的干扰项分数累加起来就翻过了正解。实测这一层稀释值 −8.8pt（同批问句：冻结样张 hit@1 0.977 →
+// 真库全量 0.889），掉的全是「邻居变多」，不是词听不懂。
+// 修法不是「先筛掉不相关的东西」（分区会漏：正解落在区外就永远找不到），而是**让大家都参赛、但按谁的主场
+// 算分**：第一遍照常用全库 idf 排，排完看前 M 名里哪些词「在候选里扎堆、在全库并不常见」——这些词才是
+// 这一问的区分词；用区分词自长出一个簇（不引入 project / 标签 / 手工词表），再在簇里算一遍 idf，按 λ 混回去。
+// 三条命门都是实测出来的，别省：
+//   ① 簇内 df 必须往全库频率上做 Dirichlet 收缩（α≈20）。5 条小簇里「人人都有」的词 df=5/5 → idf≈0.087，
+//      不收缩直接让照抄 hit@1 从 0.895 掉到 0.684（λ=1）、0.868（λ=0.5）——比不修还差。
+//   ② 簇下限 8 条（不足按第一遍名次补），否则 df 统计只在 0/1 之间跳。
+//   ③ λ 除了看榜首 margin，还必须有规模闸门 N≥300：只看 margin 时宽池 146 条换说法 hit@1 1.000→0.857
+//      （2 题改判）——margin 小不等于被稀释，也可能只是两条本来就很像。
+// 开关：opts.adaptiveIdf === true 才生效（默认关，关掉与改动前逐位相同）；产品入口 rankForSearch 打开它。
+// 参数是量出来的、不是拍出来的（0.6.0 收口，660 条真库 / 照抄 38 + 换说法 12 + 锚 2）：
+//   topM=8、cover=0（簇恒为 8 条）、α=100（强收缩）、λ 上限 0.3（只做保守微调）。
+//   窗口 64 + cover 0.6 是「按设计意图」的写法，实测净负（照抄 0.868、换说法 0.250、误伤 2）：
+//   候选窗口越大，区分词统计越接近全库比例，泛词与指纹词分不开，重扫反而把正解挤下去。
+//   窗口 8 + α100 + cap0.3 是唯一同时满足「照抄 0.921 / 换说法 0.417 / hit@3 不动 / 误伤 0」的一档，
+//   且 cap 0.25–0.40、α 50–100 连成平台（不是尖峰）——读数见 docs/PLAN-0.6.md §1。
+const IDF_CLUSTER_TOP_M_DEF = 8;
+const IDF_CLUSTER_MIN_DEF = 8;
+const IDF_CLUSTER_COVER_DEF = 0;
+const IDF_ALPHA_DEF = 100;
+const IDF_SCALE_GATE_DEF = 300;
+const IDF_MARGIN_HI_DEF = 0.15;
+const IDF_MARGIN_LO_DEF = 0.05;
+const IDF_LAM_CAP_DEF = 0.3;
+// 榜首领先多少算「已经分得很开」（margin 大 → λ=0，不加局部 idf；margin 小 → λ=1，完全按簇算）
+function adaptiveLamOf(top1, top2, opts) {
+  const a = Number(top1) || 0;
+  const b2 = Number(top2) || 0;
+  const m = a > 0 ? (a - b2) / a : 0;
+  const hi = Number.isFinite(opts.idfMarginHi) ? opts.idfMarginHi : IDF_MARGIN_HI_DEF;
+  const lo = Number.isFinite(opts.idfMarginLo) ? opts.idfMarginLo : IDF_MARGIN_LO_DEF;
+  const span = hi - lo;
+  const cap = Number.isFinite(opts.idfLamCap) ? Math.min(1, Math.max(0, opts.idfLamCap)) : IDF_LAM_CAP_DEF;
+  if (!(span > 0)) return Math.min(cap, m > hi ? 0 : 1);
+  return Math.min(cap, Math.min(1, Math.max(0, (hi - m) / span)));
+}
+// 用「区分词」自长簇：输入第一遍的名次（raw 分降序的 di 列表）、逐条 tf、全库 df、n
+function idfClusterOf(qToks, tf, df, n, order, raw, opts) {
+  const M = Number.isFinite(opts.idfClusterTopM) && opts.idfClusterTopM > 0 ? Math.round(opts.idfClusterTopM) : IDF_CLUSTER_TOP_M_DEF;
+  const minN = Number.isFinite(opts.idfClusterMin) && opts.idfClusterMin > 0 ? Math.round(opts.idfClusterMin) : IDF_CLUSTER_MIN_DEF;
+  const cover = Number.isFinite(opts.idfClusterCover) ? Math.min(1, Math.max(0, opts.idfClusterCover)) : IDF_CLUSTER_COVER_DEF;
+  const top = order.slice(0, M);
+  if (top.length < minN) return null;
+  // 区分词：在这批候选里出现的比例，明显高于它在全库的比例。比值≈1 是「到处都是」的泛词，
+  // 比值远大于 1 才是「这一问的指纹」。dfG<2 的词没有统计意义，不当区分词。
+  const w = new Map();
+  for (const t of qToks) {
+    const dfG = df.get(t) ?? 0;
+    let dfT = 0;
+    for (const di of top) if (tf[di].has(t)) dfT++;
+    const rTop = dfT / top.length;
+    const rG = n > 0 ? dfG / n : 0;
+    const ratio = rG > 0 ? rTop / rG : rTop > 0 ? 3 : 0.5;
+    w.set(t, ratio >= 1.5 && dfG >= 2 ? (ratio - 1) * Math.log(1 + dfG) : 0);
+  }
+  let anyDistinct = false;
+  for (const v of w.values()) if (v > 0) anyDistinct = true;
+  if (!anyDistinct) return null; // 一个区分词都没有：这一问对局部 idf 没有发言权，退全库
+  const scored = [];
+  for (const di of top) {
+    let v = 0;
+    for (const [t, ww] of w) if (ww > 0 && tf[di].has(t)) v += ww;
+    if (v > 0) scored.push({ di, v });
+  }
+  if (scored.length === 0) return null;
+  scored.sort((a, b) => b.v - a.v);
+  const total = scored.reduce((s, x) => s + x.v, 0);
+  const pick = [];
+  let acc = 0;
+  for (const x of scored) {
+    pick.push(x.di);
+    acc += x.v;
+    if (pick.length >= minN && (total <= 0 || acc / total >= cover)) break;
+    if (pick.length >= M) break;
+  }
+  for (const di of top) {
+    if (pick.length >= minN) break;
+    if (!pick.includes(di)) pick.push(di);
+  }
+  if (pick.length < minN) return null;
+  const dfL = new Map();
+  for (const di of pick) for (const t of tf[di].keys()) dfL.set(t, (dfL.get(t) ?? 0) + 1);
+  return { df: dfL, n: pick.length, terms: [...w].filter(([, v]) => v > 0).map(([t]) => t) };
+}
+// ═══════════════ [macro-fusion 0.6.4] 单字问句：切不出词 ≠ 库里没有 ═══════════════
+// 症状：`tokenize` 只产出中日韩**二元组**（本文件 `if (run.length >= 2)`），一个汉字的问句切出来是
+// 空数组，`search` 第一道门 `if (q.length === 0 && idents.length === 0) return []` 直接空手。
+// 于是「读」「钱」「税」「梦」这类最直接的问法，库里明明写着，回执永远是空的——还是 0.6.2 那条
+// 「把『有』说成『没有』」，只是那条治「剔词剔空」，这条治「压根切不出词」。两条是同一族病：
+// 一个汉字进来，不该因为分词器的粒度而变成「没有」。
+// 处方（窄到只治这一件事）：仅当**问句切不出任何词**、且问句就是**单个汉字**时，按原文子串在
+// title/content/keywords 里找一次（NFKC + 小写），命中次数当分数，定序仍走 `bandize` 的四把钥匙。
+// 为什么只放单字、不放任意短串：
+//   · 两个汉字以上的中文问句本来就能切成二元组，走常规词法，不需要兜底；
+//   · 英文问句一个字也能切（`run.join("").toLowerCase()`），而 `the`/`a` 这类被停用词表吃掉的
+//     英文问句**绝不能**做子串——那才是真噪声，`probe-gold` G8「没有的事就空手」会当场判红。
+//   · 所以这里的闸门是「一个汉字 + 标点」，不是「短」。
+// [macro-fusion 0.6.5] 0.6.4 只认「正好一个码点」，于是 `读？` / `钱。` / `「花」` 又回到空手——
+//   人打单字问题时几乎总带一个标点，闸门必须先把标点与空白剥掉再数汉字。剥法是「汉字之外只许标点
+//   或空白」：字母/数字/符号（`读$`、`读1`）一律不放行，英文停用词照旧一个都不救（G8 仍要空手）。
+//   同一个汉字重复（`读 读`）按一个算——问的是同一个字，不必造新口径。
+function literalFallback(query, docs, opts = {}) {
+  const needle = String(query ?? "").normalize("NFKC").trim().toLowerCase();
+  const cps = Array.from(needle);
+  const isHan = (c) => /[\u3400-\u9fff\uf900-\ufaff]/.test(c);
+  const han = cps.filter(isHan);
+  const rest = cps.filter((c) => !isHan(c));
+  if (new Set(han).size !== 1) return [];
+  if (!rest.every((c) => /[\s\p{P}]/u.test(c))) return [];
+  const needle1 = han[0];
+  const hits = [];
+  for (const d of docs) {
+    if (d === null || d === void 0 || typeof d !== "object") continue;
+    const kw = Array.isArray(d.keywords) ? d.keywords.join(" ") : String(d.keywords ?? "");
+    const hay = `${d.title ?? ""} ${d.content ?? ""} ${kw}`.normalize("NFKC").toLowerCase();
+    let tf2 = 0;
+    let at = hay.indexOf(needle1);
+    while (at >= 0) {
+      tf2 += 1;
+      at = hay.indexOf(needle1, at + needle1.length);
+    }
+    if (tf2 === 0) continue;
+    hits.push({ ...d, _raw: tf2, cover: 0, score: tf2, ...opts.explain === true ? { explain: { bm25: 0, literal: tf2, score: tf2 } } : {} });
+  }
+  if (hits.length === 0) return [];
+  const k2 = opts.k ?? 5;
+  // [macro-fusion 0.6.12] 只排前 k（下面只取前 k 条，全序没人读）。
+  // [macro-memory 0.17.0 · W3] `expose`：调用方没表态时按**露**处理（回滚面默认开）。
+  bandize(hits, "_raw", k2, { expose: opts.expose !== false });
+  if (opts.keepBand === true) return hits.slice(0, Number.isFinite(k2) && k2 > 0 ? Math.round(k2) : hits.length);
+  return trimByBand(hits, k2, opts);
+}
+// [macro-fusion 0.6.28] 热查的临时缓冲按长度复用。一问答要开出：覆盖度账（Float64Array）、
+// raw 与 coverOf（两只 Array）、候选位图（Uint8Array）、两条候选账（Float64Array）——10,000 条
+// 约 330KB，2,600 问/秒就是每秒 850MB 的分配与清零。这里复用的只是「谁持有这块内存」：
+// 每问进场照样 fill(0)，读写顺序、浮点加法顺序一个不动，算出来的数逐位不变。
+// 忙（重入）时一律退回新开——共享缓冲在嵌套调用里会互相踩。
+// `kDen` / `cvrOf` 只在候选上「先写后读」（scoreCandSet 首趟写、后两趟读），所以不必清零；
+// 这一点写成注释而不是省掉 fill，是为了让下一个改的人知道不是漏了。
+const HOT_SCRATCH = { busy: false, n: -1, raw: null, cover: null, candAt: null, cand: null, kDen: null, cvr: null, coverAcc: null };
+function hotScratchOf(n) {
+  const s = HOT_SCRATCH;
+  if (s.busy) return null;
+  s.busy = true;
+  if (s.n !== n) {
+    s.n = n;
+    s.raw = new Array(n).fill(0);
+    s.cover = new Array(n).fill(0);
+    s.candAt = new Uint8Array(n);
+    // [macro-fusion 0.6.34] 候选表改成定长 Int32Array：候选每问都要从头铺一遍（10,000 条时
+    // 8,700 个），原来往一只 `[]` 里 push，容量增长与元素装箱的钱全付在热路上（行级 146.2ms 那行）。
+    // 「谁在用这块内存」变了、铺法与顺序一字不改，下游读到的仍是同一串 di。
+    s.cand = new Int32Array(n);
+    s.kDen = new Float64Array(n);
+    s.cvr = new Float64Array(n);
+    s.coverAcc = new Float64Array(n);
+  } else {
+    s.raw.fill(0);
+    s.cover.fill(0);
+    s.candAt.fill(0);
+  }
+  return s;
+}
+function hotScratchDone() {
+  // 只放下「有人在用」这只旗子。异常路径漏放也只是从此退回新开（结果照样对，只是慢）。
+  HOT_SCRATCH.busy = false;
+}
+// [macro-fusion 0.6.32] 扫描期缓冲：只装「定档与定序真正要的那几个数」，不给每条候选建对象。
+// 复用的规矩与 HOT_SCRATCH 一致（忙＝重入就返回 null，调用方退回老路）；
+// 数组按 `n + 64` 备：多出来的 64 格留给「现状仓」在扫描之后追加的那几条。
+const HIT_BUF = { busy: false, n: -1, di: null, raw: null, score: null, subj: null, sr: null, lv: null, tr: null, vbR: null, vbId: null, hasVb: null, ident: null, dig: null, band: null, vals: null };
+function hitBufOf(n) {
+  const s = HIT_BUF;
+  if (s.busy) return null;
+  s.busy = true;
+  const cap = n + 64;
+  if (s.n !== cap) {
+    s.n = cap;
+    s.di = new Int32Array(cap);
+    s.raw = new Float64Array(cap);
+    s.score = new Float64Array(cap);
+    s.subj = new Uint8Array(cap);
+    s.sr = new Float64Array(cap);
+    s.lv = new Uint8Array(cap);
+    s.tr = new Float64Array(cap);
+    s.vbR = new Float64Array(cap);
+    s.vbId = new Uint8Array(cap);
+    s.hasVb = new Uint8Array(cap);
+    s.ident = new Uint8Array(cap);
+    s.dig = new Uint8Array(cap);
+    s.band = new Int32Array(cap);
+    s.vals = new Float64Array(cap);
+  }
+  return s;
+}
+function hitBufDone() {
+  // 与 `hotScratchDone` 同一条规矩：异常路径漏放也只是从此退回新开，结果照样对、只是慢。
+  HIT_BUF.busy = false;
+}
+// ═══════════════════ [macro-memory 0.19.0 · W5 / F5] 会话上下文两段式 ═══════════════════
+// 病：LoCoMo 200 题里 miss 的 52 题，金标那一轮对问句的词面覆盖率均值只有 0.311、78.8% 低于 0.5
+// （`What is Caroline's identity?` 的金标是「The transgender stories were so inspiring!」）。
+// 光靠这一轮的字，BM25 无论如何都排不到前面——它的词在**隔壁那一轮**（提问轮或下一轮的补充）里。
+// 处方：同一 session 内把 ±CONTEXT_WIN 轮拼成一份「宽文本」再排一次，宽榜管召回（把区域捞进来）、
+// 原榜管精度（把区域里到底哪一轮挑出来），两边各自除以自己的榜首分再各占一半。
+// 为什么不是「直接把文本换成宽文本」：实测换掉之后 hit@1 从 0.4000 掉到 0.1950——邻近几轮宽文本几乎
+// 一样，谁排第一全靠噪声。混合后 0.4300 / hit@20 0.8650 / MRR 0.5546 / recall 0.8123。
+// 纪律：底榜空就是空（`base.length === 0` 直接返回），不许靠宽榜把「本来没有的事」凑出回执；
+// 小库（< CONTEXT_MIN_DOCS）整段跳过，逐位退回单段路。
+// [macro-fusion 0.19.0 · F52] 先验权重的有效自由度只有两档，不是六个槽位：
+// CONTEXT_W / REL_W / CAUSAL_W / VER_W 全是 0.5，ANSWER_TYPE_W / ENUM_W 全是 0.25。
+// 六个位置各写一个数字，等于给「只把 causalPrior 从 0.5 调到 0.6」这种定向拟合留了门——
+// 上一轮就是这么围绕同一批题一圈一圈扫过来的（见 docs/REJECTED.md R5）。
+// 绑成两个常量后读数逐位不变（同一批数），但搜索空间 6 维 → 2 维：
+// 要动强度只能两档一起动，动不了单个先验。这是最便宜的正则化：**参数绑定**。
+const PRIOR_STRONG_W = 0.5;
+const PRIOR_WEAK_W = 0.25;
+const CONTEXT_W = PRIOR_STRONG_W;
+// [macro-fusion 0.19.0 · F45] 出厂窗宽 2 → 4：LoCoMo 1,531 问三档同量（`--context-window=`）实测
+// k=5/10/20 一律 hit@1 0.4762→0.4801、MRR 0.5769/0.5863/0.5893→0.5786/0.5891/0.5925、
+// hit@20 0.8537→0.8622；代价是 hit@5 0.7420→0.7368（−0.52pp，宽榜把邻轮推进前五）。
+// 主人 2026-11-29 拍板接受这笔 trade（hit@1/MRR/hit@20 都涨，只换前五名次序）。
+// 上限仍是 5（schema `.max(5)`），0 = 关；`opts.contextWindow` 逐条覆盖，bench 靠它做两档对照。
+const CONTEXT_WIN = 4;
+// [macro-fusion 0.19.0 · F26a] 融合池的保底深度。原先是 40（`max(2k, 40)`），但池子深浅直接决定
+// 「把金标捞进池子」的广度：k=20 时 deep=40 相当于只捞 40 条候选，第 21–40 名之间的金标进得了宽榜、
+// 进不了融合池。读数（`E:\Temp\f26-depth.mjs`，n=1531）：deep 40 → h5 0.7309 / h10 0.8047；
+// deep 80 → 0.7355 / 0.8099；deep 120/160/240 反而回落（0.7342 / 0.7329 / 0.7329，池太深会把噪声
+// 也捞进来）。取 80 做保底；`opts.contextDeep` 可覆盖，bench 的 `--pool=` 就靠它做两档对照。
+const CONTEXT_DEEP = 80;
+const CONTEXT_MIN_DOCS = 20;
+const contextDocsCache = new WeakMap();
+const contextKeyOf = (d) => {
+  const key = d?.source_session ?? d?.session;
+  return key === null || key === void 0 || key === "" ? "" : String(key);
+};
+function contextDocsOf(docs, win) {
+  if (!(win > 0) || docs.length < CONTEXT_MIN_DOCS) return null;
+  let hasSession = false;
+  for (const d of docs) {
+    if (contextKeyOf(d) !== "") { hasSession = true; break; }
+  }
+  if (!hasSession) return null;
+  const cached = contextDocsCache.get(docs);
+  if (cached !== void 0 && cached.win === win && cached.n === docs.length) return cached.docs;
+  // 同 session 的条目按**传入顺序**排队（生产里就是写入顺序，LoCoMo 里是对话轮顺序）——
+  // 这里不读时间戳：时间戳在同一个 session 里常常同毫秒，排队反而不稳。
+  const groups = new Map();
+  for (let i = 0; i < docs.length; i += 1) {
+    const key = contextKeyOf(docs[i]);
+    if (key === "") continue;
+    const box = groups.get(key);
+    if (box === void 0) groups.set(key, [i]);
+    else box.push(i);
+  }
+  const out = docs.map((d) => ({ ...d }));
+  for (const idxs of groups.values()) {
+    if (idxs.length <= 1) continue;
+    for (let a = 0; a < idxs.length; a += 1) {
+      const at = idxs[a];
+      const lo = Math.max(0, a - win);
+      const hi = Math.min(idxs.length - 1, a + win);
+      const parts = [];
+      for (let b = lo; b <= hi; b += 1) parts.push(docText(docs[idxs[b]]));
+      // title / keywords 保留自己那条：宽文本只补邻居的正文，不许让别人的字段顶掉自己的。
+      out[at] = { ...docs[at], content: parts.join(" \n") };
+    }
+  }
+  contextDocsCache.set(docs, { win, n: docs.length, docs: out });
+  return out;
+}
+// [macro-fusion 0.19.0 · F21] 两段式**加分**而不是加权平均：
+//   score = base_norm + (1-w) * wide_norm * (1 - base_norm)
+// 为什么不是 0.5/0.5 的平均：平均会把「自己字面就对上、只是邻居不像」的条目往下按——
+// LoCoMo 上平均版 hit@1 0.4300（加分版 0.4000），但同一套逻辑在 gold-recall 那条
+// 「自洽条目」尺子上把宽池换说法档从 0.929 砸到 0.429（40 条互不相干的记忆同属一个
+// session，拼上邻居正文后互相稀释）。加分版在两条尺子上都不低于原有判据线：
+// LoCoMo hit@5 0.6150→0.7050 / hit@10 0.6750→0.7950 / hit@20 0.7400→0.8600，
+// gold-recall 窄池换说法逐位不变、宽池 0.929→0.857（1 题，仍 > 判据线 0.71）。
+// 性质上这更保守：已经直接命中的条目只会被加分，不会被邻居拖下去。
+function blendContextual(base, wide, k, w) {
+  const maxBase = Math.max(...base.map((h) => Number(h.score ?? 0)), 1e-9);
+  const maxWide = Math.max(...wide.map((h) => Number(h.score ?? 0)), 1e-9);
+  const acc = new Map();
+  for (const h of base) {
+    acc.set(String(h.id), { hit: h, b: Number(h.score ?? 0) / maxBase, s: 0 });
+  }
+  for (const h of wide) {
+    const key = String(h.id);
+    const add = Number(h.score ?? 0) / maxWide;
+    const cur = acc.get(key);
+    if (cur === void 0) acc.set(key, { hit: h, b: 0, s: (1 - w) * add });
+    else cur.s = add;
+  }
+  for (const v of acc.values()) if (v.b > 0) v.s = v.b + (1 - w) * v.s * (1 - v.b);
+  return [...acc.values()]
+    .sort((a, b) => (b.s - a.s) || (Number(b.hit?.updated_at ?? 0) - Number(a.hit?.updated_at ?? 0)))
+    .slice(0, k)
+    .map((x) => ({ ...x.hit, score: x.s }));
+}
+// [macro-fusion 0.19.0 · F22] 提问轮的下一轮是回答轮：
+// LoCoMo 的 miss 里最常见的形态是 top1 恰好是**上一轮那个问句**（`How long have you been married?`），
+// 金标是紧跟着的回答（`5 years already!`）。宽文本已经把回答轮的字捞进候选，但两轮共用同一段宽文本，
+// 排序仍会偏向自己词面更像问句的那一轮。处方：候选里凡是「正文以 ? 结尾」的轮，把它同会话的下一轮
+// 加一份它自己的分（`score += w * 提问轮分数`，只加不减、不加进新条目）。
+// 系数实测（LoCoMo 全量 1,531 问，k=20，context=on@2，`E:\Temp\f22-rerank.mjs`）：
+//   w=0.3 hit@1 0.3912→0.4344 · hit@5 0.6806→0.7172 · hit@10 0.7694→0.7903 · MRR 0.5181→0.5569
+//   w=0.6 hit@1 0.4344→0.4350 · hit@5 0.7315 · hit@10 0.7949 · MRR 0.5601（取这一档）
+//   w=1.0 hit@1 掉回 0.3880（加成过大，回答轮把真正的直接命中挤下去）
+// 只在上下文扩展打开时生效（它就是「两段式」的第二段收尾），关掉 = 逐位退回旧排序。
+// 两道闸（都是内容判据，不是题型白名单）：
+//   ① 问句本身是时间类（when / what year / how long ago …）→ 整题不加成：这类题的金标常与事件同轮，
+//      句末那个问号只是问候语（`Hey Melanie! How's it going? I went hiking last week …`），
+//      抬下一轮会把金标挤下去（cat2 hit@1 0.5156→0.4437，实测）。
+//   ② 提问轮自己已经带日期表达 → 不算提问轮：同理，它更可能是叙述。
+//   ③ 长句不算提问轮（> ANSWER_TURN_MAX 字符）：段末问号是修辞不是提问。
+// 读数（LoCoMo 全量 1,531 问，k=20，context=on@2，`E:\Temp\f22-gate2.mjs`）：
+//   base hit@1 0.3912 / hit@5 0.6806 / MRR 0.5202
+//   只加成 0.4402 / 0.7289 / 0.5643；加①②③ → 0.4546 / 0.7309 / 0.5728（cat2 0.5031≈base，其余三类都涨）
+const ANSWER_BOOST_W = 0.6;
+const ANSWER_TURN_MAX = 200;
+const ANSWER_TEMPORAL_Q = /^(when|what (year|month|date|day|time)|which (year|month|day)|how long ago|how many years ago|in what year)\b/i;
+const ANSWER_DATE_RE = /\b(19\d{2}|20\d{2})\b|\b(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec)\b|\b(yesterday|today|tomorrow|last night|last week|last month|last year|next week|next month|next year|this week|this month|this year|the other day)\b|\b\d{1,2}\/\d{1,2}\b/i;
+function answerTurnBoost(hits, docs, w, query) {
+  if (!(w > 0) || hits.length === 0 || docs.length < 2) return hits;
+  if (ANSWER_TEMPORAL_Q.test(String(query ?? "").trim())) return hits;
+  // 「下一轮」按传入顺序认（与 `contextDocsOf` 同一条规矩：不读时间戳，同 session 内常同毫秒）。
+  const nextId = new Map();
+  let prev = null;
+  let prevKey = null;
+  for (const d of docs) {
+    const key = contextKeyOf(d);
+    if (key === "") { prev = null; prevKey = null; continue; }
+    if (prev !== null && prevKey === key && d?.id !== void 0) nextId.set(String(prev.id), String(d.id));
+    prev = d;
+    prevKey = key;
+  }
+  if (nextId.size === 0) return hits;
+  // 正文一律取**原始条目**：宽榜命中带的 content 是拼过邻居的宽文本，用它判断「这轮是不是问句」会看串到邻居身上。
+  const bodyOf = new Map();
+  for (const d of docs) if (d?.id !== void 0) bodyOf.set(String(d.id), String(d.content ?? ""));
+  const bid = new Map();
+  for (const h of hits) {
+    const nx = nextId.get(String(h.id));
+    if (nx === void 0) continue;
+    const raw = bodyOf.has(String(h.id)) ? bodyOf.get(String(h.id)) : String(h.content ?? "");
+    const body = raw.replace(/^[^:]{1,20}:\s*/, "").trim();
+    if (!/\?\s*$/.test(body)) continue;
+    if (body.length > ANSWER_TURN_MAX) continue;
+    if (ANSWER_DATE_RE.test(body)) continue;
+    const s = Number(h.score ?? 0);
+    if (s > (bid.get(nx) ?? 0)) bid.set(nx, s);
+  }
+  if (bid.size === 0) return hits;
+  return hits.map((h) => {
+    const add = bid.get(String(h.id));
+    return add === void 0 ? h : { ...h, score: Number(h.score ?? 0) + w * add };
+  });
+}
+// [macro-fusion 0.19.0 · F23] 答案形态先验：问句表面已经说清了想要什么形状的答案
+// （when → 日期、how long → 时长、how many → 数、where → 地点），而候选正文自己写着这个形状。
+// 这一条与 F21/F22 都无关：它不需要上下文扩展，只要问句与候选正文，属于纯排序先验。
+//
+// 为什么不是「题型白名单」：形态是从**问句表面**判的，不是从数据集分类字段抄的；`why` 也试过——
+// 金标含原因的 0.143 vs 非金标 0.080，看着有区分度，但 0.25 档上一题也修不好，所以不收。
+// yes/no（0.267 vs 0.290）与 who（两边都满）没有区分度，同样不收：收了只会让排序更抖。
+//
+// 读数（LoCoMo 全量 1,536 问，k=20，context=on@2，`E:\Temp\f2-shape2.mjs`，加性 w×榜首分）：
+//   base hit@1 0.4538 / MRR 0.5698
+//   w=0.10 → 0.4583（+0.46pt）/ 0.5731
+//   w=0.20 → 0.4629（+0.91pt）/ 0.5767
+//   w=0.25 → 0.4635（+0.98pt）/ 0.5772（取这一档；再大就回落：0.40 → 0.4603）
+// 分项：when 267 题修好 12、how long 28 题修好 2、how many 36 题修好 2、where 43 题修好 2。
+// 形态判据只在**这一题命中了一种问句形态**时才打分；普通问句（what did X do）一律不加，
+// 所以它对绝大多数题是零影响的空操作 —— `probe-context` 的 C27 钉住这一点。
+const ANSWER_TYPE_W = PRIOR_WEAK_W;
+const ANSWER_TYPE_WHEN_Q = /^(when|what (year|month|date|day|time)|which (year|month|day)|in what year)\b/i;
+const ANSWER_TYPE_DUR_Q = /^how long\b/i;
+const ANSWER_TYPE_NUM_Q = /^how (many|much)\b/i;
+const ANSWER_TYPE_WHERE_Q = /^where\b/i;
+const ANSWER_TYPE_DUR_S = /\b\d+\s*(years?|months?|weeks?|days?|hours?|minutes?)\b|\b(a|one|two|three|four|five|six|seven|eight|nine|ten|several|many)\s+(years?|months?|weeks?|days?)\b|\bfor\s+\w+\s+years?\b/i;
+const ANSWER_TYPE_NUM_S = /\b\d+\b|\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|hundred|thousand)\b/i;
+const ANSWER_TYPE_PLACE_S = /\b(in|at|near|to)\s+[A-Z][a-z]+|\b(home|school|work|park|beach|gym|church|hospital|restaurant|store|office)\b/i;
+function answerShapeOf(query) {
+  const s = String(query ?? "").trim();
+  if (ANSWER_TYPE_WHEN_Q.test(s)) return ANSWER_DATE_RE;
+  if (ANSWER_TYPE_DUR_Q.test(s)) return ANSWER_TYPE_DUR_S;
+  if (ANSWER_TYPE_NUM_Q.test(s)) return ANSWER_TYPE_NUM_S;
+  if (ANSWER_TYPE_WHERE_Q.test(s)) return ANSWER_TYPE_PLACE_S;
+  return null;
+}
+// 原地加：`score += w * 榜首分`。用榜首分做单位而不是固定值，是因为 `score` 的量纲随库变
+// （0.19.0 起是归一后的相对分），绝对加分在小库上会把排序整个翻过去。
+function answerTypeBoost(hits, query, w) {
+  if (!(w > 0) || hits.length === 0) return 0;
+  const shape = answerShapeOf(query);
+  if (shape === null) return 0;
+  let maxS = 0;
+  for (const h of hits) {
+    const s = Number(h.score ?? 0);
+    if (s > maxS) maxS = s;
+  }
+  if (!(maxS > 0)) return 0;
+  const add = w * maxS;
+  let n = 0;
+  for (const h of hits) {
+    if (shape.test(String(h.content ?? ""))) {
+      h.score = Number(h.score ?? 0) + add;
+      n += 1;
+    }
+  }
+  return n;
+}
+// [macro-fusion 0.19.0 · F25] 陈述句先验：问句的答案几乎不可能是另一个问句。
+// 起因（LoCoMo 全量诊断）：406 道题的金标落在第 2–5 位，其中很大一批的 top1 是**上一轮提问**
+// 而不是回答轮——F22 抬的是「提问轮的下一轮」，这一招管的是全对话里所有问句：问句不降权，
+// 陈述句乘 1.1，等价于把问句整体往后挪一档。只乘不造条目、不改候选集，k 条内部换位。
+// 闸：问句本身不像提问（`部署脚本` 这种命令）时整段跳过——真库里的记忆绝大多数是陈述句，
+// 不设这道闸的话「全员乘同一个数」＝空操作，白算一遍分。
+const STATEMENT_W = 1.1;
+const STATEMENT_Q = /^(who|what|when|where|why|how|which|whose|whom|is|are|was|were|am|do|does|did|can|could|will|would|shall|should|has|have|had|may|might|must)\b/i;
+function looksLikeQuestion(s) {
+  const t = String(s ?? "").trim();
+  if (t.length === 0) return false;
+  return /[?？]\s*$/.test(t) || STATEMENT_Q.test(t);
+}
+function statementPrior(hits, docs, query, opts = {}) {
+  if (opts.statement === false) return 0;
+  const w = Number.isFinite(opts.statementW) ? opts.statementW : STATEMENT_W;
+  if (!(w > 1) || hits.length === 0) return 0;
+  if (!looksLikeQuestion(query)) return 0;
+  const byId = new Map();
+  for (const d of docs) if (d && d.id !== void 0) byId.set(d.id, d);
+  let n = 0;
+  for (const h of hits) {
+    // 判据一律取原始条目的 content：宽榜命中的 `content` 拼过邻居，拿它判句末问号会看串（同 F22）。
+    const src = byId.get(h.id) ?? h;
+    const body = String(src.content ?? "").replace(/^[^:]{1,20}:\s*/, "");
+    if (body.length === 0 || /[?？]\s*$/.test(body)) continue;
+    h.score = Number(h.score ?? 0) * w;
+    n += 1;
+  }
+  return n;
+}
+// [macro-fusion 0.19.0 · F26] 罕见词与相邻词：榜前 20 条内部重排（只换位、不造条目）。
+// 起因：hit@5 是四档读数里最薄的一段（约 12 个点的题金标坐在第 6–20 位），而 F21/F22/F23/F25
+// 的收益全在榜首与 20 位边缘。测了两条**只看词面**的证据：
+//  ① 罕见词命中——问句里 df≤2 的词（专名、具体物名）出现得越多，越像「说到这件事」的那一条；
+//  ② 相邻词组——问句里两个实词在正文里**挨着**出现（`went hiking`），比两词分散在文里的更像答案。
+// 网格（`E:\Temp\f26-grid.mjs` 与引擎内三根旋钮的复测，n=1531，`--context=on`）：coverage 单品会掉
+// hit@10，换成 rare+adj 两件才三项全涨；再往大调（rare 0.10 / adj 0.6）hit@5 更高但 hit@1 开始掉。
+// 收在 rare 0.08（df≤2）+ adj 0.30：h1 +0.26pt / h5 +0.65pt / h10 不动 / h20 +0.13pt / MRR +0.39pt，
+// 四项没有一个负号（同表里 rare 0.05+adj 0.30 是 h5 +0.33、h10 −0.07，没有选）。
+// 闸：问句里既没有拉丁实词对、也没有 df≤2 的实词时整段跳过——中文问句走二元组切法，
+// 「两个词挨着出现」在二元组里不可判，硬算等于给所有候选同一个乘数。
+const PROX_DEPTH = 20;
+const PROX_RARE_DF = 2;
+const PROX_RARE_W = 0.08;
+const PROX_ADJ_W = 0.3;
+const PROX_WORD = /[a-z0-9']+/g;
+function proxPairs(query) {
+  const seq = String(query ?? "").toLowerCase().match(PROX_WORD) ?? [];
+  const out = [];
+  for (let i = 0; i + 1 < seq.length; i += 1) {
+    const a = seq[i];
+    const b = seq[i + 1];
+    if (EN_STOPWORDS.has(a) || EN_STOPWORDS.has(b)) continue;
+    out.push(a + " " + b);
+  }
+  return out;
+}
+function proximityPrior(hits, docs, query, df, opts = {}) {
+  if (opts.prox === false || hits.length === 0) return 0;
+  const RARE_W = Number.isFinite(opts.proxRareW) ? opts.proxRareW : PROX_RARE_W;
+  const ADJ_W = Number.isFinite(opts.proxAdjW) ? opts.proxAdjW : PROX_ADJ_W;
+  const RARE_DF = Number.isFinite(opts.proxDf) ? opts.proxDf : PROX_RARE_DF;
+  const DEPTH = Number.isFinite(opts.proxDepth) ? opts.proxDepth : PROX_DEPTH;
+  const pairs = proxPairs(query);
+  // 罕见的判定跟 `df` 走（`df` 的键是切词后的 token），正文匹配跟**原词**走（正文里写的是原形）。
+  // 这两件事混成一件会错：`pottery` 切完是 `potteri`，拿 token 去 `text.includes` 永远不命中。
+  const rare = [];
+  const seenRare = new Set();
+  const addRare = (word, key) => {
+    const w = String(word ?? "").toLowerCase();
+    if (w.length < 2 || seenRare.has(w)) return;
+    if (EN_STOPWORDS.has(w) || CJK_FUNC_WORDS.has(w)) return;
+    if ((df.get(key ?? w) ?? 0) > RARE_DF) return;
+    seenRare.add(w);
+    rare.push(w);
+  };
+  if (RARE_W > 0) {
+    for (const w of String(query ?? "").toLowerCase().match(PROX_WORD) ?? []) addRare(w, tokenize(w)[0]);
+    // 中文走 token 本身（二元组），只收非 ASCII 的，免得把上面那批拉丁词再收一遍。
+    for (const t of tokenize(query)) if (/[^\x00-\x7f]/.test(t) && !/\s/.test(t)) addRare(t, t);
+  }
+  if (pairs.length === 0 && rare.length === 0) return 0;
+  // 只动前 DEPTH 条：20 位之后的条目再怎么换也换不出判据边界，没必要为它们扫正文。
+  const depth = Math.min(hits.length, DEPTH > 0 ? DEPTH : PROX_DEPTH);
+  let n = 0;
+  for (let i = 0; i < depth; i += 1) {
+    const h = hits[i];
+    const text = String(h.content ?? "").toLowerCase();
+    if (text.length === 0) continue;
+    let mult = 1;
+    let hitRare = 0;
+    for (const t of rare) if (text.includes(t)) hitRare += 1;
+    if (hitRare > 0) mult += RARE_W * hitRare;
+    if (pairs.length > 0 && ADJ_W > 0) {
+      const flat = " " + text.replace(/[^a-z0-9']+/g, " ").trim() + " ";
+      let adj = 0;
+      for (const p of pairs) if (flat.includes(" " + p + " ")) adj += 1;
+      if (adj > 0) mult += (ADJ_W * adj) / pairs.length;
+    }
+    if (mult !== 1) {
+      h.score = Number(h.score ?? 0) * mult;
+      n += 1;
+    }
+  }
+  return n;
+}
+// ── F28 顺序意图：问句在问「先 / 后 / 顺序」，候选正文自己得在陈述顺序 ──
+// 病症（本地题库 temporal 组）：「doctor 之前要跑哪几个命令」——金标是「先 verify，再
+// make-vendor-manifest，然后 sync-trees」那条，但把同一批命令逐个点名、却不交代先后
+// 的条目词面覆盖率更高，BM25 把它顶到第 1（12.56 对 6.35，差两倍）。
+// 这不是词频问题，是「问的是顺序、答的是清单」——形态先验同一条路：问句有顺序意图时，
+// 正文带顺序连接词（先…再 / 顺序 / 然后 / 第一步…）的加分，加的是榜首分的比例
+// （不用乘数：两条候选分差两倍时乘 1.1 什么也换不动，见 F23 的加法理由）。
+// 闸：问句没有顺序意图就整段跳过——不然所有提到「然后」的叙述都会白拿分。
+var ORDER_W = 0.7;
+var ORDER_Q = /顺序|先后|先跑|再跑|先做|再做|先要|之前要|之后要|第一步|第二步|最后一步|先.{0,6}再|\border\b|\bsequence\b|which first|first step/i;
+var ORDER_DOC = /先.{0,30}再|顺序|第一步|第二步|然后|最后|接着|别换|first.{0,40}then|after that/i;
+function orderPrior(hits, docs, query, opts = {}) {
+  if (opts.order === false || hits.length === 0) return 0;
+  const w = Number.isFinite(opts.orderW) ? opts.orderW : ORDER_W;
+  if (!(w > 0) || !ORDER_Q.test(String(query))) return 0;
+  const top = Number(hits[0].score ?? 0);
+  if (!(top > 0)) return 0;
+  const byId = /* @__PURE__ */ new Map();
+  for (const d of docs) if (d && d.id !== void 0) byId.set(d.id, d);
+  let n = 0;
+  for (const h of hits) {
+    // `docs` 里找不到就退回 hit 自己（纯函数调用方常常只给 hits；proximityPrior 也是这么读正文的）。
+    const d = byId.get(h.id) || h;
+    if (!ORDER_DOC.test(String(d.title ?? "") + " " + String(d.content ?? ""))) continue;
+    h.score = Number(h.score ?? 0) + w * top;
+    n += 1;
+  }
+  return n;
+}
+// [macro-fusion 0.19.0 · F30] 枚举意图：问「哪些 / 分别 / 各」时，答案该是一条**枚举了多条**
+// 的条目，而不是恰好也提到其中一个的那条。病灶见 `bench/README.md`：`structure` 组里
+// 「读数和断言分别用哪些脚本」，金标 `s-tools` 枚举四类工具，却被只讲 `verify.mjs` 的噪声
+// `nz12` 压到 #2（4.93 对 4.88）。与 F28 同形：意图闸 + 加而不乘。
+// 强度不用词表判，用正文自己的形状：反引号标识符个数、顿号/逗号分句数，各 >=2 才算，
+// 取大者、封顶 4。这样「枚举」是排版事实，不依赖我怎么写词表。
+var ENUM_W = PRIOR_WEAK_W;
+var ENUM_Q = /哪些|分别|各是|各有|哪几|几类|几种|多少个/;
+var ENUM_TICK = /`[^`]{1,40}`/g;
+var ENUM_SEP = /[、，,]/g;
+function enumStrength(doc) {
+  const text = String(doc.title ?? "") + " " + String(doc.content ?? "");
+  const ticks = (text.match(ENUM_TICK) ?? []).length;
+  const seps = (text.match(ENUM_SEP) ?? []).length;
+  const a = ticks >= 2 ? ticks : 0;
+  const b = seps >= 2 ? seps : 0;
+  const s = Math.max(a, b);
+  return s > 4 ? 4 : s;
+}
+function enumPrior(hits, docs, query, opts = {}) {
+  if (opts.enum === false || hits.length === 0) return 0;
+  const w = Number.isFinite(opts.enumW) ? opts.enumW : ENUM_W;
+  if (!(w > 0) || !ENUM_Q.test(String(query))) return 0;
+  const top = Number(hits[0].score ?? 0);
+  if (!(top > 0)) return 0;
+  const byId = /* @__PURE__ */ new Map();
+  for (const d of docs) if (d && d.id !== void 0) byId.set(d.id, d);
+  let n = 0;
+  for (const h of hits) {
+    const d = byId.get(h.id) || h;
+    const s = enumStrength(d);
+    if (s === 0) continue;
+    h.score = Number(h.score ?? 0) + w * top * (s / 4);
+    n += 1;
+  }
+  return n;
+}
+// [macro-fusion 0.19.0 · F38] 相对时间：问「昨天 / 上周 / 上个月 / 最近一次」时，判据是**记录自己的
+// 时间戳**，而老实现只有「问句里写了日期」才认（`TIME_ANCHOR_RE`）。病灶实测：两条正文几乎相同、
+// 只有 updated_at 不同的记忆，问「昨天备份的那条」时分数完全并列（0.36 对 0.36）、「上个月」还把
+// 新的那条排在前面（0.55 对 0.55，并列时按新→旧）。窗口按本机时区从 `now` 算，只加一个小比例分
+//（`w * top`）：够翻近并列，不够压过真正命中——问「昨天备份到哪了」时，真的写了「备份」的那条
+// 词分本来就高，窗口分只该在两条都像的时候说话。词表只收中文相对词，英文 LoCoMo 一个字节不动。
+// `opts.relTime:false` / `opts.relW:0` 一键回旧口径。
+var REL_W = PRIOR_STRONG_W;
+var REL_DAY = 864e5;
+var REL_RECENT_RE = /最近|刚刚|刚才|最新|上次|上一次/;
+// 「三天前」这种中文数词：只收个位与十位，够用且不会把「十一点前」这类时刻误当日期
+var REL_CN_NUM = { 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
+function relNumOf(raw) {
+  const s = String(raw ?? "");
+  if (/^\d+$/.test(s)) return Number(s);
+  if (s.length === 1) return REL_CN_NUM[s] ?? 0;
+  if (s.length === 2 && s[0] === "十") return 10 + (REL_CN_NUM[s[1]] ?? 0);
+  if (s.length === 2 && s[1] === "十") return (REL_CN_NUM[s[0]] ?? 0) * 10;
+  return 0;
+}
+function relWindowOf(query, now) {
+  const q = String(query ?? "");
+  const d = new Date(now);
+  const y = d.getFullYear();
+  const m = d.getMonth();
+  const day = d.getDate();
+  const dayStart = new Date(y, m, day).getTime();
+  const weekStart = new Date(y, m, day - (d.getDay() + 6) % 7).getTime();
+  const monthStart = new Date(y, m, 1).getTime();
+  const yearStart = new Date(y, 0, 1).getTime();
+  const prevMonthStart = new Date(y, m - 1, 1).getTime();
+  const prevYearStart = new Date(y - 1, 0, 1).getTime();
+  if (/前天/.test(q)) return { from: dayStart - 2 * REL_DAY, to: dayStart - REL_DAY, why: "前天" };
+  if (/昨天|昨日/.test(q)) return { from: dayStart - REL_DAY, to: dayStart, why: "昨天" };
+  if (/今天|今日/.test(q)) return { from: dayStart, to: dayStart + REL_DAY, why: "今天" };
+  if (/上周|上个星期/.test(q)) return { from: weekStart - 7 * REL_DAY, to: weekStart, why: "上周" };
+  if (/本周|这周|这个星期/.test(q)) return { from: weekStart, to: weekStart + 7 * REL_DAY, why: "本周" };
+  if (/上个月|上月/.test(q)) return { from: prevMonthStart, to: monthStart, why: "上个月" };
+  if (/本月|这个月/.test(q)) return { from: monthStart, to: new Date(y, m + 1, 1).getTime(), why: "本月" };
+  if (/去年/.test(q)) return { from: prevYearStart, to: yearStart, why: "去年" };
+  if (/今年/.test(q)) return { from: yearStart, to: new Date(y + 1, 0, 1).getTime(), why: "今年" };
+  const nd = /(\d{1,3}|[一二两三四五六七八九十]{1,2})\s*天前/.exec(q);
+  if (nd !== null) {
+    const gap = relNumOf(nd[1]);
+    if (gap > 0) return { from: dayStart - gap * REL_DAY, to: dayStart - (gap - 1) * REL_DAY, why: `${gap} 天前` };
+  }
+  // [0.19.0 · F47] 周 / 月 / 年三档：原先只认「N 天前」，「两周前」「三个月前」「一年前」全落空、
+  // 悄悄退回「最近一次」，答案就指向今天那条。周按自然周倒推，月 / 年按自然月 / 自然年倒推
+  //（与上面「上周 / 上个月 / 去年」同一把尺，避免 30 天近似在月底附近抖一天）。
+  const nw = /(\d{1,2}|[一二两三四五六七八九十]{1,2})\s*(?:个)?\s*(?:周|星期|礼拜)前/.exec(q);
+  if (nw !== null) {
+    const gap = relNumOf(nw[1]);
+    if (gap > 0) return { from: weekStart - gap * 7 * REL_DAY, to: weekStart - (gap - 1) * 7 * REL_DAY, why: `${gap} 周前` };
+  }
+  const nm = /(\d{1,2}|[一二两三四五六七八九十]{1,2})\s*(?:个)?\s*月前/.exec(q);
+  if (nm !== null) {
+    const gap = relNumOf(nm[1]);
+    if (gap > 0) return { from: new Date(y, m - gap, 1).getTime(), to: new Date(y, m - gap + 1, 1).getTime(), why: `${gap} 个月前` };
+  }
+  const ny = /(\d{1,2}|[一二两三四五六七八九十]{1,2})\s*(?:个)?\s*年前/.exec(q);
+  if (ny !== null) {
+    const gap = relNumOf(ny[1]);
+    if (gap > 0) return { from: new Date(y - gap, 0, 1).getTime(), to: new Date(y - gap + 1, 0, 1).getTime(), why: `${gap} 年前` };
+  }
+  return null;
+}
+function relStampOf(d) {
+  const raw = d === null || d === void 0 ? 0 : d.updated_at ?? d.updatedAt ?? d.created_at ?? 0;
+  if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+  const t = Date.parse(String(raw));
+  return Number.isFinite(t) ? t : 0;
+}
+function relTimePrior(hits, docs, query, opts = {}) {
+  if (opts.relTime === false || hits.length === 0) return 0;
+  const w = Number.isFinite(opts.relW) ? opts.relW : REL_W;
+  if (!(w > 0)) return 0;
+  const now = opts.now === void 0 ? Date.now() : opts.now;
+  const win = relWindowOf(query, now);
+  const recent = win === null && REL_RECENT_RE.test(String(query));
+  if (win === null && !recent) return 0;
+  const top = Number(hits[0].score ?? 0);
+  if (!(top > 0)) return 0;
+  const byId = /* @__PURE__ */ new Map();
+  for (const d of docs) if (d && d.id !== void 0) byId.set(d.id, d);
+  let maxTs = 0;
+  if (recent) {
+    for (const h of hits) {
+      const t = relStampOf(byId.get(h.id) || h);
+      if (t > maxTs && t <= now) maxTs = t;
+    }
+    if (maxTs === 0) return 0;
+  }
+  let n = 0;
+  for (const h of hits) {
+    const t = relStampOf(byId.get(h.id) || h);
+    if (!(t > 0)) continue;
+    if (recent ? t !== maxTs : !(t >= win.from && t < win.to)) continue;
+    h.score = Number(h.score ?? 0) + w * top;
+    if (h.explain !== void 0) h.explain.relTime = recent ? "最近" : win.why;
+    n += 1;
+  }
+  return n;
+}
+// ═══════════════ [macro-fusion 0.20.0 · F55] 绝对日期锚：问句点名了哪一天，就别拿别的日子交差 ═══════════════
+// 缺口（`E:\Temp\rows-base.json` 逐题行，1,531 问）：带显式日期的 188 问里，金标所在会话的日期
+// 与问句说到的日子吻合 83.7%（日精度 77/92、月/年精度 80/96）；但 top1 已经落在那一天的只有
+// 43/92、40/96——也就是说「日子对不上」这一支还压着约 50 题，词法上完全看不出区别
+// （`What painting did Melanie show to Caroline on October 13, 2023?` 的 top3 全在别的会话，
+// 而金标 D17:12 就在 10 月 13 日那个会话里）。
+// 做法只认问句里的**绝对**日期（相对日期归 `relTimePrior`）：日精度 / 月+年精度两档，
+// 命中就 `score += w × 榜首分`——与别的先验同一把尺（用榜首分做单位，不写死绝对值）。
+// 没时间戳的条目不参与（老库、LoCoMo 那种只有轮次的不受影响）；`opts.dateAnchor:false` 一键回旧口径。
+var ABS_MON = {
+  january: 0, february: 1, march: 2, april: 3, may: 4, june: 5,
+  july: 6, august: 7, september: 8, october: 9, november: 10, december: 11,
+  jan: 0, feb: 1, mar: 2, apr: 3, jun: 5, jul: 6, aug: 7, sep: 8, sept: 8, oct: 9, nov: 10, dec: 11,
+};
+var ABS_W_DAY = 0.6;
+var ABS_W_MONTH = 0.3;
+var ABS_MONTH_ALT = "january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec";
+var ABS_RE_DMY = new RegExp(`\\b(\\d{1,2})\\s+(${ABS_MONTH_ALT})\\.?,?\\s*(\\d{4})\\b`, "i");
+var ABS_RE_MDY = new RegExp(`\\b(${ABS_MONTH_ALT})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s*(\\d{4})\\b`, "i");
+var ABS_RE_MY = new RegExp(`\\b(${ABS_MONTH_ALT})\\.?,?\\s+(\\d{4})\\b`, "i");
+function absDateOf(query) {
+  const q = String(query ?? "");
+  let m = ABS_RE_DMY.exec(q);
+  if (m !== null) {
+    const mo = ABS_MON[m[2].toLowerCase()];
+    if (mo !== void 0) return { y: Number(m[3]), mo, d: Number(m[1]), prec: "day", why: m[0] };
+  }
+  m = ABS_RE_MDY.exec(q);
+  if (m !== null) {
+    const mo = ABS_MON[m[1].toLowerCase()];
+    if (mo !== void 0) return { y: Number(m[3]), mo, d: Number(m[2]), prec: "day", why: m[0] };
+  }
+  m = ABS_RE_MY.exec(q);
+  if (m !== null) {
+    const mo = ABS_MON[m[1].toLowerCase()];
+    if (mo !== void 0) return { y: Number(m[2]), mo, d: null, prec: "month", why: m[0] };
+  }
+  return null;
+}
+function dateAnchorPrior(hits, docs, query, opts = {}) {
+  if (opts.dateAnchor === false || hits.length === 0) return 0;
+  const t = absDateOf(query);
+  if (t === null) return 0;
+  const w = Number.isFinite(opts.dateAnchorW) && opts.dateAnchorW >= 0
+    ? opts.dateAnchorW
+    : t.prec === "day" ? ABS_W_DAY : ABS_W_MONTH;
+  if (!(w > 0)) return 0;
+  const top = Number(hits[0].score ?? 0);
+  if (!(top > 0)) return 0;
+  const byId = /* @__PURE__ */ new Map();
+  for (const d of docs) if (d && d.id !== void 0) byId.set(d.id, d);
+  let n = 0;
+  for (const h of hits) {
+    const ts = relStampOf(byId.get(h.id) || h);
+    if (!(ts > 0)) continue;
+    const dt = new Date(ts);
+    const hit = t.prec === "day"
+      ? dt.getFullYear() === t.y && dt.getMonth() === t.mo && dt.getDate() === t.d
+      : dt.getFullYear() === t.y && dt.getMonth() === t.mo;
+    if (!hit) continue;
+    h.score = Number(h.score ?? 0) + w * top;
+    if (h.explain !== void 0) h.explain.dateAnchor = t.why;
+    n += 1;
+  }
+  return n;
+}
+// ═══════════════ [macro-fusion 0.19.0 · F40] 因果意图：问「为什么」，答的在讲缘由吗 ═══════════════
+// 缺口（`E:\Temp\f40-why.mjs` 实测，4 条文档）：问「为什么备份放 D 盘」，金标那条写着
+// 「C 盘只剩旧残留…因此备份统一放 D 盘」，却输给只写「备份目录是 D:\备份\…」的那条
+// （4.42 对 2.86）——问句里的「备份 / D 盘」在后者标题、关键词里更密，而「为什么」这三个字
+// 在词法上几乎不产生约束。答案形态先验（F23）只认 when / how long / how many / where，
+// 缘由这一面一直空着。
+//
+// 做法只认两侧：问句真的在问缘由，正文真的带着因果连接词。
+//   · 问句侧：为什么 / 为何 / 什么原因 / 怎么会 / 怎么就 / why
+//   · 正文侧：因为 / 由于 / 所以 / 因此 / 因而 / 之所以 / 原因是 / 导致 / 才把 / 才要
+// 命中就 `score += 0.5 × 榜首分`——用榜首分做单位，语料长短不同也不会变成固定加分。
+// 不做语义推理：正文没有连接词就一分不加（宁可漏，不乱抬），阴性对照是「怎么连 / 在哪」这类问句。
+var CAUSAL_ASK_RE = /为什么|为何|啥原因|什么原因|原因是什么|怎么会|怎么就|\bwhy\b|what caused/i;
+var CAUSAL_DOC_RE = /因为|由于|所以|因此|因而|之所以|原因是|导致|才把|才要|缘故/;
+var CAUSAL_W = PRIOR_STRONG_W;
+function causalPrior(hits, docs, query, opts = {}) {
+  if (opts.causal === false || hits.length === 0) return 0;
+  const w = Number.isFinite(opts.causalW) ? opts.causalW : CAUSAL_W;
+  if (!(w > 0)) return 0;
+  if (!CAUSAL_ASK_RE.test(String(query))) return 0;
+  const top = Number(hits[0].score ?? 0);
+  if (!(top > 0)) return 0;
+  const byId = /* @__PURE__ */ new Map();
+  for (const d of docs) if (d && d.id !== void 0) byId.set(d.id, d);
+  let n = 0;
+  for (const h of hits) {
+    const d = byId.get(h.id) || h;
+    const text = String(d.content ?? "") + " " + String(d.title ?? "");
+    if (!CAUSAL_DOC_RE.test(text)) continue;
+    h.score = Number(h.score ?? 0) + w * top;
+    if (h.explain !== void 0) h.explain.causal = "因果";
+    n += 1;
+  }
+  return n;
+}
+// ═══════════ [macro-fusion 0.19.0 · F42] 版本指代：问「上一版 / 老版本 / 最新版」时按版本号定向 ═══════════
+// 缺口（`E:\Temp\f42-ver2.mjs` 实测，3 条文档）：两条版本记录措辞逐字对称（0.18.0 / 0.19.0，只有份数不同），
+// 问「上一版备份保留几份」是 3.12 对 3.12 并列，新版靠 `updated_at` 赢——「上一版」这三个字在词法上零约束。
+// F41 只保证两条都留下（不合并），「留下」不等于「找得到」：而历史版本最常见的问法恰恰是这种相对指代。
+//
+// 两侧都只认硬事实：
+//   · 问句侧：上一版向 = 上一版 / 上个版本 / 前一版（**次新**，见 F46）；
+//             旧向 = 老版本 / 旧版本 / 早期版本 / 当年那版（最旧）；
+//             新向 = 最新版 / 最新一版 / 新版本 / 当前版本 / 现在这版
+//   · 文档侧：正文或标题带三段式版本号（与 F41 同一个 `semverTokens` 口径，读数不算）
+// 语料里得有两个不同版本号才有「上一版」可言；目标 = 上一版向取次新、旧向取最小、新向取最大，命中就 `+0.5 × 榜首分`。
+// [macro-fusion 0.19.0 · F46] 三条以上版本时「上一版」= 次新，不是最旧：8 条版本的链里问「上一版备份保留几份」，
+// 原先把最旧那条顶上来（2 条语料下两者同解，所以旧读数一直绿）。「老版本 / 早期版本」才指最旧。
+var VER_PREV_RE = /上一版|上个版本|前一版/;
+var VER_OLD_RE = /老版本|旧版本|早期版本|当年那版/;
+var VER_NEW_RE = /最新版|最新一版|新版本|当前版本|现在这版/;
+var VER_W = PRIOR_STRONG_W;
+// 版本指代问句取池的下限：八条近重复的版本条目同分，「老版本」那条常在第 6–8 名，k=5 根本看不见
+var VER_POOL = 20;
+// [macro-fusion 0.19.0 · F46] 先验可能跑两遍（收口前一次、收口后再一次，上下文路还会内外各一次）：
+// 用 WeakSet 记住已经加过的那几条，分数不许叠两次（叠两次会把 0.5×榜首变成 1×榜首，等于换了一条规则）。
+var VER_REF_DONE = /* @__PURE__ */ new WeakSet();
+function parseSemver(v) {
+  const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(v ?? ""));
+  return m === null ? null : [Number(m[1]), Number(m[2]), Number(m[3])];
+}
+function cmpSemver(a, b) {
+  for (let i = 0; i < 3; i += 1) if (a[i] !== b[i]) return a[i] - b[i];
+  return 0;
+}
+// [macro-fusion 0.19.0 · F46] 版本指代是**结构性指针**，得先看见全池再收口：近重复的版本条目分数
+// 咬得死紧（0.13.0…0.20.0 八条常同分），「老版本」要的那条排到第 6 名就被 `trimByBand` 先剪掉，
+// 收口后的先验连看都看不到（ver-scale 实测 hit@1 4/5）。所以收口前只做一件事：**同档内**把目标版本
+// 提到前面（跨档不越级），不加分也不写 explain——加分与解释仍归收口后那一次 `versionRefPrior`。
+// 这样 F36 拒绝的「六道先验整体前移」没有被推翻：池子只被这一道精确认版本号的规则碰过。
+function versionTargetOf(docs, query) {
+  const q = String(query);
+  const dir = VER_PREV_RE.test(q) ? "prev" : VER_OLD_RE.test(q) ? "old" : VER_NEW_RE.test(q) ? "new" : "";
+  if (dir === "") return null;
+  const seen = /* @__PURE__ */ new Map();
+  for (const d of docs) for (const v of semverTokens(String(d?.content ?? "") + " " + String(d?.title ?? ""))) {
+    const p = parseSemver(v);
+    if (p !== null) seen.set(v, p);
+  }
+  if (seen.size < 2) return null;
+  const nums = [...seen.values()].sort(cmpSemver);
+  // 上一版 = 次新（`nums.length === 2` 时就是最旧，与 F42 的旧读数同解）；老版本/早期版本 = 最旧；最新版 = 最大。
+  const target = dir === "new" ? nums[nums.length - 1] : dir === "prev" ? nums[Math.max(0, nums.length - 2)] : nums[0];
+  return { dir, target };
+}
+// 这一条正文里写着目标版本号吗（三段式；`0.20.0` 与 `0.20` 不算同一个）
+function versionHitOf(row, target) {
+  const text = String(row?.content ?? "") + " " + String(row?.title ?? "");
+  for (const v of semverTokens(text)) {
+    const p = parseSemver(v);
+    if (p !== null && cmpSemver(p, target) === 0) return true;
+  }
+  return false;
+}
+function versionRefPrior(hits, docs, query, opts = {}) {
+  if (opts.versionRef === false || hits.length === 0) return 0;
+  const w = Number.isFinite(opts.versionRefW) ? opts.versionRefW : VER_W;
+  if (!(w > 0)) return 0;
+  const want = versionTargetOf(docs, query);
+  if (want === null) return 0;
+  const { dir, target } = want;
+  const byId = /* @__PURE__ */ new Map();
+  for (const d of docs) if (d && d.id !== void 0) byId.set(d.id, d);
+  const top = Number(hits[0].score ?? 0);
+  if (!(top > 0)) return 0;
+  let n = 0;
+  for (const h of hits) {
+    if (VER_REF_DONE.has(h)) continue;
+    if (!versionHitOf(byId.get(h.id) || h, target)) continue;
+    h.score = Number(h.score ?? 0) + w * top;
+    VER_REF_DONE.add(h);
+    if (h.explain !== void 0) h.explain.versionRef = dir === "new" ? "最新版" : dir === "prev" ? "上一版" : "旧版本";
+    n += 1;
+  }
+  return n;
+}
+// ═══════════════ [macro-fusion 0.19.0 · F48] 第二跳发起器（改写器） ═══════════════
+// 这一层管的不是「怎么给已经捞到的东西排序」，而是**决定这一跳之后拿什么词再搜一次**。
+// 做法与读数（2026-11-29，LoCoMo 全量 1,531 问、k=20、零 key）：
+//   ① 首跳照旧；② 从首跳前三条的正文里挑「问句里没有、库里又不常见」的词（`df` 2 ~ 35%），
+//   按 1/(1+名次) 累加再乘 idf，取前 6 个拼成第二跳问句；③ 真跑一次第二跳；④ **只给两跳都命中的条目**
+//   加 `0.15 × 第二跳分`——第二跳独有的条目不进榜（试过补尾：hit@10 −1.1pp、hit@20 −2.2pp，掉分）。
+// 为什么是 0.15 而不是更大：实测 w=0.05/0.15/0.3/0.6 四档，hit@5 分别 73.94 / **74.53** / 74.46 / 73.55，
+// 0.15 是拐点；再大就把首跳的语义压过去。
+// 为什么钉住榜首：放开榜首时 hit@1 48.01 → 47.88（2 题），钉住后逐位不变——
+// 第二跳只该在「第二到第 k 名」里说话，榜首是首跳自己给出的最强证据。
+// 成本：多一次全库检索（1,531 问 10.8s → 24.4s）；`hop2:false` / `hop2W:0` 一键退回。
+var HOP2_W = 0.15;
+var HOP2_POOL = 20;
+// 种子条数（3）与取词个数（6）扫过 8+6 档（--hop2-terms / --hop2-seed），**没有显著差异**：
+// seed=4 在两半上 hit@5 各 +0.13pp / +0.52pp，同号但只值 1–4 题，落在噪声 ±1.1pp 以内，
+// 且 A 半的 hit@10 与 MRR 反而略降；seed=8 在 B 半 hit@10 −0.26pp。按「噪声不采纳」口径保持原值。
+// 出处：docs/REJECTED.md R5。
+var HOP2_SEED = 3;
+var HOP2_TERMS = 6;
+var HOP2_MAX_SHARE = 0.35;
+// 不用 WeakSet 记「已经加过」：命中的对象可能被引擎复用，跨调用留下的记号会让同一条问句第二次
+// 起就不再加分（`probe-hop` H6「连跑两次逐位相同」正是钉这件事）。这道先验每条路只调一次，
+// 重入由 `hop2:false` 负责挡（上下文两路、词形桥那一路都显式关掉）。
+function hopTermsOf(docs, query, hits, opts = {}) {
+  const seed = Math.min(HOP2_SEED, hits.length);
+  if (seed === 0) return [];
+  const index = searchIndexOf(docs, opts);
+  const N = Math.max(1, index.docToks.length);
+  const df = index.df;
+  const qSet = new Set(tokenize(String(query ?? "")));
+  const cand = /* @__PURE__ */ new Map();
+  for (let i = 0; i < seed; i += 1) {
+    for (const t of new Set(tokenize(String(hits[i].content ?? "")))) {
+      if (qSet.has(t)) continue;
+      const d = df.get(t) ?? 0;
+      if (d < 2 || d > N * HOP2_MAX_SHARE) continue;
+      cand.set(t, (cand.get(t) ?? 0) + 1 / (1 + i));
+    }
+  }
+  if (cand.size === 0) return [];
+  return [...cand.entries()]
+    .map(([t, s]) => [t, s * (1 + Math.log(1 + N / Math.max(1, df.get(t) ?? 1)))])
+    .sort((a, b) => (b[1] - a[1]) || cmpText(a[0], b[0]))
+    .slice(0, HOP2_TERMS)
+    .map(([t]) => t);
+}
+function hopTwoPrior(hits, docs, query, opts = {}) {
+  // hop2:false 是**硬关**，优先级高于 hop2W：递归的子路会带着调用方的 hop2W 一起下来
+  // （扫描脚本总传），只判 hop2W>0 会让第二跳在第二跳里再触发一次——无限递归（栈顶 stemEn）。
+  if (opts.hop2 === false) return 0;
+  if (opts.hop2 !== true && !(Number.isFinite(opts.hop2W) && opts.hop2W > 0)) return 0;
+  const w = Number.isFinite(opts.hop2W) ? opts.hop2W : HOP2_W;
+  if (!(w > 0) || hits.length < HOP2_SEED) return 0;
+  if (String(query ?? "").trim() === "") return 0;
+  if (typeof hits[0].content !== "string") return 0;
+  // 先把榜按「档位 → 分数」排一遍再取榜首：上下文路里的 `boosted` 顺序不是分数序（混合回来的数组
+  // 按融合序摆着），直接拿 index 0 当榜首会把一条分数更低的条目钉上去（实测 hit@1 −7pp）。
+  sortByBandThenNew(hits);
+  const head = hits[0];
+  const terms = hopTermsOf(docs, query, hits, opts);
+  if (terms.length === 0) return 0;
+  // 词源挂到榜首的 `explain` 上（只在 `explain` 开着时写）：量「拼了哪些词」的探针与排障都靠它，
+  // 不给出口的话外面只能靠名次反推，量不出「词是从哪来的」。
+  if (opts.explain && head.explain !== void 0) head.explain.hop2Terms = terms.slice();
+  const ask = Math.max(1, hits.length);
+  const h2 = search(`${query} ${terms.join(" ")}`, docs, { ...opts, hop2: false, k: ask });
+  if (h2.length === 0) return 0;
+  const second = /* @__PURE__ */ new Map();
+  for (const h of h2) second.set(h.id, Number(h.score ?? 0));
+  let n = 0;
+  for (const h of hits) {
+    const s = second.get(h.id);
+    if (s === void 0) continue;
+    h.score = Number(h.score ?? 0) + w * s;
+    if (h.explain !== void 0) h.explain.hop2 = "第二跳共识";
+    n += 1;
+  }
+  if (n === 0) return 0;
+  sortByBandThenNew(hits);
+  const at = hits.indexOf(head);
+  if (at > 0) {
+    hits.splice(at, 1);
+    hits.unshift(head);
+  }
+  return n;
+}
 function search(query, docs, opts = {}) {
-  const k = opts.k ?? 5;
+  // [macro-fusion 0.6.7] 一条 null 不许把整次检索打成异常（账在 `liveDocs` 上方）
+  docs = liveDocs(docs);
+  const kAsk = opts.k ?? 5;
+  // [macro-fusion 0.19.0 · F46] 版本指代要先看见**全部**版本条目：候选池是跟着 k 长的（扫描期就截到 k），
+  // 「老版本」要的那条在近重复的八条里常落到第六名，k=5 时它连分都没算过，收口前那道同档提权也无从下手。
+  // 所以只有这类问句内部按 `VER_POOL` 取池，出口再切回调用方要的 k；别的问句 `k` 一字不改。
+  const verPool = opts.versionRef === false || versionTargetOf(docs, query) === null ? kAsk : Math.max(kAsk, VER_POOL);
+  // [macro-fusion 0.19.0 · F48] 第二跳要「看得见第 6~20 名」才谈得上换位：它只在两跳共识的条目之间
+  // 重新排，池子若只有 k 条，命中的集合一模一样、顺序也不会动（k=5 时收益归零）。所以开着 hop2 时
+  // 内部按 `HOP2_POOL` 取池，出口再切回调用方要的 k——与 F46 的 `VER_POOL` 共用一条出口规矩。
+  // 出厂默认**关**（`hop2:true` 才开）：它改的是排序结果，而 `probe-gold`/`probe-hotpath` 那批
+  // 「开关两档逐位相同」「阴性对照必须变差」的判据都拿 `Meow.search` 直接对照，默认开会让两边同时
+  // 被第二跳抬起来、对照失效。工具层 `memory_search` 自己显式打开（与 `emptyGuard` 同一套分工）。
+  const hopOn = opts.hop2 === true || (opts.hop2 !== false && Number.isFinite(opts.hop2W) && opts.hop2W > 0);
+  const k = hopOn ? Math.max(verPool, HOP2_POOL) : verPool;
+  // [macro-fusion 0.19.0] 上下文扩展的隔离阀：`MEOW_CONTEXT=0` 时按关处理，给「量别的轴」的探针用
+  // （冻结分数快照、顺序无关、haystack 计数这些判据必须与本特性解开）。用户开关仍是配置项
+  // `contextExpand`；显式传 `opts.context` 优先于环境变量，bench 靠这条拿到两档对照。
+  const ctxOn = opts.context !== void 0 ? opts.context !== false : process.env.MEOW_CONTEXT !== "0";
+  if (ctxOn) {
+    const ctxDocs = contextDocsOf(docs, Number.isFinite(opts.contextWindow) ? opts.contextWindow : CONTEXT_WIN);
+    if (ctxDocs !== null) {
+      const deep = Math.max(k * 2, Number.isFinite(opts.contextDeep) ? opts.contextDeep : CONTEXT_DEEP);
+      // 递归这两路把 F23 关掉：形态先验只在外层加一次，否则 base / wide 各自先加一遍，
+      // 融合归一化之后变成「加两次」的隐式加权，读数与 `E:\Temp\f2-shape2.mjs` 对不上。
+      // [F48] 第二跳同样只在外层跑一次：这两路各自跑一遍的话，融合前的分数已经被第二跳改过，
+      // 外层再改一次就是双重加成，而且「首跳榜首」在两路里各自是不同的一条，钉住的也就不是同一条。
+      const base = search(query, docs, { ...opts, context: false, answerTypeW: 0, hop2: false, k: deep, rerank: false });
+      if (base.length === 0) return base;
+      const wide = search(query, ctxDocs, { ...opts, context: false, answerTypeW: 0, hop2: false, k: deep, rerank: false });
+      const w = Number.isFinite(opts.contextW) ? opts.contextW : CONTEXT_W;
+      const merged = wide.length > 0 ? blendContextual(base, wide, deep, w) : base;
+      // [macro-fusion 0.19.0 · F22] 第二段收尾：把「提问轮」的下一轮抬起来（回答轮），再截到 k。
+      const boosted = answerTurnBoost(merged, docs, Number.isFinite(opts.answerW) ? opts.answerW : ANSWER_BOOST_W, query);
+      // [macro-fusion 0.19.0 · F23] 形态先验最后一步：问句要日期/时长/数/地点时，正文带那个形状的加分。
+      answerTypeBoost(boosted, query, Number.isFinite(opts.answerTypeW) ? opts.answerTypeW : ANSWER_TYPE_W);
+      // [macro-fusion 0.19.0 · F25] 问句的答案不该是另一个问句：陈述句乘 1.1（只换位、不造条目）。
+      statementPrior(boosted, docs, query, opts);
+      // [macro-fusion 0.19.0 · F26] 罕见词 + 相邻词组：在前 20 条内部再换一次位（`df` 走同一份索引）。
+      proximityPrior(boosted, docs, query, searchIndexOf(docs, opts).df, opts);
+      // [macro-fusion 0.19.0 · F28] 顺序意图：问「先/后」时，正文在陈述顺序的那条加分。
+      orderPrior(boosted, docs, query, opts);
+      // [macro-fusion 0.19.0 · F30] 枚举意图：问「哪些/分别」时，正文真的枚举了多条的那条加分。
+      enumPrior(boosted, docs, query, opts);
+      // [macro-fusion 0.19.0 · F38] 相对时间：问「昨天 / 上周 / 上个月 / 最近一次」时按记录时间戳加分。
+      relTimePrior(boosted, docs, query, opts);
+      // [macro-fusion 0.19.0 · F40] 因果意图：问「为什么」时，正文在讲缘由的那条加分。
+      causalPrior(boosted, docs, query, opts);
+      // [macro-fusion 0.19.0 · F42] 版本指代：问「上一版 / 最新版」时按三段式版本号定向。
+      versionRefPrior(boosted, docs, query, opts);
+      // [macro-fusion 0.20.0 · F55] 绝对日期锚：问句点名了哪一天，就按时间戳把候选钉到那一天。
+      dateAnchorPrior(boosted, docs, query, opts);
+      // [macro-fusion 0.19.0 · F35] 与 sortByScoreThenNew 同口径：并列要有第三级 id 兜底，
+      // 否则切 k 的那一刻由语料插入顺序决定谁进榜（probe-rigor R2 量的就是这条）。
+      boosted.sort((a, b) => (Number(b.score ?? 0) - Number(a.score ?? 0)) ||
+        (stampOf(a) < stampOf(b) ? 1 : stampOf(a) > stampOf(b) ? -1 : 0) || cmpText(a.id, b.id));
+      // [macro-fusion 0.19.0 · F48] 第二跳共识：**先按分数切到池宽**再动分数——它只该在「本来就会进榜的
+      // 那 20 条」里换位；留着深层池的尾巴被抬进来，top-20 的集合就变了（实测 hit@20 −0.33pp）。
+      // 顺序反过来（先切后排）更糟：`boosted` 进来时是融合序不是分数序，前 20 并不是分数前 20。
+      // `hopTwoPrior` 内部已排好序并钉住首跳榜首，这之后不许再排序。
+      if (hopOn) {
+        if (Number.isFinite(k) && k > 0 && boosted.length > k) boosted.length = Math.round(k);
+        hopTwoPrior(boosted, docs, query, opts);
+      }
+      // [rerank 0.21.0 · F56] 上下文路的出口：这一路在下面 5539 就 eturn boosted.slice(0, kAsk)，
+      // 根本不会经过函数尾部那条出口（:6842），所以要在这里再接一次。内层递归（5588/5590）已用
+      // erank: false 关掉——那两路的分数随后会被 lendContextual 归一化，在内层加成等于白加，
+      // 而且同一份额度会被算两遍（与 F23/F48「只在外层加一次」是同一条账）。
+      if (crossRerank(boosted, docs, query, opts) > 0) sortByScoreThenNew(boosted);
+      return boosted.slice(0, kAsk);
+    }
+  }
   const now = opts.now === void 0 ? Date.now() : opts.now;
   // [macro-fusion 0.2.170] 疑问框架先剥再切：`什么时候` 切成 `什么/么时/时候`，其中 `么时` 这类跨界碎片
   // 没有意义却能靠「文档里正好写着这个词」赢分（见 stripQuestionFrame 上方读数）。
@@ -2936,23 +5761,69 @@ function search(query, docs, opts = {}) {
     ? []
     : queryEntities(query).map((e) => tokenize(e)).filter((t) => t.length === 1).map((t) => t[0]);
   const n = docs.length;
-  // [macro-fusion 0.2.147] 标识符原样匹配的输入（问句里没有标识符时 verbHay 为 null，后面整段跳过）
-  const { idents, verbHay, rawVerbatim, subjRatio } = verbatimInputs(query, docs, opts, (d) => String(d.id ?? "") + " " + String(d.project ?? "") + " " + docText(d));
-  if (q.length === 0 && idents.length === 0) return [];
+  // [macro-fusion 0.2.147] 标识符原样匹配的输入（问句里没有标识符时 hayOf 为 null，后面整段跳过）
+  const idents = opts.verbatim === false ? [] : identsOf(query);
+  // [macro-fusion 0.6.4] 切不出词不等于库里没有：单字问句交给原文子串兜底（账在 `literalFallback` 上方）。
+  if (q.length === 0 && idents.length === 0) return literalFallback(query, docs, opts);
   // [macro-fusion 0.2.153] 切词与建表挪进索引：这部分跟「问什么」无关，只跟「库里有什么」有关。
   const index = searchIndexOf(docs, opts);
-  const { docToks, avgdl, bodyLen, avgBody, df, tf, kwToks, kwTfW, titleSets, kwSets, postings, coocSyn, coocForms } = index;
+  // [macro-fusion 0.6.11] 原样匹配的 haystack 也走索引（懒建 + 随索引重建），这里只领一个访问器：
+  // 老实现是 `docs.map((d) => textOf(d).toLowerCase())`——每问一次拼一遍整库，占热检索的四成。
+  const { hayOf, rawVerbatim, subjRatio } = verbatimInputs(query, docs, opts, null, index.hayAt, idents);
+  const verbOn = hayOf !== null;
+  const { docToks, tokLen, avgdl, bodyLen, avgBody, df, tf, kwToks, kwTfW, titleSets, kwSets, postings, coocSyn, coocForms } = index;
+  // [macro-fusion 0.6.37 · P1] 术语对照桥：桥表进扩词，权重表进打分。问句自己在问「这词等于什么」
+  // 时整张权重表作废——那种问法下对照条目就是标准答案，压它等于答错。
+  const lookupSyn = index.lookupSyn ?? null;
+  const charBridge = opts.synBridge === false || (Number.isFinite(opts.synW) && opts.synW <= 0)
+    ? null
+    : index.charBridge ?? null;
+  const lookupPenOn = index.lookupPen != null && !LOOKUP_ASK_RE.test(String(query));
+  const lookupPen = lookupPenOn ? index.lookupPen : null;
   const FIELD_TITLE_W = 0.6;
   const FIELD_KW_W = Number.isFinite(opts.fieldKwW) ? opts.fieldKwW : FIELD_KW_W_DEF;
+  // [macro-fusion 0.6.29] 打分内层每条 posting 都要按字段标志位把权重加成重算一遍（两次位与 + 两次加法）。
+  // 标志位只有四种组合，四个结果先算好，内层改成一次数组读；加法顺序仍是「`1 + T` 再 `+ K`」，
+  // 所以 `idf0 * fw * (...)` 的浮点结果逐位不变。
+  const FIELD_W_TAB = [1, 1 + FIELD_TITLE_W, 1 + FIELD_KW_W, 1 + FIELD_TITLE_W + FIELD_KW_W];
   const COORD_W = Number.isFinite(opts.coordW) ? opts.coordW : COORD_W_DEF;
   const COORD_POW = Number.isFinite(opts.coordPow) && opts.coordPow > 0 ? opts.coordPow : COORD_POW_DEF;
+  // [macro-fusion 0.6.28] 默认幂是 1，而 `Math.pow(x, 1)` 与 `x` 逐位相同（含 NaN / ±0 / ±Infinity），
+  // 却要付一次通用幂运算：热查里这一句在候选循环里每条一次，实测 263.3ms / 5.3%。
+  // 幂仍是可配的（`opts.coordPow`），只在它正好等于 1 时走恒等快路，其余一律照原样求幂。
+  const COORD_POW_ONE = COORD_POW === 1;
   const k1 = 1.5;
   const b = 0.75;
   // 实体先验要逐条查「这条描述里有没有那个专名」——集合建在索引建立时最省，
   // 但 entToks 是问句决定的，只能每条两个词的量，留在 search 里。
   const entSets = entToks.length > 0 ? docToks.map((toks) => new Set(toks)) : null;
   const ENT_W = 0.8;
-  const idfOf = (t) => Math.log(1 + (n - (df.get(t) ?? 0) + 0.5) / ((df.get(t) ?? 0) + 0.5));
+  // [macro-fusion 0.6.14] 一次 `df.get` 只管一个词（原来同一行里取两遍）。
+  const idfGlobal = (t) => {
+    const d0 = df.get(t) ?? 0;
+    return Math.log(1 + (n - d0 + 0.5) / (d0 + 0.5));
+  };
+  // [macro-fusion 0.6.0 · P1] 第一遍用全库 idf；自适应开且 λ>0 时会被换成双尺度版，然后整个候选集重扫一遍。
+  let idfOf = idfGlobal;
+  // [macro-fusion 0.6.14] idf 只跟「这一趟用哪把尺子 + 词」有关，跟是哪条文档无关——可一问记一次。
+  //
+  // 症状（cpu-prof，10,000 条 / 300 问，MODE=search，总采样 5,671.8ms）：`scanDoc` 自证 17.8%，
+  // `search` 自证 45.8%——两块里都有同一件事：每条候选对每个问句词重算一次 `Math.log`。
+  // 覆盖度那圈 `for (const term of qKept) if (tf[di].has(term)) cover += idfOf(term);`、
+  // 打分那圈 `const idf = idfOf(term);`、同义词那圈 `idfOf(a) * sat(f)`，全是「每条文档 × 每个词」。
+  // 一个 5 词问句撞上 2,000 条候选 = 一万次 `Math.log`，而真正不同的词只有 5 个。
+  //
+  // 处方：加一层按词记忆化。值逐位相同（同一个 `Math.log` 的同一个入参，拿到的就是同一个双精度数），
+  // 所以这不是「近似」，是纯省算。唯一要守的纪律：`idfOf` 被换掉时必须清缓存——自适应第二遍
+  // （下面 `idfOf = (t) => …双尺度…`）换了尺子，老值一个都不许留。见 `idfCache = new Map();`。
+  let idfCache = new Map();
+  const idfAt = (t) => {
+    const v = idfCache.get(t);
+    if (v !== void 0) return v;
+    const w = idfOf(t);
+    idfCache.set(t, w);
+    return w;
+  };
   const qTerms = [...new Set(q)];
   // [macro-fusion 0.2.146] 噪声地板：剔掉的词既不进 BM25，也不进覆盖度分母——
   // 只剔分子不剔分母等于「问句更难满足」，会把真正相关的条目一起裁掉。
@@ -2967,62 +5838,248 @@ function search(query, docs, opts = {}) {
     qKept = qTerms;
     qLoop = q;
   }
-  const qIdfSum = opts.coord === false ? 0 : qKept.reduce((s2, t) => s2 + idfOf(t), 0) || 1;
+  // [macro-fusion 0.6.2] 护栏②（「剔完一个词不剩就整段回退」）漏了同一件事的另一半：
+  // **剔完还剩词，但剩的那些词库里一个都没有**（df=0）——那不是「宁可噪声」，是「必然空手」。
+  // 读数（LoCoMo 10 段 / 1,531 问，`tools/bench-locomo.mjs`）：8 问回 0 条，全是这一支。
+  // 例：`What Console does Nate own?` 切成 `consol`（库外，df=0）+ `nate`（629 条里 454 条有，
+  // df 比 72% ≥ 一半）→ 噪声地板按设计剔掉 `nate`，留下 `consol`，于是候选择集里没有一条能命中。
+  // 剔除「到处都是」的词本来是对的，错在**留下了一个不可能命中的词顶位**。
+  // 处方：留下的词全都命中不了、而噪声地板确实剔过词时，把这些词「救回来」——它们是
+  // df ≥ 一半的高频词，在本库里必然命中，救回来只会让回执从空变成「有」，不会开门给噪声。
+  // 只救噪声地板剔的词（`noiseDropped`），不救虚词地板剔的（`funcDropped` 是「哪都没有也不带信息」，
+  // 救回来就是硬凑；两层都剔掉的词按虚词算——`zzzz 什么` 不许因为语料里满是「什么」就凑出回执）：
+  // 这一条是 G8「没有的事就空手」逼出来的——第一版把「问句里所有库里存在的词」
+  // 都救回来，14 条无关问句里 `光合作用的暗反应发生在哪里`、`上一届世界杯冠军是谁` 立刻被
+  // `合作/作用/反应`、`冠军/世界` 凑出回执（空手 10/14 → 8/14，G8 红）。救噪声词两件都满足：
+  // 修掉「有却说没有」，且无关问句照旧空手（读数见 `docs/INTERNAL.md` 9.201，判据 `probe-empty` E1/E7）。
+  const rescued = noiseDropped.filter((t) => !funcDropped.includes(t) && (df.get(t) ?? 0) > 0);
+  if (rescued.length > 0 && !qKept.some((t) => (df.get(t) ?? 0) > 0)) {
+    qKept = rescued;
+    qLoop = q.filter((t) => rescued.includes(t));
+  }
+  let qIdfSum = opts.coord === false ? 0 : qKept.reduce((s2, t) => s2 + idfAt(t), 0) || 1;
+  // [macro-fusion 0.6.15] 覆盖度与打分不再「每条 × 每个问句词」去 Map 里问一遍、也不每格再算一次 idf。
+  // 两个问句数组一趟开头各记一次 idf（同一趟里 idf 只由词的 df 决定，是常量），覆盖度改成顺着倒排
+  // 往回加：工作量从「候选数 × 问句词数」降到「这些词的出现次数之和」，加法的顺序仍是 qKept 原序，
+  // 每条的浮点和逐位不变。倒排缺席（opts.inverted===false）时退回原来的逐条查表。
+  let qKeptIdf = new Float64Array(qKept.length);
+  let qLoopIdf = new Float64Array(qLoop.length);
+  const refreshQidf = () => {
+    for (let qi = 0; qi < qKept.length; qi++) qKeptIdf[qi] = idfAt(qKept[qi]);
+    for (let qi = 0; qi < qLoop.length; qi++) qLoopIdf[qi] = idfAt(qLoop[qi]);
+  };
+  refreshQidf();
+  // [macro-fusion 0.6.28] 这一问要用的临时缓冲（覆盖度账、raw、cover、位图、两条候选账）按长度复用。
+  // 10,000 条时每问新开约 330KB（两张 Array + 四张 Float64Array/Uint8Array），2,600 问/秒就是 850MB/秒
+  // 的分配与清零；复用的只是「谁持有这块内存」，每问进场照样清零，算出来的数一个不变。
+  // 忙（重入）时一律退回新开——共享缓冲在嵌套调用里会互相踩。
+  const scratch = hotScratchOf(docs.length);
+  const coverAcc = postings === null ? null : scratch === null ? new Float64Array(docs.length) : scratch.coverAcc;
+  const buildCoverAcc = () => {
+    if (coverAcc === null) return;
+    coverAcc.fill(0);
+    for (let qi = 0; qi < qKept.length; qi++) {
+      const p = postings.get(qKept[qi]);
+      if (p === void 0) continue;
+      const w = qKeptIdf[qi];
+      const pd = p.d;
+      for (let pi = 0; pi < pd.length; pi++) coverAcc[pd[pi]] += w;
+    }
+  };
+  buildCoverAcc();
   // 同义扩词只扩问句：表里没有的词、库里 df=0 的词都不进（扩了也没人能命中，白算一遍）。
   // [macro-fusion 0.4.0 · P5] 第四参是索引随库自建出来的共现表——手工表管「人确定过的说法」，
   // 共现表管「库里自己长出来的说法」。opts.coocLearn === false 时 index.coocSyn 为 null，
   // 这里就干净地退回只有手工表的老行为。
   // [macro-fusion 0.5.0 · P1] 第五参是「碎片 → 整词」的桥：问句里的碎片先落回整词，再去查共现表。
   // 少了这一层，表里存的降糖药/二甲双胍与索引里的 降糖/糖药 根本碰不到一起。
-  const synOf = opts.synBridge === false ? null : synExpandOf(qKept, df, n, coocSyn, opts.synFormBridge === true ? coocForms : null);
+  const synOf = opts.synBridge === false ? null : synExpandOf(qKept, df, n, coocSyn, opts.synFormBridge === true ? coocForms : null, lookupSyn);
   const synW = Number.isFinite(opts.synW) && opts.synW >= 0 ? opts.synW : SYN_W;
+  // [macro-fusion 0.6.39 · P1] 声明对端的权重与字段标记，按问句算一次（热路只剩数组读）：
+  // `br === 1` 表示这个候选词来自库里的 `A＝B` 声明对照（不是共现、不是手工表），它该与直接词平权、
+  // 且命中标题/关键词时吃字段加成。关掉任一层：`synWLookup` 传 synW 即恢复旧权重，`bridgeField:false` 不吃加成。
+  const synWLookup = Number.isFinite(opts.synWLookup) && opts.synWLookup >= 0 ? opts.synWLookup : SYN_W_LOOKUP_DEF;
+  const bridgeField = opts.bridgeField === false ? false : BRIDGE_FIELD_DEF;
+  // [macro-fusion 0.6.39 · P1] 分类要按**碎片**算：打分坐标系是两字碎片，`二甲双胍` 这个整词在 df 里
+  // 根本不存在（索引只有 二甲/甲双/双胍），所以「对端是不是声明对照来的」只能拿对端词的碎片集去比。
+  // 不这样拆，对照表在扩词侧一次也认不出来（第一版就是这样白改的：`differs` 恒 false）。
+  const declFragOf = (decl) => {
+    if (decl === void 0 || decl === null) return null;
+    const out = [];
+    for (let i = 0; i < decl.length; i++) {
+      const b = decl[i];
+      if (typeof b !== "string" || b.length === 0) continue;
+      if (!out.includes(b)) out.push(b);
+      const frs = tokenize(b);
+      for (let k = 0; k < frs.length; k++) {
+        const f = frs[k];
+        if (f.length < 2 || f === b || out.includes(f)) continue;
+        out.push(f);
+      }
+    }
+    return out;
+  };
+  let synPlan = null;
+  if (synOf !== null || charBridge !== null) {
+    synPlan = [];
+    let differs = false;
+    if (synOf !== null) {
+      for (const [t, alts] of synOf) {
+        const decl = declFragOf(lookupSyn === null || lookupSyn === void 0 ? void 0 : lookupSyn.get(t));
+        const row = new Array(alts.length);
+        for (let ai = 0; ai < alts.length; ai++) {
+          const a = alts[ai];
+          const isDecl = decl !== null && decl.includes(a);
+          const w = isDecl ? synWLookup : synW;
+          const br = isDecl && bridgeField ? 1 : 0;
+          if (isDecl) differs = true;
+          row[ai] = { a, w, br };
+        }
+        synPlan.push(row);
+      }
+    }
+    // [macro-fusion 0.6.39 · P4] 单字桥那一行：只给库里查不到的问句词（df 里没有）建，
+    // 命中它只让条目「被看见」，所以只对直接分为 0 的条目生效（见下面两条打分路的 row.chr 判据）。
+    const charBW = Number.isFinite(opts.charBridgeW) && opts.charBridgeW >= 0 ? opts.charBridgeW : CHAR_BRIDGE_W_DEF;
+    let charAnchorOk = false;
+    if (charBridge !== null && charBW > 0 && qKept.length > 0) {
+      let inv = 0;
+      for (let qi = 0; qi < qKept.length; qi++) if (df.get(qKept[qi]) !== undefined) inv += 1;
+      charAnchorOk = qKept.length < CHAR_BRIDGE_ANCHOR_MIN_TOK || inv >= qKept.length * CHAR_BRIDGE_ANCHOR_RATIO;
+    }
+    if (charBridge !== null && charBW > 0 && charAnchorOk) {
+      for (let qi = 0; qi < qKept.length; qi++) {
+        const t = qKept[qi];
+        if (df.get(t) !== void 0) continue;
+        const row = [];
+        const list2 = charBridge.get(t[t.length - 1]);
+        if (list2 !== void 0 && list2 !== null) {
+          for (let li = 0; li < list2.length; li++) {
+            const a = list2[li];
+            let dup = false;
+            for (let ri2 = 0; ri2 < row.length; ri2++) if (row[ri2].a === a) { dup = true; break; }
+            if (!dup) row.push({ a, w: charBW, br: 0 });
+          }
+        }
+        if (row.length > 0) { row.chr = 1; synPlan.push(row); differs = true; }
+      }
+    }
+    // 一问里没有任何声明对端命中可能时，走老路（逐位与 0.6.38 相同的那个分支）。
+    if (!differs) synPlan = null;
+  }
+  // [macro-fusion 0.6.39 · P2] 有歧义的类名：问句里的词在库里声明着对端（`降糖药＝二甲双胍`）时，
+  // 「字面对上这个词」不再等于「这条答得上」——`降糖药调整原则` 就是这样用标题里的类名压住
+  // `二甲双胍起始` 的。直接命中按 `DECL_DIRECT_W` 打折，让「对端命中标题/关键词」有机会赢。
+  const declDirectW = Number.isFinite(opts.declDirectW) && opts.declDirectW >= 0 && opts.declDirectW <= 1 ? opts.declDirectW : DECL_DIRECT_W_DEF;
+  let qLoopDeclW = null;
+  if (declDirectW < 1 && lookupSyn !== null) {
+    let any = false;
+    const tmp = new Float64Array(qLoop.length).fill(1);
+    for (let qi = 0; qi < qLoop.length; qi++) {
+      const d = lookupSyn.get(qLoop[qi]);
+      if (d !== void 0 && d !== null && d.length > 0) { tmp[qi] = declDirectW; any = true; }
+    }
+    if (any) qLoopDeclW = tmp;
+  }
   // [macro-fusion 0.2.153] 打分只碰「问句里那几个词真的出现过」的条目。
   const coverLenRelief = Number.isFinite(opts.coverLenRelief) ? Math.min(1, Math.max(0, opts.coverLenRelief)) : COVER_LEN_RELIEF;
   // 倒排缺席（opts.inverted===false）或问句里有标识符（要逐条比原文）时退回全库扫描。
   const scanDoc = (di) => {
     let s = 0;
+    // [macro-fusion 0.6.14] 每条的这几样在下面每一圈里都被重新取一遍：`tf[di]` 是数组索引 +
+    // Map 载荷，`titleSets[di]`/`kwSets[di]` 同理。提到函数开头取一次——值逐位不变，只是少几万次属性访问。
+    const tfi = tf[di];
+    const titleSet = titleSets === null ? null : titleSets[di];
+    const kwSet = kwSets === null ? null : kwSets[di];
     const len = opts.lengthOnBody === false ? docToks[di].length : bodyLen[di];
     const dl = opts.lengthOnBody === false ? avgdl : avgBody;
     // [macro-fusion 0.2.179] 覆盖度先算一步：它决定长度惩罚该不该打折（见 COVER_LEN_RELIEF）。
     let cvr = 0;
     if (qIdfSum > 0) {
-      let cover = 0;
-      for (const term of qKept) if (tf[di].has(term)) cover += idfOf(term);
-      coverOf[di] = Math.min(1, cover / qIdfSum);
-      cvr = Math.pow(coverOf[di], COORD_POW);
+      // [macro-fusion 0.6.15] 覆盖度走倒排账（coverAcc 已按 qKept 原序加好），没有倒排时退回逐条查表。
+      if (coverAcc !== null) {
+        coverOf[di] = Math.min(1, coverAcc[di] / qIdfSum);
+      } else {
+        let cover = 0;
+        for (let qi = 0; qi < qKept.length; qi++) if (tfi.has(qKept[qi])) cover += qKeptIdf[qi];
+        coverOf[di] = Math.min(1, cover / qIdfSum);
+      }
+      cvr = COORD_POW_ONE ? coverOf[di] : Math.pow(coverOf[di], COORD_POW);
     }
     const bEff = b * (1 - coverLenRelief * cvr);
-    for (const term of qLoop) {
-      const f = tf[di].get(term);
+    for (let qi = 0; qi < qLoop.length; qi++) {
+      const term = qLoop[qi];
+      const f = tfi.get(term);
       if (!f) continue;
-      const idf = idfOf(term);
+      const idf = qLoopIdf[qi];
       let fw = 1;
-      if (titleSets !== null && titleSets[di].has(term)) fw += FIELD_TITLE_W;
-      if (kwSets !== null && kwSets[di].has(term)) fw += FIELD_KW_W;
+      if (titleSet !== null && titleSet.has(term)) fw += FIELD_TITLE_W;
+      if (kwSet !== null && kwSet.has(term)) fw += FIELD_KW_W;
+      // [macro-fusion 0.6.39 · P2] 歧义类名打折（`qLoopDeclW` 为 null 时这一项不存在，逐位与旧版相同）。
+      if (qLoopDeclW !== null) fw *= qLoopDeclW[qi];
       s += idf * fw * (f * (k1 + 1) / (f + k1 * (1 - bEff + bEff * len / dl)));
     }
     // 同义词只走一条窄通道：每个原始词最多取「最好的那个同义词」的一份分，不叠乘、不进覆盖度。
-    if (synOf !== null) {
+    const sDirect = s;
+    if (synOf !== null || synPlan !== null) {
       const sat = (f) => f * (k1 + 1) / (f + k1 * (1 - bEff + bEff * len / dl));
-      for (const alts of synOf.values()) {
-        let best = 0;
-        for (const a of alts) {
-          const f = tf[di].get(a);
-          if (!f) continue;
-          const v = idfOf(a) * sat(f);
-          if (v > best) best = v;
+      if (synPlan === null) {
+        for (const alts of synOf.values()) {
+          let best = 0;
+          for (const a of alts) {
+            const f = tfi.get(a);
+            if (!f) continue;
+            const v = idfAt(a) * sat(f);
+            if (v > best) best = v;
+          }
+          s += synW * best;
         }
-        s += synW * best;
+      } else {
+        // [macro-fusion 0.6.39 · P1] 声明对端按自己的权重与字段加成算（见 SYN_W_LOOKUP_DEF 的账）。
+        // 权重相同、`br === 0` 的对端走的是与旧写法同序同值的乘法（`base * synW`），逐位不漂。
+        // [macro-fusion 0.6.39 · P3] 字段加成不给对照型条目：它把 `A＝B` 两侧的词都收着，
+        // 一加成就是「最像答案」的那条，可它恰恰是「术语表」不是答案（法律域 `房东押金不退怎么办`
+        // 被它抢走第一就是这么来的）。权重照给，加成关掉，再由 `lookupPen` 打回原形。
+        const declDocOff = lookupPen !== null && lookupPen[di] < 1;
+        for (let ri = 0; ri < synPlan.length; ri++) {
+          const row = synPlan[ri];
+          if (row.chr === 1 && sDirect !== 0) continue;
+          let best = 0;
+          let total = 0;
+          for (let ai = 0; ai < row.length; ai++) {
+            const it = row[ai];
+            const f = tfi.get(it.a);
+            if (!f) continue;
+            const base = idfAt(it.a) * sat(f);
+            let v = base * it.w;
+            // 单字桥只认「落到标题/关键词上的词」：桥是按中心语素猜的，猜对了会落在
+            // 这条记忆的字段里（施肥/氮肥）；猜错了只会撞上正文里的两字碎片（关的/也是），
+            // 那是字面巧合，不作数。
+            if (row.chr === 1 && !((titleSet !== null && titleSet.has(it.a)) || (kwSet !== null && kwSet.has(it.a)))) continue;
+            if (it.br !== 0 && !declDocOff) {
+              if (titleSet !== null && titleSet.has(it.a)) v *= 1 + FIELD_TITLE_W;
+              if (kwSet !== null && kwSet.has(it.a)) v *= 1 + FIELD_KW_W;
+            }
+            if (v > best) best = v;
+            total += v;
+          }
+          s += row.chr === 1 ? (total < best * CHAR_BRIDGE_SUM_CAP ? total : best * CHAR_BRIDGE_SUM_CAP) : best;
+        }
       }
     }
     if (cvr > 0) s *= 1 - COORD_W + COORD_W * cvr;
+    // [macro-fusion 0.6.37 · P1] 对照型条目降权：它的分来自「口语词它全都有」，不是「它答得上这一问」。
+    if (lookupPen !== null) {
+      const lp = lookupPen[di];
+      if (lp < 1) s *= lp;
+    }
     if (entSets) {
       let hit = 0;
       for (const t of entToks) if (entSets[di].has(t)) hit++;
       if (hit > 0) s *= 1 + ENT_W * (hit / entToks.length);
     }
-    if (verbHay !== null) {
-      const vb = verbatimOf(idents, verbHay[di]);
+    if (verbOn) {
+      const vb = verbatimOf(idents, hayOf(di));
       if (vb.matched.length > 0) {
         rawVerbatim[di] = vb;
         const lead = String(docs[di].content ?? "").trimStart().toLowerCase();
@@ -3034,26 +6091,226 @@ function search(query, docs, opts = {}) {
     return s;
   
   };
-  const raw = new Array(docs.length).fill(0);
-  const coverOf = new Array(docs.length).fill(0);
-  const candSet = postings === null || verbHay !== null ? null : (() => {
-    const set = new Set();
+  const raw = scratch === null ? new Array(docs.length).fill(0) : scratch.raw;
+  const coverOf = scratch === null ? new Array(docs.length).fill(0) : scratch.cover;
+  // [macro-fusion 0.6.18] 候选集不再用 Set：这一趟只是「把几个词的倒排下标并起来」，而 `Set.add`
+  // 每条都要算一次哈希、找到桶、再在桶链上比一遍；后面还要 `for..of` 过迭代器协议。改成
+  // **位图去重 + 按下标攒的候选表**：去重是一次字节读一次字节写，候选表给后面两趟当连续数组遍历。
+  // 首见顺序就是 Set 的插入序，所以 `candArr` 的铺法完全不变（同一个 di 只进一次、进的位置一样），
+  // 于是扫描顺序、浮点加法顺序、回执顺序全都逐位不变（`probe-cand.mjs` 对拍）。
+  // 行级读数（cpu-prof positionTicks，10,000 条 / 300 问，1,808.2ms 总采样）：这个 IIFE 137.4ms/7.6%，
+  // 是 0.6.17 之后热路第五名；同期 `scoreCandSet` 里的 `for (const di of candSet)` 也在付迭代器的钱。
+  const candAt = postings === null || verbOn ? null : scratch === null ? new Uint8Array(docs.length) : scratch.candAt;
+  // [macro-fusion 0.6.34] 候选表从 `[]` + push 换成定长 Int32Array + 计数：铺法与首见顺序一字不改，
+  // 省掉的是每问 8,700 次 push 的容量增长与元素装箱（0.6.33 剖面里那行 146.2ms 的账）。
+  const candBuf = candAt === null ? null : scratch === null ? new Int32Array(docs.length) : scratch.cand;
+  let candN = 0;
+  if (candBuf !== null) {
     for (const term of qLoop) {
       const p = postings.get(term);
-      if (p) for (let pi = 0; pi < p.length; pi++) set.add(p[pi]);
+      if (p === void 0) continue;
+      const pd = p.d;
+      for (let pi = 0; pi < pd.length; pi++) {
+        const di = pd[pi];
+        if (candAt[di] === 0) { candAt[di] = 1; candBuf[candN++] = di; }
+      }
+    }
+    if (synPlan !== null) {
+      for (let ri2 = 0; ri2 < synPlan.length; ri2++) {
+        const row2 = synPlan[ri2];
+        for (let ai2 = 0; ai2 < row2.length; ai2++) {
+          const p2 = postings.get(row2[ai2].a);
+          if (p2 === void 0) continue;
+          const pd2 = p2.d;
+          for (let pi2 = 0; pi2 < pd2.length; pi2++) {
+            const di2 = pd2[pi2];
+            if (candAt[di2] === 0) { candAt[di2] = 1; candBuf[candN++] = di2; }
+          }
+        }
+      }
     }
     if (synOf !== null) {
       for (const alts of synOf.values()) for (const a of alts) {
         const p = postings.get(a);
-        if (p) for (let pi = 0; pi < p.length; pi++) set.add(p[pi]);
+        if (p === void 0) continue;
+        const pd = p.d;
+        for (let pi = 0; pi < pd.length; pi++) {
+          const di = pd[pi];
+          if (candAt[di] === 0) { candAt[di] = 1; candBuf[candN++] = di; }
+        }
       }
     }
-    return set;
-  })();
-  if (candSet === null) {
+  }
+  // [macro-fusion 0.6.16] 打分改成「按词扫倒排」：一次问句的 BM25 只加在「这个词真出现过」的条上，
+  // 每条拿到的加数顺序仍是 qLoop 原序，所以浮点和逐位不变。词频与字段权重在建索引时就记在条目里
+  // （见 buildSearchIndex），这一趟不再有哈希查找；「这个词这条根本没有」的格子被整个省掉——
+  // 0.6.15 之后 scanDoc 的头号热点正是这些空手查找（535.3ms / 300 问）。
+  const kDen = candBuf === null ? null : scratch === null ? new Float64Array(docs.length) : scratch.kDen;
+  const cvrOf = candBuf === null ? null : scratch === null ? new Float64Array(docs.length) : scratch.cvr;
+  const scoreCandSet = () => {
+    // 先把每条自己的常数算好（覆盖度、长度惩罚、协调项），再让每个词只碰它真出现过的条。
+    // [macro-fusion 0.6.34] 原来这趟一边算常数一边把候选再抄一份进 `candArr`，收尾循环读那份副本；
+    // 而副本的内容与顺序恒等于候选表本身（同一趟候选集、同一次扫描顺序），第二趟换尺子时两边一起重铺。
+    // 抄这一份 = 每问一次 8,700 元素的数组增长 + 8,700 次 push，收尾循环直接读候选表就够。
+    // [macro-fusion 0.6.29] 这三样跟「具体哪一条候选」无关，提在循环外：`opts.lengthOnBody` 一趟里是同一个值，
+    // 用来选长度与均值的那两个三元分支、以及 `k1 + 1`，原来在候选循环里每条都要重算一遍（`k1 + 1` 在
+    // posting 内层里每条还要再算一次）。值不变，只是不再重复求。
+    const onBody = opts.lengthOnBody === false;
+    const lenDl = onBody ? avgdl : avgBody;
+    const k1p1 = k1 + 1;
+    // [macro-fusion 0.6.34] 协调项的 `1 - COORD_W` 一趟里是同一个死数，原来每条候选算一次减法
+    // （那一行 self 39.8ms）。提出来照旧写进同一条表达式，加法顺序不变、值逐位不变。
+    const coordKeep = 1 - COORD_W;
+    for (let ci = 0; ci < candN; ci++) {
+      const di = candBuf[ci];
+      let cvr = 0;
+      if (qIdfSum > 0) {
+        coverOf[di] = Math.min(1, coverAcc[di] / qIdfSum);
+        cvr = COORD_POW_ONE ? coverOf[di] : Math.pow(coverOf[di], COORD_POW);
+      }
+      cvrOf[di] = cvr;
+      const bEff = b * (1 - coverLenRelief * cvr);
+      const len = onBody ? tokLen[di] : bodyLen[di];
+      kDen[di] = k1 * (1 - bEff + bEff * len / lenDl);
+    }
+    for (let qi = 0; qi < qLoop.length; qi++) {
+      const e = postings.get(qLoop[qi]);
+      if (e === void 0) continue;
+      const idf0 = qLoopIdf[qi];
+      const pd = e.d;
+      const pf = e.f;
+      const pt = e.t;
+      for (let pi = 0; pi < pd.length; pi++) {
+        const di = pd[pi];
+        const f = pf[pi];
+        const fl = pt[pi];
+        const fw = qLoopDeclW === null ? FIELD_W_TAB[fl & 3] : FIELD_W_TAB[fl & 3] * qLoopDeclW[qi];
+        raw[di] += idf0 * fw * (f * k1p1 / (f + kDen[di]));
+      }
+    }
+    for (let ci = 0; ci < candN; ci++) {
+      const di = candBuf[ci];
+      let s = raw[di];
+      const cvr = cvrOf[di];
+      if (synOf !== null || synPlan !== null) {
+        const tfi = tf[di];
+        const len = onBody ? tokLen[di] : bodyLen[di];
+        const bEff = b * (1 - coverLenRelief * cvr);
+        // [macro-fusion 0.6.29] 饱和分母只由这条候选自己决定，原来写成 `sat(f)` 闭包，每个替身词
+        // 都要把长度归一那段从头算一遍（还带一次闭包调用）。
+        const satDen = k1 * (1 - bEff + bEff * len / lenDl);
+        const rawDirect = raw[di];
+        if (synPlan === null) {
+          for (const alts of synOf.values()) {
+            let best = 0;
+            for (const a of alts) {
+              const f = tfi.get(a);
+              if (!f) continue;
+              const v = idfAt(a) * (f * k1p1 / (f + satDen));
+              if (v > best) best = v;
+            }
+            s += synW * best;
+          }
+        } else {
+          // [macro-fusion 0.6.39 · P1] 与 `scanDoc` 同一位置、同一算式（两条路对拍必须逐位一致）。
+          const titleSet = titleSets === null ? null : titleSets[di];
+          const kwSet = kwSets === null ? null : kwSets[di];
+          // [macro-fusion 0.6.39 · P3] 对照型条目不吃字段加成（与 `scanDoc` 同一判据）。
+          const declDocK = lookupPen !== null && lookupPen[di] < 1 ? 0 : 1;
+          for (let ri = 0; ri < synPlan.length; ri++) {
+            const row = synPlan[ri];
+            if (row.chr === 1 && rawDirect !== 0) continue;
+            let best = 0;
+            let total = 0;
+            for (let ai = 0; ai < row.length; ai++) {
+              const it = row[ai];
+              const f = tfi.get(it.a);
+              if (!f) continue;
+              let v = idfAt(it.a) * (f * k1p1 / (f + satDen)) * it.w;
+              if (row.chr === 1 && !((titleSet !== null && titleSet.has(it.a)) || (kwSet !== null && kwSet.has(it.a)))) continue;
+              if (it.br !== 0 && declDocK === 1) {
+                if (titleSet !== null && titleSet.has(it.a)) v *= 1 + FIELD_TITLE_W;
+                if (kwSet !== null && kwSet.has(it.a)) v *= 1 + FIELD_KW_W;
+              }
+              if (v > best) best = v;
+              total += v;
+            }
+            s += row.chr === 1 ? (total < best * CHAR_BRIDGE_SUM_CAP ? total : best * CHAR_BRIDGE_SUM_CAP) : best;
+          }
+        }
+      }
+      if (cvr > 0) s *= coordKeep + COORD_W * cvr;
+      // [macro-fusion 0.6.37 · P1] 与 `scanDoc` 同一位置、同一算式：两条路对拍必须逐位一致（probe-cand）。
+      if (lookupPen !== null) {
+        const lp = lookupPen[di];
+        if (lp < 1) s *= lp;
+      }
+      if (entSets) {
+        let hit = 0;
+        const es = entSets[di];
+        for (const t of entToks) if (es.has(t)) hit++;
+        if (hit > 0) s *= 1 + ENT_W * (hit / entToks.length);
+      }
+      raw[di] = s;
+    }
+  };
+  if (candBuf === null) {
     for (let di = 0; di < docs.length; di++) raw[di] = scanDoc(di);
   } else {
-    for (const di of candSet) raw[di] = scanDoc(di);
+    scoreCandSet();
+  }
+  // [macro-fusion 0.6.0 · P1] 规模自适应 idf 的第二遍：先用全库 idf 排一遍（上面那次），
+  // 再按「这一问自己的簇」重算 idf 重扫。小库（N<闸门）和关掉的路径连排序都不做，逐位保持原样。
+  let adapt = null;
+  if (opts.adaptiveIdf === true) {
+    const gate = Number.isFinite(opts.idfScaleGate) && opts.idfScaleGate >= 0 ? opts.idfScaleGate : IDF_SCALE_GATE_DEF;
+    if (n >= gate) {
+      const order = [];
+      for (let di = 0; di < docs.length; di++) if (raw[di] > 0) order.push(di);
+      if (order.length >= 2) {
+        // [macro-fusion 0.6.3] 原来并列按 `x - y`（语料下标）定序，等于「谁先进库谁说了算」：
+        // 存储层换个顺序（更新改 rowid、VACUUM、分页）同一问句的簇就换了人，lam 与 top-M 跟着变。
+        // 与 `bandize` 同一把梯子：更新得更晚的在前 → id 自然序。见 `tools/probe-determinism.mjs`。
+        order.sort((x, y) => raw[y] - raw[x] || laterFirst(docs, x, y));
+        const cl = idfClusterOf(qKept, tf, df, n, order, raw, opts);
+        if (cl !== null) {
+          const lam = adaptiveLamOf(raw[order[0]], raw[order[1]], opts);
+          if (typeof process !== 'undefined' && process.env?.MEOW_IDF_DEBUG === '1') {
+            try {
+              console.error('[idf-debug] ' + JSON.stringify({ q: String(query), n, topM: Math.min(order.length, Number(opts.idfClusterTopM) || IDF_CLUSTER_TOP_M_DEF), cluster: cl.n, lam: Math.round(lam * 1e3) / 1e3, terms: cl.terms }));
+            } catch {
+              /* 诊断输出不许影响检索 */
+            }
+          }
+          if (lam > 0) {
+            const alpha = Number.isFinite(opts.idfAlpha) && opts.idfAlpha >= 0 ? opts.idfAlpha : IDF_ALPHA_DEF;
+            // [macro-fusion 0.6.14] 换尺子先清账：上一趟记的是全库 idf，这一趟是双尺度 idf，值不同。
+            idfCache = new Map();
+            idfOf = (t) => {
+              const g = idfGlobal(t);
+              const pG = (df.get(t) ?? 0) / n;
+              const p = (cl.df.get(t) ?? 0) + alpha * pG;
+              const den = cl.n + alpha;
+              const pr = den > 0 ? p / den : pG;
+              if (!(pr > 1e-9)) return g;
+              return (1 - lam) * g + lam * Math.log(1 + (1 - pr) / pr);
+            };
+            qIdfSum = opts.coord === false ? 0 : qKept.reduce((s2, t) => s2 + idfAt(t), 0) || 1;
+            // [macro-fusion 0.6.15] 换完尺子，问句词的 idf 与覆盖度账都要按新尺子重记一遍。
+            refreshQidf();
+            buildCoverAcc();
+            raw.fill(0);
+            coverOf.fill(0);
+            if (candBuf === null) {
+              for (let di = 0; di < docs.length; di++) raw[di] = scanDoc(di);
+            } else {
+              scoreCandSet();
+            }
+            adapt = { lam, cluster: cl.n };
+          }
+        }
+      }
+    }
   }
   // [macro-fusion 0.2.148] 标识符补分挪到「加权之后」：补分以前进 raw，会被每条自己的
   // importance / 新鲜度 / 状态权重再乘一遍——于是一条 impW=1.75 的措辞命中能把「问的正是这条 id」
@@ -3064,9 +6321,25 @@ function search(query, docs, opts = {}) {
   const levelIntentW = Number.isFinite(opts.levelIntentW) ? opts.levelIntentW : LEVEL_INTENT_W;
   const lvRatio = Number.isFinite(opts.levelIntentRatio) ? opts.levelIntentRatio : LEVEL_INTENT_RATIO;
   const tipAssertW = Number.isFinite(opts.tipAssertW) ? opts.tipAssertW : TIP_ASSERT_W;
-  const baseRaw = raw.slice();
-  const maxRaw = Math.max(...raw);
+  // [macro-fusion 0.6.14] `explain` 关着的时候这份副本没人读——不问就别抄（10,000 条 × 每问一次）。
+  const baseRaw = opts.explain === true ? raw.slice() : null;
+  // [macro-fusion 0.6.14] `Math.max(...raw)` 把一万个数摊成实参再收回来，一圈循环就够（值逐位相同）。
+  let maxRaw = 0;
+  for (let di = 0; di < raw.length; di++) {
+    const v = raw[di];
+    if (!(v <= maxRaw)) maxRaw = v;
+  }
   const hits = [];
+  // [macro-fusion 0.6.14] 四个「先用后摘」的临时值以前挂在 hit 对象上，靠 `delete h._lv;` 收场。
+  // `delete` 会把对象打进字典模式（V8 从此按哈希表存取），后面 bandize 每次读 `_raw` 都在付这笔账——
+  // 行级读数（cpu-prof positionTicks，10,000 条 / 300 问，5,492ms 总采样）：`delete h._lv;` 一行
+  // **791.5ms**，`delete h._vb;` + `delete h._sr;` 另 353ms，`delete h._tr;` 一起算进去接近两成。
+  // 处方：这四样本来就不该出现在回执里，改成同下标平行数组（push 与 hits 同序，读它们的三个循环
+  // 全在 bandize 之前跑，下标一直对得上），hit 对象上只留 `_raw` / `_subj` 这些真要参与定档的。
+  const vbTmp = [];
+  const srTmp = [];
+  const lvTmp = [];
+  const trTmp = [];
   // [macro-fusion 0.2.85] importance 以前只用来「豁免时间衰减」，从不进分数：一条 importance=4 的
   // 铁律和一条 importance=1 的随手记，只要 BM25 差一点点，顺序就由措辞决定而不是重要度决定
   // （实测：铁律 bm25=0.957 排在随手记 bm25=1.033 后面）。同一个引擎里 keywordHitScore 早就
@@ -3082,10 +6355,9 @@ function search(query, docs, opts = {}) {
     const hay = String(docs[di].title ?? "") + " " + String(docs[di].content ?? "") + " " + String(docs[di].project ?? "");
     return anchorToks.some((t) => hay.includes(t));
   } : null;
-  const impOf = (d) => {
-    const v = Math.round(Number(d?.importance));
-    return Number.isFinite(v) ? Math.min(4, Math.max(1, v)) : 1;
-  };
+  // [macro-fusion 0.6.30] 原来的 `impOf(d)` 闭包（round + 两次 min/max + optional chaining）已摊平进
+  // 扫描循环里那三行（`:4400` 起），这里不再留一份没人调的副本——留着的唯一作用就是让下一个人以为
+  // 它还是一条「会被调用的口径」。口径只有一处：1 + (importance 夹在 1..4 - 1) * 0.25。
   const lvIntent = intentLevelsOf(query);
   // [macro-fusion 0.2.179] 「X 还能跑吗」和「X 为什么封存」问的是同一件事：X 现在还在不在。
   // 两句的答案都在现状仓，都不该让「该怎么做」那条规矩顶上来。
@@ -3096,57 +6368,428 @@ function search(query, docs, opts = {}) {
   const situationRuleFold = Number.isFinite(opts.situationRuleFold) ? Math.min(1, Math.max(0, opts.situationRuleFold)) : SITUATION_RULE_FOLD;
   const ruleFoldOf = (di) => causeQ && String(docs[di].level ?? "") === "rules" ? (situationQ ? situationRuleFold : causeRuleFold) : 1;
   const tipOn = tipAssertOn(query) && opts.tipAssert !== false;
-  const statusDig = statusDigestOf(docs, query, verbHay !== null, opts);
+  const statusDig = statusDigestOf(docs, query, verbOn, opts);
+  // [macro-fusion 0.6.17] 瘦对象 + 事后水化。扫描期每条候选都建一个十四字段的 hit 对象（还带四个
+  // 条件展开 spread），可 bandize / trimByBand 最后只留前 k 条——行级读数（cpu-prof positionTicks，
+  // 10,000 条 / 300 问，3,295.9ms 总采样）：这条字面量连同 spread 合计 **约 1.07s**，占 search 自证的
+  // 三分之二，而真正进回执的只有 k 条。定档只吃 `_subj` / `_raw` / `cover` / `score` / `id` /
+  // `updated_at`（并列时比更新时间和 id 字典序），所以扫描期只铺这六样加一个下标 `_di`，
+  // 截断之后再按原来字面量的键序把入选条水化回来（`matHitOf`）。
+  // `explain` 与 `keepBand` 两条路照旧走完整字面量：前者要在对象上就地打补丁（identBonus /
+  // subjBonus / levelIntent / tipAssert / statusDigest），后者要把 `_band` 留给 searchHybrid 融合，
+  // 都不适合水化。三条路的输出逐字节相同（`probe-hydrate.mjs` 对拍）。
+  const leanHit = opts.explain !== true && opts.keepBand !== true;
+  const matHitOf = (h, di) => {
+    const dOf = docs[di];
+    const anchored = anchorSel === null ? false : anchorSel(di);
+    const srOf = subjRatio === void 0 ? 0 : subjRatio[di];
+    return {
+      _subj: subjRatio === void 0 || opts.identSubjBand === false || !identHardOk ? 0 : srOf >= 0.5 ? 1 : 0,
+      cover: Math.round(coverOf[di] * 1e3) / 1e3,
+      ...(anchored ? { anchored: true } : {}),
+      id: dOf.id,
+      level: dOf.level,
+      title: dOf.title,
+      content: dOf.content,
+      importance: dOf.importance,
+      updated_at: dOf.updated_at,
+      ...dOf.keywords === void 0 ? {} : { keywords: dOf.keywords },
+      ...dOf.project === void 0 ? {} : { project: dOf.project },
+      ...dOf.created_at === void 0 ? {} : { created_at: dOf.created_at },
+      ...dOf.status === void 0 ? {} : { status: dOf.status },
+      ...dOf.source_session === void 0 ? {} : { source_session: dOf.source_session },
+      // 分数取瘦对象上那份：它已经被标识符补分、层级意图、断言密度、现状仓改过，重算会把补分丢掉。
+      score: h.score,
+      // [macro-memory 0.9.2 · W1] 档位跟着水化走。`matHitOf` 是「整条重铺」，不补这一句，
+      // 瘦对象上算好的 `_bandOut` 就在这一步被扔掉（实测：keepBand 真、explain 假时，
+      // 回执上 `_bandOut` 恰好在 k 条上全缺）。两处 `_bandOut` 的写法必须同步，
+      // 由 `tools/probe-band.mjs` 的 B2 钉住。
+      ...h._bandOut === void 0 ? {} : { _bandOut: h._bandOut }
+    };
+  };
+  // [macro-fusion 0.6.29] 下面两条 `_subj` / `_raw` 式子里的 `opts.identSubjBand === false` / `opts.identBand === false`
+  // / `opts.levelIntent !== false` 一条候选读一遍就够：它们跟候选无关，提到循环外。逻辑等价——
+  // `vbOf === void 0` 仍排在 `!bandWOn` 前面短路（否则 `0 * Infinity` 会变 NaN），`_subj` / `_raw` 逐位不变。
+  const subjZero = subjRatio === void 0 || opts.identSubjBand === false || !identHardOk;
+  const bandWOn = opts.identBand !== false && identHardOk;
+  const subjBandOn = opts.identSubjBand !== false && identHardOk;
+  const lvOn = opts.levelIntent !== false;
+  // [macro-fusion 0.6.31] 「够不够格不折时间」的阈值是 `IMP_BAND * maxRaw`，跟候选无关：
+  // 老写法每条候选乘一次（`:4433` 那格），提到循环外只算一次，比较结果逐位相同。
+  const impBandMax = IMP_BAND * maxRaw;
+  // [macro-fusion 0.6.32] 只物化前 k 条。症状（0.6.31 剖面，10,000 条 / 3,000 问，5,826.4ms）：
+  // 扫描期给约 2,850 条候选各建一个对象，之后五道工序全按 hits 条数走——定档 `setBandsByThreshold`
+  // 810.2ms（13.9%）、桶表 `anchorChainOf` 207.1ms、定序 `bandize` 159.1ms，再加补分/层级/断言
+  // 三趟回扫与截断后的水化；而 `trimByBand` 只取前 k 条，剩下 2,800+ 条从生到死没人读
+  //（实测把命中数强制归零：一次问句 1.52ms → 1.00ms，省下的全在这些下游工序上，不在建对象本身）。
+  // 处方：扫描期只把「定档与定序真正要的数」写进复用缓冲（下标、`_raw`、`score`、四个补分标记），
+  // 补分、定档、选前 k 全在缓冲上做，只有入选的 k 条才铺成对象。口径逐条照抄老路：
+  // 补分三趟的先后与单位、档号梯子（猜位 + 半区间二分 + 同分抄档）、定序四键
+  //（档升 → 分数降 → 更新时间降 → id 字典序）。三把尺子逐位对拍。
+  // 兜底：`explain` / `keepBand` / 重入（拿不到缓冲）/ `_raw` 有脏值，一律退回下面原封不动的老路。
+  const hitBuf = leanHit ? hitBufOf(docs.length) : null;
+  const fastOk = hitBuf !== null;
+  const hdi = fastOk ? hitBuf.di : null;
+  const hraw = fastOk ? hitBuf.raw : null;
+  const hscore = fastOk ? hitBuf.score : null;
+  const hsubj = fastOk ? hitBuf.subj : null;
+  const hsr = fastOk ? hitBuf.sr : null;
+  const hlv = fastOk ? hitBuf.lv : null;
+  const htr = fastOk ? hitBuf.tr : null;
+  const hvbr = fastOk ? hitBuf.vbR : null;
+  const hvid = fastOk ? hitBuf.vbId : null;
+  const hhasvb = fastOk ? hitBuf.hasVb : null;
+  const hident = fastOk ? hitBuf.ident : null;
+  const hdig = fastOk ? hitBuf.dig : null;
+  const hband = fastOk ? hitBuf.band : null;
+  let cnt = 0;
   for (let di = 0; di < docs.length; di++) {
     if (raw[di] <= 0 && rawVerbatim[di] === null && !(statusDig !== null && statusDig !== void 0 && statusDig.includes(di))) continue;
-    const lvHit = lvIntent !== null && lvIntent.has(String(docs[di].level ?? "")) && raw[di] >= (lvRatio ?? 0.5) * maxRaw;
+    // [macro-fusion 0.6.15] 这一条下面要读十来次同一条记录的字段：`docs[di]` 取一次，别每次重算下标。
+    const dOf = docs[di];
+    const lvHit = lvIntent !== null && lvIntent.has(String(dOf.level ?? "")) && raw[di] >= (lvRatio ?? 0.5) * maxRaw;
     let w = 1;
     // [macro-fusion 0.2.150] 近分带用同一个 85% 判据；衰减有下限，旧记忆不该被折成看不见。
     // [macro-fusion 0.2.179] 缘由问句不折：问的是当初为什么那样，旧是自然的（与时间锚同源）。
     const anchored = anchorSel === null ? false : anchorSel(di);
-    if (!anchored && !causeQ && now !== null && docs[di].importance < 3 && !(raw[di] >= IMP_BAND * maxRaw)) {
-      w = Math.max(RECENCY_FLOOR, recencyWeight(now - (docs[di].last_accessed_at ?? docs[di].updated_at)));
+    // [macro-fusion 0.6.34] 两个条件换个次序：`raw[di] >= impBandMax` 只用一支数值数组，
+    // `dOf.importance` 是散落对象上的一次访存（这条 112.6ms 的行里八成是它）。`&&` 两边都是纯判断，
+    // 换序不改真值；越过 impBandMax 的那几条不必再去翻对象。
+    if (!anchored && !causeQ && now !== null && !(raw[di] >= impBandMax) && dOf.importance < 3) {
+      // [macro-fusion 0.6.34] 这里每问要判一万条（3,000 问 = 三千万次），而 `recencyWeight` 只是
+      // 一串阈值比较：调一次要付调用 + 栈帧的钱（剖面：调用那行 114.0ms、函数体里 `days` 那行 45.2ms）。
+      // 摊平进循环，除式与比较顺序、九个返回常数一字不改，`Math.max` 的下限也照旧包在外面。
+      // [macro-fusion 0.6.34] 梯子直接踩在**毫秒差**上：`ageDays < K`（K 为整数天）与 `ageMs < K*864e5`
+      // 在整数毫秒时间戳下逐位等价——`K*864e5` 都是精确可表示的整数，`ageMs/864e5 < K` 只在「商被舍入到
+      // 恰好 K、而真值略小于 K」这一条窄缝里会分叉，而那条缝宽约 1e-8 毫秒（相对 1e-16 个 ulp），整数
+      // 毫秒的差值根本落不进去。省掉的是每问一万次除法（行级 114.8ms 那行里的一半）。
+      const ageMs = now - (dOf.last_accessed_at ?? dOf.updated_at);
+      w = Math.max(
+        RECENCY_FLOOR,
+        ageMs < 864e5 ? 1 : ageMs < 1728e5 ? 0.9 : ageMs < 3456e5 ? 0.8 : ageMs < 6048e5 ? 0.65
+          : ageMs < 1296e6 ? 0.5 : ageMs < 2592e6 ? 0.35 : ageMs < 5184e6 ? 0.25 : ageMs < 15552e6 ? 0.15 : 0.08,
+      );
     }
-    const impW = 1 + (impOf(docs[di]) - 1) * 0.25;
-    const stW = anchored ? 1 : statusWeight(docs[di].status);
-    hits.push({
-      _vb: rawVerbatim[di] === null ? void 0 : rawVerbatim[di],
-      _sr: subjRatio === void 0 ? 0 : subjRatio[di],
-      _subj: subjRatio === void 0 || opts.identSubjBand === false || !identHardOk ? 0 : subjRatio[di] >= 0.5 ? 1 : 0,
-      _lv: lvHit && opts.levelIntent !== false ? 1 : 0,
-      _tr: tipOn ? assertRatioOf(docs[di].content) : 0,
-      _raw: raw[di] * (1 + (rawVerbatim[di] === null || opts.identBand === false || !identHardOk ? 0 : identBandW * rawVerbatim[di].ratio) + (rawVerbatim[di] === null || opts.identSubjBand === false || !identHardOk ? 0 : identSubjW * subjRatio[di]) + (lvHit && opts.levelIntent !== false ? levelIntentW : 0) + (tipOn ? tipAssertW * assertRatioOf(docs[di].content) : 0)) * ruleFoldOf(di),
+    // [macro-fusion 0.6.30] `impOf(dOf)` 是每条候选一次的小调用（闭包里做 optional chaining + round +
+    // 两次 min/max）。`dOf` 在这里必然非空（上一行已经读过 `dOf.importance`），所以 `d?.importance` 与
+    // `d.importance` 同值；把三步摊平进循环、顺序一格不改，`impW` 逐位不变。
+    const impRaw = Math.round(Number(dOf.importance));
+    const impW = 1 + ((Number.isFinite(impRaw) ? (impRaw < 1 ? 1 : impRaw > 4 ? 4 : impRaw) : 1) - 1) * 0.25;
+    // [macro-fusion 0.6.34] 同一个理由：`statusWeight` 只是 `String(x ?? "active")` 加一次表读，
+    // 摊平后值逐位不变（`?? 1` 的兜底也照旧）。
+    const stW = anchored ? 1 : (STATUS_WEIGHT[String(dOf.status ?? "active")] ?? 1);
+    // [macro-fusion 0.6.14] 这三样每条只算一次：`assertRatioOf` 原来在 `_tr` 与 `_raw` 里各算一遍，
+    // `ruleFoldOf(di)` 原来在 `_raw`/`score`/`explain` 里各算一遍。算一次再引用，值逐位不变。
+    const trOf = tipOn ? assertRatioOf(dOf.content) : 0;
+    const foldOf = ruleFoldOf(di);
+    const vbOf = rawVerbatim[di] === null ? void 0 : rawVerbatim[di];
+    const srOf = subjRatio === void 0 ? 0 : subjRatio[di];
+    if (fastOk) {
+      // 同一批式子、同一顺序：`_raw` / `score` 与下面两条字面量逐位相同。
+      const q = cnt++;
+      hdi[q] = di;
+      hraw[q] = raw[di] * (1 + (vbOf === void 0 || !bandWOn ? 0 : identBandW * vbOf.ratio) + (vbOf === void 0 || !subjBandOn ? 0 : identSubjW * srOf) + (lvHit && lvOn ? levelIntentW : 0) + (tipOn ? tipAssertW * trOf : 0)) * foldOf;
+      hscore[q] = raw[di] * w * impW * stW * foldOf;
+      hsubj[q] = subjZero ? 0 : srOf >= 0.5 ? 1 : 0;
+      hsr[q] = srOf;
+      hlv[q] = lvHit && lvOn ? 1 : 0;
+      htr[q] = trOf;
+      hident[q] = 0;
+      hdig[q] = 0;
+      if (vbOf === void 0) {
+        hhasvb[q] = 0;
+        hvbr[q] = 0;
+        hvid[q] = 0;
+      } else {
+        hhasvb[q] = 1;
+        hvbr[q] = vbOf.ratio;
+        const idLow = String(dOf.id ?? "").toLowerCase();
+        hvid[q] = vbOf.matched.some((t) => idLow.startsWith(t.replace(/\(局部\)$/, ""))) ? 1 : 0;
+      }
+      continue;
+    }
+    vbTmp.push(vbOf);
+    srTmp.push(srOf);
+    // [macro-fusion 0.6.30] 这句里的 `opts.levelIntent !== false` 每候选读一次属性表（行级 166.7ms，
+    // 六成花在这次读上）；同一个判据已经在循环外算成 `lvOn`，这里直接引它，布尔值逐位相同。
+    lvTmp.push(lvHit && lvOn ? 1 : 0);
+    trTmp.push(trOf);
+    if (leanHit) {
+      hits.push({
+        _subj: subjZero ? 0 : srOf >= 0.5 ? 1 : 0,
+        _raw: raw[di] * (1 + (vbOf === void 0 || !bandWOn ? 0 : identBandW * vbOf.ratio) + (vbOf === void 0 || !subjBandOn ? 0 : identSubjW * srOf) + (lvHit && lvOn ? levelIntentW : 0) + (tipOn ? tipAssertW * trOf : 0)) * foldOf,
+        // [macro-fusion 0.6.29] 瘦对象上不再算 `cover`：这条路上（`explain` / `keepBand` 都为假）截断之后
+        // 会把入选的 k 条交给 `matHitOf` 整条重铺，`cover` 在那里按 `coverOf[di]` 现算；而扫描期到定档之间
+        // 没有任何一处读它（`bandize` / `trimByBand` / 三处补分只读 `_raw` / `_subj` / `score` / `id`），
+        // `keepBand` 那条早退走的是下面的完整字面量、不是这里。原来这一句每条候选都要
+        // `Math.round(x * 1e3) / 1e3` 一次，实测 251.7ms / 3.7%。
+        id: dOf.id,
+        updated_at: dOf.updated_at,
+        score: raw[di] * w * impW * stW * foldOf,
+        _di: di
+      });
+    } else hits.push({
+      _subj: subjZero ? 0 : srOf >= 0.5 ? 1 : 0,
+      _raw: raw[di] * (1 + (vbOf === void 0 || !bandWOn ? 0 : identBandW * vbOf.ratio) + (vbOf === void 0 || !subjBandOn ? 0 : identSubjW * srOf) + (lvHit && lvOn ? levelIntentW : 0) + (tipOn ? tipAssertW * trOf : 0)) * foldOf,
       cover: Math.round(coverOf[di] * 1e3) / 1e3,
       ...(anchored ? { anchored: true } : {}),
-      id: docs[di].id,
-      level: docs[di].level,
-      title: docs[di].title,
-      content: docs[di].content,
-      importance: docs[di].importance,
-      updated_at: docs[di].updated_at,
+      id: dOf.id,
+      level: dOf.level,
+      title: dOf.title,
+      content: dOf.content,
+      importance: dOf.importance,
+      updated_at: dOf.updated_at,
       // [macro-fusion 0.2.120] 命中对象以前只回 id/level/title/content/importance/updated_at/score，
       // keywords / project / created_at 被静默吞掉。后果不是「少个字段」：调用方拿不到这条记忆
       // 属于哪一天、哪个项目，只能自己按 id 回查一遍（OmniMemEval 的日期丢失就是这样，
       // temporal 类准确率因此卡在 0.2181，回查修好后到 0.7227）。这里原样透传，不改排序、不改分数。
-      ...docs[di].keywords === void 0 ? {} : { keywords: docs[di].keywords },
-      ...docs[di].project === void 0 ? {} : { project: docs[di].project },
-      ...docs[di].created_at === void 0 ? {} : { created_at: docs[di].created_at },
-      ...docs[di].source_session === void 0 ? {} : { source_session: docs[di].source_session },
-      score: raw[di] * w * impW * stW * ruleFoldOf(di),
-      ...opts.explain === true ? { explain: { bm25: Math.round(baseRaw[di] * 1e3) / 1e3, importance: docs[di].importance, importanceWeight: Math.round(impW * 1e3) / 1e3, entities: entToks.length, recencyWeight: Math.round(w * 1e3) / 1e3, statusWeight: Math.round(stW * 1e3) / 1e3, cover: Math.round(coverOf[di] * 1e3) / 1e3, ...(qStrip.stripped.length === 0 ? {} : { stripped: qStrip.stripped.slice() }), ...(noiseDropped.length === 0 ? {} : { noiseDropped: noiseDropped.slice() }), ...(funcDropped.length === 0 ? {} : { funcDropped: funcDropped.slice() }), ...(rawVerbatim[di] === null ? {} : { verbatim: rawVerbatim[di].matched.slice() }), ...(timeAnchor ? { timeAnchor: true } : {}), ...(anchored ? { anchorHit: true } : {}), score: Math.round(raw[di] * w * impW * stW * ruleFoldOf(di) * 1e3) / 1e3 } } : {}
+      ...dOf.keywords === void 0 ? {} : { keywords: dOf.keywords },
+      ...dOf.project === void 0 ? {} : { project: dOf.project },
+      ...dOf.created_at === void 0 ? {} : { created_at: dOf.created_at },
+      // [macro-fusion 0.6.0 · P4] status 以前不透传：回执里分不出这条是 active / stale / archived，
+      // 调用方得为了一个字符串再 memory_read 一次（多一次往返，也容易干脆不查）。
+      // 与上面 0.2.120 那批字段同规矩：原样透传，不参与打分、不改排序。
+      ...dOf.status === void 0 ? {} : { status: dOf.status },
+      ...dOf.source_session === void 0 ? {} : { source_session: dOf.source_session },
+      score: raw[di] * w * impW * stW * foldOf,
+      ...opts.explain === true ? { explain: { bm25: Math.round(baseRaw[di] * 1e3) / 1e3, importance: dOf.importance, importanceWeight: Math.round(impW * 1e3) / 1e3, entities: entToks.length, recencyWeight: Math.round(w * 1e3) / 1e3, statusWeight: Math.round(stW * 1e3) / 1e3, cover: Math.round(coverOf[di] * 1e3) / 1e3, ...(adapt === null ? {} : { adaptiveIdf: { lam: Math.round(adapt.lam * 1e3) / 1e3, cluster: adapt.cluster } }), ...(qStrip.stripped.length === 0 ? {} : { stripped: qStrip.stripped.slice() }), ...(noiseDropped.length === 0 ? {} : { noiseDropped: noiseDropped.slice() }), ...(funcDropped.length === 0 ? {} : { funcDropped: funcDropped.slice() }), ...(vbOf === void 0 ? {} : { verbatim: vbOf.matched.slice() }), ...(timeAnchor ? { timeAnchor: true } : {}), ...(anchored ? { anchorHit: true } : {}), score: Math.round(raw[di] * w * impW * stW * foldOf * 1e3) / 1e3 } } : {}
     });
+
   }
+  // [macro-fusion 0.6.32] 快路：补分、定档、定序全在缓冲上做，只有前 k 条物化。
+  // 下面 `if (!fastDone)` 里是原封不动的老路（`explain` / `keepBand` / 重入 / 脏值兜底走它）。
+  let fastDone = false;
+  if (fastOk) {
+    let badRaw = false;
+    for (let q = 0; q < cnt; q++) {
+      const v = hraw[q];
+      if (typeof v !== "number" || !Number.isFinite(v) || v < 0) {
+        badRaw = true;
+        break;
+      }
+    }
+    if (badRaw) {
+      // 脏值兜底：把缓冲铺回对象，分数用 push 期那份，后面四步仍在对象上算——与老路逐位相同。
+      for (let q = 0; q < cnt; q++) {
+        const di = hdi[q];
+        vbTmp.push(rawVerbatim[di] === null ? void 0 : rawVerbatim[di]);
+        srTmp.push(hsr[q]);
+        lvTmp.push(hlv[q]);
+        trTmp.push(htr[q]);
+        hits.push({
+          _subj: hsubj[q],
+          _raw: hraw[q],
+          id: docs[di].id,
+          updated_at: docs[di].updated_at,
+          score: hscore[q],
+          _di: di
+        });
+      }
+    } else {
+      // ① 指认 / 主语补分：单位是「榜首的实际分数」，不是词分。先取榜首，再逐条加。
+      if (verbOn) {
+        let topScore = 0;
+        for (let q = 0; q < cnt; q++) if (hscore[q] > topScore) topScore = hscore[q];
+        const unitScore = topScore > 0 ? topScore : 1;
+        for (let q = 0; q < cnt; q++) {
+          if (hhasvb[q] === 0) continue;
+          const srHit = Number(hsr[q]) || 0;
+          const add = unitScore * hvbr[q] * (hvid[q] === 1 ? IDENT_ID_W : IDENT_W) * (identHardOk ? 1 : 0);
+          hscore[q] += add;
+          if (hvid[q] === 1 && identHardOk) hident[q] = 1;
+          if (srHit > 0 && identSubjW > 0 && opts.identSubj !== false) hscore[q] += unitScore * srHit * identSubjW;
+        }
+      }
+      // ② 层级意图 / ③ 断言密度：都只改档内顺序，各一趟乘法（与老路同序）。
+      if (levelIntentW > 0 && opts.levelIntent !== false) {
+        for (let q = 0; q < cnt; q++) if (hlv[q] === 1) hscore[q] *= 1 + levelIntentW;
+      }
+      if (tipOn && opts.tipAssert !== false && tipAssertW > 0) {
+        for (let q = 0; q < cnt; q++) {
+          const tr = Number(htr[q]) || 0;
+          if (tr <= 0) continue;
+          hscore[q] *= 1 + tipAssertW * tr;
+        }
+      }
+      // ④ 现状仓：分数跟榜首的实际分数走，只高一头 15%（`statusDigestOf` 已挡住点名标识符的问句）。
+      if (statusDig !== null && statusDig !== void 0) {
+        let topScore = 0;
+        let topRaw = 0;
+        const digIds = new Set(statusDig.map((di) => String(docs[di].id)));
+        for (let q = 0; q < cnt; q++) {
+          if (digIds.has(String(docs[hdi[q]].id))) continue;
+          if (Number(hscore[q]) > topScore) topScore = Number(hscore[q]);
+          if (Number(hraw[q]) > topRaw) topRaw = Number(hraw[q]);
+        }
+        for (let si = 0; si < statusDig.length; si++) {
+          const di = statusDig[si];
+          const digId = String(docs[di].id);
+          const share = 1.15 - si * 0.03;
+          const digScore = topScore > 0 ? topScore * share : share;
+          const digRaw = topRaw > 0 ? topRaw * share : share;
+          let found = -1;
+          for (let q = 0; q < cnt; q++) if (String(docs[hdi[q]].id) === digId) { found = q; break; }
+          if (found < 0) {
+            const q = cnt++;
+            hdi[q] = di;
+            hraw[q] = digRaw;
+            hscore[q] = digScore;
+            hsubj[q] = 0;
+            hsr[q] = 0;
+            hlv[q] = 0;
+            htr[q] = 0;
+            hident[q] = 0;
+            hhasvb[q] = 0;
+            hvbr[q] = 0;
+            hvid[q] = 0;
+            hdig[q] = 1;
+          } else {
+            if (digRaw > Number(hraw[found])) hraw[found] = digRaw;
+            if (digScore > Number(hscore[found])) hscore[found] = digScore;
+          }
+        }
+      }
+      // ⑤ 定档：与 `setBandsByThreshold` 同一把梯子——指认/主语不进阈值链、`bot`（band）从链尾倒着数。
+      // 老实现 `total < 2` 直接返回、一条档都不写，这里照抄：`haveBands` 为假时物化对象上不挂 `_band`。
+      const haveBands = cnt >= 2;
+      if (haveBands) {
+        let plain = 0;
+        const vals = hitBuf.vals;
+        for (let q = 0; q < cnt; q++) {
+          if (hident[q] === 1 || hsubj[q] === 1) {
+            hband[q] = -1;
+            continue;
+          }
+          vals[plain++] = hraw[q];
+        }
+        if (plain > 0) {
+          const anchors = anchorChainOf(vals, plain);
+          const m = anchors.length;
+          const a0v = anchors[0];
+          const aLv = anchors[m - 1];
+          // [macro-fusion 0.6.33] 猜位改看**对数刻度**：锚链是 `v < IMP_BAND * anchor` 压出来的，
+          // 相邻锚点比值恒 ≥ 1/0.85 = 1.176（实测 1.25 起），也就是几何级数——按数值线性插值必然把
+          // 八成条目猜偏（0.6.32 剖面里 `iterPerDoc 3.633`、猜位直接命中只有 0.5%）。
+          // `rawkBucketOf` 是数值的高 16 位（符号 1 + 阶码 11 + 尾数 4），对非负数单调、分辨率 1/16 个
+          // 八度（0.0625 < 0.32 个八度一个锚点）——正好当「以 2 为底的对数刻度尺」用，且一个浮点位运算就够。
+          const g0 = rawkBucketOf(a0v);
+          const gL = rawkBucketOf(aLv);
+          const posScale = gL > g0 ? (m - 1) / (gL - g0) : 0;
+          let lastV = -1;
+          let lastBand = 0;
+          for (let q = 0; q < cnt; q++) {
+            if (hident[q] === 1 || hsubj[q] === 1) continue;
+            const v = hraw[q];
+            if (v === lastV) {
+              hband[q] = lastBand;
+              continue;
+            }
+            let lo;
+            if (!(v > a0v)) lo = 0;
+            else if (v > aLv) lo = m;
+            else {
+              let est = ((rawkBucketOf(v) - g0) * posScale) | 0;
+              if (est > m - 1) est = m - 1;
+              else if (est < 0) est = 0;
+              let loI;
+              let hiI;
+              if (anchors[est] >= v) {
+                loI = 0;
+                hiI = est;
+                // [macro-fusion 0.6.33] 猜位就是落点时直接收口：前一位严格小 ⇒ est 就是下界，
+                // 不必再从 [0, est] 二分。判据与二分同一把梯子（`anchors[lo] >= v && (lo === 0 || anchors[lo-1] < v)`）。
+                if (est === 0 || anchors[est - 1] < v) loI = est;
+              } else {
+                loI = est + 1;
+                hiI = m - 1;
+                // 同理：右边这一格就是落点时直接收口（`est + 1 <= m - 1` 由上面 `est <= m - 1` 保证）。
+                if (anchors[loI] >= v) hiI = loI;
+              }
+              while (loI < hiI) {
+                const mid = (loI + hiI) >> 1;
+                if (anchors[mid] >= v) hiI = mid;
+                else loI = mid + 1;
+              }
+              lo = loI;
+            }
+            lastV = v;
+            lastBand = m - 1 - lo;
+            hband[q] = lastBand;
+          }
+        } else {
+          for (let q = 0; q < cnt; q++) hband[q] = -1;
+        }
+      }
+      // ⑥ 选前 k：有界堆（与 `bandize` 同一套 siftUp / siftDown，比较器换成下标版）。
+      // 比较器逐键照抄 `orderOf`：档升 → 分数降 → 更新时间降 → id 字典序。
+      const want = Number.isFinite(k) && k > 0 ? Math.round(k) : cnt;
+      const cmpQ = (x, y) => (hband[x] - hband[y]) || (hscore[y] - hscore[x]) ||
+        (stampOf(docs[hdi[x]]) < stampOf(docs[hdi[y]]) ? 1 : stampOf(docs[hdi[x]]) > stampOf(docs[hdi[y]]) ? -1 : 0) ||
+        cmpText(docs[hdi[x]].id, docs[hdi[y]].id);
+      const heap = [];
+      const swapQ = (i, j) => { const t = heap[i]; heap[i] = heap[j]; heap[j] = t; };
+      const siftUpQ = (i) => {
+        while (i > 0) {
+          const p = (i - 1) >> 1;
+          if (cmpQ(heap[i], heap[p]) <= 0) break;
+          swapQ(i, p);
+          i = p;
+        }
+      };
+      const siftDownQ = (i) => {
+        for (;;) {
+          const l = i * 2 + 1;
+          if (l >= heap.length) break;
+          const r = l + 1;
+          let m = i;
+          if (cmpQ(heap[l], heap[m]) > 0) m = l;
+          if (r < heap.length && cmpQ(heap[r], heap[m]) > 0) m = r;
+          if (m === i) break;
+          swapQ(i, m);
+          i = m;
+        }
+      };
+      for (let q = 0; q < cnt; q++) {
+        if (heap.length < want) {
+          heap.push(q);
+          siftUpQ(heap.length - 1);
+        } else if (want > 0 && cmpQ(q, heap[0]) < 0) {
+          heap[0] = q;
+          siftDownQ(0);
+        }
+      }
+      heap.sort(cmpQ);
+      // ⑦ 物化：只有这 k 条铺对象，键序与老路一致（`_band` 直接给，`trimByBand` 只读它）。
+      for (let hi = 0; hi < heap.length; hi++) {
+        const q = heap[hi];
+        const di = hdi[q];
+        if (hdig[q] === 1) {
+          // 现状仓那几条老路是从 `docs[di]` 整条 spread 出来的（没有 `_di`：水化时跳过）。
+          hits.push({ ...docs[di], _raw: hraw[q], cover: 0, score: hscore[q], ...haveBands ? { _band: hband[q], _bandOut: hband[q] } : {} });
+        } else {
+          hits.push({ _subj: hsubj[q], _raw: hraw[q], id: docs[di].id, updated_at: docs[di].updated_at, score: hscore[q], _di: di, ...haveBands ? { _band: hband[q], _bandOut: hband[q] } : {} });
+        }
+      }
+      // [macro-memory 0.9.2 · W1] 快路要自己补一句 `_bandOut`：这条路并不调 `bandize`，
+      // 档号是在上面“定档”一步直接算进 `hband[]` 缓冲的，物化时才挂上对象。不补这一句，
+      // 快路上的 `_bandOut` 永远是 undefined——而且不会报错：回执层只是安静地不出档位。
+      // 实测：`verify.mjs` 的 OR077 就是这样红的（瘦路回执与 explain 路逐字节不同）。
+      fastDone = true;
+    }
+  }
+
+  // [macro-fusion 0.6.32] 老路整段保留：`fastDone` 为真时上面四步已经在缓冲上做过，这里不再跑。
+  if (!fastDone) {
   // [macro-fusion 0.2.148] 补分在这里落地：单位是「榜首的实际分数」，不是词分——所以一条
   // importance 更高的措辞命中不会再把它压下去；摘掉临时挂的原样证据，别让它漏进回执。
-  if (verbHay !== null) {
+  if (verbOn) {
     let topScore = 0;
     for (const h of hits) if (h.score > topScore) topScore = h.score;
     const unitScore = topScore > 0 ? topScore : 1;
-    for (const h of hits) {
-      const vb = h._vb;
-      delete h._vb;
-      const srHit = Number(h._sr) || 0;
-      delete h._sr;
+    for (let hi = 0; hi < hits.length; hi++) {
+      const h = hits[hi];
+      const vb = vbTmp[hi];
+      const srHit = Number(srTmp[hi]) || 0;
       if (vb === void 0 || vb === null) continue;
       const idHit = vb.matched.some((t) => String(h.id ?? "").toLowerCase().startsWith(t.replace(/\(局部\)$/, "")));
       const add = unitScore * vb.ratio * (idHit ? IDENT_ID_W : IDENT_W) * (identHardOk ? 1 : 0);
@@ -3166,24 +6809,21 @@ function search(query, docs, opts = {}) {
   // [macro-fusion 0.2.173] 层级意图是软偏好，分两处落地：_raw 那一侧（hits.push 时算好）
   // 决定「够不够格进这一档」，score 这一侧决定「进了这一档排多前」。只做前者会像这版
   // 第一次那样——条目进了第一档却还是第二名，因为档内仍按没抬过的 score 排。
-  for (const h of hits) {
-    if (h._lv !== 1) {
-      delete h._lv;
-      continue;
-    }
+  for (let hi = 0; hi < hits.length; hi++) {
+    if (lvTmp[hi] !== 1) continue;
+    const h = hits[hi];
     if (levelIntentW > 0 && opts.levelIntent !== false) {
       h.score *= 1 + levelIntentW;
       if (h.explain !== void 0) h.explain.levelIntent = true;
     }
-    delete h._lv;
   }
   // [macro-fusion 0.2.174] 断言密度也分两处：_raw 那侧决定「够不够进这一档」，
   // score 这侧决定「进了这一档排多前」——只做前者，同档里它一动也动不了。
-  for (const h of hits) {
-    const tr = Number(h._tr) || 0;
-    delete h._tr;
+  for (let hi = 0; hi < hits.length; hi++) {
+    const tr = Number(trTmp[hi]) || 0;
     if (tr <= 0 || !tipOn || opts.tipAssert === false) continue;
     if (tipAssertW > 0) {
+      const h = hits[hi];
       h.score *= 1 + tipAssertW * tr;
       if (h.explain !== void 0) h.explain.tipAssert = true;
     }
@@ -3226,10 +6866,104 @@ function search(query, docs, opts = {}) {
       }
     }
   }
-  bandize(hits, '_raw');
+  // [macro-fusion 0.6.12] 只排前 k：keepBand / trimByBand 都只读前 k 条。
+  // [macro-memory 0.17.0 · W3] 档位露出面跟着 opts 走；**排序不受影响**（见 bandize 首段）。
+  bandize(hits, '_raw', k, { expose: opts.expose !== false });
+  }
+  // [F36] 尾部先验（否定 / 答案形态 / 陈述句 / 相邻词组 / 顺序 / 枚举）只有「换位」一种权力，
+  // 六道都长在下面那条正常出口上——而 keepBand 这条路在 bandize 之后直接 return，六道一条都不跑。
+  // 量过，别顺手把它们搬进来：搬进来 LoCoMo 会掉（hit@1 0.4762 → 0.4742、hit@5 0.7420 → 0.7368、
+  // MRR 0.5893 → 0.5863）——先验问的是「这条像不像答案」，对融合源这种宽召回池是错的口径，
+  // 反而把好候选挤下去。所以这条路停在「先验之前」的词法榜；
+  // probe-hydrate 的 H2/H2b 钉住这条分工（融合源 == 主路关先验，不是随机差）。
   // keepBand 只给 searchHybrid 用：融合要按 band 收口，就不能在这里先摘掉。
-  if (opts.keepBand === true) return hits.slice(0, Number.isFinite(k) && k > 0 ? Math.round(k) : hits.length);
-  return trimByBand(hits, k, opts);
+  if (opts.keepBand === true) {
+    hitBufDone();
+    hotScratchDone();
+    return hits.slice(0, Number.isFinite(kAsk) && kAsk > 0 ? Math.round(kAsk) : hits.length);
+  }
+  // [F36] 试过把收口挪到先验之后（让先验拿到完整榜、`band_keep` 开关不动名次），读数会掉：
+  // 本地题库 hit@1 1.0000 → 0.9697（F26 那道掉到第 2）、LoCoMo hit@5 0.7420 → 0.7387、
+  // MRR 0.5893 → 0.5888。原因是先验里那几道看整张榜的量（答案形态的单位分、枚举的计数上限）
+  // 是**按当前候选集**归一化的，池子变大反而把本地题库那道压下去。所以收口仍在先验之前：
+  // 先按档位切尾巴，再在切后的榜上算先验——`probe-gold` G25 因此只钉「集合是档位序的前缀」，
+  // 不承诺与全量榜逐位同序（那条更强的说法要拿分数换，量过了，不换）。
+  // [macro-fusion 0.19.0 · F46] 收口前把「被指代的那个版本」在同档内提到前面（理由见 `versionTargetOf`
+  // 上方那段）：只换位置、不动分数，加分与说明仍归收口后那一次 `versionRefPrior`。`band_keep:false`
+  // 的调用方（`memory_search` 默认）也会因此把目标版本带进回执——它本来就该在。
+  const wantVer = opts.versionRef === false ? null : versionTargetOf(docs, query);
+  if (wantVer !== null && hits.length > 1) {
+    const docOf = /* @__PURE__ */ new Map();
+    for (const d of docs) if (d && d.id !== void 0) docOf.set(d.id, d);
+    const isWanted = /* @__PURE__ */ new Set();
+    for (const h of hits) if (versionHitOf(docOf.get(h.id) || h, wantVer.target)) isWanted.add(h);
+    if (isWanted.size > 0 && isWanted.size < hits.length) {
+      const bandKey = (h) => h._band === void 0 ? 0 : Number(h._band);
+      const order = /* @__PURE__ */ new Map();
+      hits.forEach((h, i) => order.set(h, i));
+      hits.sort((a, b) => (bandKey(a) - bandKey(b)) ||
+        (isWanted.has(b) ? 1 : 0) - (isWanted.has(a) ? 1 : 0) ||
+        (Number(b.score ?? 0) - Number(a.score ?? 0)) || (order.get(a) - order.get(b)));
+    }
+  }
+  const outHits = trimByBand(hits, k, opts);
+  // [macro-fusion 0.6.17] 截断之后再把入选的 k 条水化：整条命中的键序与原来那条字面量一致，
+  // 数组本身不动（`trimmed` / `rescueAdded` 挂在数组上的非枚举属性要留着）。
+  if (leanHit) {
+    for (let hi = 0; hi < outHits.length; hi++) {
+      const h = outHits[hi];
+      const di = h._di;
+      if (di === void 0) continue;
+      outHits[hi] = matHitOf(h, di);
+    }
+  }
+  // 缓冲到此为止不再用（上面两次 `hotScratchDone()` 是本函数仅有的两个出口）。
+  hitBufDone();
+  hotScratchDone();
+  // [macro-memory 0.17.0 · W3] 纯函数这一层也接同一道空手闸：`--guard=on/off` 的 LoCoMo 量化
+  // 走的就是这条出口（bench 调 `Meow.search`，不进工具层）。判据共用 `emptyGuardFires`，
+  // 所以「量化量到的」与「工具里跑到的」是同一份逻辑，不是两套。
+  // 默认关（`opts.emptyGuard !== true` 时这一行恒空），关着时逐位等于老行为。
+  if (emptyGuardFires(outHits, { on: opts.emptyGuard === true, floor: opts.emptyGuardFloor }).fires) outHits.length = 0;
+  // [macro-memory 0.19.0 · W5 F4] 否定识别也走这条出口，理由与上面那道闸逐字相同：bench 量的是
+  // `Meow.search`，不进工具层——判据共用 `applyNegationDamp`，量化到的就是工具里跑的那一份。
+  // `--negation=off`（或 `opts.negation === false`）时逐位退回 0.18.0。
+  // [F36] 下面六道先验一律走 `sortByBandThenNew`：排序的第一键是「免档特权」（band < 0），
+  // 分数只在自己这一档里比。`probe-recall` R10 就是被旧写法按下去的——正文以版本号开头的条目
+  // 拿到 -1 档（指认位），却被句中提名那条靠陈述+相邻先验加 8 分反超（12.551 vs 18.110）。
+  if (applyNegationDamp(outHits, query, docs, { on: opts.negation !== false }) > 0) sortByBandThenNew(outHits);
+  // [macro-fusion 0.19.0 · F23] 答案形态先验：问句要日期/时长/数/地点时，正文带那个形状的加分再排一次。
+  // 位置在 `trimByBand` 之后——它只在前 k 条内部换位，不往回收里塞新条目（档位是证据强度，
+  // 形态是「这条像不像答案」，两件事不该互相越权）。上下文打开时外层还会走一次深层池，那里是主战场。
+  if (answerTypeBoost(outHits, query, Number.isFinite(opts.answerTypeW) ? opts.answerTypeW : ANSWER_TYPE_W) > 0) sortByBandThenNew(outHits);
+  // [macro-fusion 0.19.0 · F25] 陈述句先验：同上，只在前 k 条内部换位。
+  if (statementPrior(outHits, docs, query, opts) > 0) sortByBandThenNew(outHits);
+  // [macro-fusion 0.19.0 · F26] 罕见词 + 相邻词组：同上，只在前 k 条内部换位。
+  if (proximityPrior(outHits, docs, query, df, opts) > 0) sortByBandThenNew(outHits);
+  // [macro-fusion 0.19.0 · F28] 纯函数路同一条顺序意图（上下文关掉时也测得到）。
+  if (orderPrior(outHits, docs, query, opts) > 0) sortByBandThenNew(outHits);
+  // [macro-fusion 0.19.0 · F30] 同上，纯函数路也加一层（只换位、不造条目）。
+  if (enumPrior(outHits, docs, query, opts) > 0) sortByBandThenNew(outHits);
+  // [macro-fusion 0.19.0 · F38] 相对时间窗口（纯函数路同一条）。
+  if (relTimePrior(outHits, docs, query, opts) > 0) sortByBandThenNew(outHits);
+  // [macro-fusion 0.19.0 · F40] 因果意图（纯函数路同一条）。
+  if (causalPrior(outHits, docs, query, opts) > 0) sortByBandThenNew(outHits);
+  // [macro-fusion 0.19.0 · F42] 版本指代（纯函数路同一条）。
+  if (versionRefPrior(outHits, docs, query, opts) > 0) sortByBandThenNew(outHits);
+  // [macro-fusion 0.20.0 · F55] 绝对日期锚（纯函数路同一条）。位置在第二跳钉榜首之前——
+  // 它要能改榜首，钉住之后加的分就只影响榜内次序。
+  if (dateAnchorPrior(outHits, docs, query, opts) > 0) sortByBandThenNew(outHits);
+  // [macro-fusion 0.19.0 · F48] 第二跳共识（纯函数路同一条）：只给两跳都命中的条目加分、钉住榜首，
+  // 第二跳独有的条目不进榜。内部已按档位排好序并钉过榜首，这里不再调排序。
+  hopTwoPrior(outHits, docs, query, opts);
+  // [rerank 0.21.0 · F56] 可选重排通道：分数由调用方注入（opts.rerankScores，或工具层问 provider 要），
+  // 没注入时恒空转，逐位等于老行为。位置在最后一跳先验之后——它改的是「词法分 + CE 分」的合成键，
+  // 必须让所有只动位置/加分的先验先落完，否则会被这一层按归一化分抹平。
+  if (crossRerank(outHits, docs, query, opts) > 0) outHits.sort((a, b) => (b.score - a.score) || (stampOf(a) < stampOf(b) ? 1 : stampOf(a) > stampOf(b) ? -1 : 0) || cmpText(a.id, b.id));
+  // [F46] 版本问句内部按 `VER_POOL` 取过池，出口切回调用方要的 k（别的问句两值相等，这里恒空转）。
+  // `k <= 0` 与缺省同义（全量），别拿负数去改 length——那会抛 RangeError。
+  if (Number.isFinite(kAsk) && kAsk > 0 && outHits.length > kAsk) outHits.length = Math.round(kAsk);
+  return outHits;
 }
 // ═══════════════ [macro-fusion 0.5.0 · P1] 换场景检索：词形桥的第二遍 ═══════════════
 // 问题不是「词库太死」，而是**两套词形不在一个坐标系**：共现表学的是 keywords 的原词
@@ -3266,7 +7000,13 @@ function searchAdaptive(query, docs, opts = {}) {
     }
   }
   if (!bridged) return first;
-  const alt = search(query, docs, { ...opts, synFormBridge: true });
+  // [macro-fusion 0.6.0 · P1] 第二遍（桥）不吃局部 idf：桥本来就只补第 2、第 3 位，
+  // 给它双尺度 idf 会让「补位候选」按另一套稀有度重排，把补位的名额压掉。第一遍按簇算、第二遍按全库算。
+  // 第二遍（词形桥）只吃全局 idf：实测双遍并不比单遍更好（换说法 hit@3 的微小差异只有 1 题，
+  // 却把改动面翻倍），所以定稿为「只有第一遍按簇重排」。
+  // [F48] 桥这一遍不跑第二跳：词形桥只「补位」，第二跳的收益已经在第一遍里拿过，再跑一遍等于
+  // 为同一条问句花第三次全库检索，而两遍的榜首各自钉住还可能打架（`hop2:false`）。
+  const alt = search(query, docs, { ...opts, synFormBridge: true, adaptiveIdf: false, hop2: false });
   if (alt.length === 0) return first;
   // 融合而不是替换：第一遍的排序是主（权重 1），第二遍按名次补位（权重 FORM_MERGE_W）。
   // 为什么不用「第二遍更确定就整份替换」：实测替换会把第一遍排第一的挤下去（财务「发票丢了
@@ -3288,6 +7028,16 @@ function searchAdaptive(query, docs, opts = {}) {
   };
   add(first, 1);
   add(alt, w);
+  // [macro-fusion 0.6.37 · P1] 降权必须在这层也认：RRF 只吃名次，而第二遍（碎片桥）会把对照型
+  // 条目按碎片重新排到第一——只看名次，第一遍把它压下去的劣势就白压了（A4「两遍不许改判第一名」
+  // 就是这么红的：园艺「阳台的花一直不开怎么办」一遍 yy07、两遍 yy12）。按同一张权重表再乘一次。
+  const penById = LOOKUP_ASK_RE.test(String(query)) ? null : penMapOf(idx, docs);
+  if (penById !== null) {
+    for (const [id, v] of score) {
+      const p = penById.get(id);
+      if (p !== void 0) score.set(id, v * p);
+    }
+  }
   const ordered = [...keep.keys()].sort((a, b) => {
     const d = score.get(b) - score.get(a);
     if (Math.abs(d) > 1e-12) return d;
@@ -3301,7 +7051,33 @@ function searchAdaptive(query, docs, opts = {}) {
   const merged = ordered.slice(0, Number.isFinite(k) && k > 0 ? k : ordered.length).map((id) => keep.get(id));
   const sameOrder = merged.length === first.length && merged.every((h, i) => String(h.id) === String(first[i].id));
   if (sameOrder) return first;
+  // [macro-fusion 0.6.37 · P1] 硬保首位：第二遍只许补位、不许翻盘。降权把第一遍的首名在 RRF 里
+  // 分薄之后，第二名靠「名次和」翻过去是可能的（园艺「叶子发黄是不是缺肥」一遍 yy12、两遍 yy04）。
+  // 「只补位」的字面语义就是「第一遍说了算的头名不许被桥换掉」——要换，得第一遍自己换。
+  if (merged.length > 1 && String(merged[0].id) !== String(first[0].id)) {
+    const at = merged.findIndex((h) => String(h.id) === String(first[0].id));
+    if (at > 0) {
+      const head = merged[at];
+      for (let i = at; i > 0; i--) merged[i] = merged[i - 1];
+      merged[0] = head;
+    }
+  }
   return merged;
+}
+// [macro-fusion 0.6.37 · P1] 融合阶段要按 id 查降权：一张「被降权的 id → 系数」的小表，
+// 惰性建在索引对象上（索引与库同寿命，建一次就够；10,000 条也只在真有降权条目时才分配）。
+function penMapOf(idx, docs) {
+  if (idx === null || idx.lookupPen == null) return null;
+  if (idx.__penById !== void 0) return idx.__penById;
+  let map = null;
+  const pen = idx.lookupPen;
+  for (let i = 0; i < pen.length; i++) {
+    if (pen[i] >= 1) continue;
+    if (map === null) map = /* @__PURE__ */ new Map();
+    map.set(String(docs[i]?.id), pen[i]);
+  }
+  idx.__penById = map;
+  return map;
 }
 function q0ToksOf(query) {
   const out = [];
@@ -3309,6 +7085,8 @@ function q0ToksOf(query) {
   return out;
 }
 function keywordHitScore(query, docs, opts = {}) {
+  // [macro-fusion 0.6.7] 与 search 同口径：坏行先筛掉，别让一条 null 引到 `d.content` 上抛
+  docs = liveDocs(docs);
   const k = opts.k ?? 2;
   const now = opts.now === void 0 ? Date.now() : opts.now;
   const keep = (ts) => ts.filter((t) => t.length >= 2);
@@ -3329,8 +7107,9 @@ function keywordHitScore(query, docs, opts = {}) {
   for (const t of qUse) qTf.set(t, (qTf.get(t) ?? 0) + 1);
   const n = docs.length;
   // [macro-fusion 0.2.147] 与 search() 同口径：标识符原样命中也在这里补分（两个打分器不许两套口径）
-  const { idents, verbHay, rawVerbatim } = verbatimInputs(query, docs, opts, (d) => String(d.id ?? "") + " " + String(d.title ?? "") + " " + String(d.content ?? "") + " " + (Array.isArray(d.keywords) ? d.keywords.join(" ") : ""));
-  if (q.length === 0 && idents.length === 0) return [];
+  const { idents, hayOf, rawVerbatim } = verbatimInputs(query, docs, opts, (d) => String(d.id ?? "") + " " + String(d.title ?? "") + " " + String(d.content ?? "") + " " + (Array.isArray(d.keywords) ? d.keywords.join(" ") : ""));
+  // [macro-fusion 0.6.4] 单字问句在这里也照同一口径兜底：词法切不出 ≠ 关键词里没有。
+  if (q.length === 0 && idents.length === 0) return literalFallback(query, docs, opts);
   const docToks = docs.map((d) => keep(tokenize([d.content, d.title ?? ""].join(" "))));
   const df = /* @__PURE__ */ new Map();
   const tf = [];
@@ -3352,25 +7131,42 @@ function keywordHitScore(query, docs, opts = {}) {
     for (const [t, f] of qTf) {
       if (tf[di].has(t)) s += idf(t) * f;
     }
-    if (verbHay !== null) {
-      const vb = verbatimOf(idents, verbHay[di]);
+    if (hayOf !== null) {
+      const vb = verbatimOf(idents, hayOf(di));
       if (vb.matched.length > 0) rawVerbatim[di] = vb;
     }
     return s;
   });
   // [macro-fusion 0.2.148] 补分挪到加权之后（同 search 口径：指认不该被重要性稀释）
   const maxRaw = Math.max(...raw);
+  // [macro-fusion 0.6.31] 同 `search`：这条阈值与候选无关，提到循环外。
+  const impBandMax = IMP_BAND * maxRaw;
+  // [macro-fusion 0.6.60] 只给注入路算证据（`search` 不要这个字段，多塞一个键会改它的返回形状）。
+  const evReq = opts.evidence === true;
   const out = [];
   for (let di = 0; di < docs.length; di++) {
     if (raw[di] <= 0 && rawVerbatim[di] === null) continue;
     const len = docToks[di].length;
     let overlap = 0;
     for (const t of qTf.keys()) if (tf[di].has(t)) overlap++;
+    // 问句侧证据：命中了几条问句实词（n）、占全部实词的比例（cover）、其中最泛那条的库内占比（share）。
+    // 标识符原样命中（`0mwv…`）没有词面可数，按「至少一条」记，免得被字面兜底的闸误伤。
+    let evN = overlap;
+    if (evN === 0 && rawVerbatim[di] !== null) evN = 1;
+    let evShare = 1;
+    if (overlap > 0) {
+      evShare = 0;
+      for (const t of qTf.keys()) {
+        if (!tf[di].has(t)) continue;
+        const s = (df.get(t) ?? 0) / n;
+        if (s > evShare) evShare = s;
+      }
+    }
     const coverage = len > 0 ? overlap / len : 0;
     let w = 1;
     // [macro-fusion 0.2.150] 近分带用同一个 85% 判据；衰减有下限，旧记忆不该被折成看不见。
     const anchored = anchorSel === null ? false : anchorSel(di);
-    if (!anchored && now !== null && docs[di].importance < 3 && !(raw[di] >= IMP_BAND * maxRaw)) {
+    if (!anchored && now !== null && docs[di].importance < 3 && !(raw[di] >= impBandMax)) {
       w = Math.max(RECENCY_FLOOR, recencyWeight(now - (docs[di].last_accessed_at ?? docs[di].updated_at)));
     }
     const impW = 1 + (docs[di].importance - 1) * 0.25;
@@ -3385,11 +7181,13 @@ function keywordHitScore(query, docs, opts = {}) {
       content: docs[di].content,
       importance: docs[di].importance,
       updated_at: docs[di].updated_at,
-      score: raw[di] * coverage * w * impW * stW * (titleHit ? 1.2 : 1)
+      score: raw[di] * coverage * w * impW * stW * (titleHit ? 1.2 : 1),
+      // [macro-fusion 0.6.60] 内部字段，只有 opts.evidence 时留着（hitQuery 取走后删掉）。
+      _ev: evReq ? { n: evN, cover: qTf.size > 0 ? evN / qTf.size : 0, share: evShare } : void 0
     });
   }
   // [macro-fusion 0.2.148] 与 search 同口径：单位取榜首实际分数，补完再排序。
-  if (verbHay !== null) {
+  if (hayOf !== null) {
     let topScore = 0;
     for (const h of out) if (h.score > topScore) topScore = h.score;
     const unitScore = topScore > 0 ? topScore : 1;
@@ -3403,10 +7201,24 @@ function keywordHitScore(query, docs, opts = {}) {
     }
   }
   // [macro-fusion 0.2.150] 与 search 同口径：分档排序。
-  bandize(out, '_raw');
+  // [macro-fusion 0.6.12] 只排前 k（下面只 slice(0, k)）。
+  // [macro-memory 0.17.0 · W3] 露出面跟着 opts 走（这一路是注入，行文里叫「档位」的地方与检索同源）。
+  bandize(out, '_raw', k, { expose: opts.expose !== false });
   for (const h of out) {
     delete h._raw;
     delete h._ident;
+    // [macro-memory 0.9.2 · W1] 档号在这一层就已经算好了，但立刻被删——注入路的回执
+    // 就没法告诉模型「这条是硬证据还是碰巧含字」。要留就不能只留在这里：调用方
+    // （hitQueryOf）会把对象整个重铺成一个 8 字段的瘦对象，所以那边也要带一次。
+    // [macro-memory 0.17.0 · W3] **这里不能跟开关走。** 第一版写成
+    // `if (opts.expose !== false) h._bandOut = h._band;`，是「回滚开关只切读出侧」那条仓规的第二次翻车，
+    // 而且比上次更隐蔽：`bandize` 已经把 `_bandOut` 写好了（那是**判据载体**，无条件写），
+    // 这一行紧随其后把同一个值重写一遍——加个 `if` 不删除任何东西，只是**不重写**。
+    // 于是风险不在「算不出档」，而在「下一个改这里的人以为它在把关」，顺手删掉就一起没了。
+    // 一处判据两个写点、其中一个带开关，是这套代码里最不该有的形状：开关只该出现在
+    // 「读出」的地方（回执序列化、render 头行），写点一个都不许有。
+    h._bandOut = h._band;
+    if (!evReq) delete h._ev;
   }
   return out.slice(0, k);
 }
@@ -3494,7 +7306,53 @@ function topicDrift(turnText, topics) {
 }
 
 // src/inject.ts
-var DEFAULT_OPTS = { hitTopK: 2, titleMax: 40 };
+// [macro-fusion 0.6.40] 命中闸门的默认分线。0.45 是实测出来的，不是拍的：
+// 真库 824 条 active 条目自命中（每条拿自己前 3 个关键词当问句）分数 p1 = 2.046，
+// 0.45 这条线保住 823/824 = 99.9%；12 条纯操作问句（跑一下测试 / 继续 / 帮我看看这个文件 …）
+// 的最高分是 0.42，全部被挡在门外。设 0 就是关闸，逐位回到 0.6.39 的「有命中就注入」。
+// [macro-fusion 0.6.45] 0.45 → 0.35：0.6.40 只量了「挡掉多少噪声」，没量「挡掉多少答案」。
+// 补量两处：①真库 824 条 + 16 条记忆问句 / 16 条操作问句，0.35 与 0.40/0.45 的读数**逐位相同**
+// （记忆问句 7/16 有注入、1,478 字；操作问句 5/16、965 字 @hitTopK=1）——省的一分不少；
+// ②gold 146 条池（40 张样张 + 106 条宽池）69 问，0.45 把 21 条正确答案里 2 条挡在 0.40–0.45 带，
+// hit@1 从 58.0% 掉到 55.1%（k=2）；0.35 那带不切任何条目，回到 58.0%。同样的节省、更好的召回。
+// 再往下（0.30）真库操作问句从 5/16 涨到 8/16，是明确的拐点，所以停在 0.35。
+var INJECT_FLOOR_DEF = 0.35;
+// [macro-fusion 0.6.60] 问句把 floor 按这个比例下调（1 = 关，逐位回到 0.6.59）。
+// 病根不在分数本身，在**语气**：同一个 0.35 对祈使句正好、对问句偏高。真库实测（888 条 active，
+// bench30 从 hit-skip 行读 engine 自己算的读数）——被挡在门外的三条问句与一条祈使句分数几乎一样：
+//   问句 git push 在 pwsh 里卡住怎么办     best score 0.273  该给
+//   问句 记忆分层 fact lesson topic 怎么选  best score 0.289  该给
+//   问句 备份目录放哪里，怎么还原           best score 0.260  该给
+//   祈使 提交并推送                         best score 0.285  不该给
+// 分数分不开，所以判据用疑问框架（stripQuestionFrame，0.2.170）：问句里沾到一点边往往就是想问的事，
+// 祈使句里沾边就是噪声。0.6 让 0.35 的门槛在问句上落到 0.21，三条问句都进得来、祈使句照旧挡。
+var INJECT_QUESTION_FLOOR_RATIO = 0.6;
+// [macro-fusion 0.6.41] 单条正文上限的默认值：0 = 不限（逐位回到 0.6.40）。
+// 它和 injectMaxChars 是两层账：injectMaxChars 管「这一次注入总共多少字」，
+// injectBodyMax 管「其中一条记忆自己最多占多少字」——后者才是长条目（topic / project 全景）
+// 不再整条灌进来的那道闸。设 0 就整条给，两种上限同时有效时取较小者。
+// 240 与 INJECT_BODY_CAP 同值：0.6.38 的预算路早就在用它当「一条像样的正文」的下限，
+// 0.6.41 只是把它从「预算耗尽时才生效」提升成独立常开的第三条闸。真库标定读数：
+// A 组 9 问 7,337 → 5,485 字（省 25.2%，只摘要最长的 12 条），B 组 13 问 8,272 → 5,926 字。
+var INJECT_BODY_MAX_DEF = 240;
+// [macro-memory 0.9.3 W7 / D10] 注入层的两道「说话上限」：行数与字节。
+// 为什么另起两道闸而不是压 injectBodyMax：注入层有两种病，压字数只能治「一条太长」，
+// 治不了「条数太多」——60 条各给一句，行数照样能到 240 行。行数闸管条数与骨架，
+// 字节闸管体积，两道各管各的病，任一条超了就换索引版（关掉任意一道 = 0 即为回滚面）。
+var INJECT_INDEX_LINE_CAP_DEF = 200;
+var INJECT_INDEX_BYTE_CAP_DEF = 25600;
+// 索引化后一条占多宽：默认一句 60 字，硬信息再给 24 字余量（数字/路径/版本号通常在这些字里）。
+var INJECT_INDEX_SENT = 60;
+var INJECT_INDEX_HARD = 24;
+// [macro-fusion 0.6.49] 会话内「给过的条目」隔多少轮之后可以重新进候选（0 = 永不，逐位回到 0.6.48）。
+// 病根：hitQuery 里一行 `!seenState.injected.includes(r.id)` 把本会话注入过的条目**永久**拉黑。
+// 短会话看不出问题；长会话里话题绕回来时，最贴问的那条明明还是它，却再也进不了候选，
+// 回执只能退而求其次或干脆空着。45 问当一个会话连跑（k=2 / floor=0 / bodyMax=240）：
+// 永久拉黑 → 78 条 / 22,247 字、5 轮整轮空、2 轮只给 1 条；窗口 12 轮 → 84 条 / 22,989 字
+// （+3.3%）、整轮空 3 轮、只给 1 条 0 轮。12 轮大致是一个话题的来回长度：过了它再被问到，
+// 宁可再给一遍，也不要空着——旧条目还在历史里，重复一遍只是多花字，不给是直接丢能力。
+var INJECT_REINJECT_TURNS_DEF = 12;
+var DEFAULT_OPTS = { hitTopK: 2, titleMax: 40, injectMaxChars: 0, injectFloor: INJECT_FLOOR_DEF, injectBodyMax: INJECT_BODY_MAX_DEF, injectIndexLineCap: INJECT_INDEX_LINE_CAP_DEF, injectIndexByteCap: INJECT_INDEX_BYTE_CAP_DEF, injectSessionBudget: 0, injectRepeatSim: INJECT_REPEAT_SIM_DEF, injectReinjectTurns: INJECT_REINJECT_TURNS_DEF, injectQuestionFloor: INJECT_QUESTION_FLOOR_RATIO, injectMarginRatio: INJECT_MARGIN_RATIO_DEF };
 function sessionsFile(workspace, sessionId, dir = ".dsh-meow") {
   const safe = sessionId.replace(/[^A-Za-z0-9._-]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`);
   return join6(workspace, dir, "sessions", `${safe}.json`);
@@ -3512,10 +7370,20 @@ function readSeenFile(workspace, sessionId, dir) {
       written: Array.isArray(parsed.written) ? parsed.written.filter((x) => typeof x === "string") : [],
       projectsQueried: Array.isArray(parsed.projectsQueried) ? parsed.projectsQueried.filter((x) => typeof x === "string") : [],
       reinjectPending: parsed.reinjectPending === true,
-      currentProject: typeof parsed.currentProject === "string" && parsed.currentProject.length > 0 ? parsed.currentProject : null
+      currentProject: typeof parsed.currentProject === "string" && parsed.currentProject.length > 0 ? parsed.currentProject : null,
+      // [macro-fusion 0.6.44] 注入节奏账：这三种字段是「会话累计预算」与「同话题延续」的判据。
+      // 老会话文件里没有它们 → 分别退化成 0 / 空 / 0，也就是「预算没用过、上一轮没有问句」，
+      // 逐位等于 0.6.43 的行为，不需要迁移。
+      injectChars: Number.isFinite(parsed.injectChars) ? Math.max(0, Math.floor(parsed.injectChars)) : 0,
+      lastQueryTerms: Array.isArray(parsed.lastQueryTerms) ? parsed.lastQueryTerms.filter((x) => typeof x === "string").slice(0, 60) : [],
+      lastTopScore: Number.isFinite(parsed.lastTopScore) ? parsed.lastTopScore : 0,
+      // [macro-fusion 0.6.49] 轮次章：injectRound 是判定轮次，injectSeenAt 记「哪一轮给过哪条」。
+      // 老会话文件没有这两个字段 → 0 / 空，判定时按「这一轮才给的」处理，一个窗口之后放回。
+      injectRound: Number.isFinite(parsed.injectRound) ? Math.max(0, Math.floor(parsed.injectRound)) : 0,
+      injectSeenAt: parsed.injectSeenAt && typeof parsed.injectSeenAt === "object" && !Array.isArray(parsed.injectSeenAt) ? Object.fromEntries(Object.entries(parsed.injectSeenAt).filter(([, v]) => Number.isFinite(v)).map(([k, v]) => [k, Math.max(0, Math.floor(v))])) : {}
     };
   } catch {
-    return { injected: [], searched: [], accessed: [], written: [], projectsQueried: [], reinjectPending: false, currentProject: null };
+    return { injected: [], searched: [], accessed: [], written: [], projectsQueried: [], reinjectPending: false, currentProject: null, injectChars: 0, lastQueryTerms: [], lastTopScore: 0, injectRound: 0, injectSeenAt: {} };
   }
 }
 function writeSeenFile(workspace, sessionId, seen, dir) {
@@ -3528,7 +7396,12 @@ function writeSeenFile(workspace, sessionId, seen, dir) {
     written: seen.written,
     projectsQueried: seen.projectsQueried,
     reinjectPending: seen.reinjectPending,
-    currentProject: seen.currentProject
+    currentProject: seen.currentProject,
+    injectChars: seen.injectChars,
+    lastQueryTerms: seen.lastQueryTerms,
+    lastTopScore: seen.lastTopScore,
+    injectRound: seen.injectRound ?? 0,
+    injectSeenAt: seen.injectSeenAt ?? {}
   }), "utf8");
 }
 function readInjected(workspace, sessionId, dir = ".dsh-meow") {
@@ -3628,6 +7501,211 @@ function toDocs(rows) {
     // #91：衰减按最后使用时间
   }));
 }
+// ═══════════ [macro-fusion 0.6.35] 每问一次的文档身份：库没变就还回上一只对象与上一只数组 ═══════════
+// 病根不在打分，在**进打分之前那几步**：`memory_search` 每次都用 `filtered.map(docFor)` 现造整库文档，
+// 而引擎的条级哈希缓存（`SIG_DOC_CACHE`，WeakMap 按对象身份）与行缓存（`SIG_ROW_CACHE`，按数组身份）
+// 都只认身份——新对象一到就全落空，于是每问一次把整库的 content/title 重新混一遍。
+// 实测（10,000 条 / 600 问，`E:\Temp\cmp\prodpath35.mjs`）：每问新建 = 12.5965ms/问，
+// 复用同一批对象 = 1.1072ms/问，只换数组不改对象 = 1.8460ms/问 —— 11.4 倍全花在「重新算一遍签名」。
+// 这里不碰任何判分口径：内容一模一样就还回上一只对象，整表逐引用一模一样就还回上一只数组。
+// 值真变了怎么办：指纹（十个字段逐个比）不等就造新的，旧的留在缓存里等下一次；正确性仍由引擎的
+// 逐条校验兜着——这一层只是「别把没变的又造一遍」，它认不出来最多退回老路，不会把旧值当成新值。
+const DOC_OBJ_CACHE = new Map();
+const DOC_OBJ_CACHE_MAX = 20000;
+const docIdStats = { reuse: 0, fresh: 0, trimmed: 0, arrReuse: 0, arrFresh: 0, arrPatch: 0, patchSlots: 0, sigBump: 0 };
+let DOCS_LAST = null;
+// ═══════════ [macro-fusion 0.6.36] 签名只认版本章：稳定数组自己记得「我的内容变没变」 ═══════════
+// 0.6.35 之后每问还剩 1.0ms 花在 `indexSignature` 上（剖面 `E:\Temp\cmp\p36`，10,000 条 / 3,000 问，
+// self 3,020ms）：对象与数组的身份都钉住了、行缓存也在位，但那仍然是「10,000 条逐条比一遍字段
+// 再混一遍哈希」，每问白跑一遍。处方：让数组自己带一枚章。
+// `stableDocsOf` 每一趟本来就要逐条过 `docStepOf`（十字段指纹），比的时候顺手就知道「签名字段变没变」
+// （`DOC_STEP.sig`），于是给数组盖一个版本号；`indexSignature` 见「上次算签名时看到的版本」等于当前版本，
+// 就把上次那串签名原样还回去——不比字段，也不混一遍哈希。
+// 四条边界（缺一条就会把旧签名当新库答出去）：
+//   ① 只有 `stableDocsOf` / `stableDocs` 盖过章的数组才走快路（`DOCS_SEAL.get` 拿不到就整表算）。
+//      探针与 verify 传进来的裸数组永远没有章，行为与 0.6.35 一模一样——`probe-sigrow` R1 里
+//      「就地改同一只对象必须被看见」那条照样成立（那条路不走章）。
+//   ② 章只在「签名字段真变了」时 +1：`last_accessed_at`（每问必变，`db.bumpHit` 抬的）、`importance`、
+//      `status`、`level`、`created_at` 都不在 `sigDocOf` 的字段表里，改了不算变。这正是本版要的。
+//   ③ 数组长度变了必定盖章（签名第一位就是 n）。
+//   ④ 唯一约定：**别就地改由 `stableDocsOf` 产出的文档对象的字段**（那样章不会动、快路会抄旧签名）。
+//      引擎自己一处都没改（全文件 `docs[...].x =` / `d.x =` 计数都是 0），`probe-sigseal` S6 每轮复验。
+let DOCS_SEAL = new WeakMap();
+const sigSealStats = { hit: 0, miss: 0, verBump: 0 };
+// `docStepOf` 一趟的副产物：这只文档 + 它相对上一次缓存值的**签名相关**字段是否变了。
+const DOC_STEP = { doc: null, sig: false };
+function sigSealInfo() {
+  return { hit: sigSealStats.hit, miss: sigSealStats.miss, verBump: sigSealStats.verBump };
+}
+function docObjCacheInfo() {
+  return { size: DOC_OBJ_CACHE.size, max: DOC_OBJ_CACHE_MAX, ...docIdStats,
+    sigHit: sigSealStats.hit, sigMiss: sigSealStats.miss, sigBump: sigSealStats.verBump };
+}
+function resetDocObjCache() {
+  DOC_OBJ_CACHE.clear();
+  DOCS_SEAL = new WeakMap();
+  DOCS_LAST = null;
+  sigSealStats.hit = 0;
+  sigSealStats.miss = 0;
+  sigSealStats.verBump = 0;
+  docIdStats.reuse = 0;
+  docIdStats.fresh = 0;
+  docIdStats.trimmed = 0;
+  docIdStats.arrReuse = 0;
+  docIdStats.arrFresh = 0;
+  docIdStats.arrPatch = 0;
+  docIdStats.patchSlots = 0;
+  docIdStats.sigBump = 0;
+}
+// keywords 可能是数组、逗号串、null（老库三种都见过）：数组逐元素比，其余按值比。
+function docKwSame(a, b) {
+  if (a === b) return true;
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+function docFromRow(r) {
+  return { id: r.id, level: r.level, title: r.title, content: r.content, keywords: r.keywords,
+    importance: r.importance, created_at: r.created_at, updated_at: r.updated_at,
+    last_accessed_at: r.last_accessed_at, status: r.status };
+}
+// [macro-fusion 0.6.36] 这一趟顺带回答一个问题：这只文档的**签名字段**变了吗？
+// `sigDocOf` 只看 id / updated_at / updatedAt / content / title / source_session / project / keywords；
+// `docFromRow` 出来的文档里 updatedAt / source_session / project 恒为 undefined、id 就是缓存键，
+// 所以「变没变」只取决于 updated_at / content / title / keywords 四项——而关键词已经在复用的
+// 判定条件里逐元素比过了（`docKwSame(hit.kw, r.keywords)`），能的只有前三项。
+// `last_accessed_at`（每问被 `bumpHit` 抬起）、importance、status、level、created_at 都不进签名，
+// 改了也不算变——这正是 0.6.36 要的：「每问都变的那个字段」不该让签名重算。
+function docStepOf(r) {
+  const hit = DOC_OBJ_CACHE.get(r.id);
+  if (hit !== void 0) {
+    // 签名是否变了：只看 `sigDocOf` 覆盖的那几项。`docFromRow` 出来的文档里 updatedAt /
+    // source_session / project 恒为 undefined、id 就是缓存键，所以真正能变的只有
+    // updated_at / content / title / keywords —— 而 `last_accessed_at`（每问被 `bumpHit` 抬起）、
+    // importance、status、level、created_at 都不进签名，改了也不算「变」。
+    const uSame = hit.u === r.updated_at;
+    const cSame = hit.c === r.content;
+    const tSame = hit.t === r.title;
+    const kwSame = docKwSame(hit.kw, r.keywords);
+    if (uSame && cSame && tSame && kwSame &&
+        hit.la === r.last_accessed_at && hit.lv === r.level && hit.st === r.status &&
+        hit.im === r.importance && hit.ca === r.created_at) {
+      docIdStats.reuse += 1;
+      DOC_STEP.doc = hit.doc;
+      DOC_STEP.sig = false;
+      return;
+    }
+    // 只有 la / importance / status / level / created_at 变了：对象得重造（文档就是要带新值），
+    // 但签名没变 —— 这一格不必重新混哈希，`SIG_CELL` 的指针账会看出来它换过、只给它算一格。
+    DOC_STEP.sig = !(uSame && cSame && tSame && kwSame);
+  } else {
+    DOC_STEP.sig = true;
+  }
+  const doc = docFromRow(r);
+  DOC_OBJ_CACHE.set(r.id, { u: r.updated_at, la: r.last_accessed_at, c: r.content, t: r.title,
+    lv: r.level, st: r.status, im: r.importance, ca: r.created_at,
+    kw: Array.isArray(r.keywords) ? r.keywords.slice() : r.keywords, doc });
+  docIdStats.fresh += 1;
+  while (DOC_OBJ_CACHE.size > DOC_OBJ_CACHE_MAX) {
+    DOC_OBJ_CACHE.delete(DOC_OBJ_CACHE.keys().next().value);
+    docIdStats.trimmed += 1;
+  }
+  DOC_STEP.doc = doc;
+}
+function stableDocFor(r) {
+  docStepOf(r);
+  return DOC_STEP.doc;
+}
+// 整表逐引用比一遍（10,000 次指针比较 ≈ 0.1ms，比重新算签名便宜两个量级）：
+// 一模一样就把上一只数组还回去，引擎的行缓存才按「同一个数组第 2 次进来」生效。
+// 不一样时**就地换格**，不新建数组——这是第二刀（第一版只做「一样就还回去」，被 `bumpHit` 当场打回原形）。
+// 每次检索 `memory_search` 都会 `db.bumpHit` 抬 hit 那几条的 `last_accessed_at`（引擎 `:6513`），
+// 所以下一问的 `db.list` 里**总有几条不一样**：若此时还回新数组，引擎的行缓存（按数组身份 + 逐格比字段）
+// 整表作废，等于每问重算整库签名；就地换格则只让那几格重算。行缓存的判鲜字段里有 `id / updated_at /
+// content / title / source_session / project / keywords`，**没有 `last_accessed_at`**——被 bump 的那几条
+// 连哈希都不用重算。长度变了也走同一只数组（`length` 一起改），仍不会把行缓存打掉。
+function sealOf(arr) {
+  let s = DOCS_SEAL.get(arr);
+  if (s === void 0) {
+    s = { n: arr.length, ver: 0, sigVer: -1, sig: '' };
+    DOCS_SEAL.set(arr, s);
+  }
+  return s;
+}
+// 内容（签名字段）真变了：版本 +1，下一趟 `indexSignature` 必然重算。
+// 没盖过章的裸数组不在此列——它们的正确性由 `indexSignature` 整表逐条比字段兜着。
+function sealBump(arr) {
+  const s = DOCS_SEAL.get(arr);
+  if (s === void 0) return;
+  s.ver += 1;
+  sigSealStats.verBump += 1;
+}
+function stableDocs(list) {
+  const a = DOCS_LAST;
+  if (a === null) {
+    DOCS_LAST = list;
+    sealOf(list);
+    docIdStats.arrFresh += 1;
+    return list;
+  }
+  const n = list.length;
+  if (a.length === n) {
+    let same = true;
+    for (let i = 0; i < n; i++) {
+      if (a[i] !== list[i]) { same = false; break; }
+    }
+    if (same) { docIdStats.arrReuse += 1; sealOf(a); return a; }
+  }
+  if (a.length !== n) a.length = n;
+  let slots = 0;
+  for (let i = 0; i < n; i++) {
+    if (a[i] !== list[i]) { a[i] = list[i]; slots += 1; }
+  }
+  docIdStats.arrPatch += 1;
+  docIdStats.patchSlots += slots;
+  // 保守：这条路上看不出「换掉的对象到底哪个字段变了」（可能是 la，也可能真是 content），
+  // 于是只要有格子换过就盖章。多算一次的代价（1.0ms）换来「绝不抄旧签名」，这笔买卖值。
+  sealOf(a);
+  sealBump(a);
+  return a;
+}
+// [macro-fusion 0.6.36] 生产入口的合并版：一趟同时做完三件事——
+// ① 每条过 `docStepOf`（对象该复用复用、该新造新造）；② 把结果就地换进同一只数组（身份永不换）；
+// ③ 数一数这一趟有几条**签名字段**真变了（`sigBump`），变了就盖章——判谁该重算的就是这枚章。
+// 0.6.35 是 `filtered.map(docFor)` 再 `stableDocs(list)`：两趟 + 一只 10,000 格的中间数组。
+// 现在省掉中间数组，也不再从对象反推「字段变没变」——`docStepOf` 比的时候就已经知道了。
+function stableDocsOf(rows) {
+  const n = rows.length;
+  let a = DOCS_LAST;
+  let changed = 0;
+  let sigChanged = false;
+  if (a === null) {
+    a = new Array(n);
+    DOCS_LAST = a;
+    for (let i = 0; i < n; i++) {
+      docStepOf(rows[i]);
+      a[i] = DOC_STEP.doc;
+      if (DOC_STEP.sig) sigChanged = true;
+    }
+    docIdStats.arrFresh += 1;
+    sealOf(a);
+  } else {
+    for (let i = 0; i < n; i++) {
+      docStepOf(rows[i]);
+      const d = DOC_STEP.doc;
+      if (a[i] !== d) { a[i] = d; changed += 1; }
+      if (DOC_STEP.sig) sigChanged = true;
+    }
+    if (a.length !== n) { a.length = n; sigChanged = true; }
+    if (changed === 0) docIdStats.arrReuse += 1;
+    else { docIdStats.arrPatch += 1; docIdStats.patchSlots += changed; }
+  }
+  if (sigChanged) {
+    docIdStats.sigBump += 1;
+    sealBump(a);
+  }
+  return a;
+}
 function buildInjectionBody(db, o) {
   const lbl3 = (key, params) => fillTemplate(keyedValue("labels", key), params);
   const soul = db.list("soul", { status: "active" });
@@ -3660,7 +7738,9 @@ function buildInjectionBody(db, o) {
   if (lines.length <= 2) return null;
   lines.push(lbl3("inject.end"));
   lines.push(lbl3("inject.boundary"));
-  return { body: lines.join("\n").trimEnd(), injectedIds: injected };
+  // 0.6.38：快照注入也吃预算（默认 0 = 不限，逐位等同旧行为）。
+  const fitted = budgetText(lines.join("\n").trimEnd(), o.injectMaxChars ?? 0, "长期记忆");
+  return { body: fitted.text, injectedIds: injected };
 }
 function buildInjection(db, workspace, sessionId, _firstUserText = "", opts = {}, dir = ".dsh-meow") {
   const o = { ...DEFAULT_OPTS, ...opts };
@@ -3671,6 +7751,17 @@ function buildInjection(db, workspace, sessionId, _firstUserText = "", opts = {}
   return { text, injectedIds: built.injectedIds };
 }
 var lbl2 = (key, params) => fillTemplate(keyedValue("labels", key), params);
+// [macro-fusion 0.6.59] 可选文案：缺了就用 ''，让调用方退回旧文案。
+// keyedValue 缺键是抛错（那是给「必需文案」用的），但 0.6.59 加的短尾巴是**优化项**——
+// 用户可能拿旧版 labels.md 覆盖过 $DSH_HOME/prompts/<lang>/，那里没有新键，
+// 不能因为一句可选文案把整轮注入弄挂。
+var lblSoft = (key, params) => {
+  try {
+    return lbl2(key, params);
+  } catch {
+    return "";
+  }
+};
 var sectionTitle = (sub) => lbl2(`project.section.${sub}`);
 function sortByUpdatedAt(list) {
   return [...list].sort((a, b) => (a.updated_at ?? 0) - (b.updated_at ?? 0) || a.created_at - b.created_at);
@@ -3680,7 +7771,7 @@ function fmtProjectRow(r) {
   return `[${projectLabel(r.project)} : ${r.level}] [${r.id}] ${abs} [${relativeTime(r.updated_at)}]
 ${r.content}`;
 }
-function buildProjectSection(db, workspace, project, dir) {
+function buildProjectSection(db, workspace, project, dir, opts = {}) {
   const rows = db.list("project").filter((r) => projectList(r.project).includes(project));
   const ids = [];
   const render = (list) => {
@@ -3746,7 +7837,9 @@ ${render(list)}`);
     "\uFF08\u5E93\u5185\u7ED3\u6784\uFF1A\u4E03\u5C42\u8868 soul/user/project/fact/lesson/topic/rules\uFF0C\u5B57\u6BB5\u542B id/title/content/importance/keywords/status/corrected/project/subcategory/goal/source_session/created_at/updated_at\uFF08\u8BB0\u5FC6\u65F6\u95F4\u6233=\u6700\u540E\u66F4\u65B0\u65F6\u95F4\uFF09/last_accessed_at\uFF1B\u53E6\u6709 dream_log \u6574\u7406\u7559\u75D5\u8868\u3001windows \u7A97\u53E3\u65F6\u95F4\u8868\uFF1B\u4E5F\u53EF\u6309 id \u7528 memory_read \u770B\u5355\u6761\u5B8C\u6574\u5143\u6570\u636E\uFF09",
     `\u5982\u679C\u4F60\u60F3\u4E86\u89E3\u672A\u88AB\u8BB0\u5F55\u7684\u66F4\u591A\u7EC6\u8282\uFF0C\u53EF\u4EE5\u76F4\u63A5\u53BB\u641C\u4F1A\u8BDD\u5386\u53F2\u76EE\u5F55\uFF08dsh \u7684 session \u65E5\u5FD7\uFF0C\u4F4D\u7F6E\u7531 DSH_HOME \u51B3\u5B9A\uFF0C\u9ED8\u8BA4 ~/.dsh/sessions\uFF0C\u55B5\u7248\u4E3A dsh-home/sessions\uFF09\uFF0C\u6309\u4F1A\u8BDD id \u67E5\u539F\u59CB\u8BB0\u5F55\u3002`
   ].join("\n");
-  return { text, ids };
+  // 0.6.38：项目全景最容易撑爆上下文（六子类全量），也吃预算。
+  const cap = Number.isFinite(opts.injectMaxChars) ? opts.injectMaxChars : 0;
+  return { text: budgetText(text, cap, project).text, ids };
 }
 function buildProjectSectionText(db, workspace, project, dir = ".dsh-meow") {
   return buildProjectSection(db, workspace, project, dir)?.text ?? null;
@@ -3780,7 +7873,7 @@ function buildReinjection(db, workspace, sessionId, projects, opts = {}, dir = "
   const projectTexts = [];
   const projectIds = /* @__PURE__ */ new Set();
   for (const project of projects) {
-    const built = buildProjectSection(db, workspace, project, dir);
+    const built = buildProjectSection(db, workspace, project, dir, o);
     if (built !== null) {
       projectTexts.push(built.text);
       for (const id of built.ids) projectIds.add(id);
@@ -3807,11 +7900,637 @@ function buildReinjection(db, workspace, sessionId, projects, opts = {}, dir = "
     lines.push("");
   }
   lines.push(lbl2("inject.boundary"));
-  const text = lines.join("\n").trimEnd();
+  const text = budgetText(lines.join("\n").trimEnd(), o.injectMaxChars ?? 0, "重放注入").text;
   const replayedIds = [...snapshot?.injectedIds ?? [], ...written?.ids ?? []];
   if (replayedIds.length > 0) markInjected(workspace, sessionId, replayedIds, dir);
   return { text, injectedIds: replayedIds };
 }
+// ── 注入预算（0.6.38）────────────────────────────────────────────────────────
+//
+// 主人 2026-11-24 的原话：「这个插件的长期记忆长度应该在设置里面加一个 user 可以自己调配的限制
+// （我是说每次长期记忆注入的时候要有的限制 当然默认可以是没有限制）……想办法优化他大文本量的
+// 注入情况 不要削弱能力 能节省就节省」。
+//
+// 三条边界：
+//   1. **默认 0 = 不限，逐位等同旧行为**：所有压缩代码都在 `cap > 0` 之后才跑，老路径一个字节不动
+//      （探针 B1 对拍逐位相同）。
+//   2. **只压正文，不压身份**：条目头（[项目 : level] [id] 时间）一条不丢——模型永远知道
+//      「有这么一条」，要全文用 memory_read(id) 取。砍掉身份等于把记忆从「可查」降级成「不存在」，
+//      那不是省 token，是丢能力。
+//   3. **砍了必须自己说出来**：尾巴自述压了几条、只留头几条、没列出几条。静默变短会让模型
+//      以为库里就这么多——比多花几百 token 更贵。
+var INJECT_BODY_MIN = 60;
+// [macro-fusion 0.6.56] 自述行让位之后，正文最低还能留多少：低于这个数就不是「一句预览」
+// 而是半截字，整条不列更诚实（尾巴会报「N 条没列出」）。
+var INJECT_BODY_AFTER_NOTE_MIN = 24;
+var INJECT_BODY_CAP = 240;
+// [macro-fusion 0.6.48] injectBodyMax 现在说得更细：它是「基准上限」，按名次分配——
+// 本轮第一名拿两倍基准，其余各拿一半基准（且不低于 INJECT_BODY_MIN，否则会被整条丢掉）。
+// 标定（gold 池 45 问、k=2、floor 0、默认基准 240）：均分 240/240 → 556 字 / 65.3% 正解句覆盖；
+// 2 倍 / 0.6 倍 → 480/144 → 547 字 / 72.9%：少 1.7% 字、多 7.6 个点，因为多数条目本来就短，尾巴压掉的比头一条放宽花掉的多。
+var INJECT_BODY_TOP_RATIO = 2;
+var INJECT_BODY_TAIL_RATIO = 0.6;
+var INJECT_NOTE_RESERVE = 120;
+// [macro-fusion 0.6.41] 「本条还有 N 字 · 全文 memory_read("id")」那一行的预留长度（中英取长）。
+var INJECT_BODY_NOTE_MAX = 56;
+// ── 0.6.44：注入节奏（会话累计预算 + 同话题延续）─────────────────────────────
+// 0.6.40 的 injectFloor 治的是**单轮**的浪费（「跑一下测试」「继续」也注入）。
+// 剩下的浪费在**频率**上：一个会话里的追问是连续的，「注入上限怎么设 → 那默认是多少 →
+// 面板在哪」这种，每轮都会命中一批**新的**相近条目，而模型上一轮刚看过同一批东西。
+// 真库标定（0.6.44，824 条 / 16 条真实问句）：其中 6 问已被 0.45 闸挡掉，剩下 10 轮
+// 平均 338 字——单轮体积不大，**轮次**才是账。
+//
+// 两道闸都只管注入、不管检索：被挡的条目照样 memory_search / memory_read 得到。
+//
+// 同话题判据：词面 Jaccard 的下限。**0.25 是实测出来的，不是拍的**——
+// 中文二元组下，同一件事换个说法地追问，Jaccard 落在 0.09–0.60（10 组真实追问的分布：
+// 0.09 / 0.20 / 0.25 / 0.273×3 / 0.286 / 0.30 / 0.455 / 0.588 / 0.60），
+// 而完全不同话题的 10 组全是 0.000（交集为 0）。所以 0.25 这条线：
+// 同话题召回 7/10，异话题误报 0/10。
+// 不能取 0.45/0.6：那只有 1–2 组追问能命中，「注入上限怎么设 → 那默认值多少」这种
+// 最典型的追问全被漏掉，闸门等于没开。真正的收口在 boost（1.3）上，不在相似度上。
+var INJECT_REPEAT_SIM_DEF = 0.25;
+var INJECT_REPEAT_BOOST_DEF = 1.3;
+// [macro-fusion 0.6.73] 陪跑线：top2 / top1 低于这个比例就不注入（0 = 关）。标定见闸③。
+var INJECT_MARGIN_RATIO_DEF = 0.2;
+// 词面少于这么多条时不判同话题：短句（「继续」「好的」）的重合度本来就不可信。
+var INJECT_REPEAT_MIN_TERMS = 4;
+var INJECT_SENT_SPLIT = /(?<=[。！？；!?;\n])/;
+var INJECT_WORD_RE = /[\u4e00-\u9fa5A-Za-z0-9_]{2,}/g;
+// [macro-fusion 0.6.41] 纯疑问/虚词二元组不算证据：它们出现在任何一句里都不说明「这就是答案那一句」。
+var INJECT_STOP_BI = new Set([
+  "怎么", "什么", "为什", "么样", "是不", "不是", "有没", "没有", "可以", "如何",
+  "哪里", "哪个", "多少", "是不", "这个", "那个", "一下", "我们", "你们", "他们",
+  "现在", "还是", "就是", "因为", "所以", "如果", "但是", "然后", "这样", "那样"
+]);
+// 硬信息句：带数字 / 版本号 / 路径 / 反引号代码 / 箭头的句子。技术记忆里的阈值、id、命令
+// 几乎都在这种句子里，摘要就算跟问句没词面重合也得留一句，否则「压完更省但答不了」。
+var INJECT_HARD_RE = /[0-9]|`|\/|→|→|::/;
+// [macro-fusion 0.6.41] 首句之外最多再留几句（按分取，超预算从低分的开始丢）。
+var INJECT_SENT_KEEP = 2;
+// 硬信息句的加权：等于「命中两三个双字词」的量级，够把纯数字句顶进候选，又不至于压过
+// 真正词面重合的句子。
+var INJECT_HARD_BONUS = 4;
+// [macro-fusion 0.6.58] 长句接不上时「拆到分句级」的最低份量：剩下的预算够这么多字
+// 才值得把一句截断塞进正文（少于这个数只剩半句话头，读不出意思反而添噪声）。
+var INJECT_LONG_MIN = 60;
+// ── 0.6.59：紧预算下先薄记账再薄正文 ─────────────────────────────────────────
+// 0.6.56 / 0.6.57 / 0.6.58 都在抢「正文怎么省」，但真库量下来（bench18，10 问、
+// 真库全量 active 条目）紧预算的账根本不在正文：cap 300 时总 2,688 字里
+// 头行 917 字（≈92/问）、自述尾巴 720 字（≈72/问）、header+boundary 181 字，
+// **记账占 66%，正文只有 911 字（34%）**；cap 480 记账也占 44%。
+// 单条头行实测 90 字：`[dsh-macro-memory : topic] [0mwvg4hyh-…-ca3] 2026-11-25 01:29 [2 小时前]`
+// ——project 17 + level + id 33 + 绝对时间 17 + 相对时间 9，比它这一条分到的正文还长。
+//
+// 处方两刀，都只改**记帐形态**、不动「注入了什么」：
+// ① 头行分级：这一条能拿到的预算里，头行不许超过 1/3。超了先去绝对时间戳（相对时间
+//    够判断新旧），还不够再去 project 段（level 保留——不同层的可信度不一样）。
+// ② 尾巴换短文案：`inject.budgetTailShort` / `inject.budgetTailDropOnlyShort`，
+//    只在「头 + 边界 + 尾巴」已经吃掉上限 40% 时启用；两个键缺失（用户覆盖了旧
+//    labels.md）就走回长文案，绝不因为少一句标签把注入弄挂。
+var INJECT_HEAD_LEAN_RATIO = 3;
+var INJECT_HEAD_FULL_MIN = 40;
+var INJECT_BOOKKEEP_RATIO = 0.4;
+// [macro-fusion 0.6.59] 「预览档」：分不到 INJECT_BODY_MIN(60) 的条目，只要还能挤出
+// 36 字就列一句，不留逐条自述（尾巴统一说「全文按 id 调 memory_read」）。
+// 依据同一条：整条不列 + 尾巴报「N 条未列出」，模型连「有这么几条」都不知道；
+// 36 字足够交代这条讲什么，而 id 还在头行上，要全文随时能取。
+var INJECT_BODY_PREVIEW_MIN = 36;
+// [macro-fusion 0.6.56] 硬切兜底：切点往回收，最多退这么多字，找一个能读断的地方。
+var INJECT_CLIP_BACK = 20;
+// 能当作断点的字符：中英文标点、空白。切在「，」之后比切在「{value,」中间强得多，
+// 而代价只是少留十来个字——预算上限没变，只是不再把半截 token 当正文。
+var INJECT_CLIP_BOUNDARY = /[，、；：。！？,.;:!?\s]/;
+
+/**
+ * 从一句话里取打分用的词。
+ * [macro-fusion 0.6.41] 中文按 2-gram 展开，不再整串当一个词：汉语没有空格，
+ * 「宏记忆的星图是怎么连起来的」整串当词时，条目里没有哪一句会 include 它，
+ * 句级选句对中文**永远**是 0 分（旧实现因此在中文上恒退化成「只留首句」——压缩看着在跑，
+ * 其实是盲的）。英文 / 数字 / 路径保持原样，另加小写形态供 case-insensitive 匹配。
+ */
+function injectTermsOf(text) {
+  const out = []
+  const seen = new Set()
+  const push = (w) => {
+    const k = w.toLowerCase()
+    if (k.length < 2 || seen.has(k)) return
+    seen.add(k)
+    out.push(k)
+  }
+  const s = String(text ?? '')
+  const m = s.match(INJECT_WORD_RE)
+  if (m === null) return out
+  for (const w of m) {
+    const han = w.replace(/[^\u4e00-\u9fa5]/g, '')
+    if (han.length === w.length && han.length >= 2) {
+      if (han.length === 2) {
+        if (!INJECT_STOP_BI.has(han)) push(han)
+        continue
+      }
+      for (let i = 0; i + 2 <= han.length; i += 1) {
+        const bi = han.slice(i, i + 2)
+        if (!INJECT_STOP_BI.has(bi)) push(bi)
+      }
+      continue
+    }
+    push(w)
+  }
+  return out
+}
+
+/**
+ * [macro-fusion 0.6.44] 两组词面的 Jaccard 重合度（0–1）。
+ * 用词面而不是向量：这里要判的是「用户还在说同一件事吗」，词面重合足够，
+ * 而且完全可复现、不需要模型调用（注入闸门在 pre-step 热路径上，不能等 LLM）。
+ * 一边为空按 0 算——「没话说」不等于「话题相同」。
+ */
+function termOverlapOf(a, b) {
+  if (a.length === 0 || b.length === 0) return 0;
+  const A = new Set(a);
+  const B = new Set(b);
+  let both = 0;
+  for (const t of A) {
+    if (B.has(t)) both += 1;
+  }
+  const union = A.size + B.size - both;
+  return union === 0 ? 0 : both / union;
+}
+
+/** 句切分：中文句末标点与换行都算句子边界；空句丢掉。 */function splitSentsOf(body) {
+  const s = String(body ?? '')
+  if (s.length === 0) return []
+  const parts = s.split(INJECT_SENT_SPLIT)
+  const out = []
+  for (const p of parts) {
+    const t = p.trim()
+    if (t.length > 0) out.push(t)
+  }
+  return out
+}
+
+/** 句子与这一轮问句的重合分：命中词按长度加权（长词更值钱）。
+ *  [macro-fusion 0.6.41] 两边都小写再比：injectTermsOf 现在吐小写词。 */
+function sentScoreOf(sent, terms) {
+  if (terms.length === 0) return 0
+  const low = String(sent ?? '').toLowerCase()
+  let score = 0
+  for (const w of terms) if (low.includes(w)) score += w.length
+  return score
+}
+
+/** 句子在本轮的值：词面重合 + 硬信息加权（见 INJECT_HARD_RE）。 */
+function sentPickScore(sent, terms) {
+  const sc = sentScoreOf(sent, terms)
+  return INJECT_HARD_RE.test(sent) ? sc + INJECT_HARD_BONUS : sc
+}
+
+/** 按字切（找不到句边界时的兜底）：切点尽量落在标点后，切完带省略号。 */
+function clipChars(text, cap) {
+  const s = String(text ?? '')
+  if (cap <= 0) return ''
+  if (s.length <= cap) return s
+  const limit = Math.max(1, cap - 1)
+  let cut = s.slice(0, limit)
+  // [macro-fusion 0.6.56] 硬切不许落在词中间：往回收，最多 INJECT_CLIP_BACK 字。
+  const back = Math.min(cut.length - 1, INJECT_CLIP_BACK)
+  for (let k = 0; k < back; k += 1) {
+    if (INJECT_CLIP_BOUNDARY.test(cut[cut.length - 1 - k])) {
+      cut = cut.slice(0, cut.length - k)
+      break
+    }
+  }
+  if (cut.length === 0) cut = s.slice(0, limit)
+  return `${cut}…`
+}
+
+/**
+ * 一条正文的预算内形态。
+ * mode: full=原样 / squeeze=首句+相关句 / head=只有首句（找不到更像答案的句子）/ clip=硬切
+ * cap <= 0 表示「这条不给预算」（调用方已判定预算耗尽），只返回空正文。
+ *
+ * [macro-fusion 0.6.41] 两条改动：
+ * ① 相关句从「只留 1 句」变成「按分留 INJECT_SENT_KEEP 句」，并给带数字/路径/命令的句子加权
+ *    （技术记忆里能执行的部分几乎都在这种句子里）；
+ * ② 拼出来仍超上限时，从「分最低、位置最靠后」的补充句开始丢，首句永远保留——
+ *    宁可少留一句，也不把首句切成半截。
+ */
+/** [macro-fusion 0.6.48] 一条条目本轮能占多少正文：按名次给，不平均分。
+ *  第一名最可能被用上，给它两倍基准；后面的条目常常只是「旁证」，一半就够。
+ *  基准 <= 0（用户显式不限）时原样返回 0，保持旧路径。 */
+function rankBodyMax(base, i) {
+  const b = Number.isFinite(base) ? Math.floor(base) : 0;
+  if (b <= 0) return 0;
+  if (i === 0) return b * INJECT_BODY_TOP_RATIO;
+  return Math.max(INJECT_BODY_MIN, Math.floor(b * INJECT_BODY_TAIL_RATIO));
+}
+
+function squeezeBody(body, cap, qTerms) {
+  const text = String(body ?? '')
+  if (text.length === 0) return { text: '', mode: 'full' }
+  if (!(cap > 0)) return { text: '', mode: 'head' }
+  if (text.length <= cap) return { text, mode: 'full' }
+  const sents = splitSentsOf(text)
+  if (sents.length <= 1) return { text: clipChars(text, cap), mode: 'clip' }
+  // [macro-fusion 0.6.56] 按预算贪心，不再「首句钉子 + 最多 INJECT_SENT_KEEP 句」。
+  // 真库量出来的两个病：① 分到 88 字时，80–120 字的铺垫首句把预算吃光，正题句一句都进不来；
+  // ② 分到 424 字时仍只留 3 句，**预算空着一半，内容却丢了**。
+  // 现在的次序：正分句按分从高到低依次塞进预算；首句是上下文锚，装得下就留，
+  // 但它会把**唯一**一句正分句挤出去时让位——铺垫句不该挤掉答案。
+  const sc = sents.map((s, i) => (i === 0 ? 0 : sentPickScore(s, qTerms)))
+  // [macro-fusion 0.6.57] 同一句话只说一遍：模板化长文（代码块、日志块、清单）里
+  // 常出现整句重复，旧写法按「分数 × 预算」照样把同一句塞两三遍——字花了，信息没多。
+  // 判重只看「去掉空白与标点之后是否逐字相同」，不做模糊合并：改写过的句子是另一句信息。
+  const sentKey = (s) => s.replace(/[\s，、；：。！？,.;:!?()（）"'“”‘’《》\[\]【】]/g, '')
+  const cand = []
+  const taken = new Set()
+  for (let i = 1; i < sents.length; i += 1) if (sc[i] > 0) cand.push(i)
+  cand.sort((a, b) => sc[b] - sc[a] || a - b)
+  const pick = []
+  let used = 0
+  const firstKey = sentKey(sents[0])
+  if (sents[0].length <= cap) {
+    const best = cand[0]
+    const crowded = best !== undefined && sents[0].length + 1 + sents[best].length > cap
+    if (!crowded) {
+      pick.push(0)
+      used = sents[0].length
+      if (firstKey !== '') taken.add(firstKey)
+    }
+  }
+  for (const i of cand) {
+    const key = sentKey(sents[i])
+    if (key === '' || taken.has(key)) continue
+    const add = sents[i].length + (used > 0 ? 1 : 0)
+    if (used + add > cap) continue
+    pick.push(i)
+    used += add
+    taken.add(key)
+  }
+  // [macro-fusion 0.6.58] 剩下的预算别留白：这条条目里最值钱、但「整句装不下」的句子
+  // （真库上常见 148–275 字的复句，而名次靠后的条目只分到 144 字预算），按分截断接在末尾。
+  // 只花已经划给本条目的预算，不多要一个字；截断仍在标点后收口（clipChars）。
+  let cutPiece = null
+  if (used < cap) {
+    for (const i of cand) {
+      if (pick.includes(i)) continue
+      const s = sents[i]
+      const lead = used > 0 ? 1 : 0
+      if (s.length + lead <= cap - used) continue
+      const room = cap - used - lead
+      if (room < INJECT_LONG_MIN) continue
+      const key = sentKey(s)
+      if (key !== '' && taken.has(key)) continue
+      const piece = clipChars(s, room)
+      if (piece === '') continue
+      pick.push(i)
+      cutPiece = { i, text: piece }
+      taken.add(key)
+      break
+    }
+  }
+  if (pick.length === 0) return { text: clipChars(sents[0], cap), mode: 'clip' }
+  pick.sort((a, b) => a - b)
+  let out = pick.map((i) => (cutPiece && cutPiece.i === i ? cutPiece.text : sents[i])).join(' ')
+  if (out.length > cap) out = clipChars(out, cap)
+  const mode = pick.length > 1 ? 'squeeze' : cutPiece ? 'clip' : 'head'
+  return { text: out, mode }
+}
+
+/**
+ * 通用预算：把一整段文本按 `\n\n` 分段，保住头段与尾段（标题 / 说明 / 边界句），
+ * 中间从尾部开始丢。用于 project 全景、重放注入这类「结构块」文本。
+ *
+ * 为什么保住尾段：尾段是「去哪看全文 / 这些只是参考」的指路句，丢了它，
+ * 模型会把截断后的注入当成全部事实。
+ */
+function budgetText(text, cap, label = '') {
+  const s = String(text ?? '')
+  if (!(cap > 0) || s.length <= cap) return { text: s, dropped: 0, clipped: false }
+  const blocks = s.split(/\n{2,}/)
+  if (blocks.length <= 1) {
+    const out = clipChars(s, cap)
+    return { text: out, dropped: 0, clipped: true }
+  }
+  const head = blocks[0]
+  const tailBlocks = blocks.length >= 3 ? blocks.slice(-2) : blocks.slice(-1)
+  const mid = blocks.slice(1, blocks.length - tailBlocks.length)
+  const tailCost = tailBlocks.reduce((a, b) => a + b.length + 2, 0)
+  let rest = cap - head.length - tailCost - 2
+  const kept = []
+  for (const b of mid) {
+    if (rest - b.length - 2 < 0) break
+    kept.push(b)
+    rest -= b.length + 2
+  }
+  const dropped = mid.length - kept.length
+  const note = lbl2('inject.budgetNote', { label: label === '' ? '' : `「${label}」`, dropped, cap })
+  return {
+    text: [head, ...kept, ...tailBlocks, note].join('\n\n'),
+    dropped,
+    clipped: true
+  }
+}
+
+/**
+ * 命中注入的渲染器（0.6.38）：预算内拼装。`cap <= 0` 且 `injectBodyMax <= 0` 时逐位走旧拼法。
+ *
+ * [macro-fusion 0.6.41] 新增第二条上限 `injectBodyMax`（单条正文上限）：
+ * injectMaxChars 管「整次注入的总字数」，它管「其中任何一条自己最多占多少字」。
+ * 两者可以单独生效，也可以同时生效（此时单条上限取较小者）；都关掉就逐位回到 0.6.40。
+ * 被摘要的条目会在正文后面紧跟一行「全文在哪」，因为压过之后模型必须知道还能 memory_read。
+ *
+ * @returns {{text: string, modes: string[], dropped: number, squeezed: number, heads: number, bodyCut: number, bodyMax: number}}
+ */
+function renderHitEntries(entries, o, query) {
+  const cap = Number.isFinite(o.injectMaxChars) ? o.injectMaxChars : 0
+  // [macro-fusion 0.6.41] 坏值一律回默认，且这一层兜底必须在渲染器里再做一遍：
+  // resolveConfig 只管「设置文件」那条路，直接调 buildHitInjection 的调用方（插件内部
+  // 补注入、探针、第三方脚本）不经过它。非数字（NaN / 字符串 / null）→ 240；
+  // 负数 → 0（= 显式不限）。原写法把负数原样交给 squeezeBody，会得到「正文空、
+  // 只剩一条指路行」的条目——那是比整条灌进来更坏的结果。
+  const bodyMaxRaw = Number.isFinite(o.injectBodyMax) ? Math.floor(o.injectBodyMax) : INJECT_BODY_MAX_DEF
+  const bodyMax = bodyMaxRaw > 0 ? bodyMaxRaw : 0
+  // [macro-memory 0.9.3 W7 / D10] 两道上限同样要在这里兜一遍底（理由同上）：
+  // 非数字 → 默认；负数 / 0 → 0（= 显式关，等于回滚到老行为）。
+  const lineCapRaw = Number.isFinite(o.injectIndexLineCap) ? Math.floor(o.injectIndexLineCap) : INJECT_INDEX_LINE_CAP_DEF
+  const byteCapRaw = Number.isFinite(o.injectIndexByteCap) ? Math.floor(o.injectIndexByteCap) : INJECT_INDEX_BYTE_CAP_DEF
+  const lineCap = lineCapRaw > 0 ? lineCapRaw : 0
+  const byteCap = byteCapRaw > 0 ? byteCapRaw : 0
+  const header = keyedValue('labels', 'inject.hitHeader')
+  const boundary = lbl2('inject.boundary')
+  const headLines = []
+  // [macro-fusion 0.6.59] 头行三档（同一份信息，按预算瘦身）：
+  //   headLines   完整：`[project : level] [id] 2026-11-25 01:29 [2 小时前]`
+  //   headLean    去绝对时间（相对时间够判断新旧）
+  //   headLeanest 只留 `[level] [id] [2 小时前]`（project 名太长时先让它让位）
+  const headLean = []
+  const headLeanest = []
+  for (const e of entries) {
+    const proj = projectLabel(e.project)
+    const rel = e.updated_at ? ` [${relativeTime(e.updated_at)}]` : ''
+    const abs = e.updated_at ? ` ${new Date(e.updated_at).toISOString().slice(0, 16).replace('T', ' ')}` : ''
+    // [macro-memory 0.9.2 · W1] 档位进头行。放在 `: level` 之后、`]` 之前——
+    // 主人扫一眼就看得出「这条是硬证据还是碰巧含字」，而不用自己比分数。
+    // **缺档时一个字都不加**（`?? ''`）：老快照、手搓的 entries、别的调用方传的对象
+    // 都可能没有这个字段，头行必须与 0.9.1 逐位相同，否则一整批既有断言会红。
+    const bandTag = bandLabelOf(e.band) === '' ? '' : ` · ${bandLabelOf(e.band)}`
+    headLines.push(`[${proj} : ${e.level}${bandTag}] [${e.id}]${abs}${rel}`)
+    headLean.push(`[${proj} : ${e.level}${bandTag}] [${e.id}]${rel}`)
+    // 最瘦一档不放档位：这一档存在的理由是「project 名太长时先让它让位」，档位是
+    // 锦上添花的信息，跟 project 抢位置不划算——名字长到要瘦身时，省下的每一字都算数。
+    headLeanest.push(`[${e.level}] [${e.id}]${rel}`)
+  }
+  if (!(cap > 0) && !(bodyMax > 0)) {
+    const lines = [header]
+    for (let i = 0; i < entries.length; i += 1) {
+      lines.push(headLines[i])
+      lines.push(String(entries[i].content ?? ''))
+      lines.push('')
+    }
+    lines.push(boundary)
+    // [macro-fusion 0.6.71] sizes：这一条正文自己占了多少字。旧写法只回「总共多少字」，
+    // 于是一轮进两条时，日志能说「这一轮 240 字」，说不出「哪一条吃掉了大半」——
+    // 省额度只能靠估。带上它，hit-chain 行才能按条结账（picks=id:chars:mode）。
+    return { text: lines.join('\n').trimEnd(), modes: entries.map(() => 'full'), sizes: entries.map((e) => String(e.content ?? '').length), dropped: 0, squeezed: 0, heads: 0, bodyCut: 0, bodyMax: 0 }
+  }
+  const qTerms = injectTermsOf(query)
+  const budgeted = cap > 0
+  let bodyCut = 0
+  // [macro-fusion 0.6.57] 拼装时的换行也要算：header\\n … + 每条块内 3 个换行 + 空块 + boundary\\n。
+  // 旧值 +4 少算 2 个字，cap 240 上实测吐出 241（上限差 1 就不是上限），改 +6 留 2 字余量。
+  const fixed = header.length + boundary.length + 6
+  // 上限小到连「头 + 边界句 + 一句自述」都放不下：只给骨架，绝不假装注入完整。
+  if (budgeted && cap <= fixed + 40) {
+    return { text: clipChars(`${header}\n${boundary}`, cap), modes: [], sizes: [], dropped: entries.length, squeezed: 0, heads: 0, bodyCut: 0, bodyMax, tooSmall: true }
+  }
+  // 自述尾巴也算在上限里：先扣掉，宁可正文少留一句，也不许「说好 300 实际 420」。
+  // [macro-fusion 0.6.56] 自述尾巴的位置也从「死留 120」改成现场量：尾巴要等正文排完
+  // 才知道压了几条，所以按「条数都取最大位数」量一遍（squeezed / heads / dropped 都不会
+  // 超过条数），两种尾巴取长的那条。覆盖写长了自动多留、写短了就省给正文；只有标签丢了
+  // 才回 INJECT_NOTE_RESERVE 兜底——留一段没人用的预算，等于每轮白扔几十字。
+  const tailWorstLong = budgeted
+    ? Math.max(
+        lbl2('inject.budgetTail', {
+          cap,
+          squeezed: entries.length,
+          heads: entries.length,
+          dropped: entries.length,
+          id: String(entries[0]?.id ?? ''),
+        }).length,
+        lbl2('inject.budgetTailDropOnly', { cap, dropped: entries.length }).length,
+      ) || INJECT_NOTE_RESERVE
+    : 0
+  // [macro-fusion 0.6.59] 尾巴也分长短：紧预算下这句话（真库实测 88 字）比正文还占地方，
+  // 而它要说的就三件事——压了、漏了、全文怎么取。短文案同样三件事，字数少四成。
+  // 只在「头 + 边界 + 尾巴」已经吃掉上限 40% 时启用；标签缺失（用户拿旧 labels.md 覆盖）
+  // 就退回长文案：少一句文案可以，注入不许因为取不到字串就抛。
+  let tailShort = false
+  let tailWorst = tailWorstLong
+  if (budgeted) {
+    const shortWorst = Math.max(
+      lblSoft('inject.budgetTailShort', { cap, squeezed: entries.length, heads: entries.length, dropped: entries.length }).length,
+      lblSoft('inject.budgetTailDropOnlyShort', { cap, dropped: entries.length }).length,
+    )
+    if (shortWorst > 0 && shortWorst < tailWorstLong && fixed + tailWorstLong > cap * INJECT_BOOKKEEP_RATIO) {
+      tailShort = true
+      tailWorst = shortWorst
+    }
+  }
+  let rest = budgeted ? cap - fixed - tailWorst : 0
+  const blocks = []
+  const modes = []
+  // [macro-fusion 0.6.71] 与 modes 逐格对齐：这一条正文实际进了多少字（压过就是压后的长度，
+  // 只给头行就是 0）。日志按条结账只用得到这个数，头行/说明行的固定开销不摊到条目头上。
+  const sizes = []
+  let dropped = 0
+  if (budgeted && rest <= 0) {
+    // 连「头 + 边界句 + 自述」都排不下：只给骨架，绝不假装注入完整。
+    return { text: clipChars(`${header}\n${boundary}`, cap), modes: [], sizes: [], dropped: entries.length, squeezed: 0, heads: 0, bodyCut: 0, bodyMax, tooSmall: true }
+  }
+  // 单条正文上限：既要防「一条超长条目吃掉全部预算」，又不能在上限本身很宽时
+  // 把每条都按 240 字硬压（那样用户调大上限也换不回正文）。所以取「上限的一半」
+  // 与 240 的较大者——预算越宽，单条越能整条呈现。
+  const bodyCap = budgeted ? Math.max(INJECT_BODY_CAP, Math.floor(cap * 0.5)) : 0
+  for (let i = 0; i < entries.length; i += 1) {
+    // [macro-fusion 0.6.59] 头行先按预算瘦身（见 INJECT_HEAD_LEAN_RATIO 注释）：
+    // 这一条最多能动用的预算是 rest - 1（末尾换行），头行不许超过它的 1/3。
+    // 分三档递进，永远保留 id（它是 memory_read 的唯一把手）与 level。
+    let head = headLines[i]
+    if (budgeted) {
+      const avail = Math.max(0, rest - 1)
+      const headMax = Math.max(INJECT_HEAD_FULL_MIN, Math.floor(avail / INJECT_HEAD_LEAN_RATIO))
+      if (head.length > headMax) {
+        if (headLean[i].length <= headMax) head = headLean[i]
+        else if (headLeanest[i].length <= headMax) head = headLeanest[i]
+        else head = headLean[i]
+      }
+    }
+    const left = entries[i]
+    const contentLen = String(left.content ?? '').length
+    let per
+    if (budgeted) {
+      per = Math.min(bodyCap, rest - head.length - 1)
+      if (bodyMax > 0) per = Math.min(per, rankBodyMax(bodyMax, i))
+      // 放不下「头 + 一句像样的正文」就整条不列——只留一个 id 的占位条目对模型几乎无用，
+      // 不如把预算留给前面几条完整呈现，并把「还有 N 条」说在尾巴上。
+      // [macro-fusion 0.6.59] 但 0.6.56 起头行也瘦了：紧预算下 60 字这条线本身把预算
+      // 卡死在「一条都排不下」——cap 300 时 3 条候选里能列 0–1 条，剩下的全变「N 条未列出」。
+      // 现在补一档「预览」：分到 36 字以上就列，正文压到一句、不留逐条自述（尾巴统一交代），
+      // 让模型至少知道「这几条存在、大致讲什么」，要全文按 id 调 memory_read。
+      if (per < INJECT_BODY_MIN && !(per >= INJECT_BODY_PREVIEW_MIN)) {
+        dropped = entries.length - i
+        break
+      }
+      // [macro-fusion 0.6.57] 每条正文后面那一个空块（join 成 \n\n）也是 1 个字，
+      // 旧写法只扣「头 + 换行」，cap 240 上实测吐出 241——上限差 1 就不是上限。
+      rest -= head.length + 2
+    } else {
+      // [macro-fusion 0.6.48] 只开单条上限（不设总上限）时同样按名次分配。
+      per = bodyMax > 0 ? rankBodyMax(bodyMax, i) : 0
+    }
+    // 要摘要的条目先扣掉「全文在哪」那一行的位置，别让它把上限顶爆。
+    // [macro-fusion 0.6.56] 自述行的位置以前按常量 INJECT_BODY_NOTE_MAX(56) 预留，两处都不对：
+    // ①默认文案带全 id 就有 76 字，说好 300 实际 320——上限不是上限；②文案又能被
+    // $DSH_HOME/prompts/<lang>/labels.md 覆盖，写得再长也还是 56 在记账。
+    // 现在现场量：rest 的上界就是 contentLen（剪得再狠也剩不下更多），按「本条最坏情况」
+    // 量一次；再用「最多吃掉本条一半预算」封顶，覆盖写得离谱也不会把正文挤没。
+    const willCut = contentLen > per
+    // [macro-fusion 0.6.58] 小上限下逐条自述是净亏：真库上 cap 240 时每条只分到 60 字，
+    // 而一句「本条还有 N 字未展开」要 38–56 字——指路话把正文挤成 0，整批只剩骨架。
+    // 现在的规矩：自述行要吃掉的预算超过正文的一半，就不留它，改由整批的尾巴统一交代
+    // （尾巴本来就说清「压了几条、全文用各条前面的 id 调 memory_read」）。预算宽裕时照旧。
+    const noteWant = willCut
+      ? Math.min(
+          lbl2('inject.bodyNote', { id: String(left.id ?? ''), rest: contentLen }).length,
+          Math.max(INJECT_BODY_NOTE_MAX, Math.floor(per / 2))
+        )
+      : 0
+    const keepNote = willCut && per - noteWant >= noteWant + INJECT_BODY_AFTER_NOTE_MIN && per >= INJECT_BODY_MIN
+    const noteLen = keepNote ? noteWant : 0
+    if (willCut) {
+      const room = per - noteLen
+      // 一句都装不下 → 整条不列。旧写法在这里 Math.max(INJECT_BODY_MIN, …) 保底，
+      // 保底一抬就把本条推到预算之外（说好 240 实际 245）。
+      if (room < INJECT_BODY_AFTER_NOTE_MIN) {
+        dropped = entries.length - i
+        break
+      }
+      per = room
+    }
+    const sq = squeezeBody(left.content, per, qTerms)
+    modes.push(sq.mode)
+    sizes.push(sq.text.length)
+    blocks.push(head)
+    if (sq.text !== '') blocks.push(sq.text)
+    if (willCut) {
+      bodyCut += 1
+      if (keepNote) blocks.push(lbl2('inject.bodyNote', { id: String(left.id ?? ''), rest: Math.max(0, contentLen - sq.text.length) }))
+    }
+    blocks.push('')
+    if (budgeted) {
+      rest -= sq.text.length + 1
+      if (willCut) rest -= noteLen + 1
+      if (rest < 0) rest = 0
+    }
+  }
+  const squeezed = modes.filter((m) => m === 'squeeze' || m === 'clip').length
+  const heads = modes.filter((m) => m === 'head').length
+  const lines = [header, ...blocks, boundary]
+  if (budgeted) {
+    const firstId = entries.find((e, i) => modes[i] === 'squeeze' || modes[i] === 'clip' || modes[i] === 'head')?.id
+    // [macro-fusion 0.6.59] tailShort 选中时用短文案；万一取不到（标签缺失）就回长的，
+    // 这里绝不能让 fillTemplate 收到空串之外的意外——空串会被下面的 || 兜底挡掉。
+    const pick = (shortKey, longKey, params) =>
+      (tailShort && lblSoft(shortKey, params)) || lbl2(longKey, params)
+    if (squeezed + heads > 0) lines.push(pick('inject.budgetTailShort', 'inject.budgetTail', { cap, squeezed, heads, dropped, id: String(firstId ?? '') }))
+    else if (dropped > 0) lines.push(pick('inject.budgetTailDropOnlyShort', 'inject.budgetTailDropOnly', { cap, dropped }))
+  }
+  // [macro-memory 0.9.3 W7 / D10] 最后一道闸：行数与字节。
+  // 它必须放在**所有**既有压缩之后（squeeze / head / budget 都已经跑完），因为要量的是
+  // 「真正要发出去的那份东西」有多长；也不能只看 kept，那已经是预算砍剩的条数了。
+  // 超线时换成索引版：**一条一行**，条数一条不少——这就是「说全」而不是「少说」。
+  if (lineCap > 0 || byteCap > 0) {
+    const joined = lines.join('\n').trimEnd()
+    const nowLines = joined.split('\n').length
+    const nowBytes = Buffer.byteLength(joined, 'utf8')
+    const overLines = lineCap > 0 && nowLines > lineCap
+    const overBytes = byteCap > 0 && nowBytes > byteCap
+    if (overLines || overBytes) {
+      // ① 逐条压成一句（复现头行三档，索引化不改「这条是谁」）。
+      const idx = renderIndexLines(entries, { headLines, headLean, headLeanest }, injectTermsOf(query))
+      const indexText = [header, ...idx.blocks, boundary].join('\n').trimEnd()
+      // ② 尺寸必须**量**：第一版按「每条 3 行」估，200 条时误判「不更短」而放弃，
+      //   结果闸门形同虚设（读数 602 行）。只有真比现在短才接管——不为了改而改。
+      const totalLines = indexText.split('\n').length
+      const totalBytes = Buffer.byteLength(indexText, 'utf8')
+      if (totalLines < nowLines || totalBytes < nowBytes) {
+        return { text: indexText, modes: idx.modes, sizes: idx.sizes, dropped: 0, squeezed: 0, heads: 0, bodyCut: entries.length, bodyMax,
+          index: true, indexLines: totalLines, indexed: entries.length, indexedLines: idx.sizes.map((n) => n),
+          indexFrom: { lines: nowLines, bytes: nowBytes } }
+      }
+    }
+  }
+  return { text: lines.join('\n').trimEnd(), modes, sizes, dropped, squeezed, heads, bodyCut, bodyMax }
+}
+
+/**
+ * [macro-memory 0.9.3 W7 / D10] 索引渲染：一条一行，条数守恒。
+ * 为什么一行而不是「头行+正文+空行」：一组三行的话，200 条仍是 600 行，闸门等于没装。
+ * 头行沿用 headLeanest（不带档位）——这一档本来就是为了「省成一行」而存在。
+ */
+function renderIndexLines(entries, heads, qTerms) {
+  const blocks = []
+  const modes = []
+  const sizes = []
+  for (let i = 0; i < entries.length; i += 1) {
+    const e = entries[i]
+    const head = heads.headLeanest[i] ?? heads.headLines[i] ?? `[${e.level}] [${e.id}]`
+    const line = indexOneLine(String(e.content ?? ''), qTerms)
+    blocks.push(line === '' ? head : `${head} ${line}`)
+    modes.push('index')
+    sizes.push(line.length)
+  }
+  return { blocks, lines: blocks.length, modes, sizes }
+}
+
+/**
+ * [macro-memory 0.9.3 W7 / D10] 把一条正文压成「一行里还能答」的摘要。
+ * 选句三档：① 首句（结论通常在最前）；② 与问句词面最合的一句；③ 首个带硬信息
+ * （数字 / 路径 / 版本号 / 反引号）的句子——压完还答得出，全靠这一句。
+ * 宽度预算 INJECT_INDEX_SENT + INJECT_INDEX_HARD，超出一个句子的宽度时剪一段进去
+ * 而不是整句跳过：硬信息句往往比首句长，整句跳过就等于把它丢了。
+ */
+function indexOneLine(raw, terms) {
+  const text = raw.replace(/\s+/g, ' ').trim()
+  if (text === '') return ''
+  const sents = text.split(INJECT_SENT_SPLIT).map((x) => x.trim()).filter((x) => x !== '')
+  if (sents.length <= 1) return clipChars(text, INJECT_INDEX_SENT)
+  const termSet = terms instanceof Set ? terms : new Set(Array.isArray(terms) ? terms : [])
+  const pick = [0]
+  let best = -1
+  let bestScore = 0
+  for (let i = 1; i < sents.length; i += 1) {
+    let sc = 0
+    for (const t of termSet) if (t !== '' && sents[i].includes(t)) sc += 1
+    if (sc > bestScore) { bestScore = sc; best = i }
+  }
+  if (best >= 0) pick.push(best)
+  const hardIdx = sents.findIndex((x) => INJECT_HARD_RE.test(x))
+  if (hardIdx >= 0) pick.push(hardIdx)
+  const out = []
+  let used = 0
+  for (const i of [...new Set(pick)]) {
+    const one = sents[i]
+    const room = INJECT_INDEX_SENT + INJECT_INDEX_HARD - used
+    if (room < INJECT_INDEX_HARD) break
+    out.push(one.length <= room ? one : clipChars(one, room))
+    used += Math.min(one.length, room)
+    if (used >= INJECT_INDEX_SENT) break
+  }
+  return out.join('')
+}
+
 function hitQuery(db, workspace, sessionId, userText, o, dir) {
   const seenState = readSeenFile(workspace, sessionId, dir);
   const currentProject = seenState.currentProject;
@@ -3829,33 +8548,322 @@ function hitQuery(db, workspace, sessionId, userText, o, dir) {
   const docs = toDocs(hitRows).map((d) => ({
     ...d,
     // 匹配面 = 条目关键词（LLM 提取或自动 bigram；无关键词的旧条目回退内容前 100 字）。
-    content: d.keywords.length > 0 ? d.keywords.join(" ") : d.content.slice(0, 100)
+    // [macro-fusion 0.6.6] 同 docText：keywords 缺失 / 非数组时不许在这里抛（旧条目会整批读不出来）。
+    content: Array.isArray(d.keywords) && d.keywords.length > 0 ? d.keywords.join(" ") : String(d.content ?? "").slice(0, 100)
   }));
-  const hits = keywordHitScore(query, docs, { k: o.hitTopK });
+  const hits = keywordHitScore(query, docs, { k: o.hitTopK, evidence: true });
   const byId = new Map(hitRows.map((r) => [r.id, r]));
   return hits.map((h) => {
     const row = byId.get(h.id);
-    return { id: h.id, level: h.level, content: row?.content ?? h.content, project: row?.project ?? null, updated_at: row?.updated_at ?? null };
+    // [macro-fusion 0.6.40] 把分数一起带出来：闸门要在这一条上量，渲染器不看它
+    // （renderHitEntries 只读 id/level/content/project/updated_at，多带一个字段不改变输出）。
+    // [macro-fusion 0.6.60] 证据同样只带出来给闸门用：n = 命中几条问句词，cover = 占问句实词的比例，
+    // share = 命中词里最泛那条的库内占比。字面兜底的路没有词面可数，按 n=0 交上去。
+    const ev = h._ev ?? { n: 0, cover: 0, share: 1 };
+    delete h._ev;
+    // [macro-memory 0.9.2 · W1] 注意：这里**故意不带 band**。分档可见的对象是工具回执
+    // （memory_search），而注入路径是每一轮都要进上下文的：每条多一个·强就是
+    // 常驻开销，而注入路径不做强弱推荐（那是 memory_search 的职责）。
+    // 判据：probe-floor 的 F3——关闸后正文必须与旧渲染器逐字相同。
+    return { id: h.id, level: h.level, content: row?.content ?? h.content, project: row?.project ?? null, updated_at: row?.updated_at ?? null, score: h.score, evidence: ev };
   });
 }
+/**
+ * [macro-fusion 0.6.45] `dream-debug.log` 的写入口：**写之前先量体积，超了轮转一份 `.old`**。
+ * 病根：这个日志每轮至少写一到两行（pre-step / hit-chain / hit-skip），从 0.6.44 起又多了四种
+ * `hit-skip` 出口，而它跟 `perf.log` 不一样——`sweepHomeLogs` 只清 home 目录下的日志，
+ * 项目目录里的 `dream-debug.log` 从来没人管，用久了能长到几 MB，没人会去翻。
+ * 策略与 `perf.log` 一致：超 `DREAM_LOG_ROTATE_BYTES` 就 rename 成 `dream-debug.log.old`
+ * （先删上一代再 rename——Windows 上 rename 到已存在的目标会抛；最多留两代），紧接着照写——
+ * 轮转失败也照写，不能在写日志这一步抛。
+ */
+var DREAM_LOG_ROTATE_BYTES = 2 * 1024 * 1024;
+function appendDreamLog(workspace, dir, line) {
+  const file = join9(workspace, dir, "dream-debug.log");
+  try {
+    if (statSync3(file).size > DREAM_LOG_ROTATE_BYTES) {
+      const oldFile = join9(workspace, dir, "dream-debug.log.old");
+      // Windows 上 rename 到已存在的目标会抛，先把上一代删掉——只留两代，别攒成目录。
+      try {
+        unlinkSync(oldFile);
+      } catch {
+      }
+      renameSync6(file, oldFile);
+    }
+  } catch {
+  }
+  appendFileSync2(file, line);
+}
+/**
+ * [macro-fusion 0.6.44] 「这一轮为什么没注入」写进 dream-debug.log。
+ * 节奏闸的价值全在「省掉了什么」——不记一行，用户只会看到「有时候没有记忆注入」，
+ * 没法判断是闸在工作还是坏了。写盘失败一律不影响这一轮。
+ */
+function logHitSkip(workspace, dir, reason, extra = "") {
+  try {
+    appendDreamLog(workspace, dir, `[${(/* @__PURE__ */ new Date()).toISOString()}] hit-skip reason=${reason}${extra}
+`);
+  } catch {
+  }
+}
+
+/**
+ * [macro-fusion 0.6.72] 落选名单：这一轮被挡在门外的条目，`id8:score:reason`，一次最多 8 条。
+ * 与 0.6.71 的 `picks=` 正好对称——那边记「进了谁、各占多少字」，这边记「谁没进、为什么」。
+ * 没有这一栏时，用户看到一条记忆从不出现只能猜：分数不够？只对上单字？上一轮刚给过？
+ * 被这一轮的字数上限挤掉？四种原因的对策完全不同，猜错就白改。
+ * reason 四态：`literal`（只对上单字，字面兜底不算证据）/ `floor`（词面对上了但分数不到门槛）/
+ * `repeat`（同话题抑制：上一轮刚给过同一批）/ `cap`（这一轮字数上限把它挤掉了）。
+ * 字段缺席 = 0.6.72 以前的老日志；`-` = 这一轮没人落选，或还没走到检索就整轮放弃了。
+ */
+function dropsTail(drops) {
+  const list = Array.isArray(drops) ? drops.filter((d) => d !== null && d !== void 0 && d.id !== null && d.id !== void 0) : [];
+  if (list.length === 0) return " drops=-";
+  const shown = list.slice(0, 8).map((d) => {
+    const score = Number.isFinite(d.score) ? d.score.toFixed(2) : "-";
+    return `${String(d.id).slice(0, 8)}:${score}:${String(d.reason || "-")}`;
+  });
+  return ` drops=${shown.join(",")}`;
+}
+
 function buildHitInjection(db, workspace, sessionId, userText, opts = {}, dir = ".dsh-meow") {
   const o = { ...DEFAULT_OPTS, ...opts };
-  const fresh = hitQuery(db, workspace, sessionId, userText, o, dir);
-  if (fresh.length === 0) return null;
-  const lines = [keyedValue("labels", "inject.hitHeader")];
-  for (const h of fresh) {
-    const proj = projectLabel(h.project);
-    const time = h.updated_at ? ` ${new Date(h.updated_at).toISOString().slice(0, 16).replace("T", " ")} [${relativeTime(h.updated_at)}]` : "";
-    lines.push(`[${proj} : ${h.level}] [${h.id}]${time}`);
-    lines.push(h.content);
-    lines.push("");
+  // [macro-fusion 0.6.72] 这一轮落选的条目（{ id, level, score, reason }）。四道闸各往里放一笔，
+  // 最后由 dropsTail 写进日志：注入成功的轮写进 hit-chain，整轮被挡的轮写进 hit-skip。
+  const drops = [];
+  // [macro-fusion 0.6.44] 会话账本：累计注入字数 + 上一轮的词面与最高分。
+  // 这里单独读一次（hitQuery 内部也读），因为要在**检索之前**判预算：到顶了就别白检索一遍。
+  const seen = readSeenFile(workspace, sessionId, dir);
+  const spent = Number.isFinite(seen.injectChars) ? seen.injectChars : 0;
+  // 闸 ①：会话累计预算（0 = 不限，默认，逐位等同旧行为）。
+  // 到顶之后整轮不注入——账已经花完，再灌就是纯消耗。模型仍然可以自己 memory_search。
+  const sessionBudget = Number.isFinite(o.injectSessionBudget) ? Math.max(0, Math.floor(o.injectSessionBudget)) : 0;
+  if (sessionBudget > 0 && spent >= sessionBudget) {
+    logHitSkip(workspace, dir, "budget", ` spent=${spent} limit=${sessionBudget}${dropsTail(drops)}`);
+    return null;
   }
-  lines.push(lbl2("inject.boundary"));
-  const text = lines.join("\n").trimEnd();
-  const ids = fresh.map((h) => h.id);
+  // [macro-fusion 0.6.49] 老条目放回：hitQuery 的排除名单是「本会话给过的永久拉黑」，
+  // 这里先把超出窗口的条目从名单里摘掉并写回盘，它们这一轮起又能进候选。
+  // 升级前注入、没盖轮次章的老账按「这一轮才给的」补章（一个窗口之后放回），不是永久拉黑。
+  const reinjectTurns = Number.isFinite(o.injectReinjectTurns) ? Math.max(0, Math.floor(o.injectReinjectTurns)) : INJECT_REINJECT_TURNS_DEF;
+  let released = 0;
+  if (reinjectTurns > 0 && seen.injected.length > 0) {
+    const round = Number.isFinite(seen.injectRound) ? seen.injectRound : 0;
+    let dirty = false;
+    const keep = [];
+    for (const id of seen.injected) {
+      const key = String(id);
+      const at = seen.injectSeenAt[key];
+      if (!Number.isFinite(at)) {
+        seen.injectSeenAt[key] = round;
+        dirty = true;
+        keep.push(id);
+        continue;
+      }
+      if (round - at <= reinjectTurns) keep.push(id);
+      else released += 1;
+    }
+    if (released > 0) {
+      seen.injected = keep;
+      dirty = true;
+    }
+    if (dirty) {
+      try {
+        writeSeenFile(workspace, sessionId, seen, dir);
+      } catch {
+      }
+    }
+  }
+  const fresh = hitQuery(db, workspace, sessionId, userText, o, dir);
+  if (fresh.length === 0) {
+    logHitSkip(workspace, dir, "empty", ` released=${released} reinject=${reinjectTurns}${dropsTail(drops)}`);
+    return null;
+  }
+  // [macro-fusion 0.6.60] 字面兜底不算证据：单字问句（「好」「嗯」）在 keywordHitScore 里
+  // 走 literalFallback，正文里恰好有那个字就能配上——真库实测「好」能配上两条、灌进 236 字
+  // （bench28），而这 236 字每轮都在历史里重新计费。这类命中一条 ≥2 字的问句词都没对上
+  // （evidence.n === 0），进上下文只会误导。标识符原样命中不算字面，n 按 1 记，照常放行。
+  const lexical = fresh.filter((h) => h.evidence && h.evidence.n > 0);
+  // [macro-fusion 0.6.72] 落选的第一种：只对上单字（字面兜底）。它们不是「分数不够」，
+  // 是根本没进分数比较——对策也不同（补两字以上的词，而不是调门槛或提重要度）。
+  for (const h of fresh) {
+    if (!(h.evidence && h.evidence.n > 0)) drops.push({ id: h.id, level: h.level, score: h.score, reason: "literal" });
+  }
+  if (lexical.length === 0) {
+    logHitSkip(workspace, dir, "literal", ` hits=${fresh.length}${dropsTail(drops)}`);
+    return null;
+  }
+  // [macro-fusion 0.6.40] 命中闸门：分数不到 injectFloor 的命中不注入。
+  // 病根是「有命中就注入」——keywordHitScore 没有任何下限，于是「跑一下测试」「继续」
+  // 这类问句也会把 0.30~0.42 分的条目正文搬进上下文，每条被注入的正文还会留在
+  // 历史里每轮重新计费。闸门只拦注入，不拦检索：被挡的条目仍是 memory_search 的候选，
+  // 模型要它可以自己搜——这就是「省 token 不削能力」。
+  // 被挡的条目不当成「已注入」（不写 seen、不加 hit_count）：下一轮问句真问到它时还能进来。
+  // 坏值的两种待遇见 resolveConfig 的注释：非数字回默认 0.45，负数夹成 0（显式关闸）。
+  const floor = Number.isFinite(o.injectFloor) ? Math.max(0, o.injectFloor) : INJECT_FLOOR_DEF;
+  // [macro-fusion 0.6.60] 问句下调：同一个 0.35，对祈使句正好、对问句偏高。
+  // 真库读数（bench30，floor 挡下时日志留 best=n/cover/share/score）：
+  //   问句 git push 在 pwsh 里卡住怎么办    best score 0.273  ← 该给
+  //   问句 记忆分层 fact lesson topic 怎么选 best score 0.289  ← 该给
+  //   问句 备份目录放哪里，怎么还原          best score 0.260  ← 该给
+  //   祈使 提交并推送                        best score 0.285  ← 不该给
+  // 分数分不开两类，**语气**分得开：问句里「沾到一点边」往往就是想问的那件事，祈使句里沾边就是噪声。
+  // 判据复用引擎既有的疑问框架抽取（stripQuestionFrame，0.2.170），不新增词表：剥得出框架词才算问句，
+  // 剥不出来（含「把这个参数改成 300」这类指令、「重新跑一遍」）照旧走原 floor。
+  const qRatio = Number.isFinite(o.injectQuestionFloor) ? Math.max(0, Math.min(1, o.injectQuestionFloor)) : INJECT_QUESTION_FLOOR_RATIO;
+  const asked = qRatio < 1 && stripQuestionFrame(String(userText ?? "")).stripped.length > 0;
+  const effFloor = asked ? floor * qRatio : floor;
+  // [macro-fusion 0.6.72] 落选的第二种：词面对上了（至少两条实词或一个标识符），
+  // 但分数不到这一轮的门槛。`asked` 那一档门槛是打过折的，记的是真用的那个数，
+  // 否则用户按 0.35 去算对不上账。
+  // 门槛比较只在这里做一次：先算出「线下那批」，记账与分流都用这一份——
+  // 两处各写一遍比较，就是「账上记 X 条、实际挡 Y 条」的老毛病。
+  const below = effFloor > 0 ? lexical.filter((h) => Number.isFinite(h.score) && h.score < effFloor) : [];
+  for (const h of below) drops.push({ id: h.id, level: h.level, score: h.score, reason: "floor" });
+  const belowSet = new Set(below);
+  let kept = below.length === 0 ? lexical : lexical.filter((h) => !belowSet.has(h));
+  const gated = lexical.length - kept.length;
+  if (kept.length === 0) {
+    // 挡下也把「差多远」留下：报被挡条目里分最高的那一条的证据读数（n/cover/share），
+    // 排查时不必复跑夹具就知道是词面没命中还是命中太泛。
+    let best = null;
+    for (const h of lexical) if (best === null || (Number.isFinite(h.score) ? h.score : 0) > (Number.isFinite(best.score) ? best.score : 0)) best = h;
+    const ev = best && best.evidence ? best.evidence : null;
+    const tail = ev ? ` best=${ev.n}/${ev.cover.toFixed(2)}/share=${ev.share.toFixed(2)} score=${Number.isFinite(best.score) ? best.score.toFixed(3) : "-"}` : "";
+    logHitSkip(workspace, dir, "floor", ` gated=${gated} floor=${effFloor.toFixed(2)}${asked ? " asked=1" : ""}${tail}${dropsTail(drops)}`);
+    return null;
+  }
+  // 闸 ②：同话题延续（0.6.44）。上一轮问句与本轮词面 Jaccard ≥ injectRepeatSim 时，
+  // 只放「比上一轮最好那条还明显更相关」的条目进来（分数 ≥ 上轮最高分 × boost）。
+  // 注意这不是「同话题就不注入」，是「同话题只注入新信息」：模型上一轮已经看过同一批，
+  // 这一轮再灌一遍相同强度的近邻就是白花。追问里真出现更贴题的条目仍照常进来。
+  const sim = Number.isFinite(o.injectRepeatSim) ? o.injectRepeatSim : INJECT_REPEAT_SIM_DEF;
+  const curTerms = injectTermsOf(userText);
+  let repeated = 0;
+  if (sim > 0 && sim <= 1 && curTerms.length >= INJECT_REPEAT_MIN_TERMS) {
+    const prevTerms = seen.lastQueryTerms;
+    const prevTop = Number.isFinite(seen.lastTopScore) ? seen.lastTopScore : 0;
+    if (prevTerms.length >= INJECT_REPEAT_MIN_TERMS && prevTop > 0 && termOverlapOf(prevTerms, curTerms) >= sim) {
+      const boost = Number.isFinite(o.injectRepeatBoost) && o.injectRepeatBoost >= 1 ? o.injectRepeatBoost : INJECT_REPEAT_BOOST_DEF;
+      const bar = Math.max(floor, prevTop * boost);
+      const before = kept.length;
+      // [macro-fusion 0.6.72] 落选的第三种：同话题抑制。这一批上一轮刚给过同一批，
+      // 再灌一遍是白花——但它也是最容易被误读成「这条记忆坏了」的那种落选，必须点名。
+      kept = kept.filter((h) => {
+        const ok = Number.isFinite(h.score) && h.score >= bar;
+        if (!ok) drops.push({ id: h.id, level: h.level, score: h.score, reason: "repeat" });
+        return ok;
+      });
+      repeated = before - kept.length;
+    }
+  }
+  if (kept.length === 0) {
+    // [macro-fusion 0.6.47] 闸挡下也要让账本往前走：旧写法只在「注入成功」时写
+    // lastQueryTerms / lastTopScore，于是同话题一旦被挡，下一轮仍拿「上一次成功注入那一轮」
+    // 的词面与最高分来比——门槛永远是那个 prevTop×1.3，话题不断就永远挡，整个会话从此静默
+    // 不再注入，日志每轮一行 reason=repeat，看着像闸在正常工作。
+    // 这里把「这一轮最好的候选」记成下一轮的基准：门槛跟着候选水平走，真出现更贴题的仍能进来。
+    try {
+      const after = readSeenFile(workspace, sessionId, dir);
+      after.lastQueryTerms = curTerms.slice(0, 60);
+      after.lastTopScore = Number.isFinite(fresh[0]?.score) ? fresh[0].score : 0;
+      writeSeenFile(workspace, sessionId, after, dir);
+    } catch {
+    }
+    logHitSkip(workspace, dir, "repeat", ` repeated=${repeated} sim=${sim} prevTop=${seen.lastTopScore}${dropsTail(drops)}`);
+    return null;
+  }
+  // [macro-fusion 0.6.73] 闸 ③：陪跑线（相对门槛）。闸②管的是「同一批再灌一遍」，这一道管的是
+  // 「名额被陪跑占了」：hitTopK 默认 2，每轮固定要两条；可第一名把手头这句问句解释掉之后，
+  // 第二名常常只是沾了同一个泛词——它过了 floor、分数看着也不低，灌进去却是纯噪声，
+  // 而那 200–400 字进了历史还要每一轮重新计费。
+  // 标定（14 句真实问句 × 12 条带关键词的条目，k=3 看前两名分数）：两候选的轮次只有两种形态——
+  // 第二名只沾到一个问句词时 top2/top1 = 0.04 / 0.08；两条都真相关时 0.71。0.04–0.08 与 0.71
+  // 之间是空的，所以 0.2 落在这条空带里：噪声一律砍，真相关一条不误伤。
+  // 与 floor 的分工：floor 是绝对门槛（够不够格），这一道是相对门槛（比第一名差多远）。
+  // 保底：第一名永远留下——闸③只砍第二名及以后，不会把一轮砍成空轮。
+  // 被砍的条目不当成「已注入」（不写 seen、不加 hit_count）：下一轮它成了第一名照常进来。
+  const marginRatio = Number.isFinite(o.injectMarginRatio) ? Math.max(0, Math.min(1, o.injectMarginRatio)) : INJECT_MARGIN_RATIO_DEF;
+  let marginCut = 0;
+  if (marginRatio > 0 && kept.length > 1) {
+    const top = Number.isFinite(kept[0].score) ? kept[0].score : 0;
+    if (top > 0) {
+      const bar = top * marginRatio;
+      const beforeMargin = kept.length;
+      kept = kept.filter((h, i) => {
+        if (i === 0) return true;
+        const ok = Number.isFinite(h.score) && h.score >= bar;
+        if (!ok) drops.push({ id: h.id, level: h.level, score: h.score, reason: "margin" });
+        return ok;
+      });
+      marginCut = beforeMargin - kept.length;
+    }
+  }
+  // [macro-fusion 0.6.72] 落选的第四种要在渲染之后才能算：这一轮的字数上限把排在后面
+  // 的几条挤掉了（`modes` 一格一条，长度就是真渲染出来的条数）。被挤掉的那几条不是「分数
+  // 不够」也不是「看过」——它只是排在这一轮后面，调大一点额度或把条目压短就能进来。
+  const pushCapped = (r) => {
+    for (const h of kept.slice(r.modes.length)) drops.push({ id: h.id, level: h.level, score: h.score, reason: "cap" });
+  };
+  let rendered = renderHitEntries(kept, o, userText);
+  // [macro-fusion 0.6.47] 骨架路径（单次上限小到连一条「像样的正文」都排不下）不再注入：
+  // 只灌一行标题加一句边界句，等于每轮白烧一次上下文；而且那条路上 modes 是空数组，
+  // 一条 id 都不会被记成「已注入」，下一轮把同一批再算一遍。跟「额度花光」同一个出口，
+  // 日志带 cap / spent / limit，看得清是哪一道上限卡住的。
+  if (kept.length > 0 && rendered.modes.length === 0) {
+    pushCapped(rendered);
+    logHitSkip(workspace, dir, "budget", ` cap=${Number.isFinite(o.injectMaxChars) ? o.injectMaxChars : 0} spent=${spent} limit=${sessionBudget}${dropsTail(drops)}`);
+    return null;
+  }
+  // [macro-fusion 0.6.47] 闸①过去只判「进门」不判「出门」：预算没花完、但只剩一点点的
+  // 那个回合仍会把整条注入照灌（injectMaxChars 默认 0 时连边都没有），一轮就能把上限顶穿
+  // 好几倍——「已花/上限」于是只是事后读数，用户调的旋钮等于摆设。这里补上出门那道：
+  // 本轮剩余额度就是本轮的硬上限，夹过之后连一条「像样的正文」都排不下，就整轮不注入
+  // （与「已经到顶」同一个出口，日志同样记 reason=budget，多带一个 remain）。
+  if (sessionBudget > 0 && rendered.text.length > sessionBudget - spent) {
+    const remain = sessionBudget - spent;
+    const clamped = renderHitEntries(kept, { ...o, injectMaxChars: remain }, userText);
+    if (clamped.modes.length === 0) {
+      pushCapped(clamped);
+      logHitSkip(workspace, dir, "budget", ` remain=${remain} spent=${spent} limit=${sessionBudget}${dropsTail(drops)}`);
+      return null;
+    }
+    rendered = clamped;
+  }
+  // [macro-fusion 0.6.72] 渲染定稿之后才数得清被挤掉的是谁（modes 的长度就是真进去的条数）。
+  pushCapped(rendered);
+  const text = rendered.text;
+  // [macro-fusion 0.6.47] 只标「真渲染出来的那几条」：预算把后面几条挤掉时（dropped>0），
+  // 旧写法照样把它们写进 seen、还照样 bumpHit——被挤掉的条目下一轮再也不出现，hit_count
+  // 却当它被用过，等于「悄悄消失」。modes 是一条一格的，长度正好等于真渲染出来的条数。
+  const shown = kept.slice(0, rendered.modes.length);
+  const ids = shown.map((h) => h.id);
   markInjected(workspace, sessionId, ids, dir);
-  for (const h of fresh) db.bumpHit(h.level, h.id);
-  return { text, injectedIds: ids };
+  for (const h of shown) db.bumpHit(h.level, h.id);
+  // 记账：累计字数 + 这一轮的词面与最高分（下一轮判同话题用）。
+  // 写盘失败不影响这一轮的注入——账少了只等于「下一轮判不准」，不该挡内容。
+  try {
+    const after = readSeenFile(workspace, sessionId, dir);
+    after.injectChars = spent + text.length;
+    after.lastQueryTerms = curTerms.slice(0, 60);
+    after.lastTopScore = Number.isFinite(kept[0].score) ? kept[0].score : 0;
+    // [macro-fusion 0.6.49] 给这一轮真渲染出来的条目盖轮次章：同一轮算同一轮，
+    // 下一轮判「隔了几轮」就看这个差值；超窗口的按 3 倍窗口清掉，账本不无限长。
+    if (reinjectTurns > 0) {
+      const nextRound = (Number.isFinite(after.injectRound) ? after.injectRound : 0) + 1;
+      const at = { ...after.injectSeenAt };
+      for (const h of shown) at[String(h.id)] = nextRound;
+      const keepTurns = Math.max(24, reinjectTurns * 3);
+      for (const id of Object.keys(at)) {
+        if (nextRound - at[id] > keepTurns) delete at[id];
+      }
+      after.injectRound = nextRound;
+      after.injectSeenAt = at;
+    }
+    writeSeenFile(workspace, sessionId, after, dir);
+  } catch {
+  }
+  return { text, injectedIds: ids, gated, picks: shown.map((h, i) => ({ id: h.id, level: h.level, chars: Number.isFinite(rendered.sizes?.[i]) ? rendered.sizes[i] : 0, mode: rendered.modes[i] ?? "full" })), drops, budget: { cap: o.injectMaxChars ?? 0, floor: effFloor, gated, chars: text.length, squeezed: rendered.squeezed, heads: rendered.heads, dropped: rendered.dropped, bodyMax: rendered.bodyMax ?? 0, bodyCut: rendered.bodyCut ?? 0, repeated, released, reinjectTurns, margin: marginCut, spent: spent + text.length, sessionBudget } };
 }
 
 // src/tools.ts
@@ -3930,12 +8938,112 @@ function coerceBoolean(raw) {
   if (typeof raw === "string") return ["true", "1", "yes", "y"].includes(raw.trim().toLowerCase());
   return false;
 }
+// [macro-memory 0.9.0] 可见性过滤：别人的 private 条目不该出现在检索结果里。
+// 集合由宿主在每次调用前算好、挂在 exec.visibility.hidden 上——meow 不认识 owner 表，
+// 也不该认识：它只负责「问一句这个 id 能不能看」，谁写的、给谁看，归上层的账本管。
+// ── [macro-memory 0.9.0 · PLAN §9 / P1-3] 三段召回 + RRF ──────────────────────────
+// 分三段：private 是「我这个 agent 的私事」、workspace 是「这个工作区的共同事实」、
+// global 是「跨工作区都成立」。三者的可比性不同——词法分的绝对刻度受池子大小与 idf 分布支配，
+// 把三种条目塞进一个池子排序，等于拿三把尺子量同一张桌子。RRF 只吃名次（1/(k+rank)），
+// 正是为「刻度不同、名次可比」准备的；k 沿用仓库里既有的 RRF 惯例 60。
+//
+// 三条硬纪律：
+//   ① 只有一段非空时一个字都不改（走原 rankForSearch）：单池旧行为逐位一致，
+//      既有四千多条断言多数是单 agent 单 scope，它们不该被这一刀吵醒；
+//   ② 融合后把分数归一化到「榜首 = 三段里最高的那个原始榜首分」，
+//      下游的 min_rel 比例、band 断崖、回执里印的分数就还是同一套量级，
+//      不必为了换个排序去动十处阈值；
+//   ③ 偏置只作用在本 agent 的 private 段（默认 ×1.3，private_boost: 0 关掉），
+//      而且是用权重乘 RRF 贡献、不是给最终分数再乘一遍——后者会随段数变化而变味。
+const SEG_RRF_K = 60;
+const SEG_PRIVATE_BOOST = 1.3;
+
+function scopeBookOf(exec) {
+  const book = exec?.visibility?.scopes;
+  if (!book || typeof book.get !== "function" || typeof book.size !== "number" || book.size === 0) return null;
+  return book;
+}
+
+// 账本里存 8 位短 id，层表行 id 是「短 id + '-' + 32 位」——所以按前缀认（与 isHidden 同一个坑）。
+function scopeOfRow(id, book) {
+  if (!book) return "workspace";
+  const key = String(id);
+  const hit = book.get(key);
+  if (hit) return hit;
+  for (const [short, scope] of book) {
+    if (key.startsWith(String(short))) return scope;
+  }
+  return "workspace";
+}
+
+function privateBoostOf(parsed) {
+  const raw = parsed?.private_boost;
+  if (raw === void 0 || raw === null || raw === "") return SEG_PRIVATE_BOOST;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0 || n > 10) return SEG_PRIVATE_BOOST;
+  return n;
+}
+
+async function rankScoped(query, docs, opts) {
+  const book = opts.scopes;
+  // [macro-memory 0.17.0 · W3] `expose` 必须跟着 `pass` 走：三段召回是「分段各打一次分再融合」，
+  // 每一段都是一次独立的 rankForSearch——pass 里漏一个键，关掉开关时分段路和单段路会给出
+  // 两种回执形状（那种「只在某条路上生不生效」的开关，本仓 0.2.154 的 MEOW_DENSE 已吃过一次）。
+  const pass = { k: opts.k, explain: opts.explain, bandKeep: opts.bandKeep, expose: opts.expose };
+  if (opts.on === false || book === null || docs.length <= 1) return rankForSearch(query, docs, pass);
+  const bySeg = { personal: [], workspace: [], global: [] };
+  for (const d of docs) {
+    const scope = scopeOfRow(d?.id, book);
+    bySeg[scope === "private" ? "personal" : scope === "global" ? "global" : "workspace"].push(d);
+  }
+  const live = ["personal", "workspace", "global"].filter((s) => bySeg[s].length > 0);
+  if (live.length <= 1) return rankForSearch(query, docs, pass);
+  const per = {};
+  for (const seg of live) per[seg] = await rankForSearch(query, bySeg[seg], { ...pass, k: bySeg[seg].length });
+  const boost = Number.isFinite(opts.boost) && opts.boost >= 0 ? opts.boost : SEG_PRIVATE_BOOST;
+  const fused = new Map();
+  for (const seg of live) {
+    const weight = seg === "personal" ? boost : 1;
+    const list = per[seg];
+    for (let i = 0; i < list.length; i++) {
+      const h = list[i];
+      const key = String(h.id);
+      const add = weight / (SEG_RRF_K + i + 1);
+      const cur = fused.get(key);
+      if (cur) { cur.rrf += add; cur.segs.push(seg); continue; }
+      fused.set(key, { hit: h, rrf: add, seg, segs: [seg] });
+    }
+  }
+  const list = [...fused.values()].sort((a, b) => (b.rrf - a.rrf) || (Number(b.hit?.score ?? 0) - Number(a.hit?.score ?? 0)));
+  const head = list[0];
+  const rrf0 = head && head.rrf > 0 ? head.rrf : 0;
+  if (rrf0 <= 0) return list.map((x) => ({ ...x.hit }));
+  const rawTop = Math.max(0, ...live.map((seg) => Number(per[seg][0]?.score ?? 0)));
+  const top = rawTop > 0 ? rawTop : 1;
+  return list.map((x) => ({ ...x.hit, score: (top * x.rrf) / rrf0 }));
+}
+
+function hiddenOf(exec) {
+  const s = exec?.visibility?.hidden;
+  return s && typeof s.has === "function" && s.size > 0 ? s : null;
+}
+// 账本里存的是 8 位短 id（memory_remember 回执里那个），层表里的行 id 是「短 id + '-' + 32 位」。
+// 直接 has() 永远不命中，所以按前缀认——集合通常几十条，逐行比几个前缀比查表便宜。
+function isHidden(set, id) {
+  if (set === null || set === void 0) return false;
+  const s = String(id);
+  if (set.has(s)) return true;
+  for (const h of set) if (s.startsWith(String(h))) return true;
+  return false;
+}
 function filterSearchable(rows, opts) {
   return rows.filter((r) => {
     if (opts.project && opts.project.length > 0 && !opts.project.some((p) => projectCovers(r.project, p))) return false;
     const statuses = opts.status?.filter((s) => s !== "all") ?? [];
     if (statuses.length > 0 && !statuses.includes(r.status)) return false;
     if (opts.days && Date.now() - r.created_at > opts.days * 864e5) return false;
+    // [macro-memory 0.9.0] 别人的 private：一行都不进候选池，也就不会被 top-k 占位。
+    if (isHidden(opts.hidden, r.id)) return false;
     return true;
   });
 }
@@ -4044,6 +9152,124 @@ function tokenDiff(a, b) {
   if (mineD.length > 0 && theirsD.length > 0) return { kind: "\u65E5\u671F", mine: mineD, theirs: theirsD };
   return null;
 }
+// [macro-memory 0.19.0 · F41] 版本并存：0.18.0 与 0.19.0 两段记录逐字只差几个字符，similarity 轻松过 0.8，
+// 合并就把旧版本那段「当时怎么想、读数多少」顶掉——留底表只保 3 版，检索也翻不回来。
+// 判据只认硬事实：两边都写了版本号、且不是同一组 → 不合并，各存一条（旧条目继续 active）。
+// [macro-fusion 0.2.49] 被流水线静默丢掉的字段必须点名。文案放在工具字面量外面：这些字每轮都随
+// schema 发给模型，probe-toolsize 量的正是这份字节，不是「代码总行数」。
+function updateDropped(parsed, found, importanceRaw) {
+  const has = (k) => parsed[k] !== void 0 && parsed[k] !== null;
+  const dropped = [];
+  if (has("content") && !(typeof parsed.content === "string" && parsed.content.trim())) {
+    dropped.push("content（给的是空串——整段替换会把它清空，所以这次没动它）");
+  }
+  if (has("status") && !["active", "archived", "stale"].includes(parsed.status)) {
+    dropped.push(`status（${String(parsed.status)} 不在 active/stale/archived 里）`);
+  }
+  if (has("importance") && importanceRaw === void 0) {
+    dropped.push(`importance（${String(parsed.importance)} 不是数字）`);
+  }
+  if (has("goal") && found.level !== "topic") {
+    dropped.push(`goal（只有 topic 层有目标句，这条是 ${found.level}）`);
+  }
+  if (has("project") && !(typeof parsed.project === "string" && (found.level === "project" || found.level === "fact" || found.level === "lesson" || found.level === "rules" || found.level === "topic"))) {
+    dropped.push(`project（${found.level} 层不接受项目归属）`);
+  }
+  if (has("keywords") && normalizeKeywords(parsed.keywords).length === 0) {
+    dropped.push("keywords（归一后是空列表——传空数组等于「不改」，要清空请传有意义的新词）");
+  }
+  return dropped;
+}
+// [macro-fusion 0.19.0 · F44] 就地改也会撞版本：`memory_update` 是提示词最常引导的写法，把
+// `版本 0.18.0：…` 整段换成 0.19.0，旧版那段当场消失——F41 只挡住了 remember 的合并路径。
+// 规则同一条硬事实、但判据更窄：只认带「版本/版/v」标记的三段式版本号（`0.2.135 交付态`
+// 这种状态快照不算——照它拦会打断取代链/冲突雷达/状态降权三条路）。命中就不覆盖，新版本另建一条。
+// 放在工具字面量外面：这段逻辑若写在 execute 里，会把整字面量顶过体积粗胖线。
+function versionSplitUpdate(db, found, patch, sessionId) {
+  if (typeof patch.content !== "string" || !labelVersionsDiffer(found.row.content, patch.content)) return null;
+  const row = db.insert({
+    level: found.level,
+    content: patch.content,
+    project: patch.project !== void 0 ? patch.project : found.row.project,
+    subcategory: found.row.subcategory,
+    goal: patch.goal !== void 0 ? patch.goal : found.row.goal,
+    importance: patch.importance !== void 0 ? patch.importance : found.row.importance,
+    corrected: found.row.corrected,
+    keywords: patch.keywords !== void 0 ? patch.keywords : found.row.keywords,
+    source_session: sessionId
+  });
+  const old8 = String(found.row.id).slice(0, 8);
+  const new8 = String(row.id).slice(0, 8);
+  const fromV = [...semverTokens(found.row.content)].join("/");
+  const toV = [...semverTokens(patch.content)].join("/");
+  return {
+    id: row.id,
+    note: `版本并存：没有覆盖 ${found.level} ${old8}（它写 ${fromV}），新版本 ${toV} 另存为 ${new8}——按「历史版本不覆写」，旧条一字未动、两条都在库里；读 ${old8} 能看到「版本沿革」把 ${new8} 串出来。真要就地改旧条，先把两边的版本号写成同一个。`
+  };
+}
+// [macro-fusion 0.19.0 · F44] 只认「带版本标记」的三段式版本号：`版本 0.18.0` / `0.18.0 版` / `v0.18.0`。
+// 为什么不复用 semverTokens：它把 `0.2.135` 这种交付态快照也算版本，于是普通的「把状态改成新数」
+// 会被误判成版本迭代——取代链、冲突雷达、状态降权三条路都会被截断（probe-fusion 的 RL/RM/RP 十二红）。
+function versionLabelTokens(text) {
+  const out = new Set();
+  for (const m of String(text).matchAll(/(?:版本|版|ver\.?|v)\s*(\d+\.\d+\.\d+)|(\d+\.\d+\.\d+)\s*版/gi)) {
+    out.add(m[1] ?? m[2]);
+  }
+  return out;
+}
+function labelVersionsDiffer(a, b) {
+  const va = versionLabelTokens(a);
+  const vb = versionLabelTokens(b);
+  if (va.size === 0 || vb.size === 0) return false;
+  for (const v of va) if (!vb.has(v)) return true;
+  for (const v of vb) if (!va.has(v)) return true;
+  return false;
+}
+function versionsDiffer(a, b) {  const va = semverTokens(a);
+  const vb = semverTokens(b);
+  if (va.size === 0 || vb.size === 0) return false;
+  for (const v of va) if (!vb.has(v)) return true;
+  for (const v of vb) if (!va.has(v)) return true;
+  return false;
+}
+// 只认「三段式」版本号：factTokens 的 VERSION_TOKEN 是 \d+\.\d+，会把 0.4762 这种读数也当版本。
+// 读数变了不该挡住去重，版本号变了才该各存一条——差别就在有没有第三段。
+function semverTokens(text) {
+  const out = /* @__PURE__ */ new Set();
+  for (const v of factTokens(text).versions) if (/^\d+\.\d+\.\d+$/.test(v)) out.add(v);
+  return out;
+}
+// [macro-memory 0.19.0 · F43] 版本沿革：F41 让不同版本的记录各存一条，但「读一条时看不见旁边还有几版」——
+// 想回溯的人得先搜到另一条才知道它存在。读路径补一行「版本沿革」：同层、同项目、各自正文各带一个三段式
+// 版本号的条目，按版本号升序排开（含本条），一条都没有就整行不出现。
+// 只在「本条自己带版本号」时才列：读一条普通经验不该被版本列表打扰。
+function versionSiblings(db, row) {
+  const project = String(row.project ?? "").trim();
+  if (!project) return [];
+  let rows;
+  try {
+    rows = db.list(row.level, {});
+  } catch {
+    return [];
+  }
+  const seen = new Set();
+  const out = [];
+  for (const r of rows) {
+    if (r.status === "archived") continue;
+    if (String(r.project ?? "").trim() !== project) continue;
+    const vs = [...semverTokens(String(r.content ?? "") + " " + String(r.title ?? ""))];
+    if (vs.length !== 1) continue;
+    const v = parseSemver(vs[0]);
+    if (v === null) continue;
+    if (seen.has(vs[0])) continue;
+    seen.add(vs[0]);
+    out.push({ id: r.id, version: vs[0], title: r.title ?? "", self: r.id === row.id, num: v });
+  }
+  if (out.length < 2) return [];
+  if (!out.some((x) => x.self)) return [];
+  out.sort((a, b) => cmpSemver(a.num, b.num));
+  return out.map((x) => ({ id: x.id, version: x.version, title: x.title, self: x.self }));
+}
 function conflictCandidates(rows, content, project, limit = CONFLICT_MAX) {
   const mine = factTokens(content);
   const proj = typeof project === "string" ? project.trim() : "";
@@ -4128,6 +9354,48 @@ function foldNearDupes(hits, byId) {
 // 现在合并只做加法：关键词取并集、归属冲突不动、内容变短且非逐字默认不换（overwrite: true 才换），
 // 回执逐项说清「并了什么、换了什么、为什么没换」。
 // 这段故意放在工具字面量外面：probe-toolsize 按源码切片量字面量体积，说明书式的长句不该算进膨胀。
+// [macro-memory 0.19.0 · PLAN-HISTORY] 合并会**换掉正文**（M4 的 overwrite、M5 的变长），
+// 而旧正文是「这个项目当时怎么说的」——版本迭代期最贵的就是它。所以换之前先留底：
+// 一是库里的 `memory_revisions` 就是干这个的（`memory_update(restore:N)` 读它），
+// 二是留底失败绝不许挡住写入（留底是保险，不是前置条件）。
+const REVISION_TABLE = "memory_revisions";
+const REVISION_KEEP = 3;
+function ensureRevisionTable(db) {
+  db.p(`CREATE TABLE IF NOT EXISTS ${REVISION_TABLE} (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  memory_id TEXT NOT NULL,
+  level TEXT,
+  title TEXT,
+  content TEXT NOT NULL,
+  reason TEXT,
+  saved_at INTEGER NOT NULL
+)`).run();
+  db.p(`CREATE INDEX IF NOT EXISTS ${REVISION_TABLE}_memory_id ON ${REVISION_TABLE}(memory_id)`).run();
+}
+function saveRevisionRow(db, row) {
+  const want = String(row?.id ?? "").trim();
+  const body = String(row?.content ?? "");
+  if (want === "" || body === "") return 0;
+  ensureRevisionTable(db);
+  const newest = db.p(`SELECT content FROM ${REVISION_TABLE} WHERE memory_id = ? ORDER BY id DESC LIMIT 1`).get(want);
+  if (newest && String(newest.content ?? "") === body) {
+    const same = db.p(`SELECT COUNT(*) AS n FROM ${REVISION_TABLE} WHERE memory_id = ?`).get(want);
+    return Number(same?.n ?? 0);
+  }
+  db.p(`INSERT INTO ${REVISION_TABLE} (memory_id, level, title, content, reason, saved_at) VALUES (?,?,?,?,?,?)`).run(
+    want,
+    String(row?.level ?? ""),
+    String(row?.title ?? ""),
+    body,
+    String(row?.reason ?? ""),
+    Date.now(),
+  );
+  db.p(
+    `DELETE FROM ${REVISION_TABLE} WHERE memory_id = ? AND id NOT IN (SELECT id FROM ${REVISION_TABLE} WHERE memory_id = ? ORDER BY id DESC LIMIT ${REVISION_KEEP})`,
+  ).run(want, want);
+  const kept = db.p(`SELECT COUNT(*) AS n FROM ${REVISION_TABLE} WHERE memory_id = ?`).get(want);
+  return Number(kept?.n ?? 0);
+}
 function applyMerge(db, level, merged, asked) {
   const kwOld = Array.isArray(merged.keywords) ? merged.keywords : [];
   const kwUnion = [];
@@ -4150,6 +9418,14 @@ function applyMerge(db, level, merged, asked) {
   if (asked.subcategory && level === "project") patch.subcategory = asked.subcategory;
   if (asked.goal && level === "topic") patch.goal = asked.goal;
   if (level === "lesson" && asked.corrected) patch.corrected = 1;
+  let revKept = 0;
+  if (!holdContent && patch.content !== oldContent) {
+    try {
+      revKept = saveRevisionRow(db, { id: merged.id, level, title: merged.title, content: oldContent, reason: "merge-overwrite" });
+    } catch {
+      revKept = 0;
+    }
+  }
   db.update(level, merged.id, patch);
   const parts = [];
   parts.push(kwAdded.length > 0
@@ -4162,12 +9438,26 @@ function applyMerge(db, level, merged, asked) {
     parts.push(`内容按这次给的存（与旧条目 ${oldContent.length} 字基本逐字相同）`);
   } else {
     parts.push(`内容已替换（${oldContent.length} 字 → ${asked.content.length} 字，重复度 ${Math.round(sim * 100)}%）`);
+    if (revKept > 0) {
+      parts.push(`旧正文留底了（能退 ${revKept} 版：memory_update(restore:1) 就是它）`);
+    } else {
+      parts.push("旧正文这次没留成底（留底表写不进去），要保留旧说法就先把旧正文抄一份");
+    }
   }
   if (projKept) {
     parts.push(`归属没改：这条原属「${projOld}」，这次给的是「${asked.project}」——合并不会搬走归属，要换归属请先归档再重写`);
   }
   return `这条并进了已有条目 ${merged.id.slice(0, 8)}（内容重复度 ≥${Math.round(DEDUP_THRESHOLD * 100)}%）：${parts.join("；")}。这是「合并」，不是「新写一条」。`;
 }
+// [macro-fusion 0.9.0] 回执原来只印 `id.slice(0, 8)`。那 8 位是 base36 时间戳前缀，
+//   精度 36 ms——两条记忆在同一窗口里写入，前 8 位一模一样（同一个坑在
+//   lib/macro/defs/remember.js:47 已经踩过一次，那里只是「取代」功能认错人；
+//   这里更贵：融合层靠回执认 id 去记归属账，撞了就是后写的那条把前一条的
+//   owner/scope 覆盖掉）。Windows 上每条写入跨毫秒、撞不上；Linux CI 上连写三条
+//   落在同一窗口，probe-share 的 S5 就把 soul/rules 读成了最后一次写的 global。
+//   印完整 id：多 26 个字符，换来「这个 id 一定指得回那一条」。
+//   注：这段注释故意放在 factory 外面——tools/probe-toolsize.mjs 量的「schema」
+//   包含 output 对象里的 render 实现，注释写在里面会把体积算进去（多 746 B）。
 function rememberTool(dir) {
   return {
     name: "memory_remember",
@@ -4214,7 +9504,8 @@ function rememberTool(dir) {
         const kw = Array.isArray(v.keywords) && v.keywords.length > 0 ? `关键词：${v.keywords.join(" / ")}。` : "";
         const proj = typeof v.project === "string" ? `项目：${v.project}。` : "";
         const head = v.merged ? "✅ 已合并到已有条目" : "✅ 记忆已写入";
-        const base = `${head}（${String(v.level ?? "fact")}${typeof v.id === "string" ? `，id=${v.id.slice(0, 8)}` : ""}）。`;
+        // [macro-fusion 0.9.0] 印完整 id（不是 slice(0,8)）：为什么必须完整，见 rememberTool 上方的注释。
+        const base = `${head}（${String(v.level ?? "fact")}${typeof v.id === "string" ? `，id=${v.id}` : ""}）。`;
         const note = typeof v.note === "string" && v.note.trim() ? v.note.trim() : "";
         if (note.length === 0) {
           return [{ type: "text", text: `${base}${proj}${kw}无需重复调用本工具。` }];
@@ -4280,8 +9571,13 @@ function rememberTool(dir) {
       if (project && !isGlobalProject(project) && !project.includes(",")) setCurrentProject(workspace, source_session ?? "unknown", project, dir);
       const existing = db.list(level, { status: "active" });
       let merged;
+      let versionKept = null;
       for (const r of existing) {
         if (similarity(r.content, content) >= DEDUP_THRESHOLD) {
+          if (versionsDiffer(r.content, content)) {
+            versionKept = r;
+            continue;
+          }
           merged = r;
           break;
         }
@@ -4315,6 +9611,9 @@ function rememberTool(dir) {
       markWritten(workspace, source_session ?? "unknown", [row.id], dir);
       const crossNote = crossLevelNote(crossLevelDupe(db, level, content), db);
       const conflictNote = conflictWarn(conflictCandidates(existing, content, project), db);
+      const versionNote = versionKept === null
+        ? ""
+        : `版本并存：与 ${uniqueShortId(db, level, versionKept.id)} 内容相近，但版本号不同（它写 ${[...semverTokens(versionKept.content)].join("/")}，这条写 ${[...semverTokens(content)].join("/")}）——按「历史版本不覆写」各存一条，两条都还在库里。`;
       return {
         ok: true,
         id: row.id,
@@ -4323,7 +9622,7 @@ function rememberTool(dir) {
         keywords: row.keywords,
         ...row.project ? { project: row.project } : {},
         dropped,
-        note: noteOf([crossNote, conflictNote].filter((s) => s.length > 0).join("\n"))
+        note: noteOf([versionNote, crossNote, conflictNote].filter((s) => s.length > 0).join("\n"))
       };
     },
     presentCall(args) {
@@ -4415,7 +9714,12 @@ function timelineLine(hits, query) {
   const more = order.length > shown.length ? ` \u00B7 \u2026\u53E6\u6709 ${String(order.length - shown.length)} \u6761` : "";
   return `\u65F6\u95F4\u8F74\uFF08\u4ECE\u65E9\u5230\u665A\uFF09\uFF1A${shown.map((x) => `[${String(x.i + 1)}] ${x.day}`).join(" \u00B7 ")}${more}`;
 }
-function searchTool(dir) {
+// [macro-memory 0.17.0 · W3] 第三参 `view` 是「读部署配置」的闭包，默认 undefined。
+// `searchTool` 本身不在 `applyInner` 的闭包里，拿不到 `resolvedView`；把它作为参数传进来，
+// 工厂就还是零外部依赖的（探针能亲手造一个 `{ bandExpose: false }` 来验开关）。
+// 默认 `undefined` 时的行为 = 开关开着（`undefined?.bandExpose !== false` → true），
+// 与 0.16.0 之前逐位相同，老调用点不改也不会变瘦。
+function searchTool(dir, view) {
   return {
     name: "memory_search",
     description: T("memory_search.description"),
@@ -4470,8 +9774,12 @@ function searchTool(dir) {
                 day: { type: "string", description: T("memory_search.out.hits.day") },
                 context: { type: "object", description: T("memory_search.out.hits.context") },
                 keywords: { type: "array", items: { type: "string" }, description: T("memory_search.out.hits.keywords") },
+                matched: { type: "array", items: { type: "string" } },
+                // [macro-memory 0.19.0 · W5 F4] 否定面标记（只在真降权时出现）。
+                negated: { type: "boolean" },
                 project: { type: "string", description: T("memory_search.out.hits.project") },
                 score: { type: "number" },
+                band: { type: "string", enum: ["\u5F3A", "\u4E2D", "\u5F31"] },
                 updated_at: { type: "number", description: T("memory_search.out.hits.updated_at") },
                 explain: {
                   type: "object",
@@ -4525,7 +9833,11 @@ function searchTool(dir) {
           const proj = `${projectLabel(h.project)} : ${String(h.level ?? "")}`;
           const rel = relativeTime(h.updated_at ?? null);
           const day = h.day ? ` \u00B7 ${h.day}` : "";
-          lines.push(`[${String(hi + 1)}] [${proj}] [${String(h.id ?? "")}] [${rel}${day}] \u5173\u4E8E\uFF1A${about}`);
+          // [0.9.2 W1] 缺档不加；入参是档号。
+          const bandTag = bandLabelOf(h._band) === "" ? "" : ` \u00B7 ${bandLabelOf(h._band)}`;
+          lines.push(`[${String(hi + 1)}] [${proj}${bandTag}] [${String(h.id ?? "")}] [${rel}${day}] \u5173\u4E8E\uFF1A${about}`);
+          // [0.19.0 F5] 命中词：引擎现算，一个都没对上就不印（靠关联进来的条目词面本来就不沾）。
+          if (Array.isArray(h.matched) && h.matched.length > 0) lines.push(`  \u547D\u4E2D\u8BCD\uFF1A${h.matched.join("\u3001")}`);
           const ctx = h.context ?? null;
           if (ctx !== null) for (const it of ctx.before ?? []) {
             const ln = ctxLine("\u2191", it);
@@ -4618,7 +9930,10 @@ function searchTool(dir) {
         if (statusList.length > 1) return db.list(lv);
         return db.listSearchable(lv);
       });
-      const docFor = (r) => ({ id: r.id, level: r.level, title: r.title, content: r.content, keywords: r.keywords, importance: r.importance, created_at: r.created_at, updated_at: r.updated_at, last_accessed_at: r.last_accessed_at, status: r.status });
+      // [macro-fusion 0.6.35] 文档对象不再是每问现造一只：内容没变就复用上一只（`stableDocFor`），
+      // 整表逐引用没变就把上一只数组还回去（`stableDocs`，在下方 `filtered.map` 处包一层）。
+      // 字段与顺序与老 `docFor` 一字不差——判分口径一位不动，动的只是「哪一只对象」。
+      const docFor = stableDocFor;
       // [macro-fusion 0.2.171] 历史可查：问句里点了名（版本号 / 路径 / 短 id / commit），这个名字
       // 只活在已过期的条目里 —— 那就把它翻出来，并标明已过期。只并「点了名的那几条」，
       // 所以 listSearchable 的口径一个字不动（主人拍板：其他类别过时不默认检索），
@@ -4654,18 +9969,77 @@ function searchTool(dir) {
           }
         }
       }
-      const filtered = filterSearchable(rows, { project, status, days });
+      const filtered = filterSearchable(rows, { project, status, days, hidden: hiddenOf(exec) });
       const byId = new Map(filtered.map((r) => [r.id, r]));
-      const docs = filtered.map(docFor);
+      // [macro-fusion 0.6.36] 一趟做完「行 → 文档对象 → 就地换格 → 盖签名版本章」（`stableDocsOf`）：
+      // 不再有 `filtered.map(docFor)` 那只中间数组，也不再让 `indexSignature` 回头逐条比字段。
+      const docs = stableDocsOf(filtered);
       // [macro-fusion 0.2.154] 稠密能上就上：模型 / 依赖缺一个立刻退回词法，
       // 答案与 0.2.153 逐位相同（这条由 probe-cost 的 C5 快照守着）。
       // [macro-fusion 0.2.167] band_keep：默认按置信档收口（0.2.165 的刀），
       // 但收了几条必须报得出来（见下面 bandNote），并且要有一个显式出口能关掉它。
       const bandKeep = parsed.band_keep !== false;
-      const ranked = await rankForSearch(query, docs, { k: docs.length, explain, bandKeep });
+      // [macro-memory 0.9.0 · P1-3] 三段召回：有分段账就分三段各自打分再 RRF 融合；
+      // 没有（老库 / 单 agent / rrf:false）就走原来那一句——两条路径只差这一次调用。
+      // [macro-memory 0.17.0 · W3] `expose`：档位露出的独立回滚面。开关读的是**部署配置**
+      // （`view?.()`，由 apply 那边塞进来的闭包），不是调用参数——它属于部署形态，
+      // 不该由某一次检索的入参决定。只影响「回执里说不说强/中/弱」，不影响排序（见 bandize 首段）。
+      //
+      // 这里为什么是 `view?.()` 而不是 `resolvedView`：`searchTool(dir)` 是**独立的工厂函数**，
+      // 不在 `applyInner` 的闭包里——直接写 `resolvedView` 会 ReferenceError（探针一起就炸）。
+      // 用第三参把「读配置」这件事传进来，工厂本身仍然零外部依赖，探针可以自己造一个假 view。
+      const expose = view?.()?.bandExpose !== false;
+      // [macro-memory 0.19.0 · W5 F5] 命中词的露出口径与档位一致：只决定「说不说」，不参与打分。
+      const showHitWords = view?.()?.hitWords !== false;
+      // [macro-memory 0.17.0 · W3] 空手判定的行为开关（默认关）。语义只有一条：
+      // **它决定「这一问要不要当场判空」，不决定「怎么描述判空」**——关着时照旧把候选全端出去，
+      // 开时多一道绝对分线的闸。阈值不是拍脑袋定的，是实测出来的（见下方 EMPTY_GUARD_FLOOR 的注释）。
+      const emptyGuardOn = view?.()?.emptyGuard === true;
+      const ranked = await rankScoped(query, docs, {
+        k: docs.length,
+        explain,
+        bandKeep,
+        expose,
+        scopes: scopeBookOf(exec),
+        boost: privateBoostOf(parsed),
+        on: parsed.rrf !== false,
+        // [macro-memory 0.19.0 · W5 F5] 会话上下文两段式：`search` 里读 `opts.context`。
+        // 关掉 `contextExpand` 时逐位退回单段路（那是这条的能力回滚面，不是性能开关）。
+        // `MEOW_CONTEXT=0` 是探针隔离阀（见 `search()` 里同一句注释），与用户开关并列。
+        context: process.env.MEOW_CONTEXT !== "0" && view?.()?.contextExpand !== false,
+        contextWindow: Number.isFinite(view?.()?.contextWindow) ? view().contextWindow : void 0,
+        // [macro-fusion 0.19.0 · F48] 第二跳发起器：出厂在这个出口上开着（`Meow.search` 自己的默认是关，
+        // 见 `search()` 顶那段——那批「两档逐位相同」的判据要拿裸引擎对照）。`MEOW_HOP2=0` 是回滚面，
+        // 与 `MEOW_CONTEXT=0` 同一个用法；`hop2W` 也跟着这里给，探针要量 0.15 以外的档时直接传参。
+        hop2: process.env.MEOW_HOP2 !== "0"
+      });
+      // [rerank 0.21.0 · F56] 可选重排通道：先词法把候选收出来，再只对前 `RERANK_POOL` 条打一遍
+      // cross-encoder 分（「问句 × 候选」逐对）。放在闸门/否定/地板之前，是因为后面那几步都读分数——
+      // 重排必须先把分数定下来，否则「答得上这句问」的那条进不了地板线，标记就成了空话。
+      // 没有 provider、provider 说没就绪、或 provider 抛错：一个字都不改（probe-rerank R1 守着这一条）。
+      if (RERANK_PROVIDER !== null && ranked.length > 1) {
+        try {
+          const pool = ranked.slice(0, RERANK_POOL);
+          const got = await RERANK_PROVIDER({ query, docs, hits: pool });
+          const applied = got && got.scores
+            ? crossRerank(pool, docs, query, { rerank: true, rerankWeight: got.weight, rerankScores: got.scores })
+            : 0;
+          if (applied > 0) sortByBandThenNew(ranked);
+        } catch (err) {
+          RERANK_LAST_ERROR = String(err && err.message ? err.message : err);
+        }
+      }
       // [macro-fusion 0.2.155] 闸门在排序之后、裁剪之前：命中长得像，不等于问的是库里的事。
       const gate = await denseGate(query, docs, { k: docs.length, explain });
       if (gate.fired) ranked.length = 0;
+      // [macro-memory 0.19.0 · W5 F4] 否定识别：命中词前面挂着否定词的那条，分数乘 NEGATION_DAMPEN
+      // 并就地重排。插在这里（分数地板 / 去重保留 / 最终顺序之前）是刻意的——只改回执字段
+      // 等于「标了但没降权」：读者看到的先后不变，标记就成了一句空话。
+      // 开关 `negationBoost`（默认开）：关掉即逐位退回 0.18.0 的顺序与回执形状。
+      const negationOn = view?.()?.negationBoost !== false;
+      // 判据与纯函数层共用 `applyNegationDamp` / `sortByScoreThenNew`（见 L1929 那段的理由）：
+      // 同一份逻辑两个出口，bench 量到的就是这里跑到的。
+      if (negationOn && applyNegationDamp(ranked, query, docs, { on: true }) > 0) sortByScoreThenNew(ranked);
       const topScore = ranked.length > 0 ? ranked[0].score : 0;
       const aboveFloor = minRel > 0 && topScore > 0 ? ranked.filter((h, i) => i === 0 || h.score >= topScore * minRel) : ranked;
       // [macro-fusion 0.2.143] 裁之前先问一句「被裁的是不是榜上某条的接手者」——是就提上来。
@@ -4716,7 +10090,9 @@ function searchTool(dir) {
         for (const h of hits) db.bumpHit(h.level, h.id);
         markSearched(workspace, sessionId ?? "unknown", hits.map((h) => h.id), dir);
       }
-      const reordered = [...hits].sort((a, b) => (b.score - a.score) || ((b.updated_at ?? 0) - (a.updated_at ?? 0)));
+      // [macro-fusion 0.19.0 · F35] 与 `sortByScoreThenNew` 同口径（分数 → 更新时间 → id）：少了 id 这级，
+      // 并列名次就由语料插入顺序决定，工具层与纯函数层会给出两套前十。
+      const reordered = sortByScoreThenNew([...hits]);
       // [macro-fusion 0.2.123] context=N：给每条命中带上同层相邻的 N 条（默认 0，一个字节都不多花）
       const ctxSpan = Math.min(3, Math.max(0, Math.trunc(Number(parsed.context ?? 0)) || 0));
       const ctxMap = ctxSpan > 0 ? db.adjacentWindows(reordered.map((h) => ({ level: h.level, id: h.id })), ctxSpan) : null;
@@ -4724,7 +10100,35 @@ function searchTool(dir) {
       const explicitLevels = typeof parsed.level === "string" && parsed.level.trim().length > 0;
       // [macro-fusion 0.2.51] 显式给了合法层却零命中，也是「只在某几层里查」——不说明就会被读成「库里没有」。
       const scopeNote = hits.length === 0 && levelValid.length > 0 ? `这次只在 ${levelValid.join(" / ")} 层里查了，零命中：别的层就算有同关键词也看不到——要全层查就去掉 level 参数（默认 fact / lesson / topic / rules）。` : "";
-      const plain = hits.length === 0 && !explicitLevels && !statusDead && !gate.fired ? `${BASE_NOTE}\u672C\u6B21\u96F6\u547D\u4E2D\uFF1A\u9ED8\u8BA4\u68C0\u7D22\u8303\u56F4\u662F fact/lesson/topic/rules/user\uFF0Csoul \u4E0E project \u5C42\u4E0D\u53C2\u4E0E\u5173\u952E\u8BCD\u68C0\u7D22\uFF08\u8981\u67E5\u5B83\u4EEC\u8BF7\u663E\u5F0F\u4F20 level\uFF0C\u5982 {"level":"project"}\uFF09\uFF1B\u82E5\u8BB0\u5FC6\u5E93\u521A\u542F\u7528\uFF0C\u4E5F\u53EF\u80FD\u786E\u5B9E\u8FD8\u6CA1\u6709\u53EF\u68C0\u7D22\u7684\u8BB0\u5FC6\u3002` : BASE_NOTE;
+      // [macro-memory 0.9.2 · W1] 三种「不知道」：先把空手分成哪一路，再决定 plain 该说什么。
+      // 只在「真的空手、也不是层名/状态值/闸门写错」时才判定——那几种错误已经各有一句，
+      // 不能再叠一句「库里没有」把它们盖掉（会把「参数写错」卖成「记忆不存在」）。
+      // `dropped` 传 `ranked.trimmed`：收口折掉的条数算「找到过」，这样「有但全被折掉」
+      // 会落到 `notRanked`（有但没排上来），而不是 `noSuchWord`（库里没有）。
+      // 只在「参数没写错、闸门没触发」时判定。**不能**再要求 `hits.length === 0`：
+      // 「有命中但全是弱档」和「有候选但被收口折掉」这两种真相本来就有命中（或只有折掉的候选），
+      // 那正是第三种空手。最早写成 `hits.length === 0 &&` 时，V3i 立刻抓到
+      // 「正常命中时 _verdict 是 null」——判定只在空手时才算，等于第三种永远算不出来。
+      const verdictOn = !explicitLevels && !statusDead && !gate.fired && levelBad.length === 0;
+      const verdict = verdictOn ? verdictOf(docs, query, reordered, { dropped: Number(ranked.trimmed) || 0 }) : null;
+      // 三句文案各自对应一种真相，措辞里必须带上「该做什么」，否则读者拿到的还是同一句空手。
+      const emptyLibNote = verdict !== null && verdict.kind === "emptyLib"
+        ? "这个工作区还没有记忆（0 条）：不是这个词没找到，是库里一条都没有。写一条再查——用 memory_remember（记得给 project 与 keywords），或者先 memory_stats 看一眼别的层。"
+        : "";
+      const noSuchWordNote = verdict !== null && verdict.kind === "noSuchWord"
+        ? `这个词在库里一次都没出现过：这次问句里的实词（${String(query ?? "").trim().slice(0, 40)}）在这 ${verdict.docCount} 条记忆里一条都对不上，所以不是「排得靠后」，是根本没进候选。换词再查——用库里实际用的说法（条目名 / 项目名 / 专有名词），别用同义改写。`
+        : "";
+      const notRankedNote = verdict !== null && verdict.kind === "notRanked"
+        ? `找到 ${verdict.found} 条弱匹配（${verdict.dropped > 0 ? `其中 ${verdict.dropped} 条被收口折掉、` : ""}回执里一条强档都没有），可能不是你要的：这几条只沾了一两个词。想硬看候选就传 band_keep: false（配合 min_rel: 0 才是真全量），或者换个更具体的词。`
+        : "";
+      const plainNote = hits.length === 0 && !explicitLevels && !statusDead && !gate.fired
+        ? `${BASE_NOTE}\u672C\u6B21\u96F6\u547D\u4E2D\uFF1A\u9ED8\u8BA4\u68C0\u7D22\u8303\u56F4\u662F fact/lesson/topic/rules/user\uFF0Csoul \u4E0E project \u5C42\u4E0D\u53C2\u4E0E\u5173\u952E\u8BCD\u68C0\u7D22\uFF08\u8981\u67E5\u5B83\u4EEC\u8BF7\u663E\u5F0F\u4F20 level\uFF0C\u5982 {"level":"project"}\uFF09\uFF1B\u82E5\u8BB0\u5FC6\u5E93\u521A\u542F\u7528\uFF0C\u4E5F\u53EF\u80FD\u786E\u5B9E\u8FD8\u6CA1\u6709\u53EF\u68C0\u7D22\u7684\u8BB0\u5FC6\u3002` : "";
+      // [macro-memory 0.9.2 · W1 后半段] 三种「不知道」各自顶替 plain：一次回执只说一句空手话。
+      // plain 的条件行逐字保留（0.2.168 起「参数写错时该说什么」的判据锚点，verify 两条断言
+      // 要求 `!gate.fired` 之后紧跟 ` ?` 与 `${BASE_NOTE}`，中间不许夹任何条件）。
+      // 让位因此不写进条件，而写成一行显式的「谁顶替谁」：三句非空时 plain 让位。
+      // 三种真相互斥，按判定顺序取第一个非空的：库空 > 词没出现过 > 有但没排上来。
+      const plain = emptyLibNote || noSuchWordNote || notRankedNote || plainNote;
       // [macro-fusion 0.2.140] 降权是藏在分数里的，读者看不见——那就把它说出来：
       // 有几条不是在用的、它们被降到多重、想只看在用的该加什么参数。没有这类命中时一个字符都不多花。
       const offNow = reordered.filter((h) => String(byId.get(h.id)?.status ?? "active") !== "active");
@@ -4772,12 +10176,33 @@ function searchTool(dir) {
           n: String(histAdded),
           ids: histIds.join("\u3001")
         });
-      const note = [plain, gateNote, weakNote, levelNote, scopeNote, statusNote, daysNote, kNote, cmNote, relNote, rescueNote, bandNote, liftNote, histNote, relClampNote, dedupeNote, statusDownNote, stripNote].filter((s) => s.length > 0).join("\n");
-      return {
+      // [macro-memory 0.17.0 · W3] 空手判定的绝对分线（硬闸）。
+      //
+      // 判据本体在模块级 `emptyGuardFires`（见 bandize 之后那段注释：阈值 5.5 是 40 条语料 192 问
+      // 实测选出来的，取「保正题」那一侧的判据 C）；这里只负责「开没开」与「怎么读、怎么清」。
+      // 之所以要提到模块级：`--guard=on/off` 两档 LoCoMo 走的是纯函数 `Meow.search`（不进工具层），
+      // 判据若只活在工具里，量化就只能量到「开着的那一档」——计划 §1.4 明令不许那样报。
+      const guard = emptyGuardFires(reordered, { on: emptyGuardOn, floor: EMPTY_GUARD_FLOOR });
+      const guardFires = guard.fires;
+      const guardNote = guardFires
+        ? `这 ${reordered.length} 条只是沾了一两个常见词（首条 ${guard.top.toFixed(2)} 分，低于空手线 ${guard.floor.toFixed(1)}，而且连档位都没排上），当它不是「找到了」：库里多半没有这一问的答案。换词再查——用条目名 / 项目名 / 专有名词；确实想看这 ${reordered.length} 条候选就关掉 emptyGuard，或者传 band_keep: false 配合 min_rel: 0。`
+        : "";
+      if (guardFires) reordered.length = 0;
+      const note = [plain, guardNote, gateNote, weakNote, levelNote, scopeNote, statusNote, daysNote, kNote, cmNote, relNote, rescueNote, bandNote, liftNote, histNote, relClampNote, dedupeNote, statusDownNote, stripNote].filter((s) => s.length > 0).join("\n");
+      const resp = {
         note,
         hits: reordered.map((h) => {
           const row = byId.get(h.id);
-          return {
+          // [macro-memory 0.9.2 · W1] 档号可能挂在两个地方：词法直出时是 `h._bandOut`；
+          // 稠密救援（`rescueByDense`）捞回来的条目是新造的对象，按 `h.band` 带出来的
+          // 是主键（`docs[di].band`，这里恒为 undefined）——所以两条都认，先 `_bandOut`
+          // 后 `band`，都没有就当没有。只认一条会在「救援路径」上静默整批掉档，而那条路
+          // 恰恰是「词法没把握」的难题目，最需要档位说明证据强弱。
+          const bandRaw = h._bandOut === void 0 ? h.band : h._bandOut;
+          // [macro-memory 0.19.0 · W5 F5] 命中词是渲染期现算的：同一份 write 不落库、不进排序，
+          // 换一次查询就重算一次——旧条目也因此立刻能说清「凭什么被取到」，不需要迁移。
+          const matchedWords = showHitWords ? hitWordsOf(query, row) : [];
+          const rec = {
             id: h.id,
             level: h.level,
             title: h.title ?? "",
@@ -4786,8 +10211,23 @@ function searchTool(dir) {
             day: dayOfKeywords(row?.keywords) || stampWhen(row?.updated_at),
             ...ctxMap !== null && ctxMap.has(String(h.id)) ? { context: ctxMap.get(String(h.id)) } : {},
             keywords: row?.keywords ?? [],
+            // [macro-memory 0.19.0 · W5 F5] 一个词都没对上就整个字段不出现——宁可不给，也不许编。
+            ...matchedWords.length > 0 ? { matched: matchedWords } : {},
+            // [macro-memory 0.19.0 · W5 F4] 这条记忆是「否定面」——命中词在它里面前面挂着
+            // 不 / 没 / 别 / 未 / 无 / 勿 / 甭 / not / never / no。默认整个字段不出现
+            // （只有真降权了才写），所以关掉 negationBoost 时回执逐位退回 0.18.0。
+            ...h._negated === true ? { negated: true } : {},
             project: row?.project ?? "",
             score: Math.round(h.score * 100) / 100,
+            // [macro-memory 0.9.2 · W1] 分档还给回执。档号在 bandize 那一刻就算好了
+            // （`_bandOut`，见 bandize 末尾与 matHitOf 里的说明），这里只是翻译成人话。
+            // 值域实测不是 1|2|3：**从 0 起**（0 = 与榜首同档），`-1` 是「指认 / 主体命中」
+            // 这个特例（问的正是这条 id，词分为 0 也算最强证据），上限无界。
+            // 所以三档要兜住两头：`-1` 归「强」，`≥2` 归「弱」。
+            // 档号缺失时整个字段不出现——宁可不给，也不许编一个「强」出来。
+            // [macro-memory 0.17.0 · W3] `bandExpose:false` 时同样整个字段不出现：
+            // 这条回滚面收的就是「说不说」，判据（bandize）与排序一个字不动。
+            ...expose === false || bandLabelOf(bandRaw) === "" ? {} : { band: bandLabelOf(bandRaw) },
             updated_at: h.updated_at ?? 0,
             // 可解释检索（#51）：explain=true 时附分项得分。状态过滤是检索前的二值
             // 过滤、不进打分——这里补 status 字段让分解完整。
@@ -4802,8 +10242,35 @@ function searchTool(dir) {
               }
             } : {}
           };
+          // [macro-memory 0.9.2 · W1 修正] 渲染那一步还要再用一次**档号**（`bandLabelOf`
+          // 吃档号、不吃人话；`renderHitEntries` 那条注入路径传的也是档号）。可这个键
+          // 绝不能出现在对外回执里——`JSON.stringify` 会把它带出去，一整批序列化断言
+          // 和用户看到的 JSON 都会被污染（踩过一次：写成可枚举的 `_band` 立刻被 B6f 抓到）。
+          // 所以挂成**不可枚举**属性：`JSON.stringify` / `Object.keys` / 展开都看不见它，
+          // 只有直接按名读（`h._band`）能拿到，正好只给同模块的 render 用。
+          // [macro-memory 0.17.0 · W3] `bandExpose:false` 时连这条非枚举的 `_band` 也不挂：
+          // render 头行里的「· 强/中/弱」就是从它读的（见 `render` 里的 bandTag），
+          // 不挂它，文本层自然一个字都不多说——不需要在 render 里再判一次开关，
+          // 「说不说」只有一个地方决定，两处各判一次迟早会漂。
+          if (expose !== false && bandLabelOf(bandRaw) !== "") {
+            try {
+              Object.defineProperty(rec, "_band", { value: bandRaw, enumerable: false, configurable: true, writable: true });
+            } catch {
+            }
+          }
+          return rec;
         })
       };
+      // [macro-memory 0.9.2 · W1] 判定结果只给同模块的人看（探针 / render），不进 JSON 回执：
+      // 它是「这一问属于哪一路空手」的记账，不是检索结果的一部分。可枚举会被序列化到
+      // 调用方手里，等于给回执加了第四个顶层键——`band` 那次（M18）已经吃过这个教训。
+      if (verdict !== null) {
+        try {
+          Object.defineProperty(resp, "_verdict", { value: verdict, enumerable: false, configurable: true, writable: true });
+        } catch {
+        }
+      }
+      return resp;
     },
     presentCall(args) {
       const parsed = args;
@@ -4993,8 +10460,7 @@ function readTool(dir) {
           goal: { type: "string" },
           corrected: { type: "boolean" },
           created_at: { type: "number" },
-          updated_at: { type: "number" },
-          ambiguous: { type: "boolean" },
+          updated_at: { type: "number" },          ambiguous: { type: "boolean" },
           candidates: { type: "array", items: { type: "string" } },
           note: { type: "string" }
         }
@@ -5009,6 +10475,7 @@ function readTool(dir) {
         if (v.project) parts.push(`\u9879\u76EE\uFF1A${String(v.project)}`);
         if (v.goal) parts.push(`\u76EE\u6807\uFF1A${String(v.goal)}`);
         parts.push(String(v.content ?? ""));
+        if (v.note) parts.push(String(v.note));
         parts.push(hint);
         return [{ type: "text", text: parts.join("\n") }];
       }
@@ -5046,11 +10513,22 @@ function readTool(dir) {
         };
       }
       const { row } = found;
+      // [macro-memory 0.9.0] 别人的 private：明说「不给你看」，不伪装成「查不到」——
+      // 前者是权限，后者是误导，读者会去别的 cwd 白找一圈。
+      const hiddenSet = hiddenOf(exec);
+      if (isHidden(hiddenSet, row.id)) {
+        return {
+          found: false,
+          id,
+          note: `这条（${String(row.id).slice(0, 8)}）是另一个 agent 的 private 记忆，不给你看。private 只对写它的那个 agent 开放；要看自己写的就 memory_search，想共享就让写它的那个 agent 把 scope 改成 workspace。`
+        };
+      }
       markAccessed(workspace, sessionIdOf(exec) ?? "unknown", [row.id], dir);
       // [macro-fusion 0.4.0] 读到正文才记一次 read：这是 unused 体检（hit_count>0 却从没读过）
       // 唯一的记账点，所以只放在这里——检索、注入、面板都不许冒充「读」。
       db.bumpRead(row.level, row.id);
-      return {
+      const vs = versionSiblings(db, row);
+      const out = {
         found: true,
         id: row.id,
         level: row.level,
@@ -5065,6 +10543,8 @@ function readTool(dir) {
         created_at: row.created_at,
         updated_at: row.updated_at
       };
+      if (vs.length) out.note = "版本沿革：" + vs.map((x) => x.version + "（" + String(x.id).slice(0, 8) + (x.self ? "，本条" : "") + "）").join(" → ");
+      return out;
     },
     presentCall(args) {
       const parsed = args;
@@ -5145,27 +10625,13 @@ function updateTool(dir) {
       }
       // [macro-fusion 0.2.49] 这一段原来只回一个 ok 布尔：字段被这条流水线静默丢掉时，
       // patch 是空的，ok 仍然是 true，于是「一个字段都没写进去」被说成「✅ 已更新」。
-      // 过滤是必要的（goal 只有 topic 层有、user/soul 层没有项目归属），但不能闷着丢。
-      const has = (k) => parsed[k] !== void 0 && parsed[k] !== null;
       const changed = Object.keys(patch);
-      const dropped = [];
-      if (has("content") && !(typeof parsed.content === "string" && parsed.content.trim())) {
-        dropped.push("content（给的是空串——整段替换会把它清空，所以这次没动它）");
-      }
-      if (has("status") && !["active", "archived", "stale"].includes(parsed.status)) {
-        dropped.push(`status（${String(parsed.status)} 不在 active/stale/archived 里）`);
-      }
-      if (has("importance") && importanceRaw === void 0) {
-        dropped.push(`importance（${String(parsed.importance)} 不是数字）`);
-      }
-      if (has("goal") && found.level !== "topic") {
-        dropped.push(`goal（只有 topic 层有目标句，这条是 ${found.level}）`);
-      }
-      if (has("project") && !(typeof parsed.project === "string" && (found.level === "project" || found.level === "fact" || found.level === "lesson" || found.level === "rules" || found.level === "topic"))) {
-        dropped.push(`project（${found.level} 层不接受项目归属）`);
-      }
-      if (has("keywords") && normalizeKeywords(parsed.keywords).length === 0) {
-        dropped.push("keywords（归一后是空列表——传空数组等于「不改」，要清空请传有意义的新词）");
+      const dropped = updateDropped(parsed, found, importanceRaw);
+      // [macro-fusion 0.19.0 · F44] 版本不同 → 不覆盖，另存一条（判定与文案都在 versionSplitUpdate）
+      const split = versionSplitUpdate(db, found, patch, sessionId);
+      if (split) {
+        markWritten(workspace, sessionId ?? "unknown", [split.id], dir);
+        return { ok: true, id: split.id, level: found.level, changed, dropped, note: split.note };
       }
       let ok = false;
       let note;
@@ -5349,9 +10815,9 @@ function homeTool() {
     }
   };
 }
-function registerMemoryTools(register, dir = ".dsh-meow") {
+function registerMemoryTools(register, dir = ".dsh-meow", view) {
   register(rememberTool(dir));
-  register(searchTool(dir));
+  register(searchTool(dir, view));
   register(findSimilarTool(dir));
   register(readTool(dir));
   register(updateTool(dir));
@@ -5383,7 +10849,7 @@ function shortSessionId(sid) {
 }
 function dreamLog(ws, dir, msg) {
   try {
-    appendFileSync(join7(ws, dir, "dream-debug.log"), `[${(/* @__PURE__ */ new Date()).toISOString()}] ${msg}
+    appendDreamLog(ws, dir, `[${(/* @__PURE__ */ new Date()).toISOString()}] ${msg}
 `);
   } catch {
   }
@@ -6144,6 +11610,24 @@ function dreamStoreScale(db) {
   if (Object.keys(byProject).length > 0) out.byProject = byProject;
   return out;
 }
+// [macro-memory 0.9.3 W7 / F17] 库的「字数」这一格：与 dreamStoreScale 同一把尺子（只数 active），
+// 但量的是 content 的总字符数。为什么条数不够：dream 天然只增不减，一条 40 字的碎话与一条
+// 400 字的来龙去脉都算「1 条」，条数不动时字数可能已经翻倍——Anthropic 那边的 wiki 膨胀反例
+// （203 KB 对应原文 115 KB = 1.77 倍）正是「条数没涨、字数炸了」。所以判据要有两个量纲。
+function dreamStoreChars(db) {
+  let chars = 0
+  let rows = 0
+  for (const level of LEVELS) {
+    try {
+      const r = db.p(`SELECT COUNT(*) AS n, COALESCE(SUM(LENGTH(content)), 0) AS c FROM ${level} WHERE status = 'active'`).get()
+      chars += Number(r?.c) || 0
+      rows += Number(r?.n) || 0
+    } catch {
+      // 表还没建（全新的库）→ 当作 0，不抛
+    }
+  }
+  return { chars, rows }
+}
 // 回执那句话：四个数字全部来自上面那份摘要，一个也不手写；只有真有字要补时才加第二句。
 function dreamReceipt(digest) {
   if (digest === void 0 || digest === null || typeof digest !== "object") return "";
@@ -6158,7 +11642,13 @@ function dreamReceipt(digest) {
   // [macro-fusion 0.2.114] 疑似冲突也进回执：这是「这次整理同时发现了两种说法的记忆」，
   // 与「合并会丢 N 个词」一样属于该立刻被看见、而不是要展开账才看见的东西。
   const conf = Number(digest.conflicts) > 0 ? lbl4("dream.plan.conflicts", { n: String(digest.conflicts) }) : "";
-  return [head, miss, conf].filter((s) => s !== "").join("\n");
+  // [macro-memory 0.9.3 W7 / F17] 收尾回执要说「这一轮让库变重了还是变轻了」。
+  // 只在收尾那次有 storeCharsEnd（开工回执只说开工时的形状），没有就一个字不加。
+  const grow = digest.storeCharsEnd === void 0 ? "" : lbl4(digest.charsDelta > 0 ? "dream.plan.grew" : "dream.plan.shrunk", {
+    chars: String(digest.charsDelta ?? 0),
+    rows: String(digest.rowsDelta ?? 0)
+  });
+  return [head, miss, conf, grow].filter((s) => s !== "").join("\n");
 }
 function buildDreamMessage(db, sessionId, T2, rounds, idx) {
   const round = rounds[idx];
@@ -6367,6 +11857,9 @@ function startWindowDream(ctx, agent, workspace, dir = ".dsh-meow", onDreamState
   const digest = dreamPlanDigest(rounds);
   // [macro-fusion 0.2.103] 库规模只在这一刻取一次：再晚模型就已经动手改库了，取到的就不是「整理前」。
   digest.store = dreamStoreScale(db);
+  // [macro-memory 0.9.3 W7 / F17] 字数在**同一刻**取：晚一行取就可能撞上别的会话正在写，
+  // 那样「开工」与「收尾」两个点量的不是同一件事，差额也就没法解释。
+  digest.storeChars = dreamStoreChars(db);
   db.setDreamMeta(`dreamdigest:${sessionId}`, JSON.stringify(digest));
   if (trace !== void 0 && trace !== null) trace.digest = digest;
   // [macro-fusion 0.2.99] 开始整理时把规模一起广播出去：月亮图标在整理过程中就能说
@@ -6450,9 +11943,21 @@ function finalizeDream(db, sessionId, workspace, dir, T2, reason, groupsCount, o
       plan.storeEnd = dreamStoreScale(db);
       const before = Number(plan.store?.active);
       if (Number.isFinite(before) && before >= 0) plan.storeDelta = plan.storeEnd.active - before;
+      // [macro-memory 0.9.3 W7 / F17] 字数差额与条数差额同列：两个量纲一起看，
+      // 「条数没涨但字数涨了」这种膨胀才看得见。
+      const charsEnd = dreamStoreChars(db);
+      plan.storeCharsEnd = charsEnd;
+      const charsBefore = Number(plan.storeChars?.chars);
+      if (Number.isFinite(charsBefore) && charsBefore >= 0) {
+        plan.charsDelta = charsEnd.chars - charsBefore;
+        plan.rowsDelta = charsEnd.rows - (Number(plan.storeChars?.rows) || 0);
+      }
     }
     const storeNote = plan === void 0 || plan.storeEnd === void 0 ? "" : ` store=${plan.store?.active ?? "?"}->${plan.storeEnd.active}`;
-    const planNote = plan === void 0 ? "" : ` plan rows=${plan.rows} dup=${plan.dup} cover=${plan.cover} missing=${plan.missing}${storeNote}`;
+    // [macro-memory 0.9.3 W7 / F17] 字数同列：dream 日志从此能回答「这一轮把库变轻还是变重」，
+    // 而不只是「变多了还是变少了条」。差额为负是好事（压掉了），正数要有人看见。
+    const charsNote = plan === void 0 || plan.storeCharsEnd === void 0 ? "" : ` chars=${plan.storeChars?.chars ?? "?"}->${plan.storeCharsEnd.chars}${Number.isFinite(plan.charsDelta) ? `(${plan.charsDelta >= 0 ? "+" : ""}${plan.charsDelta})` : ""}`;
+    const planNote = plan === void 0 ? "" : ` plan rows=${plan.rows} dup=${plan.dup} cover=${plan.cover} missing=${plan.missing}${storeNote}${charsNote}`;
     // [macro-fusion 0.2.107] 中断的账把分数也印进 summary：`groups=1/2` 一眼看出走完几组、本来几组，
     // 不必展开 changes 才知道这一轮本来要处理几组。分子是「已走完」，分母是「本来几组」。
     const groupsText = reason === "aborted" && groupsTotal > 0 ? `${Math.max(0, groupsCount - 1)}/${groupsTotal}` : `${groupsCount}`;
@@ -6996,18 +12501,19 @@ function migrateLegacy(db, workspace, dir = ".dsh-meow") {
   if (!db.isFresh() || !existsSync7(projectFile)) return null;
   const text = readFileSync7(projectFile, "utf8");
   const { core, entries } = parseLegacy(text);
-  let imported = 0;
   const now = Date.now();
+  // [0.22.4 · B2b] 一次性迁移（几十到几百条），整批一个事务。
+  // 逐条 insert 在 NORMAL 档下每条 0.8ms，几百条要几百毫秒；整批 22ms 级。
+  const batch = [];
   for (const line of core) {
     const level = splitCoreLine(line);
-    db.insert({ level, content: line, importance: 3, source_session: "migration", created_at: now });
-    imported++;
+    batch.push({ level, content: line, importance: 3, source_session: "migration", created_at: now });
   }
   for (const { category, content } of entries) {
     const routed = routeCategory(category, content);
     const level = routed.level;
     const project = level === "project" || level === "fact" || level === "lesson" ? guessProject(content) : null;
-    db.insert({
+    batch.push({
       level,
       content,
       importance: 1,
@@ -7016,8 +12522,9 @@ function migrateLegacy(db, workspace, dir = ".dsh-meow") {
       source_session: "migration",
       created_at: now
     });
-    imported++;
   }
+  db.insertMany(batch);
+  const imported = batch.length;
   try {
     renameSync5(projectFile, projectFile + ".imported");
   } catch {
@@ -7026,7 +12533,7 @@ function migrateLegacy(db, workspace, dir = ".dsh-meow") {
 }
 
 // src/reflect.ts
-import { createUserMessage as createUserMessage2 } from "@deepseek-ai/dsh-llm";
+import { createUserMessage as createUserMessage2 } from "../../../lib/core/compat/dsh-llm.js";
 var REFLECT_MARKER = "[meow-memory-reflect]";
 function scanTurn(events) {
   let startIdx = 0;
@@ -7782,6 +13289,63 @@ var config = z.object({
   homeDirPresets: z.dict(z.string()).default(homeDirPresetsDefault()),
   /** 关键词命中条数上限（fact/lesson/rules/topic 短条目，每条用户消息命中注入）。 */
   hitTopK: z.number().min(0).max(10).default(2),
+  /** 每次长期记忆注入的总字符上限。0（默认）= 不限，逐位等同旧行为。
+   *  设了以后只压正文：超长条目按「首句 + 与这一轮最相关的句子」保留，条目头
+   *  （[项目 : level] [id] 时间）一条不丢，模型仍可 memory_read(id) 取全文。
+   *  压缩会在尾巴上自述压了几条、砍了几条——不许静默变短。 */
+  injectMaxChars: z.number().min(0).default(0),
+  /** [macro-fusion 0.6.40] 命中闸门：命中分数低于此值就不注入（0 = 关）。
+   *  0.45 是实测线：真库 824 条自命中 p1=2.05，0.45 保住 99.9% 的真命中；
+   *  纯操作问句（跑一下测试 / 继续 / 帮我看看这个文件）最高 0.42，全被挡掉。
+   *  只拦注入不拦检索——被挡的条目照样能 memory_search 到。
+   *  想看清省了什么：闸门挡了几条写在 dream-debug.log 的 hit-chain 行的 gated=。 */
+  injectFloor: z.number().min(0).default(INJECT_FLOOR_DEF),
+  /** [macro-fusion 0.6.60] 问句把 injectFloor 乘以这个比例（0–1，1 = 关，逐位回到 0.6.59）。
+   *  病根不在分数，在语气：同一个 0.35 对祈使句正好、对问句偏高。真库实测（888 条 active）——
+   *  问句「git push 在 pwsh 里卡住怎么办」0.273、「记忆分层 fact lesson topic 怎么选」0.289、
+   *  「备份目录放哪里，怎么还原」0.260，全被 0.35 挡在门外；而同样分数的祈使句「提交并推送」
+   *  0.285 挡掉是对的。分数分不开两类，疑问框架分得开，所以按语气分档：
+   *  「怎么/为什么/哪里/如何…」剥得出框架词的按 0.35×0.6≈0.21 判，其余照旧 0.35。
+   *  读数（bench30/bench28，默认其余配置）：操作型 0/16 注入（0.6.59 有 1/16 灌 236 字），
+   *  记忆型 7/10 → 10/10，5,269 字。设 1 = 关掉这条分档。 */
+  injectQuestionFloor: z.number().min(0).max(1).default(INJECT_QUESTION_FLOOR_RATIO),
+  /** [macro-fusion 0.6.41] 单条正文上限：一次注入里「任何一条记忆自己」最多占多少字（0 = 不限）。
+   *  与 injectMaxChars 两层账：那个管整次注入的总字数，这个管单条体积——长条目（topic /
+   *  project 全景动辄 600–2,500 字）不再整条灌进来，而是压成「首句 + 相关句 + 硬信息句」，
+   *  条目头一条不丢、正文后紧跟一行 memory_read(id) 指路，全文随时可回取。
+   *  默认 240：等于 INJECT_BODY_CAP，也就是「一条像样的正文」这个既有尺度；真库正文 p50=248，
+   *  所以只动最长的大约一半条目，短条目逐字不动。
+   *  设 0 = 整条给（逐位回到 0.6.40）；与 injectMaxChars 同时生效时单条取两者较小者。 */
+  injectBodyMax: z.number().min(0).default(INJECT_BODY_MAX_DEF),
+  // 注入层的两道上限（0.9.3 · D10）。0 = 关，等于回滚到「只管字数不管行数」的老行为。
+  // 默认 200 行 / 25,600 字节：行数照 Claude Code 的 MEMORY.md 200 行口径，字节给到 25 KB。
+  injectIndexLineCap: z.number().min(0).default(INJECT_INDEX_LINE_CAP_DEF),
+  injectIndexByteCap: z.number().min(0).default(INJECT_INDEX_BYTE_CAP_DEF),
+  /** [macro-fusion 0.6.44] 会话累计预算：一整个会话里命中注入一共允许多少字（0 = 不限，默认）。
+   *  与 injectMaxChars 是两层账——那个管「一次注入多大」，这个管「一次会话一共花多少」。
+   *  到顶之后不再注入（模型仍可 memory_search）。用户拍板的方向：
+   *  「每次长期记忆注入要有限制，默认可以是没有限制」——默认 0 就是没限制，
+   *  想省的人自己给个值（如 4000 = 大约十几轮的命中注入）。 */
+  injectSessionBudget: z.number().min(0).default(0),
+  /** [macro-fusion 0.6.44] 同话题延续判定（0–1，1 = 关；默认 0.25）。
+   *  上一轮的问句与本轮词面 Jaccard 到这个程度，就认为「还在说同一件事」，
+   *  只注入分数 ≥ 上一轮最高分 × 1.3 的条目（真新信息），其余不重复灌。
+   *  0.25 是实测线：中文二元组下的 10 组真实追问落在 0.09–0.60，0.25 召回 7/10；
+   *  不同话题的 10 组全是 0.000，所以这个阈值不误伤。
+   *  设 1 = 关（逐位回到 0.6.43）。 */
+  injectRepeatSim: z.number().min(0).max(1).default(INJECT_REPEAT_SIM_DEF),
+  /** [macro-fusion 0.6.73] 陪跑线（0–1，0 = 关；默认 0.2）。
+   *  每轮固定要 hitTopK 条，可第一名把这句问句解释掉之后，第二名常常只沾了一个泛词：
+   *  它过了 floor、分数看着也不低，灌进去却是纯噪声，那 200–400 字还每轮重新计费。
+   *  实测 14 句问句 × 12 条带关键词的条目（k=3 取前两名）：两候选的轮次要嘛 top2/top1 = 0.04 / 0.08
+   *  （第二名仅沾一个问句词），要嘛 0.71（两条都真相关）——0.04–0.08 与 0.71 之间是空的，0.2 落在空带里。
+   *  第一名永远保留；被砍的条目不算「已注入」，下一轮它成了第一名照常进来。设 0 = 关（逐位回到 0.6.72）。 */
+  injectMarginRatio: z.number().min(0).max(1).default(INJECT_MARGIN_RATIO_DEF),
+  /** [macro-fusion 0.6.49] 会话内「给过的条目」隔多少轮可以重新进候选（0 = 永不；默认 12）。
+   *  旧行为是本会话注入过的条目**永久**拉黑，长会话里话题绕回来时最贴问的那条也进不来。
+   *  标定（45 问连跑、k=2、bodyMax 240）：永久拉黑 78 条 / 22,247 字 / 5 轮空、2 轮只给 1 条；
+   *  窗口 12 轮 → 84 条 / 22,989 字（+3.3%）/ 3 轮空、只给 1 条 0 轮。 */
+  injectReinjectTurns: z.number().min(0).default(INJECT_REINJECT_TURNS_DEF),
   /** 导引标题截断长度。 */
   titleMax: z.number().min(10).max(200).default(40),
   /** 是否在 ReAct 任务结束后自动注入反思。 */
@@ -7816,6 +13380,18 @@ var config = z.object({
    *  不敏感）。命中的工作区完全停用记忆（读/整理/写全拒，含手动 /dream）——一次性
    *  任务的工作区不污染记忆库。 */
   disabledWorkspaces: z.array(z.string()).default([]),
+  /** 档位露出的独立回滚面（0.17.0 · W3，默认开）：管「说不说」不管「怎么排」。
+   *  关掉后 `hits[].band`、头行的「· 强/中/弱」一并消失，排序逐位不变。 */
+  bandExpose: z.boolean().default(true),
+  // [macro-memory 0.19.0 · W5 F5] 命中词开关：关掉即退回 0.18.0 的回执形状（不出现 matched、不印那行）。
+  hitWords: z.boolean().default(true),
+  // [macro-memory 0.19.0 · W5 F4] 否定识别开关（默认开）：关掉即退回 0.18.0 的顺序与回执。
+  negationBoost: z.boolean().default(true),
+  contextExpand: z.boolean().default(true),
+  contextWindow: z.number().min(0).max(5).default(4),
+  /** 空手判定的行为开关（0.17.0 · W3，默认关）：开着才按绝对分线把拿不准的结果收掉；
+   *  关着时 `verdictOf` 仍照算（只读测量），三句「不知道」照样说得清。 */
+  emptyGuard: z.boolean().default(false),
   /** 记忆库自动备份（#37，默认关）：每次 dream 收尾把 memory.db 快照轮转到
    *  memory.db.bak（VACUUM INTO 一致性备份，mtime 判增量）。注册期消费，改动需重载。 */
   backup: z.object({
@@ -7853,6 +13429,16 @@ function validateConfigUserLayer(value) {
   reqStr("homeDir");
   reqNum("hitTopK");
   reqNum("titleMax");
+  reqNum("injectMaxChars");
+  reqNum("injectFloor");
+  reqNum("injectBodyMax");
+  reqNum("injectIndexLineCap");
+  reqNum("injectIndexByteCap");
+  reqNum("injectSessionBudget");
+  reqNum("injectRepeatSim");
+  reqNum("injectMarginRatio");
+  reqNum("injectReinjectTurns");
+  reqNum("injectQuestionFloor");
   reqBool("reflect");
   reqNum("reflectTurns");
   reqBool("autoMigrate");
@@ -7934,6 +13520,30 @@ function resolveConfig(config2) {
     homeDir: typeof c.homeDir === "string" ? c.homeDir : void 0,
     hitTopK: c.hitTopK ?? 2,
     titleMax: c.titleMax ?? 40,
+    injectMaxChars: Number.isFinite(c.injectMaxChars) ? Math.max(0, Math.floor(c.injectMaxChars)) : 0,
+    // [macro-fusion 0.6.40] 闸门是小数线，不能取整。写坏分两种待遇，都在文档里写明：
+    // 非数字（字符串 / NaN / null）→ 回默认 0.45（「配置读坏了」不许变成「闸门悄悄关了」）；
+    // 数字但为负 → 夹到 0 = 显式关闸（负数在语义上只能是「不要闸门」，没别的意思）。
+    injectFloor: Number.isFinite(c.injectFloor) ? Math.max(0, c.injectFloor) : INJECT_FLOOR_DEF,
+    // [macro-fusion 0.6.41] 单条正文上限是整数字数，取整后夹到非负：
+    // 非数字 → 回默认 240（配置读坏了不许变成「整条灌进来」）；负数 → 夹成 0 = 不限。
+    injectBodyMax: Number.isFinite(c.injectBodyMax) ? Math.max(0, Math.floor(c.injectBodyMax)) : INJECT_BODY_MAX_DEF,
+  injectIndexLineCap: Number.isFinite(c.injectIndexLineCap) ? Math.max(0, Math.floor(c.injectIndexLineCap)) : INJECT_INDEX_LINE_CAP_DEF,
+  injectIndexByteCap: Number.isFinite(c.injectIndexByteCap) ? Math.max(0, Math.floor(c.injectIndexByteCap)) : INJECT_INDEX_BYTE_CAP_DEF,
+    // [macro-fusion 0.6.44] 两层新账。坏值待遇与 injectBodyMax 一致：非数字回默认，
+    // 负数夹成 0（会话预算 0 = 不限）。injectRepeatSim 是 0–1 的比例，夹到 [0,1]，
+    // 大于 1 视为关（buildHitInjection 里 `sim <= 1` 才启用）。
+    injectSessionBudget: Number.isFinite(c.injectSessionBudget) ? Math.max(0, Math.floor(c.injectSessionBudget)) : 0,
+    injectRepeatSim: Number.isFinite(c.injectRepeatSim) ? Math.min(1, Math.max(0, c.injectRepeatSim)) : INJECT_REPEAT_SIM_DEF,
+    // [macro-fusion 0.6.73] 陪跑线同样是 0–1 的比例：非数字回默认 0.2（配置读坏了不许变成
+    // 「第二名一律不要」，也不许变成「闸门悄悄关了」），数字夹到 [0,1]，0 = 显式关。
+    injectMarginRatio: Number.isFinite(c.injectMarginRatio) ? Math.min(1, Math.max(0, c.injectMarginRatio)) : INJECT_MARGIN_RATIO_DEF,
+    // [macro-fusion 0.6.49] 重放窗口是整数轮数：非数字回默认 12（配置读坏了不许变成「永久拉黑」），
+    // 数字取整夹到非负，0 = 显式回到「永不重放」。
+    injectReinjectTurns: Number.isFinite(c.injectReinjectTurns) ? Math.max(0, Math.floor(c.injectReinjectTurns)) : INJECT_REINJECT_TURNS_DEF,
+    // [macro-fusion 0.6.60] 问句分档是 0–1 的比例：非数字回默认 0.6（配置读坏了不许变成「问句不设防」，
+    // 也不许变成「问句全挡」），数字夹到 [0,1]，1 = 关（问句与祈使句同一个 floor）。
+    injectQuestionFloor: Number.isFinite(c.injectQuestionFloor) ? Math.min(1, Math.max(0, c.injectQuestionFloor)) : INJECT_QUESTION_FLOOR_RATIO,
     reflect: c.reflect ?? true,
     reflectTurns: c.reflectTurns ?? 7,
     autoMigrate: c.autoMigrate ?? true,
@@ -7952,6 +13562,26 @@ function resolveConfig(config2) {
       return { modelSpec: parseModelSpec(dg.model), effort: effortRaw === "" ? void 0 : effortRaw };
     })(),
     disabledWorkspaces: Array.isArray(c.disabledWorkspaces) ? c.disabledWorkspaces.map((p) => String(p).trim()).filter((p) => p.length > 0) : [],
+    // [macro-memory 0.17.0 · W3] 两个开关原样解析（**不进 `LIVE_CONFIG_KEYS`**：它们是部署形态，
+    // 不是每轮都要热读的量；扫描一份长名单的成本也不值得为它多付）。
+    //
+    // 写坏的待遇分两种，与 `injectFloor` 同一套道理（见上面那段注释）：
+    //  - 不是布尔（字符串 "false" / 0 / null）→ 回**默认值**，不许让「配置读坏了」变成「行为悄悄变了」；
+    //  - 是布尔 → 照它。
+    // 特别注意 `bandExpose` 默认 `true`：`c.bandExpose ?? true` 会把 `false` 正确保留，
+    // 但 `c.bandExpose === false ? false : true` 与它等价——这里只挡非布尔的脏值。
+    bandExpose: typeof c.bandExpose === "boolean" ? c.bandExpose : true,
+    emptyGuard: typeof c.emptyGuard === "boolean" ? c.emptyGuard : false,
+    // [macro-memory 0.19.0 · W5 F4] 命中词 / 否定识别两个开关，原样透传布尔（其余脏值回默认 true）。
+    //
+    // 这里必须**显式列出来**，不是文风问题：`applyLiveConfig` 只给 `LIVE_CONFIG_KEYS` 里的键挂 live
+    // getter，其余键读的就是这个函数返回的字面量。漏写一个键，`view?.()?.<key>` 拿到的永远是
+    // undefined，而读侧写的是 `!== false`，于是**开关看着在、拧不动**。F5 的 `hitWords` 就是这么漏的
+    // （探针只测了「默认开」，没测「关得掉」，所以绿着），F4 的关档探针把它一起照出来了。
+    hitWords: typeof c.hitWords === "boolean" ? c.hitWords : true,
+    negationBoost: typeof c.negationBoost === "boolean" ? c.negationBoost : true,
+  contextExpand: typeof c.contextExpand === "boolean" ? c.contextExpand : true,
+  contextWindow: Number.isFinite(c.contextWindow) ? c.contextWindow : 4,
     backup: {
       enabled: bk.enabled ?? false
     }
@@ -8091,7 +13721,7 @@ function settingsDiag(line) {
   } catch {
   }
 }
-var LIVE_CONFIG_KEYS = ["hitTopK", "titleMax", "reflect", "reflectTurns", "autoMigrate", "promptLang", "disabledWorkspaces"];
+var LIVE_CONFIG_KEYS = ["hitTopK", "titleMax", "injectMaxChars", "injectFloor", "injectQuestionFloor", "injectBodyMax", "injectIndexLineCap", "injectIndexByteCap", "injectSessionBudget", "injectRepeatSim", "injectMarginRatio", "injectReinjectTurns", "reflect", "reflectTurns", "autoMigrate", "promptLang", "disabledWorkspaces"];
 var LIVE_DREAM_KEYS = ["enabled", "idleMinutes", "suppressWindows", "suppressLeadMinutes", "checkMinutes", "timeZone", "rulesReviewDays"];
 function workspaceDisabledMatch(list, ws) {
   const n = normalizeWorkspacePath(ws);
@@ -8474,7 +14104,7 @@ ${e.stack ?? ""}` : String(e)}
   registerMemoryTools((t) => {
     const dispose = ctx.tools.register(t);
     if (typeof dispose === "function") toolDisposers.push(dispose);
-  }, resolved.projectDir);
+  }, resolved.projectDir, () => resolvedView);
   const broadcast = new DreamStateBroadcast(ctx.logger);
   const signalDreamState = (sessionId, state, detail) => {
     broadcast.broadcast(sessionId, state, detail);
@@ -8568,7 +14198,7 @@ ${e.stack ?? ""}` : String(e)}
           if (errCode === "TRANSPORT" || contextWindowExceeded || /transport|network|connection|ECONN/i.test(errMsg)) {
             try {
               getDb(cwd, resolved.projectDir).releaseDream(sid);
-              appendFileSync2(join9(cwd, resolved.projectDir, "dream-debug.log"), `[${(/* @__PURE__ */ new Date()).toISOString()}] dream ${contextWindowExceeded ? "context-window-fail" : "transport-fail"} sid=${shortSessionId(sid)} -> released (not counted, #106/#110)
+              appendDreamLog(cwd, resolved.projectDir, `[${(/* @__PURE__ */ new Date()).toISOString()}] dream ${contextWindowExceeded ? "context-window-fail" : "transport-fail"} sid=${shortSessionId(sid)} -> released (not counted, #106/#110)
 `);
             } catch {
             }
@@ -8638,7 +14268,8 @@ ${e.stack ?? ""}` : String(e)}
       const db = getDb(ws, resolved.projectDir);
       const reinj = buildReinjection(db, ws, sid, readProjectQueried(ws, sid, resolved.projectDir), {
         hitTopK: resolved.hitTopK,
-        titleMax: resolved.titleMax
+        titleMax: resolved.titleMax,
+        injectMaxChars: resolved.injectMaxChars
       }, resolved.projectDir);
       clearReinjectPending(ws, sid, resolved.projectDir);
       if (reinj !== null) {
@@ -8658,7 +14289,7 @@ ${e.stack ?? ""}` : String(e)}
       }
       if (ws) {
         try {
-          appendFileSync2(join9(ws, resolved.projectDir, "dream-debug.log"), `[${(/* @__PURE__ */ new Date()).toISOString()}] pre-step first pid=${process.pid} sid=${shortSessionId(sid)} priorUser=${priorUser} userMsgs=${userMsgs.length}
+          appendDreamLog(ws, resolved.projectDir, `[${(/* @__PURE__ */ new Date()).toISOString()}] pre-step first pid=${process.pid} sid=${shortSessionId(sid)} priorUser=${priorUser} userMsgs=${userMsgs.length}
 `);
         } catch {
         }
@@ -8674,7 +14305,8 @@ ${e.stack ?? ""}` : String(e)}
           const firstText = firstUser.content.filter((b) => b.type === "text" && typeof b.text === "string").map((b) => b.text ?? "").join(" ");
           const injected = buildInjection(db, ws, sid, firstText, {
             hitTopK: resolved.hitTopK,
-            titleMax: resolved.titleMax
+            titleMax: resolved.titleMax,
+            injectMaxChars: resolved.injectMaxChars
           }, resolved.projectDir);
           if (injected) {
             const rewritten = [...decision.messages];
@@ -8719,10 +14351,23 @@ ${e.stack ?? ""}` : String(e)}
         const db = getDb(ws, resolved.projectDir);
         const hit = buildHitInjection(db, ws, sid, text, {
           hitTopK: resolved.hitTopK,
-          titleMax: resolved.titleMax
+          titleMax: resolved.titleMax,
+          injectMaxChars: resolved.injectMaxChars,
+          injectFloor: resolved.injectFloor,
+          injectQuestionFloor: resolved.injectQuestionFloor,
+          injectBodyMax: resolved.injectBodyMax,
+          injectIndexLineCap: resolved.injectIndexLineCap,
+          injectIndexByteCap: resolved.injectIndexByteCap,
+          injectSessionBudget: resolved.injectSessionBudget,
+          injectRepeatSim: resolved.injectRepeatSim,
+          injectMarginRatio: resolved.injectMarginRatio
         }, resolved.projectDir);
+        const picksStr = hit === null || !Array.isArray(hit.picks) || hit.picks.length === 0 ? "-" : hit.picks.slice(0, 8).map((p) => `${String(p.id).slice(0, 8)}:${p.chars}:${p.mode}`).join(",");
+        // [macro-fusion 0.6.72] 落选名单与 picks 同一行：格式只有 dropsTail 一处定义，
+        // 这里把 ` drops=` 前缀摘掉再拼回模板，免得两处各写一套（写法一分叉，读日志的人就要猜）。
+        const dropsStr = hit === null ? "-" : dropsTail(hit.drops).replace(/^ drops=/, "");
         try {
-          appendFileSync2(join9(ws, resolved.projectDir, "dream-debug.log"), `[${(/* @__PURE__ */ new Date()).toISOString()}] hit-chain pid=${process.pid} sid=${shortSessionId(sid)} textLen=${text.length} hit=${hit === null ? "null" : "yes"}
+          appendDreamLog(ws, resolved.projectDir, `[${(/* @__PURE__ */ new Date()).toISOString()}] hit-chain pid=${process.pid} sid=${shortSessionId(sid)} textLen=${text.length} hit=${hit === null ? "null" : "yes"} floor=${hit === null ? resolved.injectFloor : Number(hit.budget?.floor ?? resolved.injectFloor).toFixed(2)} qfloor=${resolved.injectQuestionFloor} gated=${hit === null ? 0 : hit.gated ?? 0} body=${resolved.injectBodyMax} bodyCut=${hit === null ? 0 : hit.budget?.bodyCut ?? 0} sim=${resolved.injectRepeatSim} repeated=${hit === null ? 0 : hit.budget?.repeated ?? 0} margin=${hit === null ? 0 : hit.budget?.margin ?? 0} released=${hit === null ? 0 : hit.budget?.released ?? 0} reinject=${resolved.injectReinjectTurns} picks=${picksStr} drops=${dropsStr} spent=${hit === null ? 0 : hit.budget?.spent ?? 0}/${resolved.injectSessionBudget === 0 ? "∞" : resolved.injectSessionBudget}
 `);
         } catch {
         }
@@ -8775,7 +14420,7 @@ ${e.stack ?? ""}` : String(e)}
     const wsTs = workspaceOfAgent(agent);
     if (wsTs) {
       try {
-        appendFileSync2(join9(wsTs, resolved.projectDir, "dream-debug.log"), `[${(/* @__PURE__ */ new Date()).toISOString()}] turn-stopping pid=${process.pid} sid=${shortSessionId(sidTs)} reason=${endReason ?? "none"} wasDream=${dreamTurn}
+        appendDreamLog(wsTs, resolved.projectDir, `[${(/* @__PURE__ */ new Date()).toISOString()}] turn-stopping pid=${process.pid} sid=${shortSessionId(sidTs)} reason=${endReason ?? "none"} wasDream=${dreamTurn}
 `);
       } catch {
       }
@@ -8825,7 +14470,7 @@ ${e.stack ?? ""}` : String(e)}
     const SETTLED = settleReflect(ws, resolved.projectDir, turnInfo.memoryWrites);
     if (SETTLED && SETTLED.ok === false) {
       try {
-        appendFileSync2(join9(ws, resolved.projectDir, "dream-debug.log"), `[${(/* @__PURE__ */ new Date()).toISOString()}] reflect no-followup kinds="${(SETTLED.kinds ?? []).join(",")}"
+        appendDreamLog(ws, resolved.projectDir, `[${(/* @__PURE__ */ new Date()).toISOString()}] reflect no-followup kinds="${(SETTLED.kinds ?? []).join(",")}"
 `);
       } catch {
       }
@@ -8847,7 +14492,7 @@ ${e.stack ?? ""}` : String(e)}
       }
       if (INC.level >= 2) {
         try {
-          appendFileSync2(join9(ws, resolved.projectDir, "dream-debug.log"), `[${(/* @__PURE__ */ new Date()).toISOString()}] reflect incident="${INC.kinds.join(",")}" errors=${INC.toolErrors} memoryErrors=${INC.memoryErrors} worst=${INC.worstTool ?? "-"}\u00d7${INC.worstFail} sid=${shortSessionId(sidTs)}
+          appendDreamLog(ws, resolved.projectDir, `[${(/* @__PURE__ */ new Date()).toISOString()}] reflect incident="${INC.kinds.join(",")}" errors=${INC.toolErrors} memoryErrors=${INC.memoryErrors} worst=${INC.worstTool ?? "-"}\u00d7${INC.worstFail} sid=${shortSessionId(sidTs)}
 `);
         } catch {
         }
@@ -9206,13 +14851,17 @@ let denseWarmPromise = null;
 // [macro-fusion 0.5.0 · P1] 词法这一路换成 searchAdaptive：听不懂时再按「碎片 → 整词」的桥听一遍。
 // 稠密这一路只要接上了就用它的融合结果（FUSION 已经做了词法+稠密的取舍），接不上则整条路走词法。
 async function rankForSearch(query, docs, opts = {}) {
-  if (denseDisabled()) return searchAdaptive(query, docs, opts);
+  // [macro-fusion 0.6.0 · P1] 产品入口默认开「规模自适应 idf」：库越大越容易把正解淹掉，
+  // 这一层专治那个。引擎里自带规模闸门（N<300 时 λ 恒 0，逐位不变），所以小库零风险；
+  // 要退回 0.5.0 的老行为，调用时传 `adaptiveIdf:false`，不用改代码也不用改配置。
+  const o = opts.adaptiveIdf === false ? opts : { ...opts, adaptiveIdf: true };
+  if (denseDisabled()) return searchAdaptive(query, docs, o);
   let fused = null;
-  try { fused = await searchHybrid(query, docs, opts); } catch { fused = null; }
+  try { fused = await searchHybrid(query, docs, o); } catch { fused = null; }
   if (denseWarmPromise === null && denseRt.state !== 'off') {
     denseWarmPromise = denseWarm(docs, opts).catch(() => null);
   }
-  return fused ?? searchAdaptive(query, docs, opts);
+  return fused ?? searchAdaptive(query, docs, o);
 }
 
 // ═══════════════════════ [macro-fusion 0.2.154] 稠密向量：可选的一路 ═══════════════════════
@@ -9482,7 +15131,7 @@ async function denseRank(query, docs, opts = {}) {
     scored.push({ id: String(d.id), cos: denseDot(q0, v) });
   }
   if (covered === 0) return null;
-  scored.sort((a, b) => b.cos - a.cos || String(a.id).localeCompare(String(b.id)));
+  scored.sort((a, b) => b.cos - a.cos || cmpText(a.id, b.id));
   const top = Math.max(1, Math.min(scored.length, Number.isFinite(opts.denseTop) ? opts.denseTop : DENSE_TOP_DOCS));
   return { ranked: scored.slice(0, top), covered, total: docs.length };
 }
@@ -9573,7 +15222,7 @@ function fuseDenseHits(lexHits, denseRes, docs, opts = {}) {
   denseRes.ranked.forEach((d, i) => fuse.set(d.id, (fuse.get(d.id) ?? 0) + w / (K + i + 1)));
   const docById = new Map(docs.map((d) => [String(d.id), d]));
   const byId = new Map(lexHits.map((h) => [String(h.id), h]));
-  const order = [...fuse.entries()].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0])));
+  const order = [...fuse.entries()].sort((a, b) => b[1] - a[1] || cmpText(a[0], b[0]));
   const maxRrf = order.length > 0 ? order[0][1] : 0;
   // 分数口径：把 RRF 归一化回「词法的榜首分」——下游的 min_rel 是相对榜首的百分比，
   // 换一套尺度会让 0.35 这条线突然变成另一个意思。
@@ -9731,7 +15380,11 @@ function rescueByDense(lexHits, denseRes, docs, opts = {}) {
 // 该不该走兜底：词法有结果、稠密就绪、榜首覆盖度低于门槛、没被人为关掉。
 function denseRescueWanted(lexHits, opts = {}) {
   if (opts.denseRescue === false) return false;
-  if (lexHits.length === 0) return false;
+  // [2026-11-29] 词法**空手**正是最该让稠密说话的时候。原来这里 `return false`，
+  // 于是「问句与记忆字面完全不沾」的题（中文换说法最常见：「现在几点睡」vs「十二点半睡」）
+  // 连兜底都走不到，dense 明明就绪也一声不出。空手时没有「已经答对的强序」可保护，
+  // 让 rescue 从空头开始补，是这条兜底设计最该生效的场合。
+  if (lexHits.length === 0) return true;
   const theta = Number.isFinite(opts.rescueCover) ? opts.rescueCover : DENSE_RESCUE_COVER;
   if (!(theta > 0)) return false;
   const cover = Number(lexHits[0].cover);
@@ -9741,10 +15394,33 @@ function denseRescueWanted(lexHits, opts = {}) {
 
 // 对外的入口：词法先算（它永远在），稠密能上就上。
 // 稠密这一路失败时**返回词法原样**，不返回空、不抛错——「可选」的含意就是失败等于没有。
+// [2026-11-29] 中文才走稠密：英文（LoCoMo 1,531 题）实测 dense 是净负——hit@1 +0.26pp，
+// 但 hit@5 −0.66pp、hit@10 −0.98pp、hit@20 −1.30pp，MRR 也微降。英文词法（词干化 + 同义归一）
+// 已经足够强，稠密补进来的平票只会打散强序；而中文没有词干化，二元组分词接不住「换个说法」，
+// 同一套 dense 在中文 40 题上是 hit@5 +10pp、MRR +4.5pp、时效类翻倍。
+// 所以按问句里的 CJK 占比决定要不要请稠密出手：≥30% 算中文，低于就彻底不动（与 0.2.165 逐位相同）。
+const DENSE_CJK_RATIO = 0.3;
+function mostlyCjk(query) {
+  const s = String(query ?? "");
+  let cjk = 0;
+  let total = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c <= 32) continue;
+    total++;
+    if (c >= 0x3400 && c <= 0x9fff) cjk++;
+    else if (c >= 0xf900 && c <= 0xfaff) cjk++;
+  }
+  if (total === 0) return false;
+  return cjk / total >= DENSE_CJK_RATIO;
+}
+
 async function searchHybrid(query, docs, opts = {}) {
   const lex = search(query, docs, { ...opts, keepBand: true });
   // [0.2.165] 退路也要走同一个裁剪口径，否则「关掉稠密」和「纯词法」两条路的条数不一样。
   if (opts.dense === false) return trimByBand(lex, opts.k, opts);
+  // [2026-11-29] 语言门：非中文问句一次都不进稠密，行为与「没装模型」完全相同。
+  if (!opts.denseAll && !mostlyCjk(query)) return trimByBand(lex, opts.k, opts);
   let denseRes = null;
   try { denseRes = await denseRank(query, docs, opts); } catch { denseRes = null; }
   if (denseRes === null || denseRes.ranked.length === 0) return trimByBand(lex, opts.k, opts);
@@ -9760,6 +15436,12 @@ async function searchHybrid(query, docs, opts = {}) {
   return trimByBand(fuseDenseHits(lex, denseRes, docs, opts), opts.k, opts);
 }
 
+// [macro-memory 0.9.2 · W1] 为什么要导出 searchTool：文本层只有它能造出来。execute() 只回 note/hits，
+// 没有 text；registerMemoryTools 交出的对象只带 name/description/parameters/output/execute/presentCall，没有 render（render
+// 挂在 output.render 上，由宿主自己调）。探针要判「用户看得见档位」就必须亲手调一次 render，
+// 否则只能读一个永远 undefined 的字段，判据永远假绿。
+// 注意：这段注释故意放在 export 块外面——块内写不得花括号， verify 的 OR095 用 /export\s*\{[^}]*\bxxx\b/
+// 核导出表，一个 } 就把正则提前截断ÿ07（上一版踩过：四件导出全报 false）。
 export {
   CONFIG_DEFAULTS,
   clearDenseCache,
@@ -9778,8 +15460,15 @@ export {
   MAX_REINJECT_PROJECTS,
   MAX_REINJECT_WRITTEN,
   MemoryDb,
+  // [macro-memory 0.19.0 · PLAN-HISTORY] 留底表的建表与写入只有这一个出口：
+  // 宏层 revisions.js 与合并路径共用它，免得同一张表在两地各写一份 DDL 越走越远。
+  ensureRevisionTable,
+  saveRevisionRow,
+  REVISION_TABLE,
+  REVISION_KEEP,
   PLUGIN_SOURCE,
   PROJECT_SUBCATEGORIES,
+  verdictOf,
   REFLECT_DELEGATE_MARKER,
   REFLECT_DONE_DELEGATE_MARKER,
   REFLECT_MARKER,
@@ -9795,6 +15484,35 @@ export {
   backupMemoryDb,
   buildDreamMessage,
   buildHitInjection,
+  budgetText,
+  injectTermsOf,
+  negatedOf,
+  // [macro-memory 0.19.0 · W5 F4] 降权口径也导出：探针直调它做纯函数面对拍，bench/工具层共用同一份。
+  applyNegationDamp,
+  // [macro-fusion 0.19.0 · F25] 陈述句先验的两个纯函数 + 系数：探针直调判「只乘陈述句」「不像提问就整段跳过」。
+  statementPrior,
+  orderPrior,
+  ORDER_W,
+  ORDER_Q,
+  ORDER_DOC,
+  enumPrior,
+  enumStrength,
+  ENUM_W,
+  ENUM_Q,
+  proximityPrior,
+  proxPairs,
+  PROX_DEPTH,
+  PROX_RARE_DF,
+  PROX_RARE_W,
+  PROX_ADJ_W,
+  looksLikeQuestion,
+  STATEMENT_W,
+  renderHitEntries,
+  searchTool,
+  splitSentsOf,
+  squeezeBody,
+  INJECT_BODY_CAP,
+  INJECT_BODY_MIN,
   buildInjection,
   buildProjectSectionText,
   buildReflectMessage,
@@ -9904,11 +15622,31 @@ export {
   search,
   searchHybrid,
   searchAdaptive,
+  // [rerank 0.21.0 · F56] 重排通道的两个出口：插件层注册 provider，探针读最后一次失败原因。
+  setRerankProvider,
+  rerankProviderError,
+  crossRerank,
   indexSignature,
+  indexSignatureStats,
+  resetIndexSignatureStats,
+  verbatimHayStats,
+  resetVerbatimHayStats,
   searchIndexOf,
   searchIndexCacheInfo,
   clearSearchIndexCache,
+  // [macro-fusion 0.6.35] 文档身份层对探针开放：`probe-docid` 要量「复用了几只对象 / 几只数组」，
+  // 也要能在同一进程里把账归零（不然上一支用例的复用数会漏进下一支）。
+  stableDocFor,
+  stableDocs,
+  // [macro-fusion 0.6.36] 合并版与签名版本章也开放：`probe-sigseal` 要量「哪一趟走了快路、哪一趟整表重算」，
+  // 还要能在同一进程里把章丢掉（`resetDocObjCache` 会一起清掉 seal）。
+  stableDocsOf,
+  docStepOf,
+  docObjCacheInfo,
+  resetDocObjCache,
   keywordHitScore,
+  // [macro-fusion 0.6.12] 定序原语对探针开放：`probe-order` 要拿它跟「全量排序再取前 k」逐位对拍。
+  bandize,
   statusWeight,
   foldNearDupes,
   pickKeeper,
@@ -9940,6 +15678,10 @@ export {
   COOC_MIN_RATIO,
   COOC_TOP_PER_TERM,
   buildCoocSyn,
+  // [macro-fusion 0.6.37 · P1] 术语对照桥：`lookupTypeOf(docs)` 是对外读数，`buildLookupBridge` 给探针做对拍。
+  buildLookupBridge,
+  lookupTypeOf,
+  lookupPairsOf,
   identsOf,
   timeAnchorOf,
   TIME_ANCHOR_RE,

@@ -127,20 +127,45 @@ ok('A1 陌生领域同词召回：问句里的词就在正文里，第一条必�
   `${pct(sameH1)} · ${per.map((x) => x.name + ' ' + pct(x.same.hit1)).join(' / ')}`)
 console.log(`MEASURE 冷域换说法基线：hit@1 ${pct(paraH1)} · hit@3 ${pct(sum(paraAll, 'hit3'))} · MRR ${sum(paraAll, 'mrr').toFixed(3)}`)
 
-// ── A2 消融：关共现 / 关手工表 ───────────────────────────────────────────────
-// 判据看 hit@3 而不是 hit@1：0.5.0 的桥是「补位」性质的（第一名按设计不动），命中率提升
-// 全发生在第 2、第 3 位；拿 hit@1 判消融，桥关掉也不掉分，等于没判。
+// ── A2 消融：五档阶梯（0.6.39 起改成五档）────────────────────────────────────────
+// 判据看 hit@3 还是 hit@1：0.5.0 时桥只做「补位」，提升全落在第 2、3 位，所以只看 hit@3。
+// 0.6.37 的术语对照桥改的是**排序**（它把「口语词全都有」的对照条目降权），hit@1 真的会动，
+// 所以这一版起 hit@1 与 hit@3 一起看。0.6.39 又多了两层（声明对端平权、单字桥），层数从三层变五层，
+// 每层各管一件事，所以这里改成一条**阶梯**而不是「谁最差」：
+//   · 关共现（coocLearn:false）：0.6.37 让「对照表里有对端」的词不再吃共现邻居（见 synExpandOf
+//     里的 ownBridge 让位），而冷域问句的口语词恰好全在对照表里 → 这一档在冷域上等于默认。
+//     共现层的价值由`probe-gold` G21/G22 与宽池守住（那些池没有对照条目）。
+//   · 关对照桥（lookupBridge:false）：退回 0.6.36 的口径（连同降权一起没了），hit@1 必须整体塌掉
+//     ——它是「排序」那一层，所以只它能让 hit@1 塌到一半以下。
+//   · 关单字桥（charBridge:false）：**只该掉 hit@3，不该掉 hit@1**。它管的是「够不着」
+//     （`缺肥` 这种库里没有的词），不管「谁第一」——掉了 hit@1 就说明它越权去排序了。
+//   · 关扩词（synBridge:false）：五层全关，hit@1 与 hit@3 都必须比其余四档都低。
 {
+  const paraH1 = sum(paraAll, 'hit1')
   const paraH3 = sum(paraAll, 'hit3')
-  const off = doms.map((d) => measure(d.docs, d.queries.filter((q) => q.kind === 'para'), { coocLearn: false }))
+  const para = (d) => d.queries.filter((q) => q.kind === 'para')
+  const off = doms.map((d) => measure(d.docs, para(d), { coocLearn: false }))
+  const noLook = doms.map((d) => measure(d.docs, para(d), { lookupBridge: false }))
+  const noChar = doms.map((d) => measure(d.docs, para(d), { charBridge: false }))
+  const noLearned = doms.map((d) => measure(d.docs, para(d), { synBridge: false }))
+  const offH1 = sum(off, 'hit1')
   const offH3 = sum(off, 'hit3')
-  const noLearned = doms.map((d) => measure(d.docs, d.queries.filter((q) => q.kind === 'para'), { synBridge: false }))
+  const noLookH1 = sum(noLook, 'hit1')
+  const noLookH3 = sum(noLook, 'hit3')
+  const noCharH1 = sum(noChar, 'hit1')
+  const noCharH3 = sum(noChar, 'hit3')
+  const noBridgeH1 = sum(noLearned, 'hit1')
   const noBridgeH3 = sum(noLearned, 'hit3')
-  console.log(`MEASURE 消融（hit@3）：默认 ${pct(paraH3)} / 关共现 ${pct(offH3)} / 关扩词 ${pct(noBridgeH3)}`)
-  ok('A2 关掉共现自学习，冷域换说法必须变差（证明高分是学出来的，不是碰巧）', offH3 < paraH3 - 0.15,
-    `${pct(paraH3)} → ${pct(offH3)}`)
-  ok('A2 冷域里手工表本就无词可用：关扩词与「只关共现」读数一致（差异 ≤1 题）',
-    Math.abs(noBridgeH3 - offH3) <= 0.11, `${pct(noBridgeH3)} vs ${pct(offH3)}`)
+  console.log(`MEASURE 消融（换说法）：默认 h1 ${pct(paraH1)}/h3 ${pct(paraH3)} · 关共现 ${pct(offH1)}/${pct(offH3)} · 关对照桥 ${pct(noLookH1)}/${pct(noLookH3)} · 关单字桥 ${pct(noCharH1)}/${pct(noCharH3)} · 关扩词 ${pct(noBridgeH1)}/${pct(noBridgeH3)}`)
+  ok('A2 关掉术语对照桥，冷域换说法 hit@1 必须塌（本版的账在这儿）', noLookH1 <= paraH1 - 0.5,
+    `${pct(paraH1)} → ${pct(noLookH1)}`)
+  ok('A2 关掉单字桥只许丢到达率、不许丢第一名（它不参与排序）', noCharH3 < paraH3 && noCharH1 >= paraH1 - 0.11,
+    `h1 ${pct(paraH1)} → ${pct(noCharH1)}；h3 ${pct(paraH3)} → ${pct(noCharH3)}`)
+  ok('A2 关掉全部扩词 = 到达率最差（h3），关掉对照桥 = 排序最差（h1）：两把不同的尺子各归各的层',
+    noBridgeH3 < Math.min(paraH3, offH3, noLookH3, noCharH3) && noLookH1 < Math.min(paraH1, offH1, noCharH1, noBridgeH1),
+    `h3 最差: 关扩词 ${pct(noBridgeH3)}（其余 ${pct(paraH3)}/${pct(offH3)}/${pct(noLookH3)}/${pct(noCharH3)}）；h1 最差: 关对照桥 ${pct(noLookH1)}（其余 ${pct(paraH1)}/${pct(offH1)}/${pct(noCharH1)}/${pct(noBridgeH1)}）`)
+  ok('A2 关共现允许不掉（对照表让位是设计后果），但不许比默认更好', offH1 <= paraH1 + 1e-9 && offH3 <= paraH3 + 1e-9,
+    `${pct(paraH1)}/${pct(paraH3)} vs ${pct(offH1)}/${pct(offH3)}`)
 }
 
 // ── A3 混库不污染：5 个领域拼成一个库，别域的词不许把本域问句带歪 ──────────────
@@ -171,7 +196,8 @@ console.log(`MEASURE 冷域换说法基线：hit@1 ${pct(paraH1)} · hit@3 ${pct
   }
   console.log(`MEASURE 一遍 vs 两遍：hit@3 ${pct(plainH3)} → ${pct(paraH3)}（第一名改判 ${flipped.length} 题）`)
   ok('A4 两遍只补位：第二名以后可以变，第一名必须与只跑一遍逐位相同', flipped.length === 0, flipped.join(' | ') || '第一名全同')
-  ok('A4 两遍确实捞回了桥：冷域换说法 hit@3 至少涨 2 题', paraH3 >= plainH3 + 0.2, `${pct(plainH3)} → ${pct(paraH3)}`)
+  ok('A4 两遍不许倒退：hit@3 不低于只跑一遍（0.6.37 起排序修正主要吃在 hit@1，h3 已近天花板）',
+    paraH3 >= plainH3 - 1e-9, `${pct(plainH3)} → ${pct(paraH3)}`)
 }
 
 // ── A5 真实噪声：库里混进 146 条真记忆（不是夹具里的干净词表），桥还找得到吗 ──────────
@@ -197,10 +223,38 @@ console.log(`MEASURE 冷域换说法基线：hit@1 ${pct(paraH1)} · hit@3 ${pct
   const clean = measure(doms.flatMap((d) => d.docs), allPara)
   const mixed = measure(noisy, allPara)
   const mixedOff = measure(noisy, allPara, { coocLearn: false })
-  console.log(`MEASURE 真实噪声（${noisy.length} 条 = 60 夹具 + ${real.length} 真记忆）：换说法 hit@3 ${pct(mixed.hit3)}（纯池 ${pct(clean.hit3)}）· 关共现 ${pct(mixedOff.hit3)}`)
+  const mixedNoLook = measure(noisy, allPara, { lookupBridge: false })
+  console.log(`MEASURE 真实噪声（${noisy.length} 条 = 60 夹具 + ${real.length} 真记忆）：换说法 hit@3 ${pct(mixed.hit3)}（纯池 ${pct(clean.hit3)}）· 关共现 ${pct(mixedOff.hit3)} · 关对照桥 ${pct(mixedNoLook.hit3)}`)
   ok('A5 混进 146 条真记忆当干扰，换说法 hit@3 不许塌（≥50%）', mixed.hit3 >= 0.5, `${pct(mixed.hit3)}（纯池 ${pct(clean.hit3)}）`)
-  ok('A5 噪声里桥仍然可归因：关掉共现自学习，换说法 hit@3 至少掉 2 题', mixedOff.hit3 <= mixed.hit3 - 0.2,
-    `${pct(mixed.hit3)} → ${pct(mixedOff.hit3)}`)
+  ok('A5 噪声里对照桥仍可归因：关掉它换说法 hit@3 至少掉 2 题', mixedNoLook.hit3 <= mixed.hit3 - 0.2,
+    `${pct(mixed.hit3)} → ${pct(mixedNoLook.hit3)}`)
+  ok('A5 噪声里关共现允许不掉（对照表让位），但不许比默认更好', mixedOff.hit3 <= mixed.hit3 + 1e-9,
+    `${pct(mixed.hit3)} vs ${pct(mixedOff.hit3)}`)
+}
+
+// ── A6 边界：拉丁语料上这座桥不生效（有意为之，别当成 bug 去「修」） ──────────────
+// 0.5.0 复跑 LoCoMo（英文）时读数与 0.4.0 逐位相同，第一反应是「桥没接上」。根因在词形：
+// tokenize() 对拉丁段只投整词小写，buildCoocForms() 又丢掉「碎片==整词」，于是纯英文库的
+// coocForms 恒为空 Map，searchAdaptive 走 sameOrder 短路返回第一遍。这条判据把边界钉住：
+// 拉丁语料上两遍必须与一遍逐位相同；将来若让英文也吃到桥，先让这条红，再改判据与文档。
+{
+  const lat = [
+    { id: 'l1', content: 'Before every release the pipeline rebuilds the container image and reruns the smoke tests.' },
+    { id: 'l2', content: 'The billing worker retries failed charges three times before parking them in a dead queue.' },
+    { id: 'l3', content: 'Search latency grew after the index doubled, so we sharded it by project name.' },
+    { id: 'l4', content: 'Nightly backups are copied to cold storage and verified by checksum every Sunday.' },
+  ].map((x) => ({ ...x, level: 'fact', status: 'active', importance: 2, project: 'latin', title: '', keywords: [] }))
+  const qs = [
+    'container image rebuild before release',
+    'failed charges retried dead queue',
+    'index sharded by project name',
+    'cold storage checksum verification',
+  ]
+  const ids = (fn, q) => fn(q, lat, { k: lat.length }).map((h) => String(h.id)).join(',')
+  const one = qs.map((q) => ids(V.search, q))
+  const two = qs.map((q) => ids(V.searchAdaptive, q))
+  const diff = one.filter((x, i) => x !== two[i]).length
+  ok('A6 边界（有意为之）：拉丁语料上词形桥不生效，两遍与一遍逐位相同', diff === 0, `${qs.length} 问，改动 ${diff} 处`)
 }
 
 console.log(`\n${fail === 0 ? 'ALL PASS' : 'FAILURES: ' + fail}  passed ${pass} / failed ${fail}`)

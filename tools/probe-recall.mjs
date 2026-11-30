@@ -473,10 +473,24 @@ check(
   vxOff[0]?.id === 'loud' && !vxOff.some((h) => h.id === '0mzz9abc1-aaaa'),
   vxOff.map((h) => h.id).join(',') || '0 条',
 )
+// [F36] 这条原来写的是「补分 == 决赛第 2 名的分数 × 1.5」。它只在「补分之后没有别人再抬分」
+// 时成立：`unitScore` 取自 `verbOn` 那一趟的榜首（补分之前），而后面还有陈述句 / 相邻词组 /
+// 顺序 / 枚举四道先验会继续往 `score` 上加——实测 fixture 里措辞那条被它们抬了 0.149
+// （1.8574 → 2.0060），于是「单位 == 决赛第 2 名」不再逐位成立，而「单位 == 补分那一刻的榜首」
+// 仍然成立。所以拆成两条：关掉尾部先验时逐位相等（单位就是榜首分），开着时只许更高
+// （后面的先验不回写单位，只会让第 2 名离它更远）。
+const VX_PRIORS_OFF = { negation: false, answerTypeW: 0, statementW: 0, prox: false, order: false, enum: false }
+const vxUnit = V.search(VX_Q, VX_DOCS, { k: 8, explain: true, ...VX_PRIORS_OFF })
 check(
   'VX4 单位跟着榜走：补分 = 榜首分数 × 权重（1.5 指认 / 0.6 一般），不是词分最大值',
-  Math.abs((vxOn[0]?.explain?.identBonus ?? 0) - (vxOn[1]?.score ?? 0) * 1.5) < 2e-3,
-  `bonus=${vxOn[0]?.explain?.identBonus} 榜首措辞分=${vxOn[1]?.score}`,
+  Math.abs((vxUnit[0]?.explain?.identBonus ?? 0) - (vxUnit[1]?.score ?? 0) * 1.5) < 2e-3,
+  `bonus=${vxUnit[0]?.explain?.identBonus} 关先验后榜首措辞分=${vxUnit[1]?.score}`,
+)
+check(
+  'VX4b 单位只认补分那一刻的榜：后面几道先验往上加，不会回写单位（决赛第 2 名只会更高）',
+  (vxOn[0]?.explain?.identBonus ?? 0) / 1.5 <= (vxOn[1]?.score ?? 0) + 2e-3 &&
+    (vxOn[1]?.score ?? 0) > (vxUnit[1]?.score ?? 0),
+  `单位=${((vxOn[0]?.explain?.identBonus ?? 0) / 1.5).toFixed(4)} 决赛第 2 名=${(vxOn[1]?.score ?? 0).toFixed(4)} 关先验=${(vxUnit[1]?.score ?? 0).toFixed(4)}`,
 )
 const vxKw = V.keywordHitScore(VX_Q, VX_DOCS, { k: 5 })
 check(
@@ -678,10 +692,11 @@ check(
   JSON.stringify(V.tokenize(strip1.text)),
 )
 check(
-  'R8 只在问句这一侧剥（索引不动）：剥离函数在被调用的地方只有一处，且带 questionStrip:false 的出口',
-  countOf('stripQuestionFrame(') === 2 &&
-    SRC.includes('const qStrip = opts.questionStrip === false ? { text: query, stripped: [] } : stripQuestionFrame(query);'),
-  `stripQuestionFrame 出现 ${countOf('stripQuestionFrame(')} 处（定义 1 + 调用 1）`,
+  'R8 只在问句这一侧剥（索引不动）：剥离函数只在问句侧被调用，且带 questionStrip:false 的出口',
+  countOf('stripQuestionFrame(') === 3 &&
+    SRC.includes('const qStrip = opts.questionStrip === false ? { text: query, stripped: [] } : stripQuestionFrame(query);') &&
+    SRC.includes('stripQuestionFrame(String(userText ?? "")).stripped.length > 0'),
+  `stripQuestionFrame 出现 ${countOf('stripQuestionFrame(')} 处（定义 1 + 检索侧 1 + 0.6.60 注入侧语气判据 1）`,
 )
 // 受控库：干净 workspace，四条语料，污染源只共享「么时」一个碎片。
 const ws8 = join(home, 'ws8')
@@ -821,11 +836,13 @@ check(
   `句中提名那条 开=${pos10(r10on, '0r10a0002') + 1} 关=${pos10(r10off, '0r10a0002') + 1}（开时不得更靠前）`,
 )
 check(
-  'R10 免档不是免排序：同在第一档里仍按词分排，且这条规矩只写在 bandize 一处',
+  'R10 免档不是免排序：同在第一档里仍按词分排，且这条规矩只写在定档的两条路里（阈值链与退回的全量排序各一处）',
   SRC.includes('if (h._ident === true || h._subj === 1) {') &&
-    (SRC.match(/_subj === 1/g) || []).length === 1 &&
+    SRC.includes('function setBandsByThreshold(hits, rawKey) {') &&
+    SRC.includes('function setBandsBySort(hits, rawKey) {') &&
+    (SRC.match(/h\._bandTmp = -1;/g) || []).length === 2 &&
     SRC.includes('var IDENT_SUBJ_W = 0;'),
-  `免档判据在=${SRC.includes('h._ident === true || h._subj === 1')} 主语权重默认 0=${SRC.includes('var IDENT_SUBJ_W = 0;')}`,
+  `免档判据在=${SRC.includes('h._ident === true || h._subj === 1')} 定档两路=${(SRC.match(/h\._bandTmp = -1;/g) || []).length} 处落 -1 档 主语权重默认 0=${SRC.includes('var IDENT_SUBJ_W = 0;')}`,
 )
 check(
   'R10 explain 里看得见这一刀：subjBonus 只在给了权重时出现，默认 0 时不留空字段',
@@ -970,9 +987,9 @@ check(
 )
 const afCalls = (SRC.match(/assertRatioOf\(/g) || []).length
 check(
-  'R12 只在正文这一侧算断言密度：问句那条只判「是不是在求值」，密度分两处落地（进档 + 档内）',
-  afCalls === 3 && SRC.includes('const tipOn = tipAssertOn(query) && opts.tipAssert !== false;'),
-  `assertRatioOf( 出现 ${afCalls} 次（定义 1 + 分档 1 + 打分 1）`,
+  'R12 只在正文这一侧算断言密度：问句那条只判「是不是在求值」，密度只算一次、进档与档内共用同一笔',
+  afCalls === 2 && SRC.includes('const tipOn = tipAssertOn(query) && opts.tipAssert !== false;'),
+  `assertRatioOf( 出现 ${afCalls} 次（定义 1 + 每条算一次）`,
 )
 const s12on = Number(r12on.find((h) => String(h.id).startsWith('0r12a0001'))?.score ?? 0)
 const s12zero = Number(

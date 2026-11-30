@@ -1,0 +1,513 @@
+function searchTool(dir) {
+  return {
+    name: "memory_search",
+    description: T("memory_search.description"),
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      required: ["query"],
+      properties: {
+        query: { type: "string", description: T("memory_search.param.query") },
+        level: { type: "string", description: T("memory_search.param.level") },
+        project: { type: "string", description: T("memory_search.param.project") },
+        status: { type: "string", description: T("memory_search.param.status") },
+        days: { type: "integer", minimum: 1, maximum: 3650, description: T("memory_search.param.days") },
+        k: { type: "integer", minimum: 1, maximum: 50, default: 10, description: T("memory_search.param.k") },
+        content_max: { type: "integer", minimum: 0, maximum: 5e3, default: 300, description: T("memory_search.param.content_max") },
+        explain: { type: "boolean", default: false, description: T("memory_search.param.explain") }
+      }
+    },
+    output: {
+      schema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["note", "hits"],
+        properties: {
+          note: { type: "string", description: T("memory_search.out.note") },
+          hits: {
+            type: "array",
+            items: {
+              type: "object",
+              additionalProperties: false,
+              required: ["id", "level"],
+              properties: {
+                id: { type: "string", description: T("memory_search.out.hits.id") },
+                level: { type: "string" },
+                title: { type: "string" },
+                content: { type: "string" },
+                keywords: { type: "array", items: { type: "string" }, description: T("memory_search.out.hits.keywords") },
+                project: { type: "string", description: T("memory_search.out.hits.project") },
+                score: { type: "number" },
+                updated_at: { type: "number", description: T("memory_search.out.hits.updated_at") },
+                explain: {
+                  type: "object",
+                  additionalProperties: false,
+                  required: ["bm25", "importance", "recencyWeight", "status"],
+                  properties: {
+                    bm25: { type: "number", description: T("memory_search.out.hits.explain") },
+                    importance: { type: "number" },
+                    recencyWeight: { type: "number" },
+                    status: { type: "string" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      render: (_args, value) => {
+        const v = value;
+        const lines = [String(v.note ?? "")];
+        for (const h of v.hits ?? []) {
+          const kw = (Array.isArray(h.keywords) ? h.keywords : []).filter((x) => typeof x === "string" && x.length > 0);
+          const about = kw.length > 0 ? kw.join(", ") : `${String(h.content ?? "").slice(0, 40)}\u2026`;
+          const proj = `${projectLabel(h.project)} : ${String(h.level ?? "")}`;
+          const rel = relativeTime(h.updated_at ?? null);
+          lines.push(`[${proj}] [${String(h.id ?? "")}] [${rel}] \u5173\u4E8E\uFF1A${about}`);
+          const ex = h.explain;
+          if (ex !== void 0) {
+            lines.push(`  bm25=${String(ex.bm25 ?? 0)} importance=${String(ex.importance ?? 0)} recencyWeight=${String(ex.recencyWeight ?? 1)} status=${String(ex.status ?? "active")} score=${String(h.score ?? 0)}`);
+          }
+        }
+        return lines.map((t) => ({ type: "text", text: t }));
+      }
+    },
+    async execute(args, exec) {
+      refuseOrThrow("read", exec);
+      const parsed = args;
+      const explain = parsed.explain === true;
+      const query = typeof parsed.query === "string" ? parsed.query.trim() : "";
+      if (!query) throw new Error('memory_search: query \u5FC5\u586B\u4E14\u4E0D\u80FD\u4E3A\u7A7A\uFF08\u4F8B\uFF1A{"query": "\u5173\u952E\u8BCD"}\uFF09\uFF1B\u6D4F\u89C8\u9879\u76EE\u5168\u8C8C\u8BF7\u7528 memory_project');
+      const workspace = workspaceOf(exec);
+      if (!workspace) throw new Error("memory_search: \u65E0\u6CD5\u786E\u5B9A\u5DE5\u4F5C\u533A\uFF08\u4F1A\u8BDD\u65E0 cwd\uFF09\u2014\u2014\u8BB0\u5FC6\u5DE5\u5177\u9700\u5728\u6709\u5DE5\u4F5C\u533A cwd \u7684\u4F1A\u8BDD\u5185\u8C03\u7528\uFF0C\u5916\u90E8/\u65E0\u4F1A\u8BDD\u8C03\u7528\u94FE\u4E0D\u53D7\u652F\u6301\uFF08#94\uFF09");
+      const db = getDb(workspace, dir);
+      const sessionId = sessionIdOf(exec);
+      const seen = readSeen(workspace, sessionId ?? "unknown", dir);
+      const projectList3 = typeof parsed.project === "string" && parsed.project.trim() ? parsed.project.split(",").map((s) => s.trim()).filter((s) => s.length > 0) : [];
+      const project = projectList3.length > 0 ? projectList3 : null;
+      if (projectList3.length === 1 && !isGlobalProject(projectList3[0])) setCurrentProject(workspace, sessionId ?? "unknown", projectList3[0], dir);
+      const statusList = typeof parsed.status === "string" && parsed.status.trim() ? parsed.status.split(",").map((s) => s.trim()).filter((s) => s.length > 0) : [];
+      const status = statusList.length > 0 ? statusList : null;
+      const daysRaw = coerceNumber(parsed.days);
+      const days = daysRaw !== void 0 && daysRaw > 0 ? daysRaw : null;
+      const kRaw = coerceNumber(parsed.k);
+      const k = kRaw !== void 0 ? Math.max(1, Math.min(50, Math.round(kRaw))) : 10;
+      const cmRaw = coerceNumber(parsed.content_max);
+      const contentMax = cmRaw !== void 0 ? Math.max(0, Math.min(5e3, Math.round(cmRaw))) : 300;
+      const levels = typeof parsed.level === "string" && parsed.level.trim() ? parsed.level.split(",").map((s) => s.trim()).filter((s) => LEVELS.includes(s)) : ["fact", "lesson", "topic", "rules"];
+      const rows = levels.flatMap((lv) => {
+        if (statusList.includes("all")) return db.list(lv);
+        if (statusList.length === 1 && statusList[0] !== "active") return db.list(lv, { status: statusList[0] });
+        if (statusList.length > 1) return db.list(lv);
+        return db.listSearchable(lv);
+      });
+      const filtered = filterSearchable(rows, { project, status, days });
+      const byId = new Map(filtered.map((r) => [r.id, r]));
+      const docs = filtered.map((r) => ({
+        id: r.id,
+        level: r.level,
+        title: r.title,
+        content: r.content,
+        keywords: r.keywords,
+        importance: r.importance,
+        created_at: r.created_at,
+        updated_at: r.updated_at,
+        last_accessed_at: r.last_accessed_at
+        // #91：衰减按最后使用时间
+      }));
+      const ranked = search(query, docs, { k: docs.length, explain });
+      const blindCount = Math.min(5, k);
+      const blind = ranked.slice(0, blindCount);
+      const fresh = [];
+      for (const h of ranked.slice(blindCount)) {
+        if (fresh.length >= k - blindCount) break;
+        if (seen.has(h.id)) continue;
+        fresh.push(h);
+      }
+      const hits = [...blind, ...fresh];
+      for (const h of hits) db.bumpHit(h.level, h.id);
+      markSearched(workspace, sessionId ?? "unknown", hits.map((h) => h.id), dir);
+      const reordered = [...hits].sort((a, b) => (a.updated_at ?? 0) - (b.updated_at ?? 0));
+      const BASE_NOTE = "\u5982\u679C\u51B2\u7A81\uFF0C\u4EE5\u6700\u65B0\u7684\u4E3A\u51C6\u3002\u65F6\u95F4\u6233\u8F83\u65E7\u7684\u6761\u76EE\u53EF\u4F5C\u4E3A\u4E8B\u60C5\u53D1\u5C55\u8FC7\u7A0B\u7684\u53C2\u8003\u3002\u5982\u679C\u4F60\u786E\u5B9E\u9700\u8981\u66F4\u591A\u7EC6\u8282\uFF0C\u53EF\u4EE5\u76F4\u63A5\u53BB\u804A\u5929\u8BB0\u5F55\u91CC\u641C\u7D22\u76F8\u5173\u5173\u952E\u8BCD\u3002";
+      const explicitLevels = typeof parsed.level === "string" && parsed.level.trim().length > 0;
+      const note = hits.length === 0 && !explicitLevels ? `${BASE_NOTE}\u672C\u6B21\u96F6\u547D\u4E2D\uFF1A\u9ED8\u8BA4\u68C0\u7D22\u8303\u56F4\u662F fact/lesson/topic/rules\uFF0Csoul \u4E0E user \u5C42\u4E0D\u53C2\u4E0E\u5173\u952E\u8BCD\u68C0\u7D22\uFF08\u8981\u67E5\u5B83\u4EEC\u8BF7\u663E\u5F0F\u4F20 level\uFF0C\u5982 {"level":"soul,user"}\uFF09\uFF1B\u82E5\u8BB0\u5FC6\u5E93\u521A\u542F\u7528\uFF0C\u4E5F\u53EF\u80FD\u786E\u5B9E\u8FD8\u6CA1\u6709\u53EF\u68C0\u7D22\u7684\u8BB0\u5FC6\u3002` : BASE_NOTE;
+      return {
+        note,
+        hits: reordered.map((h) => {
+          const row = byId.get(h.id);
+          return {
+            id: h.id,
+            level: h.level,
+            title: h.title ?? "",
+            content: contentMax > 0 ? h.content.slice(0, contentMax) : h.content,
+            keywords: row?.keywords ?? [],
+            project: row?.project ?? "",
+            score: Math.round(h.score * 100) / 100,
+            updated_at: h.updated_at ?? 0,
+            // 可解释检索（#51）：explain=true 时附分项得分。状态过滤是检索前的二值
+            // 过滤、不进打分——这里补 status 字段让分解完整。
+            ...explain ? {
+              explain: {
+                bm25: h.explain?.bm25 ?? 0,
+                importance: row?.importance ?? 0,
+                recencyWeight: h.explain?.recencyWeight ?? 1,
+                status: row?.status ?? "active"
+              }
+            } : {}
+          };
+        })
+      };
+    },
+    presentCall(args) {
+      const parsed = args;
+      return { card: "generic", title: `memory_search: ${String(parsed.query ?? "").slice(0, 40)}`, kind: "read" };
+    }
+  };
+}
+function findSimilarTool(dir) {
+  return {
+    name: "memory_find_similar",
+    description: T("memory_find_similar.description"),
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      required: ["id"],
+      properties: {
+        id: { type: "string", description: T("memory_find_similar.param.id") },
+        k: { type: "integer", minimum: 1, maximum: 20, default: 5, description: T("memory_find_similar.param.k") },
+        content_max: { type: "integer", minimum: 0, maximum: 5e3, default: 200, description: T("memory_find_similar.param.content_max") }
+      }
+    },
+    output: {
+      schema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["hits"],
+        properties: {
+          hits: {
+            type: "array",
+            items: {
+              type: "object",
+              additionalProperties: false,
+              required: ["id", "level", "similarity"],
+              properties: {
+                id: { type: "string" },
+                level: { type: "string" },
+                title: { type: "string" },
+                content: { type: "string" },
+                similarity: { type: "number", description: T("memory_find_similar.out.hits.similarity") }
+              }
+            }
+          }
+        }
+      },
+      render: (_args, value) => {
+        const v = value;
+        return (v.hits ?? []).map((h) => ({
+          type: "text",
+          text: `[${String(h.level ?? "")} ${String(h.id ?? "").slice(0, 12)}] \u76F8\u4F3C\u5EA6 ${Number(h.similarity ?? 0).toFixed(3)} ${String(h.title ?? "")} ${String(h.content ?? "").slice(0, 80)}`
+        }));
+      }
+    },
+    async execute(args, exec) {
+      refuseOrThrow("read", exec);
+      const parsed = args;
+      const id = typeof parsed.id === "string" ? parsed.id.trim() : "";
+      if (!id) throw new Error("memory_find_similar: id \u4E0D\u80FD\u4E3A\u7A7A");
+      const workspace = workspaceOf(exec);
+      if (!workspace) throw new Error("memory_find_similar: \u65E0\u6CD5\u786E\u5B9A\u5DE5\u4F5C\u533A\uFF08\u4F1A\u8BDD\u65E0 cwd\uFF09\u2014\u2014\u8BB0\u5FC6\u5DE5\u5177\u9700\u5728\u6709\u5DE5\u4F5C\u533A cwd \u7684\u4F1A\u8BDD\u5185\u8C03\u7528\uFF0C\u5916\u90E8/\u65E0\u4F1A\u8BDD\u8C03\u7528\u94FE\u4E0D\u53D7\u652F\u6301\uFF08#94\uFF09");
+      const db = getDb(workspace, dir);
+      const found = db.findById(id);
+      if (!found) throw new Error(`memory_find_similar: \u672A\u627E\u5230\u8BB0\u5FC6 ${id.slice(0, 12)}`);
+      const sessionId = sessionIdOf(exec);
+      const seen = readSeen(workspace, sessionId ?? "unknown", dir);
+      const kRaw = coerceNumber(parsed.k);
+      const k = kRaw !== void 0 ? Math.max(1, Math.min(20, Math.round(kRaw))) : 5;
+      const cmRaw = coerceNumber(parsed.content_max);
+      const contentMax = cmRaw !== void 0 ? Math.max(0, Math.min(5e3, Math.round(cmRaw))) : 200;
+      const rows = LEVELS.flatMap((lv) => lv === "soul" || lv === "user" ? [] : db.listSearchable(lv));
+      const candidates = rows.filter((r) => r.id !== found.row.id && !seen.has(r.id) && r.source_session !== sessionId);
+      const docs = candidates.map((r) => ({
+        id: r.id,
+        level: r.level,
+        title: r.title,
+        content: r.content,
+        keywords: r.keywords,
+        importance: r.importance,
+        created_at: r.created_at,
+        updated_at: r.updated_at,
+        last_accessed_at: r.last_accessed_at
+        // #91：衰减按最后使用时间
+      }));
+      const hits = findSimilar(found.row.content, docs, k);
+      markSearched(workspace, sessionId ?? "unknown", hits.map((h) => h.id), dir);
+      return {
+        hits: hits.map((h) => ({
+          id: h.id,
+          level: h.level,
+          title: h.title ?? "",
+          content: contentMax > 0 ? h.content.slice(0, contentMax) : h.content,
+          similarity: h.similarity
+        }))
+      };
+    },
+    presentCall(args) {
+      const parsed = args;
+      return { card: "generic", title: `memory_find_similar: ${String(parsed.id ?? "").slice(0, 12)}`, kind: "read" };
+    }
+  };
+}
+function readTool(dir) {
+  return {
+    name: "memory_read",
+    description: T("memory_read.description"),
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      required: ["id"],
+      properties: {
+        id: { type: "string", description: T("memory_read.param.id") }
+      }
+    },
+    output: {
+      schema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["found"],
+        properties: {
+          found: { type: "boolean" },
+          id: { type: "string" },
+          level: { type: "string" },
+          title: { type: "string" },
+          content: { type: "string" },
+          importance: { type: "number" },
+          status: { type: "string" },
+          keywords: { type: "array", items: { type: "string" } },
+          project: { type: "string" },
+          goal: { type: "string" },
+          corrected: { type: "boolean" },
+          created_at: { type: "number" },
+          updated_at: { type: "number" }
+        }
+      },
+      render: (_args, value) => {
+        const v = value;
+        const hint = "\u5982\u679C\u4F60\u786E\u5B9E\u9700\u8981\u66F4\u591A\u7EC6\u8282\uFF0C\u53EF\u4EE5\u76F4\u63A5\u53BB\u804A\u5929\u8BB0\u5F55\u91CC\u641C\u7D22\u76F8\u5173\u5173\u952E\u8BCD\u3002";
+        if (!v.found) return [{ type: "text", text: `\u672A\u627E\u5230\u8BE5\u8BB0\u5FC6\u3002${hint}` }];
+        const parts = [`[${String(v.level ?? "")}] ${String(v.title ?? "")}\uFF08${String(v.status ?? "")}\uFF09`];
+        if (v.project) parts.push(`\u9879\u76EE\uFF1A${String(v.project)}`);
+        if (v.goal) parts.push(`\u76EE\u6807\uFF1A${String(v.goal)}`);
+        parts.push(String(v.content ?? ""));
+        parts.push(hint);
+        return [{ type: "text", text: parts.join("\n") }];
+      }
+    },
+    async execute(args, exec) {
+      refuseOrThrow("read", exec);
+      const parsed = args;
+      const id = typeof parsed.id === "string" ? parsed.id.trim() : "";
+      if (!id) throw new Error("memory_read: id \u4E0D\u80FD\u4E3A\u7A7A");
+      const workspace = workspaceOf(exec);
+      if (!workspace) throw new Error("memory_read: \u65E0\u6CD5\u786E\u5B9A\u5DE5\u4F5C\u533A\uFF08\u4F1A\u8BDD\u65E0 cwd\uFF09\u2014\u2014\u8BB0\u5FC6\u5DE5\u5177\u9700\u5728\u6709\u5DE5\u4F5C\u533A cwd \u7684\u4F1A\u8BDD\u5185\u8C03\u7528\uFF0C\u5916\u90E8/\u65E0\u4F1A\u8BDD\u8C03\u7528\u94FE\u4E0D\u53D7\u652F\u6301\uFF08#94\uFF09");
+      const found = getDb(workspace, dir).findById(id);
+      if (!found) return { found: false };
+      const { row } = found;
+      markAccessed(workspace, sessionIdOf(exec) ?? "unknown", [row.id], dir);
+      return {
+        found: true,
+        id: row.id,
+        level: row.level,
+        title: row.title ?? "",
+        content: row.content,
+        importance: row.importance,
+        status: row.status,
+        keywords: row.keywords,
+        project: row.project ?? "",
+        goal: row.goal ?? "",
+        corrected: row.corrected === 1,
+        created_at: row.created_at,
+        updated_at: row.updated_at
+      };
+    },
+    presentCall(args) {
+      const parsed = args;
+      return { card: "generic", title: `memory_read: ${String(parsed.id ?? "").slice(0, 16)}`, kind: "read" };
+    }
+  };
+}
+function updateTool(dir) {
+  return {
+    name: "memory_update",
+    description: T("memory_update.description"),
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      required: ["id"],
+      properties: {
+        id: { type: "string", description: T("memory_update.param.id") },
+        content: { type: "string", description: T("memory_update.param.content") },
+        status: { type: "string", enum: ["active", "archived", "stale"], description: T("memory_update.param.status") },
+        importance: { type: "integer", description: T("memory_update.param.importance") },
+        goal: { type: "string", description: T("memory_update.param.goal") },
+        project: { type: "string", description: T("memory_update.param.project") },
+        keywords: { type: "array", items: { type: "string" }, description: T("memory_update.param.keywords") }
+      }
+    },
+    output: {
+      schema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["ok"],
+        properties: {
+          ok: { type: "boolean" },
+          id: { type: "string" },
+          level: { type: "string" }
+        }
+      },
+      render: (_args, value) => {
+        const v = value;
+        return [{ type: "text", text: v.ok ? `\u2705 \u5DF2\u66F4\u65B0\uFF08${String(v.level ?? "")} ${String(v.id ?? "").slice(0, 8)}\uFF09\u3002` : "\u66F4\u65B0\u5931\u8D25\uFF1A\u672A\u627E\u5230\u8BE5\u8BB0\u5FC6\u3002" }];
+      }
+    },
+    async execute(args, exec) {
+      refuseOrThrow("write", exec);
+      const parsed = args;
+      const id = typeof parsed.id === "string" ? parsed.id.trim() : "";
+      if (!id) throw new Error("memory_update: id \u4E0D\u80FD\u4E3A\u7A7A");
+      const workspace = workspaceOf(exec);
+      if (!workspace) throw new Error("memory_update: \u65E0\u6CD5\u786E\u5B9A\u5DE5\u4F5C\u533A\uFF08\u4F1A\u8BDD\u65E0 cwd\uFF09\u2014\u2014\u8BB0\u5FC6\u5DE5\u5177\u9700\u5728\u6709\u5DE5\u4F5C\u533A cwd \u7684\u4F1A\u8BDD\u5185\u8C03\u7528\uFF0C\u5916\u90E8/\u65E0\u4F1A\u8BDD\u8C03\u7528\u94FE\u4E0D\u53D7\u652F\u6301\uFF08#94\uFF09");
+      const db = getDb(workspace, dir);
+      const sessionId = sessionIdOf(exec);
+      const matches = db.findByIdAll(id);
+      if (matches.length > 1) {
+        const list = matches.map((m) => `${m.level}:${m.row.id.slice(0, 8)} ${m.row.title || m.row.content.slice(0, 40)}`).join("\uFF1B");
+        throw new Error(`memory_update: \u77ED id "${id}" \u547D\u4E2D ${matches.length} \u6761\uFF08${list}\uFF09\uFF0C\u8BF7\u6539\u7528\u5B8C\u6574 id`);
+      }
+      const found = matches[0];
+      if (!found) return { ok: false, id, level: "" };
+      const patch = {};
+      if (typeof parsed.content === "string" && parsed.content.trim()) patch.content = parsed.content.trim();
+      if (typeof parsed.status === "string" && ["active", "archived", "stale"].includes(parsed.status)) patch.status = parsed.status;
+      const importanceRaw = coerceNumber(parsed.importance);
+      if (importanceRaw !== void 0) patch.importance = Math.round(importanceRaw);
+      if (typeof parsed.goal === "string" && parsed.goal.trim() && found.level === "topic") patch.goal = parsed.goal.trim();
+      if (typeof parsed.project === "string" && (found.level === "project" || found.level === "fact" || found.level === "lesson" || found.level === "rules" || found.level === "topic")) {
+        const cleared = parsed.project.trim() === "";
+        patch.project = cleared ? null : parsed.project.trim();
+        if (!cleared && !isGlobalProject(String(patch.project)) && !String(patch.project).includes(",")) setCurrentProject(workspace, sessionId ?? "unknown", patch.project, dir);
+      }
+      {
+        const kw = normalizeKeywords(parsed.keywords);
+        if (kw.length > 0) patch.keywords = kw;
+      }
+      const ok = Object.keys(patch).length > 0 ? db.update(found.level, found.row.id, patch) : true;
+      if (ok && Object.keys(patch).length > 0) markWritten(workspace, sessionId ?? "unknown", [found.row.id], dir);
+      return { ok, id: found.row.id, level: found.level };
+    },
+    presentCall(args) {
+      const parsed = args;
+      return { card: "generic", title: `memory_update: ${String(parsed.id ?? "").slice(0, 8)}${parsed.status ? ` \u2192 ${String(parsed.status)}` : ""}`, kind: "write" };
+    }
+  };
+}
+function projectTool(dir) {
+  return {
+    name: "memory_project",
+    description: T("memory_project.description"),
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      required: ["project"],
+      properties: {
+        project: { type: "string", description: T("memory_project.param.project") }
+      }
+    },
+    output: {
+      schema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["project", "text"],
+        properties: {
+          project: { type: "string" },
+          text: { type: "string", description: T("memory_project.out.text") }
+        }
+      },
+      render: (_args, value) => {
+        const v = value;
+        return [{ type: "text", text: String(v.text ?? "") }];
+      }
+    },
+    async execute(args, exec) {
+      refuseOrThrow("read", exec);
+      const parsed = args;
+      const project = typeof parsed.project === "string" ? parsed.project.trim() : "";
+      if (!project) throw new Error("memory_project: project \u4E0D\u80FD\u4E3A\u7A7A");
+      const workspace = workspaceOf(exec);
+      if (!workspace) throw new Error("memory_project: \u65E0\u6CD5\u786E\u5B9A\u5DE5\u4F5C\u533A\uFF08\u4F1A\u8BDD\u65E0 cwd\uFF09\u2014\u2014\u8BB0\u5FC6\u5DE5\u5177\u9700\u5728\u6709\u5DE5\u4F5C\u533A cwd \u7684\u4F1A\u8BDD\u5185\u8C03\u7528\uFF0C\u5916\u90E8/\u65E0\u4F1A\u8BDD\u8C03\u7528\u94FE\u4E0D\u53D7\u652F\u6301\uFF08#94\uFF09");
+      const db = getDb(workspace, dir);
+      const sessionId = sessionIdOf(exec);
+      if (!isGlobalProject(project) && !project.includes(",")) setCurrentProject(workspace, sessionId ?? "unknown", project, dir);
+      markProjectQueried(workspace, sessionId ?? "unknown", project, dir);
+      const text = buildProjectSectionText(db, workspace, project, dir);
+      if (text === null) {
+        return { project, text: L("project.empty", { name: project }) };
+      }
+      return { project, text };
+    },
+    presentCall(args) {
+      const parsed = args;
+      return { card: "generic", title: `memory_project: ${String(parsed.project ?? "").slice(0, 24)}`, kind: "read" };
+    }
+  };
+}
+function homeTool() {
+  return {
+    name: "memory_home",
+    description: T("memory_home.description"),
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        target: { type: "string", description: T("memory_home.param.target") }
+      }
+    },
+    output: {
+      schema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["note"],
+        properties: { note: { type: "string", description: T("memory_home.out.note") } }
+      },
+      render: (_args, value) => {
+        const v = value;
+        return [{ type: "text", text: String(v.note ?? "") }];
+      }
+    },
+    async execute(args) {
+      const parsed = args;
+      const presets = homeDirPresets();
+      const raw = typeof parsed.target === "string" ? parsed.target.trim() : "";
+      if (raw === "") {
+        return { note: [
+          `\u5F53\u524D\u5168\u5C40\u6570\u636E\u76EE\u5F55\uFF1A${activeHomeDir()}`,
+          `\u9884\u8BBE default\uFF08\u7CFB\u7EDF\u7528\u6237\u4E3B\u76EE\u5F55\uFF09\uFF1A${presets.default}`,
+          `\u9884\u8BBE dsh-storage\uFF08DSH \u6839\u76EE\u5F55 Storage\uFF09\uFF1A${presets["dsh-storage"]}`,
+          `\u9884\u8BBE plugin-root\uFF08\u63D2\u4EF6\u672C\u4F53\u6839\u76EE\u5F55\uFF09\uFF1A${presets["plugin-root"]}`,
+          `\u4E0D\u4FEE\u6539\u5219\u4E0D\u4F20 target\uFF1B\u8981\u5207\u6362\u8BF7\u4F20\u9884\u8BBE\u6807\u8BB0\u6216\u7EDD\u5BF9\u8DEF\u5F84\u3002`
+        ].join("\n") };
+      }
+      const LEGAL = ["default", "dsh-storage", "plugin-root"];
+      const target = resolveHomeDir(raw);
+      const downgraded = target === resolveHomeDir(void 0) && !LEGAL.includes(raw);
+      if (downgraded) {
+        return { note: `\u65E0\u6CD5\u8BC6\u522B\u7684 target\uFF1A"${raw}"\uFF08\u53EF\u7528\u9884\u8BBE\u6807\u8BB0\u6216\u7EDD\u5BF9\u8DEF\u5F84\uFF09\u3002\u5F53\u524D\u76EE\u5F55\u672A\u53D8\uFF1A${activeHomeDir()}` };
+      }
+      const sw = switchHomeDir(target);
+      if (sw.mode === "same") return { note: `\u5168\u5C40\u6570\u636E\u76EE\u5F55\u672C\u5C31\u662F ${sw.to}\uFF0C\u672A\u53D8\u66F4\u3002` };
+      if (sw.mode === "failed") return { note: `\u5207\u6362\u5931\u8D25\uFF1A${sw.error}\u3002\u4ECD\u4F7F\u7528 ${sw.from}\uFF0C\u6570\u636E\u672A\u53D7\u5F71\u54CD\uFF0C\u53EF\u7A0D\u540E\u91CD\u8BD5\u3002` };
+      if (sw.mode === "reused-nonempty") return { note: `\u5DF2\u5207\u6362\u4E3A ${sw.to}\uFF08\u76EE\u6807\u76EE\u5F55\u5DF2\u6709\u5185\u5BB9\uFF0C\u76F4\u63A5\u542F\u7528\u3001\u672A\u8986\u76D6\uFF09\u3002\u65E7\u76EE\u5F55 ${sw.from} \u539F\u6837\u4FDD\u7559\u3002` };
+      if (sw.mode === "rename") return { note: `\u5DF2\u5207\u6362\u4E3A ${sw.to}\uFF1A\u81EA ${sw.from} \u79FB\u52A8 ${sw.files} \u9879\u5B8C\u6210\uFF08\u540C\u76D8\u79FB\u52A8\uFF09\u3002\u5982\u672C\u673A\u6709\u591A\u4E2A dsh \u5B9E\u4F8B\u5171\u4EAB\u65E7\u76EE\u5F55\uFF0C\u8BF7\u540C\u6B65\u4FEE\u6539\u5B83\u4EEC\u7684\u8BBE\u7F6E\u3002` };
+      return { note: `\u5DF2\u5207\u6362\u4E3A ${sw.to}\uFF1A\u81EA ${sw.from} \u590D\u5236 ${sw.files} \u9879\uFF08\u8DE8\u76D8\u590D\u5236\u4E3A\u5FEB\u7167\uFF09\u3002\u65E7\u76EE\u5F55 ${sw.from} \u4FDD\u7559\u672A\u5220\uFF0C\u786E\u8BA4\u65E0\u8BEF\u540E\u53EF\u624B\u52A8\u5220\u9664\uFF1B\u82E5\u591A\u4E2A dsh \u5B9E\u4F8B\u5171\u4EAB\u65E7\u76EE\u5F55\uFF0C\u8BF7\u540C\u6B65\u4FEE\u6539\u5176\u4ED6\u5B9E\u4F8B\u7684\u8BBE\u7F6E\u3002` };
+    }
+  };
+}

@@ -366,6 +366,11 @@ check('G2 拿到第一条的完整 id', typeof firstId === 'string' && firstId.l
   check('G10 归档不会制造新节点', num(after, '记忆') <= before, after)
   // 恢复现场，后面的用例还要用它
   await run('memory_update', { id: firstId, status: 'active' })
+  // [0.18.0 · W4-B] 建图现在跳过 archived 条目（入度/出度判据要成立），所以「恢复 active」
+  // 也会让节点数回到原数——但那是下一轮巡检的事。这里必须等它回来再走：
+  // 否则 G11 的 before 会取到「归档已摘掉、恢复还没上」的旧数（比真值少 1），
+  // 新写入触发重建时一次补两个，看着像「一条记忆长出两个节点」。
+  await waitFor((l, n) => n(l, '记忆') >= before, '归档恢复后节点回到原数', 40000)
 }
 
 // G11: 同一条重复写 → 星图不会重复计数（重建是幂等的）

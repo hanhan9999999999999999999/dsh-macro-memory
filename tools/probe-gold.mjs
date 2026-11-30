@@ -28,6 +28,11 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { tmpdir } from 'node:os'
 
+// [0.19.0] F21 隔离阀：这支量的是「词面/共现通道准不准」，不是「上下文扩展有没有用」。
+// 上下文扩展把邻居正文拼进 content 会动这里的分数与序（自洽条目互相稀释），所以显式关掉；
+// 它的两把尺子是 tools/bench-locomo.mjs（端到端）与 tools/probe-context.mjs（结构）。
+process.env.MEOW_CONTEXT = '0'
+
 let failures = 0
 function check(label, ok, extra) {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${extra === undefined || extra === '' ? '' : `  ${extra}`}`)
@@ -217,6 +222,16 @@ check(
 // 而真库里这 40 条 40/40 都带关键词（均 9.2 个）。也就是说 0.2.133 上线的
 // FIELD_KW_W=0.35 从未被任何探针量到过；照抄池的高分也只测了「问句照抄正文用词」。
 // 两件事一起补：关键词用真值（G0 已记账），另开一组「换说法」问句——用户不会照抄正文。
+// [F36] 尾部六道先验（否定 / 答案形态 / 陈述句 / 相邻词组 / 顺序 / 枚举）是**按当前候选集归一化**的一层：
+// 候选一换，它们的加分幅度与名次也跟着换。下面几条量的是「某一个旋钮（关键词权重、同义桥、dense、
+// 收口窗口）在不在干活」，不是先验自己——所以比较时两边都把这层卸掉，差异才只剩被测的那一个变量。
+// 不卸掉的后果是实测过的：G11 的阴性对照会被先验翻成红的（关键词平铺那条被相邻词组先验抬起来），
+// 而把先验关掉，两臂立刻回到「照抄池 0.977 / 0.977、换说法池 0.929 / 0.857」的干净对照。
+// [macro-fusion 0.19.0 · F40] 这份「先验全关」的表必须跟着先验加：F38 的相对时间窗口与 F40 的
+// 因果意图是后来才进候选集后处理链的，漏在这里的后果不是少测一条，而是 G24 那种「hybrid 与纯词法
+// 逐位相同」的判据被假红——`searchHybrid` 走 `keepBand` 早退、根本不进先验，纯 `search` 会进，
+// 一道带「为什么」的问句只在一边被抬分，两边就不同了（实测 11/12）。
+const PRIORS_OFF = { negation: false, answerTypeW: 0, statementW: 0, prox: false, order: false, enum: false, relTime: false, causal: false, versionRef: false }
 const para = measure(fx.paraphrase, docs)
 for (const m of para.miss) console.log(`      换说法未中第 1：rank=${m.rank} ${m.q} → want ${m.want.join('/')}，got ${m.got.join(',')}`)
 check('G10 换说法也找得到：问句刻意避开正文用词时，hit@1 ≥ 0.45 / hit@3 ≥ 0.65 / MRR ≥ 0.52',
@@ -224,11 +239,15 @@ check('G10 换说法也找得到：问句刻意避开正文用词时，hit@1 ≥
 
 // G11 阴性对照：关键词退回「当正文」（docText 平铺）时，两个池的 hit@1 都不许更好——
 // 关键词是「用户会怎么问」的逆向词，平铺进正文会稀释短正文，还会让虚词问句沾到短词硬凑。
-const bodyM = measure(fx.queries, docs, { kwSeparate: false })
-const bodyP = measure(fx.paraphrase, docs, { kwSeparate: false })
+// [F36] 四臂都带 `PRIORS_OFF`：这条问的是「关键词该当字段还是当正文」，先验层会把平铺出来的
+// 相邻字串额外抬高（实测换说法池 0.857 → 0.929），那是先验的口径，不是关键词位置的功劳。
+const bodyM = measure(fx.queries, docs, { kwSeparate: false, ...PRIORS_OFF })
+const bodyP = measure(fx.paraphrase, docs, { kwSeparate: false, ...PRIORS_OFF })
+const fieldM = measure(fx.queries, docs, PRIORS_OFF)
+const fieldP = measure(fx.paraphrase, docs, PRIORS_OFF)
 check('G11 阴性对照：关键词当正文时两个池都不许更好（关键词只该是字段，不该稀释正文）',
-  bodyM.hit1 <= base.hit1 + 1e-9 && bodyP.hit1 <= para.hit1 + 1e-9,
-  `当正文 照抄 ${bodyM.hit1.toFixed(3)} / 换说法 ${bodyP.hit1.toFixed(3)} vs 当字段 ${base.hit1.toFixed(3)} / ${para.hit1.toFixed(3)}`)
+  bodyM.hit1 <= fieldM.hit1 + 1e-9 && bodyP.hit1 <= fieldP.hit1 + 1e-9,
+  `当正文 照抄 ${bodyM.hit1.toFixed(3)} / 换说法 ${bodyP.hit1.toFixed(3)} vs 当字段 ${fieldM.hit1.toFixed(3)} / ${fieldP.hit1.toFixed(3)}（两边都关先验）`)
 
 // ── G12/G13/G14（0.2.154）：稠密向量是「可选的一路」，只许加分、不许硬要 ─────────
 // 三条判据的**条数固定**：无论这台机器装没装 @huggingface/transformers、下没下模型，
@@ -240,13 +259,13 @@ const sigOf = (hits) => hits.map((h) => `${h.id}:${h.score.toFixed(9)}`).join(',
 const denseQs = [...fx.queries.slice(0, 6), ...fx.paraphrase.slice(0, 4)].map((x) => x.q)
 let identOpt = 0
 for (const q of denseQs) {
-  if (sigOf(V.search(q, docs, { k: docs.length })) === sigOf(await V.searchHybrid(q, docs, { k: docs.length, dense: false }))) identOpt++
+  if (sigOf(V.search(q, docs, { k: docs.length, ...PRIORS_OFF })) === sigOf(await V.searchHybrid(q, docs, { k: docs.length, dense: false, ...PRIORS_OFF }))) identOpt++
 }
 const prevKill = process.env.MEOW_DENSE
 process.env.MEOW_DENSE = '0'
 let identEnv = 0
 for (const q of denseQs) {
-  if (sigOf(V.search(q, docs, { k: docs.length })) === sigOf(await V.searchHybrid(q, docs, { k: docs.length }))) identEnv++
+  if (sigOf(V.search(q, docs, { k: docs.length, ...PRIORS_OFF })) === sigOf(await V.searchHybrid(q, docs, { k: docs.length, ...PRIORS_OFF }))) identEnv++
 }
 const killedWarm = await V.denseWarm(docs, {})
 if (prevKill === undefined) delete process.env.MEOW_DENSE
@@ -306,7 +325,7 @@ if (denseUsable) {
 } else {
   let identAll = 0
   for (const q of denseQs) {
-    if (sigOf(V.search(q, docs, { k: docs.length })) === sigOf(await V.searchHybrid(q, docs, { k: docs.length }))) identAll++
+    if (sigOf(V.search(q, docs, { k: docs.length, ...PRIORS_OFF })) === sigOf(await V.searchHybrid(q, docs, { k: docs.length, ...PRIORS_OFF }))) identAll++
   }
   check(
     'G14 没有模型就静悄悄退回词法：不装依赖也照样问得动，结果与纯词法逐位相同（不加提示、不改分数）',
@@ -574,7 +593,7 @@ if (denseUsable) {
   // [0.2.172] 阴性对照要把当轮所有「替词分干活」的刀一起关掉：只关 identBand 不关主语位免档，
   // 旧口径那边也会被新刀抬起来，阴性对照就假红（0.2.171 记过同一条教训）。
   // [0.2.174] 断言密度同一笔：问句是求值型时它替词分补了分，不关掉，关键词抬到 1/1.2 照抄池也不掉。
-  const NB = { identBand: false, identSubjBand: false, identSubjW: 0, tipAssert: false }
+  const NB = { identBand: false, identSubjBand: false, identSubjW: 0, tipAssert: false, ...PRIORS_OFF }
   const md = (list, o) => measure(list, docs, { ...NB, ...(o ?? {}) })
   const base = md(fx.queries)
   const pBase = md(fx.paraphrase)
@@ -710,12 +729,18 @@ if (denseUsable) {
   const pOff = measure(fx.paraphrase, docs, { synBridge: false })
 
   // ③ 照抄池/锚点池零漂移（排名与读数都要一处不动）
-  const qOn = measure(fx.queries, docs)
-  const qOff = measure(fx.queries, docs, { synBridge: false })
-  const aOn = measure(fx.anchor, docs)
-  const aOff = measure(fx.anchor, docs, { synBridge: false })
-  const qDrift = ranksOf(fx.queries, {}).reduce((n, r, i) => n + (r === ranksOf(fx.queries, { synBridge: false })[i] ? 0 : 1), 0)
-  const aDrift = ranksOf(fx.anchor, {}).reduce((n, r, i) => n + (r === ranksOf(fx.anchor, { synBridge: false })[i] ? 0 : 1), 0)
+  // [0.6.39] 这一组量的是「同义桥不许拿照抄池换收益」，所以两臂都要把**别的层**按住：
+  // 0.6.39 的术语对照桥会让「现在主线推进到哪一版」从榜外进到第 5（照抄池里唯一一条动过的），
+  // 那是对照层的账，不是同义层的。两臂都关掉对照桥与单字桥，只让 synW 一个变量动。
+  // [F36] 两臂都关先验：同义桥只改候选与加分，先验会在换过的候选上重新归一化并换位，
+  // 那笔账记在先验头上（见文件头 PRIORS_OFF 那段），不是「同义桥拿照抄池换收益」。
+  const synOnly = { lookupBridge: false, charBridge: false, ...PRIORS_OFF }
+  const qOn = measure(fx.queries, docs, synOnly)
+  const qOff = measure(fx.queries, docs, { ...synOnly, synBridge: false })
+  const aOn = measure(fx.anchor, docs, synOnly)
+  const aOff = measure(fx.anchor, docs, { ...synOnly, synBridge: false })
+  const qDrift = ranksOf(fx.queries, synOnly).reduce((n, r, i) => n + (r === ranksOf(fx.queries, { ...synOnly, synBridge: false })[i] ? 0 : 1), 0)
+  const aDrift = ranksOf(fx.anchor, synOnly).reduce((n, r, i) => n + (r === ranksOf(fx.anchor, { ...synOnly, synBridge: false })[i] ? 0 : 1), 0)
   const same = (a, b) => Math.round(a * 1e3) === Math.round(b * 1e3)
 
   // ④ 覆盖度分母不动：同一条问句的开/关 cover 必须逐条相同（扩词不进 qIdfSum）
@@ -801,9 +826,15 @@ if (denseUsable) {
     eng.includes('Number.isFinite(opts.coordPow) && opts.coordPow > 0 ? opts.coordPow : COORD_POW_DEF') &&
     // 0.2.179 起覆盖度先落成 coverOf[di] 再取幂：长度惩罚要按 cover 打折，必须先有这一步。
     // 判据钉三步而不是一整行——顺序是「归一 → 取幂 → 协调」，拆开才能分别红。
+    // [0.6.16] 打分拆成两条路（扫倒排的 scoreCandSet 与逐条扫的 scanDoc）：归一那句只剩逐条扫的退路 1 处，
+    // 扫倒排那路改读 `coverAcc`（候选集与备常数两处各算一次，共 2 处）；取幂与协调两步两路各一处、算式逐字相同。
     eng.split('coverOf[di] = Math.min(1, cover / qIdfSum);').length - 1 === 1 &&
-    eng.split('cvr = Math.pow(coverOf[di], COORD_POW);').length - 1 === 1 &&
-    eng.split('if (cvr > 0) s *= 1 - COORD_W + COORD_W * cvr;').length - 1 === 1
+    (eng.split('cvr = Math.pow(coverOf[di], COORD_POW);').length - 1 === 2 ||
+      eng.split('cvr = COORD_POW_ONE ? coverOf[di] : Math.pow(coverOf[di], COORD_POW);').length - 1 === 2) &&
+    // [0.6.34] 扫倒排那处把 `1 - COORD_W` 提成循环外的 `coordKeep`：两种写法的处数相加仍是 2。
+    (eng.split('if (cvr > 0) s *= 1 - COORD_W + COORD_W * cvr;').length - 1 +
+      eng.split('s *= coordKeep + COORD_W * cvr;').length - 1 === 2) &&
+    eng.split('coverOf[di] = Math.min(1, coverAcc[di] / qIdfSum);').length - 1 === 2
   if (!knobOk) wrong.push('覆盖度没真正进打分路径（归一 / 取幂 / 协调三笔里有一笔写偏了）')
   // ③ 行为：覆盖度真的能把分差拉开（受控语料：等长、同 importance、只有覆盖度不同）
   const pad = 'zeta zeta zeta zeta zeta'
@@ -903,7 +934,7 @@ if (denseUsable) {
   if (occur('function trimByBand(') !== 1) wrong.push('trimByBand 没有唯一实现')
   if (occur('return trimByBand(') < 3) wrong.push('search / hybrid / dense 退路没有共用同一个裁剪口径')
   if (!eng.includes('if (opts.keepBand === true) return hits.slice(0,')) wrong.push('hybrid 拿不到带档位的中间结果')
-  if (!eng.includes('h._band = b;')) wrong.push('bandize 没有把档位留在 hit 上')
+  if (!eng.includes('h._band = h._bandTmp;')) wrong.push('bandize 没有把档位留在 hit 上')
 
   // 行为：默认回执 = 同档 + 至少 5 条，且绝不越过 k
   const lens = []
@@ -994,16 +1025,16 @@ if (denseUsable) {
   // 行为①：稠密未就绪（这个仓库的默认状态）时，hybrid 必须与纯词法逐位相同
   let sameLex = 0
   for (const { q } of fx.queries.slice(0, 12)) {
-    const a = (await V.searchHybrid(q, docs, { k: 10 })).map((h) => h.id).join(',')
-    const b = V.search(q, docs, { k: 10 }).map((h) => h.id).join(',')
+    const a = (await V.searchHybrid(q, docs, { k: 10, ...PRIORS_OFF })).map((h) => h.id).join(',')
+    const b = V.search(q, docs, { k: 10, ...PRIORS_OFF }).map((h) => h.id).join(',')
     if (a === b) sameLex++
   }
   if (sameLex !== 12) wrong.push(`稠密未就绪时 hybrid 与纯词法不同（${sameLex}/12）`)
 
   // 行为②：关得掉——denseRescue:false 与纯词法逐位相同
   const offOk = (await Promise.all(fx.queries.slice(0, 8).map(async ({ q }) => {
-    const a = (await V.searchHybrid(q, docs, { k: 10, denseRescue: false })).map((h) => h.id).join(',')
-    const b = V.search(q, docs, { k: 10 }).map((h) => h.id).join(',')
+    const a = (await V.searchHybrid(q, docs, { k: 10, denseRescue: false, ...PRIORS_OFF })).map((h) => h.id).join(',')
+    const b = V.search(q, docs, { k: 10, ...PRIORS_OFF }).map((h) => h.id).join(',')
     return a === b
   }))).every(Boolean)
   if (!offOk) wrong.push('denseRescue:false 不等于纯词法')
@@ -1060,8 +1091,15 @@ if (denseUsable) {
   if (a.length + t !== b.length) wrong.push(`账不平：${a.length}+${t} ≠ ${b.length}`)
   if (JSON.stringify(a).includes('trimmed')) wrong.push('trimmed 漏进了序列化')
   if ((Number(b.trimmed) || 0) !== 0) wrong.push('关掉收口时还在报折掉的条数')
-  if (t > 0 && a.map((h) => h.id).join() !== b.slice(0, a.length).map((h) => h.id).join()) {
-    wrong.push('保留下来的不是全量排序的前缀（收口动了名次）')
+  // [F36] 判据从「与全量榜逐位同序」改成「与先验之前的档位序前 N 条同一批」：
+  // 收口（trimByBand）在六道先验**之前**切尾巴，先验只在前 k 条内部换位——这两件事加起来能保证的
+  // 只有「人选不动、窗口内可换位」；而全量榜（bandKeep:false）带先验，先验是按候选集归一化的
+  // （池子变大，同一条的加分幅度就变），逐位比会把这层差算成「收口动了名次」。
+  // 试过把收口挪到先验之后好让逐位成立：本地题库 hit@1 1.0000 → 0.9697、LoCoMo hit@5 0.7420 → 0.7387，
+  // 分数换不来这条更强的说法（见 index.js 里那段 [F36] 测量）。所以钉「同一批人」，不钉逐位。
+  const pre = V.search(q, docs, { k: docs.length, ...PRIORS_OFF })
+  if (t > 0 && a.map((h) => h.id).sort().join() !== pre.slice(0, a.length).map((h) => h.id).sort().join()) {
+    wrong.push('收口切掉的不是尾巴：保留下来的人选与「先验之前的档位序前 N 条」不是同一批')
   }
   // 边界：k 小于下限时不越界
   const small = V.search(q, docs, { k: 3 })
@@ -1078,9 +1116,9 @@ if (denseUsable) {
   if (!(des167.includes('## 179') && des167.includes('欠账'))) wrong.push('DESIGN 179 没写原则')
 
   check(
-    'G25 回执的欠账要报出来：账平、名次不动、非枚举、有出口',
+    'G25 回执的欠账要报出来：账平、只切尾巴不换人、非枚举、有出口',
     wrong.length === 0,
-    wrong.length === 0 ? `折掉 ${t} 条，保留 ${a.length} 条（关掉收口 ${b.length} 条），名次一位不动` : wrong.join(' / '),
+    wrong.length === 0 ? `折掉 ${t} 条，保留 ${a.length} 条（关掉收口 ${b.length} 条）；与先验前的档位序前 ${a.length} 条同一批` : wrong.join(' / '),
   )
 }
 
@@ -1277,14 +1315,18 @@ if (denseUsable) {
     eng.split('var CAUSE_RULE_FOLD = 0.6;').length - 1 === 1 &&
     eng.split('var SITUATION_RULE_FOLD = 0.3;').length - 1 === 1 &&
     eng.split('const causeQ = (situationQ || (lvIntent !== null && lvIntent.has("topic"))) && opts.causeAware !== false;').length - 1 === 1 &&
-    // [0.2.180] 折价必须走同一个 helper：三处引用（分档的 _raw 一处 + 打分两处）少一处，
-    // 折价就会在「跨档」那一半失效——这正是 0.2.179 只折 score 时踩的坑。
+    // [0.2.180] 折价必须走同一个 helper：0.6.14 起它每条只算一次（`const foldOf = ruleFoldOf(di);`），
+    // 然后被两处乘上去——「进档的 _raw」与「回执分」各一处；折价要是只在其中一处生效，就会在
+    // 「跨档」那一半失灵，这正是 0.2.179 只折 score 时踩的坑。
     eng.split('const ruleFoldOf = (di) => causeQ && String(docs[di].level ?? "") === "rules" ? (situationQ ? situationRuleFold : causeRuleFold) : 1;').length - 1 === 1 &&
-    eng.split('ruleFoldOf(di)').length - 1 === 3 &&
+    eng.split('const foldOf = ruleFoldOf(di);').length - 1 === 1 &&
+    (eng.match(/\* foldOf[ ,*]/g) || []).length >= 2 &&
     // 带缘由词的现状词句归缘由：「评测台为什么封存」里的「封存」是状态词，但问的是当初。
     eng.includes('const situationQ = LEVEL_INTENT_SITUATION.test(String(query ?? "")) && LEVEL_INTENT_TOPIC.test(String(query ?? "")) === false;') &&
-    eng.includes('if (!anchored && !causeQ && now !== null && docs[di].importance < 3')
-  if (!srcOk) wrong.push('缘由判定的四笔（两个常量 / 开关 / 三处同一 helper / 缘由词优先）没落全')
+    // [0.6.34] 守卫换序（`!(raw[di] >= impBandMax)` 提到 `dOf.importance` 之前），两种写法都认。
+    (eng.includes('if (!anchored && !causeQ && now !== null && dOf.importance < 3') ||
+      eng.includes('if (!anchored && !causeQ && now !== null && !(raw[di] >= impBandMax) && dOf.importance < 3'))
+  if (!srcOk) wrong.push('缘由判定的四笔（两个常量 / 开关 / 同一条 helper 算一次乘两处 / 缘由词优先）没落全')
 
   check(
     'G28 缘由问句去叙述层找答案：问「为什么封存」回讲缘由那条；规矩条在缘由句折到 0.6、在现状句折到 0.3，问「上限怎么设」分毫不折',

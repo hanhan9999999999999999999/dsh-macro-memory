@@ -1,0 +1,96 @@
+=== 字符量（UTF-8 bytes / chars / lines）===
+zh	system-guide	7456B	3396ch	117行
+zh	reflect	2504B	998ch	29行
+zh	dream-header	648B	252ch	8行
+zh	dream-atomic	4668B	1948ch	29行
+zh	dream-topic	2908B	1170ch	21行
+zh	dream-project-summary	2385B	1005ch	19行
+zh	welcome-guide	1385B	612ch	11行
+zh	first-create-notice	655B	293ch	8行
+zh	external-memory-notice	853B	367ch	8行
+zh	labels	3557B	2229ch	52行
+zh	tools	9762B	5403ch	74行
+-- zh 合计: 36781B 17673ch 376行
+en	system-guide	8043B	8023ch	120行
+en	reflect	2707B	2703ch	31行
+en	dream-header	672B	668ch	9行
+en	dream-atomic	5135B	5117ch	30行
+en	dream-topic	2922B	2912ch	22行
+en	dream-project-summary	2110B	2100ch	12行
+en	welcome-guide	1422B	1411ch	12行
+en	first-create-notice	655B	293ch	8行
+en	external-memory-notice	1028B	1022ch	8行
+en	labels	3927B	3905ch	52行
+en	tools	11117B	11107ch	74行
+-- en 合计: 39738B 39261ch 378行
+pt-br	system-guide	9258B	9001ch	120行
+pt-br	reflect	3046B	2959ch	31行
+pt-br	dream-header	727B	701ch	9行
+pt-br	dream-atomic	5671B	5509ch	30行
+pt-br	dream-topic	3206B	3125ch	22行
+pt-br	dream-project-summary	2292B	2234ch	12行
+pt-br	welcome-guide	1559B	1499ch	12行
+pt-br	first-create-notice	655B	293ch	8行
+pt-br	external-memory-notice	1136B	1089ch	8行
+pt-br	labels	4401B	4273ch	52行
+pt-br	tools	12471B	12179ch	74行
+-- pt-br 合计: 44422B 42862ch 378行
+
+=== 整段槽位占位符 ===
+zh/system-guide: （无）
+zh/reflect: projectList
+zh/dream-header: idx, roundKind, timestamp, total
+zh/dream-atomic: groupMarker, list
+zh/dream-topic: groupMarker, list
+zh/dream-project-summary: groupMarker, projects
+zh/welcome-guide: homePath
+zh/first-create-notice: dbPath
+zh/external-memory-notice: （无）
+en/system-guide: （无）
+en/reflect: projectList
+en/dream-header: idx, roundKind, timestamp, total
+en/dream-atomic: groupMarker, list
+en/dream-topic: groupMarker, list
+en/dream-project-summary: groupMarker, projects
+en/welcome-guide: homePath
+en/first-create-notice: dbPath
+en/external-memory-notice: （无）
+pt-br/system-guide: （无）
+pt-br/reflect: projectList
+pt-br/dream-header: idx, roundKind, timestamp, total
+pt-br/dream-atomic: groupMarker, list
+pt-br/dream-topic: groupMarker, list
+pt-br/dream-project-summary: groupMarker, projects
+pt-br/welcome-guide: homePath
+pt-br/first-create-notice: dbPath
+pt-br/external-memory-notice: （无）
+
+=== 整段槽位 zh vs 其它 占位符差异 ===
+
+=== labels 键对比 ===
+键数: zh=50 en=50 pt-br=50
+en 缺: 无
+en 多: 无
+pt-br 缺: 无
+pt-br 多: 无
+
+=== tools 键对比 ===
+键数: zh=48 en=48 pt-br=48
+en 缺: 无
+en 多: 无
+pt-br 缺: 无
+pt-br 多: 无
+
+=== labels 值内占位符（zh 键 → 占位符） ===
+inject.sectionFormat -> label
+inject.guideProjects -> list
+dream.groupHeader -> name
+project.header -> name
+project.empty -> name
+time.minutes -> n
+time.hours -> n
+time.days -> n
+remember.error.project -> global
+remember.error.keywordsEmpty -> received
+
+=== tools 值内是否含 {xxx} ===

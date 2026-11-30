@@ -1,0 +1,111 @@
+﻿bm25.ts:27	/** #91：最后使用时间（自动注入/检索命中时刷新）。衰减按"多久没用过"而非
+bm25.ts:298	// #91：艾宾浩斯按"最后使用时间"（last_accessed_at，从未被用回退 updated_at）——
+bm25.ts:378	w = recencyWeight(now - (docs[di].last_accessed_at ?? docs[di].updated_at)) // #91 同 search：按最后使用时间衰减
+client-client-dream-events.ts:78	// v0.30.0 三档明细（issue #38）
+client-client-dream-skip.ts:3	* 三档门控 + 面板交互，issue #38/#28）。
+client-client-dream-skip.ts:14	* 工作区级停用（#28）是配置侧硬开关（disabledWorkspaces），面板不覆盖它。
+client-client-dream-skip.ts:195	// ── 门控面板（issue #38 交互面）─────────────────────────────────────────────
+client-client-fold.ts:59	/** 该组所在 turn 号（#53/#58/#72）：0.2.x 上锚点节点可能不渲染（被排除出可见
+client-client-fold.ts:167	/** 会话键序（0.2.x 兼容，#53/#58/#72）：order 为准，再补齐未进 order 的节点。
+client-client-fold.ts:170	*  整类被排除，只遍历 order 时折叠/注入计算一个锚点都找不到（#72 探针实证
+client-client-fold.ts:376	/** 该注入节点所属 turn（#53/#58/#72）：0.2.x 上注入块不再单独成行（宿主把内容
+client-client.ts:162	/** 折叠横条的落点行（#53/#58/#72）：锚点节点在 0.2.x 上可能不渲染——旧格式
+client-client.ts:449	/** 注入横条的落点行（#53/#58/#72）。旧宿主把注入块渲染成独立行 → 直接用节点
+client-client.ts:486	// turn 首行——绝不能藏，否则用户消息会整行消失（#72 描述与实现的矛盾处修正）。
+client-defaults.ts:44	/** 记忆库自动备份（#37 增量②，默认关）：开启后每次 dream 收尾把 memory.db
+client-defaults.ts:47	/** 工作区停用名单（#28）：列出的工作区（cwd 归一匹配）完全停用记忆——读/整理/写
+client-keys.ts:36	// memory participation gate (issue #38/#28): per-window two-gate panel
+db.ts:324	// dream_skip 表：v0.30.0 起升级为「记忆参与门控」（issue #38）——原有「跳过 dream」
+db.ts:345	/** VACUUM INTO 一致性快照到目标路径（#37 可选备份；目标已存在会抛，调用方先轮转）。
+db.ts:590	// dream 收尾（完成/中止/封存）= 本轮尝试周期结束：失败计数清零（issue #36）。
+db.ts:607	// ── dream 失败计数（issue #36）──────────────────────────────────────────────
+db.ts:699	// ── dream_skip 门控表（v0.16.0 跳过 dream → v0.30.0 升级为「记忆参与」三档门控，#38）──
+db.ts:842	// 信任门（#64）：memory.db 不存在 = 即将由本插件创建的空库。当时 .dsh-meow
+db.ts:858	/** 记忆库备份（issue #37 增量②）：memory.db → memory.db.bak 单文件轮转。
+defaults.ts:44	/** 记忆库自动备份（#37 增量②，默认关）：开启后每次 dream 收尾把 memory.db
+defaults.ts:47	/** 工作区停用名单（#28）：列出的工作区（cwd 归一匹配）完全停用记忆——读/整理/写
+dream-signal.ts:114	* 广播一次门控变化（issue #38：state='scope' + field/value 明细）。
+dream.ts:235	/** dream 连续失败上限（issue #36）：失败（turn error / 零进展中断）只释放重试，
+dream.ts:272	*  'active' = 失败释放/重试间隙（去月亮；SSE 广播本就支持，issue #36 起恢复路径也会发）。 */
+dream.ts:321	/** #110 复测问题 1：宿主 0.2.2 在 pre-step waterfall 之前就 current() 定死本步路由，
+dream.ts:339	memoryTurnEnqueuedHook?.(agent) // #110：turn 入口 select，首步即 delegate
+dream.ts:446	// 零进展释放（issue #36）≠ 整理完成：去月亮（active）而非加月亮（dreamed）；
+dream.ts:534	if (!workspace) throw new Error('memory_dream: 无法确定工作区（会话无 cwd）——记忆工具需在有工作区 cwd 的会话内调用，外部/无会话调用链不受支持（#94）')
+dream.ts:543	// rulesReviewDays 双模式（issue #26 活配置）：数字（兼容旧调用/测试）或 getter
+dream.ts:545	// 工作区停用（#28 硬开关）：手动触发也不放行（写了也进不去，白烧 token）。
+dream.ts:547	// 外部记忆库信任门（#64）：预置库未信任不整理（不读不写）。
+dream.ts:609	// rulesReviewDays 双模式（issue #26 活配置）：每次手动触发现读现用。
+dream.ts:613	// 外部记忆库信任门（#64）：预置库未信任不整理（不读不写）。
+dream.ts:631	*  零进展（group_idx=0，一组都没推进——#36 的装配失败轮即此）：封存会让整窗记忆
+dream.ts:662	/** dream 轮以 turn/end error 收尾的即时处理（issue #36 建议二；session/event 订阅侧调用）。
+dream.ts:983	if (workspaceDisabled?.(workspace) === true) continue // 工作区停用（#28）：连库都不开
+dream.ts:998	// 零进展释放（issue #36）≠ 整理完成：去月亮（active）；封存路径照旧 dreamed。
+dream.ts:1037	*  cfg 支持对象或 getter（活配置，issue #26）：getter 每 tick 现读，enabled=false
+dream.ts:1070	*  自调度（issue #26）：checkMinutes 是活值——每 tick 现读现排下一轮（setInterval 的
+dream.ts:1100	ctx.logger.info(`meow-memory: dream 调度器${c.enabled ? '启用' : '停用'}（配置热生效，issue #26）`)
+index.ts:71	/** 首建提示的 accessed 哨兵（issue #37 增量①；per-session 至多一次）。 */
+index.ts:266	/** 记忆停用工作区名单（#28）：cwd 精确匹配（路径归一：斜杠统一 + 去尾斜杠 + 大小写
+index.ts:270	/** 记忆库自动备份（#37，默认关）：每次 dream 收尾把 memory.db 快照轮转到
+index.ts:439	/** 记忆库自动备份（#37）：注册期消费（dream 收尾信号侧）。 */
+index.ts:441	/** 工作区停用名单（#28）：原样保留，判定时路径归一。 */
+index.ts:496	// #71：agent/request 解析结果与要还原的模型路由（effort 只保留显式值）。
+index.ts:572	/** 请求解析结果 → 主模型路由（#71 还原用）。 */
+index.ts:577	// #71：覆盖之后用户是否亲手选过模型？宿主 selectForNextRequest 会 append model/selection。
+index.ts:699	// ── 活配置（issue #26）────────────────────────────────────────────────────────
+index.ts:708	// ⚠️ 接线坑（#26 报告人 v1 实机踩坑）：settingsGet 本身是个函数（()=>scope.get()），
+index.ts:712	// 启动调用）保持冻结：热改需要 dispose+重入，设置页按「需重载」语义对待（#26 同口径）。
+index.ts:803	// 信任注册表跟着全局目录走（#64）：新目录重新启用 + 播种。新 home 里没有
+index.ts:842	// 活配置的 promptLang 热刷新出口（issue #26）：onChange / 0.1.7 写入壳回调。两者都
+index.ts:1046	// promptLang 热字段刷新（issue #26）——0.1.7 无 installSection，
+index.ts:1074	// promptLang 热字段刷新（issue #26）：运行时 T() 文案随活配置切换；工具
+index.ts:1159	// 活配置（issue #26）：热字段 getter 化——settings 命名空间晚于有界等待就绪时，
+index.ts:1167	ctx.logger.warn('meow-memory: settings 服务在有界等待内未就绪——注册期字段本次启动按 patch 层默认值生效（需重载纠正）；热字段（注入/反思/dream）会在命名空间就绪后自动纠正（issue #26）')
+index.ts:1169	// ── 记忆门控（issue #38/#28）───────────────────────────────────────────────
+index.ts:1170	// 工作区停用（#28）：disabledWorkspaces 名单（cwd 归一匹配）= 硬开关，读/整理/写
+index.ts:1171	// 全拒（含手动 /dream）。窗口级三档（#38）写 dream_skip 表：skip_dream（跳过整理）
+index.ts:1186	// 诊断（issue #26）：把「设置源是否赶上」与关键解析值落到启动日志——配置不生效类
+index.ts:1204	// 工作区记忆库信任门（#64）：注册表住在全局目录（仓库作者碰不到）。先播种
+index.ts:1227	// 记忆门控判定器（issue #38/#28）：工具层经 setMemoryToolGate 读取（活配置闭包）。
+index.ts:1232	if (isUntrustedMemoryWorkspace(ws)) return '此工作区自带未信任的外部记忆库（.dsh-meow 非本机创建，#64）：memory 工具已暂停。确认这是自己的项目，请让用户执行 /meow-trust 恢复。'
+index.ts:1238	if (isUntrustedMemoryWorkspace(ws)) return '此工作区自带未信任的外部记忆库（.dsh-meow 非本机创建，#64）：写入被拒绝。确认这是自己的项目，请让用户执行 /meow-trust 恢复。'
+index.ts:1240	if (isPluginTurn.get(sid) === true) return null // 整理轮豁免：整理轮写入跟随整理档（#38 联动）
+index.ts:1251	// dream 收尾钩子（#37 增量②）：开启备份时把 memory.db 快照轮转到 .bak（mtime 判
+index.ts:1312	const turnHadMessage = new Map<string, boolean>() // sid -> 本 turn 是否出现过任何 user/message（#36 裸轮判定：dream 任务被 claim 后未及落盘就装配崩溃的轮，全程零消
+index.ts:1343	turnHadMessage.set(sid, false) // 新轮重置（#36 裸轮判定基线）
+index.ts:1377	// dream 轮失败即时处理（issue #36 建议二）：宿主的 agent/turn-stopping 只在
+index.ts:1398	// #110 复测问题 2：delegate 到小 contextWindow 模型后长会话必然 400
+index.ts:1406	appendFileSync(join(cwd, resolved.projectDir, 'dream-debug.log'), `[${new Date().toISOString()}] dream ${contextWindowExceeded ? '
+index.ts:1481	// 外部记忆库信任门（#64）：.dsh-meow 非本机创建且未信任 → 全部记忆路径暂停
+index.ts:1502	// 记忆门控（issue #38/#28）：本窗口「停止读入」或工作区被配置停用 → 跳过全部
+index.ts:1564	// 首建提示（issue #37 增量①）：记忆库还是空的（≈刚创建）时，随首轮注入一条
+index.ts:1665	// #110 复测问题 3 的根治之一：memory 任务轮**收尾时**就把主模型 select 回去——
+index.ts:1668	// 则不动，配对留给 pre-step 路径按 #71 守卫判断放行。
+index.ts:1680	ctx.logger.info(`meow-memory: restore main model ${remembered.main.provider}/${remembered.main.model} at memory turn end (#110)`)
+index.ts:1682	// cur ≠ delegate 路由 = 用户轮内改选：不还原、配对保留，pre-step 路径按 #71 放行
+index.ts:1713	// 窗口/工作区整理门控（issue #38/#28）：「跳过整理」或工作区停用 → 自动反思一并
+index.ts:1715	// 外部记忆库信任门（#64）：未信任的工作区连库都不该读——自动反思同挡。
+index.ts:1763	// #71：覆盖只作用于单个请求，但宿主把「本次请求实际路由」写进 request/header，其
+index.ts:1772	// #71：sid → 主模型路由 + 我们写下的 delegate 路由（配对保存，避免把 delegate 当主模型）。
+index.ts:1774	// turn-stopping 的恢复 select（#110 复测）也要读写它。
+index.ts:1789	// 真主模型（#71 教训）。仅当首个 main 不完整（current() 尚无选择）时才用新的补全。
+index.ts:1803	// #110 复测问题 1：turn 入口 select——sendMemoryTurn 入队成功即调，第 1 步的
+index.ts:1821	// #110（0.2.2+ 契约）：宿主把步骤的 provider/model 在准备阶段定死，agent/request
+index.ts:1865	// #110：0.2.2+ 宿主（有 agent.model.select）禁止 waterfall 改 route——路由由
+index.ts:1900	// dream 扫描的门控回调：停用名单 ∨ 未信任（#64）都不进 sweep（静默跳过，同
+index.ts:1964	// 记忆参与门控（v0.16.0 跳过 dream → v0.30.0 三档门控，issue #38 的数据面）：
+index.ts:2053	// /meow-trust（#64）：信任当前工作区自带的记忆库。与 /dream 同平面同注册
+index.ts:2244	// 信任门（#64）：normalizeWorkspacePath 原定义在本文件（#28 口径），移入 trust.ts
+inject.ts:232	last_accessed_at: r.last_accessed_at, // #91：衰减按最后使用时间
+inject.ts:614	// #91：注入=使用。自动注入是记忆进入上下文的主路径，此前只有 memory_search
+migrate-v0.ts:112	*  导出共享：dream 的 resume 路由恢复（issue #36）读会话日志同用此解压器。 */
+tools.ts:26	// ── 记忆门控（issue #38/#28）：host 注册工具时注入判定器 ─────────────────────
+tools.ts:273	if (!workspace) throw new Error('memory_remember: 无法确定工作区（会话无 cwd）——记忆工具需在有工作区 cwd 的会话内调用，外部/无会话调用链不受支持（#94）')
+tools.ts:431	if (!workspace) throw new Error('memory_search: 无法确定工作区（会话无 cwd）——记忆工具需在有工作区 cwd 的会话内调用，外部/无会话调用链不受支持（#94）')
+tools.ts:477	last_accessed_at: r.last_accessed_at, // #91：衰减按最后使用时间
+tools.ts:590	if (!workspace) throw new Error('memory_find_similar: 无法确定工作区（会话无 cwd）——记忆工具需在有工作区 cwd 的会话内调用，外部/无会话调用链不受支持（#94）')
+tools.ts:612	last_accessed_at: r.last_accessed_at, // #91：衰减按最后使用时间
+tools.ts:684	if (!workspace) throw new Error('memory_read: 无法确定工作区（会话无 cwd）——记忆工具需在有工作区 cwd 的会话内调用，外部/无会话调用链不受支持（#94）')
+tools.ts:753	if (!workspace) throw new Error('memory_update: 无法确定工作区（会话无 cwd）——记忆工具需在有工作区 cwd 的会话内调用，外部/无会话调用链不受支持（#94）')
+tools.ts:839	if (!workspace) throw new Error('memory_project: 无法确定工作区（会话无 cwd）——记忆工具需在有工作区 cwd 的会话内调用，外部/无会话调用链不受支持（#94）')
+trust.ts:2	* meow-memory — 工作区记忆库信任门（issue #64）。
+trust.ts:30	/** 工作区路径归一（#28 匹配口径）：斜杠统一、去尾斜杠、大小写不敏感（Windows 盘符

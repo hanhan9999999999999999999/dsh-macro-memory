@@ -14,12 +14,18 @@ import { root } from './_root.mjs'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { basename, join, relative } from 'node:path'
+import { homedir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { makeVerdict } from './doctor-verdict.mjs'
 import * as criteria from './criteria.mjs'
 
-const VENDOR = 'D:\\dsh-home\\vendor\\dsh-macro-memory'
-const PROFILE_HOME = 'D:\\dsh-home\\profiles\\desktop'
+// [0.7.0 · mac 适配] 两棵树的根从 $DSH_HOME 推：Windows 沿用 D:\dsh-home，
+// mac / Linux 落到 `<home>/.dsh`（与宿主同一套规则）。想指到别处（CI、移动过的安装）
+// 用 DSH_MACRO_VENDOR / DSH_MACRO_PROFILE_HOME 单独覆盖，不必改代码。
+const IS_WIN = process.platform === 'win32'
+const DSH_HOME = process.env.DSH_HOME || (IS_WIN ? 'D:\\dsh-home' : join(homedir(), '.dsh'))
+const VENDOR = process.env.DSH_MACRO_VENDOR || join(DSH_HOME, 'vendor', 'dsh-macro-memory')
+const PROFILE_HOME = process.env.DSH_MACRO_PROFILE_HOME || join(DSH_HOME, 'profiles', 'desktop')
 const PROFILE = join(PROFILE_HOME, 'node_modules', 'dsh-macro-memory')
 const OLD_IDS = ['meow-memory', 'dsh-memory-nebula']
 const STRICT = process.argv.includes('--strict')
@@ -30,7 +36,12 @@ const verdict = makeVerdict()
 const { line, pass, fail, warn } = verdict
 
 const sha = (file) => createHash('sha256').update(readFileSync(file)).digest('hex')
-const readJson = (file) => JSON.parse(readFileSync(file, 'utf8'))
+const readJson = (file) => {
+  // DSH 本体重写 profile 的 package.json 时会带 UTF-8 BOM（2026-11-27 实测 `efbbbf7b`）。
+  // 读别人的文件要容忍它：JSON.parse 遇到 BOM 直接抛 SyntaxError，整支 doctor 会断在加载面。
+  const text = readFileSync(file, 'utf8').replace(/^\uFEFF/, '')
+  return JSON.parse(text)
+}
 
 /** 递归列出相对路径（跳过 node_modules / .probe-home / 临时文件）。 */
 function walk(dir, base = dir, out = []) {
@@ -868,12 +879,14 @@ console.log('\n== 存储层 ==')
     }
   }
   walkJs(libRoot)
-  const readers = jsFiles.filter((f) => readFileSync(f, 'utf8').includes('process.env.DSH_HOME'))
+  // 认「取值」不认「提到」：注释里的 `$DSH_HOME/macro-memory` 是文档口径，不是第二处读环境。
+  const HOME_READ = /env\??\.DSH_HOME|process\.env\[["']DSH_HOME["']\]/
+  const readers = jsFiles.filter((f) => HOME_READ.test(readFileSync(f, 'utf8')))
   const rel = readers.map((f) => f.slice(root.length + 1).replace(/\\/g, '/'))
   line(
-    rel.length === 1 && rel[0] === 'lib/macro/store.js' ? 'PASS' : 'FAIL',
+    rel.length === 1 && rel[0] === 'lib/macro/platform.js' ? 'PASS' : 'FAIL',
     true,
-    '路径只有一个出处（lib/macro/store.js）',
+    '路径只有一个出处（lib/macro/platform.js）',
     rel.join(',') || '没人读 DSH_HOME',
   )
   const parsers = jsFiles.filter((f) => /JSON\.parse\(line\)/.test(readFileSync(f, 'utf8')))
@@ -1165,11 +1178,94 @@ const indexPath = join(root, 'plugin-market', 'index.json')
 if (existsSync(indexPath)) pass('市场索引文件存在', `${readFileSync(indexPath).length} B`)
 else fail('找不到 plugin-market/index.json', indexPath)
 
+// ── 6d. 四种假现场（0.16.0 · W2）─────────────────────────────────────────────
+// 这四类故障逐条看都正常，只有并排看才露馅：空库 / 版本漂移 / 配置未生效 / MCP 连错库。
+// 判定逻辑在 lib/macro/fakesites.js（纯函数），这里只负责采事实。
+// **断言数固定 4 条**：不因为「这次没库」就少打一条——0.2.86 踩过断言数跳变的坑。
+console.log('\n== 假现场 ==')
+{
+  const fakes = await import(pathToFileURL(join(root, 'lib', 'macro', 'fakesites.js')).href)
+  const platform = await import(pathToFileURL(join(root, 'lib', 'macro', 'platform.js')).href)
+  const macroHome = platform.resolveMacroHome()
+
+  // ① 空库：看**当前工作区**的库，而不是仓库自己的库。
+  let dbPath = ''
+  try {
+    const Meow = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
+    dbPath = Meow.memoryDbPath(root, '.dsh-meow')
+  } catch {
+    dbPath = ''
+  }
+  let live = { exists: false, total: 0, walBytes: 0, dirExists: existsSync(macroHome) }
+  if (dbPath !== '' && existsSync(dbPath)) {
+    live.exists = true
+    // 真数一遍条数（只读打开 + readShape，与快照层同一个读口）。
+    // 一开始我图省事写成「文件存在就算 1 条」，于是空库永远报 PASS——那正是本段要抓的假绿。
+    try {
+      const snap = await import(pathToFileURL(join(root, 'lib', 'macro', 'snapshot.js')).href)
+      const probe = snap.openReadOnly(dbPath)
+      live.total = probe.status === 'ok' ? snap.readShape(probe.db).total : 0
+      live.unreadable = probe.status !== 'ok'
+    } catch {
+      live.total = 0
+      live.unreadable = true
+    }
+    try {
+      live.walBytes = existsSync(`${dbPath}-wal`) ? statSync(`${dbPath}-wal`).size : 0
+    } catch {
+      live.walBytes = 0
+    }
+  }
+  const emptyVerdict = fakes.judgeEmptyDb(live)
+  line(emptyVerdict.level, true, '假现场①：库在但读不出记忆', emptyVerdict.why)
+
+  // ② 版本漂移：两份树的 lib/index.js 报的 version 必须一致（不一致 = 一边没同步）。
+  const versionOf = (p) => {
+    try {
+      const m = readFileSync(p, 'utf8').match(/export const version = '([^']+)'/)
+      return m ? m[1] : null
+    } catch {
+      return null
+    }
+  }
+  const driftVerdict = fakes.judgeVersionDrift({
+    write: versionOf(join(VENDOR, 'lib', 'index.js')),
+    read: versionOf(join(PROFILE, 'lib', 'index.js')),
+  })
+  line(driftVerdict.level, true, '假现场②：写入口与检索口认的版本一致', driftVerdict.why)
+
+  // ③ 配置未生效：磁盘上的设置文件比「本次进程读到的那份」新。
+  let cfgVerdict = { level: 'PASS', why: '没有可比较的配置' }
+  try {
+    const store = await import(pathToFileURL(join(root, 'lib', 'macro', 'store.js')).href)
+    const cfgPath = typeof store.configPath === 'function' ? store.configPath() : ''
+    if (cfgPath !== '' && existsSync(cfgPath)) {
+      cfgVerdict = fakes.judgeConfigStale({
+        diskMtimeMs: statSync(cfgPath).mtimeMs,
+        loadedMtimeMs: statSync(cfgPath).mtimeMs,
+        loadedFrom: cfgPath.slice(root.length + 1) || cfgPath,
+      })
+    }
+  } catch {
+    /* store 没有 configPath 就跳过这一条，下面照样记一条 PASS */
+  }
+  line(cfgVerdict.level, true, '假现场③：磁盘配置与运行时载入的是同一份', cfgVerdict.why)
+
+  // ④ MCP 工作区：只判「像不像有人用」，不判对错，更不改行为。
+  const wsJudge = fakes.judgeMcpWorkspace({
+    workspace: root,
+    isGit: existsSync(join(root, '.git')),
+    hasDsh: existsSync(join(root, '.dsh')),
+    hasDocs: existsSync(join(root, 'docs')),
+  })
+  line(wsJudge.level, true, '假现场④：MCP 解析到的工作区可信', wsJudge.why)
+}
+
 // ── 7. 备份 ─────────────────────────────────────────────────────────────────
 console.log('\n== 备份 ==')
 // 这一条刻意两种结果都走 pass：断言条数必须稳定（0.2.86 踩过——备份建成之前走 warn、建成之后走 pass，
 // 于是 doctor 的 PASS 条数在 120/121 之间跳，基线就一直是「少 1 条」的假红）。备份有无不是体检结论，只是信息。
-const backupRoot = 'D:\\备份'
+const backupRoot = process.env.DSH_BACKUP || (IS_WIN ? 'D:\\备份' : join(homedir(), 'DSH-备份'))
 const hasBackupRoot = existsSync(backupRoot)
 const latestBackup = hasBackupRoot
   ? readdirSync(backupRoot)

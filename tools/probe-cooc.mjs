@@ -19,6 +19,7 @@
  * 只读、毫秒级、零 LLM。真库不进这条探针：真库的 keywords 每天都在变，读数不可复现。
  */
 import { root } from './_root.mjs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -198,6 +199,353 @@ const show = (m) => (m ? [...m].map(([k, v]) => k + '→' + v.join('/')).join(' 
   V.search('甲乙', d1, { k: 2, coocLearn: false })
   const sizeOff = V.searchIndexCacheInfo().size
   ok('K6 两种口径各占一张表（缓存键含 coocLearn 位，不许互相串）', sizeOff > sizeOn, `${sizeOn} → ${sizeOff}`)
+}
+
+// ── K7 结构提速不改结果（0.6.23）─────────────────────────────────────────────
+// 0.6.23 把共现那一层里三处「白跑一遍」拆掉：共享汉字按词对记忆一次、每条的词表只解一遍、
+// 项目层内层把「a 那一行」提到 b 循环外。这一档量的就是「提速不许改结果」：
+//  K7a 词表只解一遍（keywords 是 getter 数次数：老写法读两遍）
+//  K7b 引擎的共现表与一把「朴素尺子」逐键逐值逐序相同（尺子不记忆、不提行）
+//  K7c 会话主题那一趟依旧按「跨几个会话」算：够 3 条的会话每条都追加同一串，不够的一条都不追加
+{
+  // K7a：keywords 是 getter，数它被读了几次
+  let reads = 0
+  const g1 = mk('k7a1', 'pg', '', [])
+  const g2 = mk('k7a2', 'pg', '', [])
+  for (const [d, ws] of [[g1, ['甲乙', '丙丁']], [g2, ['丙丁', '戊己']]]) {
+    Object.defineProperty(d, 'keywords', {
+      get() { reads++; return ws },
+      enumerable: true, configurable: true,
+    })
+  }
+  V.buildCoocSyn([g1, g2], 2)
+  ok('K7a 每条的词表只解一遍（keywords 只读一次，不是同条层 + 项目层各解一遍）',
+    reads <= 2, `两条记忆一共读了 ${reads} 次`)
+
+  // K7b：朴素尺子——照着「记忆之前的写法」直写一遍：词对判据每次重算、内层每写一次就回表。
+  const shareHan = (a, b) => {
+    if (!/[\u4e00-\u9fff]/.test(a) || !/[\u4e00-\u9fff]/.test(b)) return false
+    for (const ch of a) if (b.includes(ch)) return true
+    return false
+  }
+  const bumpIn = (map, a, b, w) => {
+    const cur = map.get(a)
+    if (cur === undefined) map.set(a, new Map([[b, w]]))
+    else cur.set(b, (cur.get(b) ?? 0) + w)
+  }
+  // [F35] 并列的定序要一起抄：引擎给共现表加了（比例 → 次数 → 词面）三级键，
+  // 尺子只抄「比例」这一级时，同比例的词会按插入序排——同一张表在引擎里和尺子里顺序不同，
+  // K7b/K8b/K10b 三档会一起红。这里照抄那三级键，尺子仍是不记忆、不提行的直写实现。
+  const cmpWord = (a, b) => {
+    const x = String(a ?? ''); const y = String(b ?? '')
+    if (x === y) return 0
+    const xa = x.match(/\d+|\D+/g) ?? []; const ya = y.match(/\d+|\D+/g) ?? []
+    for (let i = 0; i < Math.min(xa.length, ya.length); i++) {
+      const p = xa[i]; const q = ya[i]
+      if (p === q) continue
+      const pd = p.charCodeAt(0) >= 48 && p.charCodeAt(0) <= 57
+      const qd = q.charCodeAt(0) >= 48 && q.charCodeAt(0) <= 57
+      if (pd && qd) {
+        const pn = Number(p); const qn = Number(q)
+        if (pn !== qn) return pn < qn ? -1 : 1
+        if (p.length !== q.length) return p.length < q.length ? -1 : 1
+        continue
+      }
+      return p < q ? -1 : 1
+    }
+    return xa.length === ya.length ? 0 : xa.length < ya.length ? -1 : 1
+  }
+  function naiveCooc(docs) {
+    const pairs = new Map()
+    const projPairs = new Map()
+    const words = docs.map((d) => d.keywords)
+    const kwDf = new Map()
+    for (const ws of words) {
+      if (ws.length === 0) continue
+      for (const w of ws) kwDf.set(w, (kwDf.get(w) ?? 0) + 1)
+      for (let i = 0; i < ws.length; i++) {
+        for (let j = i + 1; j < ws.length; j++) {
+          const a = ws[i]; const b = ws[j]
+          if (a === b) continue
+          const ww = shareHan(a, b) ? Math.min(V.COOC_W_SAME, V.COOC_SHARE_HAN_W) : V.COOC_W_SAME
+          bumpIn(pairs, a, b, ww); bumpIn(pairs, b, a, ww)
+        }
+      }
+    }
+    const byProject = new Map()
+    docs.forEach((d, i) => {
+      const ws = words[i]
+      if (ws.length === 0) return
+      const p = String(d.project ?? '全局')
+      if (!byProject.has(p)) byProject.set(p, [])
+      byProject.get(p).push(ws)
+    })
+    for (const [, list] of byProject) {
+      if (list.length < 2) continue
+      const union = new Set()
+      for (const ws of list) for (const w of ws) union.add(w)
+      const unionArr = [...union]
+      for (const ws of list) {
+        const self = new Set(ws)
+        const others = unionArr.filter((w) => !self.has(w))
+        if (others.length === 0) continue
+        for (const a of ws) {
+          for (const b of others) {
+            const ww = shareHan(a, b) ? Math.min(V.COOC_W_PROJ, V.COOC_SHARE_HAN_W) : V.COOC_W_PROJ
+            bumpIn(projPairs, a, b, ww); bumpIn(projPairs, b, a, ww)
+          }
+        }
+      }
+    }
+    const pickFrom = (map, a, dfa) => {
+      const others = map && map.get(a)
+      if (!others || dfa <= 0) return []
+      const keep = []
+      for (const [b, c] of others) {
+        if (c < V.COOC_MIN_COUNT) continue
+        const ratio = c / dfa
+        if (ratio < V.COOC_MIN_RATIO) continue
+        keep.push([b, ratio, c])
+      }
+      keep.sort((x, y) => (y[1] - x[1]) || (y[2] - x[2]) || cmpWord(x[0], y[0]))
+      return keep.map(([b]) => b)
+    }
+    const out = new Map()
+    for (const a of new Set([...pairs.keys(), ...projPairs.keys()])) {
+      const dfa = kwDf.get(a) ?? 0
+      if (dfa <= 0) continue
+      const strong = pickFrom(pairs, a, dfa)
+      const weak = pickFrom(projPairs, a, dfa)
+      if (strong.length === 0 && weak.length === 0) continue
+      const seen = new Set()
+      const list = []
+      for (const w of strong.concat(weak)) {
+        if (seen.has(w)) continue
+        seen.add(w); list.push(w)
+      }
+      out.set(a, list.slice(0, V.COOC_TOP_PER_TERM))
+    }
+    return out.size > 0 ? out : null
+  }
+  const dump = (m) => JSON.stringify(m ? [...m].map(([k, v]) => [k, v]) : null)
+  const FIX = [
+    ['共享汉字簇（自测/自检/切片/片段 同条 + 同项目）', [
+      mk('k7b1', 'ph', '', ['自测', '自检', '切片', '片段']),
+      mk('k7b2', 'ph', '', ['自测', '切片']),
+      mk('k7b3', 'ph', '', ['片段', '基線']),
+      mk('k7b4', 'ph', '', ['自测', '基線']),
+    ]],
+    ['多项目 + 单条项目', [
+      mk('k7b5', 'pa', '', ['苹果', '香蕉']),
+      mk('k7b6', 'pa', '', ['香蕉', '云朵']),
+      mk('k7b7', 'pb', '', ['云朵', '海浪']),
+      mk('k7b8', 'solo', '', ['孤零零', '一条']),
+    ]],
+    ['重复关键词 + 冷门词', [
+      mk('k7b9', 'pc', '', ['重复重复', '重复重复', '冷门甲']),
+      mk('k7b10', 'pc', '', ['冷门甲', '冷门乙']),
+    ]],
+    ['空 keywords 混着来', [
+      mk('k7b11', 'pd', '', []),
+      mk('k7b12', 'pd', '', ['甲乙']),
+      mk('k7b13', 'pd', '', ['丙丁', '戊己']),
+    ]],
+  ]
+  const diffFix = []
+  for (const [label, docs] of FIX) {
+    const a = dump(V.buildCoocSyn(docs, docs.length))
+    const b = dump(naiveCooc(docs))
+    if (a !== b) diffFix.push(`${label}: 引擎 ${a} / 尺子 ${b}`)
+  }
+  ok('K7b 共现表与朴素尺子逐键逐值逐序相同（记忆表与提行都不许改结果）',
+    diffFix.length === 0, diffFix.length ? diffFix[0].slice(0, 300) : `${FIX.length} 组夹具全同`)
+
+  // K7c：会话主题仍按「跨几个会话」算——够 3 条的会话里每条都追加同一串，不够的一条都不加
+  const sdoc = (id, sess, content) => ({
+    id, project: 'ps', title: '', content, keywords: [], level: 'fact',
+    importance: 1, created_at: '2026-11-20T00:00:00Z', updated_at: '2026-11-20T00:00:00Z',
+    last_accessed_at: '2026-11-20T00:00:00Z', status: 'active', source_session: sess,
+  })
+  const sd = [
+    sdoc('k7c1', 'sa', '自检基线 跑两趟 才收敛'),
+    sdoc('k7c2', 'sa', '自检基线 又跑一趟 收敛了'),
+    sdoc('k7c3', 'sa', '基线 三趟 收敛'),
+    sdoc('k7c4', 'sb', '孤零零 一条 记录'),
+  ]
+  V.clearSearchIndexCache()
+  const on = V.searchIndexOf(sd, {})
+  const off = V.searchIndexOf(sd, { sessionTopic: false })
+  const extra = sd.map((_, i) => (on.docToks[i] ?? []).slice((off.docToks[i] ?? []).length))
+  const same = JSON.stringify(extra[0]) === JSON.stringify(extra[1]) && JSON.stringify(extra[1]) === JSON.stringify(extra[2])
+  ok('K7c 够 3 条的会话里每条都追加同一串主题词（一个 Map 顶掉每会话一个 Set，结果不变）',
+    extra[0].length > 0 && same, `sa：${JSON.stringify(extra[0])} / sa2：${JSON.stringify(extra[1])}`)
+  ok('K7c 不足 3 条的会话一条都不追加（门槛还在）',
+    extra[3].length === 0, `sb：${JSON.stringify(extra[3])}`)
+
+  // ── K8 pairUp 内层提行（0.6.25）───────────────────────────────────────────────
+  // 0.6.25 把「a 那一行」提到 b 循环外：老写法每写一个 (a,b) 都要 `pairs.get(a)` 回表一次，
+  // 现在一个 a 只取一次。K8a 钉形状，K8b 用随机夹具（长关键词表 + 重复词 + 共享汉字簇 +
+  // 多项目）跟朴素尺子逐键逐值逐序对比——提行最容易改坏的就是「行什么时候建」和「键的插入序」。
+  {
+    const src = readFileSync(new URL('../vendor/meow-memory/lib/index.js', import.meta.url), 'utf8')
+    const begin = src.indexOf('const pairUp = (list, w) => {')
+    const body = begin < 0 ? '' : src.slice(begin, src.indexOf('const pickFrom', begin))
+    const code = body.split('\n').filter((l) => l.trim().startsWith('//') === false).join('\n')
+    const shape = {
+      hoisted: code.includes('let rowA = pairs.get(a);'),
+      rowReuse: code.includes('} else rowA.set(b, (rowA.get(b) ?? 0) + ww);'),
+      createOnFirstWrite: code.includes('rowA = /* @__PURE__ */ new Map([[b, ww]]);') && code.includes('pairs.set(a, rowA);'),
+      forwardNoReLookup: code.includes('bumpIn(pairs, a, b, ww)') === false,
+      backwardKept: code.includes('bumpIn(pairs, b, a, ww);'),
+      lenHoisted: code.includes('const ln = list.length;'),
+    }
+    const miss = Object.keys(shape).filter((k) => !shape[k])
+
+    let seed = 0x5eed25
+    const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296 }
+    const POOL = ['自测', '自检', '切片', '片段', '基线', '苹果', '香蕉', '云朵', '海浪', '重复重复', '冷门甲', '甲乙']
+    const rdiff = []
+    for (let t = 0; t < 40; t++) {
+      const nd = 1 + Math.floor(rnd() * 6)
+      const projs = ['pa', 'pb', 'pc', 'solo']
+      const docs = []
+      for (let i = 0; i < nd; i++) {
+        const nw = Math.floor(rnd() * 15)
+        const ws = []
+        for (let j = 0; j < nw; j++) {
+          const w = POOL[Math.floor(rnd() * POOL.length)]
+          if (ws.includes(w) === false) ws.push(w)
+        }
+        docs.push(mk(`k8r${t}_${i}`, projs[Math.floor(rnd() * projs.length)], '', ws))
+      }
+      const a = dump(V.buildCoocSyn(docs, docs.length))
+      const b = dump(naiveCooc(docs))
+      if (a !== b) rdiff.push(`夹具 ${t}: 引擎 ${a} / 尺子 ${b}`)
+    }
+    ok('K8a 共现内层把 a 那一行提到 b 循环外（一个 a 只回表一次，建行时机与对称写入都没动）',
+      miss.length === 0, miss.length === 0 ? '六处形状全在' : `缺 ${miss.join(',')}`)
+    ok('K8b 提行之后共现表仍与朴素尺子逐键逐值逐序相同（40 组随机夹具：长表 / 重复词 / 共享汉字 / 多项目）',
+      rdiff.length === 0, rdiff.length ? rdiff[0].slice(0, 300) : '40 组全同')
+  }
+
+  // ── K9 共现层内部一律用整数词号（0.6.26）───────────────────────────────────────
+  // 病根：这一层原来拿词本身当键——`pairs`/`kwDf`/`hanMemo` 三层都是字符串键的 Map，
+  // 每写一对都要算一次串哈希；`hanMemo` 还是个「串→行」的两级表，等于每次判共享汉字
+  // 都要先按串找行。0.6.26 给每个词发一个整数词号，层内只认词号，出门那一刻用 `.map`
+  // 换回原词（`new Array` + 逐位赋值会造 holey 数组，热路读它要多做洞检查）。
+  // K9a 钉形状，K9b 钉「出门换回原词」这件事本身：键与值的类型、取值域都必须还是词。
+  {
+    const src = readFileSync(new URL('../vendor/meow-memory/lib/index.js', import.meta.url), 'utf8')
+    const begin = src.indexOf('function buildCoocSyn(docs, n, opts) {')
+    const body = begin < 0 ? '' : src.slice(begin, src.indexOf('\nfunction buildCoocForms', begin))
+    const code = body.split('\n').filter((l) => l.trim().startsWith('//') === false).join('\n')
+    const shape = {
+      wordIds: code.includes('const wid = new Map();') && code.includes('const wById = [];') &&
+        code.includes('const idOf = (w) => {'),
+      idByFirstSeen: code.includes('id = wById.length;') && code.includes('wid.set(w, id);') &&
+        code.includes('wById.push(w);'),
+      hanRowsById: code.includes('const hanMemo = [];') && code.includes('hanMemo[a] = row;') &&
+        code.includes('hanMemo.get(') === false,
+      pairKeyedByNumber: code.includes('got = coocShareHan(wById[a], wById[b]);') &&
+        code.includes('const wordsArr = docs.map((d) => coocWordsOf(d).map(idOf));'),
+      outByWord: code.includes('const words = list.slice(0, COOC_TOP_PER_TERM).map((id) => wById[id]);') &&
+        code.includes('out.set(wById[a], words);'),
+      noNumericLeak: code.includes('out.set(a, words)') === false && code.includes('out.set(a,') === false,
+    }
+    const miss = Object.keys(shape).filter((k) => !shape[k])
+
+    const docs = [
+      mk('k9a', 'pa', '苹果 香蕉 云朵 一起 出现', ['苹果', '香蕉', '云朵']),
+      mk('k9b', 'pa', '苹果 香蕉 海浪 出现', ['苹果', '香蕉', '海浪']),
+      mk('k9c', 'pa', '苹果 云朵 海浪 出现', ['苹果', '云朵', '海浪']),
+      mk('k9d', 'pb', '苹果 香蕉 云朵 一起', ['苹果', '香蕉', '云朵']),
+      mk('k9e', 'pb', '自测 自检 切片 片段', ['自测', '自检', '切片', '片段']),
+    ]
+    const table = V.buildCoocSyn(docs, docs.length)
+    const vocab = new Set()
+    for (const d of docs) { for (const w of d.keywords) vocab.add(w); for (const w of String(d.content).split(/\s+/)) if (w) vocab.add(w) }
+    const leaks = []
+    if (table instanceof Map === false) leaks.push('返回的不是 Map')
+    else {
+      for (const [k, vs] of table) {
+        if (typeof k !== 'string') leaks.push(`键不是词：${typeof k} ${String(k)}`)
+        else if (vocab.has(k) === false) leaks.push(`键不在词表里：${k}`)
+        if (Array.isArray(vs) === false) leaks.push(`值不是数组：${k}`)
+        else for (const v of vs) {
+          if (typeof v !== 'string') leaks.push(`值里漏出非词：${typeof v} ${String(v)}`)
+          else if (vocab.has(v) === false) leaks.push(`值不在词表里：${v}`)
+        }
+      }
+    }
+    const wantKeys = [...naiveCooc(docs).keys()].sort().join('|')
+    const gotKeys = table instanceof Map ? [...table.keys()].sort().join('|') : ''
+    ok('K9a 共现层内部只认整数词号：词号按首见顺序发、共享汉字表改成下标数组、出门用 .map 换回原词',
+      miss.length === 0, miss.length === 0 ? '六处形状全在' : `缺 ${miss.join(',')}`)
+    ok('K9b 出门换回原词：表的键与值的每个元素都还是词本身（没有词号漏进结果），键集合与朴素尺子相同',
+      leaks.length === 0 && gotKeys === wantKeys,
+      leaks.length ? leaks[0] : `键 ${table.size} 个 · 与尺子同集 ${gotKeys === wantKeys}`)
+  }
+  // ── K10 项目层不再造 self Set / others 数组（0.6.27）─────────────────────────
+  // 老写法每条要造一只 `self = new Set(ws)` 与一只 `others = unionArr.filter(...)`：
+  // 一万条 = 两万只临时对象，而且 filter 每条都要把整个项目并集扫一遍。0.6.27 改成
+  // 先判「自己的词是否覆盖整个并集」（等价于老写法的 `others.length === 0 → continue`），
+  // 再按并集顺序走、用 `ws.indexOf(b) >= 0` 跳掉自己那几个词。
+  // 这一刀的风险全在**键序**上：并集顺序不能变、跳过的位置不能变、行什么时候建也不能变。
+  // 所以 K10a 钉形状，K10b 拿「一个词覆盖整个并集」「两条一模一样的词表」「子集」
+  // 「重复关键词」这些专门踩坑的夹具跟朴素尺子逐键逐值逐序对比。
+  {
+    const src = readFileSync(new URL('../vendor/meow-memory/lib/index.js', import.meta.url), 'utf8')
+    const begin = src.indexOf('function buildCoocSyn(docs, n, opts) {')
+    const body = begin < 0 ? '' : src.slice(begin, src.indexOf('\nfunction buildCoocForms', begin))
+    const code = body.split('\n').filter((l) => l.trim().startsWith('//') === false).join('\n')
+    const shape = {
+      noSelfSet: code.includes('const self = new Set(ws);') === false,
+      noFilter: code.includes('unionArr.filter(') === false && code.includes('const others = unionArr') === false,
+      onlySelfFirst: code.includes('let onlySelf = true;') &&
+        code.includes('if (ws.indexOf(unionArr[k]) < 0) {') &&
+        code.includes('if (onlySelf) continue;'),
+      skipSelfByIndexOf: code.includes('for (const b of unionArr) {') && code.includes('if (ws.indexOf(b) >= 0) continue;'),
+      unionKept: code.includes('const union = new Set();') && code.includes('const unionArr = [...union];'),
+    }
+    const miss = Object.keys(shape).filter((k) => !shape[k])
+
+    const FIXP = [
+      ['一条覆盖整个并集（onlySelf）', [
+        mk('k10a1', 'pz', '', ['甲乙', '丙丁']),
+        mk('k10a2', 'pz', '', ['丙丁', '戊己']),
+      ]],
+      ['先齐全集再退回子集', [
+        mk('k10b1', 'py', '', ['自测', '自检', '切片']),
+        mk('k10b2', 'py', '', ['自测', '自检']),
+        mk('k10b3', 'py', '', ['切片', '片段']),
+      ]],
+      ['两条一模一样的词表', [
+        mk('k10c1', 'px', '', ['苹果', '香蕉', '云朵']),
+        mk('k10c2', 'px', '', ['苹果', '香蕉', '云朵']),
+      ]],
+      ['重复关键词 + 单条项目 + 空词表混杂', [
+        mk('k10d1', 'pw', '', ['重复重复', '重复重复', '冷门甲']),
+        mk('k10d2', 'pw', '', ['冷门甲', '冷门乙']),
+        mk('k10d3', 'solo2', '', ['孤零零', '一条']),
+        mk('k10d4', 'pw', '', []),
+      ]],
+      ['顺序不同但集合相同的两条', [
+        mk('k10e1', 'pv', '', ['甲乙', '丙丁', '戊己']),
+        mk('k10e2', 'pv', '', ['戊己', '甲乙']),
+        mk('k10e3', 'pv', '', ['丙丁', '甲乙']),
+      ]],
+    ]
+    const pdiﬀ = []
+    for (const [label, docs] of FIXP) {
+      const a = dump(V.buildCoocSyn(docs, docs.length))
+      const b = dump(naiveCooc(docs))
+      if (a !== b) pdiﬀ.push(`${label}: 引擎 ${a} / 尺子 ${b}`)
+    }
+    ok('K10a 项目层不再为每条造 self Set 与 others 数组：先判 onlySelf、再按并集序 indexOf 跳自己',
+      miss.length === 0, miss.length === 0 ? '五处形状全在' : `缺 ${miss.join(',')}`)
+    ok('K10b 去掉 self Set 之后共现表仍与朴素尺子逐键逐值逐序相同（覆盖全集 / 子集 / 同词表 / 重复词 / 空表混排）',
+      pdiﬀ.length === 0, pdiﬀ.length ? pdiﬀ[0].slice(0, 300) : `${FIXP.length} 组夹具全同`)
+  }
 }
 
 console.log(`\n${pass} passed, ${fail} failed`)

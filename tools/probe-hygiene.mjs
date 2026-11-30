@@ -67,10 +67,10 @@ function audit(nodes, edges = []) {
 
 // ── 1. 九类元数据：新三类不是只加 key ─────────────────────────────────────────────
 check(
-  'H1 体检九类都有 label 与 hint，且三新类的 hint 要说清「为什么这是病」（不是一句标签）',
-  Object.keys(hy.HYGIENE_META).length === 9 &&
+  'H1 体检十类都有 label 与 hint，且四新类的 hint 要说清「为什么这是病」（不是一句标签）',
+  Object.keys(hy.HYGIENE_META).length === 10 &&
     ['dup', 'stale', 'thin', 'oversize', 'unread', 'orphan'].every((k) => hy.HYGIENE_META[k]?.hint.length > 10) &&
-    ['selfecho', 'unused', 'inflate'].every((k) => hy.HYGIENE_META[k]?.label.length > 0 && hy.HYGIENE_META[k]?.hint.length > 30),
+    ['selfecho', 'unused', 'inflate', 'plainkw'].every((k) => hy.HYGIENE_META[k]?.label.length > 0 && hy.HYGIENE_META[k]?.hint.length > 30),
   Object.keys(hy.HYGIENE_META).length + ' 类',
 )
 
@@ -227,6 +227,41 @@ check(
   line,
 )
 check('H18 没有巩固句就一个字都不加（否则每条读回执都多一行噪音）', rd.consolidatedNote('正文') === '', '')
+// ── 7. 关键词夹泛词（0.22.3）：泛词不靠黑名单，按文档频率现算 ───────────────────────
+// 为什么不用黑名单：「用户」「项目」「问题」这类词在英文里能列，在中文里列不全，而且
+// 每个库的泛词不一样（一个只写插件的库，「插件」自己就是泛词）。文档频率是现算的，
+// 库变了它就跟着变，不需要维护词表。
+const plain5 = ['部署', '延迟', '缓存', '回滚', '审计'].map((w, i) =>
+  node(`pk${String(i + 1)}`, 'fact', ['项目', '用户', '问题', w], `第 ${String(i + 1)} 条：这一段里只有 ${w} 是有信息量的，别的词在库里到处都是。`),
+)
+const plainR = audit(plain5)
+const plainTop = (plainR.items.plainkw ?? [])[0]
+check(
+  'H19 泛词按文档频率现算：「项目/用户/问题」5 条全有 → 每条 3/4 个词没有区分力（不是查词表）',
+  plainR.items.plainkw.length === 5 &&
+    plainTop !== undefined &&
+    plainTop.n === 3 &&
+    plainTop.kws === 4 &&
+    ['项目', '用户', '问题'].includes(plainTop.words[0].k) &&
+    plainTop.words[0].rate === 1,
+  `${String(plainR.items.plainkw.length)} 条 / 榜首 ${String(plainTop?.n ?? '-')}/${String(plainTop?.kws ?? '-')} · ${String(plainTop?.words?.[0]?.k ?? '-')}`,
+)
+check(
+  'H20 样本太小不算：只有 3 条时一条也不报（比例在 3 个样本上没有意义，和 selfecho 同一条纪律）',
+  audit(plain5.slice(0, 3)).items.plainkw.length === 0,
+  '',
+)
+const plain2 = plain5.map((n, i) => ({ ...n, keywords: ['项目', '用户', `专属${String(i + 1)}`, `另${String(i + 1)}`] }))
+check(
+  'H21 泛词不够 3 个也不报：只剩 2 个泛词时还留着 2 个特征词，额度没被占满',
+  audit(plain2).items.plainkw.length === 0,
+  '',
+)
+check(
+  'H22 元信息：plainkw 有中文名，hint 说清「为什么这是病」（泛词占额度，不是一句标签）',
+  (hy.HYGIENE_META.plainkw?.label ?? '').length > 0 && (hy.HYGIENE_META.plainkw?.hint ?? '').length > 30,
+  hy.HYGIENE_META.plainkw?.label ?? 'missing',
+)
 
 console.log('')
 if (fail === 0) {

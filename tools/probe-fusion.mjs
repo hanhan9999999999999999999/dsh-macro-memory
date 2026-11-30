@@ -1357,7 +1357,7 @@ try {
   // 有条数、有耗时，没有「这次检索占了多少上下文」，于是「多查几次也无所谓」永远是一句空话。
   const { createUnifiedTools: costTools } = await import(pathToFileURL(join(root, 'lib/macro/tools.js')).href)
   const costStore = { calls: [], rigid: false }
-  function costTool() {
+  function costTool(rerankState) {
     const entries = new Map()
     const add = (name, fn) => entries.set(name, { name, vendor: 'stub', def: { name, execute: fn }, options: {} })
     add('memory_search', async (a) => {
@@ -1421,13 +1421,29 @@ try {
       },
       promptDeclarations: () => [],
     }
-    return costTools({ bridge, config: { toolWaitMs: 10, linkWaitMs: 10 } }).find(
+    return costTools({ bridge, config: { toolWaitMs: 10, linkWaitMs: 10 }, rerankState }).find(
       (t) => t.name === 'memory_search',
     )
   }
   const costSearch = costTool()
   const costRun = async (args) => String((await costSearch.execute(args, {})) ?? '')
 
+  // D101–D103（0.22.2）：配了重排却没跑，回执必须自己说出来。三种「不是用户自己关的」要开口，
+  // 用户设 rerank: false 时一个字不说——提示的意义是「你以为打开的那条路其实没通」，不是报怨。
+  const degRun = async (rerankState) => {
+    const t = costTool(rerankState)
+    return String((await t.execute({ query: '大', k: 3, content_max: 60, expand: false }, {})) ?? '')
+  }
+  const degOrt = await degRun(() => ({ enabled: true, runtime: 'error', modelReady: true }))
+  check(
+    'D101 缺运行时：回执尾部明写这次没有语义重排，并给出装法',
+    degOrt.includes('这次没有语义重排') && degOrt.includes('onnxruntime-node'),
+    degOrt.slice(-80),
+  )
+  const degReady = await degRun(() => ({ enabled: true, runtime: 'ready', modelReady: true }))
+  check('D102 一切就绪时不多这一行', !degReady.includes('没有语义重排'))
+  const degOff = await degRun(() => ({ enabled: false, runtime: 'error', modelReady: false }))
+  check('D103 用户自己关掉重排时不提示（那是他选的）', !degOff.includes('没有语义重排'))
   const costBig = await costRun({ query: '大', k: 10, content_max: 300, expand: false })
   check(
     'D58 大回执自带成本尾注，并说过 1200 才建议收紧：省 token 先要知道花了多少',
@@ -2198,8 +2214,11 @@ try {
 
     /** delay>0 时 nebula_link 慢得像在建图；delay=0 就是正常星图。 */
     const bridgeOf = (delay) => ({
-      async call(name) {
-        if (name === 'memory_read') return { entry: { name }, value: { found: true, id: FULL('a') } }
+      // [0.18.0 · W4-B] `memory_link` 的 a/b 现在 fresh 现查 status，桩必须如实「问哪条回哪条」。
+      // 原来固定回 FULL('a') 是「完整 id 直接放行」时代写下的：那样 a、b 都归一成同一条，
+      // 会先撞上「自己连自己」那条分支（lib/macro/defs/link.js:434），连超时都走不到。
+      async call(name, args) {
+        if (name === 'memory_read') return { entry: { name }, value: { found: true, id: String(args?.id ?? FULL('a')) } }
         if (name === 'nebula_inspect') return { entry: { name }, text: '# 某条记忆\n层级 fact · 连接 0' }
         if (name === 'nebula_path') return { entry: { name }, text: delay > 0 ? await sleep(delay, '证据链') : '证据链' }
         return { entry: { name }, text: delay > 0 ? await sleep(delay, '已固化连线：a ↔ b') : '已固化连线：a ↔ b' }
@@ -3670,11 +3689,18 @@ try {
   )
 
   // 不显式给 level 的那条老话不能被顶掉
+  //
+  // [0.9.2] 这里改了口径：词一次都没出现过时，先说「这个词在库里一次都没出现过」（那是更
+  // 准的一句话——换词就能解决），老话「本次零命中：默认检索范围是 …」不再出场：
+  // 一次回执只说一句「没查到」，两句并排读者还得自己判断哪句算数。判据因此改成「换了、且换对了」。
+  // 老话本身没丢——词真的出现过却零命中时它还在说（V2/V3 那一路，见 probe-verdict）。
   const ahDefault = String(await run('memory_search', { query: '绝对不存在的词-0251-x' }))
   check(
-    'AH5 没给 level 时仍是原来那句「本次零命中：默认检索范围是 fact/lesson/topic/rules」',
-    contractAH.searchAnswerKind(ahDefault) === 'ok' && ahDefault.includes('本次零命中'),
-    ahDefault.slice(0, 60),
+    'AH5 没给 level 时说「这个词一次都没出现过」，老话「本次零命中：默认检索范围是 …」让位',
+    contractAH.searchAnswerKind(ahDefault) === 'noSuchWord' &&
+      ahDefault.includes('一次都没出现过') &&
+      !ahDefault.includes('本次零命中'),
+    `${contractAH.searchAnswerKind(ahDefault)}：${ahDefault.slice(0, 60)}`,
   )
 
   // 兜底：上游一个字都不给时，融合层自己说话
@@ -3744,12 +3770,14 @@ try {
     amCm.slice(0, 80),
   )
 
-  // 参数都合法时不许冒出这些提示（否则天天喊狼来了）。用查不到的词，避免命中正文里自带这些字
+  // 参数都合法时不许冒出这些提示（否则天天喊狼来了）。用查不到的词，避免命中正文里自带这些字。
+  // [0.9.2] 这里也只验「参数提示一条都不加」：查不到的词必然带一句「这个词一次都没出现过」，
+  // 那是检索结论不是参数抱怨，不该被这条判据算进去。
   const amOk = String(await run('memory_search', { query: '绝对不存在的词-0256-ok', status: 'active', days: 30, k: 5, content_max: 100 }))
   const amOkBad = ['状态值没对上', '这几个状态值没生效', 'days 给的是', 'k 给的是', 'content_max 给的是'].filter((m) => amOk.includes(m))
   check(
     'AM7 参数都合法时一条提示都不加（老口径原样）',
-    amOkBad.length === 0 && amOk.includes('本次零命中'),
+    amOkBad.length === 0 && amOk.includes('一次都没出现过'),
     amOkBad.length === 0 ? 'ok' : amOkBad.join(','),
   )
 }
@@ -4580,7 +4608,7 @@ const adminEnum = tools.get('memory_admin').parameters.properties.action.enum
 const tableKeys = Object.keys(adminMod.ACTIONS)
 check('K1 枚举就是动作表本身（同一份数据）', JSON.stringify(adminEnum) === JSON.stringify(tableKeys), adminEnum.join('/'))
 // 0.2.97：多了 dream 一行（整理留痕），八行变九行。
-check('K2 动作表九行，一个不多一个不少', tableKeys.length === 9 && ['home', 'stats', 'hygiene', 'sources', 'ingest', 'cost', 'dream', 'links', 'guide'].every((k) => tableKeys.includes(k)), tableKeys.join('/'))
+check('K2 动作表十三行，一个不多一个不少', tableKeys.length === 13 && ['home', 'stats', 'hygiene', 'sources', 'ingest', 'cost', 'inject', 'budget', 'suspect', 'snapshot', 'dream', 'links', 'guide'].every((k) => tableKeys.includes(k)), tableKeys.join('/'))
 check('K3 每个动作恰好一种实现', tableKeys.every((k) => ['call', 'graph', 'local'].filter((kind) => adminMod.ACTIONS[k].kind === kind).length === 1) && tableKeys.every((k) => adminMod.ACTIONS[k].kind), tableKeys.map((k) => `${k}:${adminMod.ACTIONS[k].kind}`).join(' '))
 const deadEnds = []
 for (const action of adminEnum) {
@@ -4619,8 +4647,8 @@ for (const action of adminEnum) {
 const headPanels = panels.filter((p) => p.action !== 'guide')
 const badHead = headPanels.filter((p) => !p.first.startsWith(panelMod.panelHead(adminMod.ACTIONS[p.action].label)))
 check(
-  'L1 八个统计面板的抬头同一个样（名字取自动作表）',
-  badHead.length === 0 && headPanels.length === 8,
+  'L1 十二个统计面板的抬头同一个样（名字取自动作表）',
+  badHead.length === 0 && headPanels.length === 12,
   badHead.map((p) => `${p.action}: ${p.first.slice(0, 40)}`).join(' | ') || `${headPanels.length} 个一致`,
 )
 check(
@@ -4642,8 +4670,8 @@ check(
   panels.find((p) => p.action === 'cost').first,
 )
 check(
-  'L6 工具描述由表生成（八个面板一个不落、跟着表改）',
-  adminEnum.every((a) => adminMod.PANEL_SUMMARY.includes(`${a} ${adminMod.ACTIONS[a].hint}`)) && adminMod.PANEL_SUMMARY.startsWith('宏记忆的运维面板：'),
+  'L6 工具描述由表生成（每个面板一个不落、跟着表改）',
+  adminEnum.every((a) => adminMod.PANEL_SUMMARY.includes(`${a} ${adminMod.ACTIONS[a].hint}`)) && adminMod.PANEL_SUMMARY.startsWith('运维面板：'),
   adminMod.PANEL_SUMMARY.slice(0, 40),
 )
 
@@ -5696,15 +5724,15 @@ check(
 
   const statsStray = text(await run('memory_admin', { action: 'stats', limit: 5 }))
   check(
-    'AY2 stats 配了 limit：要说清 limit 归 hygiene / cost / dream / links，stats 不读它',
-    first(statsStray).includes('limit 是 hygiene / cost / dream / links 的') && first(statsStray).includes('stats 不读它'),
+    'AY2 stats 配了 limit：要说清 limit 归 hygiene / cost / inject / suspect / snapshot / dream / links，stats 不读它',
+    first(statsStray).includes('limit 是 hygiene / cost / inject / budget / suspect / snapshot / dream / links 的') && first(statsStray).includes('stats 不读它'),
     first(statsStray).slice(0, 140),
   )
 
   const homeStray = text(await run('memory_admin', { action: 'home', limit: 3 }))
   check(
     'AY3 home 配了 limit：必须被点出来（不许因为「反正读了一个参数」就整句吞掉）',
-    first(homeStray).includes('limit 是 hygiene / cost / dream / links 的') && first(homeStray).includes('home 不读它'),
+    first(homeStray).includes('limit 是 hygiene / cost / inject / budget / suspect / snapshot / dream / links 的') && first(homeStray).includes('home 不读它'),
     first(homeStray).slice(0, 140),
   )
 
@@ -5718,7 +5746,7 @@ check(
   const guideStray = text(await run('memory_admin', { action: 'guide', limit: 5 }))
   check(
     'AY5 手册豁免抬头但不豁免说话：末尾补 limit 那句，第一行仍是门牌',
-    guideStray.startsWith('宏记忆有三个面') && guideStray.includes('limit 是 hygiene / cost / dream / links 的'),
+    guideStray.startsWith('宏记忆有三个面') && guideStray.includes('limit 是 hygiene / cost / inject / budget / suspect / snapshot / dream / links 的'),
     guideStray.split('\n').slice(-1)[0].slice(0, 120),
   )
 
@@ -6249,8 +6277,13 @@ check(
 {
   const P = '融合窗口探针'
   const tailOf = (t) => t.split('\n').filter((l) => l.trim() !== '').slice(-1)[0]
+  // [0.9.2] 「几点集合」这一条要够长：CT6 靠它把本地正文顶过预算地板（BUDGET_MIN = 80），
+  // 短正文下 80 以上的预算都装得下、80 以下整体作废，中间没有缝能落进「先关窗口」。
+  // 但也别太长——长到「压到最小一份仍装不下」就走到另一支去了（那是「装不下」不是「先关窗口」）：
+  // 关掉窗口之后必须装得下，这一支才走得到。
+  const FILLER = '这一条本身要够长，才能让带窗口的那份明显超过预算地板：'.repeat(2)
   await run('memory_remember', { content: '融合探针：Alice 说明天去看鲸鱼。', project: P, keywords: ['鲸鱼', '融合前'], importance: 2, level: 'fact' })
-  await run('memory_remember', { content: '融合探针：Bob 问几点集合？', project: P, keywords: ['鲸鱼', '融合中'], importance: 2, level: 'fact' })
+  await run('memory_remember', { content: `融合探针：Bob 问几点集合？${FILLER}`, project: P, keywords: ['鲸鱼', '融合中'], importance: 2, level: 'fact' })
   await run('memory_remember', { content: '融合探针：Alice 说七点码头见。', project: P, keywords: ['鲸鱼', '融合后'], importance: 2, level: 'fact' })
 
   const plain = text(await run('memory_search', { query: '几点集合', k: 1, project: P }))
@@ -6264,10 +6297,17 @@ check(
   )
 
   // 预算紧到装不下带窗口的那一份：先关窗口，不砍字、不砍条数。
+  //
+  // [0.9.2] 这条以前用 120 token 预算就能测到关窗口；现在测不到了，原因不是回执变长，
+  // 而是**预算地板抬起来了**：`BUDGET_MIN = 80`（lib/macro/tokencost.js）——比它小的预算
+  // 一律「按不限额给」并说明原因。这个用例原来的本地正文 ≈84 token，正好贴着地板：
+  // 80 以上的预算都装得下，80 以下整体作废，中间没有缝能落进「先关窗口」。
+  // 所以让它的本地正文明显超过地板：预算是收缩本地这一段的，只要本地那份够长，
+  // 关窗口之后还能装下，「先关窗口」这条路就走到了——而且全程走的仍是统一工具。
   const tight = text(await run('memory_search', { query: '几点集合', k: 1, context: 1, project: P, budget: 120 }))
   check(
     'CT6 融合层：装不下时先关窗口（context 1→0），字和条数一个没动',
-    tailOf(tight).includes('context 1→0') && !tight.includes('\u2191'),
+    tailOf(tight).includes('context 1→0') && !tight.includes('\u2191') && tight.includes(FILLER),
     tailOf(tight).slice(0, 90),
   )
 }
@@ -7337,7 +7377,7 @@ check(
     'RV2 渲染 3 条、标题自报来路、带强度与 8 位短 id、多前缀 id 认得出裸 id',
     blk !== null &&
       blk.ids.length === 3 &&
-      blk.text.startsWith('【星图邻域 · 自动带来的】') &&
+      blk.text.startsWith('【星图邻域·不是用户原话】') &&
       blk.text.includes('- [fact] [0mwq3aa9]') &&
       blk.text.includes('强度 0.82') &&
       blk.ids[1] === '0mwq2ncq',
@@ -7345,7 +7385,7 @@ check(
   )
   check(
     'RV2b 收尾给读全文的办法，并提醒别把摘要当原文',
-    blk !== null && blk.text.includes('memory_read("0mwq3aa9")') && blk.text.includes('别把上面的摘要当原文引用'),
+    blk !== null && blk.text.includes('memory_read("0mwq3aa9")') && blk.text.includes('看全文'),
     '',
   )
   check('RV2c 上限生效：max=2 只带 2 条', (nb.neighborBlockOf(recall, { max: 2 })?.ids.length ?? 0) === 2, '')
@@ -7357,8 +7397,8 @@ check(
   )
   const tight = nb.neighborBlockOf(recall, { max: 4, chars: 120 })
   check(
-    'RV2f 字符上限真的管用：120 字符只装得下 1 条，且整块不超限',
-    tight !== null && tight.ids.length === 1 && tight.text.length <= 120,
+    'RV2f 字符上限真的管用：120 字符只装得下能装的那几条（0.6.61 框架瘦身后是 1–2 条），整块不超限',
+    tight !== null && tight.ids.length >= 1 && tight.text.length <= 120,
     tight === null ? 'null' : `${tight.ids.length} 条 / ${tight.text.length} 字`,
   )
   const skipped = nb.neighborBlockOf(recall, { skip: ['0mwq3aa9'] })
@@ -7374,7 +7414,7 @@ check(
   )
 
   // ── 决策函数：追加在**后面**，前缀一个字节不动
-  const mkAgent = (origin) => ({ session: { id: 'rv-sess-1', header: { origin } } })
+  const mkAgent = (origin, sid = 'rv-sess-1') => ({ session: { id: sid, header: { origin } } })
   const mkUser = (text) => ({
     role: 'user',
     source: { kind: 'user' },
@@ -7419,11 +7459,13 @@ check(
     JSON.stringify(out1.messages[1].source ?? {}),
   )
   check(
-    'RV4c 查星图只带 query / limit=max+2 / hops=1',
+    // 0.6.38 起多要 4 条（原来是 max+2）：强度过滤会刷掉一部分，回执只按 limit 裁剪，
+    // 不多要就只能拿到「过滤后不足 max 条」。这条断言钉的是「多要」这个决定本身。
+    'RV4c 查星图只带 query / limit=max+4（给强度过滤留余量）/ hops=1',
     rt1.calls.length === 1 &&
       rt1.calls[0].name === 'nebula_recall' &&
       rt1.calls[0].args.hops === 1 &&
-      rt1.calls[0].args.limit === 6 &&
+      rt1.calls[0].args.limit === nb.NEIGHBOR_DEFAULT_MAX + 4 &&
       typeof rt1.calls[0].args.query === 'string',
     JSON.stringify(rt1.calls[0]?.args ?? {}),
   )
@@ -7487,18 +7529,137 @@ check(
       throw new Error('宿主里没有 dsh-llm')
     },
   })
-  const out8 = await inj7.decide({ agent: mkAgent('cli') }, base)
+  // 0.6.43 起账本会落盘：RV5 已经用 rv-sess-1 记过这一条，后面的「装配路径」断言得换会话，
+  // 否则新注入器（= 重启）一进来就按账本把这轮挡空，测的就不是装配而是去重了。
+  const out8 = await inj7.decide({ agent: mkAgent('cli', 'rv-sess-8c') }, base)
   check('RV8c 取不到宿主消息工厂时也不抛（原样返回，记一笔 failed）', out8.messages.length === 1 && inj7.stats().failed === 1, '')
 
   // 默认 loadLlm 走真 import：探针里由 registerHooks 指向 stub，能造出消息才说明运行时这条路通
   const rt8 = mkRt(recall)
   const inj8 = nb.createNeighborInjector({ ctx: mkCtx(), bridge: rt8.bridge, config: {}, logger: () => {} })
-  const out9 = await inj8.decide({ agent: mkAgent('cli') }, base)
+  const out9 = await inj8.decide({ agent: mkAgent('cli', 'rv-sess-9') }, base)
   check(
     'RV9 默认懒加载 @deepseek-ai/dsh-llm 能造出真消息（探针 stub 与宿主同形）',
     out9.messages.length === 2 && out9.messages[1].role === 'user' && typeof out9.messages[1].content[0].text === 'string',
     '',
   )
+}
+
+// ── 0.6.67 检索回执里的 id 也走最短唯一前缀 ────────────────────────────────
+// 病：0.6.64 起命中注入 / 邻域 / 项目目录都印「最短唯一前缀」，只有 memory_search 回执
+// 还在印 8 位（子问句补充段）与 36 字全 id（融合榜）。真库 1,121 条里 8 位前缀撞 13 组，
+// 撞车的短 id 抄去 read / update / mute 会因歧义被拒——读起来像「那条记忆不见了」。
+{
+  const MW = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
+  const { createUnifiedTools: mkShortTools } = await import(pathToFileURL(join(root, 'lib', 'macro', 'tools.js')).href)
+  const { fusedText: fusedOf } = await import(pathToFileURL(join(root, 'lib', 'macro', 'fusion.js')).href)
+  const ws = join(home, 'ws-shortid')
+  const db = MW.getDb(ws, '.dsh-meow')
+  // 前 8 位相同的两条（真库撞车 13 组就是这种形状）+ 一条不撞的
+  const IDA = '0mcolid0-aaaaaaaaaaaaaaaaaaaaaaaaaa'
+  const IDB = '0mcolid0-bbbbbbbbbbbbbbbbbbbbbbbbbb'
+  const IDC = '0mcolid1-cccccccccccccccccccccccccc'
+  const now = Date.now()
+  for (const [id, body] of [
+    [IDA, '撞车的一号：前八位和二号一样'],
+    [IDB, '撞车的二号：八位短 id 会指向两条'],
+    [IDC, '不撞的第三条'],
+  ]) {
+    try {
+      db.insert({ id, level: 'fact', content: body, importance: 2, created_at: now })
+    } catch (err) {
+      check('Q0 夹具落库失败（后面几条无从谈起）', false, String(err && err.message))
+    }
+  }
+  const hit = (id, body) => ({ id, level: 'fact', title: '', content: body, score: 0.9, keywords: ['短id'] })
+  const bridgeOf = () => ({
+    has: () => true,
+    get: () => undefined,
+    names: () => ['memory_search'],
+    awaitTool: async () => undefined,
+    async call(name, args) {
+      if (name !== 'memory_search') throw new Error('stub 里没有 ' + name)
+      const q = String(args?.query ?? '')
+      // 原句给 A，两个子问句各给 B / C —— 这样补充段一定会被走到
+      const hits = q.includes('和') || q.includes('跟') ? [hit(IDA, '撞车的一号：前八位和二号一样')]
+        : q.includes('二号') ? [hit(IDC, '不撞的第三条')]
+        : [hit(IDB, '撞车的二号：八位短 id 会指向两条')]
+      const head = hits.map((h, i) => `[${i + 1}] [全局] [${h.id}] [3m] 关于：${h.keywords.join('、')}`).join('\n')
+      return { text: head, value: { hits, note: '' } }
+    },
+  })
+  const toolOf = (b) => mkShortTools({ bridge: b, config: { toolWaitMs: 5, linkWaitMs: 5, multiQuery: 'conservative' }, meowDir: () => '.dsh-meow' })
+    .find((x) => x.name === 'memory_search')
+  const execWs = { agent: { session: { header: { cwd: ws } } } }
+  const args = { query: '短 id 撞车的一号 和 撞车的二号 哪个更麻烦', expand: false }
+
+  let receipt = ''
+  try {
+    receipt = await toolOf(bridgeOf()).execute(args, execWs)
+  } catch (err) {
+    check('Q1 检索回执不再抛（短 id 索引这一步不许挡检索）', false, String(err && err.message))
+  }
+
+  // Q1：两条撞车的 id 印出来必须互不相同、且都够长到能唯一指认
+  const idTokens = [...receipt.matchAll(/\[[a-z]+\] ([0-9a-z-]+) ·/g)].map((m) => m[1])
+  const aTok = idTokens.find((x) => x.startsWith('0mcolid0'))
+  const shortIds = [...new Set(idTokens)]
+  check(
+    'Q1 补充段里的 id 按最短唯一前缀印（撞车那条超过 8 位）',
+    typeof aTok === 'string' && aTok.length >= 9 && shortIds.length === idTokens.length,
+    aTok ?? '(补充段没印 id)',
+  )
+  // Q2：不许再出现 36 字全 id（融合榜老口径）
+  check(
+    'Q2 回执里不出现 36 字全 id',
+    !/\[[a-z]+\] [0-9a-z]{8}-[0-9a-z]{26} ·/.test(receipt),
+    (receipt.match(/\[fact [^\]]+\]/) || [''])[0],
+  )
+  // Q3：印出来的 id 真的能唯一定位（这是「不歧义」的硬证据，不是措辞好看）
+  let resolvable = true
+  let resolveWhy = ''
+  for (const tok of idTokens) {
+    try {
+      const all = db.findByIdAll(tok) ?? []
+      if (all.length !== 1) {
+        resolvable = false
+        resolveWhy = tok + ' → ' + all.length + ' 条'
+        break
+      }
+    } catch (err) {
+      resolvable = false
+      resolveWhy = tok + ' → ' + String(err && err.message)
+      break
+    }
+  }
+  check('Q3 回执里每个 id 拿去查都唯一命中一条', resolvable && idTokens.length >= 2, resolveWhy)
+
+  // Q4：拿不到会话工作区时退回 8 位老口径（不抛、不静默变空）
+  let plain = ''
+  try {
+    plain = await toolOf(bridgeOf()).execute(args, {})
+  } catch (err) {
+    check('Q4 没有工作区时不许抛', false, String(err && err.message))
+  }
+  check(
+    'Q4 拿不到工作区就退回 8 位（老口径，绝不因为省字把 id 弄没）',
+    /\[[a-z]+\] 0mcolid0[0-9a-z-]* ·/.test(plain),
+    (plain.match(/\[[a-z]+\] [0-9a-z-]+ ·/) || [''])[0],
+  )
+
+  // Q5：融合榜同一条口径；不给 shorten 时逐位保持老行为（探针与老调用方不受影响）
+  const rows = [
+    { uid: IDA, localRank: 1, graphRank: 1, local: hit(IDA, '本地也有'), graph: null },
+    { uid: IDB, localRank: 0, graphRank: 1, local: null, graph: { level: 'fact', id: 'ws:' + IDB, why: '经由「一号」', preview: '星图独有' } },
+  ]
+  const withShort = fusedOf({ note: '', rows, k: 5, graphShown: 5, dropped: 0, shorten: (x) => x.slice(0, 11) })
+  const without = fusedOf({ note: '', rows, k: 5, graphShown: 5, dropped: 0 })
+  check(
+    'Q5 融合榜接 shorten 后两行都用短 id（星图那行的 ws: 前缀先剥掉）',
+    withShort.includes('[fact 0mcolid0-aa]') && withShort.includes('[fact 0mcolid0-bb]') && !withShort.includes('ws:'),
+    withShort.split('\n')[0],
+  )
+  check('Q5 不给 shorten 时逐位老行为（全 id 原样）', without.includes('[fact ' + IDA + ']') && without.includes('[fact ws:' + IDB + ']'), '')
 }
 
 for (const d of disposers) {

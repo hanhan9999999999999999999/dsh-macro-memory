@@ -1,0 +1,525 @@
+{
+ "counts": {
+  "soul": 0,
+  "user": 10,
+  "project": 173,
+  "fact": 37,
+  "lesson": 320,
+  "topic": 28,
+  "rules": 16,
+  "windows": 9,
+  "dream_log": 10,
+  "dream_meta": 2,
+  "dream_skip": 0
+ },
+ "status": {
+  "user": [
+   {
+    "s": "active",
+    "c": 9
+   },
+   {
+    "s": "archived",
+    "c": 1
+   }
+  ],
+  "project": [
+   {
+    "s": "active",
+    "c": 28
+   },
+   {
+    "s": "archived",
+    "c": 142
+   },
+   {
+    "s": "stale",
+    "c": 3
+   }
+  ],
+  "fact": [
+   {
+    "s": "active",
+    "c": 32
+   },
+   {
+    "s": "archived",
+    "c": 5
+   }
+  ],
+  "lesson": [
+   {
+    "s": "active",
+    "c": 308
+   },
+   {
+    "s": "archived",
+    "c": 12
+   }
+  ],
+  "topic": [
+   {
+    "s": "active",
+    "c": 21
+   },
+   {
+    "s": "archived",
+    "c": 2
+   },
+   {
+    "s": "stale",
+    "c": 5
+   }
+  ],
+  "rules": [
+   {
+    "s": "active",
+    "c": 12
+   },
+   {
+    "s": "archived",
+    "c": 4
+   }
+  ]
+ },
+ "importance": {
+  "project": [
+   {
+    "i": 2,
+    "c": 82
+   },
+   {
+    "i": 3,
+    "c": 90
+   },
+   {
+    "i": 4,
+    "c": 1
+   }
+  ],
+  "fact": [
+   {
+    "i": 1,
+    "c": 1
+   },
+   {
+    "i": 2,
+    "c": 21
+   },
+   {
+    "i": 3,
+    "c": 14
+   },
+   {
+    "i": 4,
+    "c": 1
+   }
+  ],
+  "lesson": [
+   {
+    "i": 1,
+    "c": 2
+   },
+   {
+    "i": 2,
+    "c": 89
+   },
+   {
+    "i": 3,
+    "c": 172
+   },
+   {
+    "i": 4,
+    "c": 57
+   }
+  ],
+  "topic": [
+   {
+    "i": 1,
+    "c": 1
+   },
+   {
+    "i": 2,
+    "c": 21
+   },
+   {
+    "i": 3,
+    "c": 6
+   }
+  ],
+  "rules": [
+   {
+    "i": 3,
+    "c": 10
+   },
+   {
+    "i": 4,
+    "c": 6
+   }
+  ]
+ },
+ "projects": [
+  {
+   "p": "dsh-live2d",
+   "c": 171
+  },
+  {
+   "p": "dafeiyu",
+   "c": 1
+  },
+  {
+   "p": "aaaagent",
+   "c": 1
+  }
+ ],
+ "lessonProject": [
+  {
+   "p": "dsh-live2d",
+   "c": 264
+  },
+  {
+   "p": "全局",
+   "c": 38
+  },
+  {
+   "p": "dsh-live2d,全局",
+   "c": 7
+  },
+  {
+   "p": "大肥鱼",
+   "c": 4
+  },
+  {
+   "p": "dsh-live2d,aaaagent",
+   "c": 2
+  },
+  {
+   "p": "dsh,dsh-live2d",
+   "c": 2
+  },
+  {
+   "p": "dafeiyu,全局",
+   "c": 1
+  },
+  {
+   "p": "dafeiyu",
+   "c": 1
+  },
+  {
+   "p": "aaaagent",
+   "c": 1
+  }
+ ],
+ "len": {
+  "user": {
+   "mn": 65,
+   "av": 145,
+   "mx": 295,
+   "tot": 1445
+  },
+  "fact": {
+   "mn": 75,
+   "av": 296,
+   "mx": 660,
+   "tot": 10960
+  },
+  "lesson": {
+   "mn": 44,
+   "av": 214,
+   "mx": 600,
+   "tot": 68427
+  },
+  "topic": {
+   "mn": 144,
+   "av": 430,
+   "mx": 955,
+   "tot": 12045
+  },
+  "project": {
+   "mn": 53,
+   "av": 389,
+   "mx": 1731,
+   "tot": 67318
+  },
+  "rules": {
+   "mn": 64,
+   "av": 146,
+   "mx": 418,
+   "tot": 2330
+  }
+ },
+ "kw": {
+  "fact": {
+   "empty": 0,
+   "total": 37
+  },
+  "lesson": {
+   "empty": 0,
+   "total": 320
+  },
+  "topic": {
+   "empty": 0,
+   "total": 28
+  },
+  "project": {
+   "empty": 0,
+   "total": 173
+  },
+  "user": {
+   "empty": 0,
+   "total": 10
+  },
+  "rules": {
+   "empty": 0,
+   "total": 16
+  }
+ },
+ "span": {
+  "mn": 1793500915966,
+  "mx": 1794953459953,
+  "umin": 1794112234469,
+  "umax": 1794953459953
+ },
+ "dreamLog": [
+  {
+   "run_at": 1794088896601,
+   "summary": "window dream done: 1ff2a4e6 groups=3 stamped=305 T=2026-11-07T11:45:25.840Z",
+   "note": "",
+   "clen": 2
+  },
+  {
+   "run_at": 1794136569150,
+   "summary": "window dream done: 1ff2a4e6 groups=3 stamped=320 T=2026-11-08T04:30:34.469Z",
+   "note": "",
+   "clen": 2
+  },
+  {
+   "run_at": 1794149800873,
+   "summary": "window dream done: 480146af groups=3 stamped=15 T=2026-11-08T11:33:39.197Z",
+   "note": "",
+   "clen": 2
+  },
+  {
+   "run_at": 1794174569297,
+   "summary": "window dream done: f51d9145 groups=3 stamped=13 T=2026-11-08T18:24:12.815Z",
+   "note": "",
+   "clen": 2
+  },
+  {
+   "run_at": 1794241358942,
+   "summary": "window dream done: f51d9145 groups=3 stamped=16 T=2026-11-09T13:03:11.609Z",
+   "note": "",
+   "clen": 2
+  },
+  {
+   "run_at": 1794317693119,
+   "summary": "window dream done: fc4acf48 groups=3 stamped=77 T=2026-11-10T03:44:07.535Z",
+   "note": "",
+   "clen": 2
+  },
+  {
+   "run_at": 1794370915894,
+   "summary": "window dream done: 4423769e groups=3 stamped=35 T=2026-11-11T00:24:30.845Z",
+   "note": "",
+   "clen": 2
+  },
+  {
+   "run_at": 1794434931194,
+   "summary": "window dream done: e09dc299 groups=3 stamped=10 T=2026-11-11T18:48:43.403Z",
+   "note": "",
+   "clen": 2
+  },
+  {
+   "run_at": 1794502507509,
+   "summary": "window dream done: e09dc299 groups=3 stamped=24 T=2026-11-12T12:26:39.043Z",
+   "note": "",
+   "clen": 2
+  },
+  {
+   "run_at": 1794832926873,
+   "summary": "window dream done: cbf7f567 groups=1 stamped=2 T=2026-11-16T09:27:39.194Z",
+   "note": "",
+   "clen": 24
+  }
+ ],
+ "windows": [
+  {
+   "session_id": "session-1ff2a4e6-57b5-4621-b199-e081c2726b61",
+   "ws": "D:\\document\\DSH Live2D",
+   "last_event_time": 1794112234469,
+   "last_dream_time": 1794136569148,
+   "dream_owner": null,
+   "dream_group_idx": null
+  },
+  {
+   "session_id": "session-480146af-54fa-4ae3-b1ae-3cf23b31c20d",
+   "ws": "D:\\document\\DSH Live2D",
+   "last_event_time": 1794137619197,
+   "last_dream_time": 1794149800872,
+   "dream_owner": null,
+   "dream_group_idx": null
+  },
+  {
+   "session_id": "session-f51d9145-ed10-4cb8-9c84-e3933b914819",
+   "ws": "D:\\document\\DSH Live2D",
+   "last_event_time": 1794229391609,
+   "last_dream_time": 1794241358940,
+   "dream_owner": null,
+   "dream_group_idx": null
+  },
+  {
+   "session_id": "session-fc4acf48-4608-45fd-87f6-da5781d5420f",
+   "ws": "D:\\document\\DSH Live2D",
+   "last_event_time": 1794282247535,
+   "last_dream_time": 1794317693117,
+   "dream_owner": null,
+   "dream_group_idx": null
+  },
+  {
+   "session_id": "session-4423769e-aa84-43dd-be64-81634775af39",
+   "ws": "D:\\document\\DSH Live2D",
+   "last_event_time": 1794356670845,
+   "last_dream_time": 1794370915893,
+   "dream_owner": null,
+   "dream_group_idx": null
+  },
+  {
+   "session_id": "session-e09dc299-1944-4a8f-a03a-c8e3efd2cc03",
+   "ws": "D:\\document\\DSH Live2D",
+   "last_event_time": 1794516839056,
+   "last_dream_time": 1794502507508,
+   "dream_owner": null,
+   "dream_group_idx": null
+  },
+  {
+   "session_id": "session-cbf7f567-8e9e-4086-b53b-54dca0dfddb1",
+   "ws": "D:\\document\\DSH Live2D",
+   "last_event_time": 1794832589726,
+   "last_dream_time": 1794832926872,
+   "dream_owner": null,
+   "dream_group_idx": null
+  },
+  {
+   "session_id": "session-d104b36a-f54d-47b2-9262-a92de25451e8",
+   "ws": "D:\\document\\DSH Live2D",
+   "last_event_time": 1794833177896,
+   "last_dream_time": null,
+   "dream_owner": null,
+   "dream_group_idx": null
+  },
+  {
+   "session_id": "session-2dc4c379-7399-4da2-9717-ac800942b8e2",
+   "ws": "D:\\document\\DSH Live2D",
+   "last_event_time": 1795007558491,
+   "last_dream_time": null,
+   "dream_owner": "11380:d4u14n8u",
+   "dream_group_idx": 0
+  }
+ ],
+ "dreamMeta": [
+  {
+   "key": "last_check",
+   "value": 1795007440398,
+   "t": "integer"
+  },
+  {
+   "key": "dreamplan:session-2dc4c379-7399-4da2-9717-ac800942b8e2",
+   "value": "[{\"kind\":\"atomic\",\"groups\":[{\"name\":\"aaaagent\",\"rows\":[{\"id\":\"0mvxgk7gy-5530ec34228e4619ac3d93c617\",\"level\":\"project\",\"title\":null,\"content\":\"AAAAGENT（github.com/phoiex/AAAAGENT）是\\\"会聊天、记得相处、也能把工作交给 Agent\\\"的桌面陪伴系统，Mac Swift / Windows Electron 双端 + 私人 SQLite 记忆 + 情绪状态 + 群聊社交 + T3 Code 工作台 + 接 DeepSeek Harness。已克隆到 `D:\\\\document\\\\DSH Live2D\\\\ref\\\\AAAAGENT`（8753 文件）。可借鉴：`desktop/interaction-motion.mjs`（状态语义动作曲线）、`memory/dynamics.ts`（记忆衰减）、`desktop/model-feather.mjs`（底边羽化）、`contracts/presentation.ts`（情绪/手势语义层）、`desktop/cubism-renderer.mjs`（官方 Cubism 管线、参数 map 外置）。\",\"importance\":3,\"keywords\":[\"AAAAGENT\",\"phoiex\",\"桌宠\",\"陪伴系统\",\"T3 Code\",\"interaction-motion\",\"dynamics\",\"model-feather\",\"presentation\",\"cubism-renderer\",\"参考项目\"],\"status\":\"active\",\"corrected\":0,\"project\":\"aaaagent\",\"subcategory\":\"overview\",\"goal\":null,\"source_session\":\"session-1ff2a4e6-57b5-4621-b199-e081c2726b61\",\"hit_count\":3,\"created_at\":1793515062994,\"updated_at\":1794112234469,\"last_accessed_at\":1794953462644}]},{\"name\":\"dafeiyu\",\"rows\":[{\"id\":\"0mwl03mhx-e0465ecb3e884c39bc8293c775\",\"level\":\"project\",\"title\":null,\"content\":\"换新会话/清数据与发送之间存在竞态：/api/session/new 先查 busy 再 await resetSession，空档里后到的 /api/send 会读旧 chatState.id。修法是 sessionResetting 参与 busy，reset 通过 enqueueSessionTask 排进 turnChain，发送只排队不拒绝。\",\"importance\":2,\"keywords\":[\"换新会话竞态\",\"sessionResetting\",\"enqueueSessionTask\",\"turnChain\",\"resetSession\",\"chatState.id\",\"发送排队\",\"固定会话\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dafeiyu\",\"subcategory\":\"decisions\",\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":2,\"created_at\":1794938603685,\"updated_at\":1794938603685,\"last_accessed_at\":1794945737663},{\"id\":\"0mwl03mie-135bb00f4f80460085c98f5591\",\"level\":\"lesson\",\"title\":null,\"content\":\"会话切换类竞态不能只测并发发送，必须覆盖「reset 还没完成时发一句」：断言这句话落到新会话、旧会话轮数不增、只多 1 个会话和 1 次 prompt。可用 FAKE_CLOSE_DELAY_MS 拖慢关会话制造窗口。\",\"importance\":2,\"keywords\":[\"会话切换竞态\",\"reset 未完成\",\"FAKE_CLOSE_DELAY_MS\",\"并发测试\",\"旧会话不增轮数\",\"只建一个会话\",\"固定会话回归\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dafeiyu\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":6,\"created_at\":1794938603702,\"updated_at\":1794938603702,\"last_accessed_at\":1794951409739}]},{\"name\":\"dsh-live2d\",\"rows\":[{\"id\":\"0mvx84ffq-8586a3a02eaa486b8324cabdb4\",\"level\":\"project\",\"title\":null,\"content\":\"大肥鱼（蓝发龙女仆，小代码酱化身）是独立 Electron 桌宠，不是 DSH 插件，目录 `D:\\\\document\\\\DSH Live2D\\\\_app\\\\`。主人原话「做成独立程序 而不是独立插件」「以后可能要上架steam 这个程序注定是以商业标准制作的」。能力：Live2D 透明窗、动作/场景库、飞鱼/XTTS/RVC/whisper 语音、DeepSeek 对话、DSH 看屏幕、模型适配器。版本：0.2.0 适配器；1.0.0 设置中心+zip 导入；1.1.x 取景/空状态/看屏幕；1.6.6 已发布；1.6.7 双固定会话；1.6.8 electron-builder 26.18.0 + 设置独占 tmp；1.6.9 导入一次性票据 + `_copyTree` 让出事件循环；1.6.10 CSRF 双保险；1.6.11 更新检查拆到 `src/update-service.js`；1.6.12 preload 31 个 `on*` 收进 `subscribe(channel,map)`；1.6.13 已交付（2026-11-18）：`SdkRunner` 新增 `openSessionId`，同进程第二轮跳过重复 resume，换 route 先结束旧 SDK 子进程；安装包 938,414,112 B / SHA A47F7FE4…34E3，发布目录 `dist\\\\release-1.6.13\\\\`，25 套件、test-install 31/0（7195→7195）、verify-pack 44/0、完整 verify exit 0。README 五张截图已用 1.6.13 重抓（设置页显示 v1.6.13），`npm run capture:screenshots` 可重复；1.3.0/900 MB/8899/覆盖安装旧说法已修正。GitHub `hanhan9999999999999999999/dafeiyu-desk`；1.6.13 尚未上传 Release。发行仍缺：代码签名证书；自动更新仍刻意手动（不静默替换 NSIS）。\",\"importance\":3,\"keywords\":[\"大肥鱼\",\"1.6.12\",\"preload\",\"subscribe\",\"938413604\",\"6F8F62F8\",\"固定会话\",\"安装包\",\"商业发行\",\"代码签名\",\"自动更新\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":\"overview\",\"goal\":null,\"source_session\":\"session-1ff2a4e6-57b5-4621-b199-e081c2726b61\",\"hit_count\":24,\"created_at\":1793500889894,\"updated_at\":1794953466566,\"last_accessed_at\":1794953462644},{\"id\":\"0mwkvj4ee-2f2148e6e6634630bbfc4a1417\",\"level\":\"project\",\"title\":null,\"content\":\"大肥鱼 1.6.7 已打包并完成最终安装回归：安装包 930,585,810 B，SHA-256 A8428854…B15E001；test-diag 18/0、verify-pack 44/0、完整 npm run verify 全绿、test-install 31/0、UI 55/0、bridge-session 37 条全过，release bundle 已对齐在 `_app\\\\dist\\\\release-1.6.7\\\\`。待主人安装/重启做真机固定会话验证；GitHub Release 尚未上传。\",\"importance\":3,\"keywords\":[\"1.6.7\",\"安装包\",\"release-1.6.7\",\"verify-pack\",\"SHA-256\",\"固定会话\",\"重启验证\",\"GitHub Release\",\"发版\",\"打包\"],\"status\":\"archived\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":\"todo\",\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":5,\"created_at\":1794930928646,\"updated_at\":1794935868540,\"last_accessed_at\":1794935842571},{\"id\":\"0mwkvvfj7-39b23e9158ff440f899f08ddea\",\"level\":\"project\",\"title\":null,\"content\":\"大肥鱼 1.6.8 发版最终包：938,405,070 B，SHA-256 8CA34ABB2545794AE97FF5E476A8F80550839FA513D4789B5CF0E3E3BF8C9882，blockmap 979,065 B，latest.yml sha512 bdLibS4OaHf98efuctrJK7nqHVXc7o9/EUFf2OyL6vMap7SBgWHVUiBDFLsQUdVgK9hRwdYKoTdMgoLZoqr2Hw==。聊天+看屏幕都固定；bridge-session 138 条断言；settings-schema 69/0；完整 verify exit 0（verify:src 1070/0、packs 24/0、verify:pack 44/0、server 14/0）；UI 55/0；安装 31/0（首装 98.9 秒、覆盖 111.7 秒、中文路径 94.9 秒，7193→7193，卸载无残留）。发布目录 dist/release-1.6.8，RELEASE-NOTES 5,470 B。electron-builder 26.18.0；构建告警 11（0 critical）；生产依赖审计 0。1.6.7 是上一版（930,589,848 / CF084D3C）。\",\"importance\":3,\"keywords\":[\"大肥鱼1.6.8\",\"最终安装包\",\"938405070\",\"8CA34ABB\",\"blockmap 979065\",\"latest.yml sha512\",\"138条断言\",\"安装回归31/0\",\"看屏幕固定会话\",\"RELEASE-NOTES 5441\",\"release-1.6.8\",\"electron-builder 26.18.0\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":\"ops\",\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":11,\"created_at\":1794931502947,\"updated_at\":1794945831625,\"last_accessed_at\":1794953462645},{\"id\":\"0mwkxb6ot-dce6b5de20cf45c3ba0da21994\",\"level\":\"project\",\"title\":null,\"content\":\"固定会话持久化最终决策：`chat-session.json` 是唯一权威；`writeJson` 顺序为写 `.tmp` → fsync → 旧主文件复制 `.bak` → rename 覆盖。`readChatState` 顺序为 主文件（形状合格）→ `.tmp` → `.bak`，恢复后补写主文件；`{}`/非字符串 id 视为损坏。主文件、`.bak`、`.tmp` 全无，但 `chatlog.json`/`usage.json`/`bridge-usage.json`/`vision-session.json` 有记录时，也置 `chatStateBlocked` 暂停建号；只有显式换新/清数据才解除。`saveChatState` 仅在 id 非空时备份，空状态删 `.bak`。\",\"importance\":3,\"keywords\":[\"固定会话\",\"chat-session.json\",\"tmp恢复\",\"bak\",\"chatStateBlocked\",\"形状校验\",\"旧聊天记录\",\"持久化决策\",\"fsync\",\"原子写\",\"会话复活\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":\"decisions\",\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":2,\"created_at\":1794933917597,\"updated_at\":1794942285258,\"last_accessed_at\":1794947005701},{\"id\":\"0mwkyz33t-bcc0eef4fae64d66893238b05d\",\"level\":\"project\",\"title\":null,\"content\":\"决定：`/api/send` 不再 fire-and-forget，统一走 `enqueueChatTurn` 的 FIFO；`turnActive` / `turnWaiting` / `turnChain` 保证同一时刻只有一轮占用 runner。原因是 `runner-sdk` 的 waiters 是共享集合，两轮并发时先到的 `turn/end` 会把两个 listener 都 resolve，第二轮文本被吞或串台。测试覆盖「已有会话并发」与「没有会话号时并发」，断言只建 1 个会话、两条回复都完整。\",\"importance\":3,\"keywords\":[\"并发发言\",\"/api/send\",\"FIFO\",\"turnActive\",\"turnWaiting\",\"turnChain\",\"waiters\",\"turn/end\",\"串台\",\"首次并发\",\"固定会话\",\"聊天队列\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":\"decisions\",\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":3,\"created_at\":1794936712313,\"updated_at\":1794936712313,\"last_accessed_at\":1794943994264},{\"id\":\"0mwkzmoci-2347c40f4bf2432389950cf89f\",\"level\":\"project\",\"title\":null,\"content\":\"固定会话 resume 遇 missing 不换新：第一次 missing 隔 500ms 复核；第二次仍 missing 也只报错保留原号，等主人显式换新，不再新建。删除失败会返回 null、可绕回新会话的旧 adoptSession()。原因：profile/磁盘短暂没挂上会被 DSH 误报 no such session；即使真没了，也不该由程序替用户开新会话。\",\"importance\":3,\"keywords\":[\"固定会话\",\"resume missing\",\"500ms 复核\",\"_resumeWithRetry\",\"adoptSession\",\"静默换号\",\"会话不存在\",\"profile 未挂载\",\"连续对话\",\"chat-session.json\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":\"decisions\",\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":2,\"created_at\":1794937812930,\"updated_at\":1794941069473,\"last_accessed_at\":1794942276419},{\"id\":\"0mwl0lx7x-b793597271b14722bf698a0a01\",\"level\":\"project\",\"title\":null,\"content\":\"固定会话不替用户自动换号：runner-sdk.runTurn 第二次 resume 仍 missing / occupied 一律报错并保留 this.sessionId，只有原本无号才建号。mini-bridge.onSession 拒绝已有旧号时 DSH 的新号；chat-session.json 与 .bak 同时坏掉时置 chatStateBlocked，暂停自动建号，显式换新/清数据才解除。后续把看屏幕也纳入同规则，固定会话回归最终 138 条断言（聊天 + 看屏幕）。\",\"importance\":3,\"keywords\":[\"固定会话不自动换号\",\"runner-sdk\",\"missing\",\"occupied\",\"chatStateBlocked\",\"onSession\",\"看屏幕也固定\",\"138条断言\",\"显式换新\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":\"decisions\",\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":1,\"created_at\":1794939457389,\"updated_at\":1794943946399,\"last_accessed_at\":1794945737660},{\"id\":\"0mwl2aj6z-423a43cfce3f4a738c28bb6550\",\"level\":\"project\",\"title\":null,\"content\":\"主人原话：「保证大肥鱼与DSH的通信不是每次开新的窗口 是固定的 之前已经出现过这个问题 解决过一次 但是没有根源解决」。\",\"importance\":3,\"keywords\":[\"大肥鱼与DSH\",\"通信固定\",\"不是每次开新窗口\",\"没有根源解决\",\"固定会话\",\"核心需求\",\"主人原话\",\"之前出现过\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":\"quotes\",\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":2,\"created_at\":1794942285227,\"updated_at\":1794942285227,\"last_accessed_at\":1794953462643},{\"id\":\"0mwl39tgo-b070885073f94a3c8d808f0b42\",\"level\":\"project\",\"title\":null,\"content\":\"看屏幕会话也固定：删除 `rotateVisionIfStale()` 自动换号，改为只读的 `visionStaleReason()`（40 眼 / 6 万上下文 / 6 小时只提醒，不写盘）；`onSession` 收到非原号直接拒绝；新增 `POST /api/vision/new`，只有主人显式点「换看屏幕会话」才关旧号、清状态；`visionBusy` + `visionResetting` 占住通道，换号空档新图返回 409，避免续上旧号。设置页新增看屏幕会话卡（状态/刷新/换新）。回归 138 条，含「40 眼仍用原号」「换号空档新图被挡」「换看屏幕不碰聊天」。\",\"importance\":3,\"keywords\":[\"看屏幕固定会话\",\"visionStaleReason\",\"api/vision/new\",\"visionBusy\",\"visionResetting\",\"onSession拒绝换号\",\"40眼保养点\",\"换号空档409\",\"设置页看屏幕卡片\",\"138条断言\",\"不自动换号\",\"token\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":\"decisions\",\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":0,\"created_at\":1794943931496,\"updated_at\":1794943931496,\"last_accessed_at\":null},{\"id\":\"0mwl4ctsx-51ec6643649c4026972b1336c2\",\"level\":\"project\",\"title\":null,\"content\":\"设置写盘原来用固定 `settings.json.tmp`，两个窗口同时保存会互相覆盖或丢字段。1.6.8 改为 `settings.json.tmp-<pid>-<12位hex>`，用 `fs.openSync(tmp,\\\"wx\\\")` 独占创建，写完 `fsyncSync` 后 `renameSync` 原子替换；异常时关闭 fd 并 `unlinkSync(tmp)`。`test-settings-schema.js` 第 11 节 5 条断言锁住「不覆盖预置旧 tmp、不残留 tmp-*、两个实例各 patch 不同字段不互相覆盖」，总计 69 条。\",\"importance\":2,\"keywords\":[\"settings.json.tmp\",\"固定临时文件\",\"并发写盘\",\"wx独占创建\",\"fsync\",\"rename原子替换\",\"设置丢失\",\"两个窗口\",\"test-settings-schema\",\"pid随机后缀\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":\"decisions\",\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":1,\"created_at\":1794945751521,\"updated_at\":1794945751521,\"last_accessed_at\":1794947005701},{\"id\":\"0mwl4cvdn-f4c8af56150a47b1aa5eee357a\",\"level\":\"project\",\"title\":null,\"content\":\"1.6.8 因 electron-builder 从 25.1.8 升到 26.18.0，安装包从 930,589,848 B 增至 938,405,070 B（约 +7.8MB），故按语义化版本升 1.6.8，避免同一个 1.6.7 对应两份不同包。升级后构建链 `npm audit` 从 16 个告警（1 critical / 11 high / 4 moderate）降到 11 个（5 moderate / 6 high / 0 critical），`npm audit --omit=dev` 为 0；剩余集中在 @electron/rebuild、node-gyp、minimatch、fdir/picomatch、tinyglobby、app-builder-lib、dmg-builder。\",\"importance\":2,\"keywords\":[\"electron-builder 26.18.0\",\"25.1.8\",\"安装包体积\",\"938405070\",\"1.6.8版本号\",\"构建告警\",\"audit 11\",\"critical清零\",\"生产依赖0漏洞\",\"升级打包器\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":\"decisions\",\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":2,\"created_at\":1794945753563,\"updated_at\":1794945753563,\"last_accessed_at\":1794953462645},{\"id\":\"0mwl4cyu3-06d0e989f59243289318976f9f\",\"level\":\"project\",\"title\":null,\"content\":\"P2-3 已修（1.6.9）：`_app/src/main.js` 发一次性导入票据（10 分钟、最多 8 张、用一次即删），`adapter:pickDir/pickArchive` 与拖拽 `adapter:confirmDrop` 原生确认才发票；`packs/http.js` 无票/错票/路径不匹配一律 403。`test-packs-http` 47/0、`probe-import` 5/0。\",\"importance\":3,\"keywords\":[\"P2-3\",\"导入票据\",\"adapter:confirmDrop\",\"packs/import\",\"403\",\"一次性票据\",\"同路径校验\",\"1.6.9\",\"probe-import\"],\"status\":\"stale\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":\"todo\",\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":1,\"created_at\":1794945758043,\"updated_at\":1794946934292,\"last_accessed_at\":1794947005701},{\"id\":\"0mwl53j3i-203b293fa88e4f00a7ee94b760\",\"level\":\"project\",\"title\":null,\"content\":\"P2-5 已完成（2026-11-18）：`_app/_tmp` 的 544 个顶层条目 / 1,717 文件 / 76,058,301 B 整体移入 `_app/_archive/20261118-tmp/`，清单与还原命令在 `_app/_archive/20261118-tmp-manifest.json`；`_tmp` 留空，`test-bridge-session` 138/0 证明测试会自行重建。`_tmp/` 与 `_archive/` 均被 gitignore，`package.json` 的 `files` 有 `!_tmp/**`。\",\"importance\":2,\"keywords\":[\"P2-5\",\"_tmp\",\"_archive\",\"仓库卫生\",\"归档\",\"manifest\",\"test-bridge-session\",\"临时脚本\",\"测试用户目录\",\"gitignore\",\"package files\",\"76MB\"],\"status\":\"stale\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":\"todo\",\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":1,\"created_at\":1794946997358,\"updated_at\":1794947176466,\"last_accessed_at\":1794947005699},{\"id\":\"0mwl58jzi-66e55d2f196d44a4882e9ed52b\",\"level\":\"project\",\"title\":null,\"content\":\"2026-11-18 P2-5：`_app/_tmp` 的 544 个顶层条目 / 1,717 文件 / 76,058,301 B 已移至 `_app/_archive/20261118-tmp/`，`_tmp` 留空；清单在 `_app/_archive/20261118-tmp-manifest.json`，含原路径、体积与还原命令；`_tmp/` 与 `_archive/` 均被 gitignore，`package.json` 有 `!_tmp/**`。\",\"importance\":2,\"keywords\":[\"P2-5\",\"_tmp\",\"_archive\",\"20261118-tmp\",\"归档\",\"manifest\",\"76058301\",\"仓库卫生\",\"测试目录\",\"还原命令\",\"gitignore\",\"package files\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":\"ops\",\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":0,\"created_at\":1794947231790,\"updated_at\":1794947233720,\"last_accessed_at\":null},{\"id\":\"0mwl62eza-ea1db7057a6f49b2a73bb77cd3\",\"level\":\"project\",\"title\":null,\"content\":\"1.6.10 CSRF 双保险：保留 `sameOriginOk()` 的 Host/Origin/Sec-Fetch-Site 校验；浏览器发起的非 GET/HEAD/OPTIONS 再要求 `x-fish-csrf`，纯 Node/探针无 Origin 且无 Sec-Fetch-Site 时放行。令牌由主进程 `crypto.randomBytes(32)` 生成，经窗口 `additionalArguments --fish-csrf=` 交给 preload，再由 `src/csrf-fetch.js` 只对同源请求补头。这样旧内核不发 Sec-Fetch-Site、跨站表单伪造 Origin 也拿不到令牌；令牌不落盘、重启即换，但同用户进程可从命令行读到，边界是防浏览器跨站而非本机恶意进程。\",\"importance\":3,\"keywords\":[\"CSRF\",\"x-fish-csrf\",\"sameOriginOk\",\"Sec-Fetch-Site\",\"Origin\",\"csrf-fetch\",\"additionalArguments\",\"preload\",\"浏览器跨站\",\"令牌\",\"1.6.10\",\"副作用接口\",\"403\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":\"decisions\",\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":0,\"created_at\":1794948624982,\"updated_at\":1794948624982,\"last_accessed_at\":null},{\"id\":\"0mwl62i54-a0cfd845369b40c28d8d177fce\",\"level\":\"project\",\"title\":null,\"content\":\"1.6.10 已交付后，发行侧只剩两件外部/后续工作：①代码签名证书（拿到后配 `CSC_LINK` / `CSC_KEY_PASSWORD`，把 `build.win.signAndEditExecutable` 恢复 true，跑 `sign:check --strict` 并打带证包）；②electron-updater 自动更新（`build.publish` + GitHub Releases + latest.yml/blockmap，前提是先有签名，避免未签名更新被 SmartScreen/系统策略拦）。\",\"importance\":3,\"keywords\":[\"代码签名\",\"CSC_LINK\",\"CSC_KEY_PASSWORD\",\"sign:check\",\"electron-updater\",\"自动更新\",\"latest.yml\",\"blockmap\",\"GitHub Releases\",\"1.6.10\",\"发行待办\",\"SmartScreen\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":\"todo\",\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":1,\"created_at\":1794948629080,\"updated_at\":1794948629080,\"last_accessed_at\":1794952097475},{\"id\":\"0mwl6y1b8-85928c9849374031b7483b2d3a\",\"level\":\"project\",\"title\":null,\"content\":\"1.6.11 把更新检查从 `src/main.js` 拆到 `src/update-service.js`：`createUpdateService` 接收 app/net/shell/ipcMain/dialog/Notification/getSettings/getTray/refreshTrayMenu/log 注入，主进程只留 `registerIpc()` 与托盘/启动调用；下载页白名单收口 `isAllowedUpdateUrl()`，只放行 https://github.com/ 与 https://api.github.com/。理由是更新逻辑可离线测试、白名单单点、主进程减 111 行。\",\"importance\":2,\"keywords\":[\"update-service\",\"更新检查\",\"拆分\",\"依赖注入\",\"isAllowedUpdateUrl\",\"下载页白名单\",\"main.js\",\"离线测试\",\"IPC\",\"1.6.11\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":\"decisions\",\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":0,\"created_at\":1794950100260,\"updated_at\":1794950100260,\"last_accessed_at\":null},{\"id\":\"0mwl7p5zu-284d696053f549609dada77da6\",\"level\":\"project\",\"title\":null,\"content\":\"1.6.12 把 preload 的 31 个 `on*` 统一成 `subscribe(channel, map)`：集中 `ipcRenderer.on` / `removeListener`，返回可重复调用的退订函数；`map` 负责布尔、字符串、空对象等参数映射；回调异常在 preload 内 `console.error`，不打断后续 IPC。非函数入参不注册、返回空退订。`preload.js` 334→286 行。理由是页面重载/导入窗口重建时监听器会叠加，且单个回调抛错会断事件链。\",\"importance\":2,\"keywords\":[\"preload\",\"subscribe\",\"退订\",\"ipcRenderer.on\",\"监听器叠加\",\"回调异常\",\"26 行\",\"1.6.12\",\"事件订阅\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":\"decisions\",\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":1,\"created_at\":1794951366042,\"updated_at\":1794951366042,\"last_accessed_at\":1794952038111},{\"id\":\"0mw9n7mz0-3f86fc6a229249088a0463788c\",\"level\":\"fact\",\"title\":null,\"content\":\"大肥鱼 0.1.0 中文路径静默安装实测：E:\\\\Temp\\\\安装测试，exit=0、161.4 秒、12,855 文件 / 2,742 MB；启动正常，模型与语音链路可用；卸载 9.6 秒、目录 0 条目、无残留。\",\"importance\":1,\"keywords\":[\"中文路径\",\"静默安装\",\"卸载\",\"安装验证\",\"12855 文件\",\"2742MB\",\"NSIS\",\"实测数据\",\"大肥鱼\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-fc4acf48-4608-45fd-87f6-da5781d5420f\",\"hit_count\":8,\"created_at\":1794251827980,\"updated_at\":1794282247535,\"last_accessed_at\":1794951407771},{\"id\":\"0mwkxaohy-435f68763c7e4ea18928dc21c8\",\"level\":\"fact\",\"title\":null,\"content\":\"固定会话持久化决策：`chat-session.json` 是唯一权威；`writeJson` 顺序为 fsync 临时文件 → 旧主文件复制为 `.bak` → rename 覆盖；`readChatState` 主文件坏时从 `.bak` 恢复并写回，`stateError` 上报；`saveChatState` 仅在 id 非空时备份，显式换新/清数据时删 `.bak` 防旧会话复活。\",\"importance\":3,\"keywords\":[\"固定会话\",\"chat-session.json\",\"fsync\",\"bak\",\"stateError\",\"readChatState\",\"saveChatState\",\"持久化\",\"原子写\",\"隐私清除\",\"会话复活\"],\"status\":\"archived\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":1,\"created_at\":1794933894022,\"updated_at\":1794933918559,\"last_accessed_at\":1794936764807},{\"id\":\"0mwl52axv-db626ee477c4413db2c9f411e4\",\"level\":\"fact\",\"title\":null,\"content\":\"1.6.9 最终包 `_app\\\\dist\\\\大肥鱼-1.6.9-安装包.exe`：938,407,700 B，SHA-256 `89B3C6DA5697B8E20928A43491232905E40BA73C6FF22D7D9B9CBF83CA08B583`；blockmap 978,995 B，SHA `F2A0453DAAB02639DD09CBCAA0FE6DFEDE5129656BB41AD752953E76178120CA`；latest.yml sha512 `yLVO641FP5GUfryTxjf9arWW5/v+SP2qWsetg0MHAVcAMaDMhjAQIEPShcLfEzqn5Vm9TEk3sYVOEVfDdXRVpw==`。发布目录 `dist\\\\release-1.6.9\\\\` 含 exe、blockmap、latest.yml 353 B、RELEASE-NOTES.md 6,089 B、release-manifest.json 1,054 B。完整 verify exit 0；test-install 31/0（98.9/111.9/90.8 秒，7193→7193）。\",\"importance\":3,\"keywords\":[\"1.6.9\",\"938407700\",\"89B3C6DA\",\"F2A0453D\",\"release-1.6.9\",\"安装包\",\"SHA-256\",\"blockmap\",\"latest.yml\",\"安装回归\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":2,\"created_at\":1794946940131,\"updated_at\":1794946940131,\"last_accessed_at\":1794951407771},{\"id\":\"0mwl62d7h-7cb98110716e4b70bb8f988cd8\",\"level\":\"fact\",\"title\":null,\"content\":\"1.6.10 最终包 `_app\\\\dist\\\\大肥鱼-1.6.10-安装包.exe`：938,410,538 B，SHA-256 `0877DDF5F68FA335C1F313E49A11B01DFE37EB3A239B61D20AFB8BAF6AB1B6F8`；blockmap 978,885 B，SHA `6318D012850C00EF6714C3F95EC3F7765424E60CB04FD9F5013C0A45230DD601`；latest.yml 356 B，sha512 `VLV9x+1CO5USaW/hweg/F9ozzKykiPU8FSLWyrwNx/QAKCaTOMk50TfriKErL+0DiKUDTYTUUC9oTiUfZSpyNA==`。发布目录 `dist\\\\release-1.6.10\\\\` 含 `dafeiyu-desk-setup-1.6.10.exe`、blockmap、latest.yml、RELEASE-NOTES.md 5,765 B、release-manifest.json 1,059 B。test-install 31/0（97.6/109.8/90.4 秒，7194→7194），完整 verify exit 0。\",\"importance\":2,\"keywords\":[\"1.6.10\",\"938410538\",\"0877DDF5\",\"CSRF\",\"release-1.6.10\",\"安装包\",\"SHA-256\",\"blockmap\",\"latest.yml\",\"test-install\",\"31/0\",\"7194\",\"dafeiyu-desk-setup\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":3,\"created_at\":1794948622685,\"updated_at\":1794948622685,\"last_accessed_at\":1794952038111},{\"id\":\"0mwl6xzem-83a3e408091845ad9b02e7d7ac\",\"level\":\"fact\",\"title\":null,\"content\":\"1.6.11 发版：安装包 938,413,674 B，SHA-256 177ED95EC386028BE67580774D19B63ED35E663AF3FA59541A46A0E55C07AC52；release-1.6.11 含 blockmap 978,847 B、latest.yml 356 B、RELEASE-NOTES 5,526 B、manifest 1,059 B。\",\"importance\":2,\"keywords\":[\"1.6.11\",\"938413674\",\"177ED95E\",\"release-1.6.11\",\"安装包\",\"SHA-256\",\"blockmap\",\"latest.yml\",\"RELEASE-NOTES\",\"manifest\",\"发版\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":2,\"created_at\":1794950097790,\"updated_at\":1794950097790,\"last_accessed_at\":1794952038112},{\"id\":\"0mwl7p4gv-f45dfbb76eed4b0dbcee18db93\",\"level\":\"fact\",\"title\":null,\"content\":\"大肥鱼 1.6.12 发布产物：安装包 938,413,604 B（约 894.9 MB），SHA-256 `6F8F62F8E49E71B7B392B2A4E9783626E042964AE4E8ADAEA2B976A3EB1296A4`，blockmap 978,873 B；release 目录 `dist/release-1.6.12`（ASCII 安装包、blockmap、latest.yml 356 B、RELEASE-NOTES.md 5,179 B、manifest 1,059 B）。verify-pack 44/0（1,896.9 MB / 7,194 文件）；test-install 31/0，首装 98.2 秒、覆盖 110.4 秒、中文路径 92.9 秒，7195→7195，卸载无残留。\",\"importance\":2,\"keywords\":[\"1.6.12\",\"938413604\",\"6F8F62F8\",\"release-1.6.12\",\"blockmap\",\"latest.yml\",\"verify-pack\",\"test-install\",\"7195\",\"安装包\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":3,\"created_at\":1794951364063,\"updated_at\":1794951364063,\"last_accessed_at\":1794952038108},{\"id\":\"0mwl83nnx-dbaa246a3e1d4ff69f3e362be5\",\"level\":\"fact\",\"title\":null,\"content\":\"2026-11-18 文档校正：_app/README.md 五张过期截图全换成 1.6.12 真实画面（设置 900×660、面板 372×720、档案 480×706、适配器 1180×780）；新增 scripts/capture-screenshots.js 与 npm run capture:screenshots（CDP 起隔离实例、尺寸不符即失败、只杀自己进程树）；修正 README 的 1.3.0 包名、900 MB、8899 端口、覆盖安装“尚未验证”四处旧说法；未重打安装包，1.6.12 二进制不变。\",\"importance\":2,\"keywords\":[\"README 截图\",\"capture-screenshots\",\"1.6.12\",\"过期文档\",\"8898\",\"覆盖安装\",\"900 MB\",\"安装包 1.3.0\",\"CDP 截图\",\"真实窗口尺寸\",\"文档校正\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":1,\"created_at\":1794952042125,\"updated_at\":1794952042125,\"last_accessed_at\":1794952087493},{\"id\":\"0mwl8y2v8-b743de082f324d17bc7e5b49d4\",\"level\":\"fact\",\"title\":null,\"content\":\"大肥鱼 1.6.13 已打包：938,414,112 B，SHA-256 A47F7FE49F481FBE24285B3B16C5D21689D73E23064EA6E34F6ED34E612334E3；修掉同进程第二轮重复 resume，安装回归 31/0，verify-pack 44/0。\",\"importance\":2,\"keywords\":[\"大肥鱼\",\"1.6.13\",\"安装包\",\"SHA-256\",\"固定会话\",\"openSessionId\",\"verify-pack\",\"test-install\",\"938414112\",\"A47F7FE4\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":0,\"created_at\":1794953461508,\"updated_at\":1794953461508,\"last_accessed_at\":null},{\"id\":\"0mw6gdyw5-a1505d9f188f48e3a5f477159f\",\"level\":\"lesson\",\"title\":null,\"content\":\"大肥鱼三处静默故障的取向：①业务性拒绝（录音太短/没声音/上一条还在认）必须回 400 并带 badInput:true，不能回 500——回 500 会让调用方以为引擎挂了，转头去回落一条早已下线的通道；②桥接 `session/resume` 失败（\\\"SDK session is already open or opening\\\"，通常是 DSH 桌面端也开着同一个会话）时必须清空 this.sessionId 走新会话，只记日志不清理会把消息发进一个用不了的会话；③dock 的 `send()` 不能 await `FishVoice.say()`（它会等整段说完，最长 90 秒），否则输入框锁死几十秒，想打断都做不到。\",\"importance\":3,\"keywords\":[\"400\",\"500\",\"badInput\",\"resume失败\",\"sessionId\",\"already open\",\"send不await\",\"输入框锁死\",\"错误码语义\",\"回落\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-1ff2a4e6-57b5-4621-b199-e081c2726b61\",\"hit_count\":9,\"created_at\":1794058967525,\"updated_at\":1794112234469,\"last_accessed_at\":1794953457347},{\"id\":\"0mwa2wakw-a63df4cd8bd34396a6221b9c95\",\"level\":\"lesson\",\"title\":null,\"content\":\"用临时补丁做故障注入测试（把 createWindow 改成 throw、给 before-quit 加 preventDefault）时，固定五步：备份 main.js 到 E:\\\\Temp → 打丁并加 `// TEMP-TEST` 标记 → node --check → 真机验证（看日志+截图）→ 还原并 grep「TEMP-TEST」计数必须为 0，再跑 verify。少最后一步就可能把测试代码打包进发行版。\",\"importance\":3,\"keywords\":[\"故障注入\",\"临时补丁\",\"TEMP-TEST\",\"备份还原\",\"grep残留\",\"node --check\",\"打包前检查\",\"验证流程\",\"测试纪律\",\"verify\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-fc4acf48-4608-45fd-87f6-da5781d5420f\",\"hit_count\":4,\"created_at\":1794278172560,\"updated_at\":1794282247535,\"last_accessed_at\":1794936748038},{\"id\":\"0mwj7l2xl-a7bd6c4e4c25445a865a5e56a5\",\"level\":\"lesson\",\"title\":null,\"content\":\"声明了回调 ≠ 会被调用：bridge/runner-sdk.mjs 的 runTurn({... onSession}) 全文件只有签名那一行 `grep -n onSession` 才命中，于是桥每轮自己编 session-<uuid>、上层永远记不住。查「每轮新开会话」先 grep 回调名，再查持久化。\",\"importance\":3,\"keywords\":[\"onSession\",\"回调未调用\",\"runTurn\",\"session-uuid\",\"每轮新开会话\",\"grep 签名行\",\"runner-sdk.mjs\",\"会话号丢失\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-d104b36a-f54d-47b2-9262-a92de25451e8\",\"hit_count\":5,\"created_at\":1794830243097,\"updated_at\":1794830243097,\"last_accessed_at\":1794953457347},{\"id\":\"0mwkvj4dg-c3cd0efc494848eea99fdded1a\",\"level\":\"lesson\",\"title\":null,\"content\":\"「每句开新会话」修好 onSession 只是第一层：会话号要落盘，resume 要分 occupied/missing/other，分类必须由明确会话主语触发（no such session / 找不到会话），不能用宽泛 not found。更关键：missing 也不能自动新建，连续两次 missing 只报错并保留原号；只有设置页显式「换新会话」才能产生新号。\",\"importance\":3,\"keywords\":[\"resume失败\",\"occupied\",\"missing\",\"会话不存在\",\"固定会话\",\"不自动新建\",\"换新会话\",\"classifyResumeError\",\"悄悄换号\",\"sessionId\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":9,\"created_at\":1794930928612,\"updated_at\":1794939454340,\"last_accessed_at\":1794953457346},{\"id\":\"0mwkvj4du-6c557f028a304d90b9441315fa\",\"level\":\"lesson\",\"title\":null,\"content\":\"清本地账本/会话不能只删文件：桥进程内存里的旧状态会在下一次写入时把文件长回来。清数据先调桥的 forget 接口清会话与账本，再删盘；桥忙时整体拒绝，避免清一半。\",\"importance\":3,\"keywords\":[\"清数据\",\"内存状态\",\"写回\",\"bridge-usage\",\"chat-session\",\"forget\",\"清一半\",\"账本\",\"桥进程\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d,全局\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":1,\"created_at\":1794930928626,\"updated_at\":1794930928626,\"last_accessed_at\":1794930930992},{\"id\":\"0mwkvj4e8-5b3044a7d56044e0806de433d6\",\"level\":\"lesson\",\"title\":null,\"content\":\"本仓 core.autocrlf=true 且工作树 CRLF，git diff --check 会把每个新增行报成 trailing whitespace；用 `git -c core.whitespace=cr-at-eol diff --check` 复核，别为此改行尾。\",\"importance\":2,\"keywords\":[\"CRLF\",\"autocrlf\",\"trailing whitespace\",\"diff --check\",\"cr-at-eol\",\"行尾\",\"假告警\",\"Git\",\"空白检查\",\"换行符\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d,全局\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":2,\"created_at\":1794930928640,\"updated_at\":1794930928640,\"last_accessed_at\":1794946987264},{\"id\":\"0mwkvugw6-d5db25e41ebd4e77ad321d934d\",\"level\":\"lesson\",\"title\":null,\"content\":\"打包自检不能只拿根 package.json 的版本对发版说明：dist 还是旧版时 verify-pack 也会报「一致」。必须用 asar.extractFile 读包内 package.json，断言 packed.version === root.version，否则会把旧包当新包发出去。\",\"importance\":3,\"keywords\":[\"verify-pack\",\"app.asar\",\"包内版本\",\"假绿灯\",\"打包自检\",\"发版\",\"asar.extractFile\",\"dist\",\"版本校验\",\"旧包\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":3,\"created_at\":1794931458054,\"updated_at\":1794931458054,\"last_accessed_at\":1794943987965},{\"id\":\"0mwkvvfjm-ca40d7eee91b4c8b859ed1a829\",\"level\":\"lesson\",\"title\":null,\"content\":\"改代码插入行会让 `scripts/lib/listeners-reg.json` 的 `where` 行号漂移，`audit-listeners` 会同时报「深层订阅未登记」和「except 过期」。1.6.10 插 CSRF 后 `src/server.js` 的 811/812 漂到 832/833，按实际 `srv.once(\\\"error\\\")`/`srv.once(\\\"listening\\\")` 对齐并写明摘除关系后 7/0。不要直接删例外。\",\"importance\":3,\"keywords\":[\"audit-listeners\",\"listeners-reg.json\",\"行号漂移\",\"except 过期\",\"深层订阅\",\"srv.once\",\"server.js\",\"CSRF\",\"832\",\"833\",\"监听器审计\",\"登记表\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":3,\"created_at\":1794931502962,\"updated_at\":1794948626717,\"last_accessed_at\":1794951407741},{\"id\":\"0mwkvvfk2-372366767cd8459cae8c7ad43d\",\"level\":\"lesson\",\"title\":null,\"content\":\"发版顺序：build → 算 SHA-256 → 写 docs/RELEASE-<v>.md → verify-pack → release:bundle。verify-pack 缺发版说明会报红；release:bundle 启动时读 docs 核对体积/SHA，别和文档编辑并行，否则会拿旧数字报失败。\",\"importance\":2,\"keywords\":[\"发版顺序\",\"release:bundle\",\"verify-pack\",\"发版说明\",\"体积\",\"SHA-256\",\"文档并行\",\"旧数字\",\"build\",\"打包\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":2,\"created_at\":1794931502978,\"updated_at\":1794934972850,\"last_accessed_at\":1794937808855},{\"id\":\"0mwkwjyah-6689eef50e9c440fbfaa754a59\",\"level\":\"lesson\",\"title\":null,\"content\":\"`test-install` 会临时创建并删除桌面/开始菜单快捷方式、写 HKCU Uninstall 项；在有真机安装的机器上跑之前，必须先确认没有既有大肥鱼安装/快捷方式/卸载项，或先备份，否则会误删主人的快捷方式。\",\"importance\":3,\"keywords\":[\"test-install\",\"安装回归\",\"桌面快捷方式\",\"开始菜单\",\"HKCU Uninstall\",\"误删\",\"真机安装\",\"备份\",\"NSIS\",\"卸载注册项\",\"大肥鱼\"],\"status\":\"active\",\"corrected\":1,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":2,\"created_at\":1794932647001,\"updated_at\":1794932647001,\"last_accessed_at\":1794951407774},{\"id\":\"0mwkwkidu-8e07e7b8003741e9a1a60b7703\",\"level\":\"lesson\",\"title\":null,\"content\":\"Electron UI 冒烟（CDP Runtime.evaluate）与安装回归并行跑会被磁盘/CPU 抢占拖成假超时：test-ui 首跑 2 项失败，安装结束后单独复跑 55/0。安装/覆盖/卸载与 test-ui 必须串行。\",\"importance\":2,\"keywords\":[\"test-ui\",\"CDP\",\"Runtime.evaluate\",\"超时\",\"安装回归\",\"并行\",\"假失败\",\"串行\",\"Electron\",\"UI验收\",\"资源占用\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":1,\"created_at\":1794932673042,\"updated_at\":1794932673042,\"last_accessed_at\":1794942263783},{\"id\":\"0mwkxaoid-a07a2298d0624c57817f4f3830\",\"level\":\"lesson\",\"title\":null,\"content\":\"状态文件写盘顺序必须是 fsync 临时文件 → 备份旧主文件 → rename；先 rename 或漏 fsync，断电后可能得到空主文件。\",\"importance\":3,\"keywords\":[\"writeJson\",\"fsync\",\"rename\",\"临时文件\",\"断电\",\"空文件\",\"原子写\",\"状态落盘\",\"bak\",\"持久化\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":3,\"created_at\":1794933894037,\"updated_at\":1794933894037,\"last_accessed_at\":1794945737687},{\"id\":\"0mwkxaoiv-691de986a6f14dfca8cfc9a41f\",\"level\":\"lesson\",\"title\":null,\"content\":\"清空或换新会话时必须同时删除 `.bak`；只清主文件的话，主文件一坏就会从备份把用户刚清掉的旧会话复活。\",\"importance\":4,\"keywords\":[\"清数据\",\"换新会话\",\"bak\",\"旧会话复活\",\"隐私\",\"wipe\",\"chat-session.json\",\"备份残留\",\"删除备份\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":4,\"created_at\":1794933894055,\"updated_at\":1794933910593,\"last_accessed_at\":1794951409737},{\"id\":\"0mwkxaoja-cdc34646f2d24f65ba2d69d86f\",\"level\":\"lesson\",\"title\":null,\"content\":\"打包开始后不要改源码；若改了必须停构建重打，否则 app.asar 里仍是旧代码，verify 还可能假绿。\",\"importance\":4,\"keywords\":[\"打包\",\"app.asar\",\"改源码\",\"停构建\",\"重打\",\"verify假绿\",\"electron-builder\",\"发布包\",\"版本一致性\",\"构建竞态\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":2,\"created_at\":1794933894070,\"updated_at\":1794933894070,\"last_accessed_at\":1794951418453},{\"id\":\"0mwkxaojo-59b245e00bde47aab421e9a96b\",\"level\":\"lesson\",\"title\":null,\"content\":\"fake DSH 的回复序号按会话 turns 递增，不是全局 prompt 数；断言第 N 句回复时先看该会话已有几轮。\",\"importance\":2,\"keywords\":[\"fake-dsh-sdk\",\"回复序号\",\"turns\",\"prompts\",\"会话轮数\",\"测试断言\",\"echo\",\"固定会话\",\"bridge测试\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":9,\"created_at\":1794933894084,\"updated_at\":1794933894084,\"last_accessed_at\":1794953457347},{\"id\":\"0mwkxaok4-5091b322603b4749b0056b8ed0\",\"level\":\"lesson\",\"title\":null,\"content\":\"NSIS 静默安装首次可能返回 0xC0000005；test-install 自动重试后成功，遇到该码先重试一次再判包坏。\",\"importance\":2,\"keywords\":[\"NSIS\",\"0xC0000005\",\"静默安装\",\"test-install\",\"重试\",\"安装回归\",\"退出码\",\"大肥鱼\",\"安装包\",\"瞬时失败\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":2,\"created_at\":1794933894100,\"updated_at\":1794933894100,\"last_accessed_at\":1794942267136},{\"id\":\"0mwkxb3yz-ec65678f4a9b403f995f6edaf3\",\"level\":\"lesson\",\"title\":null,\"content\":\"隐私边界：清本机数据或显式换新后，`chat-session.json.bak` 必须一并删除；否则主文件损坏时自动恢复会把用户刚清掉的旧会话复活。\",\"importance\":4,\"keywords\":[\"隐私边界\",\"chat-session.json.bak\",\"清空数据\",\"显式换新\",\"会话复活\",\"自动恢复\",\"删除备份\",\"data:wipe\",\"privacy forget\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":1,\"created_at\":1794933914075,\"updated_at\":1794933914075,\"last_accessed_at\":1794935837900},{\"id\":\"0mwkxb5dl-1650ddd07a384b92a2ee0aa530\",\"level\":\"lesson\",\"title\":null,\"content\":\"测试坑：fake-dsh-sdk 的 echo 编号取自该会话已有的 turns，不是全局 prompt 计数；换会话后序号会重置，断言前先数这个会话的轮数。\",\"importance\":2,\"keywords\":[\"fake-dsh-sdk\",\"echo编号\",\"会话turns\",\"全局prompt\",\"换会话重置\",\"测试断言\",\"bridge测试\",\"固定会话\",\"回复序号\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":10,\"created_at\":1794933915897,\"updated_at\":1794933915897,\"last_accessed_at\":1794953457346},{\"id\":\"0mwkxvgpj-f7d70d0bd13f4a58a50a719d47\",\"level\":\"lesson\",\"title\":null,\"content\":\"诊断包 catch 分支也要把固定字段写全：桥接 fetch 失败时 test-diag 仍要求「备份文件」栏，否则 17/18 失败；应写「（读不到桥接，无法判断）」而不是省略。\",\"importance\":2,\"keywords\":[\"诊断包\",\"固定会话.txt\",\"test-diag\",\"catch分支\",\"备份文件\",\"桥接失败\",\"fetch failed\",\"回归测试\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":3,\"created_at\":1794934863703,\"updated_at\":1794934863703,\"last_accessed_at\":1794942210782},{\"id\":\"0mwkxxsxt-900e0a1d53554d2ba0c3b2adcc\",\"level\":\"lesson\",\"title\":null,\"content\":\"test-diag / test-ui / test-install 跑的是 dist/win-unpacked 打包产物；只改 src 不重打包，回归仍测旧包，必须 build 后再跑。顺序也要锁死：先定代码，再 build，再跑安装回归，最后才把体积/SHA 写进 CHANGELOG、README、RELEASE-NOTES；任何 src 改动都会让已写的数字和旧包的 31/0 一起作废，必须重打重测。\",\"importance\":3,\"keywords\":[\"test-install\",\"win-unpacked\",\"重打包\",\"build\",\"旧包\",\"安装回归\",\"SHA\",\"体积\",\"CHANGELOG\",\"RELEASE-NOTES\",\"代码冻结\",\"发版顺序\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":2,\"created_at\":1794934972865,\"updated_at\":1794943997184,\"last_accessed_at\":1794943987967},{\"id\":\"0mwkygewd-785b1b14d1a6481d891665e731\",\"level\":\"lesson\",\"title\":null,\"content\":\"只区分「文件损坏」和「文件不存在」还不够：文件不存在也可能是被删/被隔离，不等于第一次启动。只要 .bak 里还有会话号，就要恢复并报 stateError；显式换新/清数据必须同时删 .bak，避免复活旧会话。\",\"importance\":3,\"keywords\":[\"chat-session.json\",\"主文件丢失\",\"备份恢复\",\"第一次启动\",\"静默换号\",\"stateError\",\"bak\",\"会话固定\",\"杀毒隔离\",\"误删\",\"恢复逻辑\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":4,\"created_at\":1794935841133,\"updated_at\":1794935841133,\"last_accessed_at\":1794939438021},{\"id\":\"0mwkz0c32-b24d0f487854404285975c0caa\",\"level\":\"lesson\",\"title\":null,\"content\":\"并发发言只断言「同一个会话号」不够，必须断言两条回复都完整、只新增两次 prompt；无会话号时并发还要断言只建 1 个会话。runner-sdk 的 waiters 是共享集合，同一个 turn/end 会把两个 listener 都 resolve，第二条会被吞或串台。\",\"importance\":3,\"keywords\":[\"并发发言\",\"两条回复完整\",\"同一个会话号\",\"waiters\",\"turn/end\",\"listener\",\"串台\",\"首次并发\",\"只建一个会话\",\"prompt\",\"固定会话\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":8,\"created_at\":1794936770606,\"updated_at\":1794936770606,\"last_accessed_at\":1794953457345},{\"id\":\"0mwkz0c3j-54c778cb627f45abb01c101ca2\",\"level\":\"lesson\",\"title\":null,\"content\":\"改了测试或源码后必须重跑全量 verify；本次 npm test 先全绿，之后才补「首次无会话号并发」用例，局部 session 测试通过不等于全量已覆盖新断言。\",\"importance\":2,\"keywords\":[\"全量 verify\",\"改测试\",\"重跑\",\"npm test\",\"局部测试\",\"新断言\",\"首次并发\",\"回归测试\",\"全绿\",\"覆盖\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":6,\"created_at\":1794936770623,\"updated_at\":1794936770623,\"last_accessed_at\":1794942263785},{\"id\":\"0mwkzmair-cec5617437354a2985dfb912cd\",\"level\":\"lesson\",\"title\":null,\"content\":\"中文文档改字只用 edit 工具逐处替换；禁止用 PowerShell `(Get-Content -Raw).Replace(...) | Set-Content -Encoding utf8` 批量改，会把 UTF-8 中文写成 mojibake（如 `# 鏇存柊鏃ュ織`）。本次曾因此毁掉 CHANGELOG.md / docs/RELEASE-1.6.7.md / README.md，恢复时又把 _app\\\\README.md 误当根 README 覆盖，最后靠 `git show HEAD:README.md` 取回再逐处改。\",\"importance\":3,\"keywords\":[\"中文文档\",\"PowerShell\",\"Set-Content\",\"UTF-8\",\"mojibake\",\"乱码\",\"edit 工具\",\"CHANGELOG.md\",\"README.md\",\"文档恢复\",\"git show HEAD\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":6,\"created_at\":1794937795011,\"updated_at\":1794937795011,\"last_accessed_at\":1794952087496},{\"id\":\"0mwl0lx9k-48b3e0fd74a34bc8b5b4047446\",\"level\":\"lesson\",\"title\":null,\"content\":\"修固定会话时，别只盯 resume 重试：任何 onSession/session 事件回调都要校验旧号，否则 DSH 侧返回新号会绕过 UI 偷偷换会话。测试要预置「所有 resume 都 missing」，验证号不变且不新建。\",\"importance\":3,\"keywords\":[\"onSession\",\"session事件\",\"旧号校验\",\"自动换号\",\"resume missing\",\"固定会话\",\"FAKE_RESUME_GONE\",\"测试断言\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":3,\"created_at\":1794939457448,\"updated_at\":1794939457448,\"last_accessed_at\":1794953457344},{\"id\":\"0mwl0mwli-7567d28a36e541388c5774c914\",\"level\":\"lesson\",\"title\":null,\"content\":\"这台机器构建必须用 npm.cmd；npm.ps1 被执行策略拦住，直接 npm run build 会失败。\",\"importance\":2,\"keywords\":[\"npm.cmd\",\"npm.ps1\",\"执行策略\",\"ExecutionPolicy\",\"npm run build\",\"PowerShell\",\"构建失败\",\"Windows\",\"electron-builder\",\"发版\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":0,\"created_at\":1794939503238,\"updated_at\":1794939503238,\"last_accessed_at\":null},{\"id\":\"0mwl1jkqo-ef8fb80ce19e474090f3570cf6\",\"level\":\"lesson\",\"title\":null,\"content\":\"固定会话主文件和 .bak 同时坏时，空号不等于首次启动；必须阻塞自动建号并等显式换新。\",\"importance\":3,\"keywords\":[\"固定会话\",\"chat-session.json\",\"备份损坏\",\"空号\",\"自动建号\",\"chatStateBlocked\",\"首次启动\",\"换新会话\",\"会话号\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":5,\"created_at\":1794941027520,\"updated_at\":1794941027520,\"last_accessed_at\":1794953457348},{\"id\":\"0mwl1kh4x-648271a4a9cd42cb9b40ffeb5f\",\"level\":\"lesson\",\"title\":null,\"content\":\"显式换新/清数据要连 lastError 一起清，否则设置页和 health 会残留上一轮暂停提示。\",\"importance\":2,\"keywords\":[\"lastError\",\"显式换新会话\",\"清除本机数据\",\"暂停建号\",\"设置页残留\",\"/api/health\",\"chatStateBlocked\",\"错误提示\",\"固定会话\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":2,\"created_at\":1794941069505,\"updated_at\":1794941069505,\"last_accessed_at\":1794945737662},{\"id\":\"0mwl1kst0-99624c3200cd4c17b4cc00203c\",\"level\":\"lesson\",\"title\":null,\"content\":\"重打包后必须重取体积与 SHA-256，并全量扫 CHANGELOG/README/RELEASE-NOTES 的旧值；只改一处必漏。发版后还要人工核对截图里的版本号、下载包名、桥接端口与“尚未验证”结论——`verify-src` 只查相对链接和文件存在，查不出图里的 v1.3.0 或正文里的 8899。\",\"importance\":3,\"keywords\":[\"重打包\",\"SHA-256\",\"旧值残留\",\"README 截图\",\"截图版本号\",\"下载包名\",\"桥接端口\",\"verify-src 盲区\",\"发版后核对\",\"门面文档\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":1,\"created_at\":1794941084628,\"updated_at\":1794952095856,\"last_accessed_at\":1794952087495},{\"id\":\"0mwl29aqn-9d4d49caa85f42439c050d18f1\",\"level\":\"lesson\",\"title\":null,\"content\":\"合法 JSON 但没有 id 的 `{}` 不是“有会话”。`normalizeChatState` 会把它变成空号，下一句就当首次启动建新会话；读盘必须先过 `chatStateShapeOk(j)`（对象、非数组、id 是字符串），否则转查 .tmp/.bak，查不到就 blocked。\",\"importance\":3,\"keywords\":[\"空对象\",\"chatStateShapeOk\",\"chat-session.json\",\"固定会话\",\"首次启动\",\"自动建号\",\"normalizeChatState\",\"形状校验\",\"空号\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":3,\"created_at\":1794942227615,\"updated_at\":1794942227615,\"last_accessed_at\":1794947171772},{\"id\":\"0mwl29ar7-33f2d12e25974155a80f2a488f\",\"level\":\"lesson\",\"title\":null,\"content\":\"主文件、.bak、.tmp 全丢时，若 chatlog.json 有对话、usage.json 有 turns、bridge-usage 或 vision-session 有记录，说明本机聊过天，不能当首次启动建新会话；应置 chatStateBlocked 暂停建号，等用户显式换新。检查 chatlog 时防 `items=null`，否则 null.some() 会让桥启动失败。\",\"importance\":3,\"keywords\":[\"旧聊天记录\",\"chatlog.json\",\"usage.json\",\"vision-session\",\"固定会话\",\"首次启动\",\"chatStateBlocked\",\"priorChatEvidence\",\"null.some\",\"items=null\",\"桥启动失败\",\"暂停建号\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":1,\"created_at\":1794942227635,\"updated_at\":1794942285267,\"last_accessed_at\":1794942263810},{\"id\":\"0mwl29arr-fa1d7cc5466e46149666e21c9e\",\"level\":\"lesson\",\"title\":null,\"content\":\"`writeJson` 是写 .tmp→fsync→rename，rename 前被杀会留下完整 .tmp。恢复顺序应为：主文件（形状合格）→ .tmp → .bak；.tmp 往往比 .bak 更新。读回后要补写主文件，并给出“从临时文件恢复”的 warning，别静默当首次启动。\",\"importance\":2,\"keywords\":[\"临时文件\",\"tmp恢复\",\"writeJson\",\"rename\",\"fsync\",\"固定会话\",\"恢复顺序\",\"chat-session\",\"首次启动\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":3,\"created_at\":1794942227655,\"updated_at\":1794942227655,\"last_accessed_at\":1794947171769},{\"id\":\"0mwl29dot-28f88072ef5f4518a0cae55016\",\"level\":\"lesson\",\"title\":null,\"content\":\"写盘中断后的恢复优先级应为 主文件（形状合格）→ .tmp → .bak；`writeJson` 先写 .tmp、fsync 再 rename，rename 前被杀会留下完整 .tmp，它通常比旧 .bak 更新。读回后补写主文件，并提示“从临时文件恢复”。\",\"importance\":2,\"keywords\":[\"写盘中断\",\"恢复优先级\",\"临时文件\",\"writeJson\",\"fsync\",\"rename\",\"bak\",\"补写主文件\",\"状态落盘\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":3,\"created_at\":1794942231437,\"updated_at\":1794942231437,\"last_accessed_at\":1794947171771},{\"id\":\"0mwl2aj7m-2478fa8bac974f1e8c20711aaf\",\"level\":\"lesson\",\"title\":null,\"content\":\"`node scripts/test-ui.js` 的冒烟 Electron 进程最终可能 `code=1`，但「UI 验收」55 项全过、无 console 错误；这是历史现象，不是验收失败。判定看断言与错误列表，不要只看退出码。\",\"importance\":2,\"keywords\":[\"test-ui\",\"冒烟进程\",\"exit code 1\",\"UI验收\",\"55项\",\"断言全过\",\"console错误\",\"历史现象\",\"Electron\",\"判定标准\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":0,\"created_at\":1794942285250,\"updated_at\":1794942285250,\"last_accessed_at\":null},{\"id\":\"0mwl39v2h-7b12780fb4114ca287c0d7616a\",\"level\":\"lesson\",\"title\":null,\"content\":\"本仓库 `core.autocrlf=true`，源码是 CRLF。`git diff --check` 会把每个新增行的 CR 当成 trailing whitespace，报出满屏假红；复核真实尾随空格要用 `git -c core.whitespace=cr-at-eol diff --check`，exit 0 即没有真问题。不要为了消警把整文件转成 LF。\",\"importance\":2,\"keywords\":[\"git diff --check\",\"CRLF\",\"trailing whitespace\",\"core.autocrlf\",\"core.whitespace\",\"cr-at-eol\",\"行尾空格\",\"假红\",\"提交前检查\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":2,\"created_at\":1794943933577,\"updated_at\":1794943933577,\"last_accessed_at\":1794947004415},{\"id\":\"0mwl3bahh-9f8e3a94f16b4c19bd6cbf0a48\",\"level\":\"lesson\",\"title\":null,\"content\":\"固定会话回归脚本里，聊天换新和看屏幕换新都用了 `resetP`，后者覆盖前者的 Promise，导致断言等错对象。回归脚本的临时变量要按链路加前缀（如 `visionResetP`、`chatResetP`），同名变量在长脚本里很容易串。\",\"importance\":1,\"keywords\":[\"resetP\",\"visionResetP\",\"变量重名\",\"回归脚本\",\"固定会话测试\",\"看屏幕换新\",\"聊天换新\",\"Promise覆盖\",\"测试命名\",\"test-bridge-session\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":1,\"created_at\":1794944000213,\"updated_at\":1794944000213,\"last_accessed_at\":1794946994396},{\"id\":\"0mwl4cwwv-357a9c2994324b94abd75d7679\",\"level\":\"lesson\",\"title\":null,\"content\":\"固定临时文件名在多实例/多进程写盘时一定会撞：两个保存同时写 `xxx.tmp`，后一个 rename 会把前一个的内容覆盖掉，表现为设置悄悄回退。正确做法是 pid + 随机后缀 + `wx` 独占创建，写完 fsync 再原子 rename；只加 fsync 不解决并发。\",\"importance\":3,\"keywords\":[\"固定临时文件\",\"多实例写盘\",\"tmp冲突\",\"wx独占\",\"随机后缀\",\"rename覆盖\",\"设置回退\",\"并发保存\",\"原子写\",\"fsync不够\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":2,\"created_at\":1794945755551,\"updated_at\":1794945755551,\"last_accessed_at\":1794947171772},{\"id\":\"0mwl4emrq-e251808e08d84e2484f56f7ffe\",\"level\":\"lesson\",\"title\":null,\"content\":\"发布目录里的 `RELEASE-NOTES.md` 是 `release:bundle` 从 `docs/RELEASE-1.6.8.md` 复制的，不是实时读取。任何安装秒数、体积、SHA 文字改动之后都必须重跑 `npm.cmd run release:bundle`，再跑 `verify:pack`；否则 exe 哈希没问题，但 Release 正文和 manifest 里的 notes 哈希会落后。1.6.8 已踩过一次：先生成 5,441 B，补安装秒数后重跑才变成 5,470 B。\",\"importance\":3,\"keywords\":[\"RELEASE-NOTES.md\",\"release:bundle\",\"发布说明\",\"manifest哈希\",\"verify:pack\",\"安装秒数\",\"文档改动\",\"发布目录\",\"notes过期\",\"1.6.8\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":3,\"created_at\":1794945835718,\"updated_at\":1794945835718,\"last_accessed_at\":1794952087495},{\"id\":\"0mwl52ayg-f3ec74a37b5d4a098162216a42\",\"level\":\"lesson\",\"title\":null,\"content\":\"批量 `await fs.promises.copyFile` 命中系统缓存时 promise 立刻 resolve，连续 await 只把微任务队列抽干，定时器/网络回调排不进来，窗口像卡死；`_app/src/packs/store.js` 的 `_copyTree()` 每复制 32 个文件 `await new Promise(r=>setImmediate(r))` 让出一轮事件循环，176MB 导入 1214ms→663ms，窗口心跳 1→5 次（全 <400ms）。\",\"importance\":3,\"keywords\":[\"微任务饿死\",\"setImmediate\",\"copyFile\",\"事件循环让步\",\"每 32 个文件\",\"定时器不触发\",\"导入卡死\",\"心跳\",\"Electron 主进程\",\"批量复制\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":0,\"created_at\":1794946940152,\"updated_at\":1794946940152,\"last_accessed_at\":null},{\"id\":\"0mwl53j35-2ae2986b03ab4916ad453b267f\",\"level\":\"lesson\",\"title\":null,\"content\":\"`edit` 工具改 CRLF 文件时，可能把原文件里 14 个孤立 CR 一并归一成 CRLF；Git 会把该文件从 `i/-text` 当成整文件重写（`store.js` 出现 1082 行假 diff）。先用 `git diff --numstat` 与 `git diff --ignore-space-at-eol` 对比，确认只有几行；再从 `git show HEAD:<path>` 取原始字节，只插入新增行后写回，`node --check` 复核。不要直接把整文件转 LF 或接受假 diff。\",\"importance\":3,\"keywords\":[\"孤立 CR\",\"edit 工具\",\"整文件重写\",\"假 diff\",\"1082 行\",\"HEAD 重建\",\"git diff --numstat\",\"i/-text\",\"CRLF 归一\",\"store.js\",\"行尾污染\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d,全局\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":1,\"created_at\":1794946997345,\"updated_at\":1794947000940,\"last_accessed_at\":1794947004413},{\"id\":\"0mwl57eoz-cd860575e9cf45a0b791823bde\",\"level\":\"lesson\",\"title\":null,\"content\":\"归档 `_tmp` 前先确认引用方会自建目录：`churn`/`soak`/`perf`/`test-install`/`test-persist`/`test-upgrade`/`test-bridge-session` 都有 `mkdir`，`probe-hidden` 的 Electron `--user-data-dir` 会递归创建；整体移动并留 manifest 比逐条删除安全，移动后跑一次真实测试验证自愈。\",\"importance\":2,\"keywords\":[\"_tmp 归档\",\"临时目录引用\",\"mkdir\",\"user-data-dir\",\"Move-Item\",\"manifest\",\"test-bridge-session\",\"仓库卫生\",\"批量删除\",\"自愈验证\",\"P2-5\",\"可回滚\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":0,\"created_at\":1794947178275,\"updated_at\":1794947178275,\"last_accessed_at\":null},{\"id\":\"0mwl62xg0-af0b5db44f4d4c32bdb109074e\",\"level\":\"lesson\",\"title\":null,\"content\":\"Node `http.request` 复用 keep-alive 连接时，服务端返回 403 可能让测试端先报 `ECONNRESET`，看起来像服务端没回包。`scripts/verify-server.js` 的 CSRF 用例用 `agent: false` + `Connection: close` 后稳定读到 403；先用 raw socket 确认服务端确实发了 `HTTP/1.1 403 ... forbidden: csrf`，再改客户端。\",\"importance\":2,\"keywords\":[\"ECONNRESET\",\"keep-alive\",\"http.request\",\"403\",\"forbidden: csrf\",\"agent:false\",\"Connection: close\",\"verify-server\",\"raw socket\",\"测试客户端\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":0,\"created_at\":1794948648912,\"updated_at\":1794948648912,\"last_accessed_at\":null},{\"id\":\"0mwl6zsgr-ce2f055a1c074029bfd7e39c70\",\"level\":\"lesson\",\"title\":null,\"content\":\"把代码从 `src/main.js` 拆到新模块时，三处静态审计会同时报错：`verify-src.js` 的 IPC 扫描默认只读 main.js（改为扫 `src/*.js`）、`audit-network.js` 的白名单 `where` 仍指 main.js（改为 `src/update-service.js`）、`listeners-reg.json` 的订阅计数与 except 行号仍在旧文件（`n.on(\\\"click\\\")` 搬去新模块并登记理由）。拆完先跑这三个审计再跑全量 verify，能一次收口。\",\"importance\":2,\"keywords\":[\"拆分模块\",\"verify-src\",\"IPC扫描\",\"audit-network\",\"listeners-reg\",\"audit-listeners\",\"update-service\",\"白名单出处\",\"订阅登记\",\"静态审计\",\"重构\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":1,\"created_at\":1794950182107,\"updated_at\":1794950182107,\"last_accessed_at\":1794951407744},{\"id\":\"0mwl6zshd-4f51b310a1e7430b8281b5b8b8\",\"level\":\"lesson\",\"title\":null,\"content\":\"写 `test-update-service` 时把「手动检查有新版本」的预期写成打开 `UPDATE_PAGE`，实际实现打开的是 GitHub Release tag 页，首跑 22/1；按真实行为改成 `/releases/tag/v1.6.11$/` 后 23/0。断言要跟实现行为对齐，不能按自己的想当然写。\",\"importance\":1,\"keywords\":[\"test-update-service\",\"UPDATE_PAGE\",\"Release tag\",\"断言\",\"测试预期\",\"手动检查更新\",\"23/0\",\"单元测试\",\"行为对齐\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":0,\"created_at\":1794950182129,\"updated_at\":1794950182129,\"last_accessed_at\":null},{\"id\":\"0mwl7p7ds-db171ed092c943a99234ba5a32\",\"level\":\"lesson\",\"title\":null,\"content\":\"preload 把 `ipcRenderer.on` 收进动态 `subscribe(channel, handler)` 后，`audit-listeners` 只认字符串字面量通道，会突然少 31 条计数；`verify-src` 若仍断言旧写法也会红。改法：`audit-listeners --write-reg` 去掉 preload 静态计数并在 note 说明由专门单测逐条验证；`verify-src` 断言改查 `subscribe(...)` 与统一 `removeListener(channel, handler)`。\",\"importance\":2,\"keywords\":[\"preload\",\"audit-listeners\",\"verify-src\",\"subscribe\",\"动态通道\",\"监听器计数\",\"listeners-reg\",\"回归失败\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":2,\"created_at\":1794951367840,\"updated_at\":1794951367840,\"last_accessed_at\":1794951418451},{\"id\":\"0mwl7qdr0-9eb7ce02a4314177b901508a6c\",\"level\":\"lesson\",\"title\":null,\"content\":\"preload 也能做离线白盒单测：用假 `contextBridge` / 假 `ipcRenderer`，把 `src/preload.js` 源码交给 `new Function(\\\"require\\\",\\\"process\\\",\\\"console\\\", src)` 执行，就能逐条验证 31 个 `on*`「注册一个、退订一个、退订后不再触发」、非函数不注册、参数映射与透传，不启动 Electron 也不碰真 IPC。\",\"importance\":2,\"keywords\":[\"preload 单测\",\"new Function\",\"contextBridge\",\"ipcRenderer\",\"离线测试\",\"退订函数\",\"subscribe\",\"参数映射\",\"不启动 Electron\",\"监听器泄漏\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":0,\"created_at\":1794951422748,\"updated_at\":1794951422748,\"last_accessed_at\":null},{\"id\":\"0mwl83noj-6052e4ac2dbf403bacb600fad5\",\"level\":\"lesson\",\"title\":null,\"content\":\"README 这类门面文档会悄悄过期：截图里还印着旧版本号、下载段还写旧包名、端口和“尚未验证”也没人回头改。verify-src 只查相对链接和文件存在，查不出图里的 v1.3.0 或文字里的 8899；发版后要另做一次“截图+下载名+端口+实测结论”的人工核对。\",\"importance\":3,\"keywords\":[\"README 过期\",\"截图版本号\",\"verify-src 盲区\",\"下载包名\",\"桥接端口\",\"覆盖安装\",\"发版后核对\",\"门面文档\",\"商业交付\"],\"status\":\"archived\",\"corrected\":1,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":1,\"created_at\":1794952042147,\"updated_at\":1794952095864,\"last_accessed_at\":1794952087494},{\"id\":\"0mwl8y1o1-6e1e2c2e17324842bb7fb359f8\",\"level\":\"lesson\",\"title\":null,\"content\":\"DSH 的 session/resume 对同一常驻进程里已打开的会话不是幂等的，会报 `SDK session is already open or opening`；固定会话第二轮必须跳过 resume 直接 prompt，只有进程重启后才重新 resume。\",\"importance\":4,\"keywords\":[\"固定会话\",\"session/resume\",\"already open\",\"openSessionId\",\"runner-sdk\",\"同进程\",\"第二轮\",\"重复 resume\",\"prompt\",\"DSH\",\"会话误判\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":0,\"created_at\":1794953459953,\"updated_at\":1794953459953,\"last_accessed_at\":null},{\"id\":\"0mwl2aj6m-db21427457ca453baf23b6685a\",\"level\":\"rules\",\"title\":null,\"content\":\"主人原话：「严禁不停开新会话 那样会导致token大量流失 花的是我的钱」。固定会话损坏时先停、先问；只有主人显式点「换新会话」才允许建新号，程序不替他决定。\",\"importance\":4,\"keywords\":[\"严禁不停开新会话\",\"token大量流失\",\"花的是我的钱\",\"固定会话\",\"换新会话\",\"先停先问\",\"不自动建号\",\"主人原话\",\"红线\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":2,\"created_at\":1794942285214,\"updated_at\":1794942285214,\"last_accessed_at\":1794951409735},{\"id\":\"0mwl2aloq-75658b3c724e40b38a2ba40ef3\",\"level\":\"rules\",\"title\":null,\"content\":\"行为红线（主人定的）：严禁靠不停开新会话推进，那样会让 token 大量流失，花的是主人的钱。固定会话损坏时先停、先问；只有主人显式点「换新会话」才允许建新号，程序不替他做决定。\",\"importance\":4,\"keywords\":[\"行为红线\",\"禁止开新会话\",\"token流失\",\"主人的钱\",\"固定会话损坏\",\"先停先问\",\"显式换新\",\"不自动建号\",\"成本约束\"],\"status\":\"archived\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":0,\"created_at\":1794942288458,\"updated_at\":1794945834042,\"last_accessed_at\":null}]},{\"name\":\"\",\"rows\":[{\"id\":\"0mwj9c67a-12a781fe1cec4e97bf067b6b2b\",\"level\":\"lesson\",\"title\":null,\"content\":\"执行工具后必须先写 1–3 句正文（刚做了什么、得到什么结论、下一步），再继续下一步。2026-11-18 这轮又因连续只发工具被提醒 3 次；build、verify、安装回归这种长链尤其要先说结论和下一步，别让主人只看见一串工具回执。\",\"importance\":3,\"keywords\":[\"过程纪律\",\"只调工具\",\"没有输出正文\",\"工具调用后说明\",\"下一步\",\"连续工具\",\"被提醒\",\"交互节奏\",\"长链任务\",\"进度说明\"],\"status\":\"active\",\"corrected\":1,\"project\":\"全局\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-d104b36a-f54d-47b2-9262-a92de25451e8\",\"hit_count\":3,\"created_at\":1794833186662,\"updated_at\":1794936770630,\"last_accessed_at\":1794946987225},{\"id\":\"0mwl2aq3m-cb683480412c482bac7973418e\",\"level\":\"lesson\",\"title\":null,\"content\":\"同一轮并行写多条记忆时，不同 level 的条目可能被分到同一个 id，后写的那条会把先写的覆盖掉。2026-11-18 就把 rules「严禁开新会话」与 project 原话写成了同一个 id，只剩后一条。批量写完必须逐条 memory_read 核对，尤其是 rules 和 project quotes。\",\"importance\":3,\"keywords\":[\"并行写记忆\",\"同一个id\",\"互相覆盖\",\"memory_remember\",\"rules丢失\",\"project quotes\",\"批量写入\",\"memory_read核对\",\"记忆去重\"],\"status\":\"active\",\"corrected\":0,\"project\":\"全局\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":2,\"created_at\":1794942294178,\"updated_at\":1794942294178,\"last_accessed_at\":1794951409736},{\"id\":\"0mwl58k04-417aedaac1b74548b4e254a2d5\",\"level\":\"lesson\",\"title\":null,\"content\":\"PowerShell `Move-Item -LiteralPath 'dir\\\\*'` 不会展开通配符；还原整个目录要用 `Get-ChildItem -LiteralPath 'dir' -Force | Move-Item -Destination 'target' -Force`，不能把 `\\\\*` 交给 `-LiteralPath`。\",\"importance\":2,\"keywords\":[\"PowerShell\",\"Move-Item\",\"LiteralPath\",\"通配符\",\"不展开\",\"Get-ChildItem\",\"管道\",\"还原目录\",\"manifest\",\"归档\"],\"status\":\"active\",\"corrected\":0,\"project\":\"全局\",\"subcategory\":null,\"goal\":null,\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":0,\"created_at\":1794947231812,\"updated_at\":1794947231812,\"last_accessed_at\":null}]}]},{\"kind\":\"topic\",\"groups\":[{\"name\":\"dsh-live2d\",\"rows\":[{\"id\":\"0mw8cvou6-e472ede5b61c48499d7f32431f\",\"level\":\"topic\",\"title\":null,\"content\":\"目标：让大肥鱼能实时看主人屏幕并评价，且开箱无需额外 Key。看屏幕复刻：先做 desktopCapturer 抓主屏 + 48×27 灰度差分 + 外部 vision API，实测抓屏可用但无 Key。查 SDK 发现 contentBlocks 支持 image，于是 mini-bridge 新增 /api/vision，用独立 visionRunner/session；主进程优先走本机 DSH 视觉，外部 OpenAI 兼容接口可选。实测能识别 DeepSeek 界面并触发气泡朗读。2026-11-16 二次修：会话号落盘 vision-session.json、预热改按需（不再 listen 后 6 秒无条件起）、走 phone-sdk profile。2026-11-18 收口：40 眼/6 万上下文/6 小时只提醒，不再自动轮换；只有 /api/vision/new 显式换。\",\"importance\":2,\"keywords\":[\"看屏幕\",\"desktopCapturer\",\"api/vision\",\"visionRunner\",\"vision-session.json\",\"phone-sdk\",\"40眼只提醒\",\"不自动轮换\",\"api/vision/new\",\"屏幕差分\",\"气泡朗读\"],\"status\":\"active\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":\"让大肥鱼能实时看主人屏幕并评价，且开箱无需额外 Key\",\"source_session\":\"session-f51d9145-ed10-4cb8-9c84-e3933b914819\",\"hit_count\":8,\"created_at\":1794174008190,\"updated_at\":1794943944347,\"last_accessed_at\":1794943987963},{\"id\":\"0mwj7l2x2-07ae0167fa6d47e4ac94b8329f\",\"level\":\"topic\",\"title\":null,\"content\":\"目标：让大肥鱼「看屏幕」固定会话、不每轮新开、token 收敛。早期查账：21 会话 25 轮、单轮 input 仅 250–450，贵在频次+换会话；五处病根是 onSession 只声明没调用、会话号只存内存、listen 后 6 秒无条件预热、seeAnalyze 每眼先白试 /api/upload、看屏幕用量进不了主账本。初版做到两轮同号、kill 重起仍同号，但仍保留 turns 40 自动轮换。1.6.7 最终删掉自动换号：40 眼/6 万上下文/6 小时只提醒不换；onSession 拒绝非原号；仅 POST /api/vision/new 由主人显式换；visionBusy/visionResetting 防换号空档续旧号。回归 138 条。\",\"importance\":3,\"keywords\":[\"看屏幕固定会话\",\"不再每轮新开\",\"token收敛\",\"turns40\",\"40眼只提醒\",\"visionStaleReason\",\"api/vision/new\",\"onSession拒绝新号\",\"visionBusy\",\"visionResetting\",\"138条断言\",\"phone-sdk\"],\"status\":\"stale\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":\"让大肥鱼「看屏幕」不再每轮新开会话、token 用量收敛\",\"source_session\":\"session-d104b36a-f54d-47b2-9262-a92de25451e8\",\"hit_count\":6,\"created_at\":1794830243078,\"updated_at\":1794944003984,\"last_accessed_at\":1794943987963},{\"id\":\"0mwkvj4cw-93e5164a1dc747a4b1a8e05f98\",\"level\":\"topic\",\"title\":null,\"content\":\"固定会话：重启复用、占用/无关错误不换号、损坏/主文件丢失从 .bak 接回、首次 resume missing 500ms 复核、连续两次 missing 只报错保留原号、onSession 拒绝未授权换号、两份状态都坏时置 chatStateBlocked 暂停建号并等显式换新、并发 FIFO、换新/清数据与发送串行。回归 76 条断言 / 90 检查点；1.6.7 包 930,587,536 B，SHA-256 D62488C2…ED88C1。\",\"importance\":3,\"keywords\":[\"固定会话\",\"不自动换号\",\"resume missing\",\"onSession\",\"换新会话\",\"备份恢复\",\"并发发言\",\"sessionResetting\",\"66 条断言\",\"1.6.7 安装包\",\"559CB260\"],\"status\":\"stale\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":\"让大肥鱼跨重启固定聊天会话，并让清数据/清用量真正清到桥内存\",\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":14,\"created_at\":1794930928592,\"updated_at\":1794941069485,\"last_accessed_at\":1794939438019},{\"id\":\"0mwl29as0-dc45a7eb4ec342dfae92e74938\",\"level\":\"topic\",\"title\":null,\"content\":\"固定会话最后一轮“静默换号”排查：起因是主文件、.bak、.tmp 全丢时仍会当首次启动；经过是补 `{}` 形状校验、.tmp 优先恢复、旧聊天/用量/看屏记录证据，并修掉 chatlog 缺失导致的 null.some() 崩溃；结果是 90 条断言 / 104 检查点、完整 verify exit 0、UI 55/0、安装 31/0，最终包 930,588,275 B / SHA FD5AA84D…D39D2E。\",\"importance\":3,\"keywords\":[\"固定会话\",\"静默换号\",\"最后三条路径\",\"空对象\",\"tmp恢复\",\"旧聊天记录\",\"90条断言\",\"104检查点\",\"1.6.7\"],\"status\":\"stale\",\"corrected\":0,\"project\":\"dsh-live2d\",\"subcategory\":null,\"goal\":\"让固定会话在任何状态文件损坏或丢失时都不自动开新会话\",\"source_session\":\"session-2dc4c379-7399-4da2-9717-ac800942b8e2\",\"hit_count\":1,\"created_at\":1794942227664,\"updated_at\":1794942285275,\"last_accessed_at\":1794942260797}]}]},{\"kind\":\"project-summary\",\"groups\":[],\"projects\":[\"aaaagent\",\"dafeiyu\",\"dsh-live2d\",\"全局\"]}]",
+   "t": "text"
+  }
+ ],
+ "size": [
+  {
+   "name": "lesson",
+   "bytes": 253952
+  },
+  {
+   "name": "project",
+   "bytes": 217088
+  },
+  {
+   "name": "dream_meta",
+   "bytes": 77824
+  },
+  {
+   "name": "topic",
+   "bytes": 40960
+  },
+  {
+   "name": "fact",
+   "bytes": 32768
+  },
+  {
+   "name": "sqlite_autoindex_lesson_1",
+   "bytes": 20480
+  },
+  {
+   "name": "rules",
+   "bytes": 16384
+  },
+  {
+   "name": "user",
+   "bytes": 12288
+  },
+  {
+   "name": "sqlite_schema",
+   "bytes": 12288
+  },
+  {
+   "name": "sqlite_autoindex_project_1",
+   "bytes": 12288
+  },
+  {
+   "name": "windows",
+   "bytes": 4096
+  },
+  {
+   "name": "sqlite_sequence",
+   "bytes": 4096
+  },
+  {
+   "name": "sqlite_autoindex_windows_1",
+   "bytes": 4096
+  },
+  {
+   "name": "sqlite_autoindex_user_1",
+   "bytes": 4096
+  },
+  {
+   "name": "sqlite_autoindex_topic_1",
+   "bytes": 4096
+  },
+  {
+   "name": "sqlite_autoindex_soul_1",
+   "bytes": 4096
+  },
+  {
+   "name": "sqlite_autoindex_rules_1",
+   "bytes": 4096
+  },
+  {
+   "name": "sqlite_autoindex_fact_1",
+   "bytes": 4096
+  },
+  {
+   "name": "sqlite_autoindex_dream_skip_1",
+   "bytes": 4096
+  },
+  {
+   "name": "sqlite_autoindex_dream_meta_1",
+   "bytes": 4096
+  },
+  {
+   "name": "soul",
+   "bytes": 4096
+  },
+  {
+   "name": "dream_skip",
+   "bytes": 4096
+  },
+  {
+   "name": "dream_log",
+   "bytes": 4096
+  }
+ ]
+}

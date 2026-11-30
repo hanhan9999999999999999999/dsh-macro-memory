@@ -1,0 +1,199 @@
+/**
+ * probe-tx —— 批量事务（B2b）的判据 R52 / R53
+ *
+ * 背景：2,000 条写入的三种口径（副本实测，`E:\Temp\audit-scale2.mjs`）
+ *   A 裸连接（默认 synchronous=FULL）      64,391ms   32.20ms/条
+ *   B MemoryDb（synchronous=NORMAL）        1,599ms    0.80ms/条
+ *   C B + 一个事务包住整批                     22ms    0.01ms/条
+ * B 已经靠 PRAGMA 拿到 40×，C 再拿 73×。
+ *
+ * 为什么不能只靠 PRAGMA：NORMAL 只是免掉每次 COMMIT 的 fsync，
+ * 但每条 INSERT 仍然自成事务（写 WAL 帧 + 更新页 + 判断自动 checkpoint）。
+ * 把这 2,000 次合成一次，省的是这部分固定开销。
+ *
+ * 用法：node tools/probe-tx.mjs
+ */
+import { existsSync, rmSync } from 'node:fs'
+import { MemoryDb } from '../vendor/meow-memory/lib/index.js'
+
+let pass = 0
+const fails = []
+function ok(id, fn) {
+  try {
+    fn()
+    pass += 1
+    console.log(`  ok   ${id}`)
+  } catch (err) {
+    fails.push(`${id}: ${err.message}`)
+    console.log(`  FAIL ${id} — ${err.message}`)
+  }
+}
+const eq = (a, b, w) => {
+  if (a !== b) throw new Error(`${w}: 期望 ${JSON.stringify(b)}，实际 ${JSON.stringify(a)}`)
+}
+const truthy = (v, w) => {
+  if (!v) throw new Error(w)
+}
+
+const FILES = {
+  one: 'E:\\Temp\\probe-tx-single.db',
+  many: 'E:\\Temp\\probe-tx-many.db',
+  rollback: 'E:\\Temp\\probe-tx-rollback.db',
+  nest: 'E:\\Temp\\probe-tx-nest.db',
+}
+for (const f of Object.values(FILES)) for (const ext of ['', '-wal', '-shm']) if (existsSync(f + ext)) rmSync(f + ext)
+
+console.log('probe-tx — B2b 批量事务\n')
+
+const now = Date.now()
+const item = (i) => ({
+  level: 'fact',
+  title: `标题 ${i}`,
+  content: `正文内容第 ${i} 条，用来撑出规模并让 keywords 有内容可解析。`,
+  keywords: ['标签' + (i % 50), '共享词'],
+  importance: 2,
+  created_at: now - i * 1000,
+  updated_at: now - i * 1000,
+})
+
+const N = 2000
+
+// ── R52.1 / R52.2 批量写入耗时与条数 ───────────────────────────
+let manyMs = 0
+ok('R52.1  insertMany(2,000) < 500ms', () => {
+  const db = new MemoryDb(FILES.many)
+  const t0 = performance.now()
+  db.insertMany(Array.from({ length: N }, (_, i) => item(i)))
+  manyMs = performance.now() - t0
+  truthy(manyMs < 500, `实测 ${manyMs.toFixed(0)}ms，超过 500ms`)
+  db.close()
+  console.log(`       （实测 ${manyMs.toFixed(0)}ms，${(manyMs / N).toFixed(2)}ms/条）`)
+})
+
+ok('R52.2  条数与内容都对', () => {
+  const db = new MemoryDb(FILES.many)
+  const rows = db.list('fact')
+  eq(rows.length, N, '条数')
+  const one = rows.find((r) => r.title === '标题 1234')
+  truthy(one, '丢了第 1234 条')
+  eq(one.keywords[0], '标签' + (1234 % 50), 'keywords 被串了')
+  eq(one.importance, 2, 'importance')
+  db.close()
+})
+
+// ── R52.3 批量比逐条快至少 3×（同一条机器，同 N） ──────────────
+ok('R52.3  批量比逐条快 ≥3×', () => {
+  const db = new MemoryDb(FILES.one)
+  const M = 500
+  const t0 = performance.now()
+  for (let i = 0; i < M; i += 1) db.insert(item(i))
+  const singleMs = performance.now() - t0
+  db.close()
+
+  const db2 = new MemoryDb(FILES.one + '.b')
+  const t1 = performance.now()
+  db2.insertMany(Array.from({ length: M }, (_, i) => item(i)))
+  const batchMs = performance.now() - t1
+  db2.close()
+  for (const ext of ['', '-wal', '-shm']) if (existsSync(FILES.one + '.b' + ext)) rmSync(FILES.one + '.b' + ext)
+
+  const ratio = singleMs / Math.max(batchMs, 0.001)
+  truthy(ratio >= 3, `逐条 ${singleMs.toFixed(0)}ms / 批量 ${batchMs.toFixed(0)}ms = ${ratio.toFixed(1)}×，不到 3×`)
+  console.log(`       （逐条 ${singleMs.toFixed(0)}ms vs 批量 ${batchMs.toFixed(0)}ms = ${ratio.toFixed(1)}×）`)
+})
+
+// ── R53.1 / R53.2 失败整批回滚，且连接还能用 ──────────────────
+ok('R53.1  中途抛错 → 一条都不落库', () => {
+  const db = new MemoryDb(FILES.rollback)
+  let threw = false
+  try {
+    db.tx(() => {
+      for (let i = 0; i < 50; i += 1) db.insert(item(i))
+      throw new Error('第 50 条炸了')
+    })
+  } catch (e) {
+    threw = /第 50 条炸了/.test(e.message)
+  }
+  truthy(threw, '原始异常没抛出来（调用方拿不到原因）')
+  eq(db.list('fact').length, 0, '回滚后条数')
+  eq(db.__txDepth, 0, '事务深度没归零')
+  db.close()
+})
+
+ok('R53.2  回滚后同一个句柄还能继续写', () => {
+  const db = new MemoryDb(FILES.rollback)
+  eq(db.list('fact').length, 0, '上个用例应该已经清空')
+  db.insert(item(999))
+  eq(db.list('fact').length, 1, '回滚后写入')
+  db.close()
+})
+
+// ── R53.3 嵌套：内层不开新事务，外层炸了内层也一起滚 ──────────
+ok('R53.3  嵌套 tx 内层不另开事务，外层炸了内层一起滚', () => {
+  const db = new MemoryDb(FILES.nest)
+  let innerDepth = -1
+  let innerIsTx = null
+  try {
+    db.tx(() => {
+      db.insert(item(1))
+      db.tx(() => {
+        db.insert(item(2))
+        // 内层执行时：深度必须是 2（外层 1 + 内层 1），且事务仍是同一个
+        // ——如果不复用，node:sqlite 会在已有事务里再 BEGIN 直接抛
+        // "cannot start a transaction within a transaction"，那才是真问题。
+        innerDepth = db.__txDepth
+        innerIsTx = db.db.isTransaction
+      })
+      throw new Error('外层炸')
+    })
+  } catch {
+  }
+  eq(innerDepth, 2, '内层执行时的深度')
+  eq(innerIsTx, true, '内层执行时是否处在事务里')
+  eq(db.list('fact').length, 0, '嵌套回滚后条数')
+  eq(db.__txDepth, 0, '事务深度')
+  db.close()
+})
+
+// ── R52.4 空数组：不 BEGIN、不浪费时间 ────────────────────────
+ok('R52.4  insertMany([]) 返回空数组且不开事务', () => {
+  const db = new MemoryDb(FILES.nest)
+  const t0 = performance.now()
+  const out = db.insertMany([])
+  const ms = performance.now() - t0
+  eq(Array.isArray(out) && out.length, 0, '返回值')
+  eq(db.__txDepth, 0, '深度')
+  truthy(ms < 5, `空数组花了 ${ms.toFixed(1)}ms`)
+  db.close()
+})
+
+// ── R52.5 单条：不包事务（日常 remember 的路径） ───────────────
+ok('R52.5  insertMany([一条]) 不进事务', () => {
+  const db = new MemoryDb(FILES.nest)
+  let depthDuring = -1
+  const orig = db.insert.bind(db)
+  db.insert = (row) => {
+    depthDuring = db.__txDepth
+    return orig(row)
+  }
+  const out = db.insertMany([item(7)])
+  eq(out.length, 1, '返回值')
+  eq(depthDuring, 0, '单条不该在事务里')
+  db.close()
+})
+
+// ── R52.6 大批量之后库仍然完整 ───────────────────────────────
+ok('R52.6  2,000 条批量后 integrity_check = ok', () => {
+  const db = new MemoryDb(FILES.many)
+  const r = db.db.prepare('PRAGMA integrity_check').get()
+  eq(String(Object.values(r)[0]).toLowerCase(), 'ok', 'integrity_check')
+  db.close()
+})
+
+for (const f of Object.values(FILES)) for (const ext of ['', '-wal', '-shm']) if (existsSync(f + ext)) rmSync(f + ext)
+
+console.log(`\n${pass} 通过 / ${fails.length} 失败`)
+if (fails.length) {
+  for (const f of fails) console.log(`  · ${f}`)
+  process.exit(1)
+}

@@ -48,9 +48,13 @@ const manual = new Map(MANUAL_TOOLS.map((m) => [m.file, m]))
 const importedBy = new Map()
 const sources = new Map(files.map((f) => [f, read(f)]))
 sources.set('verify.mjs', verifySrc)
+// 根目录的 build.mjs 也算「谁 import 了 tools/ 下的脚本」：0.6.42 起
+// `tools/patch-settings-fields.mjs` 是构建期补丁，只有 build.mjs 会 import 它。
+sources.set('build.mjs', read('build.mjs'))
 for (const [f, src] of sources) {
   const add = (dep) => importedBy.set(dep, [...(importedBy.get(dep) ?? []), f])
   for (const m of src.matchAll(/from '\.\/([A-Za-z0-9_.-]+\.mjs)'/g)) add('tools/' + m[1])
+  for (const m of src.matchAll(/from '\.\/tools\/([A-Za-z0-9_.-]+\.mjs)'/g)) add('tools/' + m[1])
   for (const m of src.matchAll(/import\('\.\/([A-Za-z0-9_.-]+\.mjs)'\)/g)) add('tools/' + m[1])
   for (const m of src.matchAll(/join\([^)]{0,40}'tools', '([A-Za-z0-9_.-]+\.mjs)'\)/g)) add('tools/' + m[1])
 }
@@ -155,22 +159,40 @@ function maskNonCode(src) {
  * 导出名（root / vendorDir / at）当裸词写进去，就绕开了；真要修状态机，得先能分清正则与除号，
  * 改错一次就是漏判（更坏），所以这次只记一笔不改。
  */
+// [0.17.0 W3] 别名也算导入过。原来只 `.split(/\s+as\s+/).pop()` 取别名那一半，
+// `import { root as ROOT }` 记成 `ROOT`，于是下文用 `ROOT` 时 `imported.has('root')` 为假
+// → 报「用了 root 但没导入」。两个探针改从 _root.mjs 取根时都写成 `root as ROOT` 就被这条
+// 假红挡下了。现在别名与本名都记：别名用来消「用了同名局部」，本名用来认「确实 import 了」。
 function findFreeVars(raw) {
   const importMatch = raw.match(/import \{([^}]*)\} from '\.\/_root\.mjs'/)
   const code = maskNonCode(raw)
-  const imported = new Set(
-    (importMatch?.[1] ?? '')
-      .split(',')
-      .map((s) => s.trim().split(/\s+as\s+/).pop())
-      .filter(Boolean),
-  )
+  // 判「下文有没有写本名」之前先把 `import { … } from '<路径>'` 整句删掉再抹注释/字符串：
+  // 别名写法 `import { root as ROOT } from './_root.mjs'` 的路径是字符串，抹完就认不出来，
+  // 而里面的 `root` 又会让「写了本名」永远为真（0.17.0 W3 假红出在这）。
+  const bodyCode = maskNonCode(raw.replace(/^[^\n]*import\s*\{[^}]*\}\s*from\s*['"][^'"]*['"][^\n]*$/gm, ''))
+  const imported = new Set()
+  // aliased 记录「别名绑定到了哪个 _root 导出」：`import { root as ROOT }` → ROOT ⇢ root。
+  // 只有本名绑定时这个名字才算真正拿到该导出；别名不算（下文写 `root` 仍是自由变量）。
+  const aliased = new Map()
+  for (const spec of (importMatch?.[1] ?? '').split(',')) {
+    const t = spec.trim()
+    if (!t) continue
+    const m = t.match(/^(\S+)(?:\s+as\s+(\S+))?$/)
+    if (!m) continue
+    if (m[2]) aliased.set(m[2], m[1])
+    else imported.add(m[1])
+  }
   const bad = []
+  const wordRe = (n) => new RegExp('(?<![\\w.$])' + n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b')
   for (const name of rootExports) {
-    if (!new RegExp('(?<![\\w.$])' + name + '\\b').test(code)) continue
-    if (imported.has(name)) continue
-    // 自己声明过同名局部变量（`const at = …`）不算白用
-    if (new RegExp('(?:const|let|var|function|class)\\s+' + name + '\\b').test(code)) continue
-    bad.push(name)
+    // 自己声明过同名局部（`const at = hay.indexOf(…)`）—— wire-profile 一堆，不算白用。
+    const ownDecl = new RegExp('(?:const|let|var|function|class)\\s+' + name + '\\b').test(bodyCode)
+    if (imported.has(name)) continue // 本名被直接导入：正常，走人
+    const aliasNames = [...aliased.keys()].filter((k) => aliased.get(k) === name)
+    const usedAlias = aliasNames.some((k) => wordRe(k).test(bodyCode))
+    const usedPlain = wordRe(name).test(bodyCode)
+    if (usedAlias && !usedPlain) continue
+    if (usedPlain && !ownDecl) bad.push(name)
   }
   return bad
 }
@@ -190,6 +212,8 @@ ok(
 ok(findFreeVars("const a = readFileSync(root + '/x', 'utf8')").includes('root'), '对照：裸用 root 会被抓（就是 probe-toolsize / cost-baseline 那个错）', 'caught')
 ok(findFreeVars("import { vendorDir } from './_root.mjs'\nconst a = root + '/x'").includes('root'), '对照：只导入了别的名字也算白用', 'caught')
 ok(findFreeVars("import { root } from './_root.mjs'\nconst a = root + '/x'").length === 0, '对照：正常导入不误报', 'clean')
+ok(findFreeVars("import { root as ROOT } from './_root.mjs'\nconst a = ROOT + '/x'").length === 0, '对照：别名导入不误报（两个探针的 root as ROOT）', 'clean')
+ok(findFreeVars("import { root as ROOT } from './_root.mjs'\nconst a = ROOT + '/x'\nconsole.log(root)").includes('root'), '对照：别名导入但用本名仍算白用', 'caught')
 ok(findFreeVars("const at = hay.indexOf(x)\nwhile (at !== -1) at++").length === 0, '对照：自有同名局部变量不误报（wire-profile 的 at）', 'clean')
 ok(findFreeVars("const s = 'root vendorDir at'\nconsole.log(s)").length === 0, '对照：字符串里的名字不误报（doctor 的 what 文案）', 'clean')
 ok(findFreeVars('const s = `x ${root} y`').includes('root'), '对照：模板字面量里的插值按代码算', 'caught')

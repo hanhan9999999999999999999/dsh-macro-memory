@@ -47,12 +47,18 @@ const STEPS = [
   ['verify.mjs', '宿主 + 浏览器装配契约'],
   ['tools/probe-fusion.mjs', '真 vendor 端到端联动（含星图缺席降级 G1–G13）'],
   ['tools/probe-graph.mjs', '真 meow 库 + 真 nebula 引擎：节点/边/生命周期 G1–G11'],
+  ['tools/probe-delete.mjs', '删除彻底性（PLAN §3.2 B / P7）：软删之后星图也不许再认它——本地/相似/星图召回三条路都不返回、建图直接跳过归档条目（入度=出度=0）、path 必经已删节点说「路径不存在」且点明归档不等于删除、启动竞态不再抛 nebula.link is not a function'],
+  ['tools/probe-export.mjs', '导出/导入无损（PLAN §3.2 A、C / §3.3）：60 条样本导出→回导逐字节相同（含 read_count 与层专属字段）、连线跟着条目走、六类敏感形态全中而 50 条普通中文零误报、Markdown 无替换字符、预览→裸 --apply 被拒→带印真写、重复导入全跳过、坏文件整批不写、CLI 与 API 同一份字'],
+  ['tools/probe-hitwords.mjs', 'W5 · F5 命中词：每条回执说得清「凭什么取到它」——词都来自问句且真长在这条记忆上、最长匹配不留「署脚」这类二元组碎片、最多 6 个不重复、对不上就不印、关掉开关（hitWords:false）字段与那行一起消失且命中顺序一条不变'],
+  ['tools/probe-evidence.mjs', 'W5 · F14 证据计数：命中行尾的 ` · 证据 N` 是真从星图取回来的度数——孤立印 0、连上一条两头都变 1 且与 memory_link(path) 对得上、一次检索只批量问星图一次（不问每条一发、上限 40）、关掉开关（evidenceCount:false）走热更新重建后整行消失且逐字节与名次都不变、查不到时不印而不是印 0'],
+  ['tools/probe-slots.mjs', 'W5 · F1 写入端四槽位：切得出来才落库、落的是宏层自己的 memory_slots（vendor 的 fact 表没被加列）、写入回执与 memory_read 印同一行格式、短句「天是蓝的」整条进 body 一个字不加、删掉那一行就读不出（存量不迁移的实证）、同条重写是替换不是堆两行、短 id 前缀读得回而撞车不猜、neighbors=0 与给 budget 时槽位行都还在'],
   ['tools/probe-host.mjs', '真 cordis + 真 ToolsService + 真 SystemPrompt'],
   ['tools/probe-client-ui.mjs', '浏览器侧四类 UI 向 slots 注册'],
   ['tools/coverage-audit.mjs', '17 个原工具 → 8 个统一工具的覆盖审计'],
   ['tools/param-audit.mjs', '参数级覆盖：原参数与必填都没退化'],
   ['tools/probe-toolsize.mjs', '工具清单与体积：17 个原工具一个不少、参数没有膨胀'],
   ['tools/probe-tools.mjs', '工具账本：每个脚本有归属、_root 导出不许白用、只读脚本真跑一遍'],
+  ['tools/probe-project.mjs', '项目全景预算账：短回执原样 / 超上限给目录 / budget=0 全量 / group·limit 出口 / 空回答不压'],
   ['tools/probe-words.mjs', '口径总账：手册、schema、常量、对外文案说的是不是同一件事'],
   ['tools/probe-recall.mjs', '召回校准：相关度优先、重要度进分数、死条目/层过滤/长句召回'],
   ['tools/probe-merge.mjs', '合并账本：关键词并集、归属不搬、变短默认不换、overwrite 才换'],
@@ -67,14 +73,78 @@ const STEPS = [
   ['tools/probe-entity.mjs', '实体层与动态跳数量尺：四类硬事实 / 层不进图 / 软边第二跳按词面收 / 硬边照走 / 缓存往返自愈'],
   ['tools/probe-cooc.mjs', '共现自学习扩词量尺：词源是 keywords 不是切片 / 同条 2 跨文档 1 / 三道门 / 真进召回 / 库越大越准 / 开关与缓存口径位'],
   ['tools/probe-adapt.mjs', '跨领域适应力量尺：5 个陌生领域 × 12 条，换场景换说法 hit@3 / 阴性与消融 / 两遍只补位不翻盘'],
+  ['tools/probe-decl.mjs', '声明对端账：同域词面干扰三条（md01 / tw01 / yy07）——平权与字段加成的落差、歧义类名折扣、对照表不吃加成、单字桥只补 OOV 且不参与已有字面证据、八开关归位退回 0.6.38 并归因到 F25 邻近先验、一句话的对照也当桥（F34）'],
   ['tools/probe-cost.mjs', '效率量尺：三档语料（40 / 400 / 1200）的 p50/p95、结果快照、缓存只许省时间'],
+  ['tools/probe-idf.mjs', '规模自适应 idf 的开关账：默认关 / 小池不动 / λ=0 等价 / 闸门与旋钮真接上 / 成本 ≤2ms'],
+  ['tools/probe-empty.mjs', '空回账：库外词不顶掉能命中的词、不凭空编、老护栏不回退、正常问句两态逐位相同'],
+  ['tools/probe-determinism.mjs', '定序账：同一问句同一答案——重复/跨进程/打乱插入顺序都逐位相同，并列按更新时间与 id 自然序'],
+  ['tools/probe-literal.mjs', '单字问句账：一个汉字切不出词也不许说「没有」（keywords 也认、停用词不开口、定序不看插入顺序、挖掉兜底即红）'],
+  ['tools/probe-dirty.mjs', '脏记忆账：一条缺 keywords / 一条 null 行都不许把整次检索打成异常（逗号串也当词表、坏元素不凭空命中、挖掉归一化或入口闸即红）'],
+  ['tools/probe-monotone.mjs', '单调式账：版本 / 支数 / 断言总数 / 耗时预算这类会随时间前进的量，只许写成单调式（地板只抬不降、历史里程碑保留自己那版的数字、扫描器能红）'],
+  ['tools/probe-rigor.mjs', '量尺账：连跑 3 次 std=0、语料与问句换顺序读数逐位相同、索引本身换序也逐位相同（df/倒排/tf/avgdl，F35 R7）、独立 scorer 交叉验一致、注入位置偏置必红（这把尺子不许自己先抖）'],
+  ['tools/probe-signature.mjs', '签名账：库没变时不许重付签名钱（按条记账、比的是值不是对象身份、就地等长改写与改 keywords 元素都要变、脏形状走直算、记账后快 5 倍以上、只按身份记账的坏实现必红）'],
+  ['tools/probe-verbatim.mjs', '原样匹配账：库没变时不许重拼 haystack（懒建+随索引缓存、改正文/project/keywords 都要跟着变、与现拼口径逐位等价、无标识符问句一条不建、只按条数缓存必红）'],
+  ['tools/probe-order.mjs', '定序账：只排前 k 不许改任何一名的顺序（与全量排序逐位对拍、截断长度、档位同步、k<=0 退回全序、并列按 id 自然序、指认档恒 -1、换序不变、丢档位筛选必红）'],
+  ['tools/probe-hotpath.mjs', '热路账：回执对象不许先挂后摘（不再用 delete、平行数组不跨查询残留、原样补分/层级意图/断言密度只落在该落的那条上、自适应换尺子要清缓存）'],
+  ['tools/probe-cover.mjs', '覆盖度账：顺倒排往回加，不再每条×每个问句词重算（两条路对拍逐位相同、覆盖度语义没变、空手问句不留 NaN、换尺子那趟先重记账）'],
+  ['tools/probe-score.mjs', '打分账：顺倒排打分，不再每条×每个问句词查表（倒排记着词频与字段命中位、两条路对拍逐位相同、字段权重仍按每问参数算、换尺子那趟候选先重铺）'],
+  ['tools/probe-hydrate.mjs', '水化账：扫描期只铺够定档的瘦回执，入选的 k 条截断后再水化（两条完整路对拍逐字节相同含键序、_di 不泄漏、trimmed 属性在、可选字段照旧省略）'],
+  ['tools/probe-cand.mjs', '候选账：倒排下标并集不再用 Set（位图 + 首见序候选表、两处去重、与 Set 算法对拍、倒排开/关两路逐位相同、扩词那条路真的被走到）'],
+  ['tools/probe-band.mjs', '定档账：阈值定档不再全量排序（桶计数排序 + 段扫、桶 0 特判、小端退路只排前 n 个、与排序链 500 组逐位相同、同桶比值 ≥ 0.85、复用缓冲不串味）'],
+  ['tools/probe-sigrow.mjs', '签名账：条级哈希校验改按数组下标对齐的侧表（只在同一数组第 2 次访问才铺行、与每次新建数组那条路逐位相同、计数口径不变、八种改法必被看见、脏值不合并）'],
+  ['tools/probe-docid.mjs', '身份账：检索入口每问现造的文档对象会打掉引擎的签名缓存（行按「id + 十字段指纹」复用文档对象、表按「逐引用相同」还回或就地换格、签名与现造逐字相同、脏行不炸、生产口径含 bumpHit 那轮也要快 5 倍以上）'],
+  ['tools/probe-sigseal.mjs', '签章账：每问一次的整表签名校验改成「只认版本章」（稳定数组自己记内容变没变、la/importance 等非签名字段变了不重算、签名字段一变必盖章、换格不比指针、长度变化必盖章、生产口径含 bumpHit 也要快 1.4 倍以上）'],
+  ['tools/probe-terms.mjs', '术语对照桥：库里的「口语＝术语」条目既当同义词源又当降权对象（五域五条全判出、18 对全挖到、真库零误伤、问事情时对照表不许抢第一、问术语时免降权、明确声明优先于统计共现、关桥换说法 hit@1 塌一半、同词池一处不动、冷域换说法 hit@1 ≥65% 钉基线）'],
+  ['tools/probe-lex.mjs', '词法账：分类不再逐字符跑两条 Unicode 正则（BMP 表由那两条正则自己扫出、惰性建一次、单码点快路 + 星外退路、全 1,112,064 码点与旧正则相同、切段与语料逐串相同）'],
+  ['tools/probe-cold.mjs', '冷建账：建索引不再把同一批字段切两遍（切词拆成分段 + 成词两段、字段各分段一遍单趟填 plainToks·bodyLen·titleSets、每条不再配 seen Set、分段与成词都与整串口径逐 token 相同、五张表与老表达式逐条相同）'],
   ['tools/check-client-bundle.mjs', '组合产物 11 项'],
   ['tools/probe-inject.mjs', 'nebula 常驻注入只剩稳定 RULE'],
   ['tools/check-yaml.mjs', 'profile patch 与 bundles 体检'],
   ['tools/check-market.mjs', '市场索引：宿主校验器真读一遍 + commit 是真提交'],
   ['tools/probe-load.mjs', 'DSH 自己的加载器判据说能不能加载（含装配后的条目）'],
   ['tools/probe-nebula.mjs', '星图面板层：引力换算、局部图 N 跳、标签淡出与面板接线'],
-  ['tools/doctor.mjs', '体检：两棵树同步 + 加载面 + 注入长度 + 队列 + 备份'],
+  ['tools/probe-budget.mjs', '注入预算账：默认不限与旧拼法逐位相同、设上限后九档一律不超、压缩留查询句与首句、条目头不丢、压了必自述、极小上限只给骨架、段级预算保头尾、两档省 55%/65% 钉基线'],
+  ['tools/probe-floor.mjs', '命中闸门账：默认 0.35 线下（0.6.45 从 0.45 下调，真库读数逐位相同、gold 召回更好）弱命中被挡而强命中照旧注入、关闸逐字回到 0.6.39、被挡的条目不进 seen 也不加 hit_count（下一轮还能来）、门槛可调且方向单调、非数字回默认/负数夹成 0、回执与日志都看得见 floor 与挡了几条'],
+  ['tools/probe-digest.mjs', '条内摘要账：默认 240 只压超长条目、短条目逐字不动、首句必留且与问句重合的中段句能被选出来（中文按 2-gram 切词，不再是「只留首句」）、硬信息句保底、0＝不限时逐位回到 0.6.40 且无指路行、与 injectMaxChars 叠加取较小者、坏值非数字回 240/负数夹成 0'],
+  ['tools/probe-rhythm.mjs', '注入节奏账：两道闸默认不生效（不传字段＝0.6.43 逐位相同）、会话累计预算到顶整轮不注入且账本不被改坏、同话题只挡「不比上轮明显更相关」的条目（换话题/上轮低分/短句三条阴性对照）、词面与最高分真的写回会话文件、五个配置面与面板字段表一处不漏'],
+  ['tools/probe-neighbor.mjs', '邻域纠错账：弱邻居（<0.35）不注入也不硬凑、强邻居与卡门槛的一条不少、尾部给出**现成**的 nebula_link(mute) 命令、未沾词的条目打标并点出来、尾部不挤掉条目、minScore 调 0 弱邻居回来（阴性对照）、配置面 schema/白名单/注入器一路接上、账本目录按天/按数清理且写盘按 400 条裁剪'],
+  ['tools/probe-settings.mjs', '设置面板账：六个注入/邻域旋钮真的进 FIELDS（分组、bool/num、不带 sub）、出厂值与引擎和融合层默认逐个相等、三语文案齐全且 zh 没被双转义、UI_KEYS 一条不少、写根键能被 resolveConfig 读回（旧嵌套段铺底、根键覆盖）'],
+  ['tools/probe-injectlog.mjs', '注入账本：memory_admin(action="inject") 念 dream-debug.log——六个闸门读数逐键读到、spent 取除号前那一半、hit 三态（yes/null/缺字段）、四种挡下出口各归位且坏行不算账、两代日志连读、字数合计能验算、「没账/读不出/旧格式不全」三态分开说、limit=0 只关明细、闸门读 config 不写死、面板只读字节不变'],
+  ['tools/probe-snapshot.mjs', '库快照账：首份是一致副本（拿快照数得出原条数）、库没变/没到间隔两条闸就不写盘、真存时新→旧并按 keep 轮转、面板念份数与 tools\\restore-live-db.mjs 复原命令、没有库/没有工作区各有独立出口、一个字节都不写进 .dsh-meow、守卫透传 decision 且按 cwd 存、坏库只回 error 不抛且旧快照仍能退、admin(snapshot) 出正文、对比念得出「之后新写几条 / 丢了几条会带回来」、坏的最新那份被跳过且复原命令不指向它、空壳快照单独报 snapshot-empty'],
+  ['tools/probe-snapshot-cli.mjs', '快照四门的 CLI 形态（0.16.0 W2）：真起子进程跑 list/now/diff/restore——空工作区四门各有话说不抛栈、now 只读活库不改它、list 印份数与对比行且 --json 是 count/keep/items/compare 结构、diff 方向不许反（报新写不是报丢了）、restore 不给 --apply 时印完整方案且库 sha+mtime 一个字节不变、裸 --apply 与 --apply --yes 一律拒、抄错一位被拒且报「盘上没有对得上」、--apply=<stamp> 对上也只给方案不覆盖活库、空 stamp 绝不滑进出方案那条路、全路径与纯时间戳两种抄法都认、两份 DSH_HOME 互不串门'],
+  ['tools/probe-spend.mjs', '注入额度账（0.6.70）：admin(budget) 出正文与口径、估算按「注入次数 × 本条字数」降序（次数多 ≠ 贵）、同额再按正文长度、每条给现成命令且 id 就是本条、归档 / 拆条 / 降权三种出路各归各位、两个口子（没读过 / 单条超长）数与占比自洽、纯读（库字节与 mtime、目录文件数都不变）、limit 生效并提示后面还有、全 0/没库/没工作区/坏库各有独立出口、缺一层表不让整份读数作废'],
+  ['tools/probe-picks.mjs', '按条流水（0.6.71）：引擎 picks 形状（id / 真正写进去的字数 / 模式）、按条合计不超过本轮正文、紧预算下同一条变短且守住单次上限、renderHitEntries 的 sizes 与 modes 逐格对齐、hook 真把 picks= 写进 hit-chain（按引擎源码核，且一次最多 8 条）、日志三种写法各归各位（有值 / `-` / 字段缺席，缺席 ≠ 空）、坏段不炸、面板按条合计与占比、吃额度最多按字数排、明细行内嵌 picks 且带压过的模式、两种「没进榜」的轮分开数、全老日志指向新版、额度账把日志实测摆在估算旁边并说清以哪边为准、没有日志不编数、两个面板纯读'],
+  ['tools/probe-drops.mjs', '落选名单（0.6.72）：四道闸（literal / floor / repeat / cap）各真的记一笔、成功注入的那一轮也点名落选且不在 picks 里、drops 元素形状与「永远是数组」、字数上限挤掉记 cap 而不记 floor、同话题抑制点名被压的条、格式只由 dropsTail 一处定义且 hook 沿用、日志三种写法各归各位（有值 / `-` / 字段缺席，缺席 ≠ 空）、坏段不炸、面板摘要（轮数 / 条次 / 去重 / 原因分布）、按次数排序并报「另有 N 条」、四种原因四种对策各归各位、明细行落选与 picks 分得清、整轮被挡时明细点名、收尾两句（闸只拦注入 + id 只有 8 位）、老日志与「没人落选」分开说、limit=0 统计照算、面板纯读'],
+  ['tools/probe-margin.mjs', '陪跑线（0.6.73）：陪跑被砍且记成第五种落选原因 margin、第一名永远保留、并列第一不被误砍、关掉（0）三条照旧全进、开到 1 只留并列第一、被砍的条目不算「已注入」（不 bumpHit、不写 seen，下一轮能当第一名回来）、回执带 budget.margin、八处配置面（常量 / CONFIG_DEFAULTS / DEFAULT_OPTS / zod / reqNum / resolveConfig / 热生效白名单 / pre-step 透传）一处不落、日志 margin= 在位、面板有中文出口名与对策句、分布与点名行里看得见、明细行念得出「陪跑」、面板纯读、设置面出厂值与三语文案齐全'],
+  ['tools/probe-platform.mjs', '平台账（0.7.0）：三平台宏目录与 DSH_HOME 优先级（有值用值 / 空白当没设 / 不展开 ~）、pathFor 分隔符、运行面没有盘符字面量与 Windows-only 环境变量、process.platform 只出自 platform.js、设置页 placeholder 无盘符、snapshot 惰性取 node:sqlite 且本机能取到、复原提示按平台给命令、四个自检工具各有平台分支、跨平台复原脚本在位、文档（MAC.md / README / CHANGELOG）与版本三处一致、坏样本必红的好样本必绿'],
+  ['tools/probe-mac.mjs', 'mac 适配账（0.19.0 PLAN-MAC）：M1 三平台判定 / 架构 / UDS 字节上限（darwin 104、linux 108）/ NFD→NFC / 打开浏览器 / GUI PATH 去重、平台事实仍只出自 platform.js；M2 建 socket 前量字节且超长只留 TCP 并记 socketSkipped、0600、关闭踢空闲连接、发现文件原子写不留 .tmp、publish=false 不落盘、客户端 7 个回退码先 UDS 后 TCP；M3 NFD 与 NFC 算同一信任键且 Windows 规则不变、引擎 5 处工作区键都先归一；M4 launchd plist（RunAtLoad / KeepAlive / PATH=Homebrew 在前 / 日志进数据目录）、systemd --user（ExecStart 转义 / Restart / append 日志）、schtasks（VBS 隐藏窗口 / ONLOGON）、端口只在显式给出时进命令行、dry-run 零副作用、skipOs 真装不激活、卸载删服务文件且库原样；M5 mac 产物三步顺序（摘签名→注入带 NODE_SEA 段名→ad-hoc 重签）、SEA 引导器 uid 分家 + 先解后 rename + CJS 垫片 + 自报 SEA 路径；五本账各带阴性对照'],
+  ['tools/probe-core.mjs', 'core 层（0.8.0 全 agent 适配）：不依赖 DSH 也能跑——装配就绪 17 子工具 / remember→search→read 闭环 / 库落在 <ws>/.dsh-meow 与 DSH 同一文件 / 陌生库拒绝写且 trust 后能写 / L0 ≤1,300 字符 / MCP 握手四报文 / CLI --help / dataDir 三分支 / 关掉后不再静默成功 / 裸包（无 node_modules）也能起'],
+  ['tools/probe-fence.mjs', '文件围栏（AGENTS.md 注入，PLAN §8.3 / U10）：纯函数一秒跑完——空文件建块、重复写不叠加、三种结尾（无换行/一个/两个空行）摘完逐字节还原、CRLF 文件块也是 CRLF、坏块原样不动只报错、块在中间只碰自己、CLI uninstall 不装引擎也能摘干净、--help 里有这三条命令'],
+  ['tools/probe-rrf.mjs', '三段召回 + RRF（PLAN §9 / P1-3）：只有一段时逐字节退回单池、三段齐了顺序真的变了、偏置把本 agent 的 private 从末位抬到首位、关掉偏置就回原位、分数仍是词法量级、别人的 private 不进任何一段、归属表没了退化成单池'],
+  ['tools/probe-serve.mjs', '单写者服务（PLAN §5、§6 / P1-1 / U7、U9）：没装服务时一次连接都不建、serve.json 落在数据目录、经服务写真的进库、requestId 重发只算一次、两个独立进程各写 200 条不丢不重、令牌不对一律 401、服务被 kill 后这次写不进库且落待补交队列、服务回来自动补交、正常关闭后发现文件自己消失端口不再接受连接、noServe 的调用不被自己的服务截走、/events 是 SSE'],
+  ['tools/probe-ui.mjs', '管理界面（PLAN §10 / P2-1）：只听 127.0.0.1、令牌不对连首页都不给、首屏 ≤200 KB、七页都在、分布账与注入体积一起给出、注入预览与引擎同一份字、界面改一条宿主下次检索立刻读到、自己起的服务不写发现文件、探到现成 serve 就借且关界面不停别人的服务、关掉后端口不再接受连接、空库只报空账不建目录'],
+  ['tools/probe-mcp.mjs', 'MCP 面（PLAN §11 / P0-2、P2-3）：握手自报的名字与版本跟根 package.json 同一个号、instructions 就是引擎那份注入正文、8 个工具 schema 与引擎 IR 逐字段一致、MCP 写一条另一个引擎实例当场检索得到、owner 是客户端自报的名字、stdout 只有协议报文、坏报文回 -32700 与未知方法 -32601 与未知工具 -32602 且带可选清单、工具自己出错走 result.isError 不炸协议、ping 与 resources/prompts 明确回空、关 stdin 后进程自己退 0、工作区三条优先级各认一次'],
+  ['tools/probe-dual.mjs', '双包（PLAN §11.1、§11.2 / P2-2）：core 面把装配/归属/共享三组都摆到门口、MCP 入口自报的版本与根 package.json 一致、通用包 exports 六条且目标文件都在、dsh 字段只在 DSH 包那一边、两包的 lib/bin/vendor 逐字节同源、版本映射由脚本灌而不是手填、装上去 core/mcp/ui 三个子路径 import 得了解析、两份 tarball 都出得来且不带自检家底、构建产物不许落在仓库里、脚本里没有 publish 调用'],
+  ['tools/probe-sea.mjs', '单文件二进制（PLAN §11.4 / P2-4）：构建默认不写盘且三条防呆都在、脚本里没有 publish、真打一个产物（记忆包 → SEA blob → 注入）、记忆包 MMB1 头与 185 个文件逐字节对得上仓库、包里没有 tools 与 docs、SEA 包盖住整个记忆包、config 指向 CJS 引导器、产物自己报得出正确版本、产物当 MCP 服务器握得上手且工具面 8 个、单文件形态下 stdout 零噪声、关 stdin 自己退 0、SHA256SUMS 与产物一致、mac 签名公证四步齐全且凭据不写死、引导器从自身取包并校验包头、引导器抹平 SEA 的 argv、解包按包哈希分目录'],
+  ['tools/probe-ci.mjs', 'CI 矩阵（PLAN §16 / P2-6）：两个 workflow 在位、矩阵是三个平台 × Node 主版本且满足 engines、有 steps 的 job 都设了 timeout 且测试 job 有 checkout 与 setup-node、ci.yml 里没有 publish（发版只在 release.yml 且由 tag 触发）、ci.yml 可被复用 workflow_call、没有 continue-on-error 且 mac 上的 SEA 用 runner.os 守卫、publish 依赖 test（全绿才发版）、tag 与 package.json 版本必须同号、凭据只从 secrets 取且没有凭据时明说这次不发、两个 npm 包都发且 Release 附件带 SHA256SUMS、失败时上传日志、旧仓库名仍能解析（301）、ci.yml 的 --only 名单每个名字都能在 check-all 的 STEPS 里找到、YAML 形状没有 tab 与行尾空格且缩进是 2 的倍数'],
+  ['tools/probe-homebrew.mjs', 'Homebrew tap（PLAN §11.4 / P2-5）：formula 在位且 class/desc/homepage/license 齐、四个平台块都有 url 与 sha256、version 就是根 package.json 的版本、正文里没有 depends_on node（装的是单文件产物）、test do 里有 --version 与 --help、formula 的四个平台都被 build-sea 认（build-sea 多出的 Windows 两份 brew 不管）、owner/repo 跟随 package.json、生成器 --apply 才写且不发包且缺产物时保留占位、真喂四个平台的假 SHA256SUMS 四个哈希都进报告、不带 --apply 只读且明说体检模式、README 里有那条 brew 安装命令'],
+  ['tools/probe-share.mjs', '归属账与隔离（多 agent 共用一个库，PLAN P1-2 / U6）：A 写的 B 读到带 [agent:A]、自己搜到自己带 [self]、改内容不动主人只换 last_editor、没有归属记录的老条目不乱标、scope 三层默认值、正文里的同形 8 位串不误标、别人的 private 搜不到也读不到（明说「不给你看」而不是「查不到」）、owner 为空的老条目不被误藏、归属表坏掉记忆照旧写入'],
+  ['tools/probe-band-switch.mjs', '档位露出的独立回滚面（0.17.0 · W3）：bandExpose 默认开、关掉才回到 0.9.2 之前——关掉后 hits[].band 与头行「· 强/中/弱」全消失、序列化回执里不出现 band 键，但 id 序列与分数逐位不变（开关只动「说不说」不动「怎么排」）、verdict 的 kind 与 bandCounts 逐项不变（档位照算，`_bandOut` 是判据载体，切在「读出」一侧不切「算出」一侧——第一版把 `_bandOut` 也塞进 if(expose) 被 S3c/S3e 当场抓住）、不传 view 与显式开逐字同形、配置写坏一律当开、_band/_bandOut/_bandTmp 都不漏进回执'],
+  ['tools/probe-empty-guard.mjs', '空手判定的独立回滚面（0.17.0 · W3）：verdictOf 只认「有档且弱」，噪音命中靠沾一两个常见词挤进来、档位还可能是强，所以叠一道绝对分线硬闸 emptyGuard（默认关）。判据 C＝首条无档 **且** 首分 < 5.5 才判空——三套判据 × 十档线在 40 语料 192 问上全跑过，线 5.0 虽能拦 19/19 负题但要误切 4 道真答案（maskNonCode 2.81 / 基线 3.28 / 快照 4.30 / 写盘 5.73），故取保正题那一侧：正题切 1/38、负题切 9/19。关着等于它不存在（不传/显式关/脏值三者逐字同形）；开着只动回执、分数与 _verdict 一个字不改；「强档噪音」彩虹 3.59 是明码标价放过的代价'],
+  ['tools/probe-verdict.mjs', '三种「不知道」（0.9.2 · W1）：空手要分得清是哪一种——库空说「还没有记忆」并教人怎么写、词没出现过说「一次都没出现过」并指换词、词在库里却没排上来的说「找到 N 条弱匹配」并给放宽门槛的出口；三句互斥不串味、参数写错与闸门触发不挂 verdict、_verdict 与记账字段都不进 JSON、真库里第三种只能由纯函数层钉住（bandize 把第一名固定成 0 档，物理上造不出全弱档，理由写在 V3g 注释里）'],
+  ['tools/probe-inject-index.mjs', '注入层索引化（0.9.3 · W7 / D10）：超线了要「说全」不是「少说」——两项闸（200 行 / 25,600 字节）在六处接线都到位、60 条超线后仍是 60 条且 id 一个不少、242 行落到 62 行、200 条不再 ×4、0/0 与 1e9/1e9 逐字相同（这是回滚面）、索引版必须真的更短才接管且尺寸是量出来的不是估的、长条目压成一句时阈值/路径/版本号优先保住、有 cap 但没超线时不插手（两种病各记各的账）'],
+  ['tools/probe-dream-slim.mjs', '整理不许涨（0.9.3 · W7 / F17）：dream 收尾要能点数「这一轮把库变重了还是变轻了」——条数与字数两个量纲都在同一刻取、只数 active、差额写进留痕与回执（净增与净减各一句，三语齐），压掉的字能看见'],
+  ['tools/probe-debt-fix.mjs', '死链二次 pass（0.9.3 · W7 / F18）：queue 里指向不存在目标的连线要能自己收拾——活着的进「再等」、查不出来的进「没查成」一条都不动（读没读成 ≠ 目标没了）、唯一接手者就改指并留着用户原话、没接手者或两个接手者才摘除；改指与摘除都幂等、落盘返回真条数；fixDebt 是独立动作（不需要 a/b、不进 runLink 的四参签名）、坏动作提示里也教它'],
+  ['tools/probe-negation.mjs', 'W5 · F4 否定识别：命中词前挂着「不/没/别/未/无」或西文 not/never/n\'t 的那条降权 0.6 并打「含否定」，顺序必须真的翻过来（不是标了不降权）、降权不是过滤（双方都还在榜上）、否定在另一个小句里不误伤、`不错` 不误伤、一个命中词都没有就不打标；开关 negationBoost 关掉后标记消失、顺序退回、命中词照旧（子进程真跑一档）；`resolveConfig` 里两个开关必须显式带出来——漏键的开关等于恒开（F5 的 hitWords 就栽在这里）；系数只在一处且等于 0.6'],
+  ['tools/probe-context.mjs', 'W5 · F21 会话上下文两段式：金标那一轮字面上没有说话里的词时，靠同 session ±2 邻居拼出来的宽榜补召回，再与原榜按 0.5 融合——关掉时金标进不了前 5、打开后进前 3；融合不是替换（两条都还在榜上）、底榜空就返回空（宽榜不许凑数）、没 session 字段或库小于 20 条时两档逐位相同、`contextWindow:0` 等同关、缓存按窗隔离不串味；开关 `contextExpand`/`contextWindow` 必须在 `resolveConfig` 里显式带出来（漏键=恒开，F5/F4 都栽过），权重绑到共用强度 PRIOR_STRONG_W（0.5 只写一处）；F25 陈述句先验（问句答案不该是另一个问句，×1.1 只乘陈述条）；F26 罕见词/相邻词组只在前 20 条内部重排（0.08/0.30、df≤2、中文整段跳过、池深保底 80）；F28 顺序意图（问「先/后」时正文在陈述顺序的那条 += 0.7×榜首分，加而不乘，无意图整段跳过）；F30 枚举意图（问「哪些/分别」时正文真的枚举了多条的那条 += 0.25×榜首分×强度/4，强度看排版：反引号标识符与顿号分句各 ≥2 才算、封顶 4，无意图整段跳过）；F52 参数绑定（六个先验强度槽位全指向 PRIOR_STRONG_W / PRIOR_WEAK_W，0.5 与 0.25 各只写一处）+ 八道先验各带 `opts.<name> === false` 硬关（statement 是补上的第八道，硬关优先于数值，S4b 钉住这一条）'],
+  ['tools/probe-local-bench.mjs', '本地中文题库（0.19.0 · F27）的闸：LoCoMo 量不到的四件事——版本历史并存（0.18 那版改了什么 vs F25 那时候池保底多少）、项目隔离（宏记忆的备份 vs DSH 大改动的备份）、偏好层（soul 与 rules 两条同名不同域）、标识符/数值更新（0mx0piqob 是什么、probe-context 现在几条）——写进 bench/zh-local.json（v14：25 组 72 题 + 24 条全局噪声）本地跑分，不花 key。二十五条判据：数据集头与规模（25 组 72 题、known 2 组、noise ≥ 20）/ id 全局唯一且每个 gold 在自己组（含 noise）里可达（题写错时永远满分、什么都没量到）/ 读数地板（核心 hit@1 ≥ 0.80、每组 hit@5 全中；钉地板不钉逐位，题库会长）/ known 段不计分且每组都写了 note / bench-local.mjs 真的混了 noise（只一处）且 k 默认 5 / check-all 挂上这一步 / 组内可答（摘掉噪声后每题金标仍是 #1——题或金标含糊就红，先怀疑题不要先改引擎；F29 靠它发现 ORDER_W 在两文档小库上翻不过来）/ 文档在位（bench/README.md 有跑法与读数、EVAL-CLAIMS 与 CHANGELOG 都提到 zh-local）/ 相对时间三档（F47）：N 周前 / N 个月前 / N 年前 / N 天前各命中自己那条、「两个星期前」与「2 周前」同一条、关掉 relTime 后回落 / 留一审计的行口（F53）：`bench-local --rows=` 吐 72 条计分题、字段与 bench-fold 同形、params 十项 / 审计接线（F53）：十档开关都在 bench-local 上，`tools/audit-priors.mjs` 复用 compareRows 且被 manual-tools 登记'],
+  ['tools/probe-hop.mjs', '第二跳发起器（0.19.0 · F48）的闸：首跳前 3 条的正文里挑出「问句没有、库里稀有」的词拼回去再搜一遍，只给两跳都命中的条目加分、再把首跳榜首钉回 0 位。八条判据：词源必须来自首跳正文且不在问句里（问句回声不算词源）/ 两跳都命中的分数涨而回执集合不变（第二跳独有的条目一律不进榜）/ 加成之后第一名仍是首跳第一名（第二跳只换位不换谁是第一）/ `hop2:false` 与 `hop2W:0` 逐位相同且关掉后目标条目名次严格更差（能退回去、也确实抬了）/ 候选不足 3 条一分不加（没证据不猜）/ 同一条问句连跑两次逐位相同（命中对象复用不留记号）/ 池按 20 放宽而回执长度仍等于 k'],
+  ['tools/probe-fold.mjs', '配对检验尺子（0.19.0 · F49）的闸：`bench-fold.mjs` 用来**否决**改动，它判错一次比引擎改错代价更大（会拦掉真提升、或放过噪声——F49 这一轮就差点被「hit@10 +0.07pp」说服）。八条判据：McNemar 双尾 p 的解析值（0/7 = 0.015625、3/3 = 1、0/0 = 1）/ 折切分 `fold = s % 5` 落成每折 60 题 / 同一份行不采纳（没变化不算赢）/ 全局前进 1 名必须采纳 / 只有 3 折改善必须拒收 / 主指标涨但 hit@20 全灭必须拒收（护栏一票否决）/ 一致退化必须拒收 / F52 门槛本身就是那条线：10 赢 1 输（p=0.0117）在 α=0.01 下必须拒、α=0.05 下才放'],
+  ['tools/probe-salience.mjs', '写入端 salience 自检（0.9.3 · W7 / F19）：长条才问「结论还是过程」——199 字一个字都不加、200 字恰好在门槛上就出声、40 字不打扰；提示排在回执最后一段、上游没回执时不贴（不催人给没落库的东西下判断）；开关 on/off 三处同值且写错退 off；文案里不许出现「只记失败」这类硬规则（Anthropic 实测会把记忆增益打成负值）'],
+  ['tools/probe-topic-pages.mjs', '主题页 wiki-lite（0.15.0 · W8 / F20）：同一个大主题下的三十条记忆要能聚成一页，且这页必须比它覆盖的原文更短——三条门槛（共享 ≥2 关键词、成员 ≥3、同 project）逐条钉住；页只做导航（命中页排在条目前面、零命中一个字不出现、短前缀认全 id 但 4 位不认）；分组不设上限（30 条切三页就是把一个主题拆成三张互不认识的页）、印的时候才截 12 条且「还有 N 条」也算进膨胀比；门槛放宽到 1 条/页时膨胀比必须越过 1.0（证明判据不是摆设）；开关默认关、关着时不读库、聚页失败一律静默'],
+  ['tools/probe-rerank.mjs', '可选重排通道（0.21.0 · F56）的闸：引擎只认「拿到分数」这一件事，模型/运行时/缓存全在插件侧，引擎一个字节的模型都不读。20 条判据：`rerank:false` 与默认逐位相同（默认关是硬承诺）/ 没给分数空转 / 全同分零加成（hi==lo）/ 权重 0 空转 / 有分数时按 CE 改序（w=1 的机制断言）/ 只加不减 / 默认 w=0.15 的公式精确（`分 = 原分 + 0.15·top·minmax(logit)`，误差 <1e-6）/ 函数式与 Map 等价 / 部分覆盖不改未命中分数 / NaN 分不抛且分数有限 / 上下文路同判据且真生效 / 幂等 / 引擎默认 w=0.15 与插件 MACRO_DEFAULTS、schema 上下限三处一致 / 引擎重排块不加载模型（无 onnx、无 fs）/ 模型缺失时 createRerank 不抛且 modelReady=false / 模型目录优先级（env > memoryHome > tmpdir）/ encodePair 的 `[CLS] q [SEP] d [SEP]` 形状与只从文档侧截断'],
+  ['tools/probe-date-anchor.mjs', '绝对日期锚（0.20.0 · F55）的闸：问句点名某天/某月时只有时间戳落在那天/那月的条目加分，加的量恰好 `权重 × 加分前的榜首分`；无日期、无时间戳、`dateAnchor:false` 三种情况逐位等于老行为。13 条判据：无日期问句开/关逐位相同 / 无日期问句不留标记 / 日精度当天两条都加分 / 加的量 = 0.6 × 加分前榜首分 / 同月不同日不加 / 无时间戳不加 / 关掉后一条都不加 / 三种日期写法同解 / 月精度 = 0.3 × 加分前榜首分 / 月精度无时间戳不加 / 裸 `in May` 不认（没有年份就没有锚）/ 权重 0 逐位等于关掉 / 幂等'],
+['tools/doctor.mjs', '体检：两棵树同步 + 加载面 + 注入长度 + 队列 + 备份'],
 ]
 
 const argv = process.argv.slice(2)
@@ -100,8 +170,17 @@ if (steps.length === 0) {
 
 const say = (line) => (json ? process.stderr.write(`${line}\n`) : console.log(line))
 
-/** 数一支脚本的断言条数：统一数行首 `PASS`（十支里有八支这么打，另两支只打 ALL PASS）。 */
-const countPass = (text) => (text.match(/^PASS/gm) ?? []).length
+/**
+ * 数一支脚本的断言条数：统一数行首 `PASS` 与 `WARN`（十支里有八支这么打，另两支只打 ALL PASS）。
+ *
+ * 为什么 `WARN` 也算一条（0.17.0 · W3 收口）：
+ * 以前只数 `PASS`，于是**同一份代码换一棵树就数出不同条数**——`tools/doctor.mjs` 的「假现场①」
+ * 在带记忆的树上打 `PASS … 2410 条`、在仓库自带的空库上打 `WARN … 库在但 0 条`，
+ * 基线记哪个数都得让另一棵树报「断言数回退」。`WARN` 本来就是一条**跑过并且给出了判定**的断言
+ * （判据执行了，只是结果值得看一眼），把它排掉等于让「库里有几条」这种运行时状态参与断言记账，
+ * 而记账必须只反映代码。数 `PASS|WARN` 之后两棵树都数出同一个数，基线才有意义。
+ */
+const countPass = (text) => (text.match(/^(?:PASS|WARN)/gm) ?? []).length
 
 const BASELINES = join(root, 'tools', 'baselines.json')
 const baselines = existsSync(BASELINES) ? JSON.parse(readFileSync(BASELINES, 'utf8')) : { counts: {} }
@@ -110,6 +189,22 @@ const baselines = existsSync(BASELINES) ? JSON.parse(readFileSync(BASELINES, 'ut
 const BUDGET_FACTOR = 4
 /** 记账时的下限：再快的脚本也给 30s，因为一次冷启动 + 杀毒软件扫盘就可能慢十倍。 */
 const MIN_BUDGET_MS = 30_000
+/**
+ * 个别脚本的预算地板（不信 4× 那条公式的，就在这里写死）。
+ *
+ * `tools/probe-tools.mjs` 是唯一一支**自己把库里每个只读脚本再跑一遍**的账本（`check-all` 的
+ * 每一支 + 手动账本里那些只读的），成本随套件数线性长：13.7s 是空载，套件涨到 93 支、又赶上
+ * 并行负载时实测 **52.1s**——正好 4×13.7 撞在自己那条线上，被杀掉之后它报「18 条」，
+ * 于是一次超时被记成「断言数回退」。给它一个 90s 的地板：这条线量的是「账本对不对」，
+ * 不是「115 个脚本多久跑完」，用耗时漂移去卡它没有意义。
+ */
+/**
+ * 全量跑时的地板：这两支在单独跑是 15s 上下（10s 里 8s 是插件冷启动 + 建库），
+ * 但排在 100 支后面跑时，磁盘与杀软对新临时库的压力会把它们推到 60s 以上——
+ * 连续两轮全量都正好卡在 4× 预算上被杀，而 --only 单跑 3 轮全是 15s。
+ * 4× 那条公式是按「同一台机器同一负载」写的，这里负载差得太多，写死地板。
+ */
+const BUDGET_FLOOR = { 'tools/probe-tools.mjs': 90_000, 'tools/probe-delete.mjs': 180_000, 'tools/probe-evidence.mjs': 180_000 }
 /**
  * 完全没有预算记录的脚本（新加的、或第一次跑）给 3 分钟。
  * 这里踩过：第一版用 20s 下限，直接把自己两支慢脚本（probe-graph 49.7s、param-audit 20.6s）杀了——
@@ -124,13 +219,14 @@ const FIRST_RUN_BUDGET_MS = 180_000
 const SLOW_FACTOR = 1.5
 /** 不到 1s 的脚本不参与漂移判定：0.1s→0.2s 也是 2 倍，纯噪声。 */
 const SLOW_FLOOR_MS = 1_000
-const budgetFor = (file) => {
-  const saved = baselines.budgetMs?.[file]
+const budgetFor = (base, file) => {
+  const floor = BUDGET_FLOOR[file] ?? 0
+  const saved = base.budgetMs?.[file]
   // 写得更小也按 30s 跑：预算的意义是「别卡死」，不是「卡得越紧越好」
-  if (Number.isInteger(saved) && saved > 0) return Math.max(saved, MIN_BUDGET_MS)
-  const last = baselines.ms?.[file]
-  if (Number.isInteger(last) && last > 0) return Math.max(MIN_BUDGET_MS, Math.ceil((last * BUDGET_FACTOR) / 1000) * 1000)
-  return FIRST_RUN_BUDGET_MS
+  if (Number.isInteger(saved) && saved > 0) return Math.max(saved, MIN_BUDGET_MS, floor)
+  const last = base.ms?.[file]
+  if (Number.isInteger(last) && last > 0) return Math.max(MIN_BUDGET_MS, floor, Math.ceil((last * BUDGET_FACTOR) / 1000) * 1000)
+  return Math.max(FIRST_RUN_BUDGET_MS, floor)
 }
 
 const home = mkdtempSync(join(tmpdir(), 'macro-check-all-'))
@@ -143,39 +239,67 @@ const home = mkdtempSync(join(tmpdir(), 'macro-check-all-'))
  * 现在根只有 tools/_root.mjs 一个出处，cwd 故意给一个无关的空目录：
  * 谁再偷用 cwd，这一支立刻红。
  */
-const neutralCwd = mkdtempSync(join(tmpdir(), 'macro-neutral-cwd-'))
-const results = []
+/**
+ * 每一支单独一个 cwd（0.22.4）。
+ *
+ * 上面那条「无关目录」只解决了一半：目录无关，但**所有支共用同一个**。
+ * 结果 probe-delete 会在里面留下东西，紧接着跑的 probe-evidence 就从 16s 变 180s 超时——
+ * 全量跑连续两轮都正好卡这两支，而 `--only=probe-evidence` 单跑三轮都是 15s。
+ * 实测对照：同 cwd 先跑 delete 再跑 evidence → evidence 卡死；
+ * 两个各自的空 cwd → delete 13.8s、evidence 16s 全绿。
+ * 每支一个新目录，「不依赖 cwd」这条判据一点没松，跨支的污染没有了。
+ */
+const newCwd = () => mkdtempSync(join(tmpdir(), 'macro-cwd-'))
 const t0 = Date.now()
 
-for (const [file, what] of steps) {
+/** 跑一支：预算、超时、断言条数、耗时都按传入的基线算（收敛轮会传刚写盘的新基线）。 */
+const measure = (file, what, bl) => {
   const outFile = join(home, `${file.replace(/[\\/]/g, '_')}.log`)
+  const errFile = join(home, `${file.replace(/[\\/]/g, '_')}.err.log`)
   const fd = openSync(outFile, 'w')
-  const budget = budgetFor(file)
+  const fdErr = openSync(errFile, 'w')
+  const stepCwd = newCwd()
+  const budget = budgetFor(bl, file)
   const started = Date.now()
   const run = spawnSync(process.execPath, [join(root, file)], {
-    cwd: neutralCwd,
-    // 关键：不用 'pipe'（沙箱下 EPERM），把两个流都交给同一个文件 fd
-    stdio: ['ignore', fd, fd],
+    cwd: stepCwd,
+    // 关键：不用 'pipe'（沙箱下 EPERM）；stdout 与 stderr 各一个文件 fd。
+    // 0.6.68 修：两者共用同一个 fd 时，子进程的 stderr（引擎告警、`[macro-memory]` 日志）
+    // 会把 stdout 的断言行从中间撕开，`countPass` 收尾数出来就少几条——每跑一次少 3~4 条，
+    // 于是「断言数回退」这支钟一直在晃，`--update-baselines` 记进去的还是个抖动的数。
+    stdio: ['ignore', fd, fdErr],
     env: { ...process.env },
     windowsHide: true,
     // 超过预算直接杀掉：宁可给一条「超时」的红，也不要让整条验收命令停在那里
     timeout: budget,
     killSignal: 'SIGKILL',
   })
+  closeSync(fdErr)
   closeSync(fd)
+  // 这一支的 cwd 用完就删：留下东西就是下一支的污染源（见 newCwd 上面那段）。
+  try { rmSync(stepCwd, { recursive: true, force: true, maxRetries: 1, retryDelay: 10 }) } catch {}
   const ms = Date.now() - started
   const output = readFileSync(outFile, 'utf8')
+  const errText = readFileSync(errFile, 'utf8')
   // spawnSync 被 timeout 杀掉时 status 为 null、error.code 为 ETIMEDOUT
   const timedOut = run.error?.code === 'ETIMEDOUT' || (run.signal !== null && run.signal !== undefined)
   const failed = run.status !== 0 && !timedOut
   const pass = countPass(output)
-  const base = baselines.counts?.[file]
-  const lastMs = baselines.ms?.[file]
+  const base = bl.counts?.[file]
+  const lastMs = bl.ms?.[file]
   // 被杀掉的那次耗时不参与漂移判定：它只是「至少这么久」，不是真实用时
   const slow =
     !timedOut && Number.isInteger(lastMs) && lastMs > 0 && ms >= SLOW_FLOOR_MS && ms > lastMs * SLOW_FACTOR
-  results.push({ file, what, ok: !failed && !timedOut, code: run.status, ms, pass, base, budget, timedOut, lastMs, slow, output })
+  return { file, what, ok: !failed && !timedOut, code: run.status, ms, pass, base, budget, timedOut, lastMs, slow, output, errText }
+}
 
+/**
+ * 打一支的结果行（超时、变慢、失败尾巴都在这里）。
+ * 抽成函数是因为收敛轮要把刚重跑的那几支再打一遍——同一份格式，两处不许各写一套。
+ */
+const showStep = (r) => {
+  const { file, what, ms, pass, base, budget, timedOut, lastMs, slow, output, errText } = r
+  const failed = !r.ok && !timedOut
   const mark = timedOut ? '⏱' : failed ? '✗' : '✓'
   const secs = (ms / 1000).toFixed(1)
   // 断言数变化用单独符号，避免和「这支跑挂了」混成一种红
@@ -187,7 +311,7 @@ for (const [file, what] of steps) {
   if (timedOut)
     say(
       `    ⏱ 超过 ${Math.round(budget / 1000)}s 预算，已杀掉${
-        Number.isInteger(baselines.ms?.[file]) ? `（上次实测 ${(baselines.ms[file] / 1000).toFixed(1)}s）` : '（没有上次实测，用的是首次预算）'
+        Number.isInteger(lastMs) ? `（上次实测 ${(lastMs / 1000).toFixed(1)}s）` : '（没有上次实测，用的是首次预算）'
       }`,
     )
   if (slow)
@@ -198,27 +322,48 @@ for (const [file, what] of steps) {
     const lines = output.trimEnd().split('\n')
     const shown = failed && !verbose ? lines.slice(-16) : lines
     for (const line of shown) say(`    ${line}`)
+    // stderr 另走一段：它不进断言计数，但红的时候要看——真正的报错常在这一半里
+    if (failed && String(errText).trim()) {
+      for (const line of String(errText).trimEnd().split('\n').slice(-8)) say(`    ! ${line}`)
+    }
   }
 }
 
-const bad = results.filter((r) => !r.ok)
-const regressed = results.filter((r) => r.base !== undefined && r.pass < r.base)
-const grown = results.filter((r) => r.base !== undefined && r.pass > r.base)
+const results = []
+for (const [file, what] of steps) {
+  const r = measure(file, what, baselines)
+  results.push(r)
+  showStep(r)
+}
+
+let bad = results.filter((r) => !r.ok)
+let regressed = results.filter((r) => r.base !== undefined && r.pass < r.base)
+let grown = results.filter((r) => r.base !== undefined && r.pass > r.base)
 const unreported = results.filter((r) => r.base === undefined && r.pass > 0)
 const timedOutSteps = results.filter((r) => r.timedOut)
 const slowSteps = results.filter((r) => r.slow)
 
-if (updateBaselines) {
-  // --only 时保留没跑到的那几支：半次运行不该把基线写残
-  const counts = { ...(baselines.counts ?? {}) }
-  const ms = { ...(baselines.ms ?? {}) }
-  const budgetMs = { ...(baselines.budgetMs ?? {}) }
-  for (const r of results) {
+const versionBefore = baselines.version
+
+/** 记账：把这一轮（或收敛轮里重跑的那几支）的断言数与耗时写进基线。--only 时保留没跑到的那几支。 */
+const record = (rs) => {
+  const onDisk = existsSync(BASELINES) ? JSON.parse(readFileSync(BASELINES, 'utf8')) : {}
+  const counts = { ...(onDisk.counts ?? {}) }
+  const ms = { ...(onDisk.ms ?? {}) }
+  const budgetMs = { ...(onDisk.budgetMs ?? {}) }
+  const skipped = []
+  for (const r of rs) {
+    // 红的那一支不记账：它 FAIL 那一路会少走一段，条数比它正常时少，
+    // 记进去等于把「坏状态」当新尺子（doctor 因为三棵树不同步而 FAIL 时正是这样少 1 条）。
+    if (!r.ok) {
+      skipped.push(r.file)
+      continue
+    }
     counts[r.file] = r.pass
     // 超时那次不记耗时：被杀掉的进程跑的时间只是「至少这么久」，拿来算预算会越滚越大
     if (!r.timedOut) {
       ms[r.file] = r.ms
-      budgetMs[r.file] = Math.max(MIN_BUDGET_MS, Math.ceil((r.ms * BUDGET_FACTOR) / 1000) * 1000)
+      budgetMs[r.file] = Math.max(BUDGET_FLOOR[r.file] ?? 0, MIN_BUDGET_MS, Math.ceil((r.ms * BUDGET_FACTOR) / 1000) * 1000)
     }
   }
   writeFileSync(
@@ -237,13 +382,64 @@ if (updateBaselines) {
     ) + '\n',
     'utf8',
   )
-  say(`基线已更新：${Object.keys(counts).length} 支（断言数 + 耗时预算）→ tools/baselines.json（macro-memory ${version}）`)
+  return { counts, ms, budgetMs, skipped }
+}
+
+/** 这一轮「数出来与手里那份基线不同」的那几支：最可能自己被基线影响（版本对不上时少走一段）。 */
+const unstable = () => results.filter((r) => r.ok && r.base !== undefined && r.pass !== r.base)
+
+if (updateBaselines) {
+  const written = record(results)
+  say(`基线已更新：${Object.keys(written.counts).length} 支（断言数 + 耗时预算）→ tools/baselines.json（macro-memory ${version}）`)
+  if (written.skipped.length > 0)
+    say(`  跳过 ${written.skipped.length} 支（这一趟是红的，条数不可信，保留旧账）：${written.skipped.join('，')}`)
   // 慢的时候记账等于把尺子改短：先把话说明白，别让它顺手发生
   if (slowSteps.length > 0)
     say(
       `  ⚠ 你正在把 ${slowSteps.length} 支「变慢了」的耗时记成新基线：${slowSteps.map((r) => r.file).join('，')}——确认是环境噪声，不是退化。`,
     )
+
+  /*
+   * 收敛轮（0.6.1 补，同一件事踩过两次：0.6.0 与 0.6.1 各多花了三趟 210s 才稳）。
+   *
+   * 病根：有几条断言是**基线自己先对上才会出现**的——`verify.mjs` 与 `tools/doctor.mjs` 里的
+   * 「基线版本与 package.json 一致」。版本号刚升时它是 FAIL，FAIL 那一路少走一段，于是这轮数出来
+   * 比绿态少 1 条；把它记进基线后版本对上了、那条断言回来了，又变成多 1。人不重跑就只看到
+   * 「断言数回退 3 支」，误以为代码坏了——这正是「记账记在红态」的老坑。
+   *
+   * 现在：凡本次「数与基线不一致」的那几支，记完账**就地用新基线重跑**（不重跑全套），
+   * 每轮记账，最多 3 轮；还晃就如实说，不假装稳定。
+   */
+  let rounds = 0
+  for (;;) {
+    const shakey = unstable()
+    if (shakey.length === 0 || rounds >= 3) break
+    rounds += 1
+    say(`  收敛第 ${rounds} 轮：${shakey.map((r) => r.file).join('，')} 的数与基线不同，按新基线重跑这几支（有些断言要基线先对上才出现）`)
+    const onDisk = existsSync(BASELINES) ? JSON.parse(readFileSync(BASELINES, 'utf8')) : {}
+    const fresh = []
+    for (const r of shakey) {
+      const again = measure(r.file, r.what, onDisk)
+      showStep(again)
+      fresh.push(again)
+      const i = results.findIndex((x) => x.file === again.file)
+      if (i >= 0) results[i] = again
+    }
+    record(fresh)
+  }
+  const left = unstable()
+  if (rounds > 0)
+    say(
+      left.length === 0
+        ? `  已收敛（${rounds} 轮重跑）：基线与本轮实测逐支一致`
+        : `  ⚠ 重跑了 ${rounds} 轮仍有 ${left.length} 支在晃（${left.map((r) => r.file).join('，')}）——先查这几支为什么时多时少`,
+    )
 }
+
+// 收敛轮会换掉个别条目，报表与判决都按最终结果重算一遍（用收敛前的数去下结论是另一种假绿）
+bad = results.filter((r) => !r.ok)
+regressed = results.filter((r) => r.base !== undefined && r.pass < r.base)
+grown = results.filter((r) => r.base !== undefined && r.pass > r.base)
 
 try {
   rmSync(home, { recursive: true, force: true, maxRetries: 5 })

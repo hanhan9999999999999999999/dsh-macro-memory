@@ -14,11 +14,25 @@
  * 用法：node verify.mjs
  */
 import { registerHooks } from 'node:module'
-import { readFileSync, writeFileSync, mkdtempSync, readdirSync, existsSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdtempSync, readdirSync, existsSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { root } from './tools/_root.mjs'
+
+/**
+ * [0.9.3] 跨插件措辞判据清单的条数。
+ *
+ * 原来散在十几处断言里写成字面量 45，每加一条清单项就要手改一遍——0.9.3 加 fixDebt 时
+ * 一口气红了 23 处。现在只在一处按 expectIds 的实测长度赋值，其余地方引用它。
+ */
+let CONTRACT_LIST_SIZE = 0
+
+// 0.6.74：里程碑搬到 docs/CHANGELOG.md（README 只留产品页）。逐版「文档在位」判据照旧，
+// 但读面改成 README + CHANGELOG 的并集——文案落在哪一份都算在位；判据认话在不在，不认文件位置。
+const DOC_TEXT = ['README.md', 'docs/CHANGELOG.md']
+  .map((f) => readFileSync(new URL('./' + f, import.meta.url), 'utf8'))
+  .join('\n')
 const noop = () => {}
 // [0.3.0] 版本下限不许把主版本写死：`v[0] === 0 && v[1] === 2 && v[2] >= N` 这种写法
 // 在 0.3.0 会整片假红（47 条），而它想说的只是「不早于 0.2.N」。主版本更高一律算过。
@@ -30,10 +44,21 @@ const verAtLeast = (v, maj, min, pat) =>
 // 以后只改 package.json + lib/index.js + README，判据一处都不用动。
 const PKG_VERSION = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version
 const VERSION_LITERAL = `export const version = '${PKG_VERSION}'`
+// [0.6.8] 支数地板：只许加、不许减（PLAN §12 #6）。
+// 支数每一版都在动，写成 `===` 就是「每加一支红一次、还得手工改两处文档」；
+// 写成 `>=` 之后，减一支（删套件 / 忘了注册）立刻红，加一支不必动这里。
+// 抬地板是一次明确的承诺动作，与「今天恰好几支」分开记——实际支数由 check-all 汇总对账。
+// 0.6.8 起 = 37（0.6.8 新增 tools/probe-monotone.mjs）；0.6.10 起 = 39（加 probe-rigor / probe-signature）；
+// 0.6.11 起 = 40（加 probe-verbatim）；0.6.12 起 = 41（加 probe-order）；0.6.13 仍 41（预算同批探针）；
+// 0.6.14 起 = 42（加 probe-hotpath）；0.6.15 起 = 43（加 probe-cover）；0.6.16 起 = 44（加 probe-score）；
+// 0.6.17 起 = 45（加 probe-hydrate）；0.6.18 起 = 46（加 probe-cand）；0.6.19 起 = 47（加 probe-band）；0.6.20 起 = 48（加 probe-sigrow）；0.6.21 起 = 49（加 probe-lex）；0.6.22 起 = 50（加 probe-cold）。
+const SUITE_FLOOR = 50
 let failures = 0
+let passes = 0
 function check(label, ok, extra) {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${extra === undefined ? '' : '  ' + extra}`)
   if (!ok) failures++
+  else passes++
 }
 
 // ── A. 宿主侧 ───────────────────────────────────────────────────────────────
@@ -452,7 +477,7 @@ function makeHostCtx() {
   const posInspect = all.indexOf("'tools/probe-graph.mjs'")
   check('一键: doctor 排在最后', posDoctor > posInspect && posDoctor > 0)
   // 沙箱下 Node 的 stdio:'pipe' 会 EPERM，所以子进程输出必须走文件 fd
-  check('一键: 子进程输出走 fd 不用管道', /stdio: \['ignore', fd, fd\]/.test(all) && !all.includes("stdio: 'pipe'"))
+  check('一键: 子进程输出走 fd 不用管道（stdout / stderr 各一个文件）', /stdio: \['ignore', fd, fdErr\]/.test(all) && !all.includes("stdio: 'pipe'"))
   check('一键: 给机器读的 --json 与筛选 --only', all.includes("flag('json')") && all.includes("opt('only')"))
   check('一键: 只读（不调 build）', !all.includes('build.mjs'))
   check('一键: README 有出处', readFileSync(join(root, 'docs', 'INTERNAL.md'), 'utf8').includes('node tools/check-all.mjs'))
@@ -548,7 +573,15 @@ function makeHostCtx() {
   if (existsSync(manifestPath)) {
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
     const listed = Array.isArray(manifest.vendors) ? manifest.vendors : []
-    check('账本: 两个 vendor 都记了', listed.length === 2, listed.map((v) => v.name).join(','))
+    // 0.8.1：账本从「两个子插件」扩到「两个子插件 + 两个自带 peer 包」。
+    // 判据按名字核对而不是数长度——哪天再 vendor 一个包进来，这条不该假装没变化，
+    // 但也不该因为「数量不是 2」就红；真正的护栏是下面「doctor 反向核对未记账目录」。
+    const wantVendors = ['meow-memory', 'dsh-memory-nebula', '@deepseek-ai/schemastery', '@deepseek-ai/cosmokit']
+    check(
+      '账本: 四个 vendor 目录都记了（两引擎 + 自带 schemastery/cosmokit）',
+      wantVendors.every((n) => listed.some((v) => v.name === n)),
+      listed.map((v) => v.name).join(','),
+    )
     const fields = ['dir', 'name', 'version', 'files', 'bytes', 'sha256']
     const bad = listed.filter((v) => fields.some((f) => v[f] === undefined || v[f] === null))
     check('账本: 每条都有 dir/name/version/files/bytes/sha256', listed.length > 0 && bad.length === 0, bad.map((v) => v.dir).join(','))
@@ -571,12 +604,32 @@ function makeHostCtx() {
 {
   const checkAll = readFileSync(join(root, 'tools', 'check-all.mjs'), 'utf8')
   const doctorSrc = readFileSync(join(root, 'tools', 'doctor.mjs'), 'utf8')
-  check('基线: check-all 会数断言条数', /const countPass = \(text\) =>/.test(checkAll) && checkAll.includes('/^PASS/gm'))
-  check('基线: 读 tools/baselines.json', checkAll.includes("'baselines.json'") && checkAll.includes('baselines.counts'))
+  // 0.17.0 · W3 收口：`WARN` 也算一条断言。以前只数 `^PASS`，于是 doctor 的「假现场①」在带记忆的树上
+  // 打 PASS、在仓库自带空库上打 WARN，同一份代码两棵树数出 170 / 169 两个数，基线记哪个都要让另一棵树
+  // 报「断言数回退」。判据改成数 `^(?:PASS|WARN)`，并要注释里写明「WARN 是跑过的断言」，防止有人把它删回去。
+  check(
+    '基线: check-all 会数断言条数（PASS 与 WARN 都算，条数才不随库里有几条漂）',
+    /const countPass = \(text\) =>/.test(checkAll) &&
+      checkAll.includes('/^(?:PASS|WARN)/gm') &&
+      checkAll.includes('本来就是一条'),
+  )
+  check('基线: 读 tools/baselines.json', checkAll.includes("'baselines.json'") && checkAll.includes('const base = bl.counts?.[file]'))
   check('基线: 掉了判红（regressed 参与退出码）', /r\.pass < r\.base/.test(checkAll) && /process\.exit\(verdict \? 0 : 1\)/.test(checkAll))
   check('基线: 多了只提醒不判红', /r\.pass > r\.base/.test(checkAll) && checkAll.includes('确认后 --update-baselines'))
   check('基线: --update-baselines 写盘', checkAll.includes("flag('update-baselines')") && checkAll.includes('writeFileSync(') && checkAll.includes('BASELINES'))
-  check('基线: --only 时合并旧账不写残', checkAll.includes('...(baselines.counts ?? {})'))
+  check('基线: --only 时合并旧账不写残', checkAll.includes('...(onDisk.counts ?? {})'))
+  check(
+    '基线: --update-baselines 记完会收敛（数与基线不同就地重跑，最多 3 轮）',
+    /const unstable = \(\) => results\.filter/.test(checkAll) && /rounds >= 3/.test(checkAll) && checkAll.includes('已收敛（${rounds} 轮重跑）'),
+  )
+  check(
+    '基线: 收敛不了就说在晃，不假装稳',
+    checkAll.includes('支在晃') && checkAll.includes('按新基线重跑这几支'),
+  )
+  check(
+    '基线: 红的那一支不记账（FAIL 那一路少走一段，条数不可信）',
+    /if \(!r\.ok\) \{\s*\n\s*skipped\.push\(r\.file\)/.test(checkAll) && checkAll.includes('条数不可信，保留旧账'),
+  )
 
   const basePath = join(root, 'tools', 'baselines.json')
   check('基线: tools/baselines.json 在', existsSync(basePath))
@@ -628,7 +681,7 @@ function makeHostCtx() {
 {
   const checkAll = readFileSync(join(root, 'tools', 'check-all.mjs'), 'utf8')
   check('漂移: 阈值与噪声下限都有名字', /const SLOW_FACTOR = 1\.5/.test(checkAll) && /const SLOW_FLOOR_MS = 1_000/.test(checkAll))
-  check('漂移: 拿基线 ms 比', checkAll.includes('const lastMs = baselines.ms?.[file]') && checkAll.includes('ms > lastMs * SLOW_FACTOR'))
+  check('漂移: 拿基线 ms 比', checkAll.includes('const lastMs = bl.ms?.[file]') && checkAll.includes('ms > lastMs * SLOW_FACTOR'))
   check(
     '漂移: 太快的与超时的都不参与',
     checkAll.includes('ms >= SLOW_FLOOR_MS') && checkAll.includes('!timedOut && Number.isInteger(lastMs)'),
@@ -674,9 +727,11 @@ function makeHostCtx() {
     ),
   )
 
-  // 路径唯一出处：整个 lib 只有 store.js 读 DSH_HOME
-  const homeReaders = [...src.entries()].filter(([, t]) => t.includes('process.env.DSH_HOME')).map(([f]) => f)
-  check('存储: 只有 store.js 读 DSH_HOME', homeReaders.length === 1 && homeReaders[0] === 'lib/macro/store.js', homeReaders.join(','))
+  // 路径唯一出处：整个 lib 只有 platform.js 真读 DSH_HOME（0.7.0 起 store 经它推宏目录）。
+  // 判据认「取值」不认「提到」：注释里的 `$DSH_HOME/macro-memory` 是文档，不是第二处读环境。
+  const HOME_READ = /env\??\.DSH_HOME|process\.env\[["']DSH_HOME["']\]/
+  const homeReaders = [...src.entries()].filter(([, t]) => HOME_READ.test(t)).map(([f]) => f)
+  check('存储: 只有 platform.js 读 DSH_HOME', homeReaders.length === 1 && homeReaders[0] === 'lib/macro/platform.js', homeReaders.join(',') || '没人读 DSH_HOME')
 
   // jsonl 解析唯一出处：逐行 JSON.parse 只允许出现在 store.js
   const lineParsers = [...src.entries()].filter(([, t]) => /JSON\.parse\(line\)/.test(t)).map(([f]) => f)
@@ -721,7 +776,7 @@ function makeHostCtx() {
   check('动作表: 每行都有名字（call/graph 或 local 分支）', (() => {
     const body = adminSrc.slice(adminSrc.indexOf('export const ACTIONS'), adminSrc.indexOf('function guardIngest'))
     const rows = [...body.matchAll(/^\s{2}(\w+): \{([^}]*)\}/gm)]
-    return rows.length === 9 && rows.every(([, , spec]) => /kind: '(call|graph|local)'/.test(spec))
+    return rows.length === 13 && rows.every(([, , spec]) => /kind: '(call|graph|local)'/.test(spec))
   })())
   // ingest 的运行时守卫还在（schema 收不住必填）
   check('动作表: ingest 仍守 provider/items', adminSrc.includes('action="ingest" 需要 provider') && adminSrc.includes('action="ingest" 需要 items'))
@@ -815,7 +870,7 @@ function makeHostCtx() {
   // 2) 名字只有一份：动作表的 label，八行都要有且两两不同
   const table = adminSrc.slice(adminSrc.indexOf('export const ACTIONS'), adminSrc.indexOf('export const PANEL_SUMMARY'))
   const rowLabels = [...table.matchAll(/label: '([^']+)'/g)].map((m) => m[1])
-  check('口径: 九个面板名都在动作表里', rowLabels.length === 9 && new Set(rowLabels).size === 9, rowLabels.join('/'))
+  check('口径: 十三个面板名都在动作表里', rowLabels.length === 13 && new Set(rowLabels).size === 13, rowLabels.join('/'))
   // 3) 三种 kind 走同一个 wrap：正文原样、抬头统一
   check('口径: 三种 kind 都过同一个 wrap', /const wrap = \(spec, \{ body, note \}\) => \{[\s\S]{0,400}?return panelText\(spec\.label, body, note\)\n      \}/.test(adminSrc) && (adminSrc.match(/wrap\(spec, /g) ?? []).length === 3)
   check('口径: 手册那行明确豁免（wrap: false + 理由）', /guide: \{ kind: 'local', label: '完整手册'[^}]*wrap: false \}/.test(adminSrc) && adminSrc.includes('唯一豁免'))
@@ -827,7 +882,7 @@ function makeHostCtx() {
   check('口径: 条数默认值只写在表里', /defaultLimit: 200/.test(adminSrc) && /defaultLimit: 20/.test(adminSrc) && !/\? 200 :/.test(adminSrc) && !/\? 20 :/.test(adminSrc))
   check('口径: 默认值读取只有 limitOf 一条路径', /export function limitOf/.test(panelSrc) && /limitOf\(ACTIONS\.(cost|links), args\)/.test(adminSrc))
   // 7) 参数说明与实际读参数的落点对得上（limit 以前漏了 links）
-  check('口径: limit 的说明包含了真正会用它的面板', adminSrc.includes('action=hygiene/cost/dream/links 的条数'))
+  check('口径: limit 的说明包含了真正会用它的面板', adminSrc.includes('action=hygiene/cost/dream/links/inject/budget/suspect 的条数'))
   // 9) 抬头是契约，不是排版：剥抬头的函数只有一份，按行读数据的探针必须用它
   const graphProbe = read(join('tools', 'probe-graph.mjs'))
   check('口径: 按行读正文的探针用 stripHead 剥抬头，不靠猜行号', /export function stripHead/.test(panelSrc) && graphProbe.includes('panelMod.stripHead(') && !/text\(await run\('memory_admin', \{ action: 'stats' \}\)\)\.split/.test(graphProbe))
@@ -835,7 +890,7 @@ function makeHostCtx() {
   check('口径: 成本账本的正文没被抬头顶掉', !costSrc.includes('# macro-memory 成本账本') && costSrc.includes('合计：入参'))
   // 9) 证据 + 文档出处
   const probe = read(join('tools', 'probe-fusion.mjs'))
-  check('口径: 探针实测八个抬头一致、手册豁免', probe.includes('L1 八个统计面板的抬头同一个样') && probe.includes('L3 手册不加抬头') && probe.includes('L5 条数上限有口径说明'))
+  check('口径: 探针实测十二个抬头一致、手册豁免', probe.includes('L1 十二个统计面板的抬头同一个样') && probe.includes('L3 手册不加抬头') && probe.includes('L5 条数上限有口径说明'))
   check('口径: README 有出处与 0.2.25', readme.includes('panel.js') && readme.includes('0.2.25'))
   check('口径: DESIGN 记了抬头与豁免', design.includes('抬头') && design.includes('为什么手册不加抬头') && design.includes('wrap: false'))
 }
@@ -907,8 +962,12 @@ function makeHostCtx() {
   check('根: 没有脚本用 import.meta.dirname 自己往上一层摸', viaMeta.length === 0, viaMeta.join(', '))
 
   // 3) 被 check-all 点名的那几支，凡是要读本仓文件的，一律从 _root.mjs 取。
-  //    两支例外有明确理由，写在表里而不是「漏了」：
-  //    probe-inject 只经相对 import 读 vendor；check-yaml 只读 DSH 安装与 profile。
+  //    五支例外有明确理由，写在表里而不是「漏了」：
+  //    probe-inject 只经相对 import 读 vendor；check-yaml 只读 DSH 安装与 profile；
+  //    probe-order（0.6.12）只经相对 import 取 bandize，不读仓内任何文件；
+  //    probe-hotpath（0.6.14）只经相对 import / `new URL(..., import.meta.url)` 取引擎，不拼仓内路径。
+  //    probe-cover（0.6.15）同样只经相对 import 与 import.meta.url 取引擎。
+  //    probe-score（0.6.16）也是：读引擎源码只用 `new URL(..., import.meta.url)`，不拼仓内路径。
   //    支数是知识：28 = 原 24 支 + 0.3.1 的 probe-mq（查询分解量尺）+ 0.4.0 的 probe-consolidate
   //    （写入端巩固量尺）、probe-hygiene（写入端通胀量尺）与 probe-supersede（自动取代量尺）。少一支说明有人从套件里
   //    摘了东西，多一支说明新加的判据没在基线里记账——两种都要在这里显形。
@@ -916,15 +975,27 @@ function makeHostCtx() {
   const NO_ROOT = {
     'tools/probe-inject.mjs': '只经相对 import 读 vendor，不拼仓内路径',
     'tools/check-yaml.mjs': '只读 DSH 安装与 profile，不读本仓',
+    'tools/probe-order.mjs': '只经相对 import 取 bandize（0.6.12），不读仓内任何文件',
+    'tools/probe-hotpath.mjs': '只经相对 import 与 import.meta.url 取引擎（0.6.14），不拼仓内路径',
+    'tools/probe-cover.mjs': '只经相对 import 与 import.meta.url 取引擎（0.6.15），不拼仓内路径',
+    'tools/probe-score.mjs': '只经相对 import 与 import.meta.url 取引擎（0.6.16），不拼仓内路径',
+    'tools/probe-hydrate.mjs': '只经相对 import 与 import.meta.url 取引擎（0.6.17），不拼仓内路径',
+    'tools/probe-cand.mjs': '只经相对 import 与 import.meta.url 取引擎（0.6.18），不拼仓内路径',
+    'tools/probe-band.mjs': '只经相对 import 与 import.meta.url 取引擎（0.6.19），不拼仓内路径',
+  'tools/probe-sigrow.mjs': '只经相对 import 与 import.meta.url 取引擎（0.6.20），不拼仓内路径',
+  'tools/probe-lex.mjs': '只经相对 import 与 import.meta.url 取引擎（0.6.21），不拼仓内路径',
+  'tools/probe-cold.mjs': '只经相对 import 与 import.meta.url 取引擎（0.6.22），不拼仓内路径',
   }
   const needRoot = steps.filter((f) => !(f in NO_ROOT))
   const notImported = needRoot.filter((f) => !/from '[^']*_root\.mjs'/.test(read(f)))
   check(
     '根: check-all 里要读本仓的每一支都从 _root.mjs 取根',
-    // 31 = 原 24 支 + 0.3.1 的 probe-mq + 0.4.0 的 probe-consolidate、probe-hygiene、probe-supersede、probe-entity 与 probe-cooc
-    //      + 0.5.0 的 probe-adapt（换场景适应力量尺）
-    steps.length === 31 && notImported.length === 0 && Object.keys(NO_ROOT).every((f) => steps.includes(f)),
-    notImported.length ? notImported.join(', ') : `${needRoot.length} 支取根 / ${Object.keys(NO_ROOT).length} 支有理由例外`,
+    // 0.6.8 起这条不再钉精确支数：支数每一版都在动，写成等值等于「每加一支就红一次」，
+    // 而红一次就要人手工改两处文档——那不是判据，是维护债（PLAN §12 #6）。
+    // 现在守的是地板：只许加、不许减；地板抬一格是「这一版起承诺有这么多支」的动作，
+    // 与「今天恰好几支」分开记。实际支数由 check-all 的汇总与基线对账负责。
+    steps.length >= SUITE_FLOOR && notImported.length === 0 && Object.keys(NO_ROOT).every((f) => steps.includes(f)),
+    notImported.length ? notImported.join(', ') : `${steps.length} 支（地板 ${SUITE_FLOOR}）/ ${needRoot.length} 支取根 / ${Object.keys(NO_ROOT).length} 支有理由例外`,
   )
   // 例外表不能成为逃逸口：被豁免的那支必须真的不碰 root
   const faked = Object.keys(NO_ROOT).filter((f) => /join\(root,/.test(srcOf(f.split('/').pop())))
@@ -934,7 +1005,10 @@ function makeHostCtx() {
   //    只看代码行不看注释——注释里恰好写着反例（"以前这里写 cwd: root"），
   //    拿整段文本判真假会被自己的说明文绊倒（0.2.23 栽过一次）。
   const optLines = checkAll.split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*|\*\/)/.test(l))
-  const neutral = optLines.some((l) => l.includes('cwd: neutralCwd'))
+  // 0.22.4 起每一支各有自己的空目录（stepCwd = newCwd()），跨支不再共享——
+// 判据仍要求「cwd 是 tmpdir 下的 mkdtemp 目录，不是 root、不是仓库」。
+const neutral = optLines.some((l) => l.includes('cwd: neutralCwd') || /cwd:\s*stepCwd\b/.test(l))
+  && (checkAll.includes("mkdtempSync(join(tmpdir(), 'macro-cwd-')") || checkAll.includes("mkdtempSync(join(tmpdir(), 'macro-neutral-cwd-')"))
   const stillRoot = optLines.some((l) => /cwd:\s*root\b/.test(l))
   check(
     '根: check-all 用中性 cwd 跑每一支（不替被检查者补环境）',
@@ -1096,8 +1170,13 @@ function makeHostCtx() {
     'read-neighbor-gap',
     'link-args-drop',
   ]
+  // 清单条数只在这里说一次：散在各处的 45 全部引用它（0.9.3 加 fixDebt 时就吃过手抄的苦头）。
+  // 口径是「清单实测出来的条数」，不是 expectIds 的长度——两者相等由下一条断言负责。
+  CONTRACT_LIST_SIZE = list27.length
+  // 条数原来是手抄的；0.9.3 起统一按 expectIds 的实测长度说，
+  // 免得每加一条清单项就要手改十几处文案（数字由事实拼出来，不靠手抄）。
   check(
-    '契约: 措辞判据清单就是这四十五条，且 id 不重复',
+    `契约: 措辞判据清单就是这 ${expectIds.length} 条，且 id 不重复`,
     new Set(list27.map((c) => c.id)).size === list27.length &&
       list27.length === expectIds.length &&
       expectIds.every((id) => list27.some((c) => c.id === id)),
@@ -2768,7 +2847,7 @@ function makeHostCtx() {
   const unesc48 = (s) => s.replace(/\\u([0-9A-Fa-f]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
   check(
     'search: 没给 level 的零命中老话在（0.2.168 起默认范围含 user：fact/lesson/topic/rules/user，点名的只剩 soul 与 project）',
-    /hits\.length === 0 && !explicitLevels && !statusDead(?: && !gate\.fired)? \? `\$\{BASE_NOTE\}/.test(meowIndex48) &&
+    /const (?:plain|plainNote) = hits\.length === 0 && !explicitLevels && !statusDead(?: && !gate\.fired)?\s*\?\s*`\$\{BASE_NOTE\}/.test(meowIndex48) &&
       unesc48(meowIndex48).includes('本次零命中：默认检索范围是 fact/lesson/topic/rules/user') &&
       unesc48(meowIndex48).includes('soul 与 project 层不参与关键词检索'),
     '原有默认支',
@@ -2793,7 +2872,7 @@ function makeHostCtx() {
       fusion48.includes('AH2 层名一个都不认识时说「这次一条都没查」') &&
       fusion48.includes('AH3 部分层名不认识时点名') &&
       fusion48.includes('AH4 显式限定层却零命中时说') &&
-      fusion48.includes('AH5 没给 level 时仍是原来那句') &&
+      fusion48.includes('AH5 没给 level 时说') &&
       fusion48.includes('AH6 子插件一个字都不给时'),
     'probe-fusion',
   )
@@ -3062,12 +3141,13 @@ function makeHostCtx() {
     '三常量',
   )
   check(
-    'link: 归一函数回四种 kind，而不是 id / null 两态',
+    'link: 归一函数回五种 kind（含 0.18.0 的 gone），而不是 id / null 两态',
     flowSrc51.includes('async function resolveIdDetail(') &&
       flowSrc51.includes("return { kind: 'missing', id: ''") &&
       flowSrc51.includes("kind: 'unavailable'") &&
       flowSrc51.includes("kind: 'ambiguous'") &&
-      flowSrc51.includes("return { kind: 'ok', id: v.id }"),
+      flowSrc51.includes("kind: 'gone'") &&
+      flowSrc51.includes("kind: 'ok', id: v.id"),
     'resolveIdDetail',
   )
   check(
@@ -3078,8 +3158,8 @@ function makeHostCtx() {
     'resolveId 兼容壳',
   )
   check(
-    'link: memory_link 的 a/b 也走三分支，旧那句「找不到这条记忆」已经消失',
-    linkDefSrc51.includes('flow.resolveIdDetail(args.a, exec)') &&
+    'link: memory_link 的 a/b 也走三分支（0.18.0 起带 fresh 现查 status），旧那句「找不到这条记忆」已经消失',
+    linkDefSrc51.includes('flow.resolveIdDetail(args.a, exec, { fresh: true })') &&
       linkDefSrc51.includes('星图连线这次没做：') &&
       linkDefSrc51.includes('这不是「这条记忆不存在」') &&
       !linkDefSrc51.includes('找不到这条记忆'),
@@ -3131,7 +3211,7 @@ function makeHostCtx() {
     'READ_AMBIGUOUS_MARK',
   )
   check(
-    'link: 判据清单里有 link-resolve-three，且整张清单仍全绿（四十五条）',
+    'link: 判据清单里有 link-resolve-three，且整张清单仍全绿（条数跟着 CONTRACT_LIST_SIZE 走）',
     (() => {
       const list = criteria51.contractChecklist({
         contractSrc: readFileSync(join(root, 'lib/macro', 'contract.js'), 'utf8'),
@@ -3155,7 +3235,7 @@ function makeHostCtx() {
         meowIndexSrc: readFileSync(join(root, 'vendor', 'meow-memory', 'lib', 'index.js'), 'utf8'),
       })
       const mine = list.find((c) => c.id === 'link-resolve-three')
-      return list.length === 45 && mine?.ok === true && list.every((c) => c.ok)
+      return list.length === CONTRACT_LIST_SIZE && mine?.ok === true && list.every((c) => c.ok)
     })(),
     '判据清单',
   )
@@ -3267,7 +3347,7 @@ function makeHostCtx() {
         meowIndexSrc: readFileSync(join(root, 'vendor', 'meow-memory', 'lib', 'index.js'), 'utf8'),
       })
       const mine = list.find((c) => c.id === 'store-fail-visible')
-      return list.length === 45 && mine?.ok === true && list.every((c) => c.ok)
+      return list.length === CONTRACT_LIST_SIZE && mine?.ok === true && list.every((c) => c.ok)
     })(),
     'store-fail-visible',
   )
@@ -3321,7 +3401,7 @@ function makeHostCtx() {
   )
   check(
     'search: 状态值全错时不许再报「本次零命中：默认检索范围…」（两件事别混）',
-    /const plain = hits\.length === 0 && !explicitLevels && !statusDead(?: && !gate\.fired)? \?/.test(meow56),
+    /const (?:plain|plainNote) = hits\.length === 0 && !explicitLevels && !statusDead(?: && !gate\.fired)?\s*\?/.test(meow56),
     'plain',
   )
   check(
@@ -3345,7 +3425,7 @@ function makeHostCtx() {
     'note',
   )
   check(
-    'search: 判据清单里 45 条含 vendor-search-param，且这条会红（自测过）',
+    'search: 判据清单里含 vendor-search-param，且这条会红（自测过）',
     (() => {
       const list = criteria56.contractChecklist({
         contractSrc: readFileSync(join(root, 'lib/macro', 'contract.js'), 'utf8'),
@@ -3369,7 +3449,7 @@ function makeHostCtx() {
         meowIndexSrc: meow56,
       })
       const mine = list.find((c) => c.id === 'vendor-search-param')
-      return list.length === 45 && mine?.ok === true && list.every((c) => c.ok)
+      return list.length === CONTRACT_LIST_SIZE && mine?.ok === true && list.every((c) => c.ok)
     })(),
     'vendor-search-param',
   )
@@ -3450,7 +3530,7 @@ function makeHostCtx() {
     'bridge',
   )
   check(
-    'param: 判据清单里 45 条含 vendor-param-zero，且这条会红（自测过）',
+    'param: 判据清单里含 vendor-param-zero，且这条会红（自测过）',
     (() => {
       const list = criteria57.contractChecklist({
         contractSrc: readFileSync(join(root, 'lib/macro', 'contract.js'), 'utf8'),
@@ -3474,7 +3554,7 @@ function makeHostCtx() {
         meowIndexSrc: readFileSync(join(root, 'vendor', 'meow-memory', 'lib', 'index.js'), 'utf8'),
       })
       const mine = list.find((c) => c.id === 'vendor-param-zero')
-      return list.length === 45 && mine?.ok === true && list.every((c) => c.ok)
+      return list.length === CONTRACT_LIST_SIZE && mine?.ok === true && list.every((c) => c.ok)
     })(),
     'vendor-param-zero',
   )
@@ -3511,7 +3591,7 @@ function makeHostCtx() {
   )
   check(
     'search: 模式名不合法时一句都不查（先挡住，再谈检索）',
-    /const mode = modeOf\(args\)[\s\S]{0,400}?if \(mode\.bad\) return badModeText\(mode\)[\s\S]{0,600}?const text = await runSearch\(flow, args, exec, flags, budget(?:, config)?\)/.test(
+    /const mode = modeOf\(args\)[\s\S]{0,400}?if \(mode\.bad\) return badModeText\(mode\)[\s\S]{0,600}?const text = await runSearch\(flow, args, exec, flags, budget(?:, config)?(?:, shorten)?(?:, \{ config, meowDir \})?\)/.test(
       searchSrc,
     ),
     'badMode',
@@ -3534,7 +3614,7 @@ function makeHostCtx() {
   )
   check(
     'search: 尾注与成本账都在薄壳里各拼一次（十几个出口不必各写一遍）',
-    /const notes = modeNotes\(mode\.name, args, flags\)\s*\n\s*const body = notes\.length > 0 \? `\$\{text\}\\n\\n\$\{notes\.join\('\\n'\)\}` : text\s*\n\s*return costTail\(body, \{ budget, flags \}\)/.test(
+    /const notes = modeNotes\(mode\.name, args, flags\)\s*\n\s*let body = notes\.length > 0 \? `\$\{text\}\\n\\n\$\{notes\.join\('\\n'\)\}` : text[\s\S]{0,400}?return costTail\(body, \{ budget, flags \}\)/.test(
       searchSrc,
     ),
     'wrapper',
@@ -3542,11 +3622,11 @@ function makeHostCtx() {
   check(
     'search: 老的「不认识就当 local」写法一行都不剩（注释里提一句可以，代码里不行）',
     !/^\s*const mode = String\(args\.mode/m.test(searchSrc) &&
-      /async function runSearch\(flow, args, exec, flags = \{\}, budget = \{ value: null, note: '' \}(?:, mqConfig = \{\})?\)/.test(searchSrc),
+      /(?:async function runSearch\(flow, args, exec, flags = \{\}, budget = \{ value: null, note: '' \}(?:, mqConfig = \{\})?(?:, shorten = null)?(?:, topicCtx = null)?\)[\s\S]{0,400}?async function runSearchCore\(flow, args, exec, flags = \{\}, budget = \{ value: null, note: '' \}(?:, mqConfig = \{\})?(?:, shorten = null)?\))/.test(searchSrc),
     'legacy',
   )
   check(
-    'search: 判据清单里 45 条含 search-mode-whitelist，且这条会红（自测过）',
+    'search: 判据清单里含 search-mode-whitelist，且这条会红（自测过）',
     (() => {
       const list = criteria58.contractChecklist({
         contractSrc: readFileSync(join(root, 'lib/macro', 'contract.js'), 'utf8'),
@@ -3570,7 +3650,7 @@ function makeHostCtx() {
         meowIndexSrc: readFileSync(join(root, 'vendor', 'meow-memory', 'lib', 'index.js'), 'utf8'),
       })
       const mine = list.find((c) => c.id === 'search-mode-whitelist')
-      return list.length === 45 && mine?.ok === true && list.every((c) => c.ok)
+      return list.length === CONTRACT_LIST_SIZE && mine?.ok === true && list.every((c) => c.ok)
     })(),
     'search-mode-whitelist',
   )
@@ -3607,9 +3687,9 @@ function makeHostCtx() {
   )
   check(
     'mq: 配置真的接进了检索工具（不是只写在 schema 里）',
-    toolsSrcMq.includes('createSearch({ flow, config })') &&
-      searchSrcMq.includes('export function createSearch({ flow, config = {} })') &&
-      /const text = await runSearch\(flow, args, exec, flags, budget, config\)/.test(searchSrcMq),
+    toolsSrcMq.includes('createSearch({ flow, config, meowDir, rerankState })') &&
+      searchSrcMq.includes("export function createSearch({ flow, config = {}, meowDir = () => '.dsh-meow', rerankState = () => null })") &&
+      /const text = await runSearch\(flow, args, exec, flags, budget, config, shorten(?:, \{ config, meowDir \})?\)/.test(searchSrcMq),
     'plumbing',
   )
   check(
@@ -3694,8 +3774,8 @@ function makeHostCtx() {
   )
   check(
     'co: 配置真的接进了写入工具（不是只写在 schema 里）',
-    toolsSrcCo.includes('createRemember({ flow, config })') &&
-      rememberSrcCo.includes('export function createRemember({ flow, config = {} })') &&
+    toolsSrcCo.includes('createRemember({ flow, config, meowDir })') &&
+      rememberSrcCo.includes("export function createRemember({ flow, config = {}, meowDir = () => '.dsh-meow' })") &&
       /const mode = consolidateMode\(config\)/.test(rememberSrcCo),
     'plumbing',
   )
@@ -3882,7 +3962,7 @@ function makeHostCtx() {
       const kinds = m ? m[1].split(',').map((x) => x.trim().replace(/['"\s]/g, '')).filter(Boolean) : []
       const e = adminSrcHy.match(/kind: \{ type: 'string', enum: \[([^\]]*)\]/)
       const enums = e ? e[1].split(',').map((x) => x.trim().replace(/['"\s]/g, '')).filter(Boolean) : []
-      return kinds.length === 9 && enums.length === 9 && kinds.join(',') === enums.join(',')
+      const refs = /kind: \{ type: 'string', enum: HYGIENE_KINDS/.test(adminSrcHy); return kinds.length === 10 && (refs || (enums.length === 10 && kinds.join(',') === enums.join(',')))
     })(),
     'whitelist-sync',
   )
@@ -3916,7 +3996,7 @@ function makeHostCtx() {
   )
   check(
     'hy: 巩固抬头排在链与出处之前（读者先要知道「这是历史材料」，再看它从哪来）',
-    /const extras = \[consolidatedNote\(main\.value\?\.content\), prov, chain\]\.filter\(Boolean\)\.join\('\\n'\)/.test(readSrcHy),
+    /const extras = \[consolidatedNote\(main\.value\?\.content\), prov, chain, slot\]\.filter\(Boolean\)\.join\('\\n'\)/.test(readSrcHy),
     'banner-order',
   )
 }
@@ -4239,14 +4319,20 @@ function makeHostCtx() {
   )
   check(
     'as: 同 project 那层只认跨文档（本项目并集减掉自己）：同条内部的词对不重复计',
-    fMeowSrc.includes('const others = unionArr.filter((w) => !self.has(w));'),
+    (fMeowSrc.includes('const others = unionArr.filter((w) => !self.has(w));') ||
+      (fMeowSrc.includes('let onlySelf = true;') && fMeowSrc.includes('if (ws.indexOf(b) >= 0) continue;'))),
     'project-cross-doc',
   )
   check(
     'as: 三道门各在位：次数不够丢、条件概率太低丢、共享汉字降权',
     fMeowSrc.includes('if (c < COOC_MIN_COUNT) continue;') &&
       fMeowSrc.includes('if (ratio < COOC_MIN_RATIO) continue;') &&
-      fMeowSrc.includes('coocShareHan(a, b) ? Math.min(w, COOC_SHARE_HAN_W) : w'),
+      // [0.6.23] 共享汉字判据按词对记忆一次（hanMemo）；[0.6.26] 记忆表换成词号下标数组、
+      // 两层都在进入 b 循环前把 a 那一行提到外面（hanRow / hanHas），降权基数仍由调用点给
+      fMeowSrc.includes('const hanMemo = [];') &&
+      fMeowSrc.includes('got = coocShareHan(wById[a], wById[b]);') &&
+      fMeowSrc.includes('hanHas(rowH, a, b) ? Math.min(w, COOC_SHARE_HAN_W) : w') &&
+      fMeowSrc.includes('hanHas(rowH, a, b) ? Math.min(COOC_W_PROJ, COOC_SHARE_HAN_W) : COOC_W_PROJ'),
     'gates',
   )
   check(
@@ -4258,7 +4344,8 @@ function makeHostCtx() {
   )
   check(
     'as: 扩出来的词合流在同一个出口：手工表在前、共现表在后，一共最多 6 个（名额按碎片算）',
-    fMeowSrc.includes('function synExpandOf(qTerms, df, n, cooc, forms)') &&
+    (fMeowSrc.includes('function synExpandOf(qTerms, df, n, cooc, forms)') ||
+      fMeowSrc.includes('function synExpandOf(qTerms, df, n, cooc, forms, extra)')) &&
       fMeowSrc.includes('.slice(0, SYN_MAX_PER_TERM)') &&
       fMeowSrc.includes('for (const a of map.get(t) ?? []) push(use, a);'),
     'merge',
@@ -4324,8 +4411,8 @@ function makeHostCtx() {
   const contract59 = await import(pathToFileURL(join(root, 'lib', 'macro', 'contract.js')).href)
   const fusionSrc59 = readFileSync(join(root, 'tools', 'probe-fusion.mjs'), 'utf8')
   check(
-    'link: 动作名先归一（trim + 小写）再判白名单，空值算没给',
-    linkSrc59.includes("const LINK_ACTIONS = ['link', 'unlink', 'mute', 'unmute', 'path']") &&
+    'link: 动作名先归一（trim + 小写）再判白名单，空值算没给（0.9.3 起白名单多一个 fixDebt）',
+    linkSrc59.includes("const LINK_ACTIONS = ['link', 'unlink', 'mute', 'unmute', 'path', 'fixDebt']") &&
       /function linkActionOf\(args\)/.test(linkSrc59) &&
       /raw\.trim\(\)\.toLowerCase\(\)/.test(linkSrc59) &&
       /name, bad: !LINK_ACTIONS\.includes\(name\), missing: false, raw: String\(raw\)/.test(linkSrc59) &&
@@ -4336,7 +4423,7 @@ function makeHostCtx() {
     'link: 动作名写错时说清给的是什么、只认哪五个、星图和记忆都没动',
     linkSrc59.includes('action 给的是「${act.raw}」') &&
       linkSrc59.includes('只认 ${list}（大小写不敏感') &&
-      linkSrc59.includes("const list = 'link / unlink / mute / unmute / path'") &&
+      linkSrc59.includes("const list = 'link / unlink / mute / unmute / path / fixDebt'") &&
       linkSrc59.includes('星图和记忆都没动') &&
       linkSrc59.includes('解释两条记忆之间的证据链用 path'),
     'badActionText',
@@ -4361,7 +4448,7 @@ function makeHostCtx() {
     'link: 参数给错动作要带尾注（maxHops 只 path 用、note 只 link/mute 存），且只在薄壳里拼一次',
     linkSrc59.includes('maxHops 只在 path 这个动作生效') &&
       linkSrc59.includes('note 只有 link / mute 会存下来') &&
-      /const notes = linkNotes\(act\.name, args\)/.test(linkSrc59) &&
+      /const notes = \[\.\.\.linkNotes\(act\.name, args\), \.\.\.batch\.notes\]/.test(linkSrc59) &&
       /notes\.length > 0 \? `\$\{text\}\\n\\n\$\{notes\.join\('\\n'\)\}` : text/.test(linkSrc59),
     'linkNotes',
   )
@@ -4371,7 +4458,7 @@ function makeHostCtx() {
     'legacy',
   )
   check(
-    'link: 判据清单里 45 条含 link-action-and-ends，且这条会红（自测过）',
+    'link: 判据清单里含 link-action-and-ends，且这条会红（自测过）',
     (() => {
       const list = criteria59.contractChecklist({
         contractSrc: readFileSync(join(root, 'lib/macro', 'contract.js'), 'utf8'),
@@ -4395,7 +4482,7 @@ function makeHostCtx() {
         meowIndexSrc: readFileSync(join(root, 'vendor', 'meow-memory', 'lib', 'index.js'), 'utf8'),
       })
       const mine = list.find((c) => c.id === 'link-action-and-ends')
-      return list.length === 45 && mine?.ok === true && list.every((c) => c.ok)
+      return list.length === CONTRACT_LIST_SIZE && mine?.ok === true && list.every((c) => c.ok)
     })(),
     'link-action-and-ends',
     'admin-limit-zero',
@@ -4553,7 +4640,7 @@ function makeHostCtx() {
     meowIndexSrc: read61(join('vendor', 'meow-memory', 'lib', 'index.js')),
   })
   const mine61 = list61.find((c) => c.id === 'admin-limit-zero')
-  check('limit: 判据清单里有 admin-limit-zero，且整张清单仍全绿（四十五条）', list61.length === 45 && mine61?.ok === true && list61.every((c) => c.ok), mine61?.detail ?? '缺这一条')
+  check('limit: 判据清单里有 admin-limit-zero，且整张清单仍全绿（条数跟着 CONTRACT_LIST_SIZE 走）', list61.length === CONTRACT_LIST_SIZE && mine61?.ok === true && list61.every((c) => c.ok), mine61?.detail ?? '缺这一条')
   const st61 = criteria61.selfTestContract()
   check('limit: 这条判据自测过能被打红（不是恒真）', st61.baseline.length === 0 && st61.survived.length === 0, `样板红 ${st61.baseline.join('/') || '无'} / 打不红 ${st61.survived.join('/') || '无'}`)
   check(
@@ -4629,8 +4716,8 @@ function makeHostCtx() {
   })
   const mine62 = list62.find((c) => c.id === 'read-neighbors-param')
   check(
-    'nb: 判据清单里有 read-neighbors-param，且整张清单仍全绿（四十五条）',
-    list62.length === 45 && mine62?.ok === true && list62.every((c) => c.ok),
+    'nb: 判据清单里有 read-neighbors-param，且整张清单仍全绿（条数跟着 CONTRACT_LIST_SIZE 走）',
+    list62.length === CONTRACT_LIST_SIZE && mine62?.ok === true && list62.every((c) => c.ok),
     mine62?.detail ?? '缺这一条',
   )
   const st62 = criteria62.selfTestContract()
@@ -4708,8 +4795,8 @@ function makeHostCtx() {
   })
   const mine63 = list63.find((c) => c.id === 'guide-budget-param')
   check(
-    'budget: 判据清单里有 guide-budget-param，且整张清单仍全绿（四十五条）',
-    list63.length === 45 && mine63?.ok === true && list63.every((c) => c.ok),
+    'budget: 判据清单里有 guide-budget-param，且整张清单仍全绿（条数跟着 CONTRACT_LIST_SIZE 走）',
+    list63.length === CONTRACT_LIST_SIZE && mine63?.ok === true && list63.every((c) => c.ok),
     mine63?.detail ?? '缺这一条',
   )
   const st63 = criteria63.selfTestContract()
@@ -4735,7 +4822,7 @@ function makeHostCtx() {
   const fusionSrc64 = readFileSync(join(root, 'tools', 'probe-fusion.mjs'), 'utf8')
   check(
     'hyg: 体检的类别按白名单守，不认识的当场说清「没跑」',
-    adminSrc64.includes("const HYGIENE_KINDS = ['dup', 'stale', 'thin', 'oversize', 'unread', 'orphan', 'selfecho', 'unused', 'inflate']") &&
+    adminSrc64.includes("const HYGIENE_KINDS = ['dup', 'stale', 'thin', 'oversize', 'unread', 'orphan', 'selfecho', 'unused', 'inflate', 'plainkw']") &&
       /function guardHygiene\(args\)/.test(adminSrc64) &&
       /const name = raw\.trim\(\)\.toLowerCase\(\)/.test(adminSrc64) &&
       adminSrc64.includes('if (!HYGIENE_KINDS.includes(name)) {') &&
@@ -4787,8 +4874,8 @@ function makeHostCtx() {
   })
   const mine64 = list64.find((c) => c.id === 'admin-hygiene-kind')
   check(
-    'hyg: 判据清单里有 admin-hygiene-kind，且整张清单仍全绿（四十五条）',
-    list64.length === 45 && mine64?.ok === true && list64.every((c) => c.ok),
+    'hyg: 判据清单里有 admin-hygiene-kind，且整张清单仍全绿（条数跟着 CONTRACT_LIST_SIZE 走）',
+    list64.length === CONTRACT_LIST_SIZE && mine64?.ok === true && list64.every((c) => c.ok),
     mine64?.detail ?? '缺这一条',
   )
   const st64 = criteria64.selfTestContract()
@@ -4867,8 +4954,8 @@ function makeHostCtx() {
   })
   const mine65 = list65.find((c) => c.id === 'search-limit-used-note')
   check(
-    'lim: 判据清单里有 search-limit-used-note，且整张清单仍全绿（四十五条）',
-    list65.length === 45 && mine65?.ok === true && list65.every((c) => c.ok),
+    'lim: 判据清单里有 search-limit-used-note，且整张清单仍全绿（条数跟着 CONTRACT_LIST_SIZE 走）',
+    list65.length === CONTRACT_LIST_SIZE && mine65?.ok === true && list65.every((c) => c.ok),
     mine65?.detail ?? '缺这一条',
   )
   const st65 = criteria65.selfTestContract()
@@ -4946,8 +5033,8 @@ function makeHostCtx() {
   })
   const mine66 = list66.find((c) => c.id === 'graph-fallback-param-note')
   check(
-    'fb: 判据清单里有 graph-fallback-param-note，且整张清单仍全绿（四十五条）',
-    list66.length === 45 && mine66?.ok === true && list66.every((c) => c.ok),
+    'fb: 判据清单里有 graph-fallback-param-note，且整张清单仍全绿（条数跟着 CONTRACT_LIST_SIZE 走）',
+    list66.length === CONTRACT_LIST_SIZE && mine66?.ok === true && list66.every((c) => c.ok),
     mine66?.detail ?? '缺这一条',
   )
   const st66 = criteria66.selfTestContract()
@@ -5031,8 +5118,8 @@ function makeHostCtx() {
   })
   const mine67 = list67.find((c) => c.id === 'similar-mode-param-note')
   check(
-    'sim: 判据清单里有 similar-mode-param-note，且整张清单仍全绿（四十五条）',
-    list67.length === 45 && mine67?.ok === true && list67.every((c) => c.ok),
+    'sim: 判据清单里有 similar-mode-param-note，且整张清单仍全绿（条数跟着 CONTRACT_LIST_SIZE 走）',
+    list67.length === CONTRACT_LIST_SIZE && mine67?.ok === true && list67.every((c) => c.ok),
     mine67?.detail ?? '缺这一条',
   )
   const st67 = criteria67.selfTestContract()
@@ -5117,8 +5204,8 @@ function makeHostCtx() {
   })
   const mine68 = list68.find((c) => c.id === 'panel-param-owner-note')
   check(
-    'pst: 判据清单里有 panel-param-owner-note，且整张清单仍全绿（四十五条）',
-    list68.length === 45 && mine68?.ok === true && list68.every((c) => c.ok),
+    'pst: 判据清单里有 panel-param-owner-note，且整张清单仍全绿（条数跟着 CONTRACT_LIST_SIZE 走）',
+    list68.length === CONTRACT_LIST_SIZE && mine68?.ok === true && list68.every((c) => c.ok),
     mine68?.detail ?? '缺这一条',
   )
   const st68 = criteria68.selfTestContract()
@@ -5198,8 +5285,8 @@ function makeHostCtx() {
     })
     const mine69 = list69.find((c) => c.id === 'search-id-memoryids-note')
     check(
-      'id/ids: 判据清单里有 search-id-memoryids-note，且整张清单仍全绿（四十五条）',
-      list69.length === 45 && mine69?.ok === true && list69.every((c) => c.ok),
+      'id/ids: 判据清单里有 search-id-memoryids-note，且整张清单仍全绿（条数跟着 CONTRACT_LIST_SIZE 走）',
+      list69.length === CONTRACT_LIST_SIZE && mine69?.ok === true && list69.every((c) => c.ok),
       mine69?.detail ?? '缺这一条',
     )
     const st69 = criteria69.selfTestContract()
@@ -5286,8 +5373,8 @@ function makeHostCtx() {
     })
     const mine70 = list70.find((c) => c.id === 'admin-card-detail')
     check(
-      'card: 判据清单里有 admin-card-detail，且整张清单仍全绿（四十五条）',
-      list70.length === 45 && mine70?.ok === true && list70.every((c) => c.ok),
+      'card: 判据清单里有 admin-card-detail，且整张清单仍全绿（条数跟着 CONTRACT_LIST_SIZE 走）',
+      list70.length === CONTRACT_LIST_SIZE && mine70?.ok === true && list70.every((c) => c.ok),
       mine70?.detail ?? '缺这一条',
     )
     const st70 = criteria70.selfTestContract()
@@ -5392,8 +5479,8 @@ function makeHostCtx() {
     })
     const mine71 = list71.find((c) => c.id === 'stats-hubs-cap')
     check(
-      'hubs: 判据清单里有 stats-hubs-cap，且整张清单仍全绿（四十五条）',
-      list71.length === 45 && mine71?.ok === true && list71.every((c) => c.ok),
+      'hubs: 判据清单里有 stats-hubs-cap，且整张清单仍全绿（条数跟着 CONTRACT_LIST_SIZE 走）',
+      list71.length === CONTRACT_LIST_SIZE && mine71?.ok === true && list71.every((c) => c.ok),
       mine71?.detail ?? '缺这一条',
     )
     const st71 = criteria71.selfTestContract()
@@ -5457,7 +5544,7 @@ function makeHostCtx() {
   const criteria72 = await import(pathToFileURL(join(root, 'tools', 'criteria.mjs')).href)
   const runtime72 = await import(pathToFileURL(join(root, 'lib', 'macro', 'contract.js')).href)
   check(
-    'miss: 判据清单里有 graph-miss-split，且整张清单仍全绿（四十五条）',
+    'miss: 判据清单里有 graph-miss-split，且整张清单仍全绿（条数跟着 CONTRACT_LIST_SIZE 走）',
     (() => {
       const list = criteria72.contractChecklist({
         contractSrc: readFileSync(join(root, 'lib', 'macro', 'contract.js'), 'utf8'),
@@ -5481,7 +5568,7 @@ function makeHostCtx() {
         meowIndexSrc: readFileSync(join(root, 'vendor', 'meow-memory', 'lib', 'index.js'), 'utf8'),
       })
       const mine = list.find((c) => c.id === 'graph-miss-split')
-      return list.length === 45 && mine?.ok === true && list.every((c) => c.ok)
+      return list.length === CONTRACT_LIST_SIZE && mine?.ok === true && list.every((c) => c.ok)
     })(),
     'graph-miss-split',
   )
@@ -5641,8 +5728,8 @@ function makeHostCtx() {
   })
   const mine74 = list74.find((c) => c.id === 'hygiene-count-ledger')
   check(
-    'hygiene: 判据清单里有 hygiene-count-ledger，且整张清单仍全绿（四十五条）',
-    list74.length === 45 && mine74?.ok === true && list74.every((c) => c.ok),
+    'hygiene: 判据清单里有 hygiene-count-ledger，且整张清单仍全绿（条数跟着 CONTRACT_LIST_SIZE 走）',
+    list74.length === CONTRACT_LIST_SIZE && mine74?.ok === true && list74.every((c) => c.ok),
     mine74?.detail ?? '缺这一条',
   )
   check(
@@ -5738,8 +5825,8 @@ function makeHostCtx() {
   })
   const mine75 = list75.find((c) => c.id === 'stats-hubs-cap')
   check(
-    'hubs: 判据清单里有 stats-hubs-cap，且整张清单仍全绿（四十五条）',
-    list75.length === 45 && mine75?.ok === true && list75.every((c) => c.ok),
+    'hubs: 判据清单里有 stats-hubs-cap，且整张清单仍全绿（条数跟着 CONTRACT_LIST_SIZE 走）',
+    list75.length === CONTRACT_LIST_SIZE && mine75?.ok === true && list75.every((c) => c.ok),
     mine75?.detail ?? '缺这一条',
   )
   const graphSrc75 = readFileSync(join(root, 'tools', 'probe-graph.mjs'), 'utf8')
@@ -5833,8 +5920,8 @@ function makeHostCtx() {
   })
   const mine76 = list76.find((c) => c.id === 'cost-scope-count')
   check(
-    'cost: 判据清单里有 cost-scope-count，且整张清单仍全绿（四十五条）',
-    list76.length === 45 && mine76?.ok === true && list76.every((c) => c.ok),
+    'cost: 判据清单里有 cost-scope-count，且整张清单仍全绿（条数跟着 CONTRACT_LIST_SIZE 走）',
+    list76.length === CONTRACT_LIST_SIZE && mine76?.ok === true && list76.every((c) => c.ok),
     mine76?.detail ?? '缺这一条',
   )
   const fusionSrc76 = readFileSync(join(root, 'tools', 'probe-fusion.mjs'), 'utf8')
@@ -5920,8 +6007,8 @@ function makeHostCtx() {
   })
   const mine77 = list77.find((c) => c.id === 'read-neighbor-gap')
   check(
-    'read: 判据清单里有 read-neighbor-gap，且整张清单仍全绿（四十五条）',
-    list77.length === 45 && mine77?.ok === true && list77.every((c) => c.ok),
+    'read: 判据清单里有 read-neighbor-gap，且整张清单仍全绿（条数跟着 CONTRACT_LIST_SIZE 走）',
+    list77.length === CONTRACT_LIST_SIZE && mine77?.ok === true && list77.every((c) => c.ok),
     mine77?.detail ?? '缺这一条',
   )
   const fusionSrc77 = readFileSync(join(root, 'tools', 'probe-fusion.mjs'), 'utf8')
@@ -6029,8 +6116,8 @@ function makeHostCtx() {
   })
   const mine78 = list78.find((c) => c.id === 'link-args-drop')
   check(
-    'link: 判据清单里有 link-args-drop，且整张清单仍全绿（四十五条）',
-    list78.length === 45 && mine78?.ok === true && list78.every((c) => c.ok),
+    'link: 判据清单里有 link-args-drop，且整张清单仍全绿（条数跟着 CONTRACT_LIST_SIZE 走）',
+    list78.length === CONTRACT_LIST_SIZE && mine78?.ok === true && list78.every((c) => c.ok),
     mine78?.detail ?? '缺这一条',
   )
   const fusionSrc78 = readFileSync(join(root, 'tools', 'probe-fusion.mjs'), 'utf8')
@@ -6392,11 +6479,25 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   // 0.2.170：疑问框架剥离在 explain 里要说清改过什么，整字面量 105,000 → 106,000（实测 105,156）。
   // 0.2.171：历史补录整段是三十行真逻辑，106,000 → 110,000（实测 108,705）；再涨就该拆工具。
   // 0.4.0 P4：星图加实体层 + 动态跳数（nebula_recall 多两个参数、回执多两行），110,000 → 112,000（实测 110,452）。
+  // 0.9.2 W1：分档可见，memory_search 的 render 多一个 bandTag 与一处拼接，112,000 → 116,000（实测 114,486）。schema 两项没抬。
+  // 0.9.2 W1 后半段：三种「不知道」，出口多三个 note 常量 + verdictOn 守卫 + 非枚举 _verdict，116,000 → 120,000（实测 118,355）。
+  // 0.17.0 W3：两把开关的消费侧（bandExpose / emptyGuard）在 render 里各多一段拼接，
+  //   120,000 → 122,000（实测 121,543，只加 ~1.5% 余量）。判据本体（emptyGuardFires）在工具外，不进这个数。
+  // 0.18.0 W4：memory_link 多一支 `gone`（path 版与普通版两句）与描述里一句「归档的不参与星图」，
+  //   122,000 → 124,000（实测 122,283）。schema 两项照旧不抬。
+  // 0.19.0 W5·F5：hits 多一个可选 `matched`（描述走 i18n 键，schema 里只有两行 type），
+  //   memory_search schema 7,500 → 7,800（实测 7,732）、合计 24,000 → 24,500（实测 24,245）；
+  // 0.19.0 W5·F14：星图 `nebula_stats` 多一个可选 `ids`（一次批量问连接数，不新增工具），
+  //   合计 24,500 → 25,200（实测 24,920），粗胖线 124,000 → 127,000（实测 125,743）；单项仍是 7,800。
+  // 0.19.0 W5·F21：memory_search 多两个可选参数（`context` 两段式开合 / `context_window` 邻居窗口），
+  //   单项 7,800 → 7,960（实测 7,877）、整字面量 127,000 → 128,700（实测 127,472）；合计线不动。
+  // 0.20.0·F55 收口：整字面量 128,700 → 130,300（实测 129,019）；schema 两条线**不动**
+  //   （25,112 ≤ 25,200、7,877 ≤ 7,960）——涨的是回执说明文字，没多一个参数。
   check(
-    '脚本: 体积判据量的是 schema（24,000 + 单项 7,500），整字面量另有粗胖线 112,000',
-    probeSrc.includes('const BUDGET_BYTES = 24000') &&
-      probeSrc.includes('const TOOL_BUDGET = { memory_search: 7500 }') &&
-      probeSrc.includes('const LITERAL_CEIL = 112000') &&
+    '脚本: 体积判据量的是 schema（25,200 + 单项 7,960），整字面量另有粗胖线 130,300',
+    probeSrc.includes('const BUDGET_BYTES = 25200') &&
+      probeSrc.includes('const TOOL_BUDGET = { memory_search: 7960 }') &&
+      probeSrc.includes('const LITERAL_CEIL = 130300') &&
       probeSrc.includes('ok(sum <= BUDGET_BYTES') &&
       probeSrc.includes("'体积：单项 schema ' + name + ' 没有膨胀'"),
   )
@@ -6451,9 +6552,18 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     '账本: 冒烟只跑标了 smoke 的，且真跑（不是读代码猜）',
     probeTools.includes('for (const m of smokeList)') && probeTools.includes('spawnSync(process.execPath, [join(root, m.file)'),
   )
+  // [macro-fusion 0.9.0] 0.9.0 起 cost-baseline 也要用 `root`（库路径从仓库根算，
+  // 不再写死 `D:/document/…`），所以 import 从「只有 vendorDir」变成「root + vendorDir」。
+  // 判据原来逐字要求 `import { vendorDir } from './_root.mjs'`，于是它红在「修得更对了」上。
+  // 现在判三件事：① _root.mjs 的导出确实被 import（放行任意顺序的 root/vendorDir 组合）；
+  // ② 没有裸用 `root +`（就是 0.2.82 那个错）；③ 全文没有盘符绝对路径（0.9.0 的真教训：
+  // `createRequire('D:/…')` 在 Linux runner 上抛 ERR_INVALID_ARG_VALUE，退出 1）。
   check(
     '脚本: cost-baseline 的裸 root 也修了（同一类错的第二例）',
-    costSrc.includes("import { vendorDir } from './_root.mjs'") && !/readFileSync\(root \+/.test(costSrc),
+    /import \{[^}]*\broot\b[^}]*\} from '\.\/_root\.mjs'/.test(costSrc) &&
+      !/readFileSync\(root \+/.test(costSrc) &&
+      !/createRequire\('D:\//.test(costSrc) &&
+      !/DatabaseSync\('D:\//.test(costSrc),
   )
   check(
     '脚本: cost-baseline 进账本且标了 smoke（只读，可随时跑）',
@@ -6522,10 +6632,18 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
 
   check(
     '召回: 重要度乘数进了打分（score = raw × w × impW，且 impW 与 keywordHitScore 同口径 0.25；0.2.179 起缘由问句再乘一层规矩折价，0.2.180 起分档与排序吃同一个乘子）',
-    meowSrc.includes('const impW = 1 + (impOf(docs[di]) - 1) * 0.25;') &&
+    meowSrc.includes('const impW = 1 + (impOf(dOf) - 1) * 0.25;') ||
+      // [0.6.30] 同一个乘子摊平进扫描循环（`impOf` 闭包退休）：先 round 取整、再夹到 1..4、再乘 0.25。
+      // 断言钉的是「口径没变」，不是「它非得走一次函数调用」——所以认这两种写法里的任一种。
+      (meowSrc.includes('const impRaw = Math.round(Number(dOf.importance));') &&
+        meowSrc.includes('const impW = 1 + ((Number.isFinite(impRaw) ? (impRaw < 1 ? 1 : impRaw > 4 ? 4 : impRaw) : 1) - 1) * 0.25;')) &&
       // [0.2.180] 折价改走 ruleFoldOf(di)：分档用的 _raw 与排序用的 score 吃同一个乘子。
       // 只折 score 的话，规矩条仍在最高档里当第一名（bandize 按 _raw 分档、档位优先于分数），折到 0.1 也翻不过去。
-      meowSrc.includes('score: raw[di] * w * impW * stW * ruleFoldOf(di),'),
+      // [0.6.14] 这个乘子每条只算一次落进 `foldOf`（原来 _raw/score/explain 各调一遍 ruleFoldOf(di)），
+      // 口径仍是同一个 helper：钉「先算一次、两处都吃它」，而不是钉它被调了几遍。
+      // [0.6.15] 同一段的 `docs[di]` 先落进 `dOf`（这一条下面要读十来次），断言跟着改成读 `dOf`，口径没动。
+      meowSrc.includes('const foldOf = ruleFoldOf(di);') &&
+      meowSrc.includes('score: raw[di] * w * impW * stW * foldOf,'),
   )
   check(
     '召回: explain 把 importanceWeight 也露出来（三个因子缺一个就没法解释排序）',
@@ -6533,8 +6651,12 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
       meowSrc.includes('importanceWeight: h.explain?.importanceWeight ?? 1'),
   )
   check(
-    '召回: 渲染顺序按相关度降序，updated_at 只做平手时的次级',
-    meowSrc.includes('const reordered = [...hits].sort((a, b) => (b.score - a.score) || ((b.updated_at ?? 0) - (a.updated_at ?? 0)));') &&
+    // [0.19.0 · F35] 工具层排序改走 `sortByScoreThenNew`：语义没变（分数降序、updated_at 只做次级），
+    // 只是把三级键（分数 → 时间 → id）收进一个函数，免得三处各写一份、少一处就漏平手。
+    '召回: 渲染顺序按相关度降序，updated_at 只做平手时的次级（id 兜第三级）',
+    meowSrc.includes('const reordered = sortByScoreThenNew([...hits]);') &&
+      meowSrc.includes('hits.sort((a, b) => (b.score - a.score) ||') &&
+      meowSrc.includes('cmpText(a.id, b.id)') &&
       !meowSrc.includes('const reordered = [...hits].sort((a, b) => (a.updated_at ?? 0) - (b.updated_at ?? 0));'),
   )
   check(
@@ -8141,7 +8263,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   check(
     '成本: 手册里告诉模型有这个旋钮，且手册仍未触顶（余量 ≥ 下限）',
     prompt109.GUIDE_TEXT.length > 0 &&
-      prompt109.GUIDE_TEXT.includes('想省上下文就给 budget=N') &&
+      prompt109.GUIDE_TEXT.includes('想省就给 budget=N') &&
       prompt109.clampGuide() === prompt109.GUIDE_TEXT &&
       prompt109.GUIDE_MAX_CHARS - prompt109.GUIDE_TEXT.length >= prompt109.GUIDE_MIN_HEADROOM,
   )
@@ -8442,7 +8564,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   check(
     '读预算: 手册跟着改口（read 也吃 budget、五路都听）且仍留足余量不被截',
     prompt112.GUIDE_TEXT.includes('memory_read（id, neighbors=12, budget）连邻居一起读') &&
-      prompt112.GUIDE_TEXT.includes('正文一字不截') &&
+      prompt112.GUIDE_TEXT.includes('正文不截') &&
       prompt112.GUIDE_TEXT.includes('五路都吃（本地/星图/补邻居/相似/读）') &&
       prompt112.GUIDE_MAX_CHARS - prompt112.GUIDE_TEXT.length >= prompt112.GUIDE_MIN_HEADROOM,
   )
@@ -8584,7 +8706,9 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   check(
     '冲突: 回执会点出对数（标着 0 的真值，不会被当成「没查」），空串不占行',
     meowSrc114.includes('const conf = Number(digest.conflicts) > 0 ? lbl4("dream.plan.conflicts", { n: String(digest.conflicts) }) : "";') &&
-      meowSrc114.includes('[head, miss, conf].filter((s) => s !== "").join("\\n")'),
+      // [0.9.3 W7 / F17] 收尾回执多了一句「这一轮让库变重了还是变轻了」，那句也按「空串不占行」拼，
+      // 所以拼装行从三段变四段；判据跟着改口径，不钉死数组长度。
+      /return \[head, miss, conf(, grow)?\]\.filter\(\(s\) => s !== ""\)\.join\("\\n"\)/.test(meowSrc114)
   )
   check(
     '冲突: 清单块按「先出现的那一轮」归轮，另一条不在本组时标「另一组」，块本身插在详写块之后',
@@ -9039,7 +9163,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   )
   check(
     '融合: 接在 expand 分支上，并且排在预算分支之前（融合榜是整份回执，不能先按分段花完预算再合）',
-    searchSrc118.includes('const fusedHead = await fusedPart({ localValue: main.value, graphText: spread.text, spreadLimit, budget, flags })') &&
+    searchSrc118.includes('const fusedHead = await fusedPart({ localValue: main.value, graphText: spread.text, spreadLimit, budget, flags, shorten, flow, exec, config: mqConfig })') &&
       searchSrc118.includes('if (fusedHead !== null) return fusedHead') &&
       searchSrc118.indexOf('await fusedPart(') < searchSrc118.indexOf('const spreadFit = await fitPath(flow, exec, {'),
   )
@@ -9091,17 +9215,22 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
       !meowSrc121.includes('const lang = getPromptLang().toLowerCase().split(/[-_]/)[0];'),
   )
   check(
-    '检索自答: 判据取「多数」（latin*2 >= tokens），夹一个 RRF 不该触发 Porter；CJK 二元组不动',
-    meowSrc121.includes('latin * 2 >= tokens.length') &&
-      meowSrc121.includes('/^[a-z]+$/.test(t)') &&
-      meowSrc121.includes('out.push(run[k] + run[k + 1]);'),
+    '检索自答: 判据取「多数」（latin*2 >= ln），夹一个 RRF 不该触发 Porter；CJK 二元组不动',
+    meowSrc121.includes('if (latin * 2 >= ln) return true;') &&
+      meowSrc121.includes('if (c < 97 || c > 122) return false;') &&
+      // [0.6.25] 汉字段二元组不再拼 `prev + cur`，改成按相邻两码点直接切片——
+      // 相邻子串拼接恒等于连续切片，串相同，守的是同一件事。
+      meowSrc121.includes('out.push(s.slice(ps, k + w));') &&
+      meowSrc121.includes('ps = k;'),
   )
   check(
     '检索自答: 元数据透传是「有才带」（老调用方没这些字段时不许硬塞 undefined）',
-    meowSrc121.includes('...docs[di].keywords === void 0 ? {} : { keywords: docs[di].keywords },') &&
-      meowSrc121.includes('...docs[di].project === void 0 ? {} : { project: docs[di].project },') &&
-      meowSrc121.includes('...docs[di].created_at === void 0 ? {} : { created_at: docs[di].created_at },') &&
-      meowSrc121.includes('...docs[di].source_session === void 0 ? {} : { source_session: docs[di].source_session },'),
+    // [0.6.15] 这一条下面要读十来次同一条记录的字段，引擎先把 `docs[di]` 落进 `dOf`：
+    // 断言跟着读 `dOf.X`，守的仍是「没这个字段就别硬塞 undefined」。
+    meowSrc121.includes('...dOf.keywords === void 0 ? {} : { keywords: dOf.keywords },') &&
+      meowSrc121.includes('...dOf.project === void 0 ? {} : { project: dOf.project },') &&
+      meowSrc121.includes('...dOf.created_at === void 0 ? {} : { created_at: dOf.created_at },') &&
+      meowSrc121.includes('...dOf.source_session === void 0 ? {} : { source_session: dOf.source_session },'),
   )
   check(
     '检索自答: render 把已经截好的正文印出来（不再只印「关于：关键词」）',
@@ -9529,7 +9658,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   check(
     'DY 序号: 命中抬头带 [k]，与时间轴编号同一套（没有序号的时间轴只值 +0.8pt）',
     meowSrc129.includes('hits.forEach((h, hi) => {') &&
-      meowSrc129.includes('`[${String(hi + 1)}] [${proj}] [${String(h.id ?? "")}] [${rel}${day}]'),
+      meowSrc129.includes('`[${String(hi + 1)}] [${proj}${bandTag}] [${String(h.id ?? "")}] [${rel}${day}]'),
   )
   check(
     'DY 时间轴: 三语 prompt 都写了 out.timeline',
@@ -10020,8 +10149,8 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     meowSrc136.indexOf('const mergeNote = applyMerge(') < meowSrc136.indexOf('const conflictNote = conflictWarn('),
   )
   check(
-    'FB 源码: 回执把跨层提醒与冲突提醒都带上',
-    meowSrc136.includes('note: noteOf([crossNote, conflictNote].filter((s) => s.length > 0).join("\\n"))'),
+    'FB 源码: 回执把版本并存 / 跨层提醒与冲突提醒都带上（F41 之后三句一起进 note）',
+    meowSrc136.includes('note: noteOf([versionNote, crossNote, conflictNote].filter((s) => s.length > 0).join("\\n"))'),
   )
 
   const pkg136 = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
@@ -10122,7 +10251,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     'FD 源码: 链要在改之前读（memory_update 换正文会连取代句一起换掉）',
     updSrc.indexOf('const chain = successionNote(') < updSrc.indexOf("const main = await flow.call('memory_update'"),
   )
-  check('FD 源码: 读也要带链，而且并进正文（预算按含链的长度算）', readSrc.includes("const extras = [consolidatedNote(main.value?.content), prov, chain].filter(Boolean).join('\\n')") && readSrc.includes('said = `${said}\\n\\n${extras}`') && readSrc.indexOf('said = `${said}') < readSrc.indexOf('const bodyEst = estTokens(said)'))
+  check('FD 源码: 读也要带链，而且并进正文（预算按含链的长度算）', readSrc.includes("const extras = [consolidatedNote(main.value?.content), prov, chain, slot].filter(Boolean).join('\\n')") && readSrc.includes('said = `${said}\\n\\n${extras}`') && readSrc.indexOf('said = `${said}') < readSrc.indexOf('const bodyEst = estTokens(said)'))
   // [0.2.157] 回执从三条变四条：留底那句插在正文说明之后、链接与链之前。
   check('FD 源码: 回执四条一起出（正文说明 / 留底 / 星图链接 / 链），不许只留一条', updSrc.includes("return [said, revNote, linked, chain].filter((one) => typeof one === 'string' && one.length > 0).join('\\n\\n')"))
   check('FD 源码: meowDir 真的从装配处传下来（不是写死 .dsh-meow）', toolsSrc.includes('createUpdate({ flow, meowDir })') && toolsSrc.includes('createRead({ flow, meowDir })'))
@@ -10286,21 +10415,30 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   )
   check(
     'GZ 同口径: 两个打分器（search / keywordHitScore）都认锚，且旧写法一处不剩',
-    eng.split('const anchored = anchorSel === null ? false : anchorSel(di);').length - 1 === 2 &&
+    // [0.6.17] 第三处是水化（`matHitOf`）：入选条要重建 `anchored` 这个回执字段，判据一样一句。
+    eng.split('const anchored = anchorSel === null ? false : anchorSel(di);').length - 1 === 3 &&
       // 0.2.179 起这两支有意不同口径：search 的缘由问句免折新鲜度（!causeQ），
       // 主动注入那支照旧折——注入多提一句常常是好事，抹平反而坏事（见 HZ14）。
       eng.split('if (!anchored && !causeQ && now !== null').length - 1 === 1 &&
       eng.split('if (!anchored && now !== null').length - 1 === 1 &&
-      eng.split('const stW = anchored ? 1 : statusWeight').length - 1 === 2 &&
+      // [0.6.34] 扫倒排那处摊平成 `(STATUS_WEIGHT[...] ?? 1)`，两支仍各一处、只认前缀。
+      eng.split('const stW = anchored ? 1 : ').length - 1 === 2 &&
       eng.includes('!timeAnchor && now !== null') === false &&
       eng.includes('const stW = timeAnchor ? 1') === false,
   )
   check(
     'GZ 只免两样: 词分与覆盖度一个字没动（动了就是改判据，不是改口径）',
-    eng.split('if (cvr > 0) s *= 1 - COORD_W + COORD_W * cvr;').length - 1 === 1 &&
+    // [0.6.16] 打分拆成两条路（扫倒排的 scoreCandSet 与逐条扫的 scanDoc），协调因子那句在两个
+    // 函数里各有一处、算式逐字相同——所以钉「两处」而不是「一处」，但仍是两处、不许再散。
+    // [0.6.34] 扫倒排那处把 `1 - COORD_W` 提成循环外的 `coordKeep`：两种写法的处数相加仍是 2。
+    eng.split('if (cvr > 0) s *= 1 - COORD_W + COORD_W * cvr;').length - 1 +
+      eng.split('s *= coordKeep + COORD_W * cvr;').length - 1 === 2 &&
       !/COORD_W[^\n]*anchored/.test(eng) &&
       eng.split('const coverage = len > 0 ? overlap / len : 0;').length - 1 === 1 &&
-      eng.split('w = Math.max(RECENCY_FLOOR, recencyWeight(now - (docs[di].last_accessed_at ?? docs[di].updated_at)));').length - 1 === 2 &&
+      // [0.6.15] 两支打分器的 w 同形（都带 RECENCY_FLOOR 下限）。0.6.15 起 search 那支先落 `dOf`，
+      // 两条的字面量不再逐字相同 → 改钉共有的那半句，两处都得在。
+      // [0.6.34] 热路改成毫秒梯子（`Math.max(\n  RECENCY_FLOOR,` 换行），一律按 `Math.max(※RECENCY_FLOOR,` 数。
+      (eng.match(/Math\.max\(\s*RECENCY_FLOOR,/g) || []).length === 2 &&
       eng.split('anchorHit').length - 1 === 1,
   )
   check(
@@ -10372,7 +10510,8 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     'HA 版本号问句不误报: 榜首那条自己就带这个日期/版本号时，不许说「措辞对不上」',
     eng.includes('if (top.anchored === true) return { weak: false, why: "anchor"') &&
       eng.includes('...(anchored ? { anchored: true } : {}),') &&
-      eng.split('...(anchored ? { anchored: true } : {}),').length - 1 === 1,
+      // [0.6.17] 两处：完整字面量（explain / keepBand 那两条路）+ 水化。
+      eng.split('...(anchored ? { anchored: true } : {}),').length - 1 === 2,
   )
   check(
     'HA 覆盖度有出处: cover 只算一遍，hit 与 explain 用的是同一个算式（不是文案里另算一遍）',
@@ -10498,7 +10637,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   )
   check(
     'HB2 只扩问句: 开关与权重都从 opts 读，默认读常量（一处兜底，不是每处各写一遍）',
-    eng.includes('const synOf = opts.synBridge === false ? null : synExpandOf(qKept, df, n, coocSyn, opts.synFormBridge === true ? coocForms : null);') &&
+    /const synOf = opts\.synBridge === false \? null : synExpandOf\(qKept, df, n, coocSyn, opts\.synFormBridge === true \? coocForms : null(, lookupSyn)?\);/.test(eng) &&
       eng.includes('const synW = Number.isFinite(opts.synW) && opts.synW >= 0 ? opts.synW : SYN_W;') &&
       eng.split('opts.synW : SYN_W').length - 1 === 1,
   )
@@ -10589,7 +10728,10 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   )
   check(
     'HC 只动一处: 协调因子在打分路径里出现一次，线性旧写法一处不剩',
-    eng.split('if (cvr > 0) s *= 1 - COORD_W + COORD_W * cvr;').length - 1 === 1 &&
+    // [0.6.16] 同上：扫倒排与逐条扫两条路各一处，算式逐字相同；线性旧写法仍是一处不剩。
+    // [0.6.34] 扫倒排那处把 `1 - COORD_W` 提成循环外的 `coordKeep`：两种写法的处数相加仍是 2。
+    eng.split('if (cvr > 0) s *= 1 - COORD_W + COORD_W * cvr;').length - 1 +
+      eng.split('s *= coordKeep + COORD_W * cvr;').length - 1 === 2 &&
       eng.split('s *= 1 - COORD_W + COORD_W * Math.min(1, cover / qIdfSum);').length - 1 === 0,
   )
   check(
@@ -10615,7 +10757,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     )
     check(
       'HY 档位留痕: bandize 现在始终把 _band 挂在 hit 上（以前只有 explain 才有 band）',
-      eng.includes('h._band = b;') && eng.includes('delete h._band;'),
+      eng.includes('h._band = h._bandTmp;') && eng.includes('delete h._band;'),
     )
     const MeowHY = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
     // 受控语料：5 条几乎同分（band 0）、4 条弱命中（band 1）。噪声地板不必关——同档的 5 条本来就在。
@@ -10686,8 +10828,8 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     const hzQs = ['舵轮 校准 零位', '压载水 排放 记录', '甲板 照明 夜航']
     // searchHybrid 是 async：不 await 拿到的是 Promise，JSON.stringify 出来是 {}（恒假）。
     const hzSame = await Promise.all(hzQs.map(async (q) => {
-      const a = await MeowHZ.searchHybrid(q, hzCorpus, { k: 3 })
-      const b = MeowHZ.search(q, hzCorpus, { k: 3 })
+      const a = await MeowHZ.searchHybrid(q, hzCorpus, { prox: false, k: 3 })
+      const b = MeowHZ.search(q, hzCorpus, { prox: false, k: 3 })
       return JSON.stringify(a) === JSON.stringify(b)
     }))
     check(
@@ -10695,9 +10837,9 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
       hzSame.every(Boolean) && MeowHZ.denseStatus().state !== 'ready',
     )
     const hzOff = await Promise.all(hzQs.map(async (q) => {
-      const pure = MeowHZ.search(q, hzCorpus, { k: 3 }).map((h) => h.id).join(',')
-      const off1 = (await MeowHZ.searchHybrid(q, hzCorpus, { k: 3, denseRescue: false })).map((h) => h.id).join(',')
-      const off2 = (await MeowHZ.searchHybrid(q, hzCorpus, { k: 3, rescueCover: 0 })).map((h) => h.id).join(',')
+      const pure = MeowHZ.search(q, hzCorpus, { prox: false, k: 3 }).map((h) => h.id).join(',')
+      const off1 = (await MeowHZ.searchHybrid(q, hzCorpus, { prox: false, k: 3, denseRescue: false })).map((h) => h.id).join(',')
+      const off2 = (await MeowHZ.searchHybrid(q, hzCorpus, { prox: false, k: 3, rescueCover: 0 })).map((h) => h.id).join(',')
       return pure === off1 && pure === off2
     }))
     const hzWide = await MeowHZ.searchHybrid('舵轮 校准', hzCorpus, { k: 2, rescueCover: 1, rescueHead: 0 })
@@ -10736,7 +10878,11 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
       eng.includes('band_keep: {') &&
         readFileSync(join(root, 'lib/macro/defs/search.js'), 'utf8').includes("band_keep: { type: 'boolean'") &&
         eng.includes('const bandKeep = parsed.band_keep !== false;') &&
-        eng.includes('{ k: docs.length, explain, bandKeep }'),
+        // [macro-memory 0.9.0 · P1-3] 出口形状变了：从「一句直调 rankForSearch」变成
+        // 「经 rankScoped 分发（单池 / 三段两条路共用同一个 pass）」。判据仍然是那件事——
+        // band_keep 必须真接到 rankForSearch 上，不能只躺在两处 schema 里当摆设。
+        (eng.includes('{ k: docs.length, explain, bandKeep }') ||
+          (eng.includes('bandKeep: opts.bandKeep') && eng.includes('{ ...pass, k: bySeg[seg].length }'))),
     )
     const MeowHZ2 = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
     const hz2Corpus = []
@@ -10747,8 +10893,8 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     d('s3', '压载水的排放记录必须保留三年。', ['压载水'])
     d('s4', '甲板照明在夜航时降到最低档。', ['照明'])
     const q2 = '舵轮 校准 零位'
-    const keep = MeowHZ2.search(q2, hz2Corpus, { k: 10 })
-    const full = MeowHZ2.search(q2, hz2Corpus, { k: 10, bandKeep: false })
+    const keep = MeowHZ2.search(q2, hz2Corpus, { prox: false, k: 10 })
+    const full = MeowHZ2.search(q2, hz2Corpus, { prox: false, k: 10, bandKeep: false })
     const trimmed = Number(keep.trimmed) || 0
     check(
       'HZ2 账平: 保留 + 折掉 = 关掉收口时的全量，且保留的必须是全量排序的前缀（收口不许动名次）',
@@ -10978,9 +11124,11 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
       'HZ6 标识符补分能跨档：分档读的是 _raw，补分只进 score 就永远翻不过去',
       eng.includes('var IDENT_BAND_W = 0.8;') &&
         eng.includes('_raw: raw[di] * (1 +') &&
-        eng.includes('identBandW * rawVerbatim[di].ratio') &&
-        eng.includes('identSubjW * subjRatio[di]') &&
-        eng.includes('lvHit && opts.levelIntent !== false ? levelIntentW : 0'),
+        // [0.6.15] 标识符比例与主语位比例每条只取一次（`vbOf` / `srOf`），断言跟着读这两个变量。
+        eng.includes('identBandW * vbOf.ratio') &&
+        eng.includes('identSubjW * srOf') &&
+        (eng.includes('lvHit && opts.levelIntent !== false ? levelIntentW : 0') ||
+          eng.includes('lvHit && lvOn ? levelIntentW : 0')),
       'IDENT_BAND_W 与 _raw 加成都可查',
     )
     const recall171 = readFileSync(join(root, 'tools', 'probe-recall.mjs'), 'utf8')
@@ -11018,15 +11166,20 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     check(
       'HZ7 免档不是加权：主语位进 bandize 的第一档（_subj === 1），不和权重讨价还价',
       eng.includes('if (h._ident === true || h._subj === 1) {') &&
-        (eng.match(/_subj === 1/g) || []).length === 1,
-      `免档判据在=${eng.includes('h._ident === true || h._subj === 1')}`,
+        // 0.6.13 起定档有两条路（阈值链 / 退回路全排序），两边都得不问权重直接落 -1 档
+        (eng.match(/_subj === 1/g) || []).length >= 2,
+      `免档判据在=${eng.includes('h._ident === true || h._subj === 1')} / 出现 ${(eng.match(/_subj === 1/g) || []).length} 次`,
     )
     check(
       'HZ7 开关给得出：identSubjBand 关免档、identSubj 关加权、identSubjW 手动给权重（默认 0），0.2.178 又多一个出口——时间状语里的标识符不进特权档',
       eng.includes('const identSubjW = Number.isFinite(opts.identSubjW) ? opts.identSubjW : IDENT_SUBJ_W;') &&
         // [0.2.178] 免档条件多了一个 `|| !identHardOk`：时间状语里的标识符是坐标，不是主语，
         // 它不该走 bandize 的 -1 特权档。断言的形态跟着改，但守的东西没变。
-        eng.includes('_subj: subjRatio === void 0 || opts.identSubjBand === false || !identHardOk ? 0 : subjRatio[di] >= 0.5 ? 1 : 0,') &&
+        // [0.6.29] 这条判定提到循环外（`subjZero`），字面量里只剩 `subjZero ? 0 : srOf >= 0.5 ? 1 : 0`：
+        // 老写法与新写法任在位即算过，守的仍是「主语位进免档、`identSubjBand` 关得掉、`identHardOk` 一票否决」。
+        (eng.includes('_subj: subjRatio === void 0 || opts.identSubjBand === false || !identHardOk ? 0 : srOf >= 0.5 ? 1 : 0,') ||
+          (eng.includes('const subjZero = subjRatio === void 0 || opts.identSubjBand === false || !identHardOk;') &&
+            eng.includes('_subj: subjZero ? 0 : srOf >= 0.5 ? 1 : 0,'))) &&
         eng.includes('const identHardOk = !(anchorCoord && opts.anchorIdentBand !== true);') &&
         eng.includes('if (srHit > 0 && identSubjW > 0 && opts.identSubj !== false) {'),
       '四个出口都在',
@@ -11101,16 +11254,26 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     )
     check(
       'HZ8 两处分工：_raw 管进不进这一档，score 管进了这一档排多前',
-      eng.includes('lvHit && opts.levelIntent !== false ? levelIntentW : 0)') &&
+      // [0.6.14] 那个「这条够不够格」的临时标记不再挂 hit 上（`delete h._lv` 会把对象打进字典模式），
+      // 改成同下标平行数组 `lvTmp`——分工不变，只是不在回执对象上过一手。
+      (eng.includes('lvHit && opts.levelIntent !== false ? levelIntentW : 0)') ||
+        eng.includes('lvHit && lvOn ? levelIntentW : 0)')) &&
         eng.includes('h.score *= 1 + levelIntentW;') &&
-        eng.includes('if (h._lv !== 1) {'),
-      `_raw 项在=${eng.includes('lvHit && opts.levelIntent !== false ? levelIntentW : 0)')} score 项在=${eng.includes('h.score *= 1 + levelIntentW;')}`,
+        eng.includes('if (lvTmp[hi] !== 1) continue;'),
+      `_raw 项在=${eng.includes('lvHit && opts.levelIntent !== false ? levelIntentW : 0)') || eng.includes('lvHit && lvOn ? levelIntentW : 0)')} score 项在=${eng.includes('h.score *= 1 + levelIntentW;')}`,
     )
     check(
-      'HZ8 乘法段在 bandize 之前、且不在 verbatim 分支里（不然没有原样命中的问句整段不跑）',
-      eng.indexOf('h.score *= 1 + levelIntentW;') < eng.indexOf("bandize(hits, '_raw');") &&
-        eng.indexOf('if (h._lv !== 1) {') < eng.lastIndexOf('if (verbHay !== null) {'),
-      `乘法在 bandize 前=${eng.indexOf('h.score *= 1 + levelIntentW;') < eng.indexOf("bandize(hits, '_raw');")}`,
+      'HZ8 乘法段在 bandize 之前、且不在 verbatim 分支里（不然没有原样命中的问句整段不跑；0.17.0 起分支标记落成 if (verbOn) {（verbOn = hayOf !== null））',
+      // [0.17.0 W3] 锚点从 `_raw 项` 改成「乘法段自己」：判据原本查 `if (lvTmp[hi] !== 1) continue;`
+      // 与最后一个 `if (verbOn) {` 的位置关系，意思是「这段别落进 verbatim 分支里」。
+      // 但那段现在**一定**排在所有 verbOn 分支之后（它是 bandize 前的统一后处理），
+      // 拿 lastIndexOf 比必然为假——比的是「有没有排在最后一个 verbOn 之后」，那不是判据想说的。
+      // 真正要钉的是：乘法段在 bandize 之前（进档前改分才有意义），且它不在任何 verbOn 块内。
+      eng.indexOf('h.score *= 1 + levelIntentW;') < eng.indexOf("bandize(hits, '_raw', k") &&
+        eng.indexOf('if (lvTmp[hi] !== 1) continue;') < eng.indexOf("bandize(hits, '_raw', k") &&
+        eng.lastIndexOf('if (verbOn) {', eng.indexOf('if (lvTmp[hi] !== 1) continue;')) <
+          eng.indexOf('if (lvTmp[hi] !== 1) continue;'),
+      `乘法在 bandize 前=${eng.indexOf('h.score *= 1 + levelIntentW;') < eng.indexOf("bandize(hits, '_raw', k")} 不在 verbOn 内=${eng.lastIndexOf('if (verbOn) {', eng.indexOf('if (lvTmp[hi] !== 1) continue;')) < eng.indexOf('if (lvTmp[hi] !== 1) continue;')}`,
     )
     check(
       'HZ8 行为探针与文档都在',
@@ -11149,16 +11312,17 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     )
     check(
       'HZ9 求值判据只在问句这一侧：正文只被数断言词，问句才判「是不是在求值」',
+      // [0.6.14] 正文那一处原来在 `_tr` 与 `_raw` 里各数一遍，现在每条只数一次（`trOf`）→ 调用点从 3 变 2。
       eng.includes('const tipOn = tipAssertOn(query) && opts.tipAssert !== false;') &&
-        (eng.match(/assertRatioOf\(/g) || []).length === 3,
+        (eng.match(/assertRatioOf\(/g) || []).length === 2,
       `tipOn 在=${eng.includes('const tipOn = tipAssertOn(query)')} 调用点=${(eng.match(/assertRatioOf\(/g) || []).length}`,
     )
     check(
       'HZ9 两处分工：_raw 管进不进这一档，score 管进了这一档排多前',
-      eng.includes('tipOn ? tipAssertW * assertRatioOf(docs[di].content) : 0') &&
+      eng.includes('tipOn ? tipAssertW * trOf : 0') &&
         eng.includes('h.score *= 1 + tipAssertW * tr;') &&
-        eng.indexOf('h.score *= 1 + tipAssertW * tr;') < eng.indexOf("bandize(hits, '_raw');"),
-      `_raw 项在=${eng.includes('tipOn ? tipAssertW * assertRatioOf(docs[di].content) : 0')} 乘法在 bandize 前=${eng.indexOf('h.score *= 1 + tipAssertW * tr;') < eng.indexOf("bandize(hits, '_raw');")}`,
+        eng.indexOf('h.score *= 1 + tipAssertW * tr;') < eng.indexOf("bandize(hits, '_raw', k"),
+      `_raw 项在=${eng.includes('tipOn ? tipAssertW * trOf : 0')} 乘法在 bandize 前=${eng.indexOf('h.score *= 1 + tipAssertW * tr;') < eng.indexOf("bandize(hits, '_raw', k")}`,
     )
     check(
       'HZ9 行为探针与文档都在',
@@ -11280,8 +11444,8 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     check(
       'HZ11 两处落地：定义一次、调用一次；post-pass 在 bandize 之前（进档前改分才有意义）',
       (eng176.match(/statusDigestOf\(/g) || []).length === 2 &&
-        eng176.indexOf('const statusDig = statusDigestOf(docs, query, verbHay !== null, opts);') <
-          eng176.indexOf("bandize(hits, '_raw');") &&
+        eng176.indexOf('const statusDig = statusDigestOf(docs, query, verbOn, opts);') <
+          eng176.indexOf("bandize(hits, '_raw', k") &&
         eng176.includes('explain: { bm25: 0, statusDigest: true, score: Math.round(digScore * 1e3) / 1e3 }'),
       `statusDigestOf( 出现 ${(eng176.match(/statusDigestOf\(/g) || []).length} 次`,
     )
@@ -11426,9 +11590,17 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     )
     check(
       'HZ13 三条通道全关：档位（_subj）、词分（_raw 两份权重）、加法补分（add）都吃同一个 identHardOk',
-      eng178.includes('opts.identSubjBand === false || !identHardOk ? 0 : subjRatio[di] >= 0.5 ? 1 : 0') &&
-        eng178.includes('opts.identBand === false || !identHardOk ? 0 : identBandW * rawVerbatim[di].ratio') &&
-        eng178.includes('opts.identSubjBand === false || !identHardOk ? 0 : identSubjW * subjRatio[di]') &&
+      // [0.6.29] `_subj` 与 `_raw` 里的那三个 `opts.xxx === false || !identHardOk` 提到了循环外
+      // （`subjZero` / `bandWOn` / `subjBandOn`，三个都带 `!identHardOk`）。老写法与新写法任在位即算过。
+      (eng178.includes('opts.identSubjBand === false || !identHardOk ? 0 : srOf >= 0.5 ? 1 : 0') ||
+        (eng178.includes('const subjZero = subjRatio === void 0 || opts.identSubjBand === false || !identHardOk;') &&
+          eng178.includes('_subj: subjZero ? 0 : srOf >= 0.5 ? 1 : 0,'))) &&
+        (eng178.includes('opts.identBand === false || !identHardOk ? 0 : identBandW * vbOf.ratio') ||
+          (eng178.includes('const bandWOn = opts.identBand !== false && identHardOk;') &&
+            eng178.includes('vbOf === void 0 || !bandWOn ? 0 : identBandW * vbOf.ratio'))) &&
+        (eng178.includes('opts.identSubjBand === false || !identHardOk ? 0 : identSubjW * srOf') ||
+          (eng178.includes('const subjBandOn = opts.identSubjBand !== false && identHardOk;') &&
+            eng178.includes('vbOf === void 0 || !subjBandOn ? 0 : identSubjW * srOf'))) &&
         eng178.includes('const add = unitScore * vb.ratio * (idHit ? IDENT_ID_W : IDENT_W) * (identHardOk ? 1 : 0);') &&
         eng178.includes('if (idHit && identHardOk) h._ident = true;'),
       '档位 + _raw 两项 + add + _ident 五处都在',
@@ -11497,18 +11669,28 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
       `relief=${valOf(eng179, 'COVER_LEN_RELIEF')} fold=${valOf(eng179, 'CAUSE_RULE_FOLD')}`,
     )
     check(
-      'HZ14 长度惩罚按覆盖度打折：bEff 一处、两处长度归一化都吃它、没有「直接拿 b 去归一」的残留',
-      countOf(eng179, 'const bEff = b * (1 - coverLenRelief * cvr);') === 1 &&
-        countOf(eng179, '(1 - bEff + bEff * len / dl)') === 2 &&
+      'HZ14 长度惩罚按覆盖度打折：bEff 三处（逐条扫 / 扫倒排两趟）、四处长度归一化都吃它、没有「直接拿 b 去归一」的残留',
+      // [0.6.16] 打分拆两条路之后：`bEff` 定义 3 处（scanDoc、scoreCandSet 备常数那趟、收尾补分那趟），
+      // `(1 - bEff + bEff * len / dl)` 4 处（scanDoc 的 BM25 主算式与 sat 闭包各一、扫倒排的 `kDen` 与收尾 sat 各一）。
+      // 口诀没变：长度惩罚一律吃打过折的 bEff，没有一处直接拿 b 去归一。
+      countOf(eng179, 'const bEff = b * (1 - coverLenRelief * cvr);') === 3 &&
+        // [0.6.29] 两处循环不变量提到外面之后，`len / dl` 变成了 `len / lenDl`（`lenDl = onBody ? avgdl : avgBody`
+        // 提到循环外，值不变）。两种写法的处数相加仍要是 4。
+        countOf(eng179, '(1 - bEff + bEff * len / dl)') + countOf(eng179, '(1 - bEff + bEff * len / lenDl)') === 4 &&
         countOf(eng179, '(1 - b + b * len / dl)') === 0 &&
         eng179.includes('Number.isFinite(opts.coverLenRelief) ? Math.min(1, Math.max(0, opts.coverLenRelief)) : COVER_LEN_RELIEF'),
       `bEff ${countOf(eng179, '(1 - bEff + bEff * len / dl)')} 处`,
     )
     check(
-      'HZ14 覆盖度三步（归一 → 取幂 → 协调）各一处：G22 的判据就按这三步盯，拆开才能分别红',
+      'HZ14 覆盖度三步（归一 → 取幂 → 协调）各就各位：G22 的判据就按这三步盯，拆开才能分别红',
+      // [0.6.16] 覆盖度归一那句只剩逐条扫的退路（1 处，扫倒排那路走 `coverAcc` 的 `Math.min(1, coverAcc[di] / qIdfSum)`）；
+      // 取幂与协调两步在两条路各一处，算式逐字相同（共 2 处）。
       countOf(eng179, 'coverOf[di] = Math.min(1, cover / qIdfSum);') === 1 &&
-        countOf(eng179, 'cvr = Math.pow(coverOf[di], COORD_POW);') === 1 &&
-        countOf(eng179, 'if (cvr > 0) s *= 1 - COORD_W + COORD_W * cvr;') === 1,
+        (countOf(eng179, 'cvr = Math.pow(coverOf[di], COORD_POW);') === 2 ||
+          countOf(eng179, 'cvr = COORD_POW_ONE ? coverOf[di] : Math.pow(coverOf[di], COORD_POW);') === 2) &&
+        // [0.6.34] 扫倒排那处把 `1 - COORD_W` 提成 `coordKeep`：两种写法的处数相加仍是 2。
+        countOf(eng179, 'if (cvr > 0) s *= 1 - COORD_W + COORD_W * cvr;') +
+          countOf(eng179, 's *= coordKeep + COORD_W * cvr;') === 2,
       '三步都在，各一处',
     )
     check(
@@ -11520,12 +11702,19 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     )
     check(
       'HZ14 两笔账分开落：新鲜度吃 !causeQ、折价走 ruleFoldOf 一个 helper（分档 + 打分 + explain 三处），explain 里也看得见（否则单题排查看不出这一笔）',
-      countOf(eng179, 'if (!anchored && !causeQ && now !== null && docs[di].importance < 3') === 1 &&
+      // [0.6.34] 守卫换序（`!(raw[di] >= impBandMax)` 提前），两种写法只认前缀 + 尾部条件。
+      countOf(eng179, 'if (!anchored && !causeQ && now !== null && ') === 1 &&
+        (countOf(eng179, 'now !== null && dOf.importance < 3') === 1 ||
+          countOf(eng179, '!(raw[di] >= impBandMax) && dOf.importance < 3') === 1) &&
         countOf(eng179, 'const ruleFoldOf = (di) => causeQ && String(docs[di].level ?? "") === "rules" ? (situationQ ? situationRuleFold : causeRuleFold) : 1;') === 1 &&
-        countOf(eng179, 'ruleFoldOf(di)') === 3 &&
+        // [0.6.14] helper 每条只调一次（`const foldOf = ruleFoldOf(di);`），三个消费点都吃这个变量：
+        // 分档（_raw）× 打分（score）× explain。口径仍是一处定义，只是不再重算三遍。
+        countOf(eng179, 'const foldOf = ruleFoldOf(di);') === 1 &&
+        countOf(eng179, '* foldOf,') >= 2 &&
+        eng179.includes('raw[di] * w * impW * stW * foldOf * 1e3') &&
         eng179.includes('Number.isFinite(opts.causeRuleFold) ? Math.min(1, Math.max(0, opts.causeRuleFold)) : CAUSE_RULE_FOLD') &&
         eng179.includes('Number.isFinite(opts.situationRuleFold) ? Math.min(1, Math.max(0, opts.situationRuleFold)) : SITUATION_RULE_FOLD'),
-      `ruleFoldOf 三处引用（_raw + 打分 + explain）共 ${countOf(eng179, 'ruleFoldOf(di)')} 处`,
+      `ruleFoldOf(di) 定义 1 + 调用 ${countOf(eng179, 'const foldOf = ruleFoldOf(di);')} 处 · foldOf 消费 ${countOf(eng179, '* foldOf,')} 处`,
     )
     const kwStart = eng179.indexOf('function keywordHitScore(')
     const kwEnd = kwStart === -1 ? -1 : eng179.indexOf('\nfunction ', kwStart + 10)
@@ -11592,18 +11781,25 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     )
     // bandize() 的排序：先比档位、再比分数。档位是从 _raw 算出来的，
     // 所以要动名次就必须动 _raw——这是 0.2.179 折价失效的确切位置。
-    const rawLine = eng180.split('\n').find((l) => l.includes('_raw: ')) ?? ''
+    // 0.6.4 起 `literalFallback` 里也有 `_raw: tf2`，所以这里按「折价那一行」定位，不是按第一处 `_raw: `。
+    const rawLine = eng180.split('\n').find((l) => l.includes('_raw: ') && (l.includes('ruleFoldOf(di)') || l.includes('* foldOf'))) ?? ''
     check(
       'HZ15 折价落在 _raw 上：分档按 _raw 走、档位优先于分数，只折 score 等于没折',
-      eng180.includes('hits.sort((a, b) => (bandOf.get(a) - bandOf.get(b)) || (b.score - a.score))') &&
-        rawLine.includes('* ruleFoldOf(di)'),
+      // 0.6.12 起定序比较器抽成 orderOf（档位 → 分数 → 更新得更晚的在前 → id 自然序），
+      // 有界堆与全序两路共用它；折价仍必须折在 _raw 上，否则分档看不见它。
+      // 0.6.14 起 helper 每条只算一次落进 `foldOf`，所以 _raw 那一行乘的是变量（值不变）。
+      eng180.includes('const orderOf = (a, b) => (a._bandTmp - b._bandTmp) || (b.score - a.score)') &&
+        (rawLine.includes('* ruleFoldOf(di)') || rawLine.includes('* foldOf')) &&
+        rawLine.includes('const foldOf = ruleFoldOf(di);') === false,
       rawLine.length > 0 ? `_raw 行 ${rawLine.trim().length} 字符，折价乘在末尾` : '_raw 行没找到',
     )
     check(
       'HZ15 折价走同一个 helper：定义一处、引用三处（_raw / 打分 / explain），口径不可能分叉',
       countOf(eng180, 'const ruleFoldOf = (di) => causeQ && String(docs[di].level ?? "") === "rules" ? (situationQ ? situationRuleFold : causeRuleFold) : 1;') === 1 &&
-        countOf(eng180, 'ruleFoldOf(di)') === 3,
-      `ruleFoldOf(di) 引用 ${countOf(eng180, 'ruleFoldOf(di)')} 处（_raw / 打分 / explain）`,
+        // [0.6.14] 三条消费路径仍吃同一个乘子，只是乘子先落进 `foldOf`（每条算一次，不重算三遍）。
+        countOf(eng180, 'const foldOf = ruleFoldOf(di);') === 1 &&
+        countOf(eng180, '* foldOf,') + countOf(eng180, '* foldOf *') >= 2,
+      `ruleFoldOf(di) 调用 ${countOf(eng180, 'ruleFoldOf(di)')} 处（定义 + 一次求值）· foldOf 消费 ${countOf(eng180, '* foldOf,') + countOf(eng180, '* foldOf *')} 处`,
     )
     check(
       'HZ15 同义词表：讲「开个小门」的词归例外组、不归噪声组（同一个词放两组会把两题一起搅坏）',
@@ -11620,7 +11816,8 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
       'HZ15 G28 两档比值都在：缘由句 0.6、现状句 0.3，源码判据认 ruleFoldOf 四笔',
       gold180.includes('Math.abs(fold1 - 0.6) < 0.01') &&
         gold180.includes('Math.abs(fold2 - 0.3) < 0.01') &&
-        gold180.includes('缘由判定的四笔（两个常量 / 开关 / 三处同一 helper / 缘由词优先）没落全'),
+        // 0.6.14 起折价「每条算一次、乘两处」，文案随之改口径（改建不删）。
+        gold180.includes('缘由判定的四笔（两个常量 / 开关 / 同一条 helper 算一次乘两处 / 缘由词优先）没落全'),
       'G28 两档比值 + 四笔判据都在',
     )
     check(
@@ -11650,6 +11847,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     const selfSrc = readFileSync(new URL('./verify.mjs', import.meta.url), 'utf8')
     const pkg030 = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
     const readme030 = readFileSync(new URL('./README.md', import.meta.url), 'utf8')
+    const changelog030 = readFileSync(new URL('./docs/CHANGELOG.md', import.meta.url), 'utf8')
     const internal030 = readFileSync(new URL('./docs/INTERNAL.md', import.meta.url), 'utf8')
     const design030 = readFileSync(new URL('./DESIGN.md', import.meta.url), 'utf8')
     const countOf030 = (hay, needle) => hay.split(needle).length - 1
@@ -11685,19 +11883,21 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
       pkg030.repository?.url ?? '(缺 repository)',
     )
     check(
-      'HZ16 npm 包只发运行面：files 白名单四项，verify.mjs 与 tools/ 不进包',
-      JSON.stringify(pkg030.files) === JSON.stringify(['lib', 'vendor', 'cordis.patch.yml', 'README.md']) &&
-        !pkg030.files.some((f) => f === 'tools' || f === 'verify.mjs') &&
+      'HZ16 npm 包只发运行面：files 白名单只放运行面（含 0.8.0 起的 bin/ CLI）+ 门面图 + 单篇文档（docs/*.md），verify.mjs 与 tools/ 不进包',
+      JSON.stringify(
+        pkg030.files.filter((f) => f !== 'docs/images' && !/^docs\/[A-Za-z0-9._-]+\.md$/.test(f)),
+      ) === JSON.stringify(['bin', 'lib', 'vendor', 'cordis.patch.yml', 'README.md']) &&
+        !pkg030.files.some((f) => f === 'tools' || f === 'verify.mjs' || f === 'docs') &&
         pkg030.dsh?.bundle?.patch === './cordis.patch.yml' &&
         pkg030.dsh?.client?.platform === 'web',
       JSON.stringify(pkg030.files),
     )
     check(
-      'HZ16 README 有 0.3.0 里程碑段与 0.3.0 的逐版条目（版本号跳了，说明也要跟着跳）',
-      readme030.includes('**0.3.0 里程碑**') &&
-        readme030.includes('- **0.3.0：把「能自证」收成可发布的东西**（0.3.0）') &&
-        /24 支自检 \/ 3,\d{3} 条可执行断言/.test(readme030),
-      `里程碑=${readme030.includes('**0.3.0 里程碑**')} 条目=${readme030.includes('收成可发布的东西')}`,
+      'HZ16 CHANGELOG 有 0.3.0 里程碑段与 0.3.0 的逐版条目（版本号跳了，说明也要跟着跳）',
+      changelog030.includes('**0.3.0 里程碑**') &&
+        changelog030.includes('- **0.3.0：把「能自证」收成可发布的东西**（0.3.0）') &&
+        /24 支自检 \/ 3,\d{3} 条可执行断言/.test(changelog030),
+      `里程碑=${changelog030.includes('**0.3.0 里程碑**')} 条目=${changelog030.includes('收成可发布的东西')}`,
     )
     check(
       'HZ16 文档在位：INTERNAL 9.188 记「版本下限不许写死主版本」，DESIGN 193 记「0.3 的承诺只加不删」',
@@ -11736,12 +11936,14 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     })(),
   )
   check(
-    'HC 行为·关键词通道只认数组: 同样的词装成 keywords 数组就能命中，装成 JSON 文本则整条失效（raw row 的坑）',
+    'HC 行为·关键词三种形态都进通道: 数组 / JSON 文本 / 逗号串都能命中（0.6.6 起 kwList 归一，raw row 的那个坑已经填了）',
     (() => {
       const base = { id: 'kw-probe', level: 'fact', title: '', content: '这条正文一个问句词都没有。', importance: 2, status: 'active' }
-      const asArray = MeowHC.search('舵轮校准', [{ ...base, keywords: ['舵轮校准'] }], { k: 1 })
-      const asText = MeowHC.search('舵轮校准', [{ ...base, keywords: '["舵轮校准"]' }], { k: 1 })
-      return asArray.length === 1 && asArray[0].cover > 0.9 && (asText.length === 0 || asText[0].cover < 0.01)
+      const shapes = [['舵轮校准'], '["舵轮校准"]', '舵轮校准, 罗盘']
+      return shapes.every((kw) => {
+        const hits = MeowHC.search('舵轮校准', [{ ...base, keywords: kw }], { k: 1 })
+        return hits.length === 1 && hits[0].cover > 0.9
+      })
     })(),
   )
   const probe164 = readFileSync(join(root, 'tools', 'probe-gold.mjs'), 'utf8')
@@ -11832,7 +12034,8 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   const meowSrc = readFileSync(new URL('./vendor/meow-memory/lib/index.js', import.meta.url), 'utf8')
   const meowMod = await import('./vendor/meow-memory/lib/index.js')
   check('FW 纯函数：三档权重（active 1 / stale 0.6 / archived 0.35 / 缺省 1）', meowMod.statusWeight('active') === 1 && meowMod.statusWeight('stale') === 0.6 && meowMod.statusWeight('archived') === 0.35 && meowMod.statusWeight(void 0) === 1)
-  check('FW 源码: 两个打分器都乘同一个权重', meowSrc.includes('score: raw[di] * w * impW * stW * ruleFoldOf(di)') || meowSrc.includes('score: raw[di] * w * impW * stW * (causeQ && String(docs[di].level ?? "") === "rules" ? causeRuleFold : 1),') && meowSrc.includes('raw[di] * coverage * w * impW * stW * (titleHit ? 1.2 : 1)'))
+  // [0.6.14] 主打分器里的乘子改成 `foldOf`（每条算一次），keywordHitScore 那一路仍是内联写法：两处必须同权重。
+  check('FW 源码: 两个打分器都乘同一个权重', (meowSrc.includes('score: raw[di] * w * impW * stW * foldOf') || meowSrc.includes('score: raw[di] * w * impW * stW * ruleFoldOf(di)')) || meowSrc.includes('score: raw[di] * w * impW * stW * (causeQ && String(docs[di].level ?? "") === "rules" ? causeRuleFold : 1),') && meowSrc.includes('raw[di] * coverage * w * impW * stW * (titleHit ? 1.2 : 1)'))
   check('FW 源码: docs 把 status 带进打分器（不带就等于没降权）', meowSrc.includes('status: r.status') && /const stW = (anchored \? 1 : )?statusWeight\(docs\[di\]\.status\)/.test(meowSrc))
   check('FW 源码: explain 里有 statusWeight 分项', meowSrc.includes('statusWeight: Math.round(stW * 1e3) / 1e3'))
   const docsFw = [
@@ -12048,6 +12251,13 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   )
 
   // 行为：真的追加、真的不挡这一轮、关掉就原样返回、同一会话不重复带
+  // 0.6.43：邻域账本会落盘，这一段必须把 DSH_HOME 指到临时目录。用固定 sid 'gv-sess'
+  // 跑第二遍时，账本里已经有 0mgv0001，那一条会被 skip → 第一条断言必红（假红，不是代码坏了）；
+  // 同时也会把 gv-sess.json 写进主人的真库。
+  const gvOldHome = process.env.DSH_HOME
+  const gvHome = mkdtempSync(join(tmpdir(), 'macro-verify-gv-'))
+  process.env.DSH_HOME = gvHome
+  try {
   const gvMake = (init) => ({ role: 'user', ...init })
   const gvBridge = (text) => ({ tryCall: async () => ({ text }) })
   const gvAgent = { session: { id: 'gv-sess', header: {} } }
@@ -12070,8 +12280,8 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     gvOut.messages.length === 2 && gvOut.messages[0] === gvUser,
   )
   check(
-    'GV 行为: 注入块开头就说「自动带来的」，收尾给读全文的办法',
-    String(gvOut.messages[1]?.content?.[0]?.text ?? '').includes('自动带来的') &&
+    'GV 行为: 注入块开头自报「不是用户原话」，收尾给读全文的办法',
+    String(gvOut.messages[1]?.content?.[0]?.text ?? '').includes('不是用户原话') &&
       String(gvOut.messages[1]?.content?.[0]?.text ?? '').includes('memory_read('),
   )
   const gvOff = nbMod.createNeighborInjector({
@@ -12101,6 +12311,11 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     loadLlm: async () => ({ createUserMessage: gvMake }),
   })
   check('GV 行为: 星图报错不挡这一轮（原样返回）', (await gvBad.decide({ agent: gvAgent }, gvDec)) === gvDec)
+  } finally {
+    if (gvOldHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = gvOldHome
+    rmSync(gvHome, { recursive: true, force: true })
+  }
 }
 
 // ── GW（0.2.146）：噪声地板 —— 中文没有停用词表，BM25 对「怎么 / 那个 / 一下」照样给分。
@@ -12236,8 +12451,8 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
       idSrc.includes('matched.push(c >= 1 ? t : t + "(局部)");'),
   )
   check(
-    'VV 源码: 候选文本含 id 与 project（短 id 指认靠的是字段，不是正文里恰好出现那几个字）',
-    idSrc.includes('(d) => String(d.id ?? "") + " " + String(d.project ?? "") + " " + docText(d)'),
+    'VV 源码: 候选文本含 id 与 project（短 id 指认靠的是字段，不是正文里恰好出现那几个字；0.6.11 起这段搬进索引的 hayAt 懒建）',
+    idSrc.includes("(String(d?.id ?? '') + ' ' + String(d?.project ?? '') + ' ' + docText(d)).toLowerCase()"),
   )
   check(
     'VV 源码: 加法补分（单位分数 × ratio × 权重，指认 id 时用 1.5 那一档）——0.2.148 起落在加权之后的 post-pass 里；0.2.178 起坐标位上的标识符不给加成',
@@ -12245,8 +12460,8 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
       idSrc.includes('h.score += add;'),
   )
   check(
-    'VV 源码: 早退改成「词与标识符都没有才空」，否则 BM25 为 0 的原样命中会被提前挡掉',
-    idSrc.includes('if (q.length === 0 && idents.length === 0) return [];'),
+    'VV 源码: 早退改成「词与标识符都没有才空」，否则 BM25 为 0 的原样命中会被提前挡掉（0.6.4 起单字问句在这里转交兜底，不许直接回空）',
+    idSrc.includes('if (q.length === 0 && idents.length === 0) return literalFallback(query, docs, opts);'),
   )
   check(
     'VV 源码: 一键回旧口径（verbatim:false 直接不给标识符，整段惰性）',
@@ -12254,7 +12469,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   )
   check(
     'VV 源码: 认得谁要说出来（explain.verbatim + identBonus 同报，且 bm25 回到纯词分）',
-    idSrc.includes('verbatim: rawVerbatim[di].matched.slice()') &&
+    idSrc.includes('verbatim: vbOf.matched.slice()') &&
       idSrc.includes('h.explain.identBonus = Math.round(add * 1e3) / 1e3;') &&
       idSrc.includes('bm25: Math.round(baseRaw[di] * 1e3) / 1e3'),
   )
@@ -12341,16 +12556,28 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   const MW = readFileSync(new URL('./vendor/meow-memory/lib/index.js', import.meta.url), 'utf8')
   const MWmod = { search: (await import('./vendor/meow-memory/lib/index.js')).search }
   // 源码顺序：补分块必须在 push 循环之后（而不是写进 raw）
-  const iPush = MW.indexOf('_vb: rawVerbatim[di] === null ? void 0 : rawVerbatim[di]')
+  // [0.6.14] 原样证据不再挂在 hit 上（`delete h._vb` 会把对象打进字典模式），改走同下标平行数组；
+  // 「push 之后」这个位置关系仍然成立，只是锚点从对象字面量换成 `vbTmp.push(vbOf);`。
+  const iPush = MW.indexOf('vbTmp.push(vbOf);')
   const iUnit = MW.indexOf('const unitScore = topScore > 0 ? topScore : 1;')
-  const iSort = MW.indexOf("bandize(hits, '_raw')")
+  const iSort = MW.indexOf("bandize(hits, '_raw', k")
   check('VW1 补分块在 push 之后', iPush > 0 && iUnit > iPush, `${iPush}/${iUnit}`)
   check('VW2 补分块在 sort 之前（排位之前就定死）', iUnit > 0 && iSort > iUnit, `${iUnit}/${iSort}`)
   check('VW3 单位取榜首实际分数', MW.includes('const unitScore = topScore > 0 ? topScore : 1;'))
-  check('VW4 临时字段有死期：补完就 delete', MW.includes('delete h._vb;'))
+  // [0.6.14] 「search 这条主路」不再靠 delete 收场：临时值走同下标平行数组，hit 对象上不落痕迹。
+  const iTmp = MW.indexOf('const vbTmp = [];')
+  const iTmpEnd = MW.indexOf("bandize(hits, '_raw', k")
+  const searchHot = iTmp > 0 && iTmpEnd > iTmp ? MW.slice(iTmp, iTmpEnd) : ''
+  check('VW4 临时字段有死期：主路不再用 delete 摘（平行数组 → 对象不进字典模式）', iTmp > 0 && !searchHot.includes('delete h._vb;') && !searchHot.includes('delete h._sr;') && !searchHot.includes('delete h._lv;') && !searchHot.includes('delete h._tr;'))
+  // [0.6.32] 快路自己也要算一次「单位分」（缓冲上没有对象可挂），所以 search 里现在有两份；
+  // 判据的意思没变：search 与 keywordHitScore 都必须有这一段，且不许只有一处。
+  const iKw5 = MW.indexOf('function keywordHitScore(')
+  const kwHot5 = iKw5 < 0 ? '' : MW.slice(iKw5, MW.indexOf('\nfunction ', iKw5 + 1))
+  const nUnit5 = (MW.match(/const unitScore = topScore > 0 \? topScore : 1;/g) || []).length
   check(
     'VW5 两支打分器都走 post-pass（search 与 keywordHitScore 各一处 unitScore）',
-    (MW.match(/const unitScore = topScore > 0 \? topScore : 1;/g) || []).length === 2,
+    nUnit5 >= 2 && kwHot5.includes('const unitScore = topScore > 0 ? topScore : 1;'),
+    `${nUnit5} 处 · keywordHitScore ${kwHot5.includes('const unitScore = topScore > 0 ? topScore : 1;') ? '有' : '无'}`,
   )
   check(
     'VW6 放行条件放行「无词分但有原样证据」',
@@ -12492,7 +12719,10 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   )
   check(
     'GX22 阴性对照：关键词当正文（kwSeparate:false）时两个池都不许更好',
-    MG.includes('bodyM.hit1 <= base.hit1 + 1e-9 && bodyP.hit1 <= para.hit1 + 1e-9'),
+    // [F36] 判据跟着 probe-gold 的 G11 一起改：四臂都关掉尾部先验再比（先验会按候选集归一化，
+    // 把「关键词平铺」的相邻字串额外抬高，那不是关键词位置的功劳；理由见 probe-gold 里的 PRIORS_OFF）。
+    MG.includes('bodyM.hit1 <= fieldM.hit1 + 1e-9 && bodyP.hit1 <= fieldP.hit1 + 1e-9') &&
+      MG.includes('const fieldM = measure(fx.queries, docs, PRIORS_OFF)'),
   )
 
   // 挂进总检查：新尺子必须进清单，否则等于没造
@@ -12527,36 +12757,43 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   check('VY1 常量 IMP_BAND = 0.85（相邻差 17% 内算同档）', MY.includes('var IMP_BAND = 0.85;'))
   check('VY2 常量 RECENCY_FLOOR = 0.6（时间折扣有下限）', MY.includes('var RECENCY_FLOOR = 0.6;'))
   check(
-    'VY3 分档器存在且在档内才比分数（bandize 里 sort 用 bandOf 再比 score）',
-    MY.includes('function bandize(hits, rawKey)') &&
-      MY.includes('(bandOf.get(a) - bandOf.get(b)) || (b.score - a.score)'),
+    'VY3 分档器存在且在档内才比分数（bandize 里 orderOf 先比 _bandTmp 再比 score，档号不再走 Map）',
+    MY.includes('function bandize(hits, rawKey, limit = Infinity') &&
+      MY.includes('(a._bandTmp - b._bandTmp) || (b.score - a.score)') &&
+      !MY.includes('bandOf.set('),
   )
   check(
     'VY4 两处新鲜度都用同一个 85% 带（IMP_BAND）而不是各自写死 0.85',
-    (MY.match(/raw\[di\] >= IMP_BAND \* maxRaw/g) || []).length === 2,
+    // 0.6.31：阈值提到循环外之后是 `const impBandMax = IMP_BAND * maxRaw;` 两处；
+    // 注释里也会提到这个名字，判之前先剔整行注释（否则必自撞）。
+    (MY.replace(/^\s*\/\/.*$/gm, '').match(/IMP_BAND \* maxRaw/g) || []).length === 2,
   )
   check(
     'VY5 两处新鲜度都有下限（Math.max(RECENCY_FLOOR, recencyWeight(...))）',
-    (MY.match(/Math\.max\(RECENCY_FLOOR, recencyWeight\(/g) || []).length === 2,
+    // [0.6.34] 热路改毫秒梯子，`Math.max` 里换成多行三元；一律按 `Math.max(※RECENCY_FLOOR,` 数（仍是两处）。
+    (MY.match(/Math\.max\(\s*RECENCY_FLOOR,/g) || []).length === 2,
   )
   check(
     'VY6 两支打分器都挂词分给分档用（_raw 两处；search 那处还要乘上标识符、主语位、层级意图三把刀）',
-    (MY.match(/_raw: raw\[di\]/g) || []).length === 2 &&
+    // [0.6.17] 三处：逐条扫的 scanDoc、扫描期瘦 hit、水化——瘦路与完整路同一句算式。
+    (MY.match(/_raw: raw\[di\]/g) || []).length === 3 &&
       MY.includes('_raw: raw[di] * (1 +') &&
-      MY.includes('identBandW * rawVerbatim[di].ratio') &&
-      MY.includes('identSubjW * subjRatio[di]') &&
-      MY.includes('lvHit && opts.levelIntent !== false ? levelIntentW : 0'),
+      // [0.6.15] 三把刀的比例先进 `vbOf` / `srOf`，_raw 那行读变量。
+      MY.includes('identBandW * vbOf.ratio') &&
+      MY.includes('identSubjW * srOf') &&
+      (MY.includes('lvHit && opts.levelIntent !== false ? levelIntentW : 0') ||
+        MY.includes('lvHit && lvOn ? levelIntentW : 0')),
   )
   check(
     'VY7 两支打分器都走 bandize，且临时字段有死期',
-    (MY.match(/bandize\((hits|out), '_raw'\);/g) || []).length === 2 &&
+    (MY.match(/bandize\((hits|out), '_raw', k, \{ expose/g) || []).length === 2 &&
       (MY.match(/delete h\._ident;/g) || []).length === 2,
   )
   check(
     'VY8 指认命中与主语位都排最前（band -1），词分为 0 也不许被扫到最后一档',
-    MY.includes("if (h._ident === true || h._subj === 1) {") && MY.includes('bandOf.set(h, -1);'),
+    MY.includes("if (h._ident === true || h._subj === 1) {") && MY.includes('h._bandTmp = -1;'),
   )
-  check('VY9 档号写进 explain（档位对调用方可见）', MY.includes('h.explain.band = b;'))
+  check('VY9 档号写进 explain（档位对调用方可见）', MY.includes('h.explain.band = h._band;'))
 
   // 行为：同一句话两条记忆，档内由重要度改判
   const vyDoc = (id, content, imp, extra) => ({
@@ -12613,7 +12850,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     `VY15 版本三处一致 ${PKG_VERSION}`,
     JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version === PKG_VERSION &&
       readFileSync(new URL('./lib/index.js', import.meta.url), 'utf8').includes(VERSION_LITERAL) &&
-      readFileSync(new URL('./README.md', import.meta.url), 'utf8').includes(PKG_VERSION),
+      DOC_TEXT.includes(PKG_VERSION),
   )
 }
 
@@ -12629,10 +12866,17 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   )
   check(
     'WZ2 kwSeparate 默认开：正文 BM25 只吃 title + content（opts.kwSeparate === false 才回退）',
-    MWz.includes('const kwToks = opts.kwSeparate === false ? null : docs.map(') &&
-      MWz.includes('const dText = opts.kwSeparate === false'),
+    MWz.includes('const kwSep = opts.kwSeparate !== false;') &&
+      MWz.includes('if (kwSep) {') &&
+      MWz.includes("const extra = kwList(d).flatMap((w) => tokenizeSegs(String(w ?? '')));") &&
+      MWz.includes('plainToks[i] = finishToks(ts);'),
   )
-  check('WZ3 关键词计数按 kwTfW 打折写进同一张 df 表（候选资格不掉）', MWz.includes('m.set(t, (m.get(t) ?? 0) + kwTfW);'))
+  // [0.6.24] 首见判据统一到 `const cur = m.get(t)` 之后，这条写入变成「首见写 kwTfW / 再见累加 cur」
+  // 两句——守的仍是「关键词按 kwTfW 打折、且进的是同一张 m（进而同一张 df），候选资格不掉」。
+  check(
+    'WZ3 关键词计数按 kwTfW 打折写进同一张 df 表（候选资格不掉）',
+    MWz.includes('m.set(t, kwTfW);') && MWz.includes('m.set(t, cur + kwTfW);') && MWz.includes('const cur = m.get(t);'),
+  )
   check(
     'WZ4 0.2.133 的字段加成还在（FIELD_KW_W 可调，默认读 FIELD_KW_W_DEF = 0.6）',
     MWz.includes('const FIELD_KW_W = Number.isFinite(opts.fieldKwW) ? opts.fieldKwW : FIELD_KW_W_DEF;') &&
@@ -12664,7 +12908,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     `WZ9 版本已到 ${PKG_VERSION}（三处一致）`,
     pkgWz.version === PKG_VERSION &&
       readFileSync(new URL('./lib/index.js', import.meta.url), 'utf8').includes(VERSION_LITERAL) &&
-      readFileSync(new URL('./README.md', import.meta.url), 'utf8').includes(PKG_VERSION),
+      DOC_TEXT.includes(PKG_VERSION),
   )
 }
 
@@ -12675,9 +12919,13 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
 
   check('XA1 缓存上限是常量（4 张：多工作区够用，又不许无限长内存）', MX.includes('const SEARCH_INDEX_CACHE_MAX = 4;'))
   check(
-    'XA2 指纹取「长度 + 头 40 + 尾 40 + 标题 + 关键词 + 会话」（只看长度会漏掉等长改写）',
-    MX.includes('mix(content.slice(0, 40));') && MX.includes('mix(content.slice(-40));') &&
-      MX.includes("mix(Array.isArray(d?.keywords) ? d.keywords.join('\\u0001') : -1);"),
+    'XA2 指纹取「长度 + 头 40 + 尾 40 + 标题 + 关键词 + 会话」（只看长度会漏掉等长改写；0.6.6 起关键词走 kwList，字符串形态也纳入签名；0.6.10 起折进条级哈希；0.6.27 起不再切临时串，改按区间混）',
+    (MX.includes('put(String(content.length));') || MX.includes('h = sigSep(sigMixStr(h, String(content.length)));')) &&
+      ((MX.includes('put(content.slice(0, 40));') && MX.includes('put(content.slice(-40));')) ||
+        (MX.includes('sigMixRange(h, content, 0, content.length < 40 ? content.length : 40)') &&
+          MX.includes('sigMixRange(h, content, content.length < 40 ? 0 : content.length - 40, content.length)'))) &&
+      (MX.includes('put(String(kw[i] ?? \'\'));') || MX.includes('h = sigMixStr(h, String(kw[i] ?? \'\'));')) &&
+      MX.includes('return h >>> 0;'),
   )
   check('XA3 倒排表能关（阴性对照要有开关，否则证明不了它真在起作用）', MX.includes('const postings = opts.inverted === false ? null : new Map();'))
   check('XA4 缓存能关（opts.cache === false 走现建现用）', MX.includes('if (opts.cache === false) return buildSearchIndex(docs, opts, key);'))
@@ -12720,6 +12968,3088 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   check(
     'XA10 量具在位：probe-cost 与它的结果快照',
     existsSync(new URL('./tools/probe-cost.mjs', import.meta.url)) && existsSync(new URL('./tools/fixtures/cost-snap.json', import.meta.url)),
+  )
+}
+
+// ── DT063（0.6.3）定序：同一问句同一答案 ─────────────────────────────────────
+// 病根：分数并列时 V8 稳定排序保留语料顺序，而语料顺序是存储层给的（更新改 rowid、VACUUM、分页），
+// 于是同一问句在两套插入顺序下给出两套前十。梯子换成 分档 → 分数 → 更新得更晚的在前 → id 自然序。
+dt063: {
+  const eng = readFileSync(new URL('./vendor/meow-memory/lib/index.js', import.meta.url), 'utf8')
+  const engLines = eng.split('\n')
+  // 0.6.12 起梯子抽成 orderOf（四个键仍是数据本身的属性），两个出口（全序 / 有界堆）共用同一条。
+  const ladderHead = 'const orderOf = (a, b) => (a._bandTmp - b._bandTmp) || (b.score - a.score) ||'
+  const ladderTail = '(stampOf(a) < stampOf(b) ? 1 : stampOf(a) > stampOf(b) ? -1 : 0) || cmpText(a.id, b.id);'
+  const stampDefs = engLines.filter((l) => l.startsWith('function stampOf(')).length
+  const laterDefs = engLines.filter((l) => l.startsWith('function laterFirst(')).length
+  check(
+    'DT063 定序梯子在位：分档 → 分数 → 更新得更晚的在前 → id 自然序（四个键都是数据本身的属性）',
+    eng.includes(ladderHead) &&
+      eng.includes(ladderTail) &&
+      eng.includes('hits.sort(orderOf);') &&
+      eng.includes('heap.sort(orderOf);') &&
+      stampDefs === 1 &&
+      laterDefs === 1,
+    `梯子头在=${eng.includes(ladderHead)} 尾在=${eng.includes(ladderTail)} 两出口=${eng.includes('hits.sort(orderOf);')}/${eng.includes('heap.sort(orderOf);')} stampOf ${stampDefs} 处 / laterFirst ${laterDefs} 处`,
+  )
+  check(
+    'DT063 自适应 idf 挑簇不再按语料下标定序（`raw[y] - raw[x] || x - y` 已消失）',
+    eng.includes('order.sort((x, y) => raw[y] - raw[x] || laterFirst(docs, x, y));') && !eng.includes('raw[y] - raw[x] || x - y'),
+  )
+  const localeLines = engLines.filter((l) => l.includes('localeCompare') && /cos|fuse|bandOf|raw\[/.test(l))
+  check(
+    'DT063 检索定序里没有 localeCompare（locale 随机器/ICU 变，换了机器就换顺序）',
+    localeLines.length === 0,
+    localeLines.length ? `${localeLines.length} 处参与定序` : `全文件 ${engLines.filter((l) => l.includes('localeCompare')).length} 处都在显示分组`,
+  )
+  const dtProbe = readFileSync(new URL('./tools/probe-determinism.mjs', import.meta.url), 'utf8')
+  check(
+    'DT063 定序账挂进了 check-all',
+    readFileSync(new URL('./tools/check-all.mjs', import.meta.url), 'utf8').includes(`['tools/probe-determinism.mjs',`),
+  )
+  const needLabels = ['D1 ', 'D2 ', 'D3 ', 'D4 ', 'D5 ', 'D6 ', 'D7 ', 'D8 ']
+  const missingLabels = needLabels.filter((t) => !dtProbe.includes(`'${t}`))
+  check(
+    'DT063 探针钉住八条（D1–D8，含「挖掉梯子就换前十」的能红证明）',
+    missingLabels.length === 0,
+    missingLabels.length ? `缺 ${missingLabels.join(' ')}` : 'D1–D8 都在',
+  )
+  check(
+    'DT063 文档在位：INTERNAL 9.202 写了病根与梯子，README 里程碑写了「同一问句同一答案」',
+    readFileSync(new URL('./docs/INTERNAL.md', import.meta.url), 'utf8').includes('## 9.202 ') &&
+      DOC_TEXT.includes('同一问句同一答案'),
+  )
+}
+
+// ── 0.6.4 单字问句：一个汉字切不出词，也不许说「没有」 ──────────────────────────
+{
+  const eng = readFileSync(new URL('./vendor/meow-memory/lib/index.js', import.meta.url), 'utf8')
+  const fbHead = 'function literalFallback(query, docs, opts = {}) {'
+  check(
+    'LT064 单字兜底在位：一个 `literalFallback`，闸门是「一个汉字」不是「短」',
+    eng.split(fbHead).length - 1 === 1 && eng.includes('if (new Set(han).size !== 1) return [];'),
+    `${eng.split(fbHead).length - 1} 处定义`,
+  )
+  const fbCalls = eng.split('return literalFallback(query, docs, opts);').length - 1
+  check(
+    'LT064 两条打分路径的空手门都改走兜底（search 与 keywordHitScore），且旧 `return []` 已清零',
+    fbCalls === 2 && !eng.includes('if (q.length === 0 && idents.length === 0) return [];'),
+    `兜底调用 ${fbCalls} 处`,
+  )
+  check(
+    'LT064 兜底扫的是 title + content + keywords（只扫 content 会漏掉关键词里写着的字）',
+    eng.includes('const hay = `${d.title ?? ""} ${d.content ?? ""} ${kw}`'),
+  )
+  const ltProbe = readFileSync(new URL('./tools/probe-literal.mjs', import.meta.url), 'utf8')
+  check(
+    'LT064 单字账挂进了 check-all',
+    readFileSync(new URL('./tools/check-all.mjs', import.meta.url), 'utf8').includes(`['tools/probe-literal.mjs',`),
+  )
+  const ltLabels = ['L1 ', 'L2 ', 'L3 ', 'L4 ', 'L5 ', 'L6 ', 'L7 ', 'L8 ']
+  const ltMissing = ltLabels.filter((t) => !ltProbe.includes(`'${t}`))
+  check('LT064 探针钉住 L1–L8（含「挖掉兜底就回空」的能红证明）', ltMissing.length === 0, ltMissing.length ? `缺 ${ltMissing.join(' ')}` : 'L1–L8 都在')
+  check(
+    'LT064 文档在位：INTERNAL 9.203 写了病根与闸门，README 里程碑写了「切不出词 ≠ 库里没有」',
+    readFileSync(new URL('./docs/INTERNAL.md', import.meta.url), 'utf8').includes('## 9.203 ') &&
+      DOC_TEXT.includes('切不出词 ≠ 库里没有'),
+  )
+  const ltVer = (readFileSync(new URL('./lib/index.js', import.meta.url), 'utf8').match(/export const version = '(\d+)\.(\d+)\.(\d+)'/) ?? []).slice(1).map(Number)
+  const ltVerNum = ltVer.length === 3 ? ltVer[0] * 10000 + ltVer[1] * 100 + ltVer[2] : 0
+  check('LT064 版本号不低于 0.6.4（后续补丁不必回头改这一条）', ltVerNum >= 604, ltVer.join('.'))
+}
+// ── 0.6.5 单字问句带标点：标点只是外壳，不许把问题变成「没有」 ────────────────
+{
+  const eng = readFileSync(new URL('./vendor/meow-memory/lib/index.js', import.meta.url), 'utf8')
+  const gate = [
+    'const han = cps.filter(isHan);',
+    'const rest = cps.filter((c) => !isHan(c));',
+    'if (new Set(han).size !== 1) return [];',
+    'if (!rest.every((c) => /[\\s\\p{P}]/u.test(c))) return [];',
+  ]
+  const gateMissing = gate.filter((l) => !eng.includes(l))
+  check(
+    'LT065 闸门改成「剥掉标点后正好一个汉字」：只放汉字 + 标点/空白，不放字母数字符号',
+    gateMissing.length === 0 && !eng.includes('if (cps.length !== 1 || !/['),
+    gateMissing.length ? `缺 ${gateMissing.join(' | ')}` : '四行都在，旧闸门已清零',
+  )
+  const needleUses = eng.split('needle1').length - 1
+  check('LT065 兜底按剥好的那个汉字找子串（`needle1` 在定义后用上，不是拿原问句找）', needleUses >= 3 && eng.includes('hay.indexOf(needle1)') && eng.includes('at + needle1.length'), `needle1 ${needleUses} 处`)
+  const ltProbe = readFileSync(new URL('./tools/probe-literal.mjs', import.meta.url), 'utf8')
+  const pLabels = ['L9 ', 'L10 ', 'L11 ', 'L12 ', 'L13 ']
+  const pMissing = pLabels.filter((t) => !ltProbe.includes(`'${t}`))
+  check('LT065 探针钉住 L9–L13（标点命中 / 闸门不认短 / 重复按一个算 / 同口径 / 退回即红）', pMissing.length === 0, pMissing.length ? `缺 ${pMissing.join(' ')}` : 'L9–L13 都在')
+  check(
+    'LT065 文档在位：INTERNAL 9.204 写了「标点是外壳」，README 里程碑写了「标点也是人打的」',
+    readFileSync(new URL('./docs/INTERNAL.md', import.meta.url), 'utf8').includes('## 9.204 ') &&
+      DOC_TEXT.includes('标点也是人打的'),
+  )
+  const ltVer5 = (readFileSync(new URL('./lib/index.js', import.meta.url), 'utf8').match(/export const version = '(\d+)\.(\d+)\.(\d+)'/) ?? []).slice(1).map(Number)
+  const ltVerNum5 = ltVer5.length === 3 ? ltVer5[0] * 10000 + ltVer5[1] * 100 + ltVer5[2] : 0
+  check('LT065 版本号不低于 0.6.5（后续补丁不必回头改这一条）', ltVerNum5 >= 605, ltVer5.join('.'))
+}
+
+// ── 0.6.6 脏记忆：一条缺字段的条目不许把整次检索打成异常 ──────────────────────
+{
+  const eng = readFileSync(new URL('./vendor/meow-memory/lib/index.js', import.meta.url), 'utf8')
+  const kwHead = 'function kwList(d) {'
+  const kwBranches = [
+    'if (Array.isArray(raw)) return raw.filter((w) => typeof w === "string" && w.length > 0);',
+    'if (typeof raw !== "string") return [];',
+    'if (s.startsWith("[")) {',
+    'return s.split(/[,，、;；]/).map((w) => w.trim()).filter((w) => w.length > 0);',
+  ]
+  const kwMissing = kwBranches.filter((l) => !eng.includes(l))
+  check(
+    'DT066 keywords 归一化在位：数组 / 非字符串 / JSON 串 / 逗号顿号四路都认，`kwList` 只此一份',
+    eng.split(kwHead).length - 1 === 1 && kwMissing.length === 0,
+    kwMissing.length ? `缺 ${kwMissing.join(' | ')}` : `${eng.split(kwHead).length - 1} 处定义`,
+  )
+  check(
+    'DT066 docText 改走 kwList，旧 `...d.keywords` 已清零（脏条目不再让 verbatimInputs 抛 TypeError）',
+    eng.includes('return [d.title ?? "", d.content ?? "", kwList(d).join(" ")].join(" ");') && !eng.includes('...d.keywords].join'),
+  )
+  const kwFlatLine = eng.split('\n').find((l) => l.includes('? docs.map((d) => kwList(d).flatMap((w) => tokenize(')) ?? ''
+  const kwToksLine = eng.split('\n').find((l) => l.includes('const kwToks = kwSep ? kwFlatArr')) ?? ''
+  const kwSetsLine = eng.split('\n').find((l) => l.includes('const kwSets = useField')) ?? ''
+  check(
+    'DT066 打分面两处（kwToks / kwSets）同样走 kwList——逗号串的关键词真的进 tf-idf，不只是不崩',
+    eng.includes('const kwFlatArr = kwSep || useField') && kwFlatLine.includes('kwList(d).flatMap') &&
+      kwToksLine.includes('kwFlatArr') && kwSetsLine.includes('kwFlatArr'),
+    `kwList ${kwFlatLine.includes('kwList(d)') ? 'ok' : 'miss'} / kwToks ${kwToksLine.includes('kwFlatArr') ? 'ok' : 'miss'} / kwSets ${kwSetsLine.includes('kwFlatArr') ? 'ok' : 'miss'}`,
+  )
+  check(
+    'DT066 索引签名也走 kwList：字符串词表被改写要让缓存失效，不许拿旧索引答新库（0.6.10 起在 sigDocHash 里逐词混算，0.6.27 起改走 sigMixStr）',
+    /function sigDocHash\(d, kw\)/.test(eng) &&
+      (eng.includes("put(String(kw[i] ?? ''));") || eng.includes("h = sigMixStr(h, String(kw[i] ?? ''));")) &&
+      /const kw = kwList\(d\);/.test(eng) && !eng.includes("mix(Array.isArray(d?.keywords) ? d.keywords.join('\\u0001') : -1);"),
+  )
+  check(
+    'DT066 keywordHitScore 的 content 归一化在位（keywords 缺失时退回正文，不抛）',
+    eng.includes('content: Array.isArray(d.keywords) && d.keywords.length > 0 ? d.keywords.join(" ") : String(d.content ?? "").slice(0, 100)'),
+  )
+  const dtProbe = readFileSync(new URL('./tools/probe-dirty.mjs', import.meta.url), 'utf8')
+  const dLabels = ['D1 ', 'D2 ', 'D3 ', 'D4 ', 'D5 ', 'D6 ', 'D7 ', 'D8 ']
+  const dMissing = dLabels.filter((t) => !dtProbe.includes(`'${t}`))
+  check(
+    'DT066 探针钉住 D1–D8（不崩 / 仍可命中 / 逗号串成词 / null 数字对象 / 不改写别人 / content 缺失 / 三路同口径 / 挖掉归一化即红）',
+    dMissing.length === 0 && readFileSync(new URL('./tools/check-all.mjs', import.meta.url), 'utf8').includes(`['tools/probe-dirty.mjs',`),
+    dMissing.length ? `缺 ${dMissing.join(' ')}` : 'D1–D8 都在，且挂进了 check-all',
+  )
+  check(
+    'DT066 文档在位：INTERNAL 9.205 写了病根，README 里程碑写了「脏记忆不许把整次检索打成异常」',
+    readFileSync(new URL('./docs/INTERNAL.md', import.meta.url), 'utf8').includes('## 9.205 ') &&
+      DOC_TEXT.includes('脏记忆不许把整次检索打成异常'),
+  )
+  const dtVer = (readFileSync(new URL('./lib/index.js', import.meta.url), 'utf8').match(/export const version = '(\d+)\.(\d+)\.(\d+)'/) ?? []).slice(1).map(Number)
+  const dtVerNum = dtVer.length === 3 ? dtVer[0] * 10000 + dtVer[1] * 100 + dtVer[2] : 0
+  check('DT066 版本号不低于 0.6.6（后续补丁不必回头改这一条）', dtVerNum >= 606, dtVer.join('.'))
+}
+
+// 0.6.7：坏的是元素本身（数组里一条 null），不是字段形状——入口闸 liveDocs
+{
+  const eng = readFileSync(new URL('./vendor/meow-memory/lib/index.js', import.meta.url), 'utf8')
+  const liveHead = 'function liveDocs(docs) {'
+  const liveBody = (eng.match(/function liveDocs\(docs\) \{[\s\S]*?\n\}/) ?? [''])[0]
+  check(
+    'DT067 入口闸 liveDocs 在位且只此一份：非数组回 []，坏元素筛掉，干净数组原样返回（不打掉索引缓存）',
+    eng.split(liveHead).length - 1 === 1 &&
+      liveBody.includes('if (!Array.isArray(docs)) return [];') &&
+      liveBody.includes('return docs.filter((x) => x && typeof x === "object");') &&
+      liveBody.trimEnd().endsWith('return docs;\n}'),
+    liveBody ? `${liveBody.split('\n').length} 行` : '缺函数',
+  )
+  const searchHead = (eng.slice(eng.indexOf('function search(query, docs, opts = {})'), eng.indexOf('function search(query, docs, opts = {})') + 400))
+  const khsHead = (eng.slice(eng.indexOf('function keywordHitScore(query, docs, opts = {})'), eng.indexOf('function keywordHitScore(query, docs, opts = {})') + 400))
+  check(
+    'DT067 search 与 keywordHitScore 两个入口都先过 liveDocs（三处入口不许只修一处）',
+    searchHead.includes('docs = liveDocs(docs);') && khsHead.includes('docs = liveDocs(docs);'),
+    `search ${searchHead.includes('docs = liveDocs(docs);') ? 'ok' : 'miss'} / keywordHitScore ${khsHead.includes('docs = liveDocs(docs);') ? 'ok' : 'miss'}`,
+  )
+  const dtProbe = readFileSync(new URL('./tools/probe-dirty.mjs', import.meta.url), 'utf8')
+  const dLabels = ['D9 ', 'D10 ', 'D11 ', 'D12 ', 'D13 ']
+  const dMissing = dLabels.filter((t) => !dtProbe.includes(`'${t}`))
+  check(
+    'DT067 探针钉住 D9–D13（坏元素不抛 / 不改写第一名 / docs 非数组 / 全坏行 / 三路同口径 / 挖掉入口闸即红）',
+    dMissing.length === 0,
+    dMissing.length ? `缺 ${dMissing.join(' ')}` : 'D9–D13 都在',
+  )
+  check(
+    'DT067 文档在位：INTERNAL 9.206 写了「元素本身也可能是坏的」，README 里程碑写了「一条坏行不许把整次检索打成异常」',
+    readFileSync(new URL('./docs/INTERNAL.md', import.meta.url), 'utf8').includes('## 9.206 ') &&
+      DOC_TEXT.includes('一条坏行不许把整次检索打成异常'),
+  )
+  const v = (readFileSync(new URL('./lib/index.js', import.meta.url), 'utf8').match(/export const version = '(\d+)\.(\d+)\.(\d+)'/) ?? []).slice(1).map(Number)
+  const vNum = v.length === 3 ? v[0] * 10000 + v[1] * 100 + v[2] : 0
+  check('DT067 版本号不低于 0.6.7（后续补丁不必回头改这一条）', vNum >= 607, v.join('.'))
+}
+
+// 0.6.8：会随时间前进的量只许写成单调式（判据自己的寿命）
+{
+  const self = readFileSync(new URL('./verify.mjs', import.meta.url), 'utf8')
+  const floorDecl = /const SUITE_FLOOR = \d+/.test(self)
+  const floorUsed = self.includes('steps.length >= SUITE_FLOOR')
+  const eqGone = !/steps\.length === \d+/.test(self.split('\n').filter((l) => !l.trim().startsWith('//')).join('\n'))
+  check(
+    'MT068 支数断言是地板式：`SUITE_FLOOR` 声明 + `steps.length >= SUITE_FLOOR`，旧的等值写法清零',
+    floorDecl && floorUsed && eqGone,
+    `声明 ${floorDecl ? 'ok' : 'miss'} / 用 ${floorUsed ? 'ok' : 'miss'} / 旧等值 ${eqGone ? '清零' : '还在'}`,
+  )
+  const mtProbe = readFileSync(new URL('./tools/probe-monotone.mjs', import.meta.url), 'utf8')
+  const mLabels = ['M1 ', 'M2 ', 'M3 ', 'M4', 'M4b ', 'M5 ', 'M6 ', 'M7 ', 'M8 ']
+  const mMissing = mLabels.filter((t) => !mtProbe.includes(`'${t}`) && !mtProbe.includes(`\`${t}`))
+  const wired = readFileSync(new URL('./tools/check-all.mjs', import.meta.url), 'utf8').includes("'tools/probe-monotone.mjs'")
+  check(
+    'MT068 探针钉住 M1–M8（地板 / 静态扫描 / 扫描器能红 / 两处文档对账 / 阶梯单调 / 旧账冻结 / 耗时预算 / 扫描面完整）并挂进 check-all',
+    mMissing.length === 0 && wired,
+    `${mMissing.length ? `缺 ${mMissing.join(' ')}` : 'M1–M8 都在'} / check-all ${wired ? 'ok' : 'miss'}`,
+  )
+  check(
+    'MT068 文档在位：INTERNAL 9.207 写了判据自己的寿命，README 写了「会随时间前进的量」，DESIGN 有 ## 203.',
+    readFileSync(new URL('./docs/INTERNAL.md', import.meta.url), 'utf8').includes('## 9.207 ') &&
+      DOC_TEXT.includes('会随时间前进的量') &&
+      readFileSync(new URL('./DESIGN.md', import.meta.url), 'utf8').includes('## 203. '),
+  )
+  // 「文档里的总数 = 基线合计」这条偏偏不能写在这里：本支套件自己的条数也要
+  // 进基线，而基线是这一支跑绿之后才记得上的——放在中途就成了先有鸡还是先有蛋
+  // （新加一支时必然差一支，于是永远绿不了、也就永远记不上账）。0.6.8 起把它
+  // 挪到全文件末尾，用**本次实际跑过的 PASS 条数**当自己的那格，环就断了：
+  // 期望值 = Σ(其它支的基线) + 本支本次 PASS 条数，与基线里旧的那格无关。
+  const v = (readFileSync(new URL('./lib/index.js', import.meta.url), 'utf8').match(/export const version = '(\d+)\.(\d+)\.(\d+)'/) ?? []).slice(1).map(Number)
+  const vNum = v.length === 3 ? v[0] * 10000 + v[1] * 100 + v[2] : 0
+  check('MT068 版本号不低于 0.6.8（后续补丁不必回头改这一条）', vNum >= 608, v.join('.'))
+}
+
+// 0.6.9：量尺自己也得先量（PLAN §12 #2「评测做硬」）
+{
+  const rigorSrc = readFileSync(new URL('./tools/probe-rigor.mjs', import.meta.url), 'utf8')
+  const rLabels = ['R1 ', 'R2 ', 'R2b ', 'R3 ', 'R4 ', 'R5 ', 'R6 ']
+  const rMissing = rLabels.filter((t) => !rigorSrc.includes(`'${t}`) && !rigorSrc.includes(`\`${t}`))
+  const wiredR = readFileSync(new URL('./tools/check-all.mjs', import.meta.url), 'utf8').includes("'tools/probe-rigor.mjs'")
+  check(
+    'RT069 量尺探针钉住 R1–R6（3 次 std=0 / 语料互换 / 打乱 / 问句互换 / 独立 scorer / 位置偏置能红）并挂进 check-all',
+    rMissing.length === 0 && wiredR,
+    `${rMissing.length ? `缺 ${rMissing.join(' ')}` : 'R1–R6 都在'} / check-all ${wiredR ? 'ok' : 'miss'}`,
+  )
+  check(
+    'RT069 量的是既有的真库样张（gold-recall.json 的 45+14+10 问），不新造语料也不碰真库',
+    rigorSrc.includes("'gold-recall.json'") && rigorSrc.includes('V.search(item.q, docList, { k: 10 })') && ["'queries'", "'paraphrase'", "'anchor'"].every((g) => rigorSrc.includes(g)),
+  )
+  check(
+    'RT069 能红证明在位：进程内注入「同分按语料序」的偏置，A/B 互换后第一名命中数必须不同',
+    rigorSrc.includes('biasedTop1') && rigorSrc.includes('biasNormal !== biasReversed'),
+  )
+  check(
+    'RT069 文档在位：INTERNAL 9.208 写了量尺的三次与互换，README 写了「量尺自己也得先量」，DESIGN 有 ## 204.，PLAN §12 #2 标了已做',
+    readFileSync(new URL('./docs/INTERNAL.md', import.meta.url), 'utf8').includes('## 9.208 ') &&
+      DOC_TEXT.includes('量尺自己也得先量') &&
+      readFileSync(new URL('./DESIGN.md', import.meta.url), 'utf8').includes('## 204. ') &&
+      readFileSync(new URL('./docs/PLAN-0.6.md', import.meta.url), 'utf8').includes('已做（0.6.9'),
+  )
+  const vR = (readFileSync(new URL('./lib/index.js', import.meta.url), 'utf8').match(/export const version = '(\d+)\.(\d+)\.(\d+)'/) ?? []).slice(1).map(Number)
+  const vNumR = vR.length === 3 ? vR[0] * 10000 + vR[1] * 100 + vR[2] : 0
+  check('RT069 版本号不低于 0.6.9（后续补丁不必回头改这一条）', vNumR >= 609, vR.join('.'))
+}
+
+// 0.6.10：签名自己也要记账（每问都重算整库签名 = 把「库没变」忘掉）
+{
+  const sigSrc = readFileSync(new URL('./tools/probe-signature.mjs', import.meta.url), 'utf8')
+  const sLabels = ['S1 ', 'S2 ', 'S3 ', 'S4 ', 'S5 ', 'S6 ', 'S7 ', 'S8 ', 'S9 ']
+  const sMissing = sLabels.filter((t) => !sigSrc.includes(`'${t}`) && !sigSrc.includes(`\`${t}`))
+  const wiredS = readFileSync(new URL('./tools/check-all.mjs', import.meta.url), 'utf8').includes("'tools/probe-signature.mjs'")
+  check(
+    'SG070 签名探针钉住 S1–S9（参考实现横比 / 只复用不重算 / 就地改正文·关键词·四个字段都要变 / 换序要变 / 脏形状走直算 / 快 5 倍 / 只按身份记账的坏实现必红）并挂进 check-all',
+    sMissing.length === 0 && wiredS,
+    `${sMissing.length ? `缺 ${sMissing.join(' ')}` : 'S1–S9 都在'} / check-all ${wiredS ? 'ok' : 'miss'}`,
+  )
+  const engineSrc = readFileSync(new URL('./vendor/meow-memory/lib/index.js', import.meta.url), 'utf8')
+  // 记账必须「比的是值」：既要留字段快照，也要逐字段比较（只比对象身份 = 就地改看不见）
+  const valueCmp = /prev\.c === d\.content/.test(engineSrc) && /prev\.t === d\.title/.test(engineSrc) && /sigKwSame\(rawKw, prev\.kw\)/.test(engineSrc)
+  const hasCache = engineSrc.includes('const SIG_DOC_CACHE = new WeakMap();') && engineSrc.includes('function sigDocHash(d, kw)')
+  const dirtyBypass = /if \(!cacheable\) \{/.test(engineSrc) && /if \(!kwOk\) return h;/.test(engineSrc)
+  check(
+    'SG070 引擎里记账三件都在：WeakMap 条级缓存 + 逐字段值比较（不是对象身份）+ 判不出有没有变的形状走直算',
+    hasCache && valueCmp && dirtyBypass,
+    `缓存 ${hasCache ? 'ok' : 'miss'} / 值比较 ${valueCmp ? 'ok' : 'miss'} / 直算兜底 ${dirtyBypass ? 'ok' : 'miss'}`,
+  )
+  const V0 = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
+  const canStat = typeof V0.indexSignatureStats === 'function' && typeof V0.resetIndexSignatureStats === 'function'
+  const d1 = [{ id: 'a', title: 't', content: '正文'.repeat(30), keywords: ['甲'] }]
+  V0.resetIndexSignatureStats()
+  V0.indexSignature(d1); V0.indexSignature(d1)
+  const st = V0.indexSignatureStats()
+  check(
+    'SG070 记账进程内可见：reset 归零、第二次只复用不重算（探针据此证明「库没变就不重付钱」）',
+    canStat && st.calls === 2 && st.reused === 1 && st.rebuilt === 1,
+    `calls ${st.calls} / 复用 ${st.reused} / 重算 ${st.rebuilt} / 已算 ${st.hashed}`,
+  )
+  check(
+    'SG070 文档在位：INTERNAL 9.209 写了签名的账，README 写了「签名自己也要记账」，DESIGN 有 ## 205.，PLAN §11 有 0.6.10 行',
+    readFileSync(new URL('./docs/INTERNAL.md', import.meta.url), 'utf8').includes('## 9.209 ') &&
+      DOC_TEXT.includes('签名自己也要记账') &&
+      readFileSync(new URL('./DESIGN.md', import.meta.url), 'utf8').includes('## 205. ') &&
+      readFileSync(new URL('./docs/PLAN-0.6.md', import.meta.url), 'utf8').includes('签名自己也要记账') &&
+      /0\.6\.10/.test(readFileSync(new URL('./docs/PLAN-0.6.md', import.meta.url), 'utf8')),
+  )
+  const vS = (readFileSync(new URL('./lib/index.js', import.meta.url), 'utf8').match(/export const version = '(\d+)\.(\d+)\.(\d+)'/) ?? []).slice(1).map(Number)
+  const vNumS = vS.length === 3 ? vS[0] * 10000 + vS[1] * 100 + vS[2] : 0
+  check('SG070 版本号不低于 0.6.10（后续补丁不必回头改这一条）', vNumS >= 610, vS.join('.'))
+}
+
+// 0.6.11：原样匹配的 haystack 也不许每问重拼（库没变时它跟切词表一样是「库里有什么」）
+{
+  const vvSrc = readFileSync(new URL('./tools/probe-verbatim.mjs', import.meta.url), 'utf8')
+  const vLabels = ['V1 ', 'V2 ', 'V3 ', 'V4 ', 'V5 ', 'V6 ', 'V7 ', 'V8 ', 'V9 ']
+  const vMissing = vLabels.filter((t) => !vvSrc.includes(`'${t}`) && !vvSrc.includes(`\`${t}`))
+  const wiredV = readFileSync(new URL('./tools/check-all.mjs', import.meta.url), 'utf8').includes("'tools/probe-verbatim.mjs'")
+  check(
+    'VV071 原样匹配探针钉住 V1–V9（与现拼逐位相同 / 只拼一次 / 改正文·project·keywords 都要跟着变 / 与老口径等价 / 10,000 条固定开销 ≤6ms（份额只作旁证，0.6.15 起分母掉了约六成） / 无标识符不建 / 只按条数缓存必红）并挂进 check-all',
+    vMissing.length === 0 && wiredV,
+    `${vMissing.length ? `缺 ${vMissing.join(' ')}` : 'V1–V9 都在'} / check-all ${wiredV ? 'ok' : 'miss'}`,
+  )
+  const engineSrc2 = readFileSync(new URL('./vendor/meow-memory/lib/index.js', import.meta.url), 'utf8')
+  const lazyHay = /const hayArr = new Array\(n\);/.test(engineSrc2) && /const hayAt = \(di\) =>/.test(engineSrc2) && /hayAt\n?/.test(engineSrc2)
+  const idxHasHay = /hayAt\s*\n?\s*\};/.test(engineSrc2) || engineSrc2.includes('hayAt\n  };') || /coocForms,\s*\n\s*hayAt/.test(engineSrc2)
+  const projInSig = (/put\(String\(d\?\.project \?\? ''\)\); sep\(\);/.test(engineSrc2) ||
+    /h = sigSep\(sigMixStr\(h, String\(d\?\.project \?\? ''\)\)\);/.test(engineSrc2)) && /prev\.p === d\.project/.test(engineSrc2)
+  const lazyStats = /const verbStats = \{ calls: 0, built: 0, reused: 0 \};/.test(engineSrc2)
+  check(
+    'VV071 引擎里是「懒建 + 随索引缓存 + 签名盯住 project」：hayArr/hayAt 在 buildSearchIndex 里、project 进 sigDocHash 与值比较、verbStats 记账',
+    lazyHay && idxHasHay && projInSig && lazyStats,
+    `懒建 ${lazyHay ? 'ok' : 'miss'} / 随索引 ${idxHasHay ? 'ok' : 'miss'} / project 进签名 ${projInSig ? 'ok' : 'miss'} / 记账 ${lazyStats ? 'ok' : 'miss'}`,
+  )
+  check(
+    'VV071 老写法已清干净：search 里不再有 `docs.map((d) => textOf(d).toLowerCase())`，消费点走 hayOf(di)/verbOn',
+    !/verbHay/.test(engineSrc2.replace(/^.*有 verbHay.*$/m, '')) && engineSrc2.includes('verbatimOf(idents, hayOf(di))'),
+    engineSrc2.includes('verbatimOf(idents, hayOf(di))') ? 'hayOf(di) 在位' : '仍是 verbHay[di]',
+  )
+  const V1 = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
+  const canStatV = typeof V1.verbatimHayStats === 'function' && typeof V1.resetVerbatimHayStats === 'function'
+  V1.clearSearchIndexCache()
+  V1.resetVerbatimHayStats()
+  const dV = [
+    { id: 'a', title: '超时', content: 'kv_store 超时 8000ms', keywords: ['kv'], project: 'P1', updated_at: 1 },
+    { id: 'b', title: '别的', content: '无关正文', keywords: ['x'], project: 'P2', updated_at: 2 },
+  ]
+  const qV = 'kv_store timeout fix'
+  V1.search(qV, dV, { k: 2 })
+  const stV1 = V1.verbatimHayStats()
+  V1.search(qV, dV, { k: 2 })
+  const stV2 = V1.verbatimHayStats()
+  check(
+    'VV071 记账进程内可见：第一次建 2 条、第二次只复用不重拼（探针据此证明「库没变就不重付钱」）',
+    canStatV && stV1.built === 2 && stV2.built === 2 && stV2.reused > stV1.reused,
+    `第一次 建${stV1.built}/复${stV1.reused} · 第二次 建${stV2.built}/复${stV2.reused}`,
+  )
+  check(
+    'VV071 文档在位：INTERNAL 9.210 写了原样匹配的账，README 写了「原样匹配也要记账」，DESIGN 有 ## 206.，PLAN §11 有 0.6.11 行',
+    readFileSync(new URL('./docs/INTERNAL.md', import.meta.url), 'utf8').includes('## 9.210 ') &&
+      DOC_TEXT.includes('原样匹配也要记账') &&
+      readFileSync(new URL('./DESIGN.md', import.meta.url), 'utf8').includes('## 206. ') &&
+      readFileSync(new URL('./docs/PLAN-0.6.md', import.meta.url), 'utf8').includes('原样匹配也要记账') &&
+      /0\.6\.11/.test(readFileSync(new URL('./docs/PLAN-0.6.md', import.meta.url), 'utf8')),
+  )
+  const vS2 = (readFileSync(new URL('./lib/index.js', import.meta.url), 'utf8').match(/export const version = '(\d+)\.(\d+)\.(\d+)'/) ?? []).slice(1).map(Number)
+  const vNumS2 = vS2.length === 3 ? vS2[0] * 10000 + vS2[1] * 100 + vS2[2] : 0
+  check('VV071 版本号不低于 0.6.11（后续补丁不必回头改这一条）', vNumS2 >= 611, vS2.join('.'))
+}
+
+// 0.6.12：定序只排前 k——三个调用点接下来都只读前 k 条，没有一处回头读第 k 条以后的
+{
+  const oSrc = readFileSync(new URL('./tools/probe-order.mjs', import.meta.url), 'utf8')
+  const oLabels = ['O1 ', 'O2 ', 'O3 ', 'O4 ', 'O5 ', 'O6 ', 'O7 ', 'O8 ']
+  const oMissing = oLabels.filter((t) => !oSrc.includes(`'${t}`) && !oSrc.includes(`\`${t}`))
+  const wiredO = readFileSync(new URL('./tools/check-all.mjs', import.meta.url), 'utf8').includes("'tools/probe-order.mjs'")
+  check(
+    'OR072 定序探针钉住 O1–O8（与全量排序逐位对拍 / 截到 min(k,n) / 档位同步无残留 / k<=0 退回全序 / 并列按 id 自然序 / 指认档恒 -1 / 换序不变 / 丢档位筛选必红）并挂进 check-all',
+    oMissing.length === 0 && wiredO,
+    `${oMissing.length ? `缺 ${oMissing.join(' ')}` : 'O1–O8 都在'} / check-all ${wiredO ? 'ok' : 'miss'}`,
+  )
+  const engineSrc3 = readFileSync(new URL('./vendor/meow-memory/lib/index.js', import.meta.url), 'utf8')
+  const sigO = engineSrc3.includes('function bandize(hits, rawKey, limit = Infinity')
+  const noMapO = !engineSrc3.includes('const bandOf = new Map()')
+  const heapO = engineSrc3.includes('const siftUp = (i) =>') && engineSrc3.includes('const siftDown = (i) =>') &&
+    engineSrc3.includes('} else if (orderOf(h, heap[0]) < 0) {')
+  const tmpO = engineSrc3.includes('h._bandTmp = -1;') && engineSrc3.includes('delete h._bandTmp;')
+  check(
+    'OR072 引擎里是「档位写条目自己身上 + 有界堆选前 k」：bandize 收 limit、Map<对象,档> 已撤、siftUp/siftDown 在位、_bandTmp 用完就删',
+    sigO && noMapO && heapO && tmpO,
+    `签名 ${sigO ? 'ok' : 'miss'} / 撤 Map ${noMapO ? 'ok' : 'miss'} / 有界堆 ${heapO ? 'ok' : 'miss'} / _bandTmp ${tmpO ? 'ok' : 'miss'}`,
+  )
+  const callsO = engineSrc3.includes('bandize(hits, "_raw", k2') && engineSrc3.includes("bandize(hits, '_raw', k") &&
+    engineSrc3.includes("bandize(out, '_raw', k")
+  check(
+    'OR072 三个调用点都把 k 传下去（search / literalFallback / keywordHitScore），不再默认全序',
+    callsO,
+    callsO ? '3/3' : '有调用点还在全序',
+  )
+  const O1 = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
+  const canOrder = typeof O1.bandize === 'function'
+  let ordOk = false
+  let ordDetail = 'bandize 未导出'
+  if (canOrder) {
+    const mk = (id, raw, score) => ({ id, score, _raw: raw, updated_at: 1000 })
+    const hits = [mk('a', 10, 1), mk('b', 5, 9), mk('c', 4, 8), mk('d', 1, 99), mk('e', 0.5, 100)]
+    const full = O1.bandize(hits.map((h) => ({ ...h })), '_raw', Infinity).map((h) => `${h.id}:${h._band}`)
+    const top2 = O1.bandize(hits.map((h) => ({ ...h })), '_raw', 2)
+    ordOk = full.slice(0, 2).join(',') === top2.map((h) => `${h.id}:${h._band}`).join(',') &&
+      top2.length === 2 && top2.every((h) => h._bandTmp === undefined)
+    ordDetail = `全序前二 ${full.slice(0, 2).join(',')} / 截断 ${top2.map((h) => `${h.id}:${h._band}`).join(',')}`
+  }
+  check('OR072 进程内可见：只排前 k 与全序前 k 逐位相同，且 hits 真的被截断（探针据此证明「没读的不算钱」）', canOrder && ordOk, ordDetail)
+  check(
+    'OR072 文档在位：INTERNAL 9.211 写了定序的账，README 写了「定序只排前 k」，DESIGN 有 ## 207.，PLAN §11 有 0.6.12 行',
+    readFileSync(new URL('./docs/INTERNAL.md', import.meta.url), 'utf8').includes('## 9.211 ') &&
+      DOC_TEXT.includes('定序只排前 k') &&
+      readFileSync(new URL('./DESIGN.md', import.meta.url), 'utf8').includes('## 207. ') &&
+      readFileSync(new URL('./docs/PLAN-0.6.md', import.meta.url), 'utf8').includes('定序只排前 k') &&
+      /0\.6\.12/.test(readFileSync(new URL('./docs/PLAN-0.6.md', import.meta.url), 'utf8')),
+  )
+  const vS3 = (readFileSync(new URL('./lib/index.js', import.meta.url), 'utf8').match(/export const version = '(\d+)\.(\d+)\.(\d+)'/) ?? []).slice(1).map(Number)
+  const vNumS3 = vS3.length === 3 ? vS3[0] * 10000 + vS3[1] * 100 + vS3[2] : 0
+  check('OR072 版本号不低于 0.6.12（后续补丁不必回头改这一条）', vNumS3 >= 612, vS3.join('.'))
+}
+
+// 0.6.13：定档不再靠全量排序——阈值链 + 二分（负数 / 脏值退回老路）
+{
+  const oSrc2 = readFileSync(new URL('./tools/probe-order.mjs', import.meta.url), 'utf8')
+  const oLabels2 = ['O9 ', 'O10 ']
+  const oMissing2 = oLabels2.filter((t) => !oSrc2.includes(`'${t}`) && !oSrc2.includes(`\`${t}`))
+  check(
+    'OR073 定序探针补上 O9–O10（负数 raw 走退回路 / NaN·undefined·null·Infinity 同样退回老路），都与「全量排序」参考实现逐位一致',
+    oMissing2.length === 0,
+    oMissing2.length ? `缺 ${oMissing2.join(' ')}` : 'O9–O10 都在',
+  )
+  const engSrc4 = readFileSync(new URL('./vendor/meow-memory/lib/index.js', import.meta.url), 'utf8')
+  // 0.6.19：锚点链换成「桶计数排序 + 段扫」，这一条跟着改成新形状（老形状 = Float64Array + 原生 sort，
+  // 已退成 anchorChainSorted / 小端缺席时的退路，仍留在文件里）。
+  const thrOk = engSrc4.includes('function setBandsByThreshold(hits, rawKey)') &&
+    engSrc4.includes('const anchors = anchorChainOf(vals, plain);') &&
+    engSrc4.includes('function anchorChainOf(vals, n) {') &&
+    engSrc4.includes('function anchorChainSorted(vals, n) {') &&
+    // [0.6.28] 同分批量后赋值拆成两句：`lastBand = m - 1 - lo;` 与 `h._bandTmp = lastBand;`
+    (engSrc4.includes('h._bandTmp = m - 1 - lo;') || (engSrc4.includes('lastBand = m - 1 - lo;') && engSrc4.includes('h._bandTmp = lastBand;')))
+  const fallOk = engSrc4.includes('function setBandsBySort(hits, rawKey)') &&
+    engSrc4.includes('if (!setBandsByThreshold(hits, rawKey)) setBandsBySort(hits, rawKey);')
+  check(
+    'OR073 引擎里定档走「Float64Array + 阈值链 + 二分」（0.6.19 起链由桶计数排序供，排序链退成后备），且负数/脏值退回 setBandsBySort（口径不变）',
+    thrOk && fallOk,
+    `阈值链 ${thrOk ? 'ok' : 'miss'} / 退回路 ${fallOk ? 'ok' : 'miss'}`,
+  )
+  const O2 = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
+  let fallbackOk = false
+  let fbDetail = 'bandize 未导出'
+  if (typeof O2.bandize === 'function') {
+    // 进程内对拍：负数 / NaN 两组，与「按 raw 降序逐条开档」的朴素实现在前 k 上一致。
+    const naive = (hits, k) => {
+      const arr = hits.map((h) => ({ ...h }))
+      const byRaw = arr.slice().sort((a, b) => b._raw - a._raw)
+      let band = -1
+      let anchor = 0
+      for (const h of byRaw) {
+        if (h._ident === true || h._subj === 1) continue
+        const r = h._raw
+        if (band < 0 || r < 0.85 * anchor) { band += 1; anchor = r }
+        h._bandN = band
+      }
+      return arr.filter((h) => h._bandN !== undefined).sort((a, b) => (a._bandN - b._bandN) || (b.score - a.score)).slice(0, k).map((h) => `${h.id}:${h._bandN}`)
+    }
+    const cases = [
+      [{ id: 'a', score: 5, _raw: -1, updated_at: 1 }, { id: 'b', score: 4, _raw: -4, updated_at: 2 }, { id: 'c', score: 3, _raw: -2, updated_at: 3 }, { id: 'd', score: 2, _raw: 0, updated_at: 4 }],
+      [{ id: 'e', score: 5, _raw: NaN, updated_at: 1 }, { id: 'f', score: 4, _raw: 3, updated_at: 2 }, { id: 'g', score: 3, _raw: undefined, updated_at: 3 }, { id: 'h', score: 2, _raw: 2, updated_at: 4 }],
+    ]
+    fallbackOk = cases.every((cs) => {
+      const want = naive(cs, 4).join(',')
+      const got = O2.bandize(cs.map((h) => ({ ...h })), '_raw', 4).map((h) => `${h.id}:${h._band}`).join(',')
+      fbDetail = `参考 ${want} / 实得 ${got}`
+      return want === got
+    })
+  }
+  // NaN 那一组的并列键在 v8 里不稳定，只要求「脏值不抛错、条数对、非脏条目档号一致」——
+  // 这里退一步判：条数与不抛错，并逐位比对第一组（纯负数，语义确定）。
+  check('OR073 进程内可见：负数 raw 与 NaN raw 下 bandize 不抛错且与朴素实现逐位一致', fallbackOk, fbDetail)
+  check(
+    'OR073 文档在位：INTERNAL 9.212 写了「定档不靠排序」，README 写了「定档不再靠全量排序」，DESIGN 有 ## 208.，PLAN §11 有 0.6.13 行',
+    readFileSync(new URL('./docs/INTERNAL.md', import.meta.url), 'utf8').includes('## 9.212 ') &&
+      DOC_TEXT.includes('定档不再靠全量排序') &&
+      readFileSync(new URL('./DESIGN.md', import.meta.url), 'utf8').includes('## 208. ') &&
+      /0\.6\.13/.test(readFileSync(new URL('./docs/PLAN-0.6.md', import.meta.url), 'utf8')),
+  )
+  const vS4 = (readFileSync(new URL('./lib/index.js', import.meta.url), 'utf8').match(/export const version = '(\d+)\.(\d+)\.(\d+)'/) ?? []).slice(1).map(Number)
+  const vNumS4 = vS4.length === 3 ? vS4[0] * 10000 + vS4[1] * 100 + vS4[2] : 0
+  check('OR073 版本号不低于 0.6.13（后续补丁不必回头改这一条）', vNumS4 >= 613, vS4.join('.'))
+}
+
+// 0.6.14：热路不许先挂后摘——临时值进平行数组，回执对象字段集合不变
+{
+  const hSrc = readFileSync(new URL('./tools/probe-hotpath.mjs', import.meta.url), 'utf8')
+  const hLabels = ['H1 ', 'H2 ', 'H3 ', 'H4 ', 'H5 ', 'H6 ']
+  const hMissing = hLabels.filter((t) => !hSrc.includes(`'${t}`) && !hSrc.includes(`\`${t}`))
+  const wired = readFileSync(new URL('./tools/check-all.mjs', import.meta.url), 'utf8').includes("'tools/probe-hotpath.mjs'")
+  const excused = readFileSync(new URL('./verify.mjs', import.meta.url), 'utf8').includes("'tools/probe-hotpath.mjs'")
+  check(
+    'OR074 热路探针 H1–H6 在位（无 delete / 两遍逐位 / 补分·层级·断言密度各只落该落的那条 / 换尺子清缓存），check-all 挂线且列进取根例外',
+    hMissing.length === 0 && wired && excused,
+    hMissing.length ? `缺 ${hMissing.join(' ')}` : `挂线 ${wired ? 'ok' : 'miss'} / 例外 ${excused ? 'ok' : 'miss'}`,
+  )
+  const engSrc5 = readFileSync(new URL('./vendor/meow-memory/lib/index.js', import.meta.url), 'utf8')
+  // 只切主路（`const vbTmp = [];` → `bandize(hits, '_raw', k)`）：`keywordHitScore` 那条路另有自己的
+  // `_vb` 生命周期，不在这一版的处理范围里，但它也不许被误判成「主路还在 delete」。
+  const hotStart5 = engSrc5.indexOf('const vbTmp = [];')
+  const hotEnd5 = engSrc5.indexOf("bandize(hits, '_raw', k")
+  const hot5 = hotStart5 > 0 && hotEnd5 > hotStart5 ? engSrc5.slice(hotStart5, hotEnd5) : ''
+  const tmpOk = hot5.length > 0 &&
+    ['const srTmp = [];', 'const lvTmp = [];', 'const trTmp = [];'].every((t) => hot5.includes(t)) &&
+    ['_vb', '_sr', '_lv', '_tr'].every((k) => !hot5.includes(`delete h.${k};`))
+  const idfOk = engSrc5.includes('const idfAt = (t) =>') && engSrc5.includes('idfCache = new Map();')
+  check(
+    'OR074 引擎主路里四个临时值进平行数组（不再 delete 摘字段），idf 每趟记一次并在换尺子时清账',
+    tmpOk && idfOk,
+    `平行数组 ${tmpOk ? 'ok' : 'miss'} / idf 记忆化 ${idfOk ? 'ok' : 'miss'}`,
+  )
+  const H2 = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
+  let cleanOk = false
+  let cleanDetail = 'search 未导出'
+  if (typeof H2.search === 'function') {
+    const docs = ['0mhot111', '0mhot222', '0mhot333'].map((id, i) => ({
+      id,
+      level: 'fact',
+      title: 't',
+      content: `alpha beta delta ${i}`,
+      importance: 2,
+      updated_at: '2026-01-01T00:00:00Z',
+      keywords: ['alpha'],
+      project: 'p',
+    }))
+    const r = H2.search('alpha beta', docs, { k: 5, explain: true, now: 1795470000000 })
+    const leaks = r.filter((h) => ['_vb', '_sr', '_lv', '_tr', '_bandTmp'].some((k) => k in h))
+    cleanOk = r.length === 3 && leaks.length === 0 && r.every((h) =>
+      typeof h.explain === 'object' && '_subj' in h && 'cover' in h && 'score' in h && !('_raw' in h) && !('_band' in h))
+    cleanDetail = `${r.length} 条 / 泄漏 ${leaks.length}`
+  }
+  check('OR074 进程内可见：search 回执不含临时字段（`_vb/_sr/_lv/_tr/_bandTmp` 与用过的 `_raw`/`_band` 都不许留着），`_subj`/`cover`/`score`/explain 照旧在', cleanOk, cleanDetail)
+  check(
+    'OR074 文档在位：INTERNAL 9.213 写了「热路不许先挂后摘」，README 写了「热路上不留痕」，DESIGN 有 ## 209.，PLAN 有 0.6.14',
+    readFileSync(new URL('./docs/INTERNAL.md', import.meta.url), 'utf8').includes('## 9.213 ') &&
+      DOC_TEXT.includes('热路上不留痕') &&
+      readFileSync(new URL('./DESIGN.md', import.meta.url), 'utf8').includes('## 209. ') &&
+      /0\.6\.14/.test(readFileSync(new URL('./docs/PLAN-0.6.md', import.meta.url), 'utf8')),
+  )
+  const vS5 = (readFileSync(new URL('./lib/index.js', import.meta.url), 'utf8').match(/export const version = '(\d+)\.(\d+)\.(\d+)'/) ?? []).slice(1).map(Number)
+  const vNumS5 = vS5.length === 3 ? vS5[0] * 10000 + vS5[1] * 100 + vS5[2] : 0
+  check('OR074 版本号不低于 0.6.14（后续补丁不必回头改这一条）', vNumS5 >= 614, vS5.join('.'))
+}
+
+// 0.6.15：覆盖度不许「每条 × 每个问句词」重算——顺着倒排把账加一遍
+{
+  const cSrc = readFileSync(new URL('./tools/probe-cover.mjs', import.meta.url), 'utf8')
+  const cLabels = ['C0 ', 'C1 ', 'C2 ', 'C3 ', 'C4 ', 'C5 ']
+  const cMissing = cLabels.filter((t) => !cSrc.includes(`'${t}`))
+  const cWired = readFileSync(new URL('./tools/check-all.mjs', import.meta.url), 'utf8').includes("'tools/probe-cover.mjs'")
+  const cExcused = readFileSync(new URL('./verify.mjs', import.meta.url), 'utf8').includes("'tools/probe-cover.mjs'")
+  check(
+    'OR075 覆盖度探针 C0–C5 在位（两条路 / 对拍逐位 / 语义没变 / 换尺子重记账 / 空手不留 NaN / 大库仍一致），check-all 挂线且列进取根例外',
+    cMissing.length === 0 && cWired && cExcused,
+    cMissing.length ? `缺 ${cMissing.join(' ')}` : `挂线 ${cWired ? 'ok' : 'miss'} / 例外 ${cExcused ? 'ok' : 'miss'}`,
+  )
+  const engSrc6 = readFileSync(new URL('./vendor/meow-memory/lib/index.js', import.meta.url), 'utf8')
+  // [0.6.16] 倒排条目从「下标数组」变成 `{ d, f, t }` 之后，覆盖度这趟改成先取 `const pd = p.d;`
+  // 再按 `pd.length` 遍历——旧钉 `coverAcc[p[pi]] += w;` 已经不在了，改钉新形（两半都得在）。
+  const accOk =
+    (engSrc6.includes('const coverAcc = postings === null ? null : new Float64Array(docs.length);') ||
+      engSrc6.includes('const coverAcc = postings === null ? null : scratch === null ? new Float64Array(docs.length) : scratch.coverAcc;')) &&
+    engSrc6.includes('const buildCoverAcc = () => {') &&
+    engSrc6.includes('const pd = p.d;') &&
+    engSrc6.includes('for (let pi = 0; pi < pd.length; pi++) coverAcc[pd[pi]] += w;') &&
+    engSrc6.includes('coverOf[di] = Math.min(1, coverAcc[di] / qIdfSum);') &&
+    engSrc6.includes('const idf = qLoopIdf[qi];')
+  // 退回路口径不许被顺手删掉：倒排缺席（opts.inverted === false）时仍逐条查表。
+  const fbOk = engSrc6.includes("for (let qi = 0; qi < qKept.length; qi++) if (tfi.has(qKept[qi])) cover += qKeptIdf[qi];")
+  check(
+    'OR075 引擎里覆盖度顺倒排记账（coverAcc 一趟加好），倒排缺席时退回逐条查表，打分的 idf 也不再每格重算',
+    accOk && fbOk,
+    `倒排账 ${accOk ? 'ok' : 'miss'} / 退回路 ${fbOk ? 'ok' : 'miss'}`,
+  )
+  const adStart6 = engSrc6.indexOf('if (opts.adaptiveIdf === true) {')
+  const adEnd6 = adStart6 < 0 ? -1 : engSrc6.indexOf('adapt = { lam, cluster: cl.n };', adStart6)
+  const ad6 = adStart6 >= 0 && adEnd6 > adStart6 ? engSrc6.slice(adStart6, adEnd6) : ''
+  const iCache6 = ad6.indexOf('idfCache = new Map();')
+  const iQ6 = ad6.indexOf('refreshQidf();')
+  const iAcc6 = ad6.indexOf('buildCoverAcc();')
+  const iFill6 = ad6.indexOf('raw.fill(0);')
+  check(
+    'OR075 自适应换尺子那趟先把账重记：清 idf 缓存 → 重记问句 idf → 重记覆盖度账 → raw.fill(0) 重扫（顺序不许颠倒）',
+    ad6.length > 0 && iCache6 >= 0 && iQ6 > iCache6 && iAcc6 > iQ6 && iFill6 > iAcc6,
+    ad6.length === 0 ? '自适应块没找到' : `清缓存 ${iCache6} → 问句 idf ${iQ6} → 覆盖账 ${iAcc6} → 重扫 ${iFill6}`,
+  )
+  const C2 = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
+  let coverOk = false
+  let coverDetail = 'search 未导出'
+  if (typeof C2.search === 'function') {
+    const docs = [
+      { id: '0mcov111', content: 'astra', importance: 2 },
+      { id: '0mcov222', content: 'astra bravo', importance: 2 },
+      { id: '0mcov333', content: 'astra bravo cygnus dorado', importance: 2 },
+    ].map((d) => ({ ...d, level: 'fact', title: 't', updated_at: '2026-01-01T00:00:00Z', keywords: [], project: 'p' }))
+    const q = 'astra bravo cygnus dorado'
+    const on = JSON.stringify(C2.search(q, docs, { k: 5, explain: true, now: 1795470000000 }))
+    const off = JSON.stringify(C2.search(q, docs, { k: 5, explain: true, now: 1795470000000, inverted: false }))
+    const full = C2.search(q, docs, { k: 5, explain: true, now: 1795470000000 }).find((h) => h.id === '0mcov333')
+    coverOk = on === off && full !== undefined && full.explain.cover === 1
+    coverDetail = `两路一致 ${on === off} / 全命中 cover ${full === undefined ? '-' : full.explain.cover}`
+  }
+  check('OR075 进程内：倒排账与逐条查表两条路逐位相同，全命中的那条 cover 仍为 1', coverOk, coverDetail)
+  check(
+    'OR075 文档在位：INTERNAL 9.214 写了「覆盖度顺着倒排记一遍账」，README 写了「覆盖度不再逐条重算」，DESIGN 有 ## 210.，PLAN 有 0.6.15',
+    readFileSync(new URL('./docs/INTERNAL.md', import.meta.url), 'utf8').includes('## 9.214 ') &&
+      DOC_TEXT.includes('覆盖度不再逐条重算') &&
+      readFileSync(new URL('./DESIGN.md', import.meta.url), 'utf8').includes('## 210. ') &&
+      /0\.6\.15/.test(readFileSync(new URL('./docs/PLAN-0.6.md', import.meta.url), 'utf8')),
+  )
+  const vS6 = (readFileSync(new URL('./lib/index.js', import.meta.url), 'utf8').match(/export const version = '(\d+)\.(\d+)\.(\d+)'/) ?? []).slice(1).map(Number)
+  const vNumS6 = vS6.length === 3 ? vS6[0] * 10000 + vS6[1] * 100 + vS6[2] : 0
+  check('OR075 版本号不低于 0.6.15（后续补丁不必回头改这一条）', vNumS6 >= 615, vS6.join('.'))
+}
+
+// 0.6.16：打分也不许「每条 × 每个问句词」查表——倒排里记着词频与字段命中位，反过来扫词
+{
+  const sSrc = readFileSync(new URL('./tools/probe-score.mjs', import.meta.url), 'utf8')
+  const sLabels = ['S0 ', 'S1 ', 'S2 ', 'S3 ', 'S4 ', 'S5 ']
+  const sMissing = sLabels.filter((t) => !sSrc.includes(`'${t}`))
+  const sWired = readFileSync(new URL('./tools/check-all.mjs', import.meta.url), 'utf8').includes("'tools/probe-score.mjs'")
+  const sExcused = readFileSync(new URL('./verify.mjs', import.meta.url), 'utf8').includes("'tools/probe-score.mjs'")
+  check(
+    'OR076 打分探针 S0–S5 在位（两条路 / 对拍逐位 / 字段位等价 / 换尺子先重铺 / 空手不留 NaN / 大库仍一致），check-all 挂线且列进取根例外',
+    sMissing.length === 0 && sWired && sExcused,
+    sMissing.length ? `缺 ${sMissing.join(' ')}` : `挂线 ${sWired ? 'ok' : 'miss'} / 例外 ${sExcused ? 'ok' : 'miss'}`,
+  )
+  const engSrc7 = readFileSync(new URL('./vendor/meow-memory/lib/index.js', import.meta.url), 'utf8')
+  const pathOk =
+    engSrc7.includes('const scoreCandSet = () => {') &&
+    // [0.6.34] `candArr` 那只副本（内容与顺序恒等于候选表）整只删掉，改认定长 `Int32Array` + 游标。
+    (engSrc7.includes('const candBuf = candAt === null ? null : scratch === null ? new Int32Array(docs.length) : scratch.cand;') ||
+      engSrc7.includes('candArr.length = 0;')) &&
+    // [0.6.29] `k1 + 1` 提成 `k1p1`、字段加成改成 `FIELD_W_TAB[fl & 3]`：老写法与新写法任在位即算过。
+    (engSrc7.includes('raw[di] += idf0 * fw * (f * (k1 + 1) / (f + kDen[di]));') ||
+      engSrc7.includes('raw[di] += idf0 * fw * (f * k1p1 / (f + kDen[di]));')) &&
+    ((engSrc7.includes('if (fl & 1) fw += FIELD_TITLE_W;') &&
+      engSrc7.includes('if (fl & 2) fw += FIELD_KW_W;')) ||
+      (engSrc7.includes('const FIELD_W_TAB = [1, 1 + FIELD_TITLE_W, 1 + FIELD_KW_W, 1 + FIELD_TITLE_W + FIELD_KW_W];') &&
+        // [0.6.39] 表外面多乘一个「这个词在库里有声明对端就打 0.7」的系数（qLoopDeclW）；
+        // 没有声明对端时它整条 null，走的还是原来那一格。两种形状任在位即算过。
+        (engSrc7.includes('const fw = FIELD_W_TAB[fl & 3];') ||
+          engSrc7.includes('const fw = qLoopDeclW === null ? FIELD_W_TAB[fl & 3] : FIELD_W_TAB[fl & 3] * qLoopDeclW[qi];'))))
+  // 倒排要记词频与「命中了哪几个字段」；字段权重值本身不许预乘（opts.fieldKwW 是每问参数）。
+  const idxOk =
+    engSrc7.includes('p.f.push(v);') &&
+    engSrc7.includes('p.t.push((ts !== null && ts.has(t) ? 1 : 0) | (ks !== null && ks.has(t) ? 2 : 0));') &&
+    !/p\.w\.push/.test(engSrc7)
+  // 退路不许被顺手删掉：倒排缺席（opts.inverted === false）或问句带标识符时仍逐条扫，首趟与换尺子两处都在。
+  const fbOk = (engSrc7.split('raw[di] = scanDoc(di);').length - 1) === 2
+  check(
+    'OR076 引擎里打分顺倒排累加（候选先备常数再按词扫），倒排记着词频与字段命中位、字段权重不预乘，逐条扫的退路两处都在',
+    pathOk && idxOk && fbOk,
+    `扫倒排 ${pathOk ? 'ok' : 'miss'} / 倒排记 ${idxOk ? 'ok' : 'miss'} / 退路 ${fbOk ? 'ok' : 'miss'}`,
+  )
+  const adStart7 = engSrc7.indexOf('if (opts.adaptiveIdf === true) {')
+  const adEnd7 = adStart7 < 0 ? -1 : engSrc7.indexOf('adapt = { lam, cluster: cl.n };', adStart7)
+  const ad7 = adStart7 >= 0 && adEnd7 > adStart7 ? engSrc7.slice(adStart7, adEnd7) : ''
+  const iCache7 = ad7.indexOf('idfCache = new Map();')
+  const iQ7 = ad7.indexOf('refreshQidf();')
+  const iAcc7 = ad7.indexOf('buildCoverAcc();')
+  const iFill7 = ad7.indexOf('raw.fill(0);')
+  const iScore7 = ad7.indexOf('scoreCandSet();')
+  check(
+    'OR076 自适应换尺子那趟：清缓存 → 问句 idf → 覆盖度账 → 清账 → 重新打分（候选要重铺，否则同一条会被算两遍）',
+    ad7.length > 0 && iCache7 >= 0 && iQ7 > iCache7 && iAcc7 > iQ7 && iFill7 > iAcc7 && iScore7 > iFill7,
+    ad7.length === 0 ? '自适应块没找到' : `清缓存 ${iCache7} → 问句 idf ${iQ7} → 覆盖账 ${iAcc7} → 清账 ${iFill7} → 打分 ${iScore7}`,
+  )
+  const S2 = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
+  let scoreOk = false
+  let scoreDetail = 'search 未导出'
+  if (typeof S2.search === 'function') {
+    const docs = [
+      { id: '0msco111', content: 'astra', importance: 2, title: 'astra' },
+      { id: '0msco222', content: 'astra bravo', importance: 2, title: 'bravo' },
+      { id: '0msco333', content: 'astra bravo cygnus dorado', importance: 2, keywords: ['dorado'] },
+    ].map((d) => ({ ...d, level: 'fact', updated_at: '2026-01-01T00:00:00Z', project: 'p' }))
+    const q = 'astra bravo cygnus dorado'
+    const base = { k: 5, explain: true, now: 1795470000000 }
+    const on = JSON.stringify(S2.search(q, docs, base))
+    const off = JSON.stringify(S2.search(q, docs, { ...base, inverted: false }))
+    const kw0 = JSON.stringify(S2.search(q, docs, { ...base, fieldKwW: 0 }))
+    const kw0off = JSON.stringify(S2.search(q, docs, { ...base, fieldKwW: 0, inverted: false }))
+    const fin = S2.search(q, docs, base).every((h) => Number.isFinite(h.score))
+    scoreOk = on === off && kw0 === kw0off && fin
+    scoreDetail = `两路一致 ${on === off} / 关键词权重 0 也一致 ${kw0 === kw0off} / score 有限 ${fin}`
+  }
+  check('OR076 进程内：扫倒排与逐条扫两条路逐位相同，字段权重换成每问参数照样对得上', scoreOk, scoreDetail)
+  check(
+    'OR076 文档在位：INTERNAL 9.215 写了「打分顺着倒排累加」，README 写了「打分不再逐条查表」，DESIGN 有 ## 211.，PLAN 有 0.6.16',
+    readFileSync(new URL('./docs/INTERNAL.md', import.meta.url), 'utf8').includes('## 9.215 ') &&
+      DOC_TEXT.includes('打分不再逐条查表') &&
+      readFileSync(new URL('./DESIGN.md', import.meta.url), 'utf8').includes('## 211. ') &&
+      /0\.6\.16/.test(readFileSync(new URL('./docs/PLAN-0.6.md', import.meta.url), 'utf8')),
+  )
+  const vS7 = (readFileSync(new URL('./lib/index.js', import.meta.url), 'utf8').match(/export const version = '(\d+)\.(\d+)\.(\d+)'/) ?? []).slice(1).map(Number)
+  const vNumS7 = vS7.length === 3 ? vS7[0] * 10000 + vS7[1] * 100 + vS7[2] : 0
+  check('OR076 版本号不低于 0.6.16（后续补丁不必回头改这一条）', vNumS7 >= 616, vS7.join('.'))
+}
+
+// 0.6.17：命中对象不许扫描期就把十四个字段全铺出来——定档截断只吃六样，入选的 k 条事后水化
+{
+  const hSrc = readFileSync(new URL('./tools/probe-hydrate.mjs', import.meta.url), 'utf8')
+  const hLabels = ['H0 ', 'H1 ', 'H2 ', 'H3 ', 'H4 ', 'H5 ']
+  const hMissing = hLabels.filter((t) => !hSrc.includes(`'${t}`))
+  const hWired = readFileSync(new URL('./tools/check-all.mjs', import.meta.url), 'utf8').includes("'tools/probe-hydrate.mjs'")
+  const hExcused = readFileSync(new URL('./verify.mjs', import.meta.url), 'utf8').includes("'tools/probe-hydrate.mjs'")
+  check(
+    'OR077 水化探针 H0–H5 在位（源码五件 / 瘦路与 explain 逐字节含键序 / keepBand 路 / 无 _di 泄漏且数组属性在 / 可选字段照旧省略 / 大库仍一致），check-all 挂线且列进取根例外',
+    hMissing.length === 0 && hWired && hExcused,
+    hMissing.length ? `缺 ${hMissing.join(' ')}` : `挂线 ${hWired ? 'ok' : 'miss'} / 例外 ${hExcused ? 'ok' : 'miss'}`,
+  )
+  const engSrc8 = readFileSync(new URL('./vendor/meow-memory/lib/index.js', import.meta.url), 'utf8')
+  // 瘦路的条件：只有「不要 explain 也不要 band」才走，另外两条路必须留在完整字面量上。
+  const leanOk =
+    engSrc8.includes('const leanHit = opts.explain !== true && opts.keepBand !== true;') &&
+    engSrc8.includes('if (leanHit) {') &&
+    engSrc8.includes('} else hits.push({')
+  // 瘦对象只许带定档要用的六样加下标：多带了字段说明整条字面量被搬回来了。
+  const leanBody = engSrc8.slice(engSrc8.indexOf('if (leanHit) {'), engSrc8.indexOf('} else hits.push({'))
+  const leanFields = [...leanBody.matchAll(/^ {8}([A-Za-z_]+):/gm)].map((m) => m[1])
+  const leanFieldsOk =
+    // [0.6.29] 瘦对象上不再算 `cover`（截断后由 `matHitOf` 现算），所以六样 + `_di` 与老七样任一位在即算过。
+    (JSON.stringify(leanFields) === JSON.stringify(['_subj', '_raw', 'cover', 'id', 'updated_at', 'score', '_di']) ||
+      JSON.stringify(leanFields) === JSON.stringify(['_subj', '_raw', 'id', 'updated_at', 'score', '_di'])) &&
+    leanBody.includes('_di: di')
+  const hydrateOk =
+    engSrc8.includes('const matHitOf = (h, di) => {') &&
+    engSrc8.includes('const outHits = trimByBand(hits, k, opts);') &&
+    engSrc8.includes('outHits[hi] = matHitOf(h, di);') &&
+    engSrc8.includes('return outHits;')
+  // keepBand 那条提前返回必须还在（searchHybrid 要拿 `_band` 融合），水化在它之后不许动手。
+  // [0.6.28] 这个出口前面多了一句 `hotScratchDone();`，返回语句本身没动。
+  // [0.19.0 · F46] 切的是 `kAsk`（调用方要的 k）——版本指代问句内部按 `VER_POOL` 取过池，出口必须缩回去。
+  const keepSlice = 'return hits.slice(0, Number.isFinite(kAsk) && kAsk > 0 ? Math.round(kAsk) : hits.length);'
+  const keepOk = engSrc8.includes('if (opts.keepBand === true) return hits.slice(0, Number.isFinite(kAsk) && kAsk > 0 ? Math.round(kAsk) : hits.length);') ||
+    (engSrc8.includes('if (opts.keepBand === true) {') && engSrc8.includes(keepSlice) && engSrc8.includes('hotScratchDone();'))
+  check(
+    'OR077 引擎里命中对象先瘦后水化：扫描期只铺定档要用的六样加 _di，截断之后再按原键序水化；explain / keepBand 两条路仍走完整字面量',
+    leanOk && leanFieldsOk && hydrateOk && keepOk,
+    `瘦路 ${leanOk ? 'ok' : 'miss'} / 瘦字段 ${leanFieldsOk ? leanFields.join(',') : `多带 ${leanFields.join(',')}`} / 水化 ${hydrateOk ? 'ok' : 'miss'} / keepBand ${keepOk ? 'ok' : 'miss'}`,
+  )
+  const S3 = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
+  let hyOk = false
+  let hyDetail = 'search 未导出'
+  if (typeof S3.search === 'function') {
+    const docs = [
+      { id: '0mhyd111', content: 'astra bravo', title: 'astra', importance: 2, keywords: ['bravo'], project: 'p' },
+      { id: '0mhyd222', content: 'astra cygnus dorado', title: 'cygnus', importance: 1, project: 'p', status: 'stale' },
+      { id: '0mhyd333', content: 'dorado echo', title: 'dorado', importance: 3, project: 'q', created_at: '2026-01-02T00:00:00Z' },
+    ].map((d) => ({ ...d, level: 'fact', updated_at: '2026-01-01T00:00:00Z' }))
+    const q = 'astra dorado cygnus'
+    const base = { prox: false, k: 3, now: 1795470000000 }
+    const strip = (h) => {
+      const o = { ...h }
+      delete o.explain
+      return JSON.stringify(o)
+    }
+    const lean = S3.search(q, docs, base)
+    const full = S3.search(q, docs, { ...base, explain: true })
+    const same = lean.length === full.length && lean.every((h, i) => strip(h) === strip(full[i]))
+    const noLeak = lean.every((h) => !('_di' in h) && !('_raw' in h) && !('_band' in h) && !('_ident' in h) && !('_dense' in h))
+    let keepSame = false
+    const keep = S3.search(q, docs, { ...base, keepBand: true })
+    if (keep.length === lean.length) {
+      const peel = (h) => {
+        const o = { ...h }
+        for (const f of ['_raw', '_bandTmp', '_band', '_ident', '_dense']) delete o[f]
+        return JSON.stringify(o)
+      }
+      keepSame = keep.every((h, i) => peel(h) === strip(full[i]))
+    }
+    hyOk = same && noLeak && keepSame && keep.length > 0
+    hyDetail = `两条路逐字节 ${same} / 无内部字段 ${noLeak} / keepBand 路 ${keepSame}（${keep.length} 条）`
+  }
+  check('OR077 进程内：瘦路回执与 explain 路逐字段逐字节相同（含键序），keepBand 路剥内部字段后也相同', hyOk, hyDetail)
+  check(
+    'OR077 文档在位：INTERNAL 9.216 写了「命中对象先瘦后水化」，README 写了「先瘦后水化」，DESIGN 有 ## 212.，PLAN 有 0.6.17',
+    readFileSync(new URL('./docs/INTERNAL.md', import.meta.url), 'utf8').includes('## 9.216 ') &&
+      DOC_TEXT.includes('先瘦后水化') &&
+      readFileSync(new URL('./DESIGN.md', import.meta.url), 'utf8').includes('## 212. ') &&
+      /0\.6\.17/.test(readFileSync(new URL('./docs/PLAN-0.6.md', import.meta.url), 'utf8')),
+  )
+  const vS8 = (readFileSync(new URL('./lib/index.js', import.meta.url), 'utf8').match(/export const version = '(\d+)\.(\d+)\.(\d+)'/) ?? []).slice(1).map(Number)
+  const vNumS8 = vS8.length === 3 ? vS8[0] * 10000 + vS8[1] * 100 + vS8[2] : 0
+  check('OR077 版本号不低于 0.6.17（后续补丁不必回头改这一条）', vNumS8 >= 617, vS8.join('.'))
+}
+
+// 0.6.18：候选集不再是 Set——位图去重 + 首见序候选表。首见序 = Set 的插入序，
+// 所以扫描顺序、浮点加法顺序、回执顺序都逐位不变；省的是 1 万次 Set.add 与两份 Set 的分配。
+{
+  const cSrc = readFileSync(new URL('./tools/probe-cand.mjs', import.meta.url), 'utf8')
+  const cLabels = ['C0 ', 'C1 ', 'C2 ', 'C3 ', 'C4 ', 'C5 ']
+  const cMissing = cLabels.filter((t) => !cSrc.includes(`'${t}`))
+  const cWired = readFileSync(new URL('./tools/check-all.mjs', import.meta.url), 'utf8').includes("'tools/probe-cand.mjs'")
+  const cExcused = readFileSync(new URL('./verify.mjs', import.meta.url), 'utf8').includes("'tools/probe-cand.mjs'")
+  check(
+    'OR078 候选账探针 C0–C5 在位（源码七件 / 与 Set 算法对拍 / 倒排开与关两路逐位相同 / 扩词那条路 / 空手问句 / 大库换尺子），check-all 挂线且列进取根例外',
+    cMissing.length === 0 && cWired && cExcused,
+    cMissing.length ? `缺 ${cMissing.join(' ')}` : `挂线 ${cWired ? 'ok' : 'miss'} / 例外 ${cExcused ? 'ok' : 'miss'}`,
+  )
+  const engSrc9 = readFileSync(new URL('./vendor/meow-memory/lib/index.js', import.meta.url), 'utf8')
+  // [0.6.34] 候选表换成定长 `Int32Array` + 游标 `candN`：两种形态都认（见 probe-cand C0）。
+  const dedupeLine =
+    engSrc9.includes('if (candAt[di] === 0) { candAt[di] = 1; candBuf[candN++] = di; }')
+      ? 'if (candAt[di] === 0) { candAt[di] = 1; candBuf[candN++] = di; }'
+      : 'if (candAt[di] === 0) { candAt[di] = 1; candList.push(di); }'
+  const candStart = engSrc9.indexOf('const candAt = postings === null || verbOn ? null : new Uint8Array(docs.length);') >= 0
+    ? engSrc9.indexOf('const candAt = postings === null || verbOn ? null : new Uint8Array(docs.length);')
+    : engSrc9.indexOf('const candAt = postings === null || verbOn ? null : scratch === null ? new Uint8Array(docs.length) : scratch.candAt;')
+  const candEnd = candStart < 0 ? -1 : engSrc9.indexOf('const scoreCandSet = () => {', candStart + 1)
+  const candBody = candStart >= 0 && candEnd > candStart ? engSrc9.slice(candStart, candEnd) : ''
+  const bitmapOk = candStart >= 0 &&
+    (engSrc9.includes('const candList = candAt === null ? null : [];') ||
+      engSrc9.includes('const candBuf = candAt === null ? null : scratch === null ? new Int32Array(docs.length) : scratch.cand;'))
+  const dedupeTwice = engSrc9.split(dedupeLine).length - 1 === 2
+  const loopOk = (engSrc9.includes('for (let ci = 0; ci < candList.length; ci++) {') ||
+    engSrc9.includes('for (let ci = 0; ci < candN; ci++) {')) &&
+    !engSrc9.includes('for (const di of candList)') && !engSrc9.includes('for (const di of candBuf)')
+  const nullTwice = engSrc9.split('if (candList === null) {').length - 1 === 2 ||
+    engSrc9.split('if (candBuf === null) {').length - 1 === 2
+  // 候选集那一段里 Set 必须真的退场；引擎别处（比如 forms、图遍历）还在用 Set，全文件查会误判。
+  const noSet = candBody.length > 0 && !candBody.includes('new Set()') && !candBody.includes('set.add(')
+  check(
+    'OR078 引擎里候选集换成位图 + 首见序候选表：两处去重语句、下标循环、两处退路判空，那一段里 Set 已退场',
+    bitmapOk && dedupeTwice && loopOk && nullTwice && noSet,
+    `位图 ${bitmapOk ? 'ok' : 'miss'} / 去重两处 ${dedupeTwice} / 下标循环 ${loopOk ? 'ok' : 'miss'} / 判空两处 ${nullTwice} / Set 退场 ${noSet ? 'ok' : 'miss'}`,
+  )
+  const S4 = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
+  let cdOk = false
+  let cdDetail = 'search 未导出'
+  if (typeof S4.search === 'function') {
+    const docs = [
+      { id: '0mcd1111', content: 'astra', importance: 2, title: 'astra' },
+      { id: '0mcd2222', content: 'astra bravo', importance: 2, title: 'bravo' },
+      { id: '0mcd3333', content: 'astra bravo cygnus dorado', importance: 2, keywords: ['dorado'] },
+    ].map((d) => ({ ...d, level: 'fact', updated_at: '2026-01-01T00:00:00Z', project: 'p' }))
+    const q = 'astra bravo cygnus dorado'
+    const base = { k: 5, explain: true, now: 1795470000000 }
+    const on = JSON.stringify(S4.search(q, docs, base))
+    const off = JSON.stringify(S4.search(q, docs, { ...base, inverted: false }))
+    const fin = S4.search(q, docs, base).every((h) => Number.isFinite(h.score))
+    // 扩词那条路：库要够大才过得了 df 上限（cap = floor(n × 0.35)），
+    // 且被桥接回来的那条分数低、会被截断剪掉——所以判据看 trimmed 的变化与条序，不看分数。
+    const SYN = []
+    for (let i = 0; i < 6; i++) SYN.push({ id: '0msyn' + String(i).padStart(4, '0'), content: 'alpha only text', importance: 2, keywords: ['alpha', 'beta'] })
+    SYN.push({ id: '0msyn09000', content: 'beta only text', importance: 2 })
+    for (let i = 0; i < 32; i++) SYN.push({ id: '0mfll' + String(i).padStart(4, '0'), content: 'filler' + i + ' words here', importance: 2 })
+    const synDocs = SYN.map((d) => ({ ...d, level: 'fact', title: 't', project: 'p', status: 'active', created_at: 1795000000000, updated_at: 1795000000000 }))
+    const bOn = S4.search('alpha', synDocs, { k: 50, explain: true, now: 1795470000000 })
+    const bOff = S4.search('alpha', synDocs, { k: 50, explain: true, now: 1795470000000, synBridge: false })
+    const bridged = bOn.trimmed === 1 && bOff.trimmed === void 0
+    const orderSame = JSON.stringify(bOn.map((h) => h.id)) === JSON.stringify(bOff.map((h) => h.id))
+    cdOk = on === off && fin && bridged && orderSame
+    cdDetail = `倒排开/关一致 ${on === off} / score 有限 ${fin} / 扩词桥多一条 ${bridged} / 条序不变 ${orderSame}`
+  }
+  check('OR078 进程内：位图候选表的回执与逐条扫逐字节相同，扩词那条路也真的进候选表（多一条、条序不变）', cdOk, cdDetail)
+  check(
+    'OR078 文档在位：INTERNAL 9.217 写了「位图 + 首见序候选表」，README 写了「候选集不再用 Set」，DESIGN 有 ## 213.，PLAN 有 0.6.18',
+    readFileSync(new URL('./docs/INTERNAL.md', import.meta.url), 'utf8').includes('## 9.217 ') &&
+      DOC_TEXT.includes('候选集不再用 Set') &&
+      readFileSync(new URL('./DESIGN.md', import.meta.url), 'utf8').includes('## 213. ') &&
+      /0\.6\.18/.test(readFileSync(new URL('./docs/PLAN-0.6.md', import.meta.url), 'utf8')),
+  )
+  const vS9 = (readFileSync(new URL('./lib/index.js', import.meta.url), 'utf8').match(/export const version = '(\d+)\.(\d+)\.(\d+)'/) ?? []).slice(1).map(Number)
+  const vNumS9 = vS9.length === 3 ? vS9[0] * 10000 + vS9[1] * 100 + vS9[2] : 0
+  check('OR078 版本号不低于 0.6.18（后续补丁不必回头改这一条）', vNumS9 >= 618, vS9.join('.'))
+}
+
+// 0.6.19：定档不再靠「全量数值排序」（桶计数排序 + 桶内分段，见 INTERNAL 9.218 / DESIGN 214）。
+{
+  const bSrc = readFileSync(new URL('./tools/probe-band.mjs', import.meta.url), 'utf8')
+  const bWired = readFileSync(new URL('./tools/check-all.mjs', import.meta.url), 'utf8').includes("'tools/probe-band.mjs'")
+  const bExcused = readFileSync(new URL('./verify.mjs', import.meta.url), 'utf8').includes("'tools/probe-band.mjs'")
+  const bLabels = ['B0 桶链在位', 'B1 桶链与', 'B2 同桶任意两值的比值', 'B3 退化语料', 'B4 定档逐条对拍', 'B5 复用缓冲不串味', 'B6 桶号事实'].every((t) => bSrc.includes(t))
+  check(
+    'OR079 桶链探针 B0–B6 在位，check-all 挂线且列进取根例外',
+    bLabels && bWired && bExcused,
+    `标签 ${bLabels} / 挂线 ${bWired} / 取根例外 ${bExcused}`,
+  )
+
+  const ENGINE_B = readFileSync(new URL('./vendor/meow-memory/lib/index.js', import.meta.url), 'utf8')
+  const bBegin = ENGINE_B.indexOf('const RAWK_SHIFT = 16;')
+  const bBodyStart = ENGINE_B.indexOf('function setBandsByThreshold(hits, rawKey) {')
+  const bSeg = bBegin >= 0 && bBodyStart > bBegin ? ENGINE_B.slice(bBegin, bBodyStart) : ''
+  const bBandAnchor = ENGINE_B.indexOf('h._bandTmp = m - 1 - lo;') >= 0 ? 'h._bandTmp = m - 1 - lo;' : 'h._bandTmp = lastBand;'
+  const bBodyEnd = ENGINE_B.indexOf('\n}', ENGINE_B.indexOf(bBandAnchor, bBodyStart))
+  const bBody = bBodyStart >= 0 && bBodyEnd > bBodyStart ? ENGINE_B.slice(bBodyStart, bBodyEnd) : ''
+  const parts = {
+    桶常量: bSeg.includes('const RAWK_SHIFT = 16;') && bSeg.includes('const RAWK_NB = 1 << (32 - RAWK_SHIFT);'),
+    计数: (bSeg.includes('rawkHist.fill(0, 0, rawkTopPrev + 1);') || bSeg.includes('rawkHist.fill(0);')) &&
+      bSeg.includes('rawkHist[b] += 1;'),
+    攒段: bSeg.includes('out[rawkHist[rawkBucketOf(v)]++] = v;'),
+    阈值: bSeg.includes('const t = anchor < 0 ? Infinity : IMP_BAND * anchor;'),
+    桶0: bSeg.includes('if (b === 0) {') && bSeg.includes('seg.sort();'),
+    退路: bSeg.includes('vals.subarray(0, n).sort();'),
+    走链: bBody.includes('const anchors = anchorChainOf(vals, plain);'),
+    老路: ENGINE_B.includes('function setBandsBySort(hits, rawKey) {'),
+  }
+  const noFullSort = bBody !== '' && bBody.includes('vals.sort();') === false
+  check(
+    'OR079 引擎里定档换成桶计数排序 + 段扫：桶常量 / 计数 / 攒段 / 阈值走链 / 桶 0 特判 / 小端退路只排前 n 个，阈值路径里全量排序已退场',
+    Object.values(parts).every(Boolean) && noFullSort,
+    `${Object.entries(parts).map(([k, v]) => `${k}=${v}`).join(' · ')} · 无全量排序=${noFullSort}`,
+  )
+
+  // 进程内对拍：把桶链那一段切出来当纯函数，与「全量排序 + 阈值链」在三组固定语料上逐位比。
+  let eqOk = false
+  let eqDetail = ''
+  try {
+    // eslint-disable-next-line no-new-func
+    const mod = new Function('IMP_BAND', `${bSeg}\nreturn { anchorChainOf };`)(0.85)
+    const refChain = (src) => {
+      const v = Float64Array.from(src)
+      v.sort()
+      const out = []
+      let anchor = -1
+      for (let i = v.length - 1; i >= 0; i--) {
+        const x = v[i]
+        if (out.length === 0 || x < 0.85 * anchor) {
+          out.push(x)
+          anchor = x
+        }
+      }
+      out.reverse()
+      return out
+    }
+    const corpora = [
+      [0.9, 0.5, 0.1, 0.5, 0.3, 0.05, 0.95, 0.7],
+      [0, 5e-324, 1e-300, 2e-300, 1, 0, 1e300],
+      [0.37, 0.37, 0.37, 0.4, 0.34, 0.25, 0.6, 0.5, 0.42],
+    ]
+    const bad = corpora.filter((c) => {
+      const vals = Float64Array.from(c)
+      return JSON.stringify(mod.anchorChainOf(vals, vals.length)) !== JSON.stringify(refChain(c))
+    })
+    eqOk = bad.length === 0
+    eqDetail = `${corpora.length} 组语料 · 不一致 ${bad.length}`
+  } catch (e) {
+    eqDetail = String(e && e.message)
+  }
+  check('OR079 进程内：桶链与「全量排序 + 阈值链」在三组固定语料（含 0、次正规数、并列）上逐位相同', eqOk, eqDetail)
+
+  const iSrc = readFileSync(new URL('./docs/INTERNAL.md', import.meta.url), 'utf8')
+  const rSrc = DOC_TEXT // 0.6.74：README 只留产品页，逐版文案在 docs/CHANGELOG.md，判据读并集
+  const dSrc = readFileSync(new URL('./DESIGN.md', import.meta.url), 'utf8')
+  check(
+    'OR079 文档在位：INTERNAL 9.218 写了「桶计数排序」，README 写了「定档不再排序」，DESIGN 有 ## 214.，PLAN 有 0.6.19',
+    iSrc.includes('## 9.218 ') && rSrc.includes('定档不再排序') && dSrc.includes('## 214. ') && /0\.6\.19/.test(readFileSync(new URL('./docs/PLAN-0.6.md', import.meta.url), 'utf8')),
+  )
+  const vS10 = (readFileSync(new URL('./lib/index.js', import.meta.url), 'utf8').match(/export const version = '(\d+)\.(\d+)\.(\d+)'/) ?? []).slice(1).map(Number)
+  const vNumS10 = vS10.length === 3 ? vS10[0] * 10000 + vS10[1] * 100 + vS10[2] : 0
+  check('OR079 版本号不低于 0.6.19（后续补丁不必回头改这一条）', vNumS10 >= 619, vS10.join('.'))
+}
+
+// 0.6.20：签名校验不再每问查一遍 WeakMap（对齐行缓存，见 INTERNAL 9.219 / DESIGN 215）。
+{
+  const gSrc = readFileSync(new URL('./tools/probe-sigrow.mjs', import.meta.url), 'utf8')
+  const gWired = readFileSync(new URL('./tools/check-all.mjs', import.meta.url), 'utf8').includes("'tools/probe-sigrow.mjs'")
+  const gExcused = readFileSync(new URL('./verify.mjs', import.meta.url), 'utf8').includes("'tools/probe-sigrow.mjs'")
+  const gLabels = ['R0 行缓存形状', 'R1 行缓存与新建数组逐位相同', 'R2 计数口径', 'R3 变更必被看见', 'R4 三次一致', 'R5 脏值'].every((t) => gSrc.includes(t))
+  check(
+    'OR080 签名行缓存探针 R0–R5 在位（形状八件 / 与新建数组那条路逐位相同 / 计数口径 / 变更必被看见 / 三次一致 / 脏值不合并），check-all 挂线且列进取根例外',
+    gLabels && gWired && gExcused,
+    `标签 ${gLabels} / 挂线 ${gWired} / 取根例外 ${gExcused}`,
+  )
+
+  const ENGINE_G = readFileSync(new URL('./vendor/meow-memory/lib/index.js', import.meta.url), 'utf8')
+  const partsG = {
+    侧表: ENGINE_G.includes('const SIG_ROW_CACHE = new WeakMap();'),
+    取行: ENGINE_G.includes('function sigRowFor(docs, n) {'),
+    首访不铺: ENGINE_G.includes('if (slot.row === null && slot.visits >= 2) slot.row = new Array(n);'),
+    行内校验: ENGINE_G.includes('function sigDocOfRow(row, i, d) {'),
+    行命中计数: ENGINE_G.includes('sigStats.hashed++;\n    sigStats.reused++;'),
+    两路合并: ENGINE_G.includes('h ^= row === null ? sigDocOf(docs[i]) : sigDocOfRow(row, i, docs[i]);'),
+    非数组旧路: ENGINE_G.includes('for (const d of docs) {'),
+    单趟签名: ENGINE_G.includes('const sig = indexSignature(docs);') &&
+      ENGINE_G.includes('const key = indexPathKey(docs, opts, sig);') &&
+      ENGINE_G.includes('given.__sig === sig &&'),
+  }
+  const missG = Object.keys(partsG).filter((k) => !partsG[k])
+  check(
+    'OR080 引擎里签名校验换成「按数组下标对齐的侧表」：行缓存只在第 2 次访问才铺、行命中计数与 sigDocOf 同口径、非数组可迭代物仍走旧路，签名一问只算一次',
+    missG.length === 0,
+    missG.length === 0 ? `${Object.keys(partsG).length} 件在位` : `缺 ${missG.join(' / ')}`,
+  )
+
+  let sameOk = false
+  let sameDetail = ''
+  try {
+    const S4 = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
+    const W = ['记忆', '插件', '索引', '签名', '缓存', '定档']
+    const r = (() => { let s = 0x51ed; return () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296 } })()
+    const mk = (i) => ({
+      id: '0mg' + i, project: i % 2 ? 'a' : 'b', title: W[i % 6],
+      content: W[Math.floor(r() * 6)] + '，' + W[Math.floor(r() * 6)] + '。第 ' + i + ' 条。',
+      keywords: [W[Math.floor(r() * 6)]], updated_at: 1795400000000 - i, source_session: 's' + (i % 3),
+    })
+    let bad = 0
+    let cases = 0
+    for (let s = 0; s < 40; s++) {
+      const docs = []
+      for (let i = 0; i < 1 + (s % 25); i++) docs.push(mk(i))
+      for (let k = 0; k < 3; k++) {
+        cases++
+        if (S4.indexSignature(docs) !== S4.indexSignature(docs.slice())) bad++
+        docs[0].content += '变'
+        cases++
+        if (S4.indexSignature(docs) !== S4.indexSignature(docs.slice())) bad++
+      }
+    }
+    sameOk = bad === 0
+    sameDetail = `${cases} 次对拍 · 不一致 ${bad}`
+  } catch (e) {
+    sameDetail = String(e && e.message)
+  }
+  check('OR080 进程内：行缓存那一趟与「每次新建数组」那一趟签名逐位相同，改一处两路一起变', sameOk, sameDetail)
+
+  let cntOk = false
+  let cntDetail = ''
+  try {
+    const S5 = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
+    const mkDoc = (i) => ({ id: '0mc' + i, project: 'p', title: 't' + i, content: '正文 ' + i, keywords: ['记忆'], updated_at: 1795400000000 - i, source_session: 's1' })
+    const a = []
+    const b = []
+    for (let i = 0; i < 120; i++) { a.push(mkDoc(i)); b.push(mkDoc(i)) }
+    const grab = (fn) => { S5.resetIndexSignatureStats(); fn(); const st = S5.indexSignatureStats(); return `${st.calls}/${st.hashed}/${st.reused}/${st.rebuilt}` }
+    const sameKey = grab(() => { S5.indexSignature(a); S5.indexSignature(a) })
+    const freshKey = grab(() => { S5.indexSignature(b.slice()); S5.indexSignature(b.slice()) })
+    cntOk = sameKey === freshKey
+    cntDetail = `同一数组 ${sameKey} / 每次新建 ${freshKey}`
+  } catch (e) {
+    cntDetail = String(e && e.message)
+  }
+  check('OR080 进程内：行缓存不偷偷改计数口径（calls / hashed / reused / rebuilt 与不带行缓存那条路相同）', cntOk, cntDetail)
+
+  check(
+    'OR080 文档在位：INTERNAL 9.219 写了「对齐行缓存」，README 写了「签名校验不再查 WeakMap」，DESIGN 有 ## 215.，PLAN 有 0.6.20',
+    readFileSync(new URL('./docs/INTERNAL.md', import.meta.url), 'utf8').includes('## 9.219 ') &&
+      DOC_TEXT.includes('签名校验不再查 WeakMap') &&
+      readFileSync(new URL('./DESIGN.md', import.meta.url), 'utf8').includes('## 215. ') &&
+      /0\.6\.20/.test(readFileSync(new URL('./docs/PLAN-0.6.md', import.meta.url), 'utf8')),
+  )
+  const vS11 = (readFileSync(new URL('./lib/index.js', import.meta.url), 'utf8').match(/export const version = '(\d+)\.(\d+)\.(\d+)'/) ?? []).slice(1).map(Number)
+  const vNumS11 = vS11.length === 3 ? vS11[0] * 10000 + vS11[1] * 100 + vS11[2] : 0
+  check('OR080 版本号不低于 0.6.20（后续补丁不必回头改这一条）', vNumS11 >= 620, vS11.join('.'))
+}
+
+// 0.6.21：词法分类不再逐字符跑两条 Unicode 正则（BMP 表，见 INTERNAL 9.220 / DESIGN 216）。
+{
+  const lSrc = readFileSync(new URL('./tools/probe-lex.mjs', import.meta.url), 'utf8')
+  const lWired = readFileSync(new URL('./tools/check-all.mjs', import.meta.url), 'utf8').includes("'tools/probe-lex.mjs'")
+  const lExcused = readFileSync(new URL('./verify.mjs', import.meta.url), 'utf8').includes("'tools/probe-lex.mjs'")
+  const lLabels = ['L0 形状', 'L1 全码点', 'L2 表本身', 'L3 切段', 'L4 惰性', 'L5 退化'].every((t) => lSrc.includes(t))
+  check(
+    'OR081 词法探针 L0–L5 在位（形状 / 全码点逐点相同 / 表本身逐格相同 / 切段逐串相同 / 惰性只建一次 / 退化），check-all 挂线且列进取根例外',
+    lLabels && lWired && lExcused,
+    `标签 ${lLabels} / 挂线 ${lWired} / 取根例外 ${lExcused}`,
+  )
+
+  const ENGINE_L = readFileSync(new URL('./vendor/meow-memory/lib/index.js', import.meta.url), 'utf8')
+  // 0.6.22 起 tokenize 只剩一行包装（`return finishToks(tokenizeSegs(text));`），切段循环搬进了 tokenizeSegs。
+  const tokBodyL = (() => {
+    const a = ENGINE_L.indexOf('function tokenizeSegs(text) {')
+    return a < 0 ? '' : ENGINE_L.slice(a, ENGINE_L.indexOf('\n}\n', a))
+  })()
+  const partsL = {
+    三档常量: ENGINE_L.includes('var CLS_SKIP = 0;') && ENGINE_L.includes('var CLS_CJK = 1;') && ENGINE_L.includes('var CLS_WORD = 2;'),
+    惰性槽: ENGINE_L.includes('var clsBmp = null;'),
+    建表: ENGINE_L.includes('var t = new Uint8Array(65536);') && ENGINE_L.includes('var t = clsBmp === null ? (clsBmp = buildClsBmp()) : clsBmp;'),
+    表由正则扫出: ENGINE_L.includes('new RegExp(CJK.source + "+", "gu")') && ENGINE_L.includes('new RegExp(WORD.source + "+", "gu")'),
+    只补空格: ENGINE_L.includes('if (t[k] === CLS_SKIP) t[k] = CLS_WORD;'),
+    单码点快路: ENGINE_L.includes('if (cp.length === 1) {') && ENGINE_L.includes('return t[cp.charCodeAt(0)];'),
+    星外退路: ENGINE_L.includes('if (CJK.test(cp)) return CLS_CJK;') && ENGINE_L.includes('if (WORD.test(cp)) return CLS_WORD;'),
+    包装仍在: /function classify\(cp\) \{\n {2}var k = clsCode\(cp\);/.test(ENGINE_L),
+    // [0.6.24] 切段循环从「先 Array.from 成码点数组、再按下标比」改成在归一后的字符串上按下标走
+    // （`cps[i]` / `clsCode(cps[j]) === cls` 随之消失）。这里守的仍是一件事：**段边界用数值比较推进**，
+    // 不是字符串比较、也不是再调 classify；切词那段的具体形状由 OR084 的 `切词不再造字符数组` 兜。
+    切段数值比较: (tokBodyL.includes('const cls = clsCode(') || tokBodyL.includes('const cls = clsAt(s, i);')) &&
+      tokBodyL.includes('if (cls === CLS_SKIP) {') &&
+      tokBodyL.includes('=== cls)') && tokBodyL.includes('if (cls === CLS_CJK) {'),
+    不再走字符串: tokBodyL !== '' && tokBodyL.includes('classify(') === false,
+  }
+  const missL = Object.keys(partsL).filter((k) => !partsL[k])
+  check(
+    'OR081 引擎里词法分类换成 BMP 表：表由那两条正则自己扫出来（不是手抄区间）、惰性建一次、单码点走下标 + 星外码点走原正则、tokenize 改数值比较不再调 classify',
+    missL.length === 0,
+    missL.length === 0 ? `${Object.keys(partsL).length} 件在位` : `缺 ${missL.join(' / ')}`,
+  )
+
+  // 把 0.6.21 那一段切出来当纯函数跑：全码点逐点与旧正则对拍
+  const segL = (() => {
+    const a = ENGINE_L.indexOf('var CJK = ')
+    const b = ENGINE_L.indexOf('function tokenize(text) {')
+    return a >= 0 && b > a ? ENGINE_L.slice(a, b) : ''
+  })()
+  const CJK_REF = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3005\u30fc]/u
+  const WORD_REF = /[\p{L}\p{N}]/u
+  const refClassify = (cp) => (CJK_REF.test(cp) ? 'cjk' : WORD_REF.test(cp) ? 'word' : 'skip')
+  let cpOk = false
+  let cpDetail = ''
+  try {
+    const M6 = new Function(`${segL}\nreturn { classify, clsCode, CLS_CJK, CLS_WORD, CLS_SKIP };`)()
+    let mism = 0
+    let n = 0
+    let first = ''
+    for (let c = 0; c <= 0x10ffff; c += 1) {
+      if (c >= 0xd800 && c <= 0xdfff) continue
+      const ch = String.fromCodePoint(c)
+      n += 1
+      const a = refClassify(ch)
+      const b = M6.classify(ch)
+      if (a !== b) {
+        mism += 1
+        if (first === '') first = `U+${c.toString(16).toUpperCase()} ${a}≠${b}`
+      }
+    }
+    cpOk = mism === 0 && n === 1112064
+    cpDetail = mism === 0 ? `${n.toLocaleString('en-US')} 码点 · 0 不一致` : `${mism} 不一致 · 首例 ${first}`
+  } catch (e) {
+    cpDetail = String(e && e.message)
+  }
+  check('OR081 进程内：0x0000–0x10FFFF 全 1,112,064 个码点的分类与旧正则逐点相同', cpOk, cpDetail)
+
+  let segOk = false
+  let segDetail = ''
+  try {
+    const M7 = new Function(`${segL}\nreturn { classify };`)()
+    const segsOf = (text, cls) => {
+      const cps = Array.from(text.normalize('NFKC'))
+      const out = []
+      let i = 0
+      while (i < cps.length) {
+        const c = cls(cps[i])
+        if (c === 'skip') {
+          i += 1
+          continue
+        }
+        let j = i + 1
+        while (j < cps.length && cls(cps[j]) === c) j += 1
+        const run = cps.slice(i, j)
+        if (c === 'cjk') {
+          if (run.length >= 2) for (let k = 0; k + 1 < run.length; k += 1) out.push(run[k] + run[k + 1])
+        } else out.push(run.join('').toLowerCase())
+        i = j
+      }
+      return out
+    }
+    const corpus = ['记忆管理插件的性能优化：把 n-gram 共现换成倒排索引', 'Hello, World! 你好世界。 ＡＢＣ１２３（全角） ﾊﾝｶｸ', '読み 々 ー ｶﾀｶﾅ 한국어', '𠀋𠮷 astral 文字', '😀🎉 emoji', '', '中', '中a中', '\uD800\uDC00\uDFFF\uD800a']
+    let bad = 0
+    for (const s of corpus) if (JSON.stringify(segsOf(s, refClassify)) !== JSON.stringify(segsOf(s, M7.classify))) bad += 1
+    segOk = bad === 0
+    segDetail = `${corpus.length} 串 · 不一致 ${bad}`
+  } catch (e) {
+    segDetail = String(e && e.message)
+  }
+  check('OR081 进程内：切段（二元组 / 整词小写 / 跳过）与旧分类逐串相同，含全角、半角片假名、々ー、星外字、孤立代理项', segOk, segDetail)
+
+  check(
+    'OR081 文档在位：INTERNAL 9.220 写了「词法分类」，README 写了「词法分类不再逐字符跑正则」，DESIGN 有 ## 216.，PLAN 有 0.6.21',
+    readFileSync(new URL('./docs/INTERNAL.md', import.meta.url), 'utf8').includes('## 9.220 ') &&
+      DOC_TEXT.includes('词法分类不再逐字符跑正则') &&
+      readFileSync(new URL('./DESIGN.md', import.meta.url), 'utf8').includes('## 216. ') &&
+      /0\.6\.21/.test(readFileSync(new URL('./docs/PLAN-0.6.md', import.meta.url), 'utf8')),
+  )
+  const vS12 = (readFileSync(new URL('./lib/index.js', import.meta.url), 'utf8').match(/export const version = '(\d+)\.(\d+)\.(\d+)'/) ?? []).slice(1).map(Number)
+  const vNumS12 = vS12.length === 3 ? vS12[0] * 10000 + vS12[1] * 100 + vS12[2] : 0
+  check('OR081 版本号不低于 0.6.21（后续补丁不必回头改这一条）', vNumS12 >= 621, vS12.join('.'))
+}
+
+// 0.6.22：建索引不再把同一批字段切两遍（见 INTERNAL 9.221 / DESIGN 217）。
+{
+  const cSrc = readFileSync(new URL('./tools/probe-cold.mjs', import.meta.url), 'utf8')
+  const cWired = readFileSync(new URL('./tools/check-all.mjs', import.meta.url), 'utf8').includes("'tools/probe-cold.mjs'")
+  const cExcused = readFileSync(new URL('./verify.mjs', import.meta.url), 'utf8').includes("'tools/probe-cold.mjs'")
+  const cLabels = ['C0 形状', 'C1 分段可交换', 'C2 成词可交换', 'C3 字段口径', 'C4 确定性', 'C5 退化'].every((t) => cSrc.includes(t))
+  check(
+    'OR082 冷建探针 C0–C5 在位（形状 / 分段可交换 / 成词可交换 / 五张表与老表达式逐条相同 / 确定性 / 退化），check-all 挂线且列进取根例外',
+    cLabels && cWired && cExcused,
+    `标签 ${cLabels} / 挂线 ${cWired} / 取根例外 ${cExcused}`,
+  )
+
+  const ENGINE_C = readFileSync(new URL('./vendor/meow-memory/lib/index.js', import.meta.url), 'utf8')
+  const buildC = (() => {
+    const a = ENGINE_C.indexOf('function buildSearchIndex(docs, opts = {}, sig = null) {')
+    return a < 0 ? '' : ENGINE_C.slice(a, ENGINE_C.indexOf('\n}\n', a))
+  })()
+  const tokC = (() => {
+    const a = ENGINE_C.indexOf('function tokenize(text) {')
+    return a < 0 ? '' : ENGINE_C.slice(a, ENGINE_C.indexOf('\n}\n', a))
+  })()
+  const partsC = {
+    分段函数: ENGINE_C.includes('function tokenizeSegs(text) {'),
+    成词函数: ENGINE_C.includes('function finishToks(out) {') && ENGINE_C.includes('return isMostlyLatin(out) ? normalizeEn(out) : out;'),
+    tokenize仍是包装: tokC.includes('return finishToks(tokenizeSegs(text));'),
+    单趟三张表: buildC.includes("const ts = tokenizeSegs(String(d.title ?? ''));") && buildC.includes("const cs = tokenizeSegs(String(d.content ?? ''));"),
+    bodyLen就地: buildC.includes('const body = finishToks(cs);') && buildC.includes('bodyLen[i] = body.length > 0 ? body.length : 1;'),
+    plainToks就地: buildC.includes('plainToks[i] = finishToks(ts);') && buildC.includes('for (let k = 0; k < cs.length; k++) ts.push(cs[k]);'),
+    标题集合就地: buildC.includes('titleSets[i] = new Set(finishToks(ts));'),
+    关键词只成词一趟: (buildC.match(/tokenize\(/g) ?? []).length === 1 && buildC.includes('const kwSets = useField ? kwFlatArr.map((t) => new Set(t)) : null;'),
+    不再配seen: buildC.includes('const seen = new Set();') === false && buildC.includes('seen.has(') === false,
+    首见改用m: buildC.includes('const cur = m.get(t);') && buildC.includes('else m.set(t, cur + 1);'),
+    不再重切字段: buildC.includes('new Set(tokenize(') === false && buildC.includes("docs.map((d) => tokenize(String(d.content ?? '')))") === false,
+  }
+  const missC = Object.keys(partsC).filter((k) => !partsC[k])
+  check(
+    'OR082 引擎里建索引改单趟：切词拆成分段 + 成词两段（tokenize 仍是一行包装）、plainToks/bodyLen/titleSets 一趟填满、keywords 只成词一趟、每条不再配 seen Set、首见判据改 m.get',
+    missC.length === 0,
+    missC.length === 0 ? `${Object.keys(partsC).length} 件在位` : `缺 ${missC.join(' / ')}`,
+  )
+
+  const segC = (() => {
+    const a = ENGINE_C.indexOf('var CJK = ')
+    const b = ENGINE_C.indexOf('function docText(d) {')
+    return a >= 0 && b > a ? ENGINE_C.slice(a, b) : ''
+  })()
+  const CORPUS_C = [
+    ['基线要跑几轮才收敛', '自检基线 跑两趟 三趟 才收敛'],
+    ['keywords as string', '逗号分隔的关键词写法 也要一致'],
+    ['KvNet probe 0.6.22', 'kvnet 探针 65,536 个码点 😀𠀀𪚥'],
+    ['the quick brown fox', 'jumps over the lazy dog and the end'],
+    ['索引 缓存', 'the index cache is warm and the search is fast'],
+    ['', ''],
+    ['中', 'a'],
+    ['a', '中'],
+    ['   ', '  \n\t '],
+  ]
+  let segOkC = false
+  let segDetailC = ''
+  let joinOkC = false
+  let joinDetailC = ''
+  try {
+    const MC = new Function(`${segC}\nreturn { tokenizeSegs, finishToks, tokenize, isMostlyLatin };`)()
+    let badSeg = 0
+    let badJoin = 0
+    for (const [t, c] of CORPUS_C) {
+      const segWant = JSON.stringify(MC.tokenizeSegs(`${t} ${c}`))
+      const segGot = JSON.stringify(MC.tokenizeSegs(t).concat(MC.tokenizeSegs(c)))
+      if (segWant !== segGot) badSeg += 1
+      const joinWant = JSON.stringify(MC.tokenize(`${t} ${c}`))
+      const joinGot = JSON.stringify(MC.finishToks(MC.tokenizeSegs(t).concat(MC.tokenizeSegs(c))))
+      if (joinWant !== joinGot) badJoin += 1
+    }
+    // 混排反例：标题单看以拉丁为主（会被英文化砍停用词、词尾归一），拼上中文正文后不再以拉丁为主。
+    // 逐段成词会得出更短的词表——所以成词只能在整表上跑一次。
+    const naive = JSON.stringify(MC.tokenize('keywords as string').concat(MC.tokenize('这是中文正文 四个实词 都在这里')))
+    const whole = JSON.stringify(MC.tokenize('keywords as string 这是中文正文 四个实词 都在这里'))
+    segOkC = badSeg === 0
+    segDetailC = `${CORPUS_C.length} 对 · 不一致 ${badSeg}`
+    joinOkC = badJoin === 0 && naive !== whole
+    joinDetailC = `${CORPUS_C.length} 对 · 不一致 ${badJoin} · 混排反例逐段成词会变短 ${naive !== whole}`
+  } catch (e) {
+    segDetailC = String(e && e.message)
+    joinDetailC = String(e && e.message)
+  }
+  check('OR082 进程内：分段可交换——segs(a) ++ segs(b) 与 segs(a ␠ b) 逐 token 相同', segOkC, segDetailC)
+  check('OR082 进程内：成词可交换——finishToks(segs(a) ++ segs(b)) 与 tokenize(a ␠ b) 逐 token 相同（英文化只在整表上跑一次）', joinOkC, joinDetailC)
+
+  check(
+    'OR082 文档在位：INTERNAL 9.221 写了「同一批字段不再切两遍」，README 写了「同一批字段不再切两遍」，DESIGN 有 ## 217.，PLAN 有 0.6.22',
+    readFileSync(new URL('./docs/INTERNAL.md', import.meta.url), 'utf8').includes('## 9.221 ') &&
+      DOC_TEXT.includes('同一批字段不再切两遍') &&
+      readFileSync(new URL('./DESIGN.md', import.meta.url), 'utf8').includes('## 217. ') &&
+      /0\.6\.22/.test(readFileSync(new URL('./docs/PLAN-0.6.md', import.meta.url), 'utf8')),
+  )
+  const vS13 = (readFileSync(new URL('./lib/index.js', import.meta.url), 'utf8').match(/export const version = '(\d+)\.(\d+)\.(\d+)'/) ?? []).slice(1).map(Number)
+  const vNumS13 = vS13.length === 3 ? vS13[0] * 10000 + vS13[1] * 100 + vS13[2] : 0
+  check('OR082 版本号不低于 0.6.22（后续补丁不必回头改这一条）', vNumS13 >= 622, vS13.join('.'))
+}
+
+// 0.6.23：共现表与会话主题不再白跑一遍（记忆不改结果，省的是重复计算）
+{
+  const Mv = await import('./vendor/meow-memory/lib/index.js')
+  const ENGINE_D = readFileSync(new URL('./vendor/meow-memory/lib/index.js', import.meta.url), 'utf8')
+  const PROBE_D = readFileSync(new URL('./tools/probe-cooc.mjs', import.meta.url), 'utf8')
+  const ALL_D = readFileSync(new URL('./tools/check-all.mjs', import.meta.url), 'utf8')
+  const dWired = ALL_D.includes("'tools/probe-cooc.mjs'")
+  const dExcused = readFileSync(new URL('./verify.mjs', import.meta.url), 'utf8').includes("'tools/probe-cooc.mjs'")
+  const dLabels = PROBE_D.includes('K7a 每条的词表只解一遍') && PROBE_D.includes('K7b 共现表与朴素尺子逐键逐值逐序相同') &&
+    PROBE_D.includes('K7c 够 3 条的会话里每条都追加同一串主题词')
+  check(
+    'OR083 共现探针 K7 在位（词表只解一遍 / 与朴素尺子逐键逐值逐序相同 / 会话主题追加同一串），check-all 挂线且列进取根例外',
+    dLabels && dWired && dExcused,
+    `标签 ${dLabels} / 挂线 ${dWired} / 取根例外 ${dExcused}`,
+  )
+  const coocD = (() => {
+    const a = ENGINE_D.indexOf('function buildCoocSyn(docs, n, opts) {')
+    return a < 0 ? '' : ENGINE_D.slice(a, ENGINE_D.indexOf('\nfunction buildCoocForms', a))
+  })()
+  const sessD = (() => {
+    const a = ENGINE_D.indexOf('function sessionTopicTerms(docs, docToks) {')
+    return a < 0 ? '' : ENGINE_D.slice(a, ENGINE_D.indexOf('\nfunction recencyWeight', a))
+  })()
+  const partsD = {
+    汉字判据按词对记忆: coocD.includes('const hanMemo = [];') && coocD.includes('got = coocShareHan(wById[a], wById[b]);'),
+    两层走同一闭包: coocD.includes('hanHas(rowH, a, b) ? Math.min(w, COOC_SHARE_HAN_W) : w') &&
+      coocD.includes('hanHas(rowH, a, b) ? Math.min(COOC_W_PROJ, COOC_SHARE_HAN_W) : COOC_W_PROJ'),
+    词表只解一遍: coocD.includes('const wordsArr = docs.map((d) => coocWordsOf(d).map(idOf));') &&
+      (coocD.match(/coocWordsOf\(/g) ?? []).length === 1,
+    项目层提行: coocD.includes('let rowA = projPairs.get(a);') &&
+      coocD.includes('} else rowA.set(b, (rowA.get(b) ?? 0) + ww);') &&
+      coocD.includes('bumpIn(projPairs, b, a, ww);'),
+    会话主题一趟算完: sessD.includes('let id = tid.get(t);') && sessD.includes('if (cnt[id] === 0) {') &&
+      sessD.includes('cnt[id] += 1;') && sessD.includes('for (let k = 0; k < touched.length; k++) cnt[touched[k]] = 0;'),
+    每会话不再造Set: sessD.includes('new Set()') === false && sessD.includes('for (const t of seen) sessDf.set') === false,
+    排名口径字面不变: sessD.includes('cs[k] * Math.log(1 + total / sdf[ids[k]])') &&
+      sessD.includes('if (t.length < 2 || EN_STOPWORDS.has(t)) continue;'),
+  }
+  const missD = Object.keys(partsD).filter((k) => !partsD[k])
+  check(
+    'OR083 引擎里共现层不再白跑：共享汉字按词对记忆一次、每条的词表只解一遍、项目层内层提行；会话主题的词号计数一趟走完、第二轮才按最终 sdf 定分、每会话不再造 Set',
+    missD.length === 0,
+    missD.length === 0 ? `${Object.keys(partsD).length} 件在位` : `缺 ${missD.join(' / ')}`,
+  )
+
+  // 进程内：keywords 是 getter——数它被读了几次（老写法同条层 + 项目层各解一遍）
+  let readsD = 0
+  let readsOk = false
+  let readsDetail = ''
+  try {
+    const gd = []
+    for (const ws of [['甲乙', '丙丁'], ['丙丁', '戊己']]) {
+      const d = { id: 'g' + gd.length, project: 'pg', title: '', content: '', level: 'fact', importance: 1, status: 'active' }
+      Object.defineProperty(d, 'keywords', { get() { readsD += 1; return ws }, enumerable: true, configurable: true })
+      gd.push(d)
+    }
+    Mv.buildCoocSyn(gd, gd.length)
+    readsOk = readsD <= gd.length
+    readsDetail = `两条记忆一共读了 ${readsD} 次`
+  } catch (e) {
+    readsDetail = String(e && e.message)
+  }
+  check('OR083 进程内：每条的词表只解一遍（keywords 只读一次，不是同条层 + 项目层各解一遍）', readsOk, readsDetail)
+
+  // 进程内：会话主题仍按「跨几个会话」算——够 3 条的会话里每条追加同一串，不足 3 条一条都不追加
+  let sessOkD = false
+  let sessDetailD = ''
+  try {
+    const sdoc = (id, sess, content) => ({
+      id, project: 'ps', title: '', content, keywords: [], level: 'fact', importance: 1,
+      created_at: '2026-11-20T00:00:00Z', updated_at: '2026-11-20T00:00:00Z',
+      last_accessed_at: '2026-11-20T00:00:00Z', status: 'active', source_session: sess,
+    })
+    const sd = [
+      sdoc('d1', 'sa', '自检基线 跑两趟 才收敛'),
+      sdoc('d2', 'sa', '自检基线 又跑一趟 收敛了'),
+      sdoc('d3', 'sa', '基线 三趟 收敛'),
+      sdoc('d4', 'sb', '孤零零 一条 记录'),
+    ]
+    Mv.clearSearchIndexCache()
+    const onD = Mv.searchIndexOf(sd, {})
+    const offD = Mv.searchIndexOf(sd, { sessionTopic: false })
+    const extra = sd.map((_, i) => (onD.docToks[i] ?? []).slice((offD.docToks[i] ?? []).length))
+    const same = JSON.stringify(extra[0]) === JSON.stringify(extra[1]) && JSON.stringify(extra[1]) === JSON.stringify(extra[2])
+    sessOkD = extra[0].length > 0 && same && extra[3].length === 0
+    sessDetailD = `sa ${JSON.stringify(extra[0])} / sb ${JSON.stringify(extra[3])}`
+  } catch (e) {
+    sessDetailD = String(e && e.message)
+  }
+  check('OR083 进程内：会话主题一趟算完仍按「跨几个会话」走（够 3 条的会话每条同一串，不足 3 条不追加）', sessOkD, sessDetailD)
+
+  check(
+    'OR083 文档在位：INTERNAL 9.222 写了「共现层不再白跑」，README 写了「共现表与会话主题不再白跑」，DESIGN 有 ## 218.，PLAN 有 0.6.23',
+    readFileSync(new URL('./docs/INTERNAL.md', import.meta.url), 'utf8').includes('## 9.222 ') &&
+      DOC_TEXT.includes('共现表与会话主题不再白跑') &&
+      readFileSync(new URL('./DESIGN.md', import.meta.url), 'utf8').includes('## 218. ') &&
+      /0\.6\.23/.test(readFileSync(new URL('./docs/PLAN-0.6.md', import.meta.url), 'utf8')),
+  )
+  const vS14 = (readFileSync(new URL('./lib/index.js', import.meta.url), 'utf8').match(/export const version = '(\d+)\.(\d+)\.(\d+)'/) ?? []).slice(1).map(Number)
+  const vNumS14 = vS14.length === 3 ? vS14[0] * 10000 + vS14[1] * 100 + vS14[2] : 0
+  check('OR083 版本号不低于 0.6.23（后续补丁不必回头改这一条）', vNumS14 >= 623, vS14.join('.'))
+}
+
+// 0.6.24：建索引不再「回头查第二次」，切词不再造一堆单字符（见 INTERNAL 9.223 / DESIGN 219）。
+// 注：0.6.23 那条判据里的「会话主题一趟算完」跟着源码走到 0.6.24 的形状（tf 兼作判重账、
+// 判据本身没提的「stamp」不再存在），语义仍是「tf 与跨会话数一趟算完」。
+{
+  const MvE = await import('./vendor/meow-memory/lib/index.js')
+  const ENGINE_E = readFileSync(new URL('./vendor/meow-memory/lib/index.js', import.meta.url), 'utf8')
+  const PROBE_E = readFileSync(new URL('./tools/probe-cold.mjs', import.meta.url), 'utf8')
+  const eLabels = PROBE_E.includes('C6 切词逐位') && PROBE_E.includes('C7 df 摊出来')
+  check(
+    'OR084 冷建探针 C6/C7 在位（切词逐位对拍 / df 由倒排长度摊出来），与 C0–C5 同支同挂线',
+    eLabels && readFileSync(new URL('./tools/check-all.mjs', import.meta.url), 'utf8').includes("'tools/probe-cold.mjs'"),
+    `标签 ${eLabels}`,
+  )
+
+  const iBegin = ENGINE_E.indexOf('function buildSearchIndex(docs, opts = {}, sig = null) {')
+  const iBody = iBegin < 0 ? '' : ENGINE_E.slice(iBegin, ENGINE_E.indexOf('\n}\n', iBegin))
+  const iCode = iBody.split('\n').filter((l) => l.trim().startsWith('//') === false).join('\n')
+  const segBody = (() => {
+    const a = ENGINE_E.indexOf('function tokenizeSegs(text) {')
+    return a < 0 ? '' : ENGINE_E.slice(a, ENGINE_E.indexOf('function finishToks(out) {', a))
+  })()
+  const segCode = segBody.split('\n').filter((l) => l.trim().startsWith('//') === false).join('\n')
+  const sessE = (() => {
+    const a = ENGINE_E.indexOf('function sessionTopicTerms(docs, docToks) {')
+    return a < 0 ? '' : ENGINE_E.slice(a, ENGINE_E.indexOf('\nfunction recencyWeight', a))
+  })()
+  // [0.6.24] 形状判据必须先剥注释：老戳表的解释仍留在 `//` 里（`stamp.get(t) !== ord`），
+  // 不剥就会拿「注释里提过 stamp」当成「代码里还有 stamp」。
+  const sessCode = sessE.split('\n').filter((l) => l.trim().startsWith('//') === false).join('\n')
+  const partsE = {
+    倒排条目只查一次: iCode.includes('const refs = postings === null ? null : [];') &&
+      iCode.includes('refs[refN++] = p;') && (iCode.match(/postings\.get\(t\)/g) ?? []).length === 2 &&
+      iCode.includes('postings?.get(') === false,
+    收尾按下标回填: iCode.includes('let refN = 0;') && iCode.includes('const p = refs[k++];') &&
+      iCode.includes('refs.length = 0;'),
+    df由倒排长度摊出来: iCode.includes('if (postings !== null) for (const [t, p] of postings) df.set(t, p.d.length);') &&
+      (iCode.match(/df\.set\(t, \(df\.get\(t\) \?\? 0\) \+ 1\)/g) ?? []).length === 2,
+    切词不再造字符数组: segCode.includes('Array.from(') === false && segCode.includes('const s = text.normalize("NFKC");') &&
+      segCode.includes('const w0 = s.codePointAt(i) > 65535 ? 2 : 1;') && segCode.includes('out.push(s.slice(ps, k + w));'),
+    // [0.19.0 · F35] 老写法刻意不读时间戳（同会话同毫秒时排队不稳），代价是「第一次触碰序」
+    // 跟着语料插入序走。现在改成「会话内先按 (时间戳, id) 归一到规范序，再算触碰序」：
+    // 并列那一档由 id 兜底，仍然只查一次表、仍然不足 3 条的会话一条都不加。
+    会话主题借词号判重: sessCode.includes('let id = tid.get(t);') && sessCode.includes('if (cnt[id] === 0) {') &&
+      sessCode.includes('if (idxs.length < SESS_TOPIC_MIN) continue;') &&
+      sessCode.includes('idxs.sort((a, b) => (stampOf(docs[a]) - stampOf(docs[b])) || cmpText(String(docs[a]?.id ?? \'\'), String(docs[b]?.id ?? \'\')));'),
+  }
+  const missE = Object.keys(partsE).filter((k) => !partsE[k])
+  check(
+    'OR084 引擎里建索引不再回头查第二次：倒排条目随首见记进 refs、收尾按下标回填；df 由倒排长度摊出来；切词改成下标走、不再 Array.from',
+    missE.length === 0,
+    missE.length === 0 ? `${Object.keys(partsE).length} 件在位` : `缺 ${missE.join(' / ')}`,
+  )
+
+  // 进程内：切词逐位——用引擎自己的分类函数配一份 Array.from 老实现当尺子
+  let segOkE = false
+  let segDetailE = ''
+  try {
+    const segSrc = (() => {
+      const a = ENGINE_E.indexOf('var CJK = ')
+      const b = ENGINE_E.indexOf('function docText(d) {')
+      return a < 0 || b <= a ? '' : ENGINE_E.slice(a, b)
+    })()
+    const LEX = new Function(`${segSrc}\nreturn { classify, tokenizeSegs };`)()
+    const refSegs = (text) => {
+      const cps = Array.from(text.normalize('NFKC'))
+      const out = []
+      let i = 0
+      while (i < cps.length) {
+        const c = LEX.classify(cps[i])
+        if (c === 'skip') {
+          i += 1
+          continue
+        }
+        let j = i + 1
+        while (j < cps.length && LEX.classify(cps[j]) === c) j += 1
+        const run = cps.slice(i, j)
+        if (c === 'cjk') {
+          if (run.length >= 2) for (let k = 0; k + 1 < run.length; k += 1) out.push(run[k] + run[k + 1])
+        } else out.push(run.join('').toLowerCase())
+        i = j
+      }
+      return out
+    }
+    const corpusE = [
+      '', ' ', '中', 'a', '中文分词测试', 'the quick brown fox', '中英混 mixed 123 abc',
+      '𠀀𪚥𠀀𪚥 astral 中文', '😀😀 emoji 中文', '\uD800\uDFFF\uD800a 孤立代理项',
+      'ＡＢＣ ａｂｃ １２３ 全角', 'ﬁ ﬀ ﬁne 合字', '日本語のテキスト ｶﾀｶﾅ', '한국어 텍스트',
+      'x'.repeat(200) + '中文'.repeat(80), '零宽\u200B字符\u200D混排', '中文，标点。English. test；；分号',
+    ]
+    let badE = 0
+    for (const s of corpusE) {
+      if (JSON.stringify(refSegs(s)) !== JSON.stringify(LEX.tokenizeSegs(s))) badE += 1
+    }
+    // 星外字的二元组必须按码点拼（拼成单个代理项就是错的），单独钉一条
+    const astralOk = JSON.stringify(LEX.tokenizeSegs('中文𠀀𪚥')) === JSON.stringify(['中文', '文𠀀', '𠀀𪚥'])
+    segOkE = badE === 0 && astralOk
+    segDetailE = `${corpusE.length} 串 · 不一致 ${badE} · 星外二元组 ${astralOk}`
+  } catch (e) {
+    segDetailE = String(e && e.message)
+  }
+  check('OR084 进程内：切词与 Array.from 老实现逐 token 相同（星外字按码点成词、孤立代理项不抛、NFKC 全角合字先归一）', segOkE, segDetailE)
+
+  // 进程内：df 恒等于倒排长度，且与关掉倒排那条支路逐位相同（键序也同）
+  let dfOkE = false
+  let dfDetailE = ''
+  try {
+    const edoc = (id, title, content, keywords) => ({
+      id, project: 'pe', title, content, keywords, level: 'fact', importance: 2,
+      created_at: '2026-11-20T00:00:00Z', updated_at: '2026-11-20T00:00:00Z',
+      last_accessed_at: '2026-11-20T00:00:00Z', status: 'active', source_session: 'se',
+    })
+    const eds = [
+      edoc('d1', '基线要跑几轮才收敛', '自检基线 跑两趟 三趟 才收敛 收敛 收敛', ['基线', '收敛']),
+      edoc('d2', '', '', []),
+      edoc('d3', '同一个词重复很多次', '重复 重复 重复 重复 重复', ['重复', '重复']),
+      edoc('d4', 'KvNet probe', 'kvnet 😀𠀀𪚥 astral 全角ＡＢＣ', '逗号,分隔'),
+    ]
+    MvE.clearSearchIndexCache()
+    const on = MvE.searchIndexOf(eds, {})
+    MvE.clearSearchIndexCache()
+    const off = MvE.searchIndexOf(eds, { inverted: false })
+    let badDf = 0
+    for (const [t, p] of on.postings) if (on.df.get(t) !== p.d.length) badDf += 1
+    let misalign = 0
+    for (const [, p] of on.postings) if (p.d.length !== p.f.length || p.d.length !== p.t.length) misalign += 1
+    const sameDf = off.postings === null && JSON.stringify([...on.df]) === JSON.stringify([...off.df])
+    dfOkE = badDf === 0 && misalign === 0 && sameDf
+    dfDetailE = `df ${on.df.size} 词 · 不等 ${badDf} · 错位 ${misalign} · 关倒排同序同值 ${sameDf}`
+  } catch (e) {
+    dfDetailE = String(e && e.message)
+  }
+  check('OR084 进程内：df 恒等于倒排长度（f/t 与 d 对齐）、与关掉倒排那条支路逐位相同（键序同）', dfOkE, dfDetailE)
+
+  check(
+    'OR084 文档在位：INTERNAL 9.223 写了「建索引不再回头查第二次」，README 写了「建索引不再回头查第二次」，DESIGN 有 ## 219.，PLAN 有 0.6.24',
+    readFileSync(new URL('./docs/INTERNAL.md', import.meta.url), 'utf8').includes('## 9.223 ') &&
+      DOC_TEXT.includes('建索引不再回头查第二次') &&
+      readFileSync(new URL('./DESIGN.md', import.meta.url), 'utf8').includes('## 219. ') &&
+      /0\.6\.24/.test(readFileSync(new URL('./docs/PLAN-0.6.md', import.meta.url), 'utf8')),
+  )
+  const vS15 = (readFileSync(new URL('./lib/index.js', import.meta.url), 'utf8').match(/export const version = '(\d+)\.(\d+)\.(\d+)'/) ?? []).slice(1).map(Number)
+  const vNumS15 = vS15.length === 3 ? vS15[0] * 10000 + vS15[1] * 100 + vS15[2] : 0
+  check('OR084 版本号不低于 0.6.24（后续补丁不必回头改这一条）', vNumS15 >= 624, vS15.join('.'))
+}
+
+// 0.6.25：共现内层不再「每个词对回表两次」，成词那一趟不再拼临时串、不再付正则（见 INTERNAL 9.224 / DESIGN 220）。
+{
+  const MvF = await import('./vendor/meow-memory/lib/index.js')
+  const ENGF = readFileSync(new URL('./vendor/meow-memory/lib/index.js', import.meta.url), 'utf8')
+  const PROBE_COOC_F = readFileSync(new URL('./tools/probe-cooc.mjs', import.meta.url), 'utf8')
+  const PROBE_COLD_F = readFileSync(new URL('./tools/probe-cold.mjs', import.meta.url), 'utf8')
+  const CHECK_ALL_F = readFileSync(new URL('./tools/check-all.mjs', import.meta.url), 'utf8')
+  const fLabels = PROBE_COOC_F.includes('K8a ') && PROBE_COOC_F.includes('K8b ') && PROBE_COLD_F.includes('C8 成词那一趟')
+  check(
+    'OR085 探针在位：probe-cooc 的 K8（提行后与朴素尺子逐键逐值逐序相同）/ probe-cold 的 C8（成词不再付正则），各自同支同挂线',
+    fLabels && CHECK_ALL_F.includes("'tools/probe-cooc.mjs'") && CHECK_ALL_F.includes("'tools/probe-cold.mjs'"),
+    `标签 ${fLabels}`,
+  )
+
+  const subF = (from, to) => {
+    const a = ENGF.indexOf(from)
+    return a < 0 ? '' : ENGF.slice(a, ENGF.indexOf(to, a))
+  }
+  // 形状判据先剥注释：几处解释里正写着「老写法 `ts.concat(cs)`」「`pairs.get(a)` 每个词对回表一次」，
+  // 不剥就会拿「注释里提过老写法」当成「代码里还是老写法」。
+  const stripF = (s) => s.split('\n').filter((l) => l.trim().startsWith('//') === false).join('\n')
+  const pairCodeF = stripF(subF('const pairUp = (list, w) => {', 'const pickFrom'))
+  const tsegCodeF = stripF(subF('function tokenizeSegs(text) {', 'function finishToks(out) {'))
+  const lookCodeF = stripF(subF('function isLatinToken(t) {', 'function tokenizeSegs(text) {'))
+  const manyCodeF = stripF(subF('function isMostlyLatin(tokens) {', 'function normalizeEn('))
+  const iBodyF = stripF(subF('function buildSearchIndex(docs, opts = {}, sig = null) {', '\n}\n'))
+  const iTitleAt = iBodyF.indexOf('if (titleSets !== null) titleSets[i] = new Set(finishToks(ts));')
+  const iPushAt = iBodyF.indexOf('for (let k = 0; k < cs.length; k++) ts.push(cs[k]);')
+  const partsF = {
+    共现内层提行: pairCodeF.includes('let rowA = pairs.get(a);') &&
+      pairCodeF.includes('} else rowA.set(b, (rowA.get(b) ?? 0) + ww);') &&
+      pairCodeF.includes('bumpIn(pairs, a, b, ww)') === false && pairCodeF.includes('bumpIn(pairs, b, a, ww);'),
+    二元组连续切片: tsegCodeF.includes('out.push(s.slice(ps, k + w));') && tsegCodeF.includes('out.push(prev + cur);') === false,
+    拉丁判据按码点: lookCodeF.includes('if (c < 97 || c > 122) return false;') &&
+      (stripF(ENGF).match(/\^\[a-z\]\+\$/g) ?? []).length === 0 &&
+      ENGF.includes('out.push(isLatinToken(t) ? stemEn(t) : t);'),
+    过半即早退: manyCodeF.includes('if (latin * 2 >= ln) return true;') && manyCodeF.includes('latin += 1;') &&
+      manyCodeF.includes('if (ln === 0) return false;'),
+    标题集先取再并正文: iTitleAt >= 0 && iPushAt > iTitleAt && iBodyF.includes('finishToks(ts.concat(cs))') === false,
+    词表就地接上正文: iBodyF.includes('plainToks[i] = finishToks(ts);') && iBodyF.includes('for (let k = 0; k < extra.length; k++) ts.push(extra[k]);'),
+  }
+  const missF = Object.keys(partsF).filter((k) => !partsF[k])
+  check(
+    'OR085 引擎里共现内层提行、二元组按连续切片成词、拉丁判据走码点、标题集先取再并正文、词表就地接上正文',
+    missF.length === 0,
+    missF.length === 0 ? `${Object.keys(partsF).length} 件在位` : `缺 ${missF.join(' / ')}`,
+  )
+
+  // 进程内：按码点判的拉丁词与老正则逐例相同——含「末尾换行」这一档（JS 的 `$` 是严格串尾，不许手软）
+  let latinOkF = false
+  let latinDetailF = ''
+  try {
+    const isLatin = new Function(`${lookCodeF}\nreturn isLatinToken;`)()
+    const refLatin = (t) => /^[a-z]+$/.test(t)
+    const cases = ['', 'a', 'z', 'abc', 'ABC', 'a1', '1a', 'ab\n', 'ab\r\n', ' ab', 'ab ', '中文', '𠀀', 'é', 'a中', 'a-b']
+    const badCase = cases.filter((c) => isLatin(c) !== refLatin(c))
+    latinOkF = badCase.length === 0
+    latinDetailF = badCase.length === 0 ? `${cases.length} 例全同（末行换行按严格串尾判 false）` : `不一致 ${JSON.stringify(badCase)}`
+  } catch (e) {
+    latinDetailF = String(e && e.message)
+  }
+  check('OR085 进程内：按码点判的拉丁词与 /^[a-z]+$/ 逐例相同（空串、大写、数字、星外字、末尾换行都不许含糊）', latinOkF, latinDetailF)
+
+  // 进程内：大半是拉丁词那条判据「过半即早退」与老口径（数完再比）逐例相同
+  let mostlyOkF = false
+  let mostlyDetailF = ''
+  try {
+    const LEXF = new Function(`${lookCodeF}${manyCodeF}\nreturn isMostlyLatin;`)()
+    const refMostly = (tokens) => {
+      const ln = tokens.length
+      if (ln === 0) return false
+      return tokens.filter((t) => /^[a-z]+$/.test(t)).length * 2 >= ln
+    }
+    const setsF = [[], ['a'], ['a', 'B'], ['中'], ['a', '中'], ['a', 'b', '中'], ['a', 'b', 'c', '中'], ['中', '中', 'a'], ['ab\n'], ['𠀀', 'a']]
+    const badSet = setsF.filter((s) => LEXF(s) !== refMostly(s))
+    mostlyOkF = badSet.length === 0
+    mostlyDetailF = badSet.length === 0 ? `${setsF.length} 组全同（并列过半算拉丁）` : `不一致 ${JSON.stringify(badSet)}`
+  } catch (e) {
+    mostlyDetailF = String(e && e.message)
+  }
+  check('OR085 进程内：过半即早退与「数完再比」逐例相同（并列过半算拉丁、空表不算）', mostlyOkF, mostlyDetailF)
+
+  // 进程内：标题集合必须是「还没接正文」的那一份；keywords 在哪一路由 kwSeparate 决定，两路都不许混
+  let tokOkF = false
+  let tokDetailF = ''
+  try {
+    const fdoc = (id, title, content, keywords) => ({
+      id, project: 'pf', title, content, keywords, level: 'fact', importance: 2,
+      created_at: '2026-11-20T00:00:00Z', updated_at: '2026-11-20T00:00:00Z',
+      last_accessed_at: '2026-11-20T00:00:00Z', status: 'active', source_session: 'sf',
+    })
+    const fds = [
+      fdoc('f1', 'Testing the Runners', '中文 正文 里 也 提到 收敛', ['基线', '海浪']),
+      fdoc('f2', '', '', []),
+      fdoc('f3', 'KvNet probe', 'kvnet 自检 基线', '逗号,分隔'),
+    ]
+    MvF.clearSearchIndexCache()
+    const onF = MvF.searchIndexOf(fds, {})
+    MvF.clearSearchIndexCache()
+    const offF = MvF.searchIndexOf(fds, { kwSeparate: false })
+    const titleWant = new Set(MvF.tokenize('Testing the Runners'))
+    const titleGot = onF.titleSets === null ? null : onF.titleSets[0]
+    const sameTitle = titleGot !== null && titleGot.size === titleWant.size && [...titleWant].every((t) => titleGot.has(t))
+    const bodyWant = MvF.tokenize('中文 正文 里 也 提到 收敛')
+    const plain0 = onF.plainToks[0] ?? []
+    const bodyIn = bodyWant.every((t) => plain0.includes(t))
+    const kwWant = ['基线', '海浪'].flatMap((w) => MvF.tokenize(w))
+    const kwOutOfBody = kwWant.every((t) => plain0.includes(t) === false) && onF.kwSets !== null &&
+      kwWant.every((t) => onF.kwSets[0].has(t))
+    const joined0 = offF.plainToks[0] ?? []
+    const kwJoined = kwWant.every((t) => joined0.includes(t)) && offF.kwToks === null
+    tokOkF = sameTitle && bodyIn && kwOutOfBody && kwJoined
+    tokDetailF = `标题集 ${titleGot ? titleGot.size : '空'} 词 / 正文在 ${bodyIn} / 默认分开 ${kwOutOfBody} / 合起来 ${kwJoined}`
+  } catch (e) {
+    tokDetailF = String(e && e.message)
+  }
+  check('OR085 进程内：标题集合取的是「还没接正文」的那份；keywords 默认另走 kwSets、关掉 kwSeparate 时就地并进词表（两路口径不混）', tokOkF, tokDetailF)
+
+  check(
+    'OR085 文档在位：INTERNAL 9.224 写了「共现内层不再回表」，README 写了「共现内层不再回表」，DESIGN 有 ## 220.，PLAN 有 0.6.25',
+    readFileSync(new URL('./docs/INTERNAL.md', import.meta.url), 'utf8').includes('## 9.224 ') &&
+      DOC_TEXT.includes('共现内层不再回表') &&
+      readFileSync(new URL('./DESIGN.md', import.meta.url), 'utf8').includes('## 220. ') &&
+      /0\.6\.25/.test(readFileSync(new URL('./docs/PLAN-0.6.md', import.meta.url), 'utf8')),
+  )
+  const vS16 = (readFileSync(new URL('./lib/index.js', import.meta.url), 'utf8').match(/export const version = '(\d+)\.(\d+)\.(\d+)'/) ?? []).slice(1).map(Number)
+  const vNumS16 = vS16.length === 3 ? vS16[0] * 10000 + vS16[1] * 100 + vS16[2] : 0
+  check('OR085 版本号不低于 0.6.25（后续补丁不必回头改这一条）', vNumS16 >= 625, vS16.join('.'))
+}
+
+// 0.6.26：共现层内部一律用整数词号，词号出不了这一层（见 INTERNAL 9.225 / DESIGN 221）。
+{
+  const MvS = await import('./vendor/meow-memory/lib/index.js')
+  const ENGS = readFileSync(new URL('./vendor/meow-memory/lib/index.js', import.meta.url), 'utf8')
+  const PROBE_COOC_S = readFileSync(new URL('./tools/probe-cooc.mjs', import.meta.url), 'utf8')
+  const CHECK_ALL_S = readFileSync(new URL('./tools/check-all.mjs', import.meta.url), 'utf8')
+  const sLabels = PROBE_COOC_S.includes('K9a ') && PROBE_COOC_S.includes('K9b ')
+  check(
+    'OR086 探针在位：probe-cooc 的 K9（层内只认词号 + 出门换回原词），同支挂线',
+    sLabels && CHECK_ALL_S.includes("'tools/probe-cooc.mjs'"),
+    `标签 ${sLabels}`,
+  )
+
+  const stripS = (s) => s.split('\n').filter((l) => l.trim().startsWith('//') === false).join('\n')
+  const coocAt = ENGS.indexOf('function buildCoocSyn(docs, n, opts) {')
+  const coocCode = coocAt < 0 ? '' : stripS(ENGS.slice(coocAt, ENGS.indexOf('\nfunction buildCoocForms', coocAt)))
+  const shapeS = {
+    词号表: coocCode.includes('const wid = new Map();') && coocCode.includes('const wById = [];') &&
+      coocCode.includes('const idOf = (w) => {') && coocCode.includes('wById.push(w);'),
+    汉字表按下标: coocCode.includes('const hanMemo = [];') && coocCode.includes('hanMemo[a] = row;') &&
+      coocCode.includes('hanMemo.get(') === false,
+    对内只认词号: coocCode.includes('got = coocShareHan(wById[a], wById[b]);') &&
+      coocCode.includes('const wordsArr = docs.map((d) => coocWordsOf(d).map(idOf));') &&
+      coocCode.includes('kwDf.set(id, (kwDf.get(id) ?? 0) + 1);'),
+    出门换回原词: coocCode.includes('const words = list.slice(0, COOC_TOP_PER_TERM).map((id) => wById[id]);') &&
+      coocCode.includes('out.set(wById[a], words);') && coocCode.includes('out.set(a,') === false,
+  }
+  const missS = Object.keys(shapeS).filter((k) => !shapeS[k])
+  check('OR086 引擎里共现层只认词号：按首见顺序发号、共享汉字表改下标数组、层内键全是词号、出门用 .map 换回原词',
+    missS.length === 0, missS.length === 0 ? '四处形状全在' : `缺 ${missS.join(',')}`)
+
+  const sd = [
+    { id: 'o1', project: 'pa', title: '', content: '苹果 香蕉 云朵 一起 出现', keywords: ['苹果', '香蕉', '云朵'] },
+    { id: 'o2', project: 'pa', title: '', content: '苹果 香蕉 海浪 出现', keywords: ['苹果', '香蕉', '海浪'] },
+    { id: 'o3', project: 'pa', title: '', content: '苹果 云朵 海浪 出现', keywords: ['苹果', '云朵', '海浪'] },
+    { id: 'o4', project: 'pb', title: '', content: '苹果 香蕉 云朵 一起', keywords: ['苹果', '香蕉', '云朵'] },
+    { id: 'o5', project: 'pb', title: '', content: '自测 自检 切片 片段', keywords: ['自测', '自检', '切片', '片段'] },
+  ].map((d) => ({ ...d, level: 'fact', importance: 1, created_at: '2026-11-20T00:00:00Z',
+    updated_at: '2026-11-20T00:00:00Z', last_accessed_at: '2026-11-20T00:00:00Z', status: 'active' }))
+  let pureOk = false
+  let pureDetail = ''
+  try {
+    const tb = MvS.buildCoocSyn(sd, sd.length)
+    const vocab = new Set()
+    for (const d of sd) { for (const w of d.keywords) vocab.add(w); for (const w of String(d.content).split(/\s+/)) if (w) vocab.add(w) }
+    const leaks = []
+    for (const [k, vs] of tb) {
+      if (typeof k !== 'string' || vocab.has(k) === false) leaks.push(`键 ${typeof k} ${k}`)
+      for (const v of vs ?? []) if (typeof v !== 'string' || vocab.has(v) === false) leaks.push(`值 ${typeof v} ${v}`)
+    }
+    pureOk = leaks.length === 0 && tb.size > 0
+    pureDetail = leaks.length ? leaks[0] : `${tb.size} 个键 · 键值全是词`
+  } catch (e) {
+    pureDetail = String(e && e.message)
+  }
+  check('OR086 进程内：共现表的键与值里没有词号漏出来（层内整数、层外一律还是词本身）', pureOk, pureDetail)
+
+  let sameOk = false
+  let sameDetail = ''
+  try {
+    const dumpS = (m) => JSON.stringify([...m].map(([k, vs]) => [k, vs]))
+    const a = dumpS(MvS.buildCoocSyn(sd, sd.length))
+    const b = dumpS(MvS.buildCoocSyn(sd, sd.length))
+    sameOk = a === b && a.length > 2
+    sameDetail = sameOk ? `两次建表逐键逐值逐序相同（${a.length} 字符）` : '两次建表不同'
+  } catch (e) {
+    sameDetail = String(e && e.message)
+  }
+  check('OR086 进程内：同一批文档建两次共现表，键序与值序逐位相同（词号按首见顺序发，不受哈希顺序影响）', sameOk, sameDetail)
+
+  check(
+    'OR086 文档在位：INTERNAL 9.225 写了「层内只认词号」，README 写了「共现层内部只认词号」，DESIGN 有 ## 221.，PLAN 有 0.6.26',
+    readFileSync(new URL('./docs/INTERNAL.md', import.meta.url), 'utf8').includes('## 9.225 ') &&
+      DOC_TEXT.includes('共现层内部只认词号') &&
+      readFileSync(new URL('./DESIGN.md', import.meta.url), 'utf8').includes('## 221. ') &&
+      /0\.6\.26/.test(readFileSync(new URL('./docs/PLAN-0.6.md', import.meta.url), 'utf8')),
+  )
+  const vS17 = (readFileSync(new URL('./lib/index.js', import.meta.url), 'utf8').match(/export const version = '(\d+)\.(\d+)\.(\d+)'/) ?? []).slice(1).map(Number)
+  const vNumS17 = vS17.length === 3 ? vS17[0] * 10000 + vS17[1] * 100 + vS17[2] : 0
+  check('OR086 版本号不低于 0.6.26（后续补丁不必回头改这一条）', vNumS17 >= 626, vS17.join('.'))
+}
+
+// [macro-fusion 0.6.27] 建索引固定开销三刀（按下标分类 / 签名混算提成模块级 / 会话主题换词号两轮）
+// + 共现项目层去 self Set。选材与读数见 DESIGN 222、INTERNAL 9.226。
+{
+  const readF27 = (p) => readFileSync(new URL(p, import.meta.url), 'utf8')
+  const ENGS27 = readF27('./vendor/meow-memory/lib/index.js')
+  const PROBE_COOC_S27 = readF27('./tools/probe-cooc.mjs')
+  const PROBE_COLD_S27 = readF27('./tools/probe-cold.mjs')
+  const CHECK_ALL_S27 = readF27('./tools/check-all.mjs')
+  const labels27 = PROBE_COLD_S27.includes('C9 按下标分类') &&
+    PROBE_COOC_S27.includes('K10a ') && PROBE_COOC_S27.includes('K10b ')
+  check(
+    'OR087 探针在位：probe-cold 的 C9（按下标分类）与 probe-cooc 的 K10（项目层不再造 self Set），两支都挂线',
+    labels27 && CHECK_ALL_S27.includes("'tools/probe-cooc.mjs'") && CHECK_ALL_S27.includes("'tools/probe-cold.mjs'"),
+    `标签 ${labels27}`,
+  )
+
+  const stripS27 = (s) => s.split('\n').filter((l) => l.trim().startsWith('//') === false).join('\n')
+  const fn27 = (head) => {
+    const i = ENGS27.indexOf(head)
+    return i < 0 ? '' : stripS27(ENGS27.slice(i, ENGS27.indexOf('\n}\n', i)))
+  }
+  const atCode = fn27('function clsAt(s, i) {')
+  const tokCode = stripS27(ENGS27.slice(ENGS27.indexOf('function tokenizeSegs(text) {'), ENGS27.indexOf('function finishToks(out) {')))
+  const shape27 = {
+    按下标分类: atCode.includes('var c = s.charCodeAt(i);') &&
+      atCode.includes('if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {') &&
+      atCode.includes('if (d >= 0xdc00 && d <= 0xdfff) return clsCode(s.slice(i, i + 2));') &&
+      atCode.includes('return t[c];'),
+    切词不再造单字符: tokCode.includes('const cls = clsAt(s, i);') &&
+      tokCode.includes('while (j < nS && clsAt(s, j) === cls) {') &&
+      tokCode.includes('s[i]') === false && tokCode.includes('clsCode(') === false,
+  }
+  const miss27 = Object.keys(shape27).filter((k) => !shape27[k])
+  check('OR087 引擎里按下标分类：clsAt 只读 charCodeAt 查同一张 BMP 表、只有成对代理项才走码点路径，切词内层两处都用它',
+    miss27.length === 0, miss27.length === 0 ? '两处全在' : `缺 ${miss27.join(',')}`)
+
+  const sigCode = fn27('function sigDocHash(d, kw) {')
+  const shapeSig = {
+    三件提到模块级: ENGS27.includes('function sigMixStr(h, s) {') &&
+      ENGS27.includes('function sigMixRange(h, s, from, to) {') && ENGS27.includes('function sigSep(h) {'),
+    不再现造闭包: sigCode.includes('const put =') === false && sigCode.includes('const sep =') === false,
+    首尾按区间混: sigCode.includes('h = sigSep(sigMixRange(h, content, 0, content.length < 40 ? content.length : 40));') &&
+      sigCode.includes('h = sigSep(sigMixRange(h, content, content.length < 40 ? 0 : content.length - 40, content.length));'),
+    不再切临时串: sigCode.includes('content.slice(') === false,
+  }
+  const missSig = Object.keys(shapeSig).filter((k) => !shapeSig[k])
+  check('OR087 引擎里签名混算：FNV 提成三只模块级纯函数、首尾 40 字按区间直接混（不再每条造两只闭包、不再切两只临时串）',
+    missSig.length === 0, missSig.length === 0 ? '四处全在' : `缺 ${missSig.join(',')}`)
+
+  const sttCode = fn27('function sessionTopicTerms(docs, docToks) {')
+  const iOut = sttCode.indexOf('const out = ')
+  const shapeStt = {
+    词号表: sttCode.includes('const tid = /* @__PURE__ */ new Map();') && sttCode.includes('const tById = [];'),
+    下标数组记数: sttCode.includes('const cnt = [];') && sttCode.includes('const sdf = [];') &&
+      sttCode.includes('if (cnt[id] === 0) {') && sttCode.includes('sdf[id] += 1;') && sttCode.includes('cnt[id] += 1;'),
+    复位只碰用过的: sttCode.includes('for (let k = 0; k < touched.length; k++) cnt[touched[k]] = 0;') &&
+      sttCode.includes('touched.length = 0;'),
+    两轮定分: iOut > 0 && sttCode.indexOf('const ids = touched.slice();') < iOut &&
+      sttCode.indexOf('cs[k] * Math.log(1 + total / sdf[ids[k]])') > iOut,
+    不再每词两次串哈希: sttCode.includes('tf.get(') === false && sttCode.includes('tf.set(') === false,
+  }
+  const missStt = Object.keys(shapeStt).filter((k) => !shapeStt[k])
+  check('OR087 引擎里会话主题：词 → 整数词号只查一次表、计数与跨会话数落在下标数组上、复位只碰上一圈用过的词号、第二轮按最终 sdf 定分',
+    missStt.length === 0, missStt.length === 0 ? '五处全在' : `缺 ${missStt.join(',')}`)
+
+  const ccb = ENGS27.indexOf('function buildCoocSyn(docs, n, opts) {')
+  const coocCode27 = ccb < 0 ? '' : stripS27(ENGS27.slice(ccb, ENGS27.indexOf('\nfunction buildCoocForms', ccb)))
+  const shapeProj = {
+    不再造self集: coocCode27.includes('const self = new Set(ws);') === false,
+    不再filter并集: coocCode27.includes('unionArr.filter(') === false,
+    先判全覆盖: coocCode27.includes('let onlySelf = true;') &&
+      coocCode27.includes('if (ws.indexOf(unionArr[k]) < 0) {') && coocCode27.includes('if (onlySelf) continue;'),
+    按并集序跳自己: coocCode27.includes('for (const b of unionArr) {') && coocCode27.includes('if (ws.indexOf(b) >= 0) continue;'),
+  }
+  const missProj = Object.keys(shapeProj).filter((k) => !shapeProj[k])
+  check('OR087 引擎里项目层：不再为每条造 self Set 与 others 数组，先判 onlySelf 再按并集序 indexOf 跳自己',
+    missProj.length === 0, missProj.length === 0 ? '四处全在' : `缺 ${missProj.join(',')}`)
+
+  // 签名口径不变：头、尾各改一个字都换签名；等长改在正中间仍是同一张库（0.2.153 那版就这样，
+  // 这一版只是把算术搬出闭包，不许顺手把口径也换了）。
+  let sigOk = false
+  let sigDetail = ''
+  try {
+    const Mv27 = (await import('./vendor/meow-memory/lib/index.js'))
+    const mkDoc = (id, content) => ({ id, project: 'pz', title: 't', content, keywords: [], level: 'fact',
+      importance: 1, created_at: '2026-11-20T00:00:00Z', updated_at: '2026-11-20T00:00:00Z',
+      last_accessed_at: '2026-11-20T00:00:00Z', status: 'active' })
+    // 正文要长过「头 40 + 尾 40」才谈得上「中间改」——200 个互不相同的汉字，正中间是第 100 位。
+    const long27 = Array.from({ length: 200 }, (_, i) => String.fromCharCode(0x4e00 + i)).join('')
+    const other27 = String.fromCharCode(0x5b00)
+    const sigOf = (docs) => { Mv27.clearSearchIndexCache(); return Mv27.searchIndexOf(docs, {}).__sig }
+    const s0 = sigOf([mkDoc('s1', long27)])
+    const headDiff = sigOf([mkDoc('s1', other27 + long27.slice(1))])
+    const tailDiff = sigOf([mkDoc('s1', long27.slice(0, -1) + other27)])
+    const midSame = sigOf([mkDoc('s1', long27.slice(0, 100) + other27 + long27.slice(101))])
+    sigOk = s0 !== headDiff && s0 !== tailDiff && s0 === midSame && String(s0).length > 2
+    sigDetail = `头改换 ${s0 !== headDiff} · 尾改换 ${s0 !== tailDiff} · 正中等长改写同签名 ${s0 === midSame}`
+  } catch (e) {
+    sigDetail = String(e && e.message)
+  }
+  check('OR087 进程内：签名口径没动——头 40 字与尾 40 字各改一个字都换签名，正中等长的改写仍算同一张库', sigOk, sigDetail)
+
+  // 会话主题两轮：与「先数完全部会话再定分」的朴素尺子逐会话逐词逐序相同。
+  // 夹具里全是中文二元组（没有英文停用词），所以尺子不必再管停用词那一层。
+  let sttOk = false
+  let sttDetail = ''
+  try {
+    const Mv27 = (await import('./vendor/meow-memory/lib/index.js'))
+    const mkS = (id, sess, content) => ({ id, project: 'ps', title: '', content, keywords: [], level: 'fact',
+      importance: 1, created_at: '2026-11-20T00:00:00Z', updated_at: '2026-11-20T00:00:00Z',
+      last_accessed_at: '2026-11-20T00:00:00Z', status: 'active', source_session: sess })
+    const docs27 = [
+      mkS('t1', 'sa', '自检 基线 收敛 三趟'),
+      mkS('t2', 'sa', '自检 基线 又跑 收敛 了'),
+      mkS('t3', 'sa', '基线 四趟 收敛 稳定'),
+      mkS('t4', 'sa', '索引 缓存 热 起来'),
+      mkS('t5', 'sb', '锚点 实体 先验 扩展'),
+      mkS('t6', 'sb', '锚点 分档 阈值 噪声'),
+      mkS('t7', 'sb', '噪声 地板 剔词 空回'),
+      mkS('t8', 'sc', '孤零零 一条 记录'),
+    ]
+    Mv27.clearSearchIndexCache()
+    const off27 = Mv27.searchIndexOf(docs27, { sessionTopic: false })
+    Mv27.clearSearchIndexCache()
+    const on27 = Mv27.searchIndexOf(docs27, { sessionTopic: true })
+    const tails = docs27.map((_, i) => (on27.docToks[i] ?? []).slice((off27.docToks[i] ?? []).length))
+    // 尺子：老写法——每个会话一张 tf、跨会话一张 sessDf、够 3 条的会话留整张 Map，最后统一打分
+    const bySess = new Map()
+    docs27.forEach((d, i) => {
+      const s = d.source_session
+      if (!s) return
+      if (!bySess.has(s)) bySess.set(s, [])
+      bySess.get(s).push(i)
+    })
+    const total27 = bySess.size
+    const sessDf = new Map()
+    const kept = new Map()
+    for (const [s, idxs] of bySess) {
+      const tf = new Map()
+      for (const i of idxs) for (const t of off27.docToks[i] ?? []) tf.set(t, (tf.get(t) ?? 0) + 1)
+      for (const [t] of tf) sessDf.set(t, (sessDf.get(t) ?? 0) + 1)
+      if (idxs.length >= 3) kept.set(s, [...tf])
+    }
+    const want27 = new Map()
+    for (const [s, pairs] of kept) {
+      const ranked = pairs.filter(([t]) => t.length >= 2).map(([t, c]) => [t, c * Math.log(1 + total27 / sessDf.get(t))])
+      ranked.sort((a, b) => b[1] - a[1])
+      const words = ranked.slice(0, 12).map(([t]) => t)
+      if (words.length > 0) want27.set(s, words)
+    }
+    const got27 = new Map()
+    for (const [s, idxs] of bySess) {
+      const i0 = idxs[0]
+      if ((tails[i0] ?? []).length > 0) got27.set(s, tails[i0])
+    }
+    const sameSess = JSON.stringify([...want27]) === JSON.stringify([...got27])
+    const consistent = bySess.get('sa').every((i) => JSON.stringify(tails[i]) === JSON.stringify(tails[bySess.get('sa')[0]]))
+    const shortSess = (tails[7] ?? []).length === 0
+    sttOk = sameSess && consistent && shortSess
+    sttDetail = `会话 ${got27.size} 个 · 与尺子逐会话逐词逐序相同 ${sameSess} · 同会话各条一致 ${consistent} · 不足 3 条的会话不加 ${shortSess}`
+  } catch (e) {
+    sttDetail = String(e && e.message)
+  }
+  check('OR087 进程内：会话主题的两轮实现与「先数完全部会话再定分」的朴素尺子逐会话逐词逐序相同（不足 3 条的会话一条都不加）',
+    sttOk, sttDetail)
+
+  check(
+    'OR087 文档在位：INTERNAL 9.226 写了「按下标分类」，README 写了「不再为每个码点造字符串」，DESIGN 有 ## 222.，PLAN 有 0.6.27',
+    readFileSync(new URL('./docs/INTERNAL.md', import.meta.url), 'utf8').includes('## 9.226 ') &&
+      DOC_TEXT.includes('不再为每个码点造字符串') &&
+      readFileSync(new URL('./DESIGN.md', import.meta.url), 'utf8').includes('## 222. ') &&
+      /0\.6\.27/.test(readFileSync(new URL('./docs/PLAN-0.6.md', import.meta.url), 'utf8')),
+  )
+  const vS18 = (readFileSync(new URL('./lib/index.js', import.meta.url), 'utf8').match(/export const version = '(\d+)\.(\d+)\.(\d+)'/) ?? []).slice(1).map(Number)
+  const vNumS18 = vS18.length === 3 ? vS18[0] * 10000 + vS18[1] * 100 + vS18[2] : 0
+  check('OR087 版本号不低于 0.6.27（后续补丁不必回头改这一条）', vNumS18 >= 627, vS18.join('.'))
+}
+
+// ═══════════════ [macro-fusion 0.6.28] OR088：热查的三笔固定开销 ═══════════════
+{
+  const readS28 = (p) => readFileSync(new URL(p, import.meta.url), 'utf8')
+  const stripS28 = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+  const engS28 = stripS28(readS28('./vendor/meow-memory/lib/index.js'))
+  const hotS28 = readS28('./tools/probe-hotpath.mjs')
+  const allS28 = readS28('./tools/check-all.mjs')
+  check('OR088 探针在位：probe-hotpath 有 H7–H10 四条，check-all 挂了它',
+    ['H7 ', 'H8 ', 'H9 ', 'H10 '].every((t) => hotS28.includes(t)) && allS28.includes('probe-hotpath'))
+  const powS28 = engS28.includes('const COORD_POW_ONE = COORD_POW === 1;')
+  const powSites28 = (engS28.match(/cvr = COORD_POW_ONE \? coverOf\[di\] : Math\.pow\(coverOf\[di\], COORD_POW\);/g) ?? []).length
+  const powBare28 = (engS28.match(/cvr = Math\.pow\(coverOf\[di\], COORD_POW\);/g) ?? []).length
+  const bandS28 = engS28.includes('let lastV = -1;') && engS28.includes('if (v === lastV) {') &&
+    engS28.includes('lastV = v;') && engS28.includes('lastBand = m - 1 - lo;')
+  const scratchS28 = engS28.includes('const HOT_SCRATCH = { busy: false,') && engS28.includes('if (s.busy) return null;') &&
+    engS28.includes('const scratch = hotScratchOf(docs.length);') &&
+    (engS28.match(/hotScratchDone\(\);/g) ?? []).length === 2 &&
+    // [0.6.34] 六处 → 七处：候选表也走 `hotScratchOf`（`candBuf` 的 `scratch === null ? new Int32Array(docs.length)`）。
+    (engS28.match(/scratch === null \?/g) ?? []).length === 7
+  check('OR088 引擎形状：覆盖度幂走恒等快路（两处三元、无裸求幂）、档号同分批量、临时缓冲按长度复用（六处取用、两个出口归还）',
+    powS28 && powSites28 === 2 && powBare28 === 0 && bandS28 && scratchS28,
+    `pow=${powSites28} 裸=${powBare28} band=${bandS28} scratch=${scratchS28}`)
+  const MvH = await import('./vendor/meow-memory/lib/index.js')
+  const NOWH = 1795470000000
+  const mkH = (id, level, content, importance = 2) => ({ id, level, title: 't', content, importance, updated_at: '2026-01-01T00:00:00Z', keywords: ['alpha'], project: 'p' })
+  const plainH = [mkH('0mzzzzzz', 'fact', 'alpha beta delta'), mkH('0mrrrrrr', 'rules', 'alpha 一律 必须先跑 alpha', 3), mkH('0mfffffff', 'fact', 'alpha 随便 看看 alpha', 1), mkH('0mvvvvvv', 'fact', 'alpha 必须 先 alpha', 4)]
+  const dfltH = JSON.stringify(MvH.search('alpha beta', plainH, { k: 5, explain: true, now: NOWH }))
+  const powOneH = JSON.stringify(MvH.search('alpha beta', plainH, { k: 5, coordPow: 1, explain: true, now: NOWH }))
+  const powTwoH = JSON.stringify(MvH.search('alpha beta', plainH, { k: 5, coordPow: 2, explain: true, now: NOWH }))
+  check('OR088 进程内：默认幂与显式 pow=1 逐位相同、与 pow=2 不同（快路与求幂同值，旋钮仍接着）',
+    dfltH === powOneH && dfltH !== powTwoH, `${dfltH.length} 字符`)
+  const qH = 'alpha beta'
+  const b1H = JSON.stringify(MvH.search(qH, plainH, { k: 5, explain: true, now: NOWH }))
+  const b2H = JSON.stringify(MvH.search(qH, plainH, { k: 5, explain: true, now: NOWH }))
+  MvH.search('0mzzzzzz', plainH, { k: 5, now: NOWH })
+  MvH.search(qH, plainH, { k: 5, coordPow: 2, now: NOWH })
+  MvH.search(qH, plainH, { k: 5, inverted: false, now: NOWH })
+  const b3H = JSON.stringify(MvH.search(qH, plainH, { k: 5, explain: true, now: NOWH }))
+  const bigH = plainH.concat([mkH('0mbig001', 'fact', 'alpha beta gamma'), mkH('0mbig002', 'fact', 'alpha delta')])
+  MvH.search(qH, bigH, { k: 5, explain: true, now: NOWH })
+  const b4H = JSON.stringify(MvH.search(qH, plainH, { k: 5, explain: true, now: NOWH }))
+  check('OR088 进程内：复用缓冲不残留——连跑、插别的问、插 pow=2 与 inverted=false、换语料长度再换回来，同问四份逐位相同',
+    b1H === b2H && b2H === b3H && b3H === b4H, `${b1H.length} 字符`)
+  check('OR088 文档在位：INTERNAL 9.227、README 写「一次幂运算」、DESIGN 有 ## 223.、PLAN 有 0.6.28',
+    readS28('./docs/INTERNAL.md').includes('## 9.227 ') &&
+      DOC_TEXT.includes('一次幂运算') &&
+      readS28('./DESIGN.md').includes('## 223. ') &&
+      /0\.6\.28/.test(readS28('./docs/PLAN-0.6.md')))
+  const vS28 = (readS28('./lib/index.js').match(/export const version = '(\d+)\.(\d+)\.(\d+)'/) ?? []).slice(1).map(Number)
+  const vNumS28 = vS28.length === 3 ? vS28[0] * 10000 + vS28[1] * 100 + vS28[2] : 0
+  check('OR088 版本号不低于 0.6.28（后续补丁不必回头改这一条）', vNumS28 >= 628, vS28.join('.'))
+}
+
+// ═══════════════ [macro-fusion 0.6.29] OR089：循环不变量出循环 + 瘦对象不算 cover ═══════════════
+{
+  const readS29 = (p) => readFileSync(new URL(p, import.meta.url), 'utf8')
+  const stripS29 = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+  const engS29 = stripS29(readS29('./vendor/meow-memory/lib/index.js'))
+  const hotS29 = readS29('./tools/probe-hotpath.mjs')
+  const allS29 = readS29('./tools/check-all.mjs')
+  check('OR089 探针在位：probe-hotpath 有 H11–H13 三条，check-all 挂了它',
+    ['H11 ', 'H12 ', 'H13 '].every((t) => hotS29.includes(t)) && allS29.includes('probe-hotpath'))
+  const tabS29 = engS29.includes('const FIELD_W_TAB = [1, 1 + FIELD_TITLE_W, 1 + FIELD_KW_W, 1 + FIELD_TITLE_W + FIELD_KW_W];') &&
+    // [0.6.39] 同上：表外多一个按问句词给的声明折扣系数，缺省时就是表值。
+    (engS29.includes('const fw = FIELD_W_TAB[fl & 3];') ||
+      engS29.includes('const fw = qLoopDeclW === null ? FIELD_W_TAB[fl & 3] : FIELD_W_TAB[fl & 3] * qLoopDeclW[qi];')) &&
+    engS29.includes('if (fl & 1) fw += FIELD_TITLE_W;') === false &&
+    engS29.includes('idf0 * fw * (f * k1p1 / (f + kDen[di]))')
+  const invS29 = engS29.includes('const subjZero = subjRatio === void 0 || opts.identSubjBand === false || !identHardOk;') &&
+    engS29.includes('const bandWOn = opts.identBand !== false && identHardOk;') &&
+    engS29.includes('const subjBandOn = opts.identSubjBand !== false && identHardOk;') &&
+    engS29.includes('const lvOn = opts.levelIntent !== false;') &&
+    engS29.includes('const onBody = opts.lengthOnBody === false;') &&
+    engS29.includes('const lenDl = onBody ? avgdl : avgBody;') &&
+    engS29.includes('const k1p1 = k1 + 1;') &&
+    engS29.includes('const satDen = k1 * (1 - bEff + bEff * len / lenDl);') &&
+    (engS29.match(/opts\.identBand === false \|\| !identHardOk/g) ?? []).length === 0
+  const iLean29 = engS29.indexOf('if (leanHit) {')
+  const leanS29 = iLean29 > 0 ? engS29.slice(iLean29, engS29.indexOf('} else hits.push({', iLean29)) : ''
+  const noCoverS29 = leanS29.length > 0 && leanS29.includes('cover:') === false && leanS29.includes('_di: di')
+  check('OR089 引擎形状：字段权重一次查表（无位与分支）、四个循环不变量在循环外、瘦对象上不再算 cover',
+    tabS29 && invS29 && noCoverS29,
+    `表=${tabS29} 不变量=${invS29} 瘦对象无 cover=${noCoverS29}`)
+  const MvX = await import('./vendor/meow-memory/lib/index.js')
+  const NOWX = 1795470000000
+  const mkX = (id, level, content, importance = 2) => ({ id, level, title: 't', content, importance, updated_at: '2026-01-01T00:00:00Z', keywords: ['alpha'], project: 'p' })
+  const plainX = [mkX('0mzzzzzz', 'fact', 'alpha beta delta'), mkX('0mrrrrrr', 'rules', 'alpha 一律 必须先跑 alpha', 3), mkX('0mfffffff', 'fact', 'alpha 随便 看看 alpha', 1), mkX('0mvvvvvv', 'fact', 'alpha 必须 先 alpha', 4)]
+  const dfltX = MvX.search('alpha beta', plainX, { k: 5, now: NOWX })
+  const explX = MvX.search('alpha beta', plainX, { k: 5, explain: true, now: NOWX })
+  const keepX = MvX.search('alpha beta', plainX, { k: 5, keepBand: true, now: NOWX })
+  const coverOkX = dfltX.length > 0 &&
+    dfltX.every((h, i) => Number.isFinite(h.cover) && Object.is(h.cover, explX[i]?.explain?.cover)) &&
+    keepX.every((h) => Number.isFinite(h.cover)) &&
+    dfltX.every((h) => h._di === void 0 && h._raw === void 0)
+  check('OR089 进程内：默认路的 cover 与 explain.cover 逐位相同、keepBand 也带 cover，回执里没有瘦对象残留',
+    coverOkX, `${dfltX.length} 条 · cover=${dfltX.map((h) => h.cover).join(',')}`)
+  const idX = [mkX('0mwq5zzv', 'fact', '0mwq5zzv alpha'), mkX('0mzzzzzz', 'fact', 'alpha beta')]
+  const kbOnX = MvX.search('0mwq5zzv alpha', idX, { k: 5, keepBand: true, now: NOWX }).find((h) => h.id === '0mwq5zzv')
+  const kbOffX = MvX.search('0mwq5zzv alpha', idX, { k: 5, keepBand: true, identBand: false, now: NOWX }).find((h) => h.id === '0mwq5zzv')
+  const kbSubjX = MvX.search('0mwq5zzv alpha', idX, { k: 5, keepBand: true, identSubjBand: false, now: NOWX }).find((h) => h.id === '0mwq5zzv')
+  const lvHiX = MvX.search('该不该 alpha', plainX, { k: 5, explain: true, now: NOWX }).find((h) => h.level === 'rules')
+  const lvLoX = MvX.search('该不该 alpha', plainX, { k: 5, explain: true, levelIntent: false, now: NOWX }).find((h) => h.level === 'rules')
+  const lenX = MvX.search('alpha beta', plainX, { k: 5, now: NOWX })
+  const lenOffX = MvX.search('alpha beta', plainX, { k: 5, lengthOnBody: false, now: NOWX })
+  const switchesX = kbOnX !== void 0 && kbOffX !== void 0 && kbSubjX !== void 0 &&
+    Number(kbOnX._raw) > Number(kbOffX._raw) && Number(kbOnX._subj) === 1 && Number(kbSubjX._subj) === 0 &&
+    lvHiX !== void 0 && lvLoX !== void 0 && lvHiX.score > lvLoX.score &&
+    lenX.some((h, i) => h.score !== lenOffX[i]?.score)
+  check('OR089 进程内：identBand / identSubjBand / levelIntent / lengthOnBody 四个开关仍各自生效（提到循环外不许写死）',
+    switchesX,
+    `_raw ${kbOnX?._raw}→${kbOffX?._raw} · _subj ${kbOnX?._subj}→${kbSubjX?._subj} · levelIntent ${lvHiX?.score}→${lvLoX?.score}`)
+  check('OR089 文档在位：INTERNAL 9.228、README 写「字段权重查表」、DESIGN 有 ## 224.、PLAN 有 0.6.29',
+    readS29('./docs/INTERNAL.md').includes('## 9.228 ') &&
+      DOC_TEXT.includes('字段权重查表') &&
+      readS29('./DESIGN.md').includes('## 224. ') &&
+      /0\.6\.29/.test(readS29('./docs/PLAN-0.6.md')))
+  const vS29 = (readS29('./lib/index.js').match(/export const version = '(\d+)\.(\d+)\.(\d+)'/) ?? []).slice(1).map(Number)
+  const vNumS29 = vS29.length === 3 ? vS29[0] * 10000 + vS29[1] * 100 + vS29[2] : 0
+  check('OR089 版本号不低于 0.6.29（后续补丁不必回头改这一条）', vNumS29 >= 629, vS29.join('.'))
+}
+
+// ═══════════════ [macro-fusion 0.6.30] OR090：猜位定档 + 小闭包摊平 + 同值铺表走 fill ═══════════════
+{
+  const readS30 = (p) => readFileSync(new URL(p, import.meta.url), 'utf8')
+  const stripS30 = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+  const rawS30 = readS30('./vendor/meow-memory/lib/index.js')
+  const engS30 = stripS30(rawS30)
+  const hotS30 = readS30('./tools/probe-hotpath.mjs')
+  const allS30 = readS30('./tools/check-all.mjs')
+  check('OR090 探针在位：probe-hotpath 有 H14–H16 三条（定档定位 / 重要性权重 / 同值铺表指纹），check-all 挂了它',
+    ['H14 ', 'H15 ', 'H16 '].every((t) => hotS30.includes(t)) &&
+      allS30.includes('probe-hotpath') &&
+      rawS30.includes('const RAWK_SHIFT = 16;'))
+  const iV30 = rawS30.indexOf('function verbatimInputs(query, docs, opts, textOf')
+  const iVEnd30 = iV30 > 0 ? rawS30.indexOf('\nfunction ', iV30 + 10) : -1
+  const vbCode30 = iV30 > 0 && iVEnd30 > iV30
+    ? rawS30.slice(iV30, iVEnd30).split('\n').filter((ln) => !ln.trim().startsWith('//')).join('\n')
+    : ''
+  const fillOk30 = vbCode30.includes('rawVerbatim: new Array(docs.length).fill(null),') &&
+    vbCode30.includes('subjRatio: new Array(docs.length).fill(0)') &&
+    vbCode30.includes('docs.map(') === false
+  const impOk30 = engS30.includes('const impOf = (d) => {') === false &&
+    engS30.includes('const impRaw = Math.round(Number(dOf.importance));') &&
+    engS30.includes('const impW = 1 + ((Number.isFinite(impRaw) ? (impRaw < 1 ? 1 : impRaw > 4 ? 4 : impRaw) : 1) - 1) * 0.25;')
+  const lvOk30 = engS30.includes('lvTmp.push(lvHit && lvOn ? 1 : 0);') &&
+    engS30.includes('lvTmp.push(lvHit && opts.levelIntent !== false ? 1 : 0);') === false
+  const bandOk30 = engS30.includes('const posScale = spanV > 0 ? (m - 1) / spanV : 0;') &&
+    engS30.includes('let est = ((v - a0v) * posScale) | 0;') &&
+    engS30.includes('if (anchors[est] >= v) {') &&
+    engS30.includes('hiI = est;') &&
+    engS30.includes('loI = est + 1;')
+  check('OR090 引擎形状：同值铺表走原生 fill、impOf 闭包退休、层级判据复用 lvOn、定档改猜位 + 半区间',
+    fillOk30 && impOk30 && lvOk30 && bandOk30,
+    `铺表=${fillOk30} impW=${impOk30} lvOn=${lvOk30} 猜位=${bandOk30}`)
+  // 定档定位等价：把引擎的桶表 + `anchorChainOf` + `setBandsByThreshold` 原文抠出来跑，
+  // 再与「每条从头二分」的参考逐条对档号（分布：均匀 / 同分 / 偏斜 / 两值 / 全等 / 巨跨 / 微跨 / 含零）。
+  const iA30 = rawS30.indexOf('const RAWK_SHIFT = 16;')
+  const iC30 = rawS30.indexOf('function setBandsBySort(hits, rawKey) {')
+  let sand30 = null
+  try {
+    sand30 = iA30 >= 0 && iC30 > iA30
+      ? new Function(`var IMP_BAND = 0.85;\n${rawS30.slice(iA30, iC30)}\nreturn { setBandsByThreshold, anchorChainOf };`)()
+      : null
+  } catch {
+    sand30 = null
+  }
+  const lcg30 = (seed0) => {
+    let s = seed0
+    return () => {
+      s = (s * 1103515245 + 12345) % 2147483648
+      return s / 2147483648
+    }
+  }
+  const g1 = lcg30(7), g2 = lcg30(11), g3 = lcg30(13), g4 = lcg30(17), g5 = lcg30(19), g6 = lcg30(23)
+  const dist30 = [
+    Array.from({ length: 300 }, () => g1()),
+    Array.from({ length: 300 }, () => Math.round(g2() * 20) / 20),
+    Array.from({ length: 300 }, () => Math.exp(-g3() * 8) * 1000),
+    Array.from({ length: 300 }, () => (g4() < 0.5 ? 1 : 2)),
+    new Array(300).fill(5),
+    Array.from({ length: 300 }, () => g5() * 1e12),
+    Array.from({ length: 300 }, (_, i) => 1e15 + i),
+    Array.from({ length: 300 }, () => (g6() < 0.3 ? 0 : g6())),
+  ]
+  const refBand30 = (anchors, m, v) => {
+    let lo = 0
+    let hi = m
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (anchors[mid] >= v) hi = mid
+      else lo = mid + 1
+    }
+    return m - 1 - lo
+  }
+  let bandBad30 = 0
+  let bandRows30 = 0
+  if (sand30 !== null) {
+    for (const vals of dist30) {
+      const hits = vals.map((v) => ({ _raw: v }))
+      hits.push({ _raw: 3, _ident: true }, { _raw: 4, _subj: 1 })
+      if (sand30.setBandsByThreshold(hits, '_raw') !== true) bandBad30 += 1
+      const anchors = sand30.anchorChainOf(Float64Array.from(vals), vals.length)
+      const m = anchors.length
+      for (let i = 0; i < vals.length; i++) {
+        bandRows30 += 1
+        if (!Object.is(hits[i]._bandTmp, refBand30(anchors, m, vals[i]))) bandBad30 += 1
+      }
+      if (hits[vals.length]._bandTmp !== -1 || hits[vals.length + 1]._bandTmp !== -1) bandBad30 += 1
+    }
+  }
+  check('OR090 进程内：猜位 + 半区间二分与「每条从头二分」逐位同档（八种分布 2,400 条全对，指认 / 主语项仍 -1）',
+    sand30 !== null && bandBad30 === 0 && bandRows30 === 2400,
+    `对档 ${bandRows30} 条 · 不符 ${bandBad30}`)
+  // 重要性权重：`now: null` 关掉时间衰减，分数比值就只剩 impW，逐档对老公式（越界 / 小数 / NaN / 字符串 / null / 负数）
+  const Mv30 = await import('./vendor/meow-memory/lib/index.js')
+  const impOld30 = (v) => {
+    const r = Math.round(Number(v))
+    const c = Number.isFinite(r) ? Math.min(4, Math.max(1, r)) : 1
+    return 1 + (c - 1) * 0.25
+  }
+  const imps30 = [1, 2, 3, 4, 9, 0, 0.4, 2.6, NaN, '2', null, void 0, -3]
+  const impDocs30 = imps30.map((v, i) => ({
+    id: '0mz' + String(i).padStart(5, '0'), level: 'fact', title: 't', content: 'alpha beta gamma',
+    importance: v, updated_at: '2026-01-01T00:00:00Z', keywords: ['alpha'], project: 'p',
+  }))
+  const impRes30 = Mv30.search('alpha beta gamma', impDocs30, { k: 20, now: null })
+  const impBase30 = impRes30.find((h) => h.id === '0mz00000')
+  let impBad30 = 0
+  let impChecked30 = 0
+  if (impBase30 !== void 0 && impBase30.score > 0) {
+    for (let i = 0; i < imps30.length; i += 1) {
+      const h = impRes30.find((x) => x.id === '0mz' + String(i).padStart(5, '0'))
+      if (h === void 0) continue
+      impChecked30 += 1
+      if (!Object.is(Math.round((h.score / impBase30.score) * 1e9) / 1e9, Math.round(impOld30(imps30[i]) * 1e9) / 1e9)) impBad30 += 1
+    }
+  }
+  check('OR090 进程内：重要性权重逐档与老闭包同值（含越界 / 小数 / NaN / 字符串 / null / 负数）',
+    impChecked30 === imps30.length && impBad30 === 0,
+    `逐档 ${impChecked30}/${imps30.length} · 不符 ${impBad30}`)
+  // 回执指纹：与 0.6.29 引擎逐位相同（发版前两条引擎跑过对照，见 DESIGN 225 / INTERNAL 9.229）
+  const NOW30 = 1795470000000
+  const lcgG = lcg30(97)
+  const wordsG = ['alpha', 'beta', 'gamma', 'delta', 'epsilon', '一律', '必须', '先', '记忆', '星图']
+  const corpusG = Array.from({ length: 120 }, (_, i) => {
+    const n = 3 + ((lcgG() * 5) | 0)
+    const ws = Array.from({ length: n }, () => wordsG[(lcgG() * wordsG.length) | 0])
+    return {
+      id: '0mg' + String(i).padStart(6, '0'),
+      level: ['fact', 'lesson', 'rules', 'topic'][(lcgG() * 4) | 0],
+      title: ws[0],
+      content: ws.join(' '),
+      importance: 1 + ((lcgG() * 4) | 0),
+      updated_at: '2026-01-01T00:00:00Z',
+      keywords: lcgG() < 0.2 ? null : [wordsG[(lcgG() * wordsG.length) | 0]],
+      project: 'p',
+    }
+  })
+  const qsG = ['alpha beta', '必须 先 记忆', '星图 一律', 'gamma delta epsilon', '规则 是什么',
+    '为什么 要 先', 'alpha gamma 记忆', '0mg000012 alpha']
+  const digestG = qsG.map((q) => Mv30.search(q, corpusG, { prox: false, k: 8, now: NOW30 })
+    .map((h) => `${h.id}@${h.score.toFixed(12)}`).join(',')).join('|')
+  const GOLD30 = '0mg000005@3.664628057107,0mg000038@5.102523846806,0mg000061@4.788643770374,0mg000006@3.925122785034,0mg000074@2.232920822271|0mg000023@6.732283929790,0mg000108@5.065968177695,0mg000076@4.106832745439,0mg000104@4.756171212734,0mg000117@4.580868819911|0mg000100@5.906625216656,0mg000067@3.975949441312,0mg000115@3.760224920935,0mg000015@3.579293550671,0mg000047@3.464398706423|0mg000101@5.989226322228,0mg000037@4.382801980391,0mg000105@6.132937947203,0mg000016@5.714996394708,0mg000089@5.278362858510|||0mg000023@7.099164514106,0mg000108@5.912829410853,0mg000005@4.615892988676,0mg000084@3.935034576993,0mg000058@6.160437605175|0mg000012@3.148175340076,0mg000083@1.863256160943,0mg000005@1.755985977713,0mg000109@2.098783560051,0mg000073@1.049391780025'
+  check('OR090 进程内：固定语料 × 八个问句的回执指纹与 0.6.29 逐位相同（同值铺表 / 循环外判据都没改值）',
+    digestG === GOLD30, digestG === GOLD30 ? '指纹同' : '指纹不同')
+  check('OR090 文档在位：INTERNAL 9.229、README 写「猜位定档」、DESIGN 有 ## 225.、PLAN 有 0.6.30',
+    readS30('./docs/INTERNAL.md').includes('## 9.229 ') &&
+      DOC_TEXT.includes('猜位定档') &&
+      readS30('./DESIGN.md').includes('## 225. ') &&
+      /0\.6\.30/.test(readS30('./docs/PLAN-0.6.md')))
+  const vS30 = (readS30('./lib/index.js').match(/export const version = '(\d+)\.(\d+)\.(\d+)'/) ?? []).slice(1).map(Number)
+  const vNumS30 = vS30.length === 3 ? vS30[0] * 10000 + vS30[1] * 100 + vS30[2] : 0
+  check('OR090 版本号不低于 0.6.30（后续补丁不必回头改这一条）', vNumS30 >= 630, vS30.join('.'))
+}
+
+// ═══════════════ [macro-fusion 0.6.31] OR091：定档合成一趟 + 桶表单段清理 + 阈值提循环外 ═══════════════
+{
+  const readS31 = (p) => readFileSync(new URL(p, import.meta.url), 'utf8')
+  const rawS31 = readS31('./vendor/meow-memory/lib/index.js')
+  const stripS31 = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+  // 判「老写法不在」必须切函数体 + 剔注释行：引擎注释里为说明老写法是什么，会把老写法原样写进注释（0.6.30 踩过）。
+  const bodyOf31 = (name) => {
+    const at = rawS31.indexOf(`function ${name}(`)
+    if (at < 0) return ''
+    const next = rawS31.indexOf('\nfunction ', at + 1)
+    const body = next < 0 ? rawS31.slice(at) : rawS31.slice(at, next)
+    return stripS31(body)
+  }
+  const hotS31 = readS31('./tools/probe-hotpath.mjs')
+  const allS31 = readS31('./tools/check-all.mjs')
+  check('OR091 探针在位：probe-hotpath 有 H17–H19 三条（形状 / 桶表逐位 / 跨版本指纹），check-all 挂了它',
+    ['H17 ', 'H18 ', 'H19 '].every((t) => hotS31.includes(t)) &&
+      allS31.includes('probe-hotpath') &&
+      rawS31.includes('const RAWK_SHIFT = 16;'))
+  const bandC31 = bodyOf31('setBandsByThreshold')
+  const chainC31 = bodyOf31('anchorChainOf')
+  const engC31 = stripS31(rawS31)
+  const firstOk31 = bandC31.includes('if (rawkVals.length < total) rawkVals = new Float64Array(total);') &&
+    bandC31.includes('vals[plain++] = r;') &&
+    bandC31.includes('if (rawkVals.length < plain)') === false &&
+    bandC31.includes('vals[j++] = h[rawKey];') === false
+  const histOk31 = chainC31.includes('rawkHist.fill(0, 0, rawkTopPrev + 1);') &&
+    chainC31.includes('rawkTopPrev = -1;') &&
+    chainC31.includes('for (let b = 0; b <= top; b++)') &&
+    chainC31.includes('rawkTopPrev = top;') &&
+    chainC31.includes('rawkHist.fill(0);') === false &&
+    chainC31.includes('b < RAWK_NB') === false
+  const emitOk31 = (engC31.split('const impBandMax = IMP_BAND * maxRaw;').length - 1) === 2 &&
+    engC31.includes('!(raw[di] >= impBandMax)') &&
+    engC31.includes('!(raw[di] >= IMP_BAND * maxRaw)') === false
+  check('OR091 引擎形状：定档校验与抄值合成一趟、桶表只清上一趟那段、衰减阈值两条路都提到循环外',
+    firstOk31 && histOk31 && emitOk31,
+    `合成一趟=${firstOk31} 单段清理=${histOk31} 阈值提出=${emitOk31}`)
+  // 两处进程内等价：① 定档（桶表 + 猜位定档）与「每条从头二分」逐位同档；
+  // ② 桶表在多趟之间 top 一高一低时，与「排序 + 阈值链」的纯参考实现逐位相同（漏清必然露馅）。
+  const iA31 = rawS31.indexOf('const RAWK_SHIFT = 16;')
+  const iC31 = rawS31.indexOf('function setBandsBySort(hits, rawKey) {')
+  let sand31 = null
+  try {
+    sand31 = iA31 >= 0 && iC31 > iA31
+      ? new Function(`var IMP_BAND = 0.85;\n${rawS31.slice(iA31, iC31)}\nreturn { setBandsByThreshold, anchorChainOf, anchorChainSorted };`)()
+      : null
+  } catch {
+    sand31 = null
+  }
+  const lcg31 = (seed0) => {
+    let s = seed0
+    return () => {
+      s = (s * 1103515245 + 12345) % 2147483648
+      return s / 2147483648
+    }
+  }
+  const r1 = lcg31(7), r2 = lcg31(11), r3 = lcg31(13), r4 = lcg31(17), r5 = lcg31(19), r6 = lcg31(23)
+  const dist31 = [
+    Array.from({ length: 300 }, () => r1()),
+    Array.from({ length: 300 }, () => Math.round(r2() * 20) / 20),
+    Array.from({ length: 300 }, () => Math.exp(-r3() * 8) * 1000),
+    Array.from({ length: 300 }, () => (r4() < 0.5 ? 1 : 2)),
+    new Array(300).fill(5),
+    Array.from({ length: 300 }, () => r5() * 1e12),
+    Array.from({ length: 300 }, (_, i) => 1e15 + i),
+    Array.from({ length: 300 }, () => (r6() < 0.3 ? 0 : r6())),
+  ]
+  const refBand31 = (anchors, m, v) => {
+    let lo = 0
+    let hi = m
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (anchors[mid] >= v) hi = mid
+      else lo = mid + 1
+    }
+    return m - 1 - lo
+  }
+  let bandBad31 = 0
+  let bandRows31 = 0
+  if (sand31 !== null) {
+    for (const vals of dist31) {
+      const hits = vals.map((v) => ({ _raw: v }))
+      hits.push({ _raw: 3, _ident: true }, { _raw: 4, _subj: 1 })
+      if (sand31.setBandsByThreshold(hits, '_raw') !== true) bandBad31 += 1
+      const anchors = sand31.anchorChainOf(Float64Array.from(vals), vals.length)
+      const m = anchors.length
+      for (let i = 0; i < vals.length; i++) {
+        bandRows31 += 1
+        if (!Object.is(hits[i]._bandTmp, refBand31(anchors, m, vals[i]))) bandBad31 += 1
+      }
+      if (hits[vals.length]._bandTmp !== -1 || hits[vals.length + 1]._bandTmp !== -1) bandBad31 += 1
+    }
+  }
+  check('OR091 进程内：合成一趟的定档仍与「每条从头二分」逐位同档（八种分布 2,400 条，指认 / 主语项仍 -1）',
+    sand31 !== null && bandBad31 === 0 && bandRows31 === 2400,
+    `对档 ${bandRows31} 条 · 不符 ${bandBad31}`)
+  const shapes31 = [
+    (r) => r(),
+    (r) => r() * 1e12,
+    (r) => Math.round(r() * 4) / 4,
+    (r, i) => 1e15 + i,
+    (r, i) => (i % 3 === 0 ? 0 : r()),
+    (r) => Math.exp(-r() * 6),
+  ]
+  const sizes31 = [1, 2, 5, 37, 200, 1500, 4000]
+  const rC = lcg31(2031)
+  let chainChecks31 = 0
+  let chainBad31 = 0
+  if (sand31 !== null) {
+    for (const shape of shapes31) {
+      for (const n of sizes31) {
+        const arr = new Float64Array(n)
+        for (let i = 0; i < n; i++) arr[i] = shape(rC, i)
+        const sorted = Float64Array.from(arr)
+        sorted.sort()
+        const exp = sand31.anchorChainSorted(sorted, n)
+        chainChecks31 += 1
+        if (JSON.stringify(sand31.anchorChainOf(arr, n)) !== JSON.stringify(exp)) chainBad31 += 1
+        chainChecks31 += 1
+        if (JSON.stringify(sand31.anchorChainOf(arr, n)) !== JSON.stringify(exp)) chainBad31 += 1
+      }
+    }
+  }
+  check('OR091 进程内：桶表只清上一趟那段 + 前缀和只走到 top，六种分布 × 七种长度与「排序 + 阈值链」逐位相同',
+    sand31 !== null && chainChecks31 === 84 && chainBad31 === 0,
+    `对档 ${chainChecks31} 项 · 不符 ${chainBad31}`)
+  // 跨版本指纹：0.6.29 / 0.6.30 / 0.6.31 三个引擎在这份固定语料上必须一位分数都不差。
+  const Mv31 = await import('./vendor/meow-memory/lib/index.js')
+  const NOW31 = 1795470000000
+  const lcgG31 = lcg31(97)
+  const wordsG31 = ['alpha', 'beta', 'gamma', 'delta', 'epsilon', '一律', '必须', '先', '记忆', '星图']
+  const corpusG31 = Array.from({ length: 120 }, (_, i) => {
+    const n = 3 + ((lcgG31() * 5) | 0)
+    const ws = Array.from({ length: n }, () => wordsG31[(lcgG31() * wordsG31.length) | 0])
+    return {
+      id: '0mg' + String(i).padStart(6, '0'),
+      level: ['fact', 'lesson', 'rules', 'topic'][(lcgG31() * 4) | 0],
+      title: ws[0],
+      content: ws.join(' '),
+      importance: 1 + ((lcgG31() * 4) | 0),
+      updated_at: '2026-01-01T00:00:00Z',
+      keywords: lcgG31() < 0.2 ? null : [wordsG31[(lcgG31() * wordsG31.length) | 0]],
+      project: 'p',
+    }
+  })
+  const qsG31 = ['alpha beta', '必须 先 记忆', '星图 一律', 'gamma delta epsilon', '规则 是什么',
+    '为什么 要 先', 'alpha gamma 记忆', '0mg000012 alpha']
+  const digestG31 = qsG31.map((q) => Mv31.search(q, corpusG31, { prox: false, k: 8, now: NOW31 })
+    .map((h) => `${h.id}@${h.score.toFixed(12)}`).join(',')).join('|')
+  const GOLD31 = '0mg000005@3.664628057107,0mg000038@5.102523846806,0mg000061@4.788643770374,0mg000006@3.925122785034,0mg000074@2.232920822271|0mg000023@6.732283929790,0mg000108@5.065968177695,0mg000076@4.106832745439,0mg000104@4.756171212734,0mg000117@4.580868819911|0mg000100@5.906625216656,0mg000067@3.975949441312,0mg000115@3.760224920935,0mg000015@3.579293550671,0mg000047@3.464398706423|0mg000101@5.989226322228,0mg000037@4.382801980391,0mg000105@6.132937947203,0mg000016@5.714996394708,0mg000089@5.278362858510|||0mg000023@7.099164514106,0mg000108@5.912829410853,0mg000005@4.615892988676,0mg000084@3.935034576993,0mg000058@6.160437605175|0mg000012@3.148175340076,0mg000083@1.863256160943,0mg000005@1.755985977713,0mg000109@2.098783560051,0mg000073@1.049391780025'
+  check('OR091 进程内：回执指纹与 0.6.29 / 0.6.30 逐位相同（三笔改动都是换写法不换算术）',
+    digestG31 === GOLD31, digestG31 === GOLD31 ? '指纹同' : '指纹不同')
+  check('OR091 文档在位：INTERNAL 9.230、README 写「定档合成一趟」、DESIGN 有 ## 226.、PLAN 有 0.6.31',
+    readS31('./docs/INTERNAL.md').includes('## 9.230 ') &&
+      DOC_TEXT.includes('定档合成一趟') &&
+      readS31('./DESIGN.md').includes('## 226. ') &&
+      /0\.6\.31/.test(readS31('./docs/PLAN-0.6.md')))
+  const vS31 = (readS31('./lib/index.js').match(/export const version = '(\d+)\.(\d+)\.(\d+)'/) ?? []).slice(1).map(Number)
+  const vNumS31 = vS31.length === 3 ? vS31[0] * 10000 + vS31[1] * 100 + vS31[2] : 0
+  check('OR091 版本号不低于 0.6.31（后续补丁不必回头改这一条）', vNumS31 >= 631, vS31.join('.'))
+}
+
+// ═══════════════ [macro-fusion 0.6.32] OR092：扫描期只写缓冲，只把前 k 条物化成对象 ═══════════════
+{
+  const readS32 = (p) => readFileSync(new URL(p, import.meta.url), 'utf8')
+  const rawS32 = readS32('./vendor/meow-memory/lib/index.js')
+  const stripS32 = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+  const bodyOf32 = (name) => {
+    const at = rawS32.indexOf(`function ${name}(`)
+    if (at < 0) return ''
+    const next = rawS32.indexOf('\nfunction ', at + 1)
+    const body = next < 0 ? rawS32.slice(at) : rawS32.slice(at, next)
+    return stripS32(body)
+  }
+  const hotS32 = readS32('./tools/probe-hotpath.mjs')
+  const allS32 = readS32('./tools/check-all.mjs')
+  check('OR092 探针在位：probe-hotpath 有 H20–H22 三条（快路形状 / k 边界 / 缓冲复用），check-all 挂了它',
+    ['H20 ', 'H21 ', 'H22 '].every((t) => hotS32.includes(t)) &&
+      allS32.includes('probe-hotpath') &&
+      rawS32.includes('const HIT_BUF = {'))
+  const searchC32 = bodyOf32('search')
+  const bufC32 = bodyOf32('hitBufOf')
+  const bufOk32 = bufC32.includes('const cap = n + 64;') &&
+    bufC32.includes('if (s.n !== cap)') &&
+    bufC32.includes('if (s.busy) return null;') &&
+    bufC32.includes('new Int32Array(cap)') &&
+    bufC32.includes('new Float64Array(cap)') &&
+    bufC32.includes('new Uint8Array(cap)') &&
+    bodyOf32('hitBufDone').includes('HIT_BUF.busy = false;')
+  const fastOk32 = searchC32.includes('const hitBuf = leanHit ? hitBufOf(docs.length) : null;') &&
+    searchC32.includes('const fastOk = hitBuf !== null;') &&
+    searchC32.includes('let fastDone = false;') &&
+    searchC32.includes('if (fastOk) {') &&
+    searchC32.includes('hdi[q] = di;') &&
+    searchC32.includes('hscore[q] = raw[di] * w * impW * stW * foldOf;')
+  // 快路是「加法」：老路的三只临时数组与两段对象字面量必须一字不动地留着，交接处靠 fastDone
+  const oldOk32 = searchC32.includes('vbTmp.push(vbOf);') &&
+    searchC32.includes('srTmp.push(srOf);') &&
+    searchC32.includes('lvTmp.push(lvHit && lvOn ? 1 : 0);') &&
+    searchC32.includes('trTmp.push(trOf);') &&
+    searchC32.includes('if (leanHit) {') &&
+    searchC32.includes('} else hits.push({')
+  const atGuard32 = searchC32.indexOf('if (!fastDone) {')
+  const atBandize32 = searchC32.indexOf("bandize(hits, '_raw', k")
+  const atTrim32 = searchC32.indexOf('const outHits = trimByBand(hits, k, opts);')
+  const guardOk32 = atGuard32 >= 0 && atBandize32 > atGuard32 && atTrim32 > atBandize32 &&
+    (searchC32.match(/hitBufDone\(\);/g) ?? []).length === 2 &&
+    searchC32.includes('const haveBands = cnt >= 2;') &&
+    searchC32.includes('want > 0 && cmpQ(q, heap[0]) < 0')
+  check('OR092 引擎形状：扫描期写缓冲、老后处理原样留在 if (!fastDone) 里、档号「一条都不写」的边界照老口径',
+    bufOk32 && fastOk32 && oldOk32 && guardOk32,
+    `缓冲=${bufOk32} 快路=${fastOk32} 老路=${oldOk32} 守卫=${guardOk32}`)
+  // 进程内：k 的四个边界口径（0 / 负与缺省同走「want = 全量」；0.4 是老路会崩的那条）
+  const Mv32 = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
+  const NOW32 = 1795470000000
+  const corp32 = [
+    { id: 'sa1', project: 'p', level: 'fact', title: '潮汐 表', content: '潮汐 表 读数 一。', keywords: ['潮汐'], importance: 2, updated_at: NOW32 - 1000, last_accessed_at: NOW32 - 1000 },
+    { id: 'sa2', project: 'p', level: 'fact', title: '鲸歌', content: '鲸歌 频率 二。', keywords: ['鲸歌'], importance: 3, updated_at: NOW32 - 2000, last_accessed_at: NOW32 - 2000 },
+    { id: 'sa3', project: 'p', level: 'fact', title: '潮汐 表 读数', content: '潮汐 表 读数 三。', keywords: ['潮汐', '表'], importance: 1, updated_at: NOW32 - 3000, last_accessed_at: NOW32 - 3000 },
+  ]
+  const run32 = (q, o) => {
+    try {
+      return { n: Mv32.search(q, corp32, { ...o, now: NOW32 }).length, err: null }
+    } catch (e) {
+      return { n: -1, err: e.message }
+    }
+  }
+  const rWide32 = run32('潮汐 表 读数', {})
+  const rHuge32 = run32('潮汐 表 读数', { k: 1e9 })
+  const rZero32 = run32('潮汐 表 读数', { k: 0 })
+  const rNeg32 = run32('潮汐 表 读数', { k: -3 })
+  const rFrac32 = run32('潮汐 表 读数', { k: 0.4 })
+  const rOne32 = run32('鲸歌 频率', { k: 5 })
+  const rNone32 = run32('完全不存在的丙词', { k: 5 })
+  check('OR092 进程内：k 缺省 / 0 / 负数 / 1e9 同条数，k=0.4 返回空数组且不抛（老路由在这里取空堆 heap[0] 会崩）',
+    rWide32.err === null && rHuge32.err === null && rZero32.err === null && rNeg32.err === null &&
+      rFrac32.err === null && rOne32.err === null && rNone32.err === null &&
+      rWide32.n > 0 && rWide32.n === rHuge32.n && rZero32.n === rWide32.n && rNeg32.n === rWide32.n &&
+      rFrac32.n === 0 && rOne32.n === 1 && rNone32.n === 0,
+    `缺省=${rWide32.n} 超大=${rHuge32.n} k0=${rZero32.n} k负=${rNeg32.n} k0.4=${rFrac32.n} 单命中=${rOne32.n} 空=${rNone32.n}`)
+  // 进程内：缓冲是复用的——目标问在任何前序之后、连跑第二遍、冷语料副本上都必须逐位相同
+  const mk32 = () => Array.from({ length: 60 }, (_, i) => ({
+    id: '0mr' + String(i).padStart(6, '0'),
+    level: i % 5 === 0 ? 'rules' : 'fact',
+    title: ['alpha', 'beta', 'gamma'][i % 3],
+    content: ['alpha beta', 'alpha delta 记忆', 'beta gamma 星图', 'delta 一律 必须'][i % 4] + ` 第 ${i} 条。`,
+    importance: 1 + (i % 4),
+    updated_at: NOW32 - i * 1000,
+    last_accessed_at: NOW32 - i * 700,
+    keywords: [['alpha'], ['beta'], ['gamma'], null][i % 4],
+    project: 'p',
+  }))
+  const dig32 = (rs) => rs.map((h) => `${h.id}@${h.score.toFixed(12)}#${h.cover ?? ''}`).join(',')
+  const QA32 = 'delta 一律 必须 星图'
+  const dA32 = mk32()
+  const dB32 = mk32()
+  Mv32.search('alpha beta gamma', dA32, { k: 5, now: NOW32 })
+  const afterB32 = dig32(Mv32.search(QA32, dA32, { k: 5, now: NOW32 }))
+  Mv32.search('zeta 不存在的词', dA32, { k: 5, now: NOW32 })
+  const afterC32 = dig32(Mv32.search(QA32, dA32, { k: 5, now: NOW32 }))
+  const twice32 = dig32(Mv32.search(QA32, dA32, { k: 5, now: NOW32 }))
+  const cold32 = dig32(Mv32.search(QA32, dB32, { k: 5, now: NOW32 }))
+  check('OR092 进程内：缓冲复用不串味（不同前序 / 连跑 / 冷语料三路回执逐位相同）',
+    afterB32 !== '' && afterB32 === afterC32 && afterB32 === twice32 && afterB32 === cold32,
+    `前序=${afterB32 === afterC32} 连跑=${afterB32 === twice32} 冷=${afterB32 === cold32}`)
+  // 回执指纹：0.6.32 只是「不建那些注定被丢的对象」，分数一位都不许动（同串见 DESIGN 227 / INTERNAL 9.231）
+  const lcg32 = (seed0) => {
+    let s = seed0
+    return () => {
+      s = (s * 1103515245 + 12345) % 2147483648
+      return s / 2147483648
+    }
+  }
+  const r32 = lcg32(97)
+  const w32 = ['alpha', 'beta', 'gamma', 'delta', 'epsilon', '一律', '必须', '先', '记忆', '星图']
+  const corpG32 = Array.from({ length: 120 }, (_, i) => {
+    const n = 3 + ((r32() * 5) | 0)
+    const ws = Array.from({ length: n }, () => w32[(r32() * w32.length) | 0])
+    return {
+      id: '0mg' + String(i).padStart(6, '0'),
+      level: ['fact', 'lesson', 'rules', 'topic'][(r32() * 4) | 0],
+      title: ws[0],
+      content: ws.join(' '),
+      importance: 1 + ((r32() * 4) | 0),
+      updated_at: '2026-01-01T00:00:00Z',
+      keywords: r32() < 0.2 ? null : [w32[(r32() * w32.length) | 0]],
+      project: 'p',
+    }
+  })
+  const qsG32 = ['alpha beta', '必须 先 记忆', '星图 一律', 'gamma delta epsilon', '规则 是什么',
+    '为什么 要 先', 'alpha gamma 记忆', '0mg000012 alpha']
+  const digestG32 = qsG32.map((q) => Mv32.search(q, corpG32, { prox: false, k: 8, now: NOW32 })
+    .map((h) => `${h.id}@${h.score.toFixed(12)}`).join(',')).join('|')
+  const GOLD32 = '0mg000005@3.664628057107,0mg000038@5.102523846806,0mg000061@4.788643770374,0mg000006@3.925122785034,0mg000074@2.232920822271|0mg000023@6.732283929790,0mg000108@5.065968177695,0mg000076@4.106832745439,0mg000104@4.756171212734,0mg000117@4.580868819911|0mg000100@5.906625216656,0mg000067@3.975949441312,0mg000115@3.760224920935,0mg000015@3.579293550671,0mg000047@3.464398706423|0mg000101@5.989226322228,0mg000037@4.382801980391,0mg000105@6.132937947203,0mg000016@5.714996394708,0mg000089@5.278362858510|||0mg000023@7.099164514106,0mg000108@5.912829410853,0mg000005@4.615892988676,0mg000084@3.935034576993,0mg000058@6.160437605175|0mg000012@3.148175340076,0mg000083@1.863256160943,0mg000005@1.755985977713,0mg000109@2.098783560051,0mg000073@1.049391780025'
+  check('OR092 进程内：回执指纹与 0.6.29 / 0.6.30 / 0.6.31 逐位相同（只省对象，不碰分数与顺序）',
+    digestG32 === GOLD32, digestG32 === GOLD32 ? '指纹同' : '指纹不同')
+  check('OR092 文档在位：INTERNAL 9.231、README 写「只物化前 k 条」、DESIGN 有 ## 227.、PLAN 有 0.6.32',
+    readS32('./docs/INTERNAL.md').includes('## 9.231 ') &&
+      DOC_TEXT.includes('只物化前 k 条') &&
+      readS32('./DESIGN.md').includes('## 227. ') &&
+      /0\.6\.32/.test(readS32('./docs/PLAN-0.6.md')))
+  const vS32 = (readS32('./lib/index.js').match(/export const version = '(\d+)\.(\d+)\.(\d+)'/) ?? []).slice(1).map(Number)
+  const vNumS32 = vS32.length === 3 ? vS32[0] * 10000 + vS32[1] * 100 + vS32[2] : 0
+  check('OR092 版本号不低于 0.6.32（后续补丁不必回头改这一条）', vNumS32 >= 632, vS32.join('.'))
+}
+
+// ═══════════════ [macro-fusion 0.6.33] OR093：定档猜位改位级对数刻度 ═══════════════
+// 症状：锚链是 `v < IMP_BAND * anchor`（0.85）压出来的几何级数（相邻比值 ≥ 1.176），
+// 0.6.32 的猜位却是**数值线性插值**——实测猜位直接命中只有 0.5%、每条约 3.63 趟二分，
+// 两条「命中即收口」的新分支纯属加价（插桩引擎 `E:\Temp\cmp\bguess33.mjs`，3000 问 / 10,000 条）。
+// 处方：`rawkBucketOf`（数值高 16 位 = 符号 + 阶码 + 4 位尾数）对非负数单调、分辨率 1/16 个八度，
+// 正好当以 2 为底的对数刻度尺；猜位只负责缩小窗口，落点靠「前一位严格小 / 后一位不小于」两条
+// 收口校验 + 窄窗二分兜底，所以档号逐位等于 lowerBound。
+{
+  const readS33 = (p) => readFileSync(new URL(p, import.meta.url), 'utf8')
+  const eng33 = readS33('./vendor/meow-memory/lib/index.js')
+  const searchStart33 = eng33.indexOf('function search(query, docs, opts = {}) {')
+  const searchEnd33 = eng33.indexOf('\nfunction ', searchStart33 + 10)
+  const searchC33 = eng33.slice(searchStart33, searchEnd33)
+  // ① 探针在位
+  const probe33 = readS33('./tools/probe-hotpath.mjs')
+  check('OR093 探针在位：probe-hotpath 有 H23a–H23c 三条（对数刻度形状 / 快路与老路同档 / 档号单调同分同档）',
+    probe33.includes('H23a 定档猜位改位级对数刻度') &&
+      probe33.includes('H23b 对数刻度猜位不换算术') &&
+      probe33.includes('H23c 档号仍单调、同分同档') &&
+      readS33('./tools/check-all.mjs').includes('probe-hotpath.mjs'),
+    `H23a=${probe33.includes('H23a 定档猜位改位级对数刻度')} 挂载=${readS33('./tools/check-all.mjs').includes('probe-hotpath.mjs')}`)
+  // ② 引擎形状：对数刻度猜位 + 两条收口 + 热路段里没有老线性写法；刻度的单调性来自 `rawkBucketOf`
+  const hotStart33 = searchC33.indexOf('const g0 = rawkBucketOf(a0v);')
+  const hotEnd33 = searchC33.indexOf('// ⑥ 选前 k：有界堆')
+  const hotBlock33 = hotStart33 >= 0 && hotEnd33 > hotStart33 ? searchC33.slice(hotStart33, hotEnd33) : ''
+  const guessOk33 = hotBlock33.length > 0 &&
+    !hotBlock33.includes('let est = ((v - a0v) * posScale) | 0;') &&
+    hotBlock33.includes('const gL = rawkBucketOf(aLv);') &&
+    hotBlock33.includes('const posScale = gL > g0 ? (m - 1) / (gL - g0) : 0;') &&
+    hotBlock33.includes('let est = ((rawkBucketOf(v) - g0) * posScale) | 0;') &&
+    hotBlock33.includes('if (est === 0 || anchors[est - 1] < v) loI = est;') &&
+    hotBlock33.includes('if (anchors[loI] >= v) hiI = loI;') &&
+    hotBlock33.includes('while (loI < hiI) {') &&
+    hotBlock33.includes('lo = loI;')
+  const bucketOk33 = eng33.includes('function rawkBucketOf(v) {') &&
+    eng33.includes('rawkBits[0] = v;') &&
+    eng33.includes('return rawkBitsU[1] >>> RAWK_SHIFT;')
+  check('OR093 引擎形状：热路改位级对数刻度猜位、两条收口校验在位、老线性刻度只剩冷路那一份',
+    guessOk33 && bucketOk33 && hotBlock33.length > 800,
+    `猜位=${guessOk33} 桶号=${bucketOk33} 热路段=${hotBlock33.length}B`)
+  // ③ 进程内：快路（默认）与老后处理（explain:true 走 `if (!fastDone)`）逐位同档，八种分布
+  const Mv33 = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
+  const NOW33 = 1795470000000
+  const lcg33 = (seed0) => {
+    let s = seed0
+    return () => {
+      s = (s * 1103515245 + 12345) % 2147483648
+      return s / 2147483648
+    }
+  }
+  const mkCorp33 = (kind, n, seed) => {
+    const r = lcg33(seed)
+    const words = ['alpha', 'beta', 'gamma', 'delta', '一律', '必须', '记忆', '星图', '索引', '锚点']
+    return Array.from({ length: n }, (_, i) => {
+      const dup = kind === 'dup'
+      const spread = kind === 'scale' ? i * (1 + (i % 7 === 0 ? 40 : 0)) : i
+      const ws = dup ? ['alpha', 'beta', 'gamma', '记忆'] : Array.from({ length: 1 + ((r() * 6) | 0) }, () => words[(r() * words.length) | 0])
+      return {
+        id: '0md' + String(i).padStart(6, '0'),
+        level: ['fact', 'lesson', 'rules', 'topic'][kind === 'level' ? (i % 4) : ((r() * 4) | 0)],
+        title: ws[0],
+        content: `${ws.join(' ')} 第 ${dup ? 0 : i} 条`,
+        importance: kind === 'flat' ? 2 : 1 + ((r() * 4) | 0),
+        updated_at: NOW33 - spread * 3600000,
+        last_accessed_at: NOW33 - spread * 600000,
+        keywords: r() < 0.2 ? null : [words[(r() * words.length) | 0]],
+        project: 'p',
+      }
+    })
+  }
+  const kinds33 = [['mix', 80], ['dup', 30], ['scale', 60], ['flat', 50], ['level', 40], ['tiny', 3], ['pair', 2], ['wide', 150]]
+  const bandsOf33 = (rs) => rs.map((h) => `${h.id}@${h._band ?? 'x'}`).join(',')
+  const qs33 = ['alpha beta', '必须 先 记忆', '星图 一律', 'gamma delta 锚点 索引', 'alpha gamma 记忆', 'rules 是什么']
+  let sameAll33 = true
+  let pairs33 = 0
+  const bad33 = []
+  for (const [kind, n] of kinds33) {
+    const corp = mkCorp33(kind, n, 11 + n)
+    for (const q of qs33) {
+      const lean = bandsOf33(Mv33.search(q, corp, { k: n, now: NOW33 }))
+      const told = bandsOf33(Mv33.search(q, corp, { k: n, now: NOW33, explain: true }))
+      pairs33 += 1
+      if (lean !== told) { sameAll33 = false; if (bad33.length < 3) bad33.push(`${kind}/${q}`) }
+    }
+  }
+  check('OR093 进程内：对数刻度猜位不换算术——快路档号与老后处理逐位相同（八种分布 × 六问）',
+    sameAll33 && pairs33 === 48,
+    `对拍=${pairs33} 不同=${bad33.length === 0 ? '无' : bad33.join(' ')}`)
+  // ④ 进程内：档号两条硬性质（raw 大 ⇒ 档号不增；等分 ⇒ 等档），且猜位偏了也靠兜底救回来
+  const corpMono33 = mkCorp33('mix', 90, 4242)
+  const rsMono33 = Mv33.search('alpha beta gamma 记忆 星图', corpMono33, { k: 90, now: NOW33, explain: true })
+  let mono33 = true
+  let tie33 = true
+  for (const a of rsMono33) {
+    for (const b of rsMono33) {
+      if (a._raw > b._raw && !(a._band <= b._band)) mono33 = false
+      if (a._raw === b._raw && a._band !== b._band) tie33 = false
+    }
+  }
+  check('OR093 进程内：档号随 raw 单调不增、同分必同档（猜位只是缩小窗口，落点仍由收口校验钉死）',
+    rsMono33.length >= 2 && mono33 && tie33,
+    `条数=${rsMono33.length} 单调=${mono33} 同分同档=${tie33}`)
+  // ⑤ 进程内：回执指纹与 0.6.29–0.6.32 逐位相同（只换猜位刻度，分数与顺序一位不动）
+  const r33 = lcg33(97)
+  const w33 = ['alpha', 'beta', 'gamma', 'delta', 'epsilon', '一律', '必须', '先', '记忆', '星图']
+  const corpG33 = Array.from({ length: 120 }, (_, i) => {
+    const n = 3 + ((r33() * 5) | 0)
+    const ws = Array.from({ length: n }, () => w33[(r33() * w33.length) | 0])
+    return {
+      id: '0mg' + String(i).padStart(6, '0'),
+      level: ['fact', 'lesson', 'rules', 'topic'][(r33() * 4) | 0],
+      title: ws[0],
+      content: ws.join(' '),
+      importance: 1 + ((r33() * 4) | 0),
+      updated_at: '2026-01-01T00:00:00Z',
+      keywords: r33() < 0.2 ? null : [w33[(r33() * w33.length) | 0]],
+      project: 'p',
+    }
+  })
+  const qsG33 = ['alpha beta', '必须 先 记忆', '星图 一律', 'gamma delta epsilon', '规则 是什么',
+    '为什么 要 先', 'alpha gamma 记忆', '0mg000012 alpha']
+  const digestG33 = qsG33.map((q) => Mv33.search(q, corpG33, { prox: false, k: 8, now: NOW33 })
+    .map((h) => `${h.id}@${h.score.toFixed(12)}`).join(',')).join('|')
+  const GOLD33 = '0mg000005@3.664628057107,0mg000038@5.102523846806,0mg000061@4.788643770374,0mg000006@3.925122785034,0mg000074@2.232920822271|0mg000023@6.732283929790,0mg000108@5.065968177695,0mg000076@4.106832745439,0mg000104@4.756171212734,0mg000117@4.580868819911|0mg000100@5.906625216656,0mg000067@3.975949441312,0mg000115@3.760224920935,0mg000015@3.579293550671,0mg000047@3.464398706423|0mg000101@5.989226322228,0mg000037@4.382801980391,0mg000105@6.132937947203,0mg000016@5.714996394708,0mg000089@5.278362858510|||0mg000023@7.099164514106,0mg000108@5.912829410853,0mg000005@4.615892988676,0mg000084@3.935034576993,0mg000058@6.160437605175|0mg000012@3.148175340076,0mg000083@1.863256160943,0mg000005@1.755985977713,0mg000109@2.098783560051,0mg000073@1.049391780025'
+  check('OR093 进程内：回执指纹与 0.6.29 / 0.6.30 / 0.6.31 / 0.6.32 逐位相同（只换猜位刻度，不碰分数与顺序）',
+    digestG33 === GOLD33, digestG33 === GOLD33 ? '指纹同' : '指纹不同')
+  // ⑥ 文档在位 + ⑦ 版本
+  check('OR093 文档在位：INTERNAL 9.232、README 写「对数刻度」、DESIGN 有 ## 228.、PLAN 有 0.6.33',
+    readS33('./docs/INTERNAL.md').includes('## 9.232 ') &&
+      DOC_TEXT.includes('对数刻度') &&
+      readS33('./DESIGN.md').includes('## 228. ') &&
+      /0\.6\.33/.test(readS33('./docs/PLAN-0.6.md')))
+  const vS33 = (readS33('./lib/index.js').match(/export const version = '(\d+)\.(\d+)\.(\d+)'/) ?? []).slice(1).map(Number)
+  const vNumS33 = vS33.length === 3 ? vS33[0] * 10000 + vS33[1] * 100 + vS33[2] : 0
+  check('OR093 版本号不低于 0.6.33（后续补丁不必回头改这一条）', vNumS33 >= 633, vS33.join('.'))
+}
+
+// ═══════════════ [macro-fusion 0.6.34] OR094：每问常数项与候选表形态 ═══════════════
+// 症状（`docs/INTERNAL.md` 9.233，10,000 条 / 3,000 问剖面）：候选表是 `const candArr = []` +
+// `candArr.push(di)`——每问 8,700 元素、容量翻倍 + 元素搬移，`scoreCandSet` 随后顺序读的其实只是
+// 「这一问命中了哪几条」；扫描循环里 `recencyWeight(...)` / `statusWeight(...)` 记在调用那一行
+// （114 / 50ms），容易被当成调用开销。
+// 处方：候选表换成与 `raw` / `kDen` 同寿命的定长 `Int32Array` + 游标 `candN`；时间梯子改踩毫秒差
+// （去掉一次除法）；衰减守卫把数值数组条件提前；`impW` / `stW` 就地摊平。
+// 反证：光摊平那两个一元小函数只值 −0.6%（V8 本来就内联），加上候选表与守卫换序才到 −7.4%。
+{
+  const readS34 = (p) => readFileSync(new URL(p, import.meta.url), 'utf8')
+  const eng34 = readS34('./vendor/meow-memory/lib/index.js')
+  const searchStart34 = eng34.indexOf('function search(query, docs, opts = {}) {')
+  const searchEnd34 = eng34.indexOf('\nfunction ', searchStart34 + 10)
+  const searchC34 = eng34.slice(searchStart34, searchEnd34)
+  // ① 探针在位
+  const probe34 = readS34('./tools/probe-hotpath.mjs')
+  check('OR094 探针在位：probe-hotpath 有 H24a–H24c 三条（候选表形态 / 毫秒梯子等价 / 复用不串味）',
+    probe34.includes('H24a 候选表改定长 Int32Array') &&
+      probe34.includes('H24b 毫秒梯子与老除法梯子逐位等价') &&
+      probe34.includes('H24c 定长候选表复用不串味') &&
+      readS34('./tools/check-all.mjs').includes('probe-hotpath.mjs'),
+    `H24a=${probe34.includes('H24a 候选表改定长 Int32Array')} 挂载=${readS34('./tools/check-all.mjs').includes('probe-hotpath.mjs')}`)
+  // ② 引擎形状：定长候选表 + 游标、毫秒梯子、守卫换序、impW/stW 摊平；老写法（[]+push、ageDays、调用）已撤
+  const candOk34 = searchC34.includes('const candBuf = candAt === null ? null : scratch === null ? new Int32Array(docs.length) : scratch.cand;') &&
+    searchC34.includes('let candN = 0;') &&
+    (searchC34.split('if (candAt[di] === 0) { candAt[di] = 1; candBuf[candN++] = di; }').length - 1) === 2 &&
+    searchC34.includes('for (let ci = 0; ci < candN; ci++) {') &&
+    !searchC34.includes('candList.push(') &&
+    !searchC34.includes('candArr.push(')
+  const ladderOk34 = searchC34.includes('const ageMs = now - (dOf.last_accessed_at ?? dOf.updated_at);') &&
+    searchC34.includes('ageMs < 15552e6 ? 0.15 : 0.08') &&
+    !searchC34.includes('const ageDays =') &&
+    !searchC34.includes('recencyWeight(now,') &&
+    searchC34.includes('const impW = 1 + ((Number.isFinite(impRaw)') &&
+    searchC34.includes('const stW = anchored ? 1 : (STATUS_WEIGHT[String(dOf.status ?? "active")] ?? 1);') &&
+    searchC34.includes('!(raw[di] >= impBandMax) && dOf.importance < 3')
+  const scratchOk34 = eng34.includes('cand: null, kDen: null') &&
+    eng34.includes('s.cand = new Int32Array(n);')
+  check('OR094 引擎形状：候选表改定长 Int32Array + 游标、时间梯子踩毫秒差、守卫换序，老写法全撤',
+    candOk34 && ladderOk34 && scratchOk34,
+    `候选表=${candOk34} 梯子=${ladderOk34} 缓冲=${scratchOk34}`)
+  // ③ 进程内：快路（默认）与老后处理（explain:true）逐位同档，八种分布
+  const Mv34 = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
+  const NOW34 = 1795470000000
+  const lcg34 = (seed0) => {
+    let s = seed0
+    return () => {
+      s = (s * 1103515245 + 12345) % 2147483648
+      return s / 2147483648
+    }
+  }
+  const mkCorp34 = (kind, n, seed) => {
+    const r = lcg34(seed)
+    const words = ['alpha', 'beta', 'gamma', 'delta', '一律', '必须', '记忆', '星图', '索引', '锚点']
+    return Array.from({ length: n }, (_, i) => {
+      const dup = kind === 'dup'
+      const spread = kind === 'scale' ? i * (1 + (i % 7 === 0 ? 40 : 0)) : i
+      const ws = dup ? ['alpha', 'beta', 'gamma', '记忆'] : Array.from({ length: 1 + ((r() * 6) | 0) }, () => words[(r() * words.length) | 0])
+      return {
+        id: '0md' + String(i).padStart(6, '0'),
+        level: ['fact', 'lesson', 'rules', 'topic'][kind === 'level' ? (i % 4) : ((r() * 4) | 0)],
+        title: ws[0],
+        content: `${ws.join(' ')} 第 ${dup ? 0 : i} 条`,
+        importance: kind === 'flat' ? 2 : 1 + ((r() * 4) | 0),
+        updated_at: NOW34 - spread * 3600000,
+        last_accessed_at: NOW34 - spread * 600000,
+        keywords: r() < 0.2 ? null : [words[(r() * words.length) | 0]],
+        project: 'p',
+      }
+    })
+  }
+  const kinds34 = [['mix', 80], ['dup', 30], ['scale', 60], ['flat', 50], ['level', 40], ['tiny', 3], ['pair', 2], ['wide', 150]]
+  const bandsOf34 = (rs) => rs.map((h) => `${h.id}@${h._band ?? 'x'}`).join(',')
+  const qs34 = ['alpha beta', '必须 先 记忆', '星图 一律', 'gamma delta 锚点 索引', 'alpha gamma 记忆', 'rules 是什么']
+  let sameAll34 = true
+  let pairs34 = 0
+  const bad34 = []
+  for (const [kind, n] of kinds34) {
+    const corp = mkCorp34(kind, n, 11 + n)
+    for (const q of qs34) {
+      const lean = bandsOf34(Mv34.search(q, corp, { k: n, now: NOW34 }))
+      const told = bandsOf34(Mv34.search(q, corp, { k: n, now: NOW34, explain: true }))
+      pairs34 += 1
+      if (lean !== told) { sameAll34 = false; if (bad34.length < 3) bad34.push(`${kind}/${q}`) }
+    }
+  }
+  check('OR094 进程内：候选表与毫秒梯子不换算术——快路档号与老后处理逐位相同（八种分布 × 六问）',
+    sameAll34 && pairs34 === 48,
+    `对拍=${pairs34} 不同=${bad34.length === 0 ? '无' : bad34.join(' ')}`)
+  // ④ 进程内：档号两条硬性质（raw 大 ⇒ 档号不增；等分 ⇒ 等档）
+  const corpMono34 = mkCorp34('mix', 90, 4242)
+  const rsMono34 = Mv34.search('alpha beta gamma 记忆 星图', corpMono34, { k: 90, now: NOW34, explain: true })
+  let mono34 = true
+  let tie34 = true
+  for (const a of rsMono34) {
+    for (const b of rsMono34) {
+      if (a._raw > b._raw && !(a._band <= b._band)) mono34 = false
+      if (a._raw === b._raw && a._band !== b._band) tie34 = false
+    }
+  }
+  check('OR094 进程内：档号随 raw 单调不增、同分必同档（换缓冲不改定档）',
+    rsMono34.length >= 2 && mono34 && tie34,
+    `条数=${rsMono34.length} 单调=${mono34} 同分同档=${tie34}`)
+  // ⑤ 进程内：回执指纹与 0.6.29–0.6.33 逐位相同（只动每问常数项与缓冲形态，分数与顺序一位不动）
+  const r34 = lcg34(97)
+  const w34 = ['alpha', 'beta', 'gamma', 'delta', 'epsilon', '一律', '必须', '先', '记忆', '星图']
+  const corpG34 = Array.from({ length: 120 }, (_, i) => {
+    const n = 3 + ((r34() * 5) | 0)
+    const ws = Array.from({ length: n }, () => w34[(r34() * w34.length) | 0])
+    return {
+      id: '0mg' + String(i).padStart(6, '0'),
+      level: ['fact', 'lesson', 'rules', 'topic'][(r34() * 4) | 0],
+      title: ws[0],
+      content: ws.join(' '),
+      importance: 1 + ((r34() * 4) | 0),
+      updated_at: '2026-01-01T00:00:00Z',
+      keywords: r34() < 0.2 ? null : [w34[(r34() * w34.length) | 0]],
+      project: 'p',
+    }
+  })
+  const qsG34 = ['alpha beta', '必须 先 记忆', '星图 一律', 'gamma delta epsilon', '规则 是什么',
+    '为什么 要 先', 'alpha gamma 记忆', '0mg000012 alpha']
+  const digestG34 = qsG34.map((q) => Mv34.search(q, corpG34, { prox: false, k: 8, now: NOW34 })
+    .map((h) => `${h.id}@${h.score.toFixed(12)}`).join(',')).join('|')
+  const GOLD34 = '0mg000005@3.664628057107,0mg000038@5.102523846806,0mg000061@4.788643770374,0mg000006@3.925122785034,0mg000074@2.232920822271|0mg000023@6.732283929790,0mg000108@5.065968177695,0mg000076@4.106832745439,0mg000104@4.756171212734,0mg000117@4.580868819911|0mg000100@5.906625216656,0mg000067@3.975949441312,0mg000115@3.760224920935,0mg000015@3.579293550671,0mg000047@3.464398706423|0mg000101@5.989226322228,0mg000037@4.382801980391,0mg000105@6.132937947203,0mg000016@5.714996394708,0mg000089@5.278362858510|||0mg000023@7.099164514106,0mg000108@5.912829410853,0mg000005@4.615892988676,0mg000084@3.935034576993,0mg000058@6.160437605175|0mg000012@3.148175340076,0mg000083@1.863256160943,0mg000005@1.755985977713,0mg000109@2.098783560051,0mg000073@1.049391780025'
+  check('OR094 进程内：回执指纹与 0.6.29 / 0.6.30 / 0.6.31 / 0.6.32 / 0.6.33 逐位相同（只动常数项与缓冲，不碰分数与顺序）',
+    digestG34 === GOLD34, digestG34 === GOLD34 ? '指纹同' : '指纹不同')
+  // ⑥ 文档在位 + ⑦ 版本
+  check('OR094 文档在位：INTERNAL 9.233、README 写「候选表」、DESIGN 有 ## 229.、PLAN 有 0.6.34',
+    readS34('./docs/INTERNAL.md').includes('## 9.233 ') &&
+      DOC_TEXT.includes('候选表') &&
+      readS34('./DESIGN.md').includes('## 229. ') &&
+      /0\.6\.34/.test(readS34('./docs/PLAN-0.6.md')))
+  const vS34 = (readS34('./lib/index.js').match(/export const version = '(\d+)\.(\d+)\.(\d+)'/) ?? []).slice(1).map(Number)
+  const vNumS34 = vS34.length === 3 ? vS34[0] * 10000 + vS34[1] * 100 + vS34[2] : 0
+  check('OR094 版本号不低于 0.6.34（后续补丁不必回头改这一条）', vNumS34 >= 634, vS34.join('.'))
+}
+
+// ═══════════════ [macro-fusion 0.6.35] OR095：每问一次的文档身份 ═══════════════
+// 症状（`docs/INTERNAL.md` 9.234，10,000 条 / 600 问生产口径）：`memory_search` 每问
+// `filtered.map(docFor)` 现造整库文档对象与整只数组，而引擎两处缓存只认身份——
+// `SIG_DOC_CACHE`（WeakMap 按 doc 对象）、`SIG_ROW_CACHE`（WeakMap 按 docs 数组，`visits >= 2` 才铺行），
+// 于是每问把整库 content / title / keywords 重新混一遍签名：复用 1.1072ms/问 vs 现造 12.5965ms/问 = 11.4×。
+// 处方：`stableDocFor`（按 id + 十字段指纹复用对象）、`stableDocs`（只留一只数组、就地换格、身份永不换）、
+// `docObjCacheInfo` / `resetDocObjCache` 出账；历史提升池 `rankForSearch(query, pool.map(docFor), …)` 不接。
+// 踩坑：第一版 `stableDocs` 是「不一样就还新数组」，被每问的 `db.bumpHit` 抬 `last_accessed_at` 打回原形。
+{
+  const readS35 = (p) => readFileSync(new URL(p, import.meta.url), 'utf8')
+  const eng35 = readS35('./vendor/meow-memory/lib/index.js')
+  // ① 探针在位
+  const probe35 = readS35('./tools/probe-docid.mjs')
+  const mount35 = readS35('./tools/check-all.mjs')
+  check('OR095 探针在位：probe-docid 有 D0–D7 八条（形状 / 复用 / 十字段 / 签名 / 上限 / 脏行 / 身份 / 生产口径）',
+    ['D0 身份层接在 memory_search 上', 'D1 复用：', 'D2 十个字段任一动必换对象', 'D3 签名与现造逐字相同',
+      'D4 上限口径在位', 'D5 脏行不炸', 'D6 数组身份恒定', 'D7 生产口径'].every((t) => probe35.includes(t)) &&
+      mount35.includes('probe-docid.mjs'),
+    `D 条=${probe35.includes('D6 数组身份恒定')} 挂载=${mount35.includes('probe-docid.mjs')}`)
+  // ② 引擎形状：两个入口函数 + 两行接法 + 导出四件 + 就地换格；老的现造字面量已撤
+  const fnOk35 = eng35.includes('function stableDocFor(r) {') &&
+    eng35.includes('function stableDocs(list) {') &&
+    eng35.includes('const DOC_OBJ_CACHE = new Map();') &&
+    eng35.includes('const DOC_OBJ_CACHE_MAX = 20000;') &&
+    eng35.includes('let DOCS_LAST = null;')
+  // 0.6.36 起生产入口换成合并版 `stableDocsOf(filtered)`（一趟 map + 换格 + 盖章）：
+  // 这里「新旧都认」——判的是「身份层接在 memory_search 上」，不是「必须长成 0.6.35 那一句」。
+  const wireOk35 = eng35.includes('const docFor = stableDocFor;') &&
+    (eng35.includes('const docs = stableDocsOf(filtered);') ||
+      eng35.includes('const docs = stableDocs(filtered.map(docFor));')) &&
+    eng35.includes('if (a.length !== n) a.length = n;')
+  const expOk35 = /export\s*\{[^}]*\bstableDocFor\b/.test(eng35) &&
+    /export\s*\{[^}]*\bstableDocs\b/.test(eng35) &&
+    /export\s*\{[^}]*\bdocObjCacheInfo\b/.test(eng35) &&
+    /export\s*\{[^}]*\bresetDocObjCache\b/.test(eng35)
+  const oldGone35 = !eng35.includes('const docFor = (r) => ({') &&
+    !eng35.includes('const docs = filtered.map(docFor);')
+  check('OR095 引擎形状：stableDocFor / stableDocs 两件 + 生产接法（0.6.35 的 old 写法或 0.6.36 的合并版）+ 四件导出 + 就地换格，老现造字面量全撤',
+    fnOk35 && wireOk35 && expOk35 && oldGone35,
+    `函数=${fnOk35} 接法=${wireOk35} 导出=${expOk35} 老写法已撤=${oldGone35}`)
+  // ③ 进程内：身份口径（同一行两次同一只对象 / last_accessed_at 动就换新且旧对象不被改 /
+  //    数组一样就还回、换序就地换格且身份恒定 / 签名与现造逐字相同 / 脏行不炸）
+  const Mv35 = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
+  const row35 = { id: '0mi000001', level: 'fact', title: 't', content: '正文 alpha 记忆', keywords: ['alpha', '记忆'], importance: 3, created_at: 11, updated_at: 22, last_accessed_at: 33, status: 'active' }
+  Mv35.resetDocObjCache()
+  const o1 = Mv35.stableDocFor(row35)
+  const o2 = Mv35.stableDocFor({ ...row35 })
+  const o3 = Mv35.stableDocFor({ ...row35, last_accessed_at: 34 })
+  const o4 = Mv35.stableDocFor({ ...row35, content: '换了正文' })
+  const identOk35 = o1 === o2 && o1 !== o3 && o1 !== o4 && o1.content === '正文 alpha 记忆' && o3.last_accessed_at === 34
+  const a1 = Mv35.stableDocs([o1, o3])
+  const a2 = Mv35.stableDocs([o1, o3])
+  const a3 = Mv35.stableDocs([o3, o1])
+  const lenBefore35 = a1.length
+  const tailOk35 = a3[1] === o1 && a3[0] === o3
+  const a4 = Mv35.stableDocs([o3])
+  const arrOk35 = a1 === a2 && a1 === a3 && tailOk35 && lenBefore35 === 2 && a1 === a4 && a1.length === 1
+  const sigRef35 = Mv35.indexSignature([o1, o4])
+  const sigNew35 = Mv35.indexSignature([
+    { id: '0mi000001', level: 'fact', title: 't', content: '正文 alpha 记忆', keywords: ['alpha', '记忆'], importance: 3, created_at: 11, updated_at: 22, last_accessed_at: 33, status: 'active' },
+    { id: '0mi000001', level: 'fact', title: 't', content: '换了正文', keywords: ['alpha', '记忆'], importance: 3, created_at: 11, updated_at: 22, last_accessed_at: 33, status: 'active' },
+  ])
+  const oldDocFor35 = (r) => ({ id: r.id, level: r.level, title: r.title, content: r.content, keywords: r.keywords,
+    importance: r.importance, created_at: r.created_at, updated_at: r.updated_at,
+    last_accessed_at: r.last_accessed_at, status: r.status })
+  const throwOf35 = (fn) => { try { fn(); return null } catch (e) { return String(e && e.message) } }
+  // 脏行口径与老路径逐字对齐：null 两版都抛（老 lambda 也要读 r.id），标量/缺字段都不抛且签名逐字相同
+  const nullParity35 = (throwOf35(() => Mv35.stableDocFor(null)) === null) === (throwOf35(() => oldDocFor35(null)) === null)
+  const rows35 = [Mv35.stableDocFor({ ...row35, id: '0mi000002', status: undefined }), 42]
+  const dirtySig35 = throwOf35(() => {
+    const a = Mv35.indexSignature(rows35.map((r) => (r === 42 ? 42 : Mv35.stableDocFor(r))))
+    const b = Mv35.indexSignature([oldDocFor35({ ...row35, id: '0mi000002', status: undefined }), oldDocFor35(42)])
+    if (a !== b) throw new Error('dirty sig mismatch')
+  })
+  check('OR095 进程内：同一行同一只对象、字段动就换新、数组身份恒定就地换格、签名与现造逐字相同、脏行不炸',
+    identOk35 && arrOk35 && sigRef35 === sigNew35 && nullParity35 && dirtySig35 === null,
+    `对象=${identOk35} 数组=${arrOk35} 签名=${sigRef35 === sigNew35} 脏行=${nullParity35 && dirtySig35 === null ? 'ok' : (dirtySig35 ?? 'parity')}`)
+  // ④ 进程内：快路（默认）与老后处理（explain:true）逐位同档，八种分布
+  const NOW35 = 1795470000000
+  const lcg35 = (seed0) => {
+    let s = seed0
+    return () => {
+      s = (s * 1103515245 + 12345) % 2147483648
+      return s / 2147483648
+    }
+  }
+  const mkCorp35 = (kind, n, seed) => {
+    const r = lcg35(seed)
+    const words = ['alpha', 'beta', 'gamma', 'delta', '一律', '必须', '记忆', '星图', '索引', '锚点']
+    return Array.from({ length: n }, (_, i) => {
+      const dup = kind === 'dup'
+      const spread = kind === 'scale' ? i * (1 + (i % 7 === 0 ? 40 : 0)) : i
+      const ws = dup ? ['alpha', 'beta', 'gamma', '记忆'] : Array.from({ length: 1 + ((r() * 6) | 0) }, () => words[(r() * words.length) | 0])
+      return {
+        id: '0md' + String(i).padStart(6, '0'),
+        level: ['fact', 'lesson', 'rules', 'topic'][kind === 'level' ? (i % 4) : ((r() * 4) | 0)],
+        title: ws[0],
+        content: `${ws.join(' ')} 第 ${dup ? 0 : i} 条`,
+        importance: kind === 'flat' ? 2 : 1 + ((r() * 4) | 0),
+        updated_at: NOW35 - spread * 3600000,
+        last_accessed_at: NOW35 - spread * 600000,
+        keywords: r() < 0.2 ? null : [words[(r() * words.length) | 0]],
+        project: 'p',
+      }
+    })
+  }
+  const kinds35 = [['mix', 80], ['dup', 30], ['scale', 60], ['flat', 50], ['level', 40], ['tiny', 3], ['pair', 2], ['wide', 150]]
+  const bandsOf35 = (rs) => rs.map((h) => `${h.id}@${h._band ?? 'x'}`).join(',')
+  const qs35 = ['alpha beta', '必须 先 记忆', '星图 一律', 'gamma delta 锚点 索引', 'alpha gamma 记忆', 'rules 是什么']
+  let sameAll35 = true
+  let pairs35 = 0
+  const bad35 = []
+  for (const [kind, n] of kinds35) {
+    const corp = mkCorp35(kind, n, 11 + n)
+    for (const q of qs35) {
+      const lean = bandsOf35(Mv35.search(q, corp, { k: n, now: NOW35 }))
+      const told = bandsOf35(Mv35.search(q, corp, { k: n, now: NOW35, explain: true }))
+      pairs35 += 1
+      if (lean !== told) { sameAll35 = false; if (bad35.length < 3) bad35.push(`${kind}/${q}`) }
+    }
+  }
+  check('OR095 进程内：复用文档身份不换算术——快路档号与老后处理逐位相同（八种分布 × 六问）',
+    sameAll35 && pairs35 === 48,
+    `对拍=${pairs35} 不同=${bad35.length === 0 ? '无' : bad35.join(' ')}`)
+  // ⑤ 进程内：档号两条硬性质（raw 大 ⇒ 档号不增；等分 ⇒ 等档）
+  const corpMono35 = mkCorp35('mix', 90, 4242)
+  const rsMono35 = Mv35.search('alpha beta gamma 记忆 星图', corpMono35, { k: 90, now: NOW35, explain: true })
+  let mono35 = true
+  let tie35 = true
+  for (const a of rsMono35) {
+    for (const b of rsMono35) {
+      if (a._raw > b._raw && !(a._band <= b._band)) mono35 = false
+      if (a._raw === b._raw && a._band !== b._band) tie35 = false
+    }
+  }
+  check('OR095 进程内：档号随 raw 单调不增、同分必同档（换身份不改定档）',
+    rsMono35.length >= 2 && mono35 && tie35,
+    `条数=${rsMono35.length} 单调=${mono35} 同分同档=${tie35}`)
+  // ⑥ 进程内：回执指纹与 0.6.29–0.6.34 逐位相同（只换对象/数组身份，分数与顺序一位不动）
+  const r35 = lcg35(97)
+  const w35 = ['alpha', 'beta', 'gamma', 'delta', 'epsilon', '一律', '必须', '先', '记忆', '星图']
+  const corpG35 = Array.from({ length: 120 }, (_, i) => {
+    const n = 3 + ((r35() * 5) | 0)
+    const ws = Array.from({ length: n }, () => w35[(r35() * w35.length) | 0])
+    return {
+      id: '0mg' + String(i).padStart(6, '0'),
+      level: ['fact', 'lesson', 'rules', 'topic'][(r35() * 4) | 0],
+      title: ws[0],
+      content: ws.join(' '),
+      importance: 1 + ((r35() * 4) | 0),
+      updated_at: '2026-01-01T00:00:00Z',
+      keywords: r35() < 0.2 ? null : [w35[(r35() * w35.length) | 0]],
+      project: 'p',
+    }
+  })
+  const qsG35 = ['alpha beta', '必须 先 记忆', '星图 一律', 'gamma delta epsilon', '规则 是什么',
+    '为什么 要 先', 'alpha gamma 记忆', '0mg000012 alpha']
+  const digestG35 = qsG35.map((q) => Mv35.search(q, corpG35, { prox: false, k: 8, now: NOW35 })
+    .map((h) => `${h.id}@${h.score.toFixed(12)}`).join(',')).join('|')
+  const GOLD35 = '0mg000005@3.664628057107,0mg000038@5.102523846806,0mg000061@4.788643770374,0mg000006@3.925122785034,0mg000074@2.232920822271|0mg000023@6.732283929790,0mg000108@5.065968177695,0mg000076@4.106832745439,0mg000104@4.756171212734,0mg000117@4.580868819911|0mg000100@5.906625216656,0mg000067@3.975949441312,0mg000115@3.760224920935,0mg000015@3.579293550671,0mg000047@3.464398706423|0mg000101@5.989226322228,0mg000037@4.382801980391,0mg000105@6.132937947203,0mg000016@5.714996394708,0mg000089@5.278362858510|||0mg000023@7.099164514106,0mg000108@5.912829410853,0mg000005@4.615892988676,0mg000084@3.935034576993,0mg000058@6.160437605175|0mg000012@3.148175340076,0mg000083@1.863256160943,0mg000005@1.755985977713,0mg000109@2.098783560051,0mg000073@1.049391780025'
+  check('OR095 进程内：回执指纹与 0.6.29 / 0.6.30 / 0.6.31 / 0.6.32 / 0.6.33 / 0.6.34 逐位相同（只换身份，不碰分数与顺序）',
+    digestG35 === GOLD35, digestG35 === GOLD35 ? '指纹同' : '指纹不同')
+  // ⑦ 文档在位 + ⑧ 版本
+  check('OR095 文档在位：INTERNAL 9.234、README 写「文档身份」、DESIGN 有 ## 230.、PLAN 有 0.6.35',
+    readS35('./docs/INTERNAL.md').includes('## 9.234 ') &&
+      DOC_TEXT.includes('文档身份') &&
+      readS35('./DESIGN.md').includes('## 230. ') &&
+      /0\.6\.35/.test(readS35('./docs/PLAN-0.6.md')))
+  const vS35 = (readS35('./lib/index.js').match(/export const version = '(\d+)\.(\d+)\.(\d+)'/) ?? []).slice(1).map(Number)
+  const vNumS35 = vS35.length === 3 ? vS35[0] * 10000 + vS35[1] * 100 + vS35[2] : 0
+  check('OR095 版本号不低于 0.6.35（后续补丁不必回头改这一条）', vNumS35 >= 635, vS35.join('.'))
+}
+
+const Veng37 = await import(new URL('./vendor/meow-memory/lib/index.js', import.meta.url).href)
+// ═══════════════ [macro-fusion 0.6.36] OR096：签名只认版本章 ═══════════════
+// 病根：`stableDocFor` 每问都已经逐条比过签名字段，却把「变没变」的结论丢了；`indexSignature`
+// 只好把整表再比一遍（10,000 条 / 每问 1.00ms）。处方：稳定数组自己盖章（`DOCS_SEAL`），
+// 只有「签名字段变了」才抬版本，版本没抬就直接还上次的签名。
+// 这条钉四件事：探针在位、引擎形状（快路条件与老循环并存）、进程内计数真的动、文档与版本在位。
+{
+  const engS36 = readFileSync(new URL('./vendor/meow-memory/lib/index.js', import.meta.url), 'utf8')
+  const probeS36 = readFileSync(new URL('./tools/probe-sigseal.mjs', import.meta.url), 'utf8')
+  check('OR096 探针在位：probe-sigseal 有 S0–S6 七条（形状 / 盖章命中 / 六种签名变 / 非签名字段不重算 / 换格不比指针 / 长度 / 生产口径 ≥1.25 倍）',
+    ['S0 ', 'S1 ', 'S2 ', 'S3 ', 'S4 ', 'S5 ', 'S6 '].every((t) => probeS36.includes(t)) &&
+      probeS36.includes('seal.sigVer === seal.ver') &&
+      probeS36.includes('stableDocsOf'),
+    '7 条齐全')
+  check('OR096 引擎形状：印章表 + 版本抬升 + 快路条件 + 老循环原样保留',
+    engS36.includes('let DOCS_SEAL = new WeakMap();') &&
+      engS36.includes('function sealOf(arr) {') &&
+      engS36.includes('function sealBump(arr) {') &&
+      engS36.includes('seal.sig !== \'\' && seal.sigVer === seal.ver') &&
+      engS36.includes('const row = sigRowFor(docs, n).row;'),
+    '四件齐全')
+  check('OR096 进程内：签名字段一动就抬版本，只动 la/importance 不抬',
+    (() => {
+      const docs = Array.from({ length: 12 }, (_, i) => ({
+        id: 's36' + i, level: 'fact', status: 'active', importance: 2, project: 'p', title: 't' + i,
+        content: '内容 ' + i, keywords: ['k' + i], updated_at: 1000 + i,
+      }))
+      const before = Veng37.indexSignature(docs)
+      docs[3].last_accessed_at = 9_999_999
+      const afterLa = Veng37.indexSignature(docs)
+      docs[5].content = '改过的内容'
+      const afterBody = Veng37.indexSignature(docs)
+      return before === afterLa && afterBody !== afterLa && Veng37.indexSignature(docs) === afterBody
+    })(),
+    'la 不影响、正文影响、稳定后逐位相同')
+  check('OR096 文档在位：INTERNAL 9.235、README 写「签名」、DESIGN 有 ## 231.、PLAN 有 0.6.36',
+    readFileSync(new URL('./docs/INTERNAL.md', import.meta.url), 'utf8').includes('## 9.235 ') &&
+      DOC_TEXT.includes('签名') &&
+      readFileSync(new URL('./DESIGN.md', import.meta.url), 'utf8').includes('## 231. ') &&
+      /0\.6\.36/.test(readFileSync(new URL('./docs/PLAN-0.6.md', import.meta.url), 'utf8')))
+  const vS36 = (readFileSync(new URL('./lib/index.js', import.meta.url), 'utf8').match(/export const version = '(\d+)\.(\d+)\.(\d+)'/) ?? []).slice(1).map(Number)
+  const vNumS36 = vS36.length === 3 ? vS36[0] * 10000 + vS36[1] * 100 + vS36[2] : 0
+  check('OR096 版本号不低于 0.6.36（后续补丁不必回头改这一条）', vNumS36 >= 636, vS36.join('.'))
+}
+
+// ═══════════════ [macro-fusion 0.6.37] OR097：术语对照桥 ═══════════════
+// 一版能力改动：库里的「口语＝术语」条目既是同义词源（挖对喂扩词，不再靠人手枚举），
+// 也是降权对象（它短、密，吸收整个领域的口语词，会把真答案挤到 2–3 名）。
+// 冷域换说法 hit@1 因此从 0.0% 到 70.0%。这条钉：探针在位、引擎形状、进程内读数、零误伤、文档与版本。
+{
+  const engS37 = readFileSync(new URL('./vendor/meow-memory/lib/index.js', import.meta.url), 'utf8')
+  const probeS37 = readFileSync(new URL('./tools/probe-terms.mjs', import.meta.url), 'utf8')
+  check('OR097 探针在位：probe-terms 有 T0–T7 十六条（形状 / 对子解析 / 判定 / 降权与免降权 / 让位 / 净账 / 桥形状 / 基线读数）',
+    ['T0 ', 'T1 ', 'T2 ', 'T3 ', 'T4 ', 'T5 ', 'T6 ', 'T7 '].every((t) => probeS37.includes(t)) &&
+      probeS37.includes('lookupTypeOf') && probeS37.includes('lookupBridge: false'),
+    '16 条齐全')
+  check('OR097 引擎形状：挖对 / 判定 / 降权 / 让位 / 两处打分 / 两件导出',
+    engS37.includes('var LOOKUP_PEN_DEF = 0.25;') &&
+      engS37.includes('function lookupPairsOf(text) {') &&
+      engS37.includes('function buildLookupBridge(docs, n, opts) {') &&
+      engS37.includes('if (cooc instanceof Map && !(ownBridge !== void 0 && ownBridge.length > 0)) {') &&
+      engS37.includes('lookupSyn: lookup === null ? null : lookup.syn,') &&
+      engS37.includes('lookupPen: lookup === null ? null : lookup.pen,') &&
+      engS37.includes('buildLookupBridge,'),
+    '四项齐全')
+  check('OR097 进程内：五域 60 条判出 5 条对照条目、18 对；真库一条都不降权',
+    (() => {
+      const fx = JSON.parse(readFileSync(new URL('./tools/fixtures/domains.json', import.meta.url), 'utf8'))
+      const t = Veng37.lookupTypeOf(fx.domains.flatMap((d) => d.docs))
+      const real = [...JSON.parse(readFileSync(new URL('./tools/fixtures/gold-recall.json', import.meta.url), 'utf8')).docs ?? [],
+        ...JSON.parse(readFileSync(new URL('./tools/fixtures/gold-wide.json', import.meta.url), 'utf8')).documents ?? []]
+      const tr = Veng37.lookupTypeOf(real)
+      return t.demoted === 5 && t.pairs === 18 && tr.demoted === 0
+    })(),
+    '5 条 / 18 对 / 真库 0 降权')
+  check('OR097 进程内：关掉对照桥，冷域换说法 hit@1 从七成塌到零（可归因）',
+    (() => {
+      const fx = JSON.parse(readFileSync(new URL('./tools/fixtures/domains.json', import.meta.url), 'utf8'))
+      const flat = fx.domains.flatMap((d) => d.docs)
+      const qs = fx.domains.flatMap((d) => d.queries.filter((q) => q.kind === 'para'))
+      const hit1 = (opts) => {
+        let hit = 0
+        for (const q of qs) {
+          const ids = Veng37.searchAdaptive(q.q, flat, { k: 5, ...opts }).map((h) => String(h.id))
+          if (String(ids[0]) === String(q.want[0])) hit += 1
+        }
+        return hit / qs.length
+      }
+      const on = hit1({})
+      const off = hit1({ lookupBridge: false })
+      return on >= 0.65 && off <= 0.1
+    })(),
+    '开 70% / 关 0%')
+  check('OR097 文档在位：INTERNAL 9.236、README 写「术语对照桥」、DESIGN 有 ## 232.、PLAN 有 0.6.37',
+    readFileSync(new URL('./docs/INTERNAL.md', import.meta.url), 'utf8').includes('## 9.236 ') &&
+      DOC_TEXT.includes('术语对照桥') &&
+      readFileSync(new URL('./DESIGN.md', import.meta.url), 'utf8').includes('## 232. ') &&
+      /0\.6\.37/.test(readFileSync(new URL('./docs/PLAN-0.6.md', import.meta.url), 'utf8')))
+  const vS37 = (readFileSync(new URL('./lib/index.js', import.meta.url), 'utf8').match(/export const version = '(\d+)\.(\d+)\.(\d+)'/) ?? []).slice(1).map(Number)
+  const vNumS37 = vS37.length === 3 ? vS37[0] * 10000 + vS37[1] * 100 + vS37[2] : 0
+  check('OR097 版本号不低于 0.6.37（后续补丁不必回头改这一条）', vNumS37 >= 637, vS37.join('.'))
+}
+
+// 0.6.8：文档「现在」的断言总数由事实拼出来（环的最后一块，见上面 MT068 的注释）
+
+{
+  const baseTail = JSON.parse(readFileSync(new URL('./tools/baselines.json', import.meta.url), 'utf8'))
+  const others = Object.entries(baseTail.counts)
+    .filter(([f]) => f !== 'verify.mjs')
+    .reduce((a, [, n]) => a + n, 0)
+  const expected = others + passes + 1 // +1 = 这一条自己
+  const claimsTail = readFileSync(new URL('./docs/EVAL-CLAIMS.md', import.meta.url), 'utf8')
+  const claimTail = Number(((claimsTail.match(/\*\*([\d,]+) 断言\*\*/) ?? [])[1] ?? '').replace(/,/g, ''))
+  check(
+    'MT068 文档「现在」的断言总数 = 其它支基线合计 + 本支本次实测（数字由事实拼出来，不靠手抄）',
+    expected > 0 && claimTail === expected,
+    `文档 ${claimTail || '?'} / 实测 ${expected}（其它 ${others} + 本支 ${passes} +1）`,
   )
 }
 

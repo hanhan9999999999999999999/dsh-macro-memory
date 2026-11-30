@@ -48,4 +48,73 @@ export const MANUAL_TOOLS = [
     smoke: false,
     why: '会写 vendor/VENDOR.json，只在 vendor 里两个引擎变动时手动跑（跑完 doctor 才认指纹）',
   },
+  {
+    file: 'tools/sync-trees.mjs',
+    smoke: true,
+    args: [],
+    why: '把本仓同步到阅读树与装机树；默认只体检不写盘（--apply 才 robocopy /E，从不删除），所以随时可跑',
+  },
+  {
+    file: 'tools/rename-brand.mjs',
+    smoke: true,
+    args: ['--json'],
+    why: '仓库改名时的一次性连带改写（package.json 的 repository/homepage/bugs、两份市场索引里的 github 地址、描述里的 npx 写法）；默认只体检不写盘，--apply 才写，写前先 git ls-remote 探新地址，探不到要 --force',
+  },
+  {
+    file: 'tools/audit-priors.mjs',
+    smoke: true,
+    args: ['--bench=local'],
+    why: '留一审计（F53）：把每道先验单独关掉、与默认档做配对 McNemar，中文档跑十档约 10s；它只产表，判定与地板由 probe-local-bench 钉着，没有自己的裁决',
+  },
+  {
+    file: 'tools/bench-locomo.mjs',
+    smoke: false,
+    why: '英文独立量尺：数据集（LoCoMo locomo10.json）在仓库外，没有 --data 时按设计 exit=2 打用法——自动冒烟必然报「跑不起来」，与脚本好坏无关',
+  },
+  {
+    file: 'tools/bench-local.mjs',
+    smoke: false,
+    why: '中文自建题库的跑分器：读仓库内 bench/zh-local.json，输出是人读报表（含 known 短板单列），没有自己的判决；它的读数由 tools/probe-local-bench.mjs 在 check-all 里逐条断言，再冒烟一遍只是重复跑同一批题',
+  },
+  {
+    file: 'tools/probe-locomo-bench.mjs',
+    smoke: true,
+    args: [],
+    why: '守尺子的探针：造 3 段假对话（形状同 locomo10.json）喂 bench-locomo，断言九维读数的内部一致性。零数据集、零网络、零 LLM，约 20s，随时可跑',
+  },
+  {
+    file: 'tools/mutate-probe.mjs',
+    smoke: false,
+    why: '变异测试驱动器：证明 probe 的判据「改坏了会红」，不是只会绿。要改仓库里的被测文件（改完必还原），且串行跑 12 个变异约 3 分钟，不进自动冒烟；换探针或改判据后手动跑一次（--only=M1,M7 可只跑几条）',
+  },
+  {
+    file: 'tools/restore-live-db.mjs',
+    smoke: false,
+    why: '把快照库覆盖回活动库并清掉 -wal/-shm：宿主在跑时会拒绝，真跑一次就改写用户的库，只能主人点名跑（--dry-run 可先看）',
+  },
+  {
+    file: 'tools/analyze-recoverable.mjs',
+    smoke: false,
+    why: '把「恒失败题里哪些其实救得回来」算成 recoverable.json 的一次性分析（§9 V3）：要读仓库外的 LoCoMo 数据集与 --dump-hard 导出的快照，没有数据就无事可做；引擎一改快照就腐坏，须与 hard-cases 同批重跑，不进自动冒烟',
+  },
+  {
+    file: 'tools/fetch-dense-model.mjs',
+    smoke: false,
+    why: '要联网从 HF 镜像下 24MB 的 bge-small-zh 量化模型，断网或镜像抽风都会失败，不是代码问题',
+  },
+  {
+    file: 'tools/probe-dense.mjs',
+    smoke: false,
+    why: '断言「模型就绪时中文换说法被兜底命中」；模型没下到 <home>/models 时只会验到静默回退那一支（要配 --expect=off）',
+  },
+  {
+    file: 'tools/analyze-miss.mjs',
+    smoke: false,
+    why: '吃 --rows 的逐题 JSON 做四维分桶，没有 rows 文件就空转；输出是人读报表，没有可断言的判决',
+  },
+  {
+    file: 'tools/probe-nullreject.mjs',
+    smoke: true,
+    why: '阴性对照：不存在的 id 一条都命中不了、错配金标后读数必须掉一半；纯本地毫秒级，默认吃 bench/zh-local.json',
+  },
 ]

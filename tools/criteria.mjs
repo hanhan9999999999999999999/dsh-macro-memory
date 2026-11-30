@@ -613,7 +613,7 @@ export function contractChecklist({
         searchDefSrcS.includes('limit 是 graph / bridge 的条数') &&
         searchDefSrcS.includes('只在 bridge 模式生效，这次没用上') &&
         /if \(mode\.bad\) return badModeText\(mode\)/.test(searchDefSrcS) &&
-        /const text = await runSearch\(flow, args, exec, flags(?:, budget)?(?:, config)?\)/.test(searchDefSrcS) &&
+        /const text = await runSearch\(flow, args, exec, flags(?:, budget)?(?:, config)?(?:, shorten)?(?:, \{ config, meowDir \})?\)/.test(searchDefSrcS) &&
         /const notes = modeNotes\(mode\.name, args, flags\)/.test(searchDefSrcS),
       detail: searchDefSrcS.includes('function modeOf(')
         ? 'ok'
@@ -623,7 +623,8 @@ export function contractChecklist({
       id: 'link-action-and-ends',
       label: '连线的动作名与两端 id 缺了先挡住（不许冒充「已排队」），参数给错动作要说清没用上',
       ok:
-        linkDefSrcL.includes("const LINK_ACTIONS = ['link', 'unlink', 'mute', 'unmute', 'path']") &&
+        // [0.9.3 · W7 / F18] 清单里多了 fixDebt（扫死链），名字顺序不许动——原来那五个是用户写熟的
+        linkDefSrcL.includes("const LINK_ACTIONS = ['link', 'unlink', 'mute', 'unmute', 'path', 'fixDebt']") &&
         /function linkActionOf\(args\)/.test(linkDefSrcL) &&
         /raw\.trim\(\)\.toLowerCase\(\)/.test(linkDefSrcL) &&
         linkDefSrcL.includes('没给 action') &&
@@ -633,7 +634,7 @@ export function contractChecklist({
         linkDefSrcL.includes('缺 ${e.key}') &&
         /if \(ends\.length > 0\) return missingEndsText\(act, ends\)/.test(linkDefSrcL) &&
         /async function runLink\(flow, action, args, exec\)/.test(linkDefSrcL) &&
-        /const notes = linkNotes\(act\.name, args\)/.test(linkDefSrcL) &&
+        /const notes = \[\.\.\.linkNotes\(act\.name, args\), \.\.\.batch\.notes\]/.test(linkDefSrcL) &&
         linkDefSrcL.includes('maxHops 只在 path 这个动作生效') &&
         linkDefSrcL.includes('note 只有 link / mute 会存下来') &&
         /if \(act\.bad\) return badActionText\(act\)/.test(linkDefSrcL),
@@ -708,9 +709,9 @@ export function contractChecklist({
     },
     {
       id: 'admin-hygiene-kind',
-      label: '体检的类别是枚举：给错要挡住并列出全部九个键（不许照跑一遍、把「没查」打成「这一类是 0」）',
+      label: '体检的类别是枚举：给错要挡住并列出全部十个键（不许照跑一遍、把「没查」打成「这一类是 0」）',
       ok:
-        adminSrcP.includes("const HYGIENE_KINDS = ['dup', 'stale', 'thin', 'oversize', 'unread', 'orphan', 'selfecho', 'unused', 'inflate']") &&
+        adminSrcP.includes("const HYGIENE_KINDS = ['dup', 'stale', 'thin', 'oversize', 'unread', 'orphan', 'selfecho', 'unused', 'inflate', 'plainkw']") &&
         /function guardHygiene\(args\)/.test(adminSrcP) &&
         /const name = raw\.trim\(\)\.toLowerCase\(\)/.test(adminSrcP) &&
         adminSrcP.includes('if (!HYGIENE_KINDS.includes(name))') &&
@@ -991,7 +992,7 @@ export function readAnswerKind(text) { return 'ok' }`,
         'const k = pathAnswerKind(t)',
         'await flow.resolveIdDetail(args.a, exec)',
         '这不是「这条记忆不存在」',
-        "const LINK_ACTIONS = ['link', 'unlink', 'mute', 'unmute', 'path']",
+        "const LINK_ACTIONS = ['link', 'unlink', 'mute', 'unmute', 'path', 'fixDebt']",
         'function linkActionOf(args) {',
         'raw.trim().toLowerCase()',
         '没给 action',
@@ -1001,7 +1002,7 @@ export function readAnswerKind(text) { return 'ok' }`,
         '缺 ${e.key}',
         'if (ends.length > 0) return missingEndsText(act, ends)',
         'async function runLink(flow, action, args, exec) {',
-        'const notes = linkNotes(act.name, args)',
+        'const notes = [...linkNotes(act.name, args), ...batch.notes]',
         'maxHops 只在 path 这个动作生效',
         'note 只有 link / mute 会存下来',
         'if (act.bad) return badActionText(act)',
@@ -1080,7 +1081,7 @@ export function readAnswerKind(text) { return 'ok' }`,
         '[c.scope, lim.note].filter(Boolean).join',
         'const budget = guideBudget(config.guideMaxChars)',
         'L0 注入：现在',
-        "const HYGIENE_KINDS = ['dup', 'stale', 'thin', 'oversize', 'unread', 'orphan', 'selfecho', 'unused', 'inflate']",
+        "const HYGIENE_KINDS = ['dup', 'stale', 'thin', 'oversize', 'unread', 'orphan', 'selfecho', 'unused', 'inflate', 'plainkw']",
         'function guardHygiene(args) {',
         'const name = raw.trim().toLowerCase()',
         'if (!HYGIENE_KINDS.includes(name)) {',
@@ -1183,7 +1184,12 @@ export function readAnswerKind(text) { return 'ok' }`,
     },
     'link-action-and-ends': {
       ...good,
-      sources: { ...good.sources, 'defs/link.js': 'const k = pathAnswerKind(t)\nawait flow.resolveIdDetail(args.a, exec)' },
+      sources: {
+        ...good.sources,
+        // 0.9.3 起白名单多了 fixDebt：只把清单换回旧五条已经打不红了（其余断言仍全绿），
+        // 所以这里改成「同时把文案里的对应关系删掉」，两处一起坏才是真坏。
+        'defs/link.js': good.sources['defs/link.js'].replace("'path', 'fixDebt']", "'path']"),
+      },
     },
     'admin-limit-zero': {
       ...good,

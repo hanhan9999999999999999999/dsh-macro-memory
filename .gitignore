@@ -2,6 +2,15 @@
 node_modules/
 */node_modules/
 
+# 第三方 npm 包的本地镜像（不是 vendored 源码，VENDOR.json 里没登记）。
+# 用途是绕开 `npm i --no-save` 会 prune 掉 @deepseek-ai/schemastery 等包的问题，
+# 重建办法见 README 0.22.2 那条环境坑（mklink /J）。
+/vendor/cosmokit/
+/vendor/schemastery/
+
+# 临时检查脚本（806 KB，跑完即弃）
+vendor/meow-memory/lib/index_head_chk.mjs
+
 # 日志与临时文件
 *.log
 *.tmp
@@ -19,3 +28,11 @@ _*.mjs
 *.db-wal
 *.db-shm
 coverage/
+
+# 仓库外评测数据与产物（身份说明见 _bench/locomo/README.md）
+# 例外：zh/ 是自己写的题库（30 KB，可复现），必须入库；里面的 rows*.json 是跑出来的产物，不入。
+_bench/*
+!_bench/zh/
+!_bench/zh/**
+_bench/zh/rows*.json
+!_bench/**/README.md

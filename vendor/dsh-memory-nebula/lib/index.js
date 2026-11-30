@@ -324,6 +324,11 @@ export function apply(ctx) {
         const a = String(args.a || '').trim()
         const b = String(args.b || '').trim()
         if (!a || !b) return '需要 a 和 b 两条记忆 id。'
+        // [macro-fusion 0.18.0 · W4-B] 引擎刚起来时 liveFacade 还没绑上实例：
+        // 这时候除了 refresh/ensure 之外读任何属性都是 undefined，直接调 nebula.link
+        // 会抛「nebula.link is not a function」——一句话把使用者引到「版本不对」的错方向上。
+        // 跟 nebula_recall/nebula_stats 一样，先等一轮建图再判断。
+        if (!nebula.graph || nebula.graph.nodes.length === 0) await nebula.refresh()
         try {
         if (action === 'link') {
           const r = nebula.link(a, b, String(args.note || ''))
@@ -375,6 +380,9 @@ export function apply(ctx) {
         const a = String(args.a || '').trim()
         const b = String(args.b || '').trim()
         if (!a || !b) return '需要 a 和 b 两个 id。'
+        // [macro-fusion 0.18.0 · W4-B] 同 nebula_link：先等建图，别让 facade 的空门面
+        // 被读成「 nebula.path is not a function」。
+        if (!nebula.graph || nebula.graph.nodes.length === 0) await nebula.refresh()
         const pMh = numParam('maxHops', args.maxHops, { min: 1, max: 12, def: 6 })
         const r = await nebula.path(a, b, { maxHops: pMh.value })
         if (!r || !r.found) {
@@ -424,6 +432,14 @@ export function apply(ctx) {
           // [macro-fusion 0.2.75] 上限只剩一个数（HUB_CAP）：夹参数、正文尾注、这句描述都读它。
           // 再写成字面量，就等于又把同一个上限抄了一遍——改一处漏两处。
           hubs: { type: 'number', description: `列多少个枢纽，默认 10，上限 ${HUB_CAP}；没列完的会在正文说清「这一段列了几条、够格参评的有几条」。` },
+          // [macro-memory 0.19.0 · W5 F14] 命中行要说清「凭什么在这儿」，其中一条是「这条记忆跟别的东西连着几条」。
+          // 一次问一批而不是一条一发：命中一屏 10 条，逐条 nebula_inspect 就是 10 次往返，
+          // 而这里要的只是一个整数。回执形状固定成 `- <id> · 连接 N`，宏层按行解析（与 graphNodesOf 同一套做法）。
+          ids: {
+            type: 'array',
+            items: { type: 'string' },
+            description: '只报这几条记忆的连接数（一次问一批，最多 40 条）；给这个参数时不打印星图概况。',
+          },
         },
         required: [],
         additionalProperties: false,
@@ -431,6 +447,32 @@ export function apply(ctx) {
       output: out,
       async execute(args = {}) {
         if (!nebula.graph || nebula.graph.nodes.length === 0) await nebula.refresh()
+        // [macro-memory 0.19.0 · W5 F14] 点名的连接数走最早的分支：它要的是「这几条各连了几个」，
+        // 与「星图整体长什么样」无关，把概况一起印出来只会让解析器多认几行。
+        const askedIds = Array.isArray(args.ids) ? args.ids.map((x) => String(x ?? '').trim()).filter((x) => x !== '').slice(0, 40) : []
+        if (askedIds.length > 0) {
+          const lines = [`# 这批记忆的连接数（点名 ${askedIds.length} 条）`]
+          let known = 0
+          for (const id of askedIds) {
+            const d = nebula.detail(id)
+            if (!d) {
+              // 不在图里 ≠ 没有连接：可能是刚写还没入图（约 12s 一轮），也可能 id 不对。
+              // 这一行必须说清是「图里没有」，宏层据此不印证据数（把「没算」印成 0 是在编数字）。
+              lines.push(`- ${id} · 图里没有这条`)
+              continue
+            }
+            known += 1
+            const deg = Number(d.degree ?? (d.neighbors || []).length) || 0
+            lines.push(`- ${d.id || id} · 连接 ${deg}`)
+          }
+          if (known === 0) {
+            const total = nebula.graph?.nodes?.length ?? 0
+            lines.push('', total === 0 ? '星图现在还是空的（还没建完），这批连接数一条都没算——不是「它们都没有连接」。' : `图里现有 ${total} 条节点，但一个都没对上：id 给前 12 位就够。`)
+          } else {
+            lines.push('', '（连接数 = 星图里与这条记忆相连的条数；0 表示它现在还是孤立的，不等于它没用。）')
+          }
+          return lines.join('\n')
+        }
         // [macro-fusion 0.2.71] hubs 先算完再取概览：以前 `slice(0, 12)` 写死，
         // 给 20 也只出 12 条，且正文不说到没说完——「枢纽就这几个」是读者自己补的结论。
         // [macro-fusion 0.2.75] 夹参数的一个数、正文里那句上限、schema 里那句上限原来各写一遍，
@@ -491,13 +533,13 @@ export function apply(ctx) {
     ctx.tools.register({
       name: 'nebula_hygiene',
       description:
-        '记忆体检：把六类失效模式查出来给你——疑似重复、该更新了、关系是凑的、超重、没人读过、孤立。只诊断不改任何记忆；要不要合并、删掉、补连接由你或主人决定。',
+        '记忆体检：把十类失效模式查出来给你——疑似重复、该更新了、关系是凑的、超重、没人读过、孤立、关键词自证、召回过没人读、写得多收得少、关键词夹泛词。只诊断不改任何记忆；要不要合并、删掉、补连接由你或主人决定。',
       parameters: {
         type: 'object',
         properties: {
           kind: {
             type: 'string',
-            enum: ['dup', 'stale', 'thin', 'oversize', 'unread', 'orphan'],
+            enum: ['dup', 'stale', 'thin', 'oversize', 'unread', 'orphan', 'selfecho', 'unused', 'inflate', 'plainkw'],
             description: '只看某一类；不传就返回全部概览。',
           },
           limit: { type: 'number', description: '每类最多列多少条，默认 6。' },
@@ -547,6 +589,12 @@ export function apply(ctx) {
           const printed = Math.min(limit, arr.length)
           lines.push('', `${labelOf(k)}（${n}）`)
           for (const it of arr.slice(0, printed)) {
+            if (k === 'plainkw' && Array.isArray(it.words)) {
+              const ws = it.words.map((w) => `${String(w.k)}(${String(Math.round(Number(w.rate) * 100))}%)`).join('、')
+              lines.push(`- [${it.level || ''}] ${cut(it.label || '', 40)} · ${ws}（${String(it.n)}/${String(it.kws)} 个词没区分力）`)
+              lines.push(`  ${it.id}`)
+              continue
+            }
             if (k === 'dup' && it.a && it.b) {
               lines.push(`- ${cut(it.a.label || '', 40)} ⇄ ${cut(it.b.label || '', 40)}（相似 ${it.sim}）`)
               lines.push(`  A: ${it.a.id}`)
@@ -560,7 +608,7 @@ export function apply(ctx) {
           const tail = listTail(n, printed, limit)
           if (tail) lines.push(tail)
         }
-        lines.push('', '要动手就按 id 来：合并/改写属于别人的记忆库，先问主人；星图这边只提供 nebula_link(action="mute") 断掉错误关联。')
+        lines.push('', '要动手就按 id 来：合并走 memory_remember 带 supersedes=[旧 id] 写一条新的（旧条自动标 stale，正文留取代句）；改写走 memory_update；这两条都动主人的记忆库，先问一声。星图这边只提供 nebula_link(action="mute") 断掉错误关联。')
         if (pLim.note) lines.push('', pLim.note)
         return lines.join('\n')
       },

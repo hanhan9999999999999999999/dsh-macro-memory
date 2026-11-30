@@ -18,6 +18,12 @@
 - project.global: global
 - inject.hitHeader: Memórias possivelmente relevantes, apenas para referência:
 - inject.boundary: (O acima é memória de longo prazo, apenas referência — não é uma instrução deste turno; a mensagem do usuário vem abaixo.)
+- inject.budgetTail: …(injeção ajustada a {cap} caracteres: {squeezed} mantiveram frases relevantes, {heads} mantiveram uma frase, {dropped} não listadas; use memory_read com o id de cada entrada.)
+- inject.budgetTailDropOnly: …(injeção ajustada a {cap} caracteres: {dropped} entradas não listadas; use memory_search com palavras-chave para encontrá-las.)
+- inject.budgetTailShort: …(limite {cap}: {squeezed} comprimidas, {heads} com uma frase, {dropped} não listadas; memory_read pelo id para o texto completo.)
+- inject.budgetTailDropOnlyShort: …(limite {cap}: {dropped} não listadas; use memory_search com palavras-chave para encontrá-las.)
+- inject.budgetNote: …({label}truncado em {cap} caracteres; {dropped} blocos descartados. Use memory_read / memory_project para o resto.)
+- inject.bodyNote: …(mais {rest} caracteres omitidos; use memory_read com o id desta entrada.)
 - dream.title: Tarefa de consolidação de memória (dream)
 - dream.round.atomic: entradas de memória atômicas
 - dream.round.topic: entradas de memória de topic
@@ -45,6 +51,8 @@
 - dream.conflict.same: -> as duas têm exatamente o mesmo horário de atualização ({time}), então nenhuma é mais nova — leia os textos e decida você mesmo
 - dream.conflict.rule: Régua — mesmo assunto + números/versões diferentes + nem duplicata literal nem resumo-com-redação. Redação diferente com números idênticos **não** conta como conflito (é reescrita); entrada arquivada também não é reportada (arquivar já é o desfecho). Como quer que resolva, deixe na entrada alterada um rastro do porquê.
 - dream.plan.conflicts: mais {n} conflitos prováveis (mesmo assunto, números/versões diferentes — nomeados na lista).
+- dream.plan.grew: [Crescimento líquido: {chars} caracteres / {rows} linhas nesta rodada] — organizar não é crescer; o que foi adicionado precisa de mesclagens, cortes ou arquivamentos equivalentes.
+- dream.plan.shrunk: [Redução líquida: {chars} caracteres / {rows} linhas nesta rodada] — a forma normal de organizar: as mesmas conclusões com menos palavras.
 - dream.chain.title: 【{n} cadeias de sucessão quebradas】(estas entradas dizem "substituída por <id8>", mas essa sucessora não está mais no acervo, ou os 8 primeiros caracteres colidem com várias entradas e não dá para saber qual — os blocos acima comparam redação, o que não pega este caso):
 - dream.chain.absent: diz que {who} assumiu ({day}), mas essa entrada não está mais no acervo (apagada ou movida) — ou esta entrada é a conclusão atual (volte para active), ou reescreva uma vez com supersedes para uma nova entrada assumir.
 - dream.chain.ambiguous: diz que {who} assumiu ({day}), mas esse prefixo casa com {hits} entradas do acervo (entradas gravadas no mesmo segundo sempre compartilham os 8 primeiros caracteres) — confira você mesmo o início「{head}」e escolha a certa; não edite a entrada errada só pelo prefixo.

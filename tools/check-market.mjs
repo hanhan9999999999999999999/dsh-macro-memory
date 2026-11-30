@@ -17,7 +17,17 @@ import { spawnSync } from 'node:child_process'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-const APP = process.env.DSH_APP || 'D:\\DSH\\DSH NEXT\\resources\\app'
+// [0.7.0 · mac 适配] 宿主目录按平台给默认值，DSH_APP 仍然优先。
+// mac 上 DSH 装在 /Applications 里，`resources/app` 在 .app 包内——写死 Windows 路径
+// 会让这支体检在 mac 上直接「找不到宿主」，而它本来只是想 import 宿主的市场校验器。
+const IS_WIN = process.platform === 'win32'
+const APP =
+  process.env.DSH_APP ||
+  (IS_WIN
+    ? 'D:\\DSH\\DSH NEXT\\resources\\app'
+    : process.platform === 'darwin'
+      ? '/Applications/DSH NEXT.app/Contents/Resources/app'
+      : '/opt/DSH NEXT/resources/app')
 const NM = join(APP, 'node_modules')
 const INDEX_FILE = join(root, 'plugin-market', 'index.json')
 /** 索引最终会被放在仓库的这个位置；相对 icon 就是相对它解析的。 */
@@ -101,6 +111,19 @@ const isRepo = git('rev-parse', '--git-dir').status === 0
 check(isRepo, '本仓是 git 仓库（市场按 commit 拉代码）', root)
 if (isRepo) {
   const has = git('cat-file', '-e', `${source.commit}^{commit}`)
+  // 同一份代码常有两棵工作树（阅读树 / vendor 源树），.git 不跟着文件同步走，
+  // 旧工作副本里那套 .git 会冻在某个老版本上 —— 于是「commit 查不到」其实是「跑错树」。
+  // 只念一句缘由，不新增断言（断言数变化会打穿基线）。
+  if (has.status !== 0) {
+    const headSubject = git('log', '-1', '--format=%s').stdout.trim()
+    const headVersion = /(\d+\.\d+\.\d+)/.exec(headSubject)?.[1] ?? ''
+    if (headVersion !== '' && headVersion !== pkg.version) {
+      warn(
+        `这棵树的 .git 疑似旧克隆（HEAD 在 ${headVersion}，包是 ${pkg.version}）`,
+        'commit 查不到的常见原因是跑错了树：.git 不随文件同步，请在带完整历史的那棵树里跑这一支',
+      )
+    }
+  }
   check(has.status === 0, 'commit 在本仓里真实存在', source.commit)
   const head = git('rev-parse', 'HEAD').stdout.trim()
   check(/^[0-9a-f]{40}$/.test(head), 'HEAD 有提交', head)

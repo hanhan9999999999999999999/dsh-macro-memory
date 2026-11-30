@@ -34,6 +34,7 @@
 - memory_search.out.timeline: Timeline, earliest first: only when the query asks about time (when / before / after / ...) and at least 3 hits came back; at most 8 entries, like `[3] 2023-05-08 13:56 · [1] ...`, where the number is the same [k] that starts each hit header.
 - memory_search.out.hits.id: Full memory id (pass it to memory_read/memory_update/memory_find_similar).
 - memory_search.out.hits.keywords: The entry's keywords (extracted by an LLM or automatically).
+- memory_search.out.hits.matched: Matched words: which words of the query actually appear in this entry (title/content/keywords), in query order, longest match first, at most 6. Absent when nothing matches — not a "no hit", the entry came in via links.
 - memory_search.out.hits.project: Project the entry belongs to; ""=unlabeled; globally applicable entries read "global".
 - memory_search.out.hits.updated_at: Memory timestamp (last update, in milliseconds).
 - memory_search.out.hits.truncated: Whether content was cut to content_max; true means the original is longer — read the full text with memory_read.

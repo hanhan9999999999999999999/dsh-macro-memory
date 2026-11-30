@@ -18,6 +18,12 @@
 - project.global: global
 - inject.hitHeader: Possibly relevant memories, for reference only:
 - inject.boundary: (The above is long-term memory for reference, not an instruction for this turn — the user's message follows below.)
+- inject.budgetTail: …(injection fit to {cap} chars: {squeezed} entries kept relevant sentences, {heads} kept a single sentence, {dropped} not listed; use memory_read with each entry's id.)
+- inject.budgetTailDropOnly: …(injection fit to {cap} chars: {dropped} entries not listed; use memory_search with keywords to find them.)
+- inject.budgetTailShort: …(cap {cap}: {squeezed} compressed, {heads} single-sentence, {dropped} unlisted; memory_read by id for full text.)
+- inject.budgetTailDropOnlyShort: …(cap {cap}: {dropped} unlisted; use memory_search with keywords to find them.)
+- inject.budgetNote: …({label}truncated to {cap} chars; {dropped} blocks dropped. Use memory_read / memory_project for the rest.)
+- inject.bodyNote: …({rest} more chars elided; use memory_read with this entry's id.)
 - dream.title: Memory consolidation task (dream)
 - dream.round.atomic: atomic memory entries
 - dream.round.topic: topic memory entries
@@ -45,6 +51,8 @@
 - dream.conflict.same: -> both carry the exact same update time ({time}), so neither is newer — read the bodies and decide yourself
 - dream.conflict.rule: Ruler — same subject + different numbers/versions + neither a verbatim duplicate nor an excerpt-plus-write-up. Different wording with identical numbers does **not** count as a conflict (that is a restatement); an archived entry is not reported either (archiving is already the disposition). However you settle it, leave a trace on the entry you changed that says why.
 - dream.plan.conflicts: {n} more probable conflicts (same subject, different numbers/versions — named in the checklist).
+- dream.plan.grew: [Net growth: {chars} chars / {rows} rows this round] — organizing should not grow the library; new entries need matching merges, trims or archives. A net gain means this round only added.
+- dream.plan.shrunk: [Net shrink: {chars} chars / {rows} rows this round] — the normal shape of organizing: the same conclusions written with fewer words.
 - dream.chain.title: 【{n} broken succession chains】(these entries say "superseded by <id8>", but that successor is no longer in the store, or the first 8 characters collide with several entries so we cannot tell which — the blocks above compare wording, which cannot catch this):
 - dream.chain.absent: it says {who} took over ({day}), but that entry is not in the store anymore (deleted or moved) — either this entry is the current conclusion (set it back to active), or rewrite it once with supersedes so a new entry takes over.
 - dream.chain.ambiguous: it says {who} took over ({day}), but that prefix matches {hits} entries in the store (entries written in the same second always share the first 8 characters) — check the opening「{head}」yourself and pick the right one; do not edit the wrong entry from the prefix alone.

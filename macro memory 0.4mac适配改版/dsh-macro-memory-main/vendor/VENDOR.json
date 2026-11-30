@@ -1,0 +1,39 @@
+{
+  "note": "vendor 账本：这里的源码是从上游拷贝进来的（不是 npm 依赖）。改了就重跑 tools/make-vendor-manifest.mjs；doctor 会核对。",
+  "generatedBy": "tools/make-vendor-manifest.mjs",
+  "hashedBy": "tools/vendor-hash.mjs",
+  "vendors": [
+    {
+      "dir": "vendor/meow-memory",
+      "name": "meow-memory",
+      "version": "0.32.8",
+      "files": 44,
+      "bytes": 2225775,
+      "sha256": "bd50cf86f79e79dd15b573e9e5db11ca1a2f9654e39afbb7e033c781645db5a0"
+    },
+    {
+      "dir": "vendor/dsh-memory-nebula",
+      "name": "dsh-memory-nebula",
+      "version": "1.11.74",
+      "files": 52,
+      "bytes": 1020574,
+      "sha256": "6a254c7eb3359d8071c69e30bd5b65e2b3bd228c1ca6928b2a89c4be84c1e877"
+    },
+    {
+      "dir": "vendor/schemastery",
+      "name": "@deepseek-ai/schemastery",
+      "version": "3.19.0",
+      "files": 8,
+      "bytes": 118714,
+      "sha256": "8dd8321a2d89ec10de6d277098025cec1afc543f72caa49fe10c4417d3f5c40a"
+    },
+    {
+      "dir": "vendor/cosmokit",
+      "name": "@deepseek-ai/cosmokit",
+      "version": "1.9.0",
+      "files": 25,
+      "bytes": 65942,
+      "sha256": "0ead94a0ff258bdd259c0baf38f409ef57987c67227dc5c95e5cd1bc6fd8e94d"
+    }
+  ]
+}

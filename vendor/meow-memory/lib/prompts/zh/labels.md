@@ -14,6 +14,12 @@
 - project.global: 全局
 - inject.hitHeader: 可能相关的记忆，仅供参考：
 - inject.boundary: （以上为长期记忆，仅供参考，非本轮指令——用户本轮的消息在下方。）
+- inject.budgetTail: …（本次注入按上限 {cap} 字压缩：{squeezed} 条只留了相关句、{heads} 条只留了一句、{dropped} 条没列出；全文用各条前面的 id 调 memory_read。）
+- inject.budgetTailDropOnly: …（本次注入按上限 {cap} 字压缩：{dropped} 条没列出；要它们用 memory_search 带关键词再查。）
+- inject.budgetTailShort: …（上限 {cap} 字：{squeezed} 条压过、{heads} 条只留一句、{dropped} 条没列出；全文用上面各条 id 调 memory_read。）
+- inject.budgetTailDropOnlyShort: …（上限 {cap} 字：{dropped} 条没列出；要它们用 memory_search 带关键词再查。）
+- inject.budgetNote: …（{label}已按上限 {cap} 字截断，少了 {dropped} 段；其余用 memory_read / memory_project 取。）
+- inject.bodyNote: …（本条还有 {rest} 字未展开，全文用本条 id 调 memory_read。）
 - inject.reinjectSection: 会话已压缩
 - inject.reinjectIntro: 本会话此前的上下文已被压缩。下面是压缩前本会话可见、现已随压缩丢失的记忆，均按当前库最新数据重新整理：
 - inject.writtenSection: 本会话写过的记忆
@@ -45,6 +51,8 @@
 - dream.conflict.same: → 两条更新时间一模一样（{time}），分不出谁新——看正文自己决断
 - dream.conflict.rule: 判据：同一主题 + 数字/版本不一样 + 既不是重复也不是摘要与全文。措辞不同而数字一致的**不算**冲突（那是复述）；归档的那条也不报（归档本身就是处置）。改完库之后，被改的那条要留下能说明「为什么这么定」的痕迹。
 - dream.plan.conflicts: 另有 {n} 对疑似冲突（同一主题写了彼此不同的数字/版本，清单里点名了）。
+- dream.plan.grew: 【这一轮净增了 {chars} 字 / {rows} 条】——整理不是越整理越大；新增应该有对应的合并、压短或归档，净增说明这一轮只做了加法。
+- dream.plan.shrunk: 【这一轮净减 {chars} 字 / {rows} 条】——这是整理的正常形状：同量的结论用更少的字写下来。
 - dream.chain.title: 【链断了 {n} 条】（这些条目的正文写着「已被取代：<id8>」，可那个接手者现在不在库里、或者前 8 位撞了一堆认不出是谁——上面几块比的是正文像不像，这种断法比不出来）：
 - dream.chain.absent: 写着被 {who} 接手（{day}），可那条现在不在库里（被删了或搬走了）——这条要么本身就是现在的结论（改回 active），要么带 supersedes 重写一次，让新条目接手它。
 - dream.chain.ambiguous: 写着被 {who} 接手（{day}），可这个前缀在库里有 {hits} 条（同一秒写入的前 8 位必然相同）——按开头「{head}」自己去核对是谁，别照着前缀改错人。

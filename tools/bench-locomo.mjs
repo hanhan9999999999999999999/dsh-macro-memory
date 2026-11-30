@@ -1,0 +1,661 @@
+#!/usr/bin/env node
+/**
+ * bench-locomo.mjs —— 英文独立量尺（不进 check-all：需要外部数据集，仓库里没有）。
+ *
+ * 为什么要有它：仓库里所有「检索变准了」的读数都来自自建 660 条中文语料（`E:\Temp\cmp\corpus.json`），
+ * 那套语料是这个插件自己的开发史——在同一套语料上调参、再用它证明提升，天然有「尺子过拟合」的风险。
+ * 这把尺子用的是外部英文数据（LoCoMo `locomo10.json`，Snap Research 公开集），零 LLM、零网络：
+ * 每条对话轮当一条记忆，官方 `evidence`（`D1:3` 这种 dia_id）当金标，量 hit@k / recall@k / MRR。
+ *
+ * 口径（说清楚，别和 `docs/EVAL-CLAIMS.md` A2 的 0.7546 混着引用）：
+ *   - 这里是**原始对话行当记忆**（每条一轮话），不是 A2 的「ingestion 抽出来的记忆条目」；
+ *     语料不同，绝对值不可比，只用来做同一套语料上的 A/B（改前 / 改后同尺）。
+ *   - 排序走 `Meow.search`（基础路径，`bandKeep: false`，`k` 由 `--k` 给），不吃 `searchAdaptive`，
+ *     因为这里量的是词面/排序本身，不是自适应 idf 的规模闸门。
+ *   - `category 5`（adversarial，答案不在对话里）按官方口径剔除。
+ *
+ * 用法：
+ *   node tools/bench-locomo.mjs --data=E:\Temp\omni\OmniMemEval-main\data\locomo\locomo10.json
+ *   node tools/bench-locomo.mjs --data=... --k=20 --json
+ *   node tools/bench-locomo.mjs --data=... --limit=200 --verbose   # 抽样快跑 / 逐题看漏在哪
+ *   node tools/bench-locomo.mjs --data=... --curve                 # 加跑九维加层（见下）
+ *   node tools/bench-locomo.mjs --data=... --dump-hard=<out.json>  # 导出恒失败题
+ *
+ * 输出：一行总计 + 按 category / 按金标条数的分档；`--json` 给机器读的版本（贴进 REPORT 用）。
+ *
+ * ── v2 九维加层（2026-11-27）──────────────────────────────────────────────
+ * 六个老读数默认逐位不变，新维度用 `--curve` 打开（或 `--json` 时全带）。九个维度：
+ *   1. 空位浪费 wasteRate    —— `retrieved < k` 的位没填满。只算 `< k`（**不看 `> k` 溢出**）；
+ *   2. 溢出 overflowRate     —— `retrieved > k` 交了比 k 多（v1 的 `hit@k` 只按名次截断，不受影响）；
+ *   3. 首命中桶 firstRank    —— `#1` / `#2-5` / `#6-(k-1)` / `未中` 四桶，数之和恒等于 n；
+ *   4. k 曲线曲线 kCurve     —— k ∈ {1,5,10,20,50} 的 hit；
+ *   5. 时间切片 slice        —— 最早一条金标所在 session / 总会话数，三档 `early/mid/late`；
+ *   6. 跨 session 题 crossSession —— 金标落在 ≥2 个 session 的题，hit 与 recall 分开报；
+ *   7. 跳数分层 hops         —— 金标条数 1 / 2 / 3+，hit 与「全命中」分开报；
+ *   8. gold2+ 全命中 allHit  —— 多条金标全部进前 k 的比例（与 hit 的差距就是「凑齐能力」）；
+ *   9. cat5 空手率           —— `--dump-hard` 之外单独跑 cat5，报空手率与平均取回（默认不跑，`--cat5` 打开）。
+ *
+ * 口径铁律：
+ *   - `k`（评测截止位）与 `depth`（向引擎要多少条）**是两个参数**，默认相等。
+ *     `depth !== k` 时依赖取回条数的读数（`recall@k` / `平均取回` / `空位浪费` / `溢出`）
+ *     **行首加 `(诊断口径)`**，因为「交了 50 条所以前 20 位凑得多」不等于引擎变好。
+ *   - `wasteRate` 与 `overflowRate` 分开记，不合成一个可能为负的「浪费率」。
+ *   - 默认不加层 = v1 逐位相同；只有显式 `--curve` / `--depth` / `--cat5` 才改口径。
+ */
+import { readFileSync, existsSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { createRequire } from 'node:module'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+
+const require = createRequire(import.meta.url)
+const here = fileURLToPath(new URL('.', import.meta.url))
+const ENGINE = here + '../vendor/meow-memory/lib/index.js'
+const Meow = require(ENGINE)
+// [R0 · §4.7] dense 口径标记：bench 走同步 `search`（纯词法），线上走 `searchHybrid`（dense 兜底）。
+// 未就绪时读数必须自己能说清「这是纯词法」，否则读的人会以为量的是线上那条路。
+let DENSE_STATE = 'unknown'
+try {
+  DENSE_STATE = String((await Meow.denseStatus())?.state ?? 'unknown')
+} catch {
+  DENSE_STATE = 'unknown'
+}
+
+const args = process.argv.slice(2)
+const flag = (name, dflt) => {
+  const hit = args.find((a) => a === `--${name}` || a.startsWith(`--${name}=`))
+  if (!hit) return dflt
+  const eq = hit.indexOf('=')
+  return eq < 0 ? true : hit.slice(eq + 1)
+}
+const DATA = flag('data', '')
+const K = Number(flag('k', 20))
+const DEPTH = Number(flag('depth', K))
+const LIMIT = Number(flag('limit', 0))
+const JSON_OUT = flag('json', false) === true
+const VERBOSE = flag('verbose', false) === true
+const CURVE = flag('curve', false) === true
+const CAT5 = flag('cat5', false) === true
+const DUMP_HARD = flag('dump-hard', '')
+// [rerank 0.21.0 · F56] 重排通道的评测接线：`--rerank=on` 打开真通道（真模型 + 真 provider），
+// `--rerank-model=DIR` 给模型目录，`--rerank-require=DIR` 给装着 onnxruntime-node 的目录，
+// `--rerank-weight=N` 覆盖引擎默认 0.25。
+// 口径是**两遍法**：先用默认 opts 取一遍序，把前 `--rerank-pool` 条交给插件侧 provider 打分，
+// 再带着 `rerankScores` 重跑一次 `Meow.search` —— 与工具层 `memory_search` 的
+// 「取回 → 打分 → crossRerank → 重排」是同一段引擎代码，不是复刻。
+// 不给 `--rerank` 时一个字段都不传 —— 读数必须与引入重排之前逐位相同（这是「默认关」的证据）。
+const RERANK = flag('rerank', 'off') === 'on'
+const RERANK_MODEL = String(flag('rerank-model', ''))
+const RERANK_REQUIRE = String(flag('rerank-require', ''))
+const RERANK_WEIGHT = Number(flag('rerank-weight', NaN))
+const RERANK_POOL = Number(flag('rerank-pool', 100))
+// [R0 · §4.2] `--rpool=N`：真正的「深取回、浅输出」。第一遍取 N 条、只把这 N 条交给 rerank，
+// 第二遍用 `k=K` 输出——这样 `--rpool=100` 量的才是「重排 100 条候选、只留 20 条」，
+// 而不是旧行为（第一遍就只有 K 条，rerank 永远只看得到 20 条）。
+const RPOOL = Number(flag('rpool', NaN))
+let rerankProvider = null
+if (RERANK) {
+  const { createRerank } = await import(new URL('../lib/rerank/provider.js', import.meta.url).href)
+  const rr = createRerank({
+    modelDir: RERANK_MODEL || undefined,
+    weight: Number.isFinite(RERANK_WEIGHT) ? RERANK_WEIGHT : undefined,
+    requireFrom: RERANK_REQUIRE
+      ? pathToFileURL(join(RERANK_REQUIRE, 'package.json')).href
+      : import.meta.url,
+    memoryHome: join(tmpdir(), 'dsh-bench-rerank'),
+    log: (m) => console.log(m),
+    warn: (m) => console.warn(m),
+  })
+  rerankProvider = rr.provider
+  console.log(`[rerank] ${RERANK_MODEL || rr.modelDir} weight=${rr.status().weight} pool=${RERANK_POOL}`)
+}
+// [macro-memory 0.17.0 · W3] 两个回滚面的量化开关。计划 §1.4 明令「两档各跑一次、差值同框记进
+// docs/EVAL-CLAIMS.md，不许只报开着那一档」——所以这两个参数必须存在，且默认值就是出厂默认值。
+//   --expose=on|off  → `bandExpose`（默认 on）
+//   --guard=on|off   → `emptyGuard`（默认 off）
+// 口径：两者都作用在下面那一行顺序路 `Meow.search(...)` 上（`search` 读 `opts.expose` 与
+// `opts.emptyGuard`，与工具层 `memory_search` 是同一段代码）。`bandKeep: false` 固定不变，
+// 所以「档位」这一档只影响 `_bandOut` 与回执字段，不影响排序——这正是两档必须逐位相同的理由。
+const ONOFF = (name, dflt) => {
+  const v = flag(name, dflt)
+  if (v === 'on') return true
+  if (v === 'off') return false
+  console.error(`--${name} 只认 on / off，收到：${JSON.stringify(v)}`)
+  process.exit(2)
+}
+const EXPOSE = ONOFF('expose', 'on')
+const GUARD = ONOFF('guard', 'off')
+// [macro-fusion 0.19.0 · F48] 第二跳发起器的回滚面：`--hop2=on|off`（默认 on）。关掉时 `Meow.search`
+// 收到 `hop2: false`，候选池也不放宽（逐位退回 F46 那一版）。这是「能退回去」的唯一证据。
+const HOP2 = ONOFF('hop2', 'on')
+// [macro-memory 0.19.0 · W5 F4] 否定识别的第三个回滚面：`--negation=on|off`（默认 on）。
+// 口径与上面两个一样——作用在 `Meow.search(...)` 这一行上，判据与工具层共用
+// `applyNegationDamp`（`search` 读 `opts.negation`）。计划 §2 F4 要求「改动前后各一档、差值同框」，
+// 所以这个参数必须存在，且默认值就是出厂默认值。
+const NEGATION = ONOFF('negation', 'on')
+// [macro-fusion 0.19.0 · F25] 陈述句先验的回滚面：`--statement=on|off`（默认 on）。
+// 关掉时 `Meow.search` 收到 `statementW: 1`，逐位退回 F23 那一版（顺序与读数都不变）。
+const STATEMENT = ONOFF('statement', 'on')
+// [macro-fusion 0.19.0 · F26] 罕见词/相邻词重排的回滚面：`--prox=on|off`（默认 on）。关掉时
+// `Meow.search` 收到 `prox: false`，逐位退回 F25 那一版——这一档是「能退回去」的唯一证据。
+const PROX = ONOFF('prox', 'on')
+// [macro-fusion 0.19.0 · F28] 顺序意图先验的回滚面：`--order=on|off`（默认 on）。关掉时
+// `Meow.search` 收到 `order: false`，逐位退回 F26 那一版。
+const ORDER = ONOFF('order', 'on')
+// [macro-fusion 0.19.0 · F30] 枚举意图先验的回滚面：`--enum=on|off`（默认 on）。闸认的是中文
+// 枚举词（哪些/分别/各），LoCoMo 的问句是英文，两档本应逐位相同——这条开关就是用来量
+// 「本应」到底成不成立。
+const ENUM = ONOFF('enum', 'on')
+// [macro-fusion 0.19.0 · F53] P1 留一审计的三个回滚面（默认 on）。F52 之前这三道先验只能靠
+// 数值旋钮间接关（relW:0 / causalW:0 / versionRefW:0），量不清「关掉它」与「权重调小」的差别；
+// 硬关到位后每道先验都能单独摘掉，逐道跑一次就能读出各自的边际贡献。
+const REL_TIME = ONOFF('rel-time', 'on')
+const CAUSAL = ONOFF('causal', 'on')
+const VER_REF = ONOFF('version-ref', 'on')
+// F26 三根旋钮（只给网格用，出厂值就在引擎常量里）：0 表示这一项不参与。
+const PROX_RARE = Number(flag('prox-rare', NaN))
+const PROX_ADJ = Number(flag('prox-adj', NaN))
+const PROX_DF = Number(flag('prox-df', NaN))
+// F26a 融合池保底深度（出厂 80）：`--pool=40` 逐位退回 F25 那一版（池深 40）。
+const POOL = Number(flag('pool', NaN))
+// [macro-memory 0.19.0 · W5 F5] 会话上下文两段式的回滚面：`--context=on|off`（默认 on）。
+// 关掉时 `Meow.search` 走单段路，与 0.19.0 之前的读数逐位相同——这条是「能退回去」的唯一证据。
+// `--context-window=N` 只给实验用（默认 4，跟出厂的 `contextWindow` 一致；F45 起由 2 调到 4）。
+const CONTEXT = ONOFF('context', 'on')
+const CONTEXT_WINDOW = Number(flag('context-window', 4))
+// F49 配对检验的原料出口：`--rows=<out.json>` 把逐题命中 id 落盘（默认空 = 不写、行为不变）。
+// 有了逐题行，`tools/bench-fold.mjs` 才能在**同一批题**上算配对的赢/输（McNemar），
+// 而不是拿「两次总分之差」当证据——总分把 1,531 题压成一个数，噪声约 1.1pp 就埋在里头。
+const ROWS_OUT = String(flag('rows', ''))
+// [macro-fusion 0.20.0 · F55] 绝对日期锚的评测面：`--date-anchor=off` 关掉（老口径），
+// `--date-anchor-w=N` 覆盖权重。LoCoMo 的对话轮本身没有时间戳，这里按 `session_N_date_time`
+// 给每轮挂上「那天中午」——同一会话同一天，正是这条先验要认的东西。
+const DATE_ANCHOR = ONOFF('date-anchor', 'on')
+const DATE_ANCHOR_W = Number(flag('date-anchor-w', NaN))
+const DIAG = DEPTH !== K
+
+if (!DATA || !existsSync(DATA)) {
+  console.error('需要数据集：node tools/bench-locomo.mjs --data=<locomo10.json>')
+  console.error('  数据集从 OmniMemEval 仓库拿（data/locomo/locomo10.json），本仓不内置。')
+  process.exit(2)
+}
+if (DIAG) {
+  console.error(
+    `(诊断口径) depth=${DEPTH} ≠ k=${K}：recall@k / 平均取回 / 空位浪费 / 溢出 这四个读数不可与 k=depth 的读数互比。`,
+  )
+}
+
+const raw = readFileSync(DATA, 'utf8')
+const dataSha = createHash('sha256').update(raw).digest('hex').slice(0, 12)
+const data = JSON.parse(raw)
+
+/** 一条对话轮 → 一条记忆。`title` 留空，`keywords` 留空：这里量的是正文的词面。
+ *  [F55] 顺带把 `session_N_date_time`（形如 `1:56 pm on 8 May, 2023`）解析成本地时间戳挂在
+ *  `updated_at` 上：绝对日期锚要的就是「这条属于哪一天」。解析不出来的会话不挂时间戳，
+ *  那条先验对它们恒空转（与没有时间戳的老库同一行为）。 */
+const MONTHS = { january: 0, february: 1, march: 2, april: 3, may: 4, june: 5, july: 6, august: 7, september: 8, october: 9, november: 10, december: 11 }
+const sessionStamp = (conv, key) => {
+  const raw = String(conv[`${key}_date_time`] ?? '')
+  const m = /(\d{1,2})\s+([A-Za-z]+),?\s*(\d{4})/.exec(raw)
+  if (!m) return 0
+  const mo = MONTHS[m[2].toLowerCase()]
+  if (mo === undefined) return 0
+  return new Date(Number(m[3]), mo, Number(m[1]), 12, 0, 0).getTime()
+}
+// [R2 · 2026-11-29] 窗口粒度开关：`--win=1` 是原行为（逐位一致），`--win=3` = 前后各一轮拼进同一条文档。
+const WIN = Number(flag('win', 1))
+// [R3 · 2026-11-29] 软上下文：内容不动（返回的仍是单轮），只把前后各 N 轮的**原文**挂进
+// `keywords`——引擎把 keywords 拼进词频与 rerank 的 hay，于是「问题词在邻居轮里、答案在本轮」
+// 这类中文多轮题能匹配上。这是 R2「块粒度」的替代形态：块给召回，轮给展示。
+const SOFTCTX = Number(flag('softctx', 0))
+// [R4 · 2026-11-29] 疑问词剥离：中文问句里的「几点/什么/多少/为什么」是**提问格式**，
+// 不是记忆里会出现的内容（金标写的是「十二点半睡」，不会写「几点睡」）。剥掉它们，
+// 让 query 落回真正承载语义的那几个词。参数是正则源串，空 = 不剥（默认，逐位不变）。
+const STRIP_Q = String(flag('strip-q', ''))
+const STRIP_RE = STRIP_Q ? new RegExp(STRIP_Q, 'gi') : null
+const DENSE_MODE = flag('dense', '') !== ''
+const DENSE_ALL = flag('dense-all', '') !== ''
+const RESCUE_MAX = Number(flag('rescue-max', NaN))
+const RESCUE_COS = Number(flag('rescue-cos', NaN))
+const RESCUE_COVER = Number(flag('rescue-cover', NaN))
+const qtext = (q) => {
+  const s = String(q.question ?? '')
+  if (!STRIP_RE) return s
+  return s.replace(STRIP_RE, ' ').replace(/\s+/g, ' ').trim()
+}
+const turnsOf = (sample) => {
+  const out = []
+  const conv = sample.conversation ?? {}
+  for (const key of Object.keys(conv)) {
+    if (!/^session_\d+$/.test(key)) continue
+    const ts = sessionStamp(conv, key)
+    const arr = conv[key] ?? []
+    for (let i = 0; i < arr.length; i += 1) {
+      const t = arr[i]
+      // [R2 · 2026-11-29] 单轮切片是多跳题接不上的直接原因：两条证据分属两个 dia_id，一次检索只命得中一条。
+      // 先把同 session 的前后邻居拼进同一条文档，量「块粒度值多少」；`--win=1` 时逐字节与旧行为一致。
+      const content =
+        WIN > 1
+          ? arr
+              .slice(Math.max(0, i - (WIN - 1)), Math.min(arr.length, i + WIN))
+              .map((x) => `${x.speaker}: ${x.text}`)
+              .join(' ')
+          : `${t.speaker}: ${t.text}`
+      const row = { id: t.dia_id, title: '', content, keywords: [], session: key }
+      if (SOFTCTX > 0) {
+        const lo = Math.max(0, i - SOFTCTX)
+        const hi = Math.min(arr.length, i + SOFTCTX + 1)
+        const kw = []
+        for (let j = lo; j < hi; j += 1) if (j !== i) kw.push(arr[j].text)
+        row.keywords = kw
+      }
+      if (ts > 0) row.updated_at = ts
+      out.push(row)
+    }
+  }
+  return out
+}
+const rankOf = (hits, id) => {
+  for (let i = 0; i < hits.length; i += 1) if (hits[i].id === id) return i
+  return -1
+}
+const pct = (n, d) => (d > 0 ? n / d : 0)
+const f4 = (x) => x.toFixed(4)
+
+// [R0 · 2026-11-29] hit@3：hit@1 与 hit@5 之间那 1pp 差距到底是多少题，只有 hit@3 能回答；
+// 延迟单独收一份样本（只计引擎本体那一次，不算 rerank 的第二遍）。
+const latMs = []
+const ks = [1, 3, 5, 10, K].filter((k, i, a) => k > 0 && a.indexOf(k) === i).sort((a, b) => a - b)
+const agg = {
+  n: 0,
+  docs: 0,
+  hit: Object.fromEntries(ks.map((k) => [k, 0])),
+  mrr: 0,
+  recall: 0,
+  retrieved: 0,
+  empty: 0,
+  // v2 加层
+  waste: 0,
+  overflow: 0,
+  firstRank: { 1: 0, '2-5': 0, '6-k': 0, miss: 0 },
+  kCurve: {},
+  slice: { early: { n: 0, hit: 0, rec: 0 }, mid: { n: 0, hit: 0, rec: 0 }, late: { n: 0, hit: 0, rec: 0 } },
+  cross: { n: 0, hit: 0, rec: 0 },
+  single: { n: 0, hit: 0, rec: 0 },
+  hops: { h1: { n: 0, hit: 0, all: 0 }, h2: { n: 0, hit: 0, all: 0 }, h3: { n: 0, hit: 0, all: 0 } },
+  allHit: 0,
+}
+// [R0 · 2026-11-29] 分类号 → 官方名字。CHANGELOG 里裸写「cat3」指的是哪一批，必须靠这张表钉死：
+// LoCoMo 官方 cat1=multi-hop / cat2=temporal / cat3=open-domain / cat4=single-hop / cat5=adversarial。
+const CAT_NAME = { 1: 'multi-hop', 2: 'temporal', 3: 'open-domain', 4: 'single-hop', 5: 'adversarial' }
+const catLabel = (c) => {
+  const n = Number(String(c).replace(/^cat/, ''))
+  return Number.isFinite(n) && CAT_NAME[n] ? `${c}·${CAT_NAME[n]}` : c
+}
+const skippedByCat = new Map()
+const byCat = new Map()
+const byGold = new Map()
+const bySize = new Map()
+const curveKs = [1, 5, 10, 20, 50].filter((k) => k > 0)
+const CURVE_KS = [...new Set([...curveKs, K])].sort((a, b) => a - b)
+for (const k of CURVE_KS) agg.kCurve[k] = 0
+
+const hardCases = []
+// F49：逐题行（默认空数组、不写文件）。`s` 是对话序号——配对检验按 `s % folds` 切折。
+const rowsOut = []
+let sampleSeen = 0
+for (const sample of data) {
+  const si = sampleSeen
+  const docs = turnsOf(sample)
+// [2026-11-29 实测] rerank 的配对文本只有 content（`lib/rerank/provider.js:33` textOf），
+// 所以 keywords 只影响召回、不影响精排——不需要额外开关去「让精排只看轮」。
+// [2026-11-29] bench 把 docs 直接传进引擎，绕过了插件的写入路径，所以向量一条都没编过
+// （denseRank 只对「已有向量」的条目算余弦，见引擎 :15006/:15011）。要量稠密，先显式预热一次。
+if (DENSE_MODE) {
+  const warm = await Meow.denseWarm(docs, {})
+  const st = Meow.denseStatus()
+  DENSE_STATE = st.state
+  console.log(`[dense] warm state=${warm.state} embedded=${warm.embedded} cached=${warm.cached} model=${st.model} dim=${st.dim}`)
+}
+// 所以 keywords 只影响召回、不影响精排 —— 不需要额外开关去「让精排只看轮」。
+
+  agg.docs += docs.length
+  const goldIds = new Set(docs.map((d) => d.id))
+  const sidOf = new Map(docs.map((d) => [d.id, d.session]))
+  const allSessionNos = Object.keys(sample.conversation ?? {})
+    .filter((key) => /^session_\d+$/.test(key))
+    .map((key) => Number(key.slice('session_'.length)))
+  const maxSess = allSessionNos.length > 0 ? Math.max(...allSessionNos) : 0
+  const rows = (sample.qa ?? []).filter((q) => (CAT5 ? Number(q.category) === 5 : Number(q.category) !== 5))
+  for (const q of rows) {
+    if (LIMIT > 0 && agg.n >= LIMIT) break
+    let gold
+    let goldAll
+    if (CAT5) {
+      // cat5 没有可解析证据：整题参与「空手率」统计，不参与 hit
+      gold = []
+      goldAll = []
+    } else {
+      goldAll = [...new Set((q.evidence ?? []).filter((e) => goldIds.has(e)))]
+      if (goldAll.length === 0) {
+        // 证据里的 dia_id 在 turnsOf 构造的 docs 里找不到 → 这道题没有可判定的金标，必须记账，
+        // 否则读者只会看到「1,531 问」而不知道官方是 1,540（cat3 少 7、cat1/cat2 各少 1）。
+        const sk = `cat${q.category ?? '?'}`
+        skippedByCat.set(sk, (skippedByCat.get(sk) ?? 0) + 1)
+        continue
+      }
+      gold = goldAll
+    }
+    const FIRST_K = Number.isFinite(RPOOL) ? Math.max(RPOOL, K) : Math.max(DEPTH, 1)
+    const SEARCH_OPTS = { k: FIRST_K, bandKeep: false, expose: EXPOSE, emptyGuard: GUARD, negation: NEGATION, context: CONTEXT, contextWindow: CONTEXT_WINDOW, statement: STATEMENT ? undefined : false, prox: PROX ? undefined : false, order: ORDER ? undefined : false, enum: ENUM ? undefined : false,
+      relTime: REL_TIME ? undefined : false, causal: CAUSAL ? undefined : false, versionRef: VER_REF ? undefined : false,
+      // [macro-fusion 0.20.0 · F55] 绝对日期锚的回滚面与权重覆盖。
+      dateAnchor: DATE_ANCHOR ? undefined : false,
+      dateAnchorW: Number.isFinite(DATE_ANCHOR_W) ? DATE_ANCHOR_W : undefined,
+  proxRareW: Number.isFinite(PROX_RARE) ? PROX_RARE : undefined,
+  proxAdjW: Number.isFinite(PROX_ADJ) ? PROX_ADJ : undefined,
+  proxDf: Number.isFinite(PROX_DF) ? PROX_DF : undefined,
+  contextDeep: Number.isFinite(POOL) ? POOL : undefined,
+  hop2: HOP2,
+  denseAll: DENSE_ALL,
+  // [2026-11-29] 稠密兜底的三道门槛本来就是 opts 可覆盖的（引擎 :15266 / :15187 / :15188），
+  // 这里只是把旋钮接出来——量「救命」改成「补位」值不值得。
+  ...(Number.isFinite(RESCUE_MAX) ? { rescueMax: RESCUE_MAX } : {}),
+  ...(Number.isFinite(RESCUE_COS) ? { rescueCos: RESCUE_COS } : {}),
+  ...(Number.isFinite(RESCUE_COVER) ? { rescueCover: RESCUE_COVER } : {}),
+}
+    const __t0 = performance.now()
+    let hits = DENSE_MODE ? await Meow.searchHybrid(qtext(q), docs, SEARCH_OPTS) : Meow.search(qtext(q), docs, SEARCH_OPTS)
+    latMs.push(performance.now() - __t0)
+    // [rerank 0.21.0 · F56] 两遍法：第一遍取序 → 只把前 RERANK_POOL 条交给真 provider 打分 →
+    // 带着分数重跑一次（引擎在尾部 crossRerank 里按批内 min-max 加 `w·top`）。
+    if (RERANK && hits.length > 1) {
+      const pool = hits.slice(0, Math.max(2, Number.isFinite(RPOOL) ? RPOOL : RERANK_POOL))
+      const got = await rerankProvider({ query: qtext(q), docs, hits: pool })
+      if (got && got.scores && got.scores.size > 0) {
+        const second = { ...SEARCH_OPTS, k: Number.isFinite(RPOOL) ? K : FIRST_K, rerank: true, rerankWeight: got.weight, rerankScores: got.scores }
+        hits = DENSE_MODE ? await Meow.searchHybrid(qtext(q), docs, second) : Meow.search(qtext(q), docs, second)
+      }
+    }
+    let best = -1
+    for (const g of gold) {
+      const r = rankOf(hits, g)
+      if (r >= 0 && (best < 0 || r < best)) best = r
+    }
+    agg.n += 1
+    agg.retrieved += hits.length
+    if (hits.length === 0) agg.empty += 1
+
+    // 九维：空位浪费 / 溢出（两个方向分开）
+    if (hits.length < K) agg.waste += (K - hits.length) / K
+    if (hits.length > K) agg.overflow += (hits.length - K) / K
+
+    // 九维：首命中四桶
+    if (best === 0) agg.firstRank[1] += 1
+    else if (best > 0 && best < 5) agg.firstRank['2-5'] += 1
+    else if (best >= 5 && best < K) agg.firstRank['6-k'] += 1
+    else agg.firstRank.miss += 1
+
+    // 九维：k 曲线（用同一批 hits 按名次截断，不再多跑一遍引擎）
+    for (const ck of CURVE_KS) if (best >= 0 && best < ck) agg.kCurve[ck] += 1
+
+    for (const k of ks) if (best >= 0 && best < k) agg.hit[k] += 1
+    if (best >= 0) {
+      agg.mrr += 1 / (best + 1)
+      agg.recall += 1 / gold.length
+    }
+
+    // 九维：多条金标「全命中」
+    if (gold.length > 0) {
+      const allIn = gold.every((g) => {
+        const r = rankOf(hits, g)
+        return r >= 0 && r < K
+      })
+      if (allIn) agg.allHit += 1
+    }
+
+    // 九维：跳数分层（按金标条数）
+    if (gold.length > 0) {
+      const hk = gold.length === 1 ? 'h1' : gold.length === 2 ? 'h2' : 'h3'
+      agg.hops[hk].n += 1
+      if (best >= 0 && best < K) agg.hops[hk].hit += 1
+      const allIn = gold.every((g) => {
+        const r = rankOf(hits, g)
+        return r >= 0 && r < K
+      })
+      if (allIn) agg.hops[hk].all += 1
+    }
+
+    // 九维：跨 session + 时间切片（金标最早出现在第几个 session）
+    if (gold.length > 0) {
+      const sessSet = new Set(gold.map((g) => sidOf.get(g)))
+      const recVal = best >= 0 ? 1 / gold.length : 0
+      if (sessSet.size > 1) {
+        agg.cross.n += 1
+        if (best >= 0 && best < K) agg.cross.hit += 1
+        agg.cross.rec += recVal
+      } else {
+        agg.single.n += 1
+        if (best >= 0 && best < K) agg.single.hit += 1
+        agg.single.rec += recVal
+      }
+      const earliest = Math.min(...gold.map((g) => Number(String(sidOf.get(g)).slice('session_'.length))))
+      const pos = maxSess > 0 ? (earliest - 1) / maxSess : 0
+      const band = pos < 1 / 3 ? 'early' : pos < 2 / 3 ? 'mid' : 'late'
+      agg.slice[band].n += 1
+      if (best >= 0 && best < K) agg.slice[band].hit += 1
+      agg.slice[band].rec += recVal
+    }
+
+    const cat = `cat${q.category ?? '?'}`
+    const a = byCat.get(cat) ?? { n: 0, hitK: 0, hit1: 0 }
+    a.n += 1
+    if (best === 0) a.hit1 += 1
+    if (best >= 0 && best < K) a.hitK += 1
+    byCat.set(cat, a)
+    const gk = gold.length > 1 ? 'gold2+' : 'gold1'
+    const g = byGold.get(gk) ?? { n: 0, hitK: 0, recall: 0 }
+    g.n += 1
+    if (best >= 0 && best < K) g.hitK += 1
+    if (best >= 0) g.recall += 1 / gold.length
+    byGold.set(gk, g)
+    const sizeKey = docs.length > 400 ? 'docs>400' : docs.length > 200 ? 'docs201-400' : 'docs<=200'
+    const s = bySize.get(sizeKey) ?? { n: 0, hitK: 0 }
+    s.n += 1
+    if (best >= 0 && best < K) s.hitK += 1
+    bySize.set(sizeKey, s)
+    if (VERBOSE && !CAT5 && best !== 0) console.log(`  ${best < 0 ? '未命中' : '#' + (best + 1)}  ${q.question}`)
+    if (ROWS_OUT) {
+      rowsOut.push({
+        s: si,
+        q: String(q.question ?? ''),
+        c: Number(q.category ?? 0),
+        rank: best,
+        gold: gold ?? [],
+        ids: hits.map((h) => h.id),
+        scores: hits.map((h) => (Number.isFinite(h.score) ? Number(h.score.toFixed(6)) : null)),
+      })
+    }
+    if (DUMP_HARD && !CAT5 && best < 0) {
+      hardCases.push({
+        sample: sample.sample_id,
+        question: q.question,
+        category: q.category,
+        gold_dia_ids: gold,
+        answer: q.answer,
+      })
+    }
+  }
+  sampleSeen += 1
+  if (LIMIT > 0 && agg.n >= LIMIT) break
+}
+
+const N = agg.n
+const withCurve = CURVE || JSON_OUT || CAT5
+const result = {
+  tool: 'bench-locomo',
+  version: 2,
+  dataset: { path: DATA, sha256_12: dataSha, samples: sampleSeen, docs: agg.docs },
+  params: { k: K, depth: DEPTH, diagnosticGauge: DIAG, cat5: CAT5 },
+  total: {
+    n: N,
+    hitAt: Object.fromEntries(ks.map((k) => [k, Number(f4(pct(agg.hit[k], N)))])),
+    mrr: Number(f4(pct(agg.mrr, N))),
+    [`recallAt${K}`]: Number(f4(pct(agg.recall, N))),
+    avgRetrieved: Number(pct(agg.retrieved, N).toFixed(2)),
+    emptyRate: Number(f4(pct(agg.empty, N))),
+  },
+  latency: (() => {
+    const s = [...latMs].sort((a, b) => a - b)
+    const qp = (p) => (s.length ? Number(s[Math.min(s.length - 1, Math.floor(p * s.length))].toFixed(2)) : null)
+    return { n: s.length, p50: qp(0.5), p95: qp(0.95), max: s.length ? Number(s[s.length - 1].toFixed(2)) : null }
+  })(),
+  byCategory: Object.fromEntries(
+    [...byCat].sort().map(([c, a]) => [
+      c,
+      { n: a.n, hitAt1: Number(f4(pct(a.hit1, a.n))), [`hitAt${K}`]: Number(f4(pct(a.hitK, a.n))) },
+    ]),
+  ),
+  byGoldCount: Object.fromEntries(
+    [...byGold].sort().map(([c, a]) => [
+      c,
+      { n: a.n, [`hitAt${K}`]: Number(f4(pct(a.hitK, a.n))), [`recallAt${K}`]: Number(f4(pct(a.recall, a.n))) },
+    ]),
+  ),
+  byCorpusSize: Object.fromEntries(
+    [...bySize].sort().map(([c, a]) => [c, { n: a.n, [`hitAt${K}`]: Number(f4(pct(a.hitK, a.n))) }]),
+  ),
+  nineDims: withCurve
+    ? {
+        wasteRate: Number(f4(pct(agg.waste, N))),
+        overflowRate: Number(f4(pct(agg.overflow, N))),
+        firstRank: {
+          '1': agg.firstRank[1],
+          '2-5': agg.firstRank['2-5'],
+          '6-k': agg.firstRank['6-k'],
+          miss: agg.firstRank.miss,
+          sumCheck: agg.firstRank[1] + agg.firstRank['2-5'] + agg.firstRank['6-k'] + agg.firstRank.miss,
+        },
+        kCurve: Object.fromEntries(CURVE_KS.map((k) => [k, Number(f4(pct(agg.kCurve[k], N)))])),
+        slice: Object.fromEntries(
+          ['early', 'mid', 'late'].map((b) => [
+            b,
+            {
+              n: agg.slice[b].n,
+              hitAtK: Number(f4(pct(agg.slice[b].hit, agg.slice[b].n))),
+              [`recallAt${K}`]: Number(f4(pct(agg.slice[b].rec, agg.slice[b].n))),
+            },
+          ]),
+        ),
+        crossSession: {
+          n: agg.cross.n,
+          hitAtK: Number(f4(pct(agg.cross.hit, agg.cross.n))),
+          [`recallAt${K}`]: Number(f4(pct(agg.cross.rec, agg.cross.n))),
+          singleN: agg.single.n,
+          singleHitAtK: Number(f4(pct(agg.single.hit, agg.single.n))),
+          [`singleRecallAt${K}`]: Number(f4(pct(agg.single.rec, agg.single.n))),
+        },
+        hops: Object.fromEntries(
+          ['h1', 'h2', 'h3'].map((h) => [
+            h,
+            {
+              n: agg.hops[h].n,
+              hitAtK: Number(f4(pct(agg.hops[h].hit, agg.hops[h].n))),
+              allHitAtK: Number(f4(pct(agg.hops[h].all, agg.hops[h].n))),
+            },
+          ]),
+        ),
+        allHitAtK: Number(f4(pct(agg.allHit, N))),
+      }
+    : undefined,
+}
+
+if (DUMP_HARD && hardCases.length > 0) {
+  writeFileSync(
+    String(DUMP_HARD),
+    JSON.stringify(
+      {
+        tool: 'bench-locomo',
+        exportedAt: new Date().toISOString(),
+        datasetSha: dataSha,
+        k: K,
+        engine: readFileSync(here + '../package.json', 'utf8').match(/"version"\s*:\s*"([^"]+)"/)?.[1] ?? '?',
+        note: '某一刻的恒失败快照，不是事实来源；引擎一改就可能腐坏，用同一条命令重新生成。',
+        count: hardCases.length,
+        cases: hardCases,
+      },
+      null,
+      2,
+    ),
+  )
+  console.error(`已导出 ${hardCases.length} 道恒失败题 → ${DUMP_HARD}`)
+}
+
+if (ROWS_OUT) {
+  writeFileSync(
+    String(ROWS_OUT),
+    JSON.stringify(
+      {
+        tool: 'bench-locomo-rows',
+        version: 1,
+        datasetSha: dataSha,
+        k: K,
+        params: { hop2: HOP2, context: CONTEXT, contextWindow: CONTEXT_WINDOW },
+        n: rowsOut.length,
+        rows: rowsOut,
+      },
+    ),
+  )
+  console.error(`已写出 ${rowsOut.length} 条逐题行 → ${ROWS_OUT}`)
+}
+
+if (JSON_OUT) {
+  console.log(JSON.stringify(result, null, 2))
+} else {
+  const t = result.total
+  const pre = DIAG ? '(诊断口径) ' : ''
+  console.log(
+    `数据集 ${dataSha} · ${sampleSeen} 段对话 / ${agg.docs} 条对话轮 / ${N} 问（剔 cat5${CAT5 ? '；本次只跑 cat5' : ''}）· k=${K}${DIAG ? ` depth=${DEPTH} deep=${Math.max(DEPTH * 2, 80)}` : ''} · negation=${NEGATION ? 'on' : 'off'}${WIN > 1 ? ` · win=${WIN}` : ''} · dense=${DENSE_MODE ? (DENSE_STATE === 'ready' ? 'on' : 'on（模型未就绪，实际回退词法）') : 'off（纯词法）'} · context=${CONTEXT ? 'on' : 'off'}@${CONTEXT_WINDOW}`,
+  )
+  console.log(
+    `  hit@1 ${f4(t.hitAt['1'])}  hit@3 ${f4(t.hitAt['3'] ?? 0)}  hit@5 ${f4(t.hitAt['5'] ?? 0)}  hit@10 ${f4(t.hitAt['10'] ?? 0)}  hit@${K} ${f4(t.hitAt[String(K)])}  MRR ${f4(t.mrr)}  ${pre}recall@${K} ${f4(t[`recallAt${K}`])}  ${pre}平均取回 ${t.avgRetrieved}  空回 ${f4(t.emptyRate)}`,
+  )
+  {
+    const L = result.latency
+    console.log(`  检索耗时 p50 ${L.p50}ms  p95 ${L.p95}ms  max ${L.max}ms  n=${L.n}（只计引擎本体那一次，不含 rerank 第二遍）`)
+  }
+  if (skippedByCat.size > 0) {
+    const parts = [...skippedByCat].sort().map(([c, n]) => `${catLabel(c)}=${n}`)
+    const total = [...skippedByCat.values()].reduce((s, n) => s + n, 0)
+    console.log(`  跳过 ${total} 题（evidence 里的 dia_id 不在 turnsOf 的 docs 里，无可判定金标）：${parts.join('  ')}`)
+  }
+  for (const [c, a] of Object.entries(result.byCategory))
+    console.log(`  ${catLabel(c)} n=${a.n} hit@1 ${a.hitAt1} hit@${K} ${a[`hitAt${K}`]}`)
+  for (const [c, a] of Object.entries(result.byGoldCount))
+    console.log(`  ${c} n=${a.n} hit@${K} ${a[`hitAt${K}`]} ${pre}recall@${K} ${a[`recallAt${K}`]}`)
+  for (const [c, a] of Object.entries(result.byCorpusSize)) console.log(`  ${c} n=${a.n} hit@${K} ${a[`hitAt${K}`]}`)
+
+  if (withCurve) {
+    const d = result.nineDims
+    console.log(`  ── 九维（v2）──`)
+    console.log(`  ${pre}空位浪费 ${f4(d.wasteRate)}  ${pre}溢出 ${f4(d.overflowRate)}`)
+    const fr = d.firstRank
+    console.log(
+      `  首命中 #1 ${fr['1']} / #2-5 ${fr['2-5']} / #6-${K - 1} ${fr['6-k']} / 未中 ${fr.miss}  (和=${fr.sumCheck} n=${N}${fr.sumCheck === N ? ' ✓' : ' ✗'})`,
+    )
+    console.log(
+      `  k 曲线 ${CURVE_KS.map((k) => `@${k} ${d.kCurve[k]}`).join('  ')}`,
+    )
+    console.log(
+      `  时间切片 early ${d.slice.early.hitAtK}(n=${d.slice.early.n})  mid ${d.slice.mid.hitAtK}(n=${d.slice.mid.n})  late ${d.slice.late.hitAtK}(n=${d.slice.late.n})`,
+    )
+    console.log(
+      `  跨 session n=${d.crossSession.n} hit ${d.crossSession.hitAtK} ${pre}recall ${d.crossSession[`recallAt${K}`]}  |  单一 n=${d.crossSession.singleN} hit ${d.crossSession.singleHitAtK} ${pre}recall ${d.crossSession[`singleRecallAt${K}`]}`,
+    )
+    console.log(
+      `  跳数 hops1 ${d.hops.h1.hitAtK}(n=${d.hops.h1.n})  hops2 ${d.hops.h2.hitAtK}(n=${d.hops.h2.n})  hops3+ ${d.hops.h3.hitAtK}(n=${d.hops.h3.n})  |  全命中 @${K} ${d.allHitAtK}`,
+    )
+    if (CAT5) console.log(`  cat5 空手率 ${f4(t.emptyRate)} ${pre}平均取回 ${t.avgRetrieved}（n=${N}）`)
+  }
+}

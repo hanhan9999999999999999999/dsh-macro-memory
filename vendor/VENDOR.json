@@ -8,16 +8,32 @@
       "name": "meow-memory",
       "version": "0.32.8",
       "files": 44,
-      "bytes": 2008203,
-      "sha256": "b8dad4e47725b3d9455d12918b38d0d62f01da4aab2c7f6f53209e43ca9008f3"
+      "bytes": 2366957,
+      "sha256": "e4dfa6fdc05c13096deafc1c555937c06b1fec84b4c54d57abda2d4f76a5ec46"
     },
     {
       "dir": "vendor/dsh-memory-nebula",
       "name": "dsh-memory-nebula",
       "version": "1.11.74",
       "files": 52,
-      "bytes": 1043811,
-      "sha256": "f44782b18b7a742c453f20d560a81dbebe8b8055fee06ef30cffd7592b5144c0"
+      "bytes": 1050197,
+      "sha256": "d7ce00484c8d5a79f4144ea1287152fc01e88298cbe92c370286695dfee5f033"
+    },
+    {
+      "dir": "vendor/schemastery",
+      "name": "@deepseek-ai/schemastery",
+      "version": "3.19.0",
+      "files": 8,
+      "bytes": 118714,
+      "sha256": "8dd8321a2d89ec10de6d277098025cec1afc543f72caa49fe10c4417d3f5c40a"
+    },
+    {
+      "dir": "vendor/cosmokit",
+      "name": "@deepseek-ai/cosmokit",
+      "version": "1.9.0",
+      "files": 25,
+      "bytes": 65942,
+      "sha256": "0ead94a0ff258bdd259c0baf38f409ef57987c67227dc5c95e5cd1bc6fd8e94d"
     }
   ]
 }

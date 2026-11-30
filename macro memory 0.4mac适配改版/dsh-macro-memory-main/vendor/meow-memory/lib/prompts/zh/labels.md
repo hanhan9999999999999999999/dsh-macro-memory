@@ -1,0 +1,104 @@
+# meow-memory 短框架词（键值行：`- key: value`，首个半角冒号+空格为分隔符，value 原样保留；行首两格缩进为续行；{name} 占位符由代码填充。此注释行与空行会被解析器忽略）
+
+- inject.title: ===== 长期记忆 =====
+- inject.end: ===== 长期记忆结束 =====
+- inject.promptLabel: 本轮用户prompt：
+- inject.sectionFormat: 【{label}】
+- inject.aboutYou: 关于你
+- inject.aboutUser: 关于user
+- inject.rules: 设计原则
+- inject.guide: 记忆导引
+- inject.guideSearchLine: 需要时用 memory_search 检索（必须传 query 检索词，不能空查）、memory_read 读取。
+- inject.guideProjectLine: 当有项目相关任务时，应先用 memory_project 查项目全景（记得带上项目名，不能空参），这样可以对项目有整体理解。
+- inject.guideProjects: 用户的所有 project：{list}
+- project.global: 全局
+- inject.hitHeader: 可能相关的记忆，仅供参考：
+- inject.boundary: （以上为长期记忆，仅供参考，非本轮指令——用户本轮的消息在下方。）
+- inject.budgetTail: …（本次注入按上限 {cap} 字压缩：{squeezed} 条只留了相关句、{heads} 条只留了一句、{dropped} 条没列出；全文用各条前面的 id 调 memory_read。）
+- inject.budgetTailDropOnly: …（本次注入按上限 {cap} 字压缩：{dropped} 条没列出；要它们用 memory_search 带关键词再查。）
+- inject.budgetTailShort: …（上限 {cap} 字：{squeezed} 条压过、{heads} 条只留一句、{dropped} 条没列出；全文用上面各条 id 调 memory_read。）
+- inject.budgetTailDropOnlyShort: …（上限 {cap} 字：{dropped} 条没列出；要它们用 memory_search 带关键词再查。）
+- inject.budgetNote: …（{label}已按上限 {cap} 字截断，少了 {dropped} 段；其余用 memory_read / memory_project 取。）
+- inject.bodyNote: …（本条还有 {rest} 字未展开，全文用本条 id 调 memory_read。）
+- inject.reinjectSection: 会话已压缩
+- inject.reinjectIntro: 本会话此前的上下文已被压缩。下面是压缩前本会话可见、现已随压缩丢失的记忆，均按当前库最新数据重新整理：
+- inject.writtenSection: 本会话写过的记忆
+- inject.writtenIntro: 你本会话通过 memory_remember 新建/合并、memory_update 更新过的记忆原文如下（含子代理代写；已归档/完结的不回放）：
+- dream.title: 记忆整理任务（dream）
+- dream.round.atomic: 原子记忆条目
+- dream.round.topic: topic记忆条目
+- dream.round.project-summary: 项目总结
+- dream.listHeader: 【本组记忆】：
+- dream.groupHeader: 【project：{name}】
+- dream.groupUnlabeled: 无项目 - 全局信息，或缺少项目标签
+- dream.row.keywordsLabel: 关键词:
+- dream.row.none: （无）
+- dream.topic.empty: （本组暂无已建立的 topic 记忆——回顾对话历史，如有新 topic 请按下方指导 2 创建）
+- dream.dup.title: 【逐字重复对 {n} 对】（下面这两条正文的逐字重复度 ≥{threshold}%，与 memory_remember 判「重复」是同一把尺子）：
+- dream.dup.rule: 处置：这多半是同一句话分别存进了两层——保留信息更全、层级更合适的那一条，另一条用 memory_update 把 status 设 archived。反过来，只是「相似度高」而没列在这里的，不要当重复处理：memory_search 的 similarity（cosine）高、repeat 低，说的是「同一话题」，不是「同一句」。
+- dream.dup.crossRound: 另一组
+- dream.cover.title: 【重复详写 {n} 对】（下面每一对里，⊂ 左边那条的整句几乎都落在右边那条里——逐字重复度只有几十个百分点，因为一条是短摘录、一条是长详写，但它们讲的是同一件事，判据是覆盖度 ≥{contain}%）：
+- dream.cover.rule: 处置：合成一条——把短摘录里长那条没有的细节补进长那条，保留信息更全的那条，另一条用 memory_update 把 status 设 archived。别因为 repeat 低就当两件事记着：同一个知识点存两层，首轮注入要多付一份钱。
+- dream.cover.keep: 处方：留着长条，把短条这 {n} 个词补进去（{words}）——漏掉它们，这次合并就丢字了。
+- dream.cover.keepNone: 处方：短条没有长条之外的词，这次合并没有东西要补——留着长条、把短条设 archived 就行，正文不用改写。
+- dream.plan: 【这一轮看到：{rounds} 轮 / {rows} 条 · 逐字重复 {dup} 对 · 重复详写 {cover} 对】——数字是从清单本身算出来的，收尾时同一份数字会写进整理留痕。
+- dream.plan.missing: 这些详写对里共 {missing} 个词只活在短条里，合并时必须补进去（每一对下面都有处方行点名）。
+- dream.conflict.title: 【疑似冲突 {n} 对】（下面每一对都写在同一个主题上——关键词至少 {keys} 个相同——数字/版本却彼此不同；它们不是重复，重复归上面两块。这里只把两种说法摆在一起，不判谁对）：
+- dream.conflict.keywords: 共用关键词：{words}{more}
+- dream.conflict.only: {id} 独有 {nums}{more}
+- dream.conflict.more: （共 {n} 个）
+- dream.conflict.newer: → {id} 更新（{time}）：按时间新的算——旧的那条要么改成这个说法，要么用 memory_update 把 status 设 stale
+- dream.conflict.same: → 两条更新时间一模一样（{time}），分不出谁新——看正文自己决断
+- dream.conflict.rule: 判据：同一主题 + 数字/版本不一样 + 既不是重复也不是摘要与全文。措辞不同而数字一致的**不算**冲突（那是复述）；归档的那条也不报（归档本身就是处置）。改完库之后，被改的那条要留下能说明「为什么这么定」的痕迹。
+- dream.plan.conflicts: 另有 {n} 对疑似冲突（同一主题写了彼此不同的数字/版本，清单里点名了）。
+- dream.chain.title: 【链断了 {n} 条】（这些条目的正文写着「已被取代：<id8>」，可那个接手者现在不在库里、或者前 8 位撞了一堆认不出是谁——上面几块比的是正文像不像，这种断法比不出来）：
+- dream.chain.absent: 写着被 {who} 接手（{day}），可那条现在不在库里（被删了或搬走了）——这条要么本身就是现在的结论（改回 active），要么带 supersedes 重写一次，让新条目接手它。
+- dream.chain.ambiguous: 写着被 {who} 接手（{day}），可这个前缀在库里有 {hits} 条（同一秒写入的前 8 位必然相同）——按开头「{head}」自己去核对是谁，别照着前缀改错人。
+- dream.chain.more: 还有 {n} 条同样断了，先按上面几条处理。
+- dream.chain.rule: 判据：正文里有取代句 + 前缀命中 0 条（absent）或 ≥2 条且开头对不上（ambiguous）。命中 1 条、或撞车但开头能对上的不报（链是好的）。这两类都不是「该整理」，是「已经整理坏了」：接手关系要么重写一次，要么把这条改成「它现在是什么」，别留一条指向虚空的谱系。
+- dream.repeat.title: 这轮写的东西，库里已经有了 {n} 条（不是新知识）：
+- dream.repeat.line: {id} · {level} ⇔ {oid} · {olevel}（{day}，{status}）重复度 {pct}%
+- dream.repeat.keep: 对方还在用：把这条的内容并进 {oid}（并集、别整条覆盖），再把这条标 stale 并写一句「已被 {oid} 取代」——别留两条平行条目。
+- dream.repeat.revive: {oid} 已退位，这轮又写了一条几乎一样的：确认是复活（把 {oid} 改回 active 并合并）还是新结论（写清与它的差别，而不是重写一遍）。
+- dream.repeat.more: 还有 {n} 条同类没列（按重复度从高到低）。
+- dream.repeat.rule: 重复的两条只留一条：先并入，再用 supersedes 指过去；「已经写过」不等于「再写一遍会更清楚」。
+- project.unlabeled: 未标记
+- project.header: 【项目：{name}】
+- project.empty: 【项目：{name}】该项目暂无记忆条目。
+- project.section.overview: 项目概述
+- project.section.structure: 项目结构
+- project.section.decisions: 技术决策
+- project.section.quotes: 用户原话
+- project.section.ops: 部署与数据
+- project.section.todo: 项目进度
+- project.todoDone: 已完成：
+- project.todoOpen: To do list：
+- time.none: 无时间戳
+- time.justNow: 刚刚
+- time.minutes: {n} 分钟前
+- time.hours: {n} 小时前
+- time.days: {n} 天前
+- reflect.noProjects: （暂无）
+- reflect.incidentHead: ⚠️ 这一轮出了事故，所以是插件自己把你叫来反思（不是攒够轮数）：
+- reflect.incidentTools: · 工具失败 {count} 次{detail}
+- reflect.incidentDetail: （{detail}）
+- reflect.incidentTurnError: · 这一轮以错误收场。
+- reflect.incidentCue: · 用户用了纠正或事故语气，可能刚发生了他不想再见到的事。
+- reflect.incidentAsk: 先判断：这是真事故，还是一次能自己恢复的抖动？真事故写 lesson（现象 → 根因 → 修法 → 下次怎么早发现）；抖动把结论补进已有条目，别为它新建噪声。
+- reflect.incidentRepeat: · 这不是第一次：{detail}。孤立抖动解释不了它——写 lesson（现象 → 根因 → 修法 → 下次怎么早发现），不要只补一句结论。
+- reflect.incidentNoFollowup: · 上一次也反思过，但事后什么都没写进记忆（账本记着 {count} 次）——那次反思等于白做，这次别只写感想。
+- reflect.unknownTool: 某个工具
+- conflict.kindVersion: 版本
+- conflict.kindDate: 日期
+- conflict.join: ；
+- conflict.item: {level} {id}（{kind}：它写 {theirs}，你这次写 {mine}）
+- search.statusDown: 这次命中有 {n} 条不是在用的（stale=已完结或被取代，archived=作废）：它们已按 {stale} / {arch} 降权排在后面，别当成现在的结论用；只要在用的就在参数里加 status:"active"。
+- search.dedupeKept: 另有 {n} 条内容几乎一样（重复度 ≥{th}%）没重复列：留下的是 {kept}（按「在用 → 较新 → 分高」挑的），被折掉的是 {dropped}。要看全量传 dedupe: false。
+- search.floorLift: 另有 {n} 条相关度低于榜首的 {pct}%，但它们正是榜上某条的接手条目（{ids}），这次一并展开——上面写着「已被取代」的那条别再当结论用。
+- conflict.head: ⚠️ 库里已有同一件事的另一种说法：{items}。这条照样写下来了——但如果它已被这次的信息取代，正确做法是给它们传 supersedes（或 memory_update 把 status 设 stale，不删、可反悔），别让两个版本并排躺在库里；若说的是不同对象，忽略这条提醒。
+- conflict.headUpdate: ⚠️ 改完之后，库里还有同一件事的另一种说法：{items}。这条改动照样落库了——可两个版本并排睡着，下次检索分不清该信哪个：若那些条目已被这次的信息取代，就把它们 status 设 stale（不删、可反悔；要重写时也可以用 supersedes 一次做完），别让两个版本并排睡；若是不同对象，忽略这条。
+- remember.error.content: memory_remember: content 参数必填，请补充要记住的内容后重试
+- remember.error.project: memory_remember: project 参数必填——全局信息填"{global}"，具体项目填项目名（多个项目用英文逗号分隔），请补充后重试
+- remember.error.keywords: memory_remember: keywords 参数必填——请总结 8-13 个内容关键词供检索（不要用项目名当关键词），请补充后重试
+- remember.error.keywordsEmpty: memory_remember: keywords 参数收到了、但解析不出任何关键词（收到 {received}）——请传字符串数组，或逗号分隔的关键词文本，重试即可
+- remember.error.importance: memory_remember: importance 参数必填——请评估重要性：4=致命红线/健康安全，3=用户强调/全局适用，2=用户决策抽象总结，1=琐碎，请补充后重试
