@@ -139,5 +139,13 @@ ok('D25 显式 MEOW_VEC_MODEL_DIR 时只有一条（指哪用哪，不去猜第�
   else process.env.MEOW_VEC_MODEL_DIR = old
   return list.length === 1 && list[0] === 'Z:/only-this'
 })(), JSON.stringify(cands.length))
+// [0.22.8 · P4] 并票深度：候选深度从 30 提到 100。中文 LoCoMo 1,531 题实测
+// 30 → 100 是 hit@1 0.3860→0.3899、hit@5 0.6734→0.6858、hit@10 0.7583→0.7740、MRR 0.5089→0.5153；
+// 100 → 300 打平（拐点在 100）。这两条钉住「默认值」与「旋钮还能覆盖」，不然改常数没人拦得住。
+ok('D26 并票候选深度默认 100（丢掉了 30 那一档的多数第二证据）',
+  Meow.denseFuseDepth() === 100, `depth=${Meow.denseFuseDepth()}`)
+ok('D27 denseTop 覆盖默认值（复现旧读数用 --dense-top=30）',
+  Meow.denseFuseDepth({ denseTop: 30 }) === 30 && Meow.denseFuseDepth({ denseTop: 0 }) === 0,
+  `30→${Meow.denseFuseDepth({ denseTop: 30 })} 0→${Meow.denseFuseDepth({ denseTop: 0 })}`)
 console.log(`\n${pass} 通过 / ${fail} 失败`)
 process.exit(fail === 0 ? 0 : 1)

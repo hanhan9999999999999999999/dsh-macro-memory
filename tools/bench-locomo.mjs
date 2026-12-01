@@ -93,6 +93,9 @@ const RERANK_POOL = Number(flag('rerank-pool', 100))
 // [0.22.7 · P2-1] 批内归一的口径：`minmax`（默认） / `rank` / `rank-centered`。
 // 量的是「同一批 CE 分数换个归一方式，排序能差多少」——引擎里三条都在，默认仍是 minmax。
 const RERANK_NORM = String(flag('rerank-norm', 'minmax'))
+// [0.22.8] 稠密并票的候选深度（引擎 DENSE_TOP_DOCS=30）。第二证据常常排在 30 名之后，
+// 这一档就是量「并票只看前 30 条」到底漏掉多少。
+const DENSE_TOP = Number(flag('dense-top', NaN))
 // [R0 · §4.2] `--rpool=N`：真正的「深取回、浅输出」。第一遍取 N 条、只把这 N 条交给 rerank，
 // 第二遍用 `k=K` 输出——这样 `--rpool=100` 量的才是「重排 100 条候选、只留 20 条」，
 // 而不是旧行为（第一遍就只有 K 条，rerank 永远只看得到 20 条）。
@@ -383,6 +386,7 @@ if (DENSE_MODE) {
   ...(RESCUE_TAIL === 'drop' ? { rescueDropTail: true } : {}),
   ...(DENSE_RESCUE_ON ? { denseRescue: true } : {}),
   ...(Number.isFinite(FUSE_COVER) ? { denseFuseCover: FUSE_COVER } : {}),
+  ...(Number.isFinite(DENSE_TOP) ? { denseTop: DENSE_TOP } : {}),
 }
     const __t0 = performance.now()
     let hits = DENSE_MODE ? await Meow.searchHybrid(qtext(q), docs, SEARCH_OPTS) : Meow.search(qtext(q), docs, SEARCH_OPTS)

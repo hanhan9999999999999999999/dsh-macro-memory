@@ -14916,7 +14916,20 @@ const DENSE_RRF_K = 60;
 // w=0.25 时照抄 0.933 / 换说法 0.571/0.786/0.702，且照抄池里原本正确的第 1 条一条都没掉。
 // 两个池同时不劣化才算升级——准确率不能靠「换一批对、换一批错」。
 const DENSE_WEIGHT_DEFAULT = 0.25;
-const DENSE_TOP_DOCS = 30;
+// [0.22.8] 并票的候选深度：从 30 提到 100。稠密那边本来就把每条记忆的余弦都算完了
+// （`scored` 是整库），这里限的只是「有多少条能拿到并票的那一票」。
+// 中文 LoCoMo 1,531 题实测（dense 开、rerank 关、k=20）：
+//   深度 30  hit@1 0.3860 / hit@3 0.5879 / hit@5 0.6734 / hit@10 0.7583 / MRR 0.5089
+//   深度 100 hit@1 0.3899 / hit@3 0.5957 / hit@5 0.6858 / hit@10 0.7740 / MRR 0.5153
+//   深度 300 hit@1 0.3899 / hit@3 0.5950 / hit@5 0.6904 / hit@10 0.7720 / MRR 0.5154
+// 100 与 300 打平 → 拐点在 100，再深只是多算。开放域那档从 0.1910 涨到 0.2135（+2.25pp），
+// 正是「第二证据排在 30 名之后」的那批题。深度 30 的旧读数仍在 `--dense-top=30` 里可复现。
+const DENSE_TOP_DOCS = 100;
+// 旋钮归一到一个纯函数，判据才能在不装模型的情况下钉住默认值（探针 D26/D27）。
+function denseFuseDepth(opts = {}) {
+  const n = Number(opts.denseTop);
+  return Number.isFinite(n) ? n : DENSE_TOP_DOCS;
+}
 // 一次只编一条：批编码在 transformers.js 里会按批内最长补 padding，实测同一段文字
 // 「单独编」与「16 条一批编」的向量最大差 0.015——近分带足够翻名次，而且同一条记忆会因为
 // 「库里还有谁」而拿到不同向量。宁可慢三倍，也要让向量只取决于它自己（缓存才有意义）。
@@ -15213,7 +15226,7 @@ async function denseRank(query, docs, opts = {}) {
   }
   if (covered === 0) return null;
   scored.sort((a, b) => b.cos - a.cos || cmpText(a.id, b.id));
-  const top = Math.max(1, Math.min(scored.length, Number.isFinite(opts.denseTop) ? opts.denseTop : DENSE_TOP_DOCS));
+  const top = Math.max(1, Math.min(scored.length, denseFuseDepth(opts)));
   return { ranked: scored.slice(0, top), covered, total: docs.length };
 }
 
@@ -15579,6 +15592,7 @@ export {
   denseNearest,
   denseStatus,
   denseCallInfo,
+  denseFuseDepth,
   // [0.22.7] 候选目录清单导出去给探针读：模型找不找得到是**产品承诺**（零配置可用），
   // 不能只是内部实现细节——判据要能对着「候选里有没有那一条」写，而不是靠真下模型才验证。
   denseModelCandidates,
