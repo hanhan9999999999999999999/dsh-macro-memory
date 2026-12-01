@@ -36,3 +36,6 @@ _bench/*
 !_bench/zh/**
 _bench/zh/rows*.json
 !_bench/**/README.md
+
+# 750MB 的 macOS 安装包不该进版本库（0.22.4 误提交，2026-12-01 清出历史）
+*.dmg
