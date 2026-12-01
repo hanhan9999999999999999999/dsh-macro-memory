@@ -5691,7 +5691,19 @@ function relTimePrior(hits, docs, query, opts = {}) {
     const t = relStampOf(byId.get(h.id) || h);
     if (!(t > 0)) continue;
     if (recent ? t !== maxTs : !(t >= win.from && t < win.to)) continue;
-    h.score = Number(h.score ?? 0) + w * top;
+    // [0.24.1] 「最近」只在**本来就够像**的条目之间当分辨器，不再按时间戳一视同仁地抬一整档。
+    // 病根（0.24.0 实测）：`最近` 这一支给同一时间戳的每一条都加满 `w × 榜首分`，而 LoCoMo 的
+    // 同一 session 整段共用一个时间戳 —— 于是「最新那段里刚好沾到问句」的十条一起浮上来，正解反而被压。
+    // 中文 1,531 问逐题配对：关掉这条先验 **0 赢 15 输、p=0.0001、5/5 折同号**（英文 0 差异，
+    // 它根本不触发）；而真库 72 题那套里它又是唯一显著的先验（关掉 0 赢 9 输）。两边同时成立只有一个读法：
+    // 时间不是证据，只是「同等相关时谁更新」的次序 —— 所以加成按 `(该条分/榜首分)²` 缩放。
+    let add = w * top;
+    if (recent) {
+      const rel = top > 0 ? Math.max(0, Number(h.score ?? 0)) / top : 0;
+      add = w * top * rel * rel;
+      if (!(add > 0)) continue;
+    }
+    h.score = Number(h.score ?? 0) + add;
     if (h.explain !== void 0) h.explain.relTime = recent ? "最近" : win.why;
     n += 1;
   }
@@ -5717,9 +5729,38 @@ var ABS_MONTH_ALT = "january|february|march|april|may|june|july|august|september
 var ABS_RE_DMY = new RegExp(`\\b(\\d{1,2})\\s+(${ABS_MONTH_ALT})\\.?,?\\s*(\\d{4})\\b`, "i");
 var ABS_RE_MDY = new RegExp(`\\b(${ABS_MONTH_ALT})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s*(\\d{4})\\b`, "i");
 var ABS_RE_MY = new RegExp(`\\b(${ABS_MONTH_ALT})\\.?,?\\s+(\\d{4})\\b`, "i");
+// [0.24.1] 中文绝对日期。病根：上面三档正则只认英文月名，中文问句 `2023年10月13日…` 一次都认不出，
+// 于是 `dateAnchorPrior` 对中文库**恒返回 0**——中文 LoCoMo 里带日期的问句有 237 条（`N月N日` 140、
+// 只有 `YYYY年N月` 97），`--date-anchor=off` 与开着逐位相同（0.3481/0.8067/0.4742 全等），
+// 等于这一层先验对中文用户一直不存在。英文侧当年量到 hit@1 0.4788→0.4866，中文没有理由空着。
+// 三档：带年带日 / 只带月日（年份未知，`y:null`，只比月日）/ 带年带月。全角空格与「号」都认。
+var ABS_RE_CN_YMD = /(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]?/;
+var ABS_RE_CN_MD = /(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]/;
+var ABS_RE_CN_YM = /(\d{4})\s*年\s*(\d{1,2})\s*月/;
 function absDateOf(query) {
   const q = String(query ?? "");
-  let m = ABS_RE_DMY.exec(q);
+  // [0.24.1] 中文日期一直是空白：`ABS_MON` 只认英文月名，于是 `2023年10月13日梅拉妮给卡罗琳看了什么画？`
+  // 这条最硬的约束在中文侧一次都不触发（中文 LoCoMo 1,531 问里 237 问带日期：日精度 140、年月 97，
+  // 实测 `--date-anchor=off` 与开着**逐位相同**，就是这个空白）。三档按精度从高到低认，
+  // 无年份的 `10月13日` 也收（月份+日就够排掉绝大多数日子，年份交给 `y: null` 在匹配时跳过）。
+  let m = ABS_RE_CN_YMD.exec(q);
+  if (m !== null) {
+    const mo = Number(m[2]) - 1;
+    const d = Number(m[3]);
+    if (mo >= 0 && mo <= 11 && d >= 1 && d <= 31) return { y: Number(m[1]), mo, d, prec: "day", why: m[0] };
+  }
+  m = ABS_RE_CN_MD.exec(q);
+  if (m !== null) {
+    const mo = Number(m[1]) - 1;
+    const d = Number(m[2]);
+    if (mo >= 0 && mo <= 11 && d >= 1 && d <= 31) return { y: null, mo, d, prec: "day", why: m[0] };
+  }
+  m = ABS_RE_CN_YM.exec(q);
+  if (m !== null) {
+    const mo = Number(m[2]) - 1;
+    if (mo >= 0 && mo <= 11) return { y: Number(m[1]), mo, d: null, prec: "month", why: m[0] };
+  }
+  m = ABS_RE_DMY.exec(q);
   if (m !== null) {
     const mo = ABS_MON[m[2].toLowerCase()];
     if (mo !== void 0) return { y: Number(m[3]), mo, d: Number(m[1]), prec: "day", why: m[0] };
@@ -5753,9 +5794,13 @@ function dateAnchorPrior(hits, docs, query, opts = {}) {
     const ts = relStampOf(byId.get(h.id) || h);
     if (!(ts > 0)) continue;
     const dt = new Date(ts);
+    // [0.24.1] 中文的 `10月13日` 不一定带年份（`absDateOf` 给 `y: null`）：年份未知时就不比年份，
+    // 只比月日。不写 `t.y === null || …` 是因为 `Number(null) === 0`——真要写成 `dt.getFullYear() === t.y`
+    // 会去比 1900 年，静默一条都不命中（这类「看起来对、跑起来空」的坑本仓吃过多次）。
+    const yOk = t.y === null || t.y === void 0 ? true : dt.getFullYear() === t.y;
     const hit = t.prec === "day"
-      ? dt.getFullYear() === t.y && dt.getMonth() === t.mo && dt.getDate() === t.d
-      : dt.getFullYear() === t.y && dt.getMonth() === t.mo;
+      ? yOk && dt.getMonth() === t.mo && dt.getDate() === t.d
+      : yOk && dt.getMonth() === t.mo;
     if (!hit) continue;
     h.score = Number(h.score ?? 0) + w * top;
     if (h.explain !== void 0) h.explain.dateAnchor = t.why;

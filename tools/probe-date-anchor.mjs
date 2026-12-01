@@ -92,5 +92,52 @@ check('D12 权重 0：逐位等于关掉', ids(w0) === ids(dayOff) && w0.every((
 const twice = run(dayQ)
 check('D13 幂等：连跑两次逐位相同', ids(twice) === ids(dayOn) && twice.every((h, i) => h.score === dayOn[i].score))
 
+// ── [0.24.1] 中文绝对日期 ────────────────────────────────────────────────
+// 守的是什么：`2023年5月8日` 这类问句原先一条都不认（英文月名表里没有它），
+// 于是中文库上这一层先验恒等于关掉。中文 LoCoMo 1,531 问里 237 问带日期，
+// `--date-anchor=off` 与开着逐位相同就是这么来的。现在要求：
+//   · 与英文写法解析成同一个目标（同一天、同一档权重）；
+//   · `5月8日` 不带年份时年份未知（`y:null`），只比月日——别的年份同月日照样命中；
+//   · `2023年5月` 月精度要年年份，2022 年那条不许被抬；
+//   · `5月8`（没有「日 / 号」）不认，避免把「5 月 8 个」这类数字当日期。
+// 第六条的日期是 2022-05-08：与夹具里的 2023-05-08 同月同日、不同年，专门用来分「比不比年」。
+const docs2 = [...docs, { id: 'D1:6', title: '', content: 'Melanie: A painting from the spring show.', keywords: [], updated_at: at_(2022, 4, 8) }]
+// 这一组必须 `k: 6`：六条全在视野里，才看得出「谁抬了、谁没抬」——用 k=5 时 2022 那条被挤出榜，
+// 断言只能拿到 NaN，看起来像先验失效（第一版就栽在这）。另外 `explain.dateAnchor` 只在
+// `search` 的另一条出口（`vendor/meow-memory/lib/index.js:7288` 那个 outHits 分支）挂上，
+// 这里的主路径不挂标记，所以判据一律用「同问句关掉前后的加分差」，不读 explain。
+const run2 = (q, extra = {}) => Meow.search(q, docs2, { ...base, k: 6, ...extra })
+const gainsOf = (q) => {
+  const on = run2(q)
+  const off = run2(q, { dateAnchor: false })
+  const m = new Map()
+  for (const h of on) {
+    const o = off.find((x) => x.id === h.id)
+    m.set(h.id, (h.score ?? 0) - (o?.score ?? NaN))
+  }
+  return { gain: m, topBefore: topOf(off) }
+}
+const raised = ({ gain }) => [...gain.entries()].filter(([, v]) => v > 0).map(([id]) => id).sort().join(',')
+
+const enDay = gainsOf(dayQ)
+const cnDay = gainsOf('Which painting did Melanie show on 2023年5月8日?')
+check('D14 中文 `2023年5月8日` 与 `8 May, 2023` 同解（抬的条一模一样）', raised(cnDay) === raised(enDay) && raised(cnDay) === 'D1:1,D1:3', `英 ${raised(enDay)} / 中 ${raised(cnDay)}`)
+check('D15 中文四种写法同解（`8号` / 全角空格 / `日` / 补零）', ['2023年5月8号', '2023 年 5 月 8 日', '2023年05月08日', '2023年5月8日'].every((q) => raised(gainsOf(`Which painting did Melanie show on ${q}?`)) === 'D1:1,D1:3'))
+
+const cnNoYear = gainsOf('Which painting did Melanie show on 5月8日?')
+check('D16 中文只有月日：年份未知时同年同月日照抬，量仍是 0.6 × 加分前榜首分',
+  ['D1:1', 'D1:3'].every((id) => Math.abs(cnNoYear.gain.get(id) - 0.6 * cnNoYear.topBefore) < 1e-9),
+  `期望 ${(0.6 * cnNoYear.topBefore).toFixed(4)} 实得 ${['D1:1', 'D1:3'].map((id) => cnNoYear.gain.get(id).toFixed(4)).join('/')}`)
+check('D17 中文只有月日：不同年份的同一月日也命中（不比年份，只比月日）', cnNoYear.gain.get('D1:6') > 0, `D1:6 +${cnNoYear.gain.get('D1:6').toFixed(4)}`)
+
+const cnMon = gainsOf('Which painting did Melanie show in 2023年5月?')
+check('D18 中文月精度：当月四条抬 0.3 × 加分前榜首分，2022 年那条不抬',
+  ['D1:1', 'D1:2', 'D1:3', 'D1:4'].every((id) => Math.abs(cnMon.gain.get(id) - 0.3 * cnMon.topBefore) < 1e-9) && cnMon.gain.get('D1:6') === 0,
+  `期望 ${(0.3 * cnMon.topBefore).toFixed(4)}；2022 那条 +${cnMon.gain.get('D1:6').toFixed(4)}`)
+check('D19 中文没有「日 / 号」不算日期（`5月8` 不产生锚）', raised(gainsOf('Which painting did Melanie show on 5月8?')) === '')
+
+// 英文侧不许被中文规则顺手改掉：年份明确时，2022 年那条依旧不命中。
+check('D20 英文侧逐位未变：`8 May, 2023` 不抬 2022 年那条', enDay.gain.get('D1:6') === 0 && raised(enDay) === 'D1:1,D1:3')
+
 console.log(`\n${fail === 0 ? 'ALL PASS' : 'FAILED'}  ${pass}/${pass + fail}`)
 process.exit(fail === 0 ? 0 : 1)

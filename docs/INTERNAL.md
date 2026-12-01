@@ -17617,3 +17617,117 @@ const diskWanted = process.env.MEOW_INDEX_DISK !== 'off' &&
 2. **dump 钩子不能贪心**：把 Map 全量 `JSON.stringify` 会直接把进程 abort（exit 134），只吐最终 `out` 才活。
 3. **判据钉形状就得跟着实现改，且要保留「数值由尺子兜住」的分工**：这次四处改判据，一处没放水——`verify.mjs` 的断言总数因此稳在 5,527，`MT068`（文档数字 vs 实测）继续自洽。
 4. **改过实现就重测，不要拿旧读数写文档**：落盘那三条读数在 0.24.0 上重测之后结论直接反了（从「快 60×」变成「反而更慢」），照抄旧表就会在 CHANGELOG 里写假话。
+
+---
+
+## 9.317 0.24.1：中文日期锚 + 「最近」从一窝蜂改成按相关度平方
+
+### 9.317.1 空白的发现过程（先看到「开关关掉与打开逐位相同」）
+
+`dateAnchorPrior` 从 0.20.0 起就在，英文量到 hit@1 +0.78pp。中文这边一直以为它「也在工作」，
+直到把它关掉做留一审计：`--date-anchor=off` 与开着**逐位相同**（0.3481 / 0.8067 / 0.4742 全等）。
+逐位相同只有两种可能：要么先验没触发，要么触发了但加成是 0。查 `absDateOf`——它只认英文月名
+（`ABS_MON` / `ABS_RE_DMY` / `ABS_RE_MDY` / `ABS_RE_MY`）。再去数中文问句里带日期的：
+`\d+月\d+日` 140 问、`\d{4}年\d+月` 97 问，合计 **237 问**。所以不是「加成是 0」，是**一次都没进过那段代码**。
+这类空白只能靠「关掉它看有没有变化」发现，读代码读不出来——因为代码看起来是对的，只是从来没被调用。
+
+### 9.317.2 四档解析与「没有年份」这个坑
+
+`absDateOf` 开头插三档中文（`vendor/meow-memory/lib/index.js`，常量紧挨 `ABS_RE_MY` 声明）：
+
+```js
+var ABS_RE_CN_YMD = /(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]?/;
+var ABS_RE_CN_MD = /(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]/;
+var ABS_RE_CN_YM = /(\d{4})\s*年\s*(\d{1,2})\s*月/;
+```
+
+返回 `{ y, mo, d, prec, why }`，`prec` 是 `day` / `month`；只有 `5月8日` 时 `y: null`。
+
+坑在 `dateAnchorPrior` 那条判定上。旧写法是
+
+```js
+if (dt.getFullYear() === t.y && dt.getMonth() === t.mo && dt.getDate() === t.d)
+```
+
+`t.y` 为 `null` 时 `dt.getFullYear() === null` 恒 false——**看起来安全**。但如果图省事写成 `dt.getFullYear() === Number(t.y)`，
+`Number(null) === 0`，就变成「只比公元 0 年」，同样恒 false，可读代码的人会以为它在比「任意年份」。
+最终写法显式判空，并把理由写进注释：
+
+```js
+const yOk = t.y === null || t.y === void 0 ? true : dt.getFullYear() === t.y;
+if (yOk && dt.getMonth() === t.mo && dt.getDate() === t.d) { ... }
+```
+
+月精度（`2023年5月`）只要求年月同，日精度才要求三天同。`5月8`（无「日 / 号」）不认，
+因为 `5 月 8 个任务` 会被误判成日期。
+
+### 9.317.3 「最近」的病根：同一时间戳整段共用
+
+`relTimePrior` 的 `recent` 分支旧代码给**每一条**落在最新时间桶里的命中都加满：
+
+```js
+let add = w * top;   // w = REL_W = PRIOR_STRONG_W = 0.5, top = hits[0].score
+```
+
+LoCoMo 一段对话里几十轮共用一个 `updated_at`。于是「最近」一触发，最新那段里所有沾到问句的条目
+一起浮上来，正解被自己人挤掉。证据：中文 `--rel-time=off` → **0 赢 15 输、p=0.0001、5/5 折同号、MRR +0.0085**。
+但真库 72 题那套里关掉它是 **0 赢 9 输**（它显著有用）。两边同时成立只有一个读法：
+
+> **时间不是证据，只是「同等相关时谁更新」的次序。**
+
+改成按相关度平方缩放：
+
+```js
+let add = w * top;
+if (recent) {
+  const rel = top > 0 ? Math.max(0, Number(h.score ?? 0)) / top : 0;
+  add = w * top * rel * rel;
+  if (!(add > 0)) continue;
+}
+h.score = Number(h.score ?? 0) + add;
+```
+
+平方而不是线性：线性在 0.5 相关度上还给一半的分，压不住「一窝蜂」；平方把它压到 1/4。
+真库 72/72 与英文逐位不变，说明只有「同一时间桶里多条弱命中」这种形状会受影响——正是要治的形状。
+
+### 9.317.4 一个看起来更好、实则无益的变体（V2，未采纳）
+
+试过「只给最新桶里分最高的那一条加满 `w*top`」：中文 hit@1 回到 **0.3390**，与关掉它一模一样。
+原因是最新桶里分最高的那条经常不是正解，而它一加满就把别人压死。这条路走不通，还原成 V1
+（备份 `E:\Temp\lib-v1.js`）。记下来是因为它很像是「精确版的先验」，容易被再想一遍。
+
+### 9.317.5 读数与判据
+
+中文 LoCoMo（1,531 问，k=20，`--repeat=1`）：
+
+| 版本 | hit@1 | hit@5 | hit@20 | MRR |
+|---|---|---|---|---|
+| 0.24.0 | 0.3390 | 0.6270 | 0.8054 | 0.4660 |
+| + 平方缩放 | 0.3481 | 0.6349 | 0.8067 | 0.4742 |
+| + 中文日期锚 | **0.3605** | **0.6506** | **0.8191** | **0.4876** |
+
+`bench-fold --a=rows-zh-v1.json --b=rows-zh-date.json --primary=hit1`：
+hit1 Δ+0.0124 **p=0**、hitK Δ+0.0124 p=0.0001、mrr +0.0132 [0.0085, 0.0179]、**5/5 折为正**、四条判据全 PASS。
+英文 0.4866 / 0.7590 / 0.8713 / MRR 0.6035 逐位不变；`bench-local` 72/72 hit@1 1.0000。
+
+### 9.317.6 写探针时踩的三个坑
+
+1. **`k=6` 是必需的。** `probe-date-anchor` 的 `docs2` 加了第 6 条（`D1:6`，2022-04-08，用来验「跨年同月日不命中」）。
+   若 `run2` 仍用 `k: 5`，那条会被挤出榜，断言拿到的加分是 `undefined` → NaN，四处红。
+   写成 `const run2 = (q, extra = {}) => Meow.search(q, docs2, { ...base, k: 6, ...extra })`。
+2. **`explain.dateAnchor` 不在主路径上。** 它只挂在 `vendor/meow-memory/lib/index.js:7288` 的 outHits 出口，
+   正常 `search` 拿到的是裸命中。所以判据一律用「同问句关掉前后的加分差」：
+   `const gainsOf = (q) => { const on = run2(q); const off = run2(q, { dateAnchor: false }); ... }`。
+3. **探针固定了 `now`，夹具不能自己造「今天」。** `probe-local-bench.mjs:49` 是
+   `const SEARCH = { ...(Number.isFinite(NOW) ? { now: NOW } : {}) }`。夹具里若写 `Date.now()` 造「今天」的条目，
+   会落在 `t <= now` 门之外，读数看起来像「旧条目拿满额、今天的一条不加」——很像「平方缩放没生效」。
+   夹具要跟着 `const now = Number.isFinite(NOW) ? NOW : Date.now()`。
+
+### 9.317.7 文档数字的自洽链
+
+`probe-monotone` 的 M4 / M4b 会拿 README 自证规模行与 `docs/EVAL-CLAIMS.md` 健康基线行去对 `tools/baselines.json` 的合计。
+这一版加了两支探针的断言（13→20、25→26），合计从 5,527 变成 **5,535**，两处文档没跟上 →
+这两条由 PASS 变 FAIL → `check-all` 的 PASS 条数少 2，又被 `--update-baselines` 当成「断言数回退」拦下（`verify.mjs 2027→2026`、`probe-monotone 9→7`、`doctor 170→169`）。
+
+**教训：断言数掉了未必是有人删断言，先看有没有「文档对基线」这类自证断言因为基线变了而翻转。**
+改法是把文档数字改对（README、EVAL-CLAIMS 各一处 `5,527` → `5,535`），三支立刻回绿，`verify.mjs` 自洽为「文档 5535 / 实测 5535」。

@@ -215,6 +215,43 @@ ok('L8 组内可答：摘掉噪声后每题金标都是 #1（声明桥组只要�
       : `五条全中；relTime:false 时「上个月」→${offTop ?? '(空)'}（要 ${off?.want}）`)
 }
 
+// ── L10b ──
+// [0.24.1] 相对时间「最近一次」不再按时间戳一刀切给满额。
+// 病根：老实现给**同一时间戳的每一条**都加 `w × 榜首分`，而 LoCoMo 里一个 session 整段共用一个
+// 时间戳——最新那段里只要沾到问句的十条一起浮上来，正解被自己人挤掉。中文 LoCoMo 上量到
+// 0 赢 15 输、p=0.0001（`--rel-time=off` 反而更好），但真库 72 题里这一层是唯一显著有用的先验，
+// 所以不能关，只能改口径：时间不是证据，只在「本来就更相关」时按相关度平方给分。
+// 三个夹具正文不同、时间戳两新一旧，判据只比相对关系，不写死绝对分：
+//   ① 新的强命中应该拿到比新的弱命中更多的加分（老实现里两者一模一样）；
+//   ② 弱的那条加分 = 0.5 × 榜首分 × (它自己分数 / 榜首分)²——平方项在位；
+//   ③ 旧的那条一分不加（窗口外）。
+{
+  const DAY = 86400000
+  // 必须跟 `SEARCH` 里冻结的 `now` 同尺：用真实 `Date.now()` 造夹具，两条「今天」的条目会落在
+  // `t <= now` 那道门之外，maxTs 退到 40 天前那条，读数看起来像「旧条目拿满额、今天的一条不加」——
+  // 判据会红，但红的不是先验，是夹具（这一版就栽在这）。
+  const now = Number.isFinite(NOW) ? NOW : Date.now()
+  const strong = '收口 备份 备份目录 脚本 收口 备份'
+  const docs = [
+    { id: 'rt-now-strong', title: '', content: strong, keywords: [], updated_at: now },
+    { id: 'rt-now-weak', title: '', content: '备份放在别处，和这件事关系不大', keywords: [], updated_at: now },
+    { id: 'rt-old-strong', title: '', content: strong, keywords: [], updated_at: now - 40 * DAY },
+    { id: 'rt-filler', title: '', content: '今天海面很平静，没什么可记的', keywords: [], updated_at: now - 3 * DAY },
+  ]
+  const q = '最近一次收口备份放哪了'
+  const on = engine.search(q, docs, { k: 4, ...SEARCH })
+  const off = engine.search(q, docs, { k: 4, ...SEARCH, relTime: false })
+  const at = (hits, id) => hits.find((h) => h.id === id)?.score ?? NaN
+  const dStrong = at(on, 'rt-now-strong') - at(off, 'rt-now-strong')
+  const dWeak = at(on, 'rt-now-weak') - at(off, 'rt-now-weak')
+  const dOld = at(on, 'rt-old-strong') - at(off, 'rt-old-strong')
+  const topBefore = Math.max(...off.map((h) => Number(h.score ?? 0)))
+  const relWeak = at(off, 'rt-now-weak') / topBefore
+  ok('L10b 最近一次：同一天里弱命中按相关度平方拿分（不是一刀切满额），窗口外一分不加',
+    dStrong > 0 && dWeak > 0 && dStrong > dWeak && Math.abs(dWeak - 0.5 * topBefore * relWeak * relWeak) < 1e-9 && dOld === 0,
+    `强 +${dStrong.toFixed(4)} 弱 +${dWeak.toFixed(4)}（满额 ${(0.5 * topBefore).toFixed(4)}，按平方该 ${(0.5 * topBefore * relWeak * relWeak).toFixed(4)}）旧 +${dOld.toFixed(4)}`)
+}
+
 // ── L11 ──
 // [0.19.0 · F40] 因果意图：`ca-rule-d` 与 `ca-why-d` 只差「因此 C 盘只剩旧残留」这半句，
 // 问「为什么备份只留 D 盘」时前者的词面（备份 / 只留 / D 盘）更贴、标题关键词也更密，
