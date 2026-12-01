@@ -15442,7 +15442,10 @@ function denseStatus() {
     cache: denseCacheMeta.path,
     cacheMax: denseCacheMax(),
     cacheLoaded: denseCacheMeta.loaded,
-    cacheDirty: denseCacheMeta.dirty
+    cacheDirty: denseCacheMeta.dirty,
+    // [0.24.5] 候选目录别塞进报错正文：真机上那是十来条绝对路径，检索回执会变成一张地图，
+    // 而且路径里带着历史插件名，读者先看到的是「meow-memory」而不是「模型没就绪」。要排错来这里取。
+    modelDirs: denseModelCandidates()
   };
 }
 
@@ -15555,7 +15558,7 @@ async function denseLoad(opts = {}) {
     const fs = await import('node:fs');
     const pathMod = await import('node:path');
     const dir = candidates.find((c) => fs.existsSync(pathMod.join(c, 'config.json')));
-    if (dir === void 0) throw new Error('候选目录里没有 config.json：' + candidates.join(' | '));
+    if (dir === void 0) throw new Error('模型目录没找到：试过 ' + candidates.length + ' 处，都没有 config.json（指路用 ' + DENSE_MODEL_ENV + '，候选清单见 denseStatus().modelDirs）');
     // [0.24.5] 按候选挨个试；每一条失败都留着，报错时把「试过哪几处」一起交出去。
     const specs = denseModuleCandidates(opts);
     const tried = [];

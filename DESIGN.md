@@ -9919,8 +9919,10 @@ RRF 里两路的名次换成 `1/(K+r)` 与 `w/(K+i)`。`w < 1` 时，稠密第 i
 
 **242.3 借要有边界，因为它会污染读数。** 允许 profile 树借 `vendor` 树的依赖——这正是修 bug 的那一半；但仓库树绝不许借。区别不靠「是不是仓库」这种猜法，而靠事实：`underDir(self, home)`。自己就住在 DSH_HOME 下，说明是真实安装态，借是合理的；自己住在用户的代码目录里，借就是让测试结果取决于这台机器装了什么。`home` 先用 `dshHomeFromSelf(self)` 从路径倒推——路径本身就写着答案（`<X>/vendor/dsh-macro-memory`、`<X>/profiles/<名>/node_modules/dsh-macro-memory`），而宿主进程不保证把 `DSH_HOME` 传给插件；只认环境变量的话，这条修在真机上直接失效。加候选后仓库树 `off → ready` 的实测就是这个坑的证据。
 
-**242.4 模块找到了、模型找不到，等于没修。** 零环境复测时正是这个形态：模块候选借到了 `vendor` 树的依赖，模型候选却还只认 `DSH_HOME` 环境变量，`state` 从 `ready` 退回 `off`，报错换成「候选目录里没有 config.json」。修法是让 `denseModelCandidates` 用同一个倒推出来的根，并补上 `storages/meow-memory/models`、`storages/macro-memory/models` 两条装配位——两处共用同一个 `home`，才不会一半亮一半暗。
+**242.4 模块找到了、模型找不到，等于没修。** 零环境复测时正是这个形态：模块候选借到了 `vendor` 树的依赖，模型候选却还只认 `DSH_HOME` 环境变量，`state` 从 `ready` 退回 `off`，报错换成一句「候选目录里没有 config.json」（这条文案后来在 242.7 里又缩短了：只报处数）。修法是让 `denseModelCandidates` 用同一个倒推出来的根，并补上 `storages/meow-memory/models`、`storages/macro-memory/models` 两条装配位——两处共用同一个 `home`，才不会一半亮一半暗。
 
 **242.5 报错是产品的一部分。** `找不到可用的 @huggingface/transformers，试过 2 处：<spec>（<原因>） | <spec>（<原因>）` 比 `Cannot find package` 多花几十字节，但它把「该装什么、插件找过哪里」直接交到用户手上。判据里也要钉住这句话——否则重构时它最容易悄悄退化成一句空话。
 
 **242.6 不做的事写清楚。** 不在检索路径上 `npm i`（静默联网装包是最坏的「帮忙」）；不把 transformers 打进产物（+200MB，且与 optional 语义相反）；不加 `process.cwd()` 候选（`cd` 到哪儿不该改变加载结果）。
+
+**242.7 报错的两种用途要分开：给用户判断，给排错的人地图。** 模型目录没找到时，第一版报错把候选目录整串拼进去（十来条绝对路径）。这在 `probe-host` 的 F5b 上暴露了代价：检索回执的降级提示原样带上这条 err，读者先看到的是路径里的历史插件名，而不是「模型没就绪」。所以判断句只留处数（`试过 N 处，都没有 config.json` + 指路的环境变量），完整候选搬去 `denseStatus().modelDirs`。**回执里出现的字要配得上它的读者**——同样的信息，排错时是资源，平时是噪声。

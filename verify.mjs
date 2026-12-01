@@ -10878,6 +10878,12 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
         eng.includes('for (const spec of specs) {') &&
         eng.includes('mod = got; break;') &&
         eng.includes('找不到可用的 @huggingface/transformers，试过 ') &&
+        // [0.24.5] 报错不当地图：模型没找到时只报处数，绝对路径挪进 denseStatus().modelDirs。
+        // 真机上那是十来条路径（每条都带历史插件名），塞进检索回执等于给读者一张地图，
+        // 而读者要的判断只有一句「模型没就绪」——细看路径是排错时才需要的能力。
+        eng.includes('modelDirs: denseModelCandidates()') &&
+        eng.includes("throw new Error('模型目录没找到：试过 ' + candidates.length + ' 处") &&
+        !eng.includes("throw new Error('候选目录里没有 config.json：' + candidates.join(' | '));") &&
         !eng.includes('add(join(process.cwd()))'),
     )
     const MeowHZ = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
