@@ -8,7 +8,7 @@
 
 ![version](https://img.shields.io/npm/v/macro-memory?color=3BAEF0) ![license](https://img.shields.io/npm/l/macro-memory?color=2BD9C3) ![node](https://img.shields.io/badge/node-%E2%89%A524-0B1B2B) ![mcp](https://img.shields.io/badge/MCP-2025--06--18-3BAEF0) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2BD9C3)
 
-当前版本 **0.24.1**（每一版的代价、读数与回滚都记在 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)）。
+当前版本 **0.24.7**（每一版的代价、读数与回滚都记在 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)）。
 
 ![宏记忆](docs/images/hero.png)
 
@@ -455,6 +455,31 @@ MEOW_VEC_MODULE=/abs/path/transformers.node.mjs
 
 零配置实测：profile 树从 `off` 变 `ready`（`bge-small-zh-v1.5#q8` / dim 512 / 12,000 条缓存），仓库树仍是 `off` 且报「试过 2 处」——**仓库里跑测试不借机器的依赖**，读数才不会跟着「这台机器装没装插件」变。
 
+### 两条「本该更准」的改法，量完都是负的（0.24.7）
+
+重排（cross-encoder）给出的分数是原始 logit，插件把它压到 0–1 再乘权重。压法里有两种常见直觉：
+按名次给分（`rank`，最高 1、最低 0）该比 `minmax` 稳，因为它不受离群点影响；把标题也拼进 CE 的输入，
+模型知道的该更多。两个都在真通道上量了——**两个都更差**。
+
+中文 LoCoMo 1,531 题、k=20、池 100、`ms-marco-MiniLM-L-12-v2`、权重 0.8：
+
+| 压法 | hit@1 | hit@3 | MRR |
+| --- | --- | --- | --- |
+| `minmax`（默认，不动） | **0.5278** | **0.7472** | **0.6466** |
+| `rank` | 0.5095 | 0.7315 | 0.6326 |
+| `rank-centered` | 0.5082 | 0.7329 | 0.6329 |
+
+三档的 hit@20 与 recall@20 **逐位相同**（0.8713 / 0.7429）——只动排序不动召回，所以这不是噪声。原因是
+`minmax` 放大的离群点多半就是真答案，按名次给分等于把唯一强信号摊薄。
+
+标题那条更值得记：第一次量出来**和以前逐位相同**，因为尺子建行时 `title` 写死是空串，`--title=on` 之后
+才真的把标题喂进去。喂了之后 hit@1 从 0.5265 掉到 0.5167（hit@3 −2.29pp）；而且**语料里补标题本身**就先
+掉了 0.13pp——标题进词法索引会稀释正文。所以标题既不进 CE，也不补进语料。
+
+两条都留在代码里当**可复跑的口径**而不是改动：`rerankNorm` 三档仍可传（默认 `minmax`），
+`DSH_RERANK_TEXT=title` 能复现带标题那臂（默认 `content`）；`tools/bench-locomo.mjs --title=on` 是尺子
+的这一维，默认 off 时语料与 0.24.6 逐字节相同。判据 R26–R32 钉住这七件事（35 条全绿）。
+
 ### 新写的记忆，下一问就能被语义检索找到（0.24.6）
 
 以前的语义预热是「启动后跑一次、整库跑到底」：会话里新写下的记忆在重启之前根本没有向量，语义检索对它们等于不存在；而整库热身要跑几分钟，中途关掉就全白干。
@@ -667,7 +692,7 @@ c(x,y) = ww(x,y) × (n_x + n_y − 2·m_xy)
 | 项 | 现在 |
 | --- | --- |
 | 版本 | 0.24.1 |
-| 自证规模 | **106 支自检 / 5,555 条可执行断言** |
+| 自证规模 | **106 支自检 / 5,562 条可执行断言** |
 | 手册 | 1,280 字符（模型每轮看到的全部手册） |
 | 工具 schema | 8 个，合计 15,245 B |
 | 检索 | 2.9 ms（p50，1,200 条库；热问句不重拼索引） |

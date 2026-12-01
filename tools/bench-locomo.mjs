@@ -19,6 +19,7 @@
  *   node tools/bench-locomo.mjs --data=... --k=20 --json
  *   node tools/bench-locomo.mjs --data=... --limit=200 --verbose   # 抽样快跑 / 逐题看漏在哪
  *   node tools/bench-locomo.mjs --data=... --curve                 # 加跑九维加层（见下）
+ *   node tools/bench-locomo.mjs --data=... --title=on                # 每条对话轮补标题（`session_N <日期>`），量「CE 看不看 title」用
  *   node tools/bench-locomo.mjs --data=... --dump-hard=<out.json>  # 导出恒失败题
  *
  * 输出：一行总计 + 按 category / 按金标条数的分档；`--json` 给机器读的版本（贴进 REPORT 用）。
@@ -93,6 +94,7 @@ const RERANK_POOL = Number(flag('rerank-pool', 100))
 // [0.22.7 · P2-1] 批内归一的口径：`minmax`（默认） / `rank` / `rank-centered`。
 // 量的是「同一批 CE 分数换个归一方式，排序能差多少」——引擎里三条都在，默认仍是 minmax。
 const RERANK_NORM = String(flag('rerank-norm', 'minmax'))
+const TITLE_ON = flag('title', 'off') === 'on'
 // [0.22.8] 稠密并票的候选深度（引擎 DENSE_TOP_DOCS=30）。第二证据常常排在 30 名之后，
 // 这一档就是量「并票只看前 30 条」到底漏掉多少。
 const DENSE_TOP = Number(flag('dense-top', NaN))
@@ -267,7 +269,15 @@ const turnsOf = (sample) => {
               .map((x) => `${x.speaker}: ${x.text}`)
               .join(' ')
           : `${t.speaker}: ${t.text}`
-      const row = { id: t.dia_id, title: '', content, keywords: [], session: key }
+      // [0.24.7 · P0-2] `--title=on`：给每条对话轮补上真机里的 title（`session_N <日期>`），
+// 这样「CE 配对文本带不带 title」才量得出来。默认 off，语料与 0.21.0 逐字节相同。
+const row = {
+  id: t.dia_id,
+  title: TITLE_ON ? `${key} ${ts > 0 ? new Date(ts).toISOString().slice(0, 10) : ''}`.trim() : '',
+  content,
+  keywords: [],
+  session: key,
+}
       if (SOFTCTX > 0) {
         const lo = Math.max(0, i - SOFTCTX)
         const hi = Math.min(arr.length, i + SOFTCTX + 1)

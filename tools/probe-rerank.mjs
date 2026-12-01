@@ -225,5 +225,24 @@ check('R22 模型没下完时说的是下载而不是报错', noModel.includes('
 check('R23 用户自己关掉重排时不提示（那是他选的）', rerankDegradeNote(() => ({ enabled: false, runtime: 'error', modelReady: false })) === '')
 check('R24 一切就绪时不多嘴', rerankDegradeNote(() => ({ enabled: true, runtime: 'ready', modelReady: true })) === '')
 check('R25 拿不到状态时按不吭声处理', rerankDegradeNote(() => null) === '' && rerankDegradeNote(() => { throw new Error('x') }) === '')
+
+// [0.24.7 · P2-1/P0-2] 配对文本口径：默认只看正文（与 0.21.0 逐位相同），
+// `title` 才把标题拼进去。锚在这里是因为「默认口径不许漂」比「实验口径对不对」更重要。
+const { pairText, textModeOf } = await import('../lib/rerank/provider.js')
+const titled = { title: 'session_1 2023-05-01', content: 'Caroline: I adopted a kitten.' }
+check('R26 默认口径只给正文', pairText(titled) === titled.content, pairText(titled).slice(0, 30))
+check('R27 title 口径把标题拼在正文前', pairText(titled, 'title') === 'session_1 2023-05-01\n' + titled.content)
+check('R28 标题为空时两种口径逐字节相同', pairText({ title: '', content: 'x' }) === 'x' && pairText({ title: '', content: 'x' }, 'title') === 'x')
+check('R29 标题只有空白也算空', pairText({ title: '   ', content: 'x' }, 'title') === 'x')
+check('R30 未知口径一律退回 content', pairText(titled, 'TITLE2') === titled.content && pairText(titled, '') === titled.content)
+check('R31 口径来源：显式 opts 优先于环境变量', textModeOf({ textMode: 'title' }) === 'title' && textModeOf({ textMode: 'content' }) === 'content')
+const savedText = process.env.DSH_RERANK_TEXT
+process.env.DSH_RERANK_TEXT = ' TITLE '
+const envTitle = textModeOf({})
+process.env.DSH_RERANK_TEXT = 'nonsense'
+const envBogus = textModeOf({})
+if (savedText === undefined) delete process.env.DSH_RERANK_TEXT; else process.env.DSH_RERANK_TEXT = savedText
+check('R32 环境变量去空白并认大小写，未知值退回 content', envTitle === 'title' && envBogus === 'content')
+
 console.log(`\n${fail === 0 ? 'ALL PASS' : 'FAILED'}  probe-rerank：${pass}/${pass + fail}`)
 process.exit(fail === 0 ? 0 : 1)
