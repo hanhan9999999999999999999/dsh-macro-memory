@@ -17977,3 +17977,38 @@ hit@1/@3/@5/@10 逐位不变是**结构保证**（前 12 名没动），不是�
 
 **9.325.6 判据与接线。** `tools/probe-zh-sem.mjs` S1–S6（结构 / id 与可达 / 词法上界 / 分组硬度 / 文档在位 / check-all 接线）。文档三处：`bench/README.md` 新增「第二把尺子」一节（跑法、读数表、只钉上界的理由、加题规矩）、`docs/EVAL-CLAIMS.md` 两行（zh-sem v1 读数、英文稠密未采纳）、`docs/PLAN-RECALL.md` §8 增第 15 条。
 
+
+## 9.326 0.24.9：中文问句进 cross-encoder（语言门拆掉）
+
+### 9.326.1 一句话
+`provider.js` 原来的 `skipReasonOf` 把 `mostlyCjk(prompt) && !allowCjk` 当跳过理由，中文问句在重排层被整体挡掉；0.24.9 给了中文一份自己的 CE（`bge-reranker-base`，量化 279MB），中文 LoCoMo hit@1 0.3605 → 0.4644。
+
+### 9.326.2 结构差异（必须按文件判，不能按目录名）
+- 分词器：英文 `ms-marco-MiniLM-L-12-v2` 是 WordPiece（`vocab.txt`），中文 `bge-reranker-base` 是 SentencePiece（`tokenizer.json` 17,098,079 B）。`tokenizerKindOf(dir)` 只看有没有 `tokenizer.json`。
+- 权重位置：HF 原包在 `onnx/model_quantized.onnx`；自下模型落在目录根。`modelFilePathOf` 先根后 `onnx/`。
+- 体积门槛分两套：`MODEL_FILES`（onnx 30MB / vocab 200KB，实测 31457280 / 204800）与 `SP_MODEL_FILES`（onnx 250MB / tokenizer 8MB，实测 262144000 / 8388608）。`modelReady()` 用 `modelFilesOf()` 选表。
+- `openRuntime` 把分词抽成 `encodeBatch(pairs) -> {ids, mask, rows, width}`；SP 分支 `AutoTokenizer.from_pretrained(modelDir,{local_files_only:true})` + `{text_pair,padding:true,truncation:true,max_length}`，`max_length` SP 256 / WP 192。`batchTensor` 因此变 async，`score()` 逐个 chunk await。
+
+### 9.326.3 语言路由与缓存
+- `pickRerankLang({query, allowCjk, enReady, zhReady})`：非中文 → `en`（未就绪 `none`）；中文 + `allowCjk` → `en`（老行为，显式开关优先）；中文 → `zh`（未就绪 `none`）。
+- `lang === 'none'` 时跳过理由：中文且未 `allowCjk` → `cjk`（照旧），否则 `no-runtime`。不要让人看到 `no-runtime` 去查 ORT。
+- `ensureZhRuntime()`：目录不完整只 say 一句，不下载；`openRuntime({modelDir: state.cjkModelDir, ...})` 失败记 `cjkLastError`。
+- 分数缓存键 `${lang}\u0001${pairKey(prompt,text)}`：两个模型的 logit 分布不同，绝不能共用同一 key。
+- `state.cjkModelDir` = `opts.cjkModelDir` > `DSH_RERANK_CJK_MODEL_DIR` > `<memoryHome>/models/bge-reranker-base` > `sharedModelRoot()/bge-reranker-base`（缓存根，Windows 上 `C:\Users\<u>\.cache\dsh-macro-memory\models\...`）。
+- 插件入口 `lib/index.js`：配置项 `rerankCjkModelDir`（`MACRO_DEFAULTS` / `MACRO_KEYS` / zod 三处），env 同名优先级更高。
+
+### 9.326.4 读数（中文 LoCoMo 1,531 题，k=20，pool=20，语料 hash 3e3d9aa70c59）
+| 口径 | hit@1 | hit@3 | hit@5 | hit@10 | hit@20 | MRR | recall |
+|---|---|---|---|---|---|---|---|
+| 词法 | 0.3605 | 0.5611 | 0.6506 | 0.7577 | 0.8191 | 0.4876 | 0.6975 |
+| 词法 + 中文 CE | 0.4644 | 0.6695 | 0.7342 | 0.8008 | 0.8191 | 0.5804 | 0.6975 |
+分类 hit@1：multi-hop 0.2242→0.3630、temporal 0.4688→0.5594、open-domain 0.1798→0.2247、single-hop 0.3841→0.4875。
+延迟：20 条候选 p50 218ms / p95 244ms（`E:\Temp\ce-zh-latency.mjs`，10 次同池，模型常驻）；100 条候选估最坏 1.1s。
+
+### 9.326.5 为什么本机 bench 量不了 dense+CE
+仓库树没有 `@huggingface/transformers` / `onnxruntime-node`（正常）。给 bench 指 vendor 模块后 ONNX 报 `The requested API version [31] is not available, only API versions [1, 30] are supported in this build. Current ORT Version is: 1.30.0`：bench 的 MEOW_VEC_MODULE 与 ORT 原生绑定版本错配。因此 0.24.9 的对外读数只声明「词法 + CE」。插件侧不受影响：直连 SP 模型冒烟通过（相关对 3.3129 / 无关对 −10.1797），provider 层 `lastLang='zh'`、`cjkApplied=1`、`cjkRuntime='ready'`。
+
+### 9.326.6 没做的事
+- 没给中文 CE 调权重（引擎默认 `w=0.8`），只有一把 1,531 题的尺子，留待下一版单独量。
+- 没自动下载 279MB；没动英文重排默认值；没改 `vendor/meow-memory`，`VENDOR.json` 不用重生成。
+- zh-sem 16 题上的离线探路（纯 CE 0.7500/0.8125/0.8125/MRR 0.7917）只作方向证据，正式读数以 LoCoMo 为准（两把尺子候选集不同，别混着引用）。

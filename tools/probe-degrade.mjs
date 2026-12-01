@@ -80,9 +80,11 @@ const stZh = r.status()
 ok('R33.1 中文 query 返回 null（不进 CE）', () => eq(gotZh, null, '返回值'))
 ok('R33.2 attempted 记账 +1', () => eq(stZh.attempted, 1, 'attempted'))
 ok('R33.3 lastQuery 就是这一次的问句（不是上一条）', () => eq(stZh.lastQuery, zh, 'lastQuery'))
-ok('R33.4 没模型时报 no-runtime，有模型时报 cjk', () => {
-  const want = stZh.modelReady === true ? 'cjk' : 'no-runtime'
-  eq(stZh.lastSkip, want, 'lastSkip')
+ok('R33.4 中文没有自己的模型时报 cjk（不再借用英文模型的状态说 no-runtime）', () => {
+  // 0.24.9 起跳过理由按「这门语言有没有模型」分开：中文没有 zh 模型就是 cjk，
+  // 英文没有 en 模型才是 no-runtime。老口径按英文 runtime 的 modelReady 推 want，
+  // 会在「英文模型没装、中文模型也没装」时误报 no-runtime。
+  eq(stZh.lastSkip, 'cjk', 'lastSkip')
 })
 ok('R33.5 cjkSkipped 只在真被语言门拦时才 +1', () => {
   eq(stZh.cjkSkipped, stZh.lastSkip === 'cjk' ? 1 : 0, 'cjkSkipped')

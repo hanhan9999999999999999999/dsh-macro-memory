@@ -5,6 +5,27 @@
 
 ---
 
+> **0.24.9 里程碑** · 中文问句第一次能进 cross-encoder：hit@1 +10.39pp
+>
+> **一、病根是语言门，不是权重。** `lib/rerank/provider.js` 里一句 `!state.allowCjk && mostlyCjk(prompt)` 把中文问句整体挡在重排之外：本机装了 12 层英文 CE，中文用户却一次都没用上。中文侧此前只能靠词法与稠密，排序层的判别力是空的。
+>
+> **二、接的是多语种 CE `bge-reranker-base`（量化 279MB，不自动下载）。** 它与英文那份 `ms-marco-MiniLM-L-12-v2` 有两处结构差异，都得认：①分词器是 SentencePiece（`tokenizer.json` 17,098,079 B），不是 WordPiece；②HF 仓库原包的权重在 `onnx/model_quantized.onnx`，不是平铺在目录根。`lib/rerank/runtime.js` 因此加了 `tokenizerKindOf`（按文件辨，不按目录名）、`SP_MODEL_FILES`（onnx 门槛 250MB）、`modelFilePathOf`（根目录与 `onnx/` 子目录都认），`openRuntime` 把分词抽象成 `encodeBatch(pairs)`；`lib/rerank/provider.js` 加 `pickRerankLang`（中文→`zh`、英文→`en`、显式 `allowCjk` 保留老行为）、`defaultCjkModelDir`（`DSH_RERANK_CJK_MODEL_DIR` > 库目录旁 > 共享缓存）。**模型不在就只跳过、不下载**：279MB 不该替用户决定。缓存键加 `lang` 前缀，两个模型的分数不会串味。
+>
+> **三、中文 LoCoMo 1,531 题（k=20，pool=20，同一份语料 hash `3e3d9aa70c59`）。**
+>
+> | 口径 | hit@1 | hit@3 | hit@5 | hit@10 | hit@20 | MRR | recall@20 |
+> | --- | --- | --- | --- | --- | --- | --- | --- |
+> | 纯词法 | 0.3605 | 0.5611 | 0.6506 | 0.7577 | 0.8191 | 0.4876 | 0.6975 |
+> | 词法 + 中文 CE | **0.4644** | **0.6695** | **0.7342** | **0.8008** | 0.8191 | **0.5804** | 0.6975 |
+>
+> hit@1 **+10.39pp**、hit@3 +10.84pp、hit@5 +8.36pp、hit@10 +4.31pp、MRR **+9.28pp**。hit@20 与 recall@20 逐位相同——重排只在已取回的 20 条里搬顺序，召回不是它的活。分类别看更清楚：multi-hop 0.2242 → **0.3630**、temporal 0.4688 → **0.5594**、open-domain 0.1798 → 0.2247、single-hop 0.3841 → **0.4875**；四类全涨，没有一类是靠别类换来的。
+>
+> **四、代价是延迟，明写。** 20 条候选一次 **p50 218ms / p95 244ms**（10 次同池实测，模型常驻后）；按引擎最多 100 条候选估，最坏约 1.1s。英文那份 22MB 模型同样池子约 0.6s。不想付这份延迟：`rerank: false` 一键回到纯词法；只想关中文：`DSH_RERANK_CJK_MODEL_DIR` 指向不存在的目录即可（回执会记 `cjk` 跳过，原因可见）。
+>
+> **五、判据与没做的事。** `tools/probe-rerank.mjs` 35 → **45 条**（R33–R42：语言路由五分支、分词器按文件辨、两套体积门槛、目录优先级、`onnx/` 子目录、缺模型时不下载不借英文模型、回执新字段）。顺带把 `tools/probe-degrade.mjs` 的 R33.4 改了口径：旧断言按「英文 runtime 有没有装」推断跳过理由，英文模型没装时会误报 `no-runtime`；现在按语言分——中文没有 zh 模型就是 `cjk`，英文没有 en 模型才是 `no-runtime`。没改引擎、没动英文重排的默认值、没碰 `vendor/meow-memory`，`VENDOR.json` 不用重生成。中文 CE 的权重先沿用引擎默认 `0.8`，样本只有一把 1,531 题的尺子，不在它上面调参——调参留给下一版单独量。
+>
+> **六、本机读数的一个限制，写清楚。** 仓库树没有 `@huggingface/transformers` 与 `onnxruntime-node`（本来就不该有），给 bench 指到 vendor 模块后 ONNX 报 `requested API version [31] is not available, only API versions [1, 30] are supported in this build. Current ORT Version is: 1.30.0`——所以这份 1,531 题读数是**词法 + CE**，不含稠密。稠密那一路在装机树里正常，插件侧 CE 直连冒烟也过（相关对 3.3129 / 无关对 −10.1797）；两路叠加的读数等 ONNX 版本对齐后另量。
+
 > **0.24.8 里程碑** · 回归尺顶格了：另开一把量「换个说法还能不能找到」的尺子
 >
 > **一、`zh-local` 已经没有分辨力。** 72 题、k=5、纯词法 **hit@1 1.0000 / hit@5 1.0000 / MRR 1.0000**，加 `--dense` 逐位相同。它是合格的**回归尺**（组内可答、每组 hit@5 全中，改坏了立刻红），但它量不出这台机器最该强的那件事：词面完全不同的时候还找不找得到。中文侧任何改动在这把尺子上都是隐形的——于是过去几版只能拿英文 LoCoMo 当唯一证据。

@@ -8,7 +8,7 @@
 
 ![version](https://img.shields.io/npm/v/macro-memory?color=3BAEF0) ![license](https://img.shields.io/npm/l/macro-memory?color=2BD9C3) ![node](https://img.shields.io/badge/node-%E2%89%A524-0B1B2B) ![mcp](https://img.shields.io/badge/MCP-2025--06--18-3BAEF0) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2BD9C3)
 
-当前版本 **0.24.8**（每一版的代价、读数与回滚都记在 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)）。
+当前版本 **0.24.9**（每一版的代价、读数与回滚都记在 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)）。
 
 ![宏记忆](docs/images/hero.png)
 
@@ -455,6 +455,26 @@ MEOW_VEC_MODULE=/abs/path/transformers.node.mjs
 
 零配置实测：profile 树从 `off` 变 `ready`（`bge-small-zh-v1.5#q8` / dim 512 / 12,000 条缓存），仓库树仍是 `off` 且报「试过 2 处」——**仓库里跑测试不借机器的依赖**，读数才不会跟着「这台机器装没装插件」变。
 
+### 中文问句也能进 cross-encoder 了（0.24.9）
+
+以前中文问句被一句语言门挡在重排之外：机器上装着 12 层 CE，中文用户一次都用不上。0.24.9 接进多语种 CE `bge-reranker-base`（量化 279MB），中文侧第一次有了排序层的判别力。
+
+中文 LoCoMo 1,531 题、k=20、同一份语料：
+
+| 口径 | hit@1 | hit@5 | hit@20 | MRR |
+| --- | --- | --- | --- | --- |
+| 纯词法 | 0.3605 | 0.6506 | 0.8191 | 0.4876 |
+| 加中文 CE | **0.4644** | **0.7342** | 0.8191 | **0.5804** |
+
+hit@1 **+10.39pp**、MRR **+9.28pp**；四类问题全涨（multi-hop 0.2242→0.3630、single-hop 0.3841→0.4875），hit@20 与 recall@20 一位不动——它只搬顺序，不换候选。
+
+这份模型**不自动下载**（比英文那份大一倍多）：把 `bge-reranker-base` 放到 `<库目录>/models/bge-reranker-base`（或共享缓存、或 `DSH_RERANK_CJK_MODEL_DIR` 指过去）就生效；没装只是照旧走词法，回执会记一条 `cjk` 跳过。代价是每次中文检索多 **p50 218ms / p95 244ms**（20 条候选），不想付就 `rerank: false`。
+
+```powershell
+# 让中文也走 CE（目录里要有 onnx/model_quantized.onnx 与 tokenizer.json）
+$env:DSH_RERANK_CJK_MODEL_DIR = "D:\dsh-home\macro-memory\models\bge-reranker-base"
+```
+
 ### 中文自己出的题：满分之后换一把更难的尺（0.24.8）
 
 自建的中文题库跑到 **72 题全绿**（hit@1 1.0000）——它挡得住「改坏了」，但量不出「换个说法还能不能找到」。所以另开一把尺子 `bench/zh-sem.json`：三组 16 题，题面故意绕开答案的字。
@@ -494,7 +514,7 @@ node tools\bench-local.mjs --data=bench\zh-sem.json --dense   # 语义
 
 两条都留在代码里当**可复跑的口径**而不是改动：`rerankNorm` 三档仍可传（默认 `minmax`），
 `DSH_RERANK_TEXT=title` 能复现带标题那臂（默认 `content`）；`tools/bench-locomo.mjs --title=on` 是尺子
-的这一维，默认 off 时语料与 0.24.6 逐字节相同。判据 R26–R32 钉住这七件事（35 条全绿）。
+的这一维，默认 off 时语料与 0.24.6 逐字节相同。判据 R26–R32 钉住这七件事（0.24.9 起连同中文 CE 的 R33–R42，45 条全绿）。
 
 ### 新写的记忆，下一问就能被语义检索找到（0.24.6）
 
@@ -708,7 +728,7 @@ c(x,y) = ww(x,y) × (n_x + n_y − 2·m_xy)
 | 项 | 现在 |
 | --- | --- |
 | 版本 | 0.24.1 |
-| 自证规模 | **107 支自检 / 5,568 条可执行断言** |
+| 自证规模 | **107 支自检 / 5,578 条可执行断言** |
 | 手册 | 1,280 字符（模型每轮看到的全部手册） |
 | 工具 schema | 8 个，合计 15,245 B |
 | 检索 | 2.9 ms（p50，1,200 条库；热问句不重拼索引） |

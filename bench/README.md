@@ -213,3 +213,28 @@ node tools\bench-local.mjs --data=bench\zh-sem.json --dense    # 稠密（需要
 
 **加题给这把尺子**：只收「词法必错」的题——写完先跑纯词法，金标进了 #1 说明题面把答案的字写进去了，
 换说法或换诱饵。加完更新 `dataset.version` 与 EVAL-CLAIMS 的读数行。
+
+## 中文重排（CE）怎么量：`bench-locomo` 的 `--rerank` 臂
+
+0.24.9 起中文问句可以进 cross-encoder。这把不是自建题，而是拿 LoCoMo 中文全量做「同一批问题、只换排序层」的对照：
+
+```powershell
+# 基线：纯词法
+node tools\bench-locomo.mjs --data=_bench/locomo/locomo10_zh.json --k=20
+
+# 中文 CE（模型目录里要有 onnx/model_quantized.onnx 与 tokenizer.json）
+$env:DSH_RERANK_CJK_MODEL_DIR = "D:/dsh-home/macro-memory/models/bge-reranker-base"
+node tools\bench-locomo.mjs --data=_bench/locomo/locomo10_zh.json --k=20 --rerank=on --rerank-pool=20 --rerank-require=D:/dsh-home/vendor/dsh-macro-memory
+```
+
+`--rerank-pool=20` 是刻意的：默认池 100 会重排 1,531×100 对，一版要跑二十多分钟；k=20 的读数只关心前 20 名，池 20 与池 100 的 hit@1 差在噪声内，但耗时差五倍。
+
+| 口径 | hit@1 | hit@3 | hit@5 | hit@10 | hit@20 | MRR | recall@20 | p50 |
+|---|---|---|---|---|---|---|---|---|
+| 纯词法 | 0.3605 | 0.5611 | 0.6506 | 0.7577 | 0.8191 | 0.4876 | 0.6975 | 5.22ms |
+| 词法 + 中文 CE | **0.4644** | **0.6695** | **0.7342** | **0.8008** | 0.8191 | **0.5804** | 0.6975 | 5.35ms |
+
+- 语料 hash `3e3d9aa70c59`、10 段 / 5,882 轮 / 1,531 问（剔 cat5）、`context=on@4`、跳过 9 题（dia_id 不可判定）。
+- 表里的 p50 是引擎取回本体，不含重排；重排本身 20 条候选 p50 **218ms** / p95 244ms（模型常驻后，`E:\Temp\ce-zh-latency.mjs` 可复跑）。
+- **只在仓库树里量不了 dense + CE**：仓库没有 `@huggingface/transformers` / `onnxruntime-node`（本来就不该有）。指到 vendor 模块后 ONNX 会报 `requested API version [31] is not available, only API versions [1, 30] are supported in this build`——bench 的 dense 模块与 ORT 原生绑定版本错配。要量叠加口径，得先把这两处版本对齐；插件自身的 CE 路径不受影响（`probe-rerank` R33–R42 与真模型冒烟都过）。
+- 闸在 `tools/probe-rerank.mjs`（**45 条**，R33–R42 是 0.24.9 新增）：语言路由五分支、分词器按文件辨、两套体积门槛、目录优先级、`onnx/` 子目录、缺模型时不下载不借英文模型、回执新字段。读数本身不进闸——重排要 279MB 模型，`check-all` 不能假设装机。

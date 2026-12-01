@@ -9,7 +9,8 @@
 //
 // 跑法：node tools/probe-rerank.mjs   （不需要模型、不联网）
 import { createRequire } from 'node:module'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
 import { at } from './_root.mjs'
 import { createRerank, defaultModelDir, inspectModelDir, modelCandidates, resolveModelDir, sharedModelRoot } from '../lib/rerank/provider.js'
 import { WordPieceTokenizer } from '../lib/rerank/tokenizer.js'
@@ -243,6 +244,120 @@ process.env.DSH_RERANK_TEXT = 'nonsense'
 const envBogus = textModeOf({})
 if (savedText === undefined) delete process.env.DSH_RERANK_TEXT; else process.env.DSH_RERANK_TEXT = savedText
 check('R32 环境变量去空白并认大小写，未知值退回 content', envTitle === 'title' && envBogus === 'content')
+
+// [0.24.9 · 中文 CE] 语言路由 + 多语种模型目录 + 回执字段。
+// 守的是三件事：
+//   1) 中文问句不再被一句「cjk」挡在门外 —— 中文模型在就用、不在才跳过；
+//   2) 中文模型**不自动下载**（279MB 不该替用户决定），目录不在时英文模型也不替它跑；
+//   3) 两种分词器按**文件**辨（tokenizer.json / vocab.txt），不按目录名。
+const {
+  pickRerankLang, defaultCjkModelDir, cjkModelCandidates, resolveCjkModelDir,
+} = await import('../lib/rerank/provider.js')
+const { tokenizerKindOf, modelFilesOf, modelFilePathOf, SP_MODEL_FILES, MODEL_FILES } = await import('../lib/rerank/runtime.js')
+
+check('R33 非中文走英文模型；未就绪就 none', (() => {
+  const q = 'who adopted the kitten'
+  return pickRerankLang({ query: q, enReady: true, zhReady: true }) === 'en' &&
+    pickRerankLang({ query: q, enReady: false, zhReady: true }) === 'none'
+})())
+check('R34 中文默认走中文模型；未就绪就 none（回执报 cjk）', (() => {
+  const q = '谁领养了那只小猫'
+  return pickRerankLang({ query: q, enReady: true, zhReady: true }) === 'zh' &&
+    pickRerankLang({ query: q, enReady: true, zhReady: false }) === 'none'
+})())
+check('R35 allowCjk 保留老行为：中文也交给英文模型', (() => {
+  const q = '谁领养了那只小猫'
+  return pickRerankLang({ query: q, allowCjk: true, enReady: true, zhReady: true }) === 'en' &&
+    pickRerankLang({ query: q, allowCjk: true, enReady: false, zhReady: true }) === 'none'
+})(), JSON.stringify(pickRerankLang({ query: '谁领养了那只小猫', allowCjk: true, enReady: true, zhReady: true })))
+
+const spDir = at('tools', '_probe-rerank-sp')
+const wpDir = at('tools', '_probe-rerank-wp')
+try {
+  mkdirSync(spDir, { recursive: true })
+  writeFileSync(path.join(spDir, 'tokenizer.json'), '{}')
+  mkdirSync(wpDir, { recursive: true })
+  writeFileSync(path.join(wpDir, 'vocab.txt'), '[PAD]\n')
+  check('R36 分词器按文件辨：tokenizer.json → SentencePiece，vocab.txt → WordPiece', (() => {
+    return tokenizerKindOf(spDir) === 'sentencepiece' && tokenizerKindOf(wpDir) === 'wordpiece' &&
+      tokenizerKindOf(at('tools', '_probe-rerank-nope')) === 'wordpiece'
+  })())
+} finally {
+  rmSync(spDir, { recursive: true, force: true })
+  rmSync(wpDir, { recursive: true, force: true })
+}
+check('R37 两套模型文件的阈值分开：SP 认 279MB 那份，WordPiece 仍是 33MB 那份', (() => {
+  return SP_MODEL_FILES['model_quantized.onnx'] === 250 * 1024 * 1024 &&
+    SP_MODEL_FILES['tokenizer.json'] === 8 * 1024 * 1024 &&
+    MODEL_FILES['model_quantized.onnx'] === 30 * 1024 * 1024 &&
+    MODEL_FILES['vocab.txt'] === 200 * 1024
+})(), JSON.stringify({ sp: SP_MODEL_FILES, en: MODEL_FILES }))
+
+check('R38 中文模型目录优先级：显式 > 库目录旁 > 共享缓存', (() => {
+  const explicit = defaultCjkModelDir({ DSH_RERANK_CJK_MODEL_DIR: 'Z:/cjk' }, '/home/x')
+  const beside = defaultCjkModelDir({}, '/home/x')
+  const shared = defaultCjkModelDir({}, '')
+  const list = cjkModelCandidates({}, '/home/x', 'linux', '/home/u')
+  return explicit === 'Z:/cjk' &&
+    beside.replace(/\\/g, '/') === '/home/x/models/bge-reranker-base' &&
+    shared.replace(/\\/g, '/').endsWith('/dsh-macro-memory/models/bge-reranker-base') &&
+    list.length === 2 && list[1].replace(/\\/g, '/').includes('/.cache/dsh-macro-memory/models/bge-reranker-base') &&
+    cjkModelCandidates({ DSH_RERANK_CJK_MODEL_DIR: 'Z:/cjk' }, '/home/x', 'linux', '/home/u').length === 1
+})(), JSON.stringify({ beside: defaultCjkModelDir({}, '/home/x'), shared: defaultCjkModelDir({}, '') }))
+check('R39 resolveCjkModelDir 选已就绪的那个；都没就绪回首个查找点', (() => {
+  const ready = (p) => String(p).replace(/\\/g, '/').includes('/.cache')
+  const picked = resolveCjkModelDir({}, '/home/x', ready, 'linux', '/home/u')
+  const none = resolveCjkModelDir({}, '/home/x', () => false, 'linux', '/home/u')
+  return picked.replace(/\\/g, '/').includes('/.cache') &&
+    none.replace(/\\/g, '/') === '/home/x/models/bge-reranker-base'
+})(), JSON.stringify({ picked: resolveCjkModelDir({}, '/home/x', (p) => String(p).includes('.cache'), 'linux', '/home/u') }))
+
+// R40：回执要能说清「中文模型装在哪、装没装好、真跑过几次」——三个字段缺一不可。
+// 用不存在的目录起一个 provider：中文问句必须**原样**返回 null、记一次 cjk 跳过，且不去碰英文模型。
+const cjkMissing = createRerank({
+  modelDir: at('tools', '_probe-rerank-missing'),
+  cjkModelDir: at('tools', '_probe-rerank-missing-zh'),
+  requireFrom: import.meta.url,
+  log: () => {},
+  warn: () => {},
+})
+const zhStatusBefore = cjkMissing.status()
+const zhOut = await cjkMissing.provider({ query: '谁领养了那只小猫', docs, hits: docs.map((d) => ({ id: d.id })) })
+check(
+  'R40 中文模型缺失：不下载、不借用英文模型，provider 返回 null 且记一次 cjk 跳过',
+  zhOut === null &&
+    zhStatusBefore.cjkModelReady === false &&
+    zhStatusBefore.cjkRuntime === 'idle' &&
+    zhStatusBefore.cjkApplied === 0 &&
+    cjkMissing.status().runtime === 'idle' &&
+    cjkMissing.status().cjkSkipped === 1 &&
+    cjkMissing.status().lastLang === 'none',
+  JSON.stringify({ before: zhStatusBefore, after: cjkMissing.status() }),
+)
+check('R41 inspectModelDir 报分词器种类与所需文件', (() => {  const got = inspectModelDir(at('tools', '_probe-rerank-missing'))
+  return got.kind === 'wordpiece' && Array.isArray(got.files) && got.files.includes('vocab.txt') && got.ready === false
+})(), JSON.stringify(inspectModelDir(at('tools', '_probe-rerank-missing'))))
+
+// R42：HF 仓库原包的模型躺在 `onnx/model_quantized.onnx`（多语种那份就是），自己下的老模型落平铺。
+// 两种来源都该算「装好了」——同一个目录结构不该因为来源不同就判没装。
+const nestedDir = at('tools', '_probe-rerank-nested')
+try {
+  mkdirSync(path.join(nestedDir, 'onnx'), { recursive: true })
+  writeFileSync(path.join(nestedDir, 'onnx', 'model_quantized.onnx'), 'x')
+  writeFileSync(path.join(nestedDir, 'vocab.txt'), 'x')
+  const nestedPath = modelFilePathOf(nestedDir, 'model_quantized.onnx')
+  const flatPath = modelFilePathOf(nestedDir, 'vocab.txt')
+  check(
+    'R42 模型文件两处都认：onnx/ 子目录优先于平铺，缺了才回平铺',
+    nestedPath.replace(/\\/g, '/').endsWith('/onnx/model_quantized.onnx') &&
+      flatPath.replace(/\\/g, '/').endsWith('/_probe-rerank-nested/vocab.txt') &&
+      modelFilePathOf(at('tools', '_probe-rerank-missing'), 'model_quantized.onnx')
+        .replace(/\\/g, '/').endsWith('/_probe-rerank-missing/model_quantized.onnx'),
+    JSON.stringify({ nested: nestedPath, flat: flatPath }),
+  )
+} finally {
+  rmSync(nestedDir, { recursive: true, force: true })
+}
 
 console.log(`\n${fail === 0 ? 'ALL PASS' : 'FAILED'}  probe-rerank：${pass}/${pass + fail}`)
 process.exit(fail === 0 ? 0 : 1)
