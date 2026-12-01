@@ -174,5 +174,25 @@ ok('D30 可以整条关掉（opts 与环境变量两条路都要认）', (() => 
 ok('D31 可以整条替换（A/B 要在同一份代码上只改一个开关）',
   Meow.denseQueryText('问题', { denseQueryPrefix: 'Q: ' }, enRt) === 'Q:问题',
   JSON.stringify(Meow.denseQueryText('问题', { denseQueryPrefix: 'Q: ' }, enRt)))
+// [0.24.4 · 缓存水位线] D32–D36：向量缓存按内容指纹存，改一条就多一个键、删掉的条目也不走，
+// 于是本机 2,685 条的库养出 12,095 条 / 31.8MB 的缓存（4.5 倍冗余，每次会话还要整份 parse）。
+// 这五条钉住「有上限、留最近的、不超限一条不删、能关、状态里看得见」。
+const mkVecs = (keys) => new Map(keys.map((k) => [k, new Float32Array(2)]))
+const mkUsed = (keys) => new Map(keys.map((k, i) => [k, i + 1]))
+ok('D32 缓存默认上限 12,000 条（≈33MB，4,000 条库的两倍余量）',
+  Meow.denseCacheMax() === 12000, `cap=${Meow.denseCacheMax()}`)
+ok('D33 超限只丢最老的：留 cap 条、最新的一条不丢',
+  (() => {
+    const keys = ['a', 'b', 'c', 'd', 'e', 'f']
+    const drop = Meow.densePrunePlan(mkVecs(keys), mkUsed(keys), 4)
+    return drop.length === 2 && drop.includes('a') && drop.includes('b') && !drop.includes('f')
+  })(), JSON.stringify(Meow.densePrunePlan(mkVecs(['a', 'b', 'c']), mkUsed(['a', 'b', 'c']), 4)))
+ok('D34 不超限一条不删（水位线不许变成「每次都缩一截」）',
+  Meow.densePrunePlan(mkVecs(['a', 'b']), mkUsed(['a', 'b']), 4).length === 0)
+ok('D35 cap=0 / 负数 = 不限（老行为原样保留，能整条关掉）',
+  Meow.densePrunePlan(mkVecs(['a', 'b', 'c']), mkUsed(['a', 'b', 'c']), 0).length === 0 &&
+  Meow.densePrunePlan(mkVecs(['a', 'b', 'c']), mkUsed(['a', 'b', 'c']), -5).length === 0)
+ok('D36 状态里报得出上限（用户/体检看得见，不是隐形行为）',
+  Number.isFinite(Meow.denseStatus().cacheMax), `cacheMax=${Meow.denseStatus().cacheMax}`)
 console.log(`\n${pass} 通过 / ${fail} 失败`)
 process.exit(fail === 0 ? 0 : 1)

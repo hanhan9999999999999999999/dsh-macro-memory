@@ -15247,6 +15247,36 @@ const DENSE_CACHE_ENV = 'MEOW_VEC_CACHE';
 let denseRt = { state: 'unloaded', err: null, extractor: null, model: '', dim: 0, loadedAt: 0 };
 const denseVecs = new Map();
 const denseCacheMeta = { path: null, model: '', dim: 0, dirty: false, loaded: false, written: 0 };
+// [0.24.4 · 缓存上限] 向量缓存按「内容指纹」存，改一条记忆就多一个键，删掉的条目也留在文件里：
+// 本机 2,685 条的库养出了 12,095 条向量 / 31.8MB 的 `dense-cache.json`（4.5 倍冗余），
+// 而这份文件每次会话都要读进来 JSON.parse 一遍（实测 67ms 读+解析、14ms 解码、23.6MB 常驻）。
+// 无上限的缓存不是缓存，是慢性泄漏——半年后它会变成几百 MB，并且用户完全看不见。
+// 所以给一条水位线：超过 cap 条就按「最近一次写入/命中」留最新的那批（LRU），其余丢掉落盘。
+// MEOW_VEC_CACHE_MAX 可改（0 或 off = 不限）；默认 12,000 条 ≈ 33MB——按 2.75KB/条算，
+// 约等于 4,000 条库的两倍余量，够「一个 DSH_HOME 下几个工作区共用一份」用。
+const DENSE_CACHE_MAX_ENV = 'MEOW_VEC_CACHE_MAX';
+const DENSE_CACHE_MAX_DEFAULT = 12000;
+function denseCacheMax() {
+  const raw = String(process.env?.[DENSE_CACHE_MAX_ENV] ?? '').trim();
+  if (raw === '') return DENSE_CACHE_MAX_DEFAULT;
+  if (raw === '0' || raw.toLowerCase() === 'off') return 0;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : DENSE_CACHE_MAX_DEFAULT;
+}
+// key → 最近一次「写进缓存 / 被检索用到」的时刻（ms）。没有时间戳的老键按 1 处理，
+// 也就是「最老的先走」——升级那一刻超限的话，丢掉的正是无从判断年龄的那批。
+const denseUsed = new Map();
+// 纯函数：算「该丢哪些键」。返回空数组＝不用丢。判据直接对着它写，不必真起一次推理。
+function densePrunePlan(vecs, used, cap) {
+  if (!(cap > 0) || !vecs || typeof vecs.size !== 'number' || vecs.size <= cap) return [];
+  const keys = [...vecs.keys()];
+  keys.sort((a, b) => {
+    const d = (used?.get(b) ?? 0) - (used?.get(a) ?? 0);
+    if (d !== 0) return d;
+    return a < b ? -1 : a > b ? 1 : 0;
+  });
+  return keys.slice(cap);
+}
 
 function fnv1aOf(str, seed) {
   let h = seed >>> 0;
@@ -15339,6 +15369,7 @@ function denseStatus() {
     dim: denseRt.dim,
     vecs: denseVecs.size,
     cache: denseCacheMeta.path,
+    cacheMax: denseCacheMax(),
     cacheLoaded: denseCacheMeta.loaded,
     cacheDirty: denseCacheMeta.dirty
   };
@@ -15368,6 +15399,7 @@ function denseCallInfo() {
 function clearDenseCache() {
   const n = denseVecs.size;
   denseVecs.clear();
+  denseUsed.clear();
   denseCacheMeta.loaded = false;
   denseCacheMeta.dirty = false;
   return n;
@@ -15398,10 +15430,17 @@ async function denseLoadCache(opts) {
     denseCacheMeta.model = denseRt.model;
     denseCacheMeta.dim = denseRt.dim;
     const items = raw?.items ?? {};
+    const used = raw?.used ?? null;
     let n = 0;
     for (const [k, b64] of Object.entries(items)) {
       const v = denseDecode(b64, denseRt.dim);
-      if (v !== null) { denseVecs.set(k, v); n++; }
+      if (v !== null) {
+        denseVecs.set(k, v);
+        // 文件里带时刻就是真的（秒级）；老文件没有这一栏 → 按 1ms 记为「最老」。
+        const at = Number(used?.[k] ?? 0);
+        denseUsed.set(k, Number.isFinite(at) && at > 0 ? at * 1000 : 1);
+        n++;
+      }
     }
     denseCacheMeta.written = n;
   } catch { /* 缓存坏了等于没有缓存，不该让检索跟着坏 */ }
@@ -15411,9 +15450,20 @@ async function denseSaveCache() {
   if (!denseCacheMeta.dirty || denseCacheMeta.path === '') return false;
   try {
     const fs = await import('node:fs');
+    // 先按水位线清一遍：超限时只留最近的 cap 条（这也是唯一会让缓存变小的时刻）。
+    const drop = densePrunePlan(denseVecs, denseUsed, denseCacheMax());
+    for (const k of drop) {
+      denseVecs.delete(k);
+      denseUsed.delete(k);
+    }
     const items = {};
-    for (const [k, v] of denseVecs) items[k] = denseEncode(v);
-    const body = JSON.stringify({ model: denseRt.model, dim: denseRt.dim, items });
+    const used = {};
+    for (const [k, v] of denseVecs) {
+      items[k] = denseEncode(v);
+      const at = denseUsed.get(k);
+      if (typeof at === 'number' && at > 1) used[k] = Math.round(at / 1000);
+    }
+    const body = JSON.stringify({ model: denseRt.model, dim: denseRt.dim, used, items });
     const tmp = denseCacheMeta.path + '.tmp';
     fs.writeFileSync(tmp, body);
     fs.renameSync(tmp, denseCacheMeta.path);
@@ -15506,6 +15556,7 @@ async function denseWarm(docs, opts = {}) {
     if (vecs === null) break;
     for (let j = 0; j < batch.length; j++) {
       denseVecs.set(batch[j].key, vecs[j]);
+      denseUsed.set(batch[j].key, Date.now());
       embedded++;
     }
     denseCacheMeta.dirty = true;
@@ -15971,6 +16022,10 @@ export {
   // [0.22.7] 候选目录清单导出去给探针读：模型找不找得到是**产品承诺**（零配置可用），
   // 不能只是内部实现细节——判据要能对着「候选里有没有那一条」写，而不是靠真下模型才验证。
   denseModelCandidates,
+  // [0.24.4] 缓存水位线是产品承诺（「缓存会不会无限长」），判据要能直接对着纯函数写：
+  // 不必真起一次推理，就能验证「超限只留最近的 cap 条、不超一条不删」。
+  denseCacheMax,
+  densePrunePlan,
   denseWarm,
   // [W3] 门控判据单独导出，好让 tools/probe-dense.mjs 直接量阈值行为，不必真起一次推理。
   denseFuseWanted,
