@@ -109,9 +109,12 @@ const readyCjk = {
   lastSkip: 'cjk',
   lastQuery: zh,
 }
-ok('R35.1 中文且就是这一枪 → 明说语言门', () => {
+ok('R35.1 中文且就是这一枪 → 明说中文模型没装，并给出放法', () => {
   const note = rerankDegradeNote(() => readyCjk, zh)
-  if (!note.includes('语言门')) throw new Error(`没提语言门：${JSON.stringify(note)}`)
+  // [0.24.9] 语言门已经拆了：中文不再「被跳过」，cjk 现在只表示「中文模型没装」。
+  // 断言跟着语义走——要用户能照着这句话把模型放对地方，而不是去找一个不存在的开关。
+  if (!note.includes('中文重排模型')) throw new Error(`没提中文重排模型：${JSON.stringify(note)}`)
+  if (!note.includes('DSH_RERANK_CJK_MODEL_DIR')) throw new Error(`没给放法：${JSON.stringify(note)}`)
   if (!note.includes('纯词法')) throw new Error('没说明退回词法')
 })
 ok('R35.2 换一条问句 → 不能拿别人的 skip 说事', () => {

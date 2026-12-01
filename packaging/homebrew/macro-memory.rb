@@ -1,4 +1,4 @@
-﻿# Homebrew formula：装的是单文件二进制，不拖 Node。
+# Homebrew formula：装的是单文件二进制，不拖 Node。
 #
 # 这份文件由 `node tools/gen-formula.mjs --apply --sums <目录>` 生成，
 # 手改只改 desc / caveats 这类文案——版本号与四个 sha256 是灌进来的。
@@ -14,7 +14,7 @@
 class MacroMemory < Formula
   desc "Local memory layer for any agent — one library, every host"
   homepage "https://github.com/hanhan9999999999999999999/dsh-macro-memory"
-  version "0.24.9"
+  version "0.25.0"
   license "MIT"
 
   on_macos do

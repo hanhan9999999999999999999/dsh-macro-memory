@@ -8,7 +8,7 @@
 
 ![version](https://img.shields.io/npm/v/macro-memory?color=3BAEF0) ![license](https://img.shields.io/npm/l/macro-memory?color=2BD9C3) ![node](https://img.shields.io/badge/node-%E2%89%A524-0B1B2B) ![mcp](https://img.shields.io/badge/MCP-2025--06--18-3BAEF0) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2BD9C3)
 
-当前版本 **0.24.9**（每一版的代价、读数与回滚都记在 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)）。
+当前版本 **0.25.0**（每一版的代价、读数与回滚都记在 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)）。
 
 ![宏记忆](docs/images/hero.png)
 
@@ -468,6 +468,8 @@ MEOW_VEC_MODULE=/abs/path/transformers.node.mjs
 
 hit@1 **+10.39pp**、MRR **+9.28pp**；四类问题全涨（multi-hop 0.2242→0.3630、single-hop 0.3841→0.4875），hit@20 与 recall@20 一位不动——它只搬顺序，不换候选。
 
+0.25.0 又把中文的融合权重单独调了一档：英文那套 `w=0.8` 在中文上偏软，扫到 `w=1.3` 见顶——hit@1 **0.4644 → 0.4827**、MRR **0.5804 → 0.5913**（1.3 之后 hit@1 不再涨、MRR 反跌）。默认 `rerankCjkWeight = 1.3`，英文仍是 0.8；`rerankCjkPool = 24` 只给词法前 24 条打分，与 pool=100 的读数逐位相同，延迟从约 1.1s 收到约 260ms。两个键都可改，设 `''` / `0` 回到旧行为。
+
 这份模型**不自动下载**（比英文那份大一倍多）：把 `bge-reranker-base` 放到 `<库目录>/models/bge-reranker-base`（或共享缓存、或 `DSH_RERANK_CJK_MODEL_DIR` 指过去）就生效；没装只是照旧走词法，回执会记一条 `cjk` 跳过。代价是每次中文检索多 **p50 218ms / p95 244ms**（20 条候选），不想付就 `rerank: false`。
 
 ```powershell
@@ -514,7 +516,7 @@ node tools\bench-local.mjs --data=bench\zh-sem.json --dense   # 语义
 
 两条都留在代码里当**可复跑的口径**而不是改动：`rerankNorm` 三档仍可传（默认 `minmax`），
 `DSH_RERANK_TEXT=title` 能复现带标题那臂（默认 `content`）；`tools/bench-locomo.mjs --title=on` 是尺子
-的这一维，默认 off 时语料与 0.24.6 逐字节相同。判据 R26–R32 钉住这七件事（0.24.9 起连同中文 CE 的 R33–R42，45 条全绿）。
+的这一维，默认 off 时语料与 0.24.6 逐字节相同。判据 R26–R32 钉住这七件事（0.24.9 起连同中文 CE 的 R33–R42、0.25.0 的 R43–R46，49 条全绿）。
 
 ### 新写的记忆，下一问就能被语义检索找到（0.24.6）
 
@@ -709,7 +711,7 @@ c(x,y) = ww(x,y) × (n_x + n_y − 2·m_xy)
 
 **会不会很贵？** 每轮固定开销约 0.4K token（比 0.2.x 少约 85%），检索本身 2.9ms；开着重排（默认）时每次 `memory_search` 另给 ≤100 条候选算一遍 cross-encoder（33MB 模型按需下载，缺依赖/缺模型自动退回纯词法——`onnxruntime-node` 已列为**可选依赖**，npm 装得上就有重排能力，装不上检索与写入照常、只是少一层精排，`rerank:false` 可整关）。命中条目按额度挤压，预算花在内容上而不是说明书上。
 
-**中文搜得动吗？** 词法层对中文是二元组分词，接得住同词复现，接不住「换个说法」。两条补充通道都按语言自动开关：①**重排**是英文模型（`ms-marco-MiniLM-L-12-v2`），对中文配对打分不可靠——0.22.2 起中文问句（CJK 占比 ≥30%）直接跳过重排，`DSH_RERANK_CJK=1` 可强行开启；②**稠密兜底**只在「词法空手或覆盖不足」时补 2 条，模型 `bge-small-zh-v1.5`（量化 24MB，512 维）可一条命令取下来：`node tools/fetch-dense-model.mjs`，装不上就静默退回纯词法。中文 40 题实测：关重排比开重排 hit@5 高 10 个点；稠密在当前门槛下几乎不触发，等于零贡献（`docs/BENCH-ZH.md` 有完整对照）。
+**中文搜得动吗？** 词法层对中文是二元组分词，接得住同词复现，接不住「换个说法」。两条补充通道都按语言自动选：①**重排**——中文问句走 `bge-reranker-base`（量化 279 MB，不自动下载：放到 `~/.cache/dsh-macro-memory/models/bge-reranker-base`，或设 `DSH_RERANK_CJK_MODEL_DIR` 指过去），英文问句仍走 `ms-marco-MiniLM-L-12-v2`（33 MB，按需下载）；中文 LoCoMo 1,531 题上 hit@1 从 0.3605 抬到 0.4644（+10.4pp）、MRR 0.4876→0.5804（+9.3pp），代价是每次给 20 条候选打分 p50 218 ms，`rerank: false` 可整关，没装中文模型时回执会明说「这次没有语义重排」并给出该放哪。②**稠密兜底**只在「词法空手或覆盖不足」时补 2 条，模型 `bge-small-zh-v1.5`（量化 24 MB，512 维）可一条命令取下来：`node tools/fetch-dense-model.mjs`，装不上就静默退回纯词法（`docs/BENCH-ZH.md` 有完整对照）。
 
 **会不会记脏？** 写入有层级与项目口径；重复的合并、被取代的标 stale 但不删；体检面板能查出重复、该更新、凑数、超重、没人读、孤立、自证、召回没读、写多收少九类。
 
@@ -728,7 +730,7 @@ c(x,y) = ww(x,y) × (n_x + n_y − 2·m_xy)
 | 项 | 现在 |
 | --- | --- |
 | 版本 | 0.24.1 |
-| 自证规模 | **107 支自检 / 5,578 条可执行断言** |
+| 自证规模 | **107 支自检 / 5,582 条可执行断言** |
 | 手册 | 1,280 字符（模型每轮看到的全部手册） |
 | 工具 schema | 8 个，合计 15,245 B |
 | 检索 | 2.9 ms（p50，1,200 条库；热问句不重拼索引） |

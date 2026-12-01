@@ -251,7 +251,7 @@ check('R32 环境变量去空白并认大小写，未知值退回 content', envT
 //   2) 中文模型**不自动下载**（279MB 不该替用户决定），目录不在时英文模型也不替它跑；
 //   3) 两种分词器按**文件**辨（tokenizer.json / vocab.txt），不按目录名。
 const {
-  pickRerankLang, defaultCjkModelDir, cjkModelCandidates, resolveCjkModelDir,
+  pickRerankLang, defaultCjkModelDir, cjkModelCandidates, resolveCjkModelDir, capRerankHits,
 } = await import('../lib/rerank/provider.js')
 const { tokenizerKindOf, modelFilesOf, modelFilePathOf, SP_MODEL_FILES, MODEL_FILES } = await import('../lib/rerank/runtime.js')
 
@@ -358,6 +358,59 @@ try {
 } finally {
   rmSync(nestedDir, { recursive: true, force: true })
 }
+
+// R43–R46：0.25.0 的中文权重与打分池。管道里这两件事都只经 provider 出口，
+// 判据也钉在纯函数与 status/configure 上，不碰模型文件。
+const weightRr = createRerank({
+  modelDir: at('tools', '_probe-rerank-missing'),
+  cjkModelDir: at('tools', '_probe-rerank-missing-zh'),
+  cjkWeight: 1.3,
+  cjkPool: 24,
+  requireFrom: import.meta.url,
+  log: () => {},
+  warn: () => {},
+})
+const weightStatus = weightRr.status()
+check(
+  'R43 中文权重与池进 status：null/0 之外的数值原样可见',
+  weightStatus.cjkWeight === 1.3 && weightStatus.cjkPool === 24,
+  JSON.stringify({ cjkWeight: weightStatus.cjkWeight, cjkPool: weightStatus.cjkPool }),
+)
+const followRr = createRerank({
+  modelDir: at('tools', '_probe-rerank-missing'),
+  cjkModelDir: at('tools', '_probe-rerank-missing-zh'),
+  requireFrom: import.meta.url,
+  log: () => {},
+  warn: () => {},
+})
+check(
+  'R44 没配就是跟随：cjkWeight=null、cjkPool=0（老配置逐位不变）',
+  followRr.status().cjkWeight === null && followRr.status().cjkPool === 0,
+  JSON.stringify({ cjkWeight: followRr.status().cjkWeight, cjkPool: followRr.status().cjkPool }),
+)
+followRr.configure({ cjkWeight: 1.3, cjkPool: 24 })
+const configured = followRr.status()
+followRr.configure({ cjkWeight: null, cjkPool: null })
+const cleared = followRr.status()
+check(
+  'R45 configure 能热改、也能清回跟随',
+  configured.cjkWeight === 1.3 && configured.cjkPool === 24 && cleared.cjkWeight === null && cleared.cjkPool === 0,
+  JSON.stringify({ configured, cleared }),
+)
+const many = Array.from({ length: 100 }, (_, i) => ({ id: i }))
+check(
+  'R46 打分池只截中文：zh 取前 N 条、en 与 pool<=0 原样',
+  capRerankHits(many, 'zh', 24).length === 24 &&
+    capRerankHits(many, 'zh', 24)[23].id === 23 &&
+    capRerankHits(many, 'en', 24).length === 100 &&
+    capRerankHits(many, 'zh', 0).length === 100 &&
+    capRerankHits(many, 'zh', 200).length === 100,
+  JSON.stringify({
+    zh: capRerankHits(many, 'zh', 24).length,
+    en: capRerankHits(many, 'en', 24).length,
+    zero: capRerankHits(many, 'zh', 0).length,
+  }),
+)
 
 console.log(`\n${fail === 0 ? 'ALL PASS' : 'FAILED'}  probe-rerank：${pass}/${pass + fail}`)
 process.exit(fail === 0 ? 0 : 1)
