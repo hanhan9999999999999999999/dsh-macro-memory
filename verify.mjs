@@ -10831,12 +10831,16 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
       // 本来就靠不住：按 cover<0.6 门控并票 hit@1 +3.92pp、四个分档全涨，而真库自找池 89.3% 的查询
       // cover ≥0.6 根本进不来，老注释担心的「149→138」不会重演。契约改成「默认按 cover 门控」，
       // 断言也随之从「不许并票」改成「三条走法同时在位」：显式 false 回纯词法 / 未达门槛回纯词法 / 过了才并。
+      // [0.24.2 改判] 回执改跑带先验的主路 `answer()`（见 DESIGN §239）：这里钉的三条走法没变
+      // （显式 false 回纯词法 / 未达门槛回纯词法 / 过了才并），但三条都从 `lex` 换成了 `answer()`，
+      // 融合底榜也从 `fill` 的 `lex` 换成 `fill` 的 `answer()`——字符串得跟着实现走，否则
+      // 一条「实现改对了但判据钉着旧写法」的假红会把人推回去改实现。
       'HZ 权限: 稠密只在词法没把握时并票（denseFuse:false 硬出口 + cover 0.6 门控），且 _dense 不清出去就是泄漏',
-      (eng.includes("if (opts.denseFuse === false) { mark('fuse-off'); return trimByBand(lex, opts.k, opts); }") ||
-          eng.includes('if (opts.denseFuse === false) return trimByBand(lex, opts.k, opts);')) &&
-        (eng.includes("if (opts.denseFuse !== true && !denseFuseWanted(lex, opts)) { mark('confident'); return trimByBand(lex, opts.k, opts); }") ||
-          eng.includes('if (opts.denseFuse !== true && !denseFuseWanted(lex, opts)) return trimByBand(lex, opts.k, opts);')) &&
-        eng.includes('return trimByBand(fuseDenseHits(lex, denseRes, docs, opts), opts.k, opts);') &&
+      (eng.includes("if (opts.denseFuse === false) { mark('fuse-off'); return answer(); }") ||
+          eng.includes('if (opts.denseFuse === false) return answer();')) &&
+        (eng.includes("if (opts.denseFuse !== true && !denseFuseWanted(lex, opts)) { mark('confident'); return answer(); }") ||
+          eng.includes('if (opts.denseFuse !== true && !denseFuseWanted(lex, opts)) return answer();')) &&
+        eng.includes('return trimByBand(fuseDenseHits(answer(), denseRes, docs, opts), opts.k, opts);') &&
         occur('var DENSE_FUSE_COVER = 0.6;') === 1 &&
         occur('function denseFuseWanted(') === 1 &&
         eng.includes('if (!(r.cos >= minCos)) break;') &&

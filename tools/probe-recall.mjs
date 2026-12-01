@@ -155,8 +155,16 @@ const exIron = explainOf(hitsR1, 'iron')
 check('R2 explain 三个因子齐（bm25 / importanceWeight / recencyWeight）', ['bm25', 'importanceWeight', 'recencyWeight'].every((k) => typeof exIron?.[k] === 'number'), JSON.stringify(exIron))
 check('R2 importance=4 的乘数是 1.75', exIron?.importanceWeight === 1.75, String(exIron?.importanceWeight))
 check('R2 importance=1 的乘数是 1', explainOf(hitsR1, 'casual')?.importanceWeight === 1, String(explainOf(hitsR1, 'casual')?.importanceWeight))
-const recomputed = hitsR1.map((h) => Math.round(h.explain.bm25 * h.explain.recencyWeight * h.explain.importanceWeight * 100) / 100)
-check('R2 score = bm25 × recencyWeight × importanceWeight（分项能还原总分）', recomputed.every((v, i) => Math.abs(v - hitsR1[i].score) <= 0.011), `${recomputed.join(',')} vs ${hitsR1.map((h) => h.score).join(',')}`)
+// [0.24.2 · P0 口径修正] 这条原来直接拿工具回执验三因子之积——它能过，恰恰是因为工具层
+// **回的是一张没跑先验的榜**（`searchHybrid` 拿融合源当回执，见 G24 与 0.24.2 的修复）。
+// 修好之后回执带先验加分，三因子只能还原**词分**。所以：公式在源榜（`keepBand:true`，
+// 就是融合源那张没跑先验的榜）上验；工具回执另外断言「先验只许加分」——同一条在工具里的
+// 分数不许低于它在源榜上的词分。
+const lexSrc = V.search('部署', docsOf(), { k: 10, explain: true, keepBand: true })
+const lexScoreOf = new Map(lexSrc.map((h) => [String(h.id), h.score]))
+const pairs = lexSrc.filter((h) => h.explain).map((h) => [Math.round(h.explain.bm25 * h.explain.recencyWeight * h.explain.importanceWeight * 100) / 100, h.score])
+check('R2 词分 = bm25 × recencyWeight × importanceWeight（源榜上分项能还原词分）', pairs.every(([v, s]) => Math.abs(v - s) <= 0.011), `${pairs.map(([v]) => v).join(',')} vs ${pairs.map(([, s]) => s).join(',')}`)
+check('R2 先验只许加分：工具回执里同一条的分数不低于它的词分', hitsR1.every((h) => (lexScoreOf.get(String(h.id)) ?? 0) <= h.score + 0.011), hitsR1.map((h) => `${h.id}:${h.score}/${lexScoreOf.get(String(h.id))}`).join(' '))
 check('R2 铁律的 bm25 确实低于随手记（它是标签桥接进榜的，不是靠措辞赢的）', exIron.bm25 <= (explainOf(hitsR1, 'casual')?.bm25 ?? Infinity), `${exIron.bm25} vs ${explainOf(hitsR1, 'casual')?.bm25}`)
 
 // 阴性对照（0.2.152 重写）：原写法「importance 全抹平后首条翻成随手记」是 0.2.150 分档之前的契约——

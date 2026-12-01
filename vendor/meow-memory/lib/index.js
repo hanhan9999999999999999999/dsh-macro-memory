@@ -9322,7 +9322,7 @@ async function rankScoped(query, docs, opts) {
   // [macro-memory 0.17.0 · W3] `expose` 必须跟着 `pass` 走：三段召回是「分段各打一次分再融合」，
   // 每一段都是一次独立的 rankForSearch——pass 里漏一个键，关掉开关时分段路和单段路会给出
   // 两种回执形状（那种「只在某条路上生不生效」的开关，本仓 0.2.154 的 MEOW_DENSE 已吃过一次）。
-  const pass = { k: opts.k, explain: opts.explain, bandKeep: opts.bandKeep, expose: opts.expose };
+  const pass = { k: opts.k, explain: opts.explain, bandKeep: opts.bandKeep, expose: opts.expose, negation: opts.negation };
   if (opts.on === false || book === null || docs.length <= 1) return rankForSearch(query, docs, pass);
   const bySeg = { personal: [], workspace: [], global: [] };
   for (const d of docs) {
@@ -10336,6 +10336,12 @@ function searchTool(dir, view) {
         scopes: scopeBookOf(exec),
         boost: privateBoostOf(parsed),
         on: parsed.rrf !== false,
+        // [0.24.2] 否定先验的**用户开关**要一路带到引擎层。0.24.2 之前回执走的是 keepBand 那张
+        // 中转榜（不跑尾部先验），所以只有本函数末尾那一处阻尼在起作用、`negationBoost:false`
+        // 看起来「关得掉」；回执改跑主路之后，引擎 `search()` 里那处 `opts.negation !== false`
+        // 才是真正决定跑不跑的地方——两个名字各认一半，等于关掉一个还在跑另一个。
+        // 探针 `probe-negation` N7 就是这条：关掉后仍有「含否定：」行。
+        negation: view?.()?.negationBoost !== false,
         // [macro-memory 0.19.0 · W5 F5] 会话上下文两段式：`search` 里读 `opts.context`。
         // 关掉 `contextExpand` 时逐位退回单段路（那是这条的能力回滚面，不是性能开关）。
         // `MEOW_CONTEXT=0` 是探针隔离阀（见 `search()` 里同一句注释），与用户开关并列。
@@ -10370,9 +10376,15 @@ function searchTool(dir, view) {
       // 等于「标了但没降权」：读者看到的先后不变，标记就成了一句空话。
       // 开关 `negationBoost`（默认开）：关掉即逐位退回 0.18.0 的顺序与回执形状。
       const negationOn = view?.()?.negationBoost !== false;
+      // [0.24.2] 别降两次。回执改跑主路（`answer()`）之后，`search()` 里那处
+      // `if (applyNegationDamp(outHits, query, docs, { on: opts.negation !== false }) > 0)` 已经把
+      // 同一条乘过 `NEGATION_DAMPEN` 并挂了 `_negated`；这里再乘一次就是 0.6² = 0.36，
+      // 顺序不一定变，但分数形状与 explain 的字都会跟「只降一次」对不上（并且和 bench 口径分叉）。
+      // 分工：引擎那处负责「跑不跑」（认 `opts.negation`），这里只在引擎没跑过时补一次。
+      const negationDone = Array.isArray(ranked) && ranked.some((h) => h != null && h._negated === true);
       // 判据与纯函数层共用 `applyNegationDamp` / `sortByScoreThenNew`（见 L1929 那段的理由）：
       // 同一份逻辑两个出口，bench 量到的就是这里跑到的。
-      if (negationOn && applyNegationDamp(ranked, query, docs, { on: true }) > 0) sortByScoreThenNew(ranked);
+      if (negationOn && !negationDone && applyNegationDamp(ranked, query, docs, { on: true }) > 0) sortByScoreThenNew(ranked);
       const topScore = ranked.length > 0 ? ranked[0].score : 0;
       const aboveFloor = minRel > 0 && topScore > 0 ? ranked.filter((h, i) => i === 0 || h.score >= topScore * minRel) : ranked;
       // [macro-fusion 0.2.143] 裁之前先问一句「被裁的是不是榜上某条的接手者」——是就提上来。
@@ -15640,6 +15652,11 @@ function fuseDenseHits(lexHits, denseRes, docs, opts = {}) {
   const docById = new Map(docs.map((d) => [String(d.id), d]));
   const byId = new Map(lexHits.map((h) => [String(h.id), h]));
   const order = [...fuse.entries()].sort((a, b) => b[1] - a[1] || cmpText(a[0], b[0]));
+  // [0.24.2] 量过「词法榜首保位」，不采纳：保位能让真库回到 72/72，但中文 LoCoMo 的收益
+  // 正好全在「稠密把词法榜首换掉」这一步——保首位后 hit@1 0.4233 → 0.3605（等于词法基线）。
+  // 也就是说这两件事在 score 层面不可分：真库那两条被翻的题，词法榜首的领先幅度（1.77 倍 /
+  // 1.004 倍）与 LoCoMo 上稠密该接管的题同区间，任何 margin 门都是按题面调参，不是机制。
+  // 结论：稠密允许动榜首，真库 dense 口径按实测 70/72 对外报（词法口径仍是 72/72）。
   const maxRrf = order.length > 0 ? order[0][1] : 0;
   // 分数口径：把 RRF 归一化回「词法的榜首分」——下游的 min_rel 是相对榜首的百分比，
   // 换一套尺度会让 0.35 这条线突然变成另一个意思。
@@ -15868,6 +15885,13 @@ function mostlyCjk(query) {
 
 async function searchHybrid(query, docs, opts = {}) {
   const lex = search(query, docs, { ...opts, keepBand: true });
+  // [0.24.2 · P0] 不融合的分支必须回「带六道先验的主路」，不能回融合源。
+  // `search(keepBand:true)` 为了给融合留宽池子，在 bandize 之后就直接 return（见上面 F36 那段），
+  // 六道先验一条都不跑——那是**候选池**的口径，不是回执的口径。之前这里回的是
+  // `trimByBand(lex, …)`，等于线上把先验整条跳过：真库 72 题 hit@1 1.0000 → 0.7639
+  // （rel-time 0.20 / version-ref 0.50 / rel-scale 0.17 / vs-13 漏），而 `--dense-w=0`
+  // 读数逐位不变，说明这与稠密无关，是回执拿错了榜。融合分支照旧用 `lex` 当源。
+  const answer = () => search(query, docs, opts);
   // [0.22.6 · P0-1] 每条返回路径都留痕：arm 见 denseCall 那段注释。cover 记的是词法榜首覆盖度
   // （闸门判据就是这个数），没命中时是 null——排查「为什么这题没用上稠密」时它比 arm 更有用。
   const topCover = Number(lex?.[0]?.cover);
@@ -15875,19 +15899,19 @@ async function searchHybrid(query, docs, opts = {}) {
     denseCall = { query: String(query ?? ''), arm, cover: Number.isFinite(topCover) ? topCover : null };
   };
   // [0.2.165] 退路也要走同一个裁剪口径，否则「关掉稠密」和「纯词法」两条路的条数不一样。
-  if (opts.dense === false) { mark('off'); return trimByBand(lex, opts.k, opts); }
+  if (opts.dense === false) { mark('off'); return answer(); }
   // [2026-11-29] 语言门：非中文问句一次都不进稠密，行为与「没装模型」完全相同。
-  if (!opts.denseAll && !mostlyCjk(query)) { mark('gate-en'); return trimByBand(lex, opts.k, opts); }
+  if (!opts.denseAll && !mostlyCjk(query)) { mark('gate-en'); return answer(); }
   // [0.22.6 · P0-1] MEOW_DENSE=0 单独认出来：denseRank 内部也会判这一条并交 null，行为逐位相同，
   // 但那样记下来的 arm 会是 not-ready——把「用户主动关掉」说成「装不上」，正是假话的一种。
-  if (denseDisabled()) { mark('off-env'); return trimByBand(lex, opts.k, opts); }
+  if (denseDisabled()) { mark('off-env'); return answer(); }
   let denseRes = null;
   try { denseRes = await denseRank(query, docs, opts); } catch { denseRes = null; }
-  if (denseRes === null || denseRes.ranked.length === 0) { mark('not-ready'); return trimByBand(lex, opts.k, opts); }
+  if (denseRes === null || denseRes.ranked.length === 0) { mark('not-ready'); return answer(); }
   // [0.2.166] 词法自己说「这题我没把握」时走兜底：head 不动，只重排尾巴。
   if (denseRescueWanted(lex, opts)) {
     mark('rescue');
-    return trimByBand(rescueByDense(lex, denseRes, docs, opts), opts.k, { ...opts, bandKeep: false });
+    return trimByBand(rescueByDense(answer(), denseRes, docs, opts), opts.k, { ...opts, bandKeep: false });
   }
   // 词法有把握的时候，稠密不许插话：并列投票会把已经排好的强序打散——真库自找池
   // 149/150 会掉到 138/149（多出来的 11 道正是「本来答对」的题）。省下来的算力只花在
@@ -15896,10 +15920,14 @@ async function searchHybrid(query, docs, opts = {}) {
   // [W3 · 2026-11-30] 但「有把握」和「没把握」之间原来是硬切：要么 rescue（cover<0.2），
   // 要么纯词法。中文 LoCoMo 上落在这两档之间的题占了多数——词法命中了但覆盖不全，
   // 正是最该让稠密并票的场合。现在中间这档走 fuse（cover < DENSE_FUSE_COVER）。
-  if (opts.denseFuse === false) { mark('fuse-off'); return trimByBand(lex, opts.k, opts); }
-  if (opts.denseFuse !== true && !denseFuseWanted(lex, opts)) { mark('confident'); return trimByBand(lex, opts.k, opts); }
+  if (opts.denseFuse === false) { mark('fuse-off'); return answer(); }
+  if (opts.denseFuse !== true && !denseFuseWanted(lex, opts)) { mark('confident'); return answer(); }
   mark('fuse');
-  return trimByBand(fuseDenseHits(lex, denseRes, docs, opts), opts.k, opts);
+  // [0.24.2 · P0] 融合的底榜也必须带先验：`lex` 是候选池，拿它当底榜就是把已经排好的
+  // 强序换回未排的原始序——真库 72 题上 `--dense --dense-w=0`（稠密等于不投票）都能掉到
+  // 0.7778，证明掉的分全在这一句。宽召回靠 `denseRes`（全库余弦，不受 k 限制）补，
+  // 不需要牺牲底榜的前后关系。
+  return trimByBand(fuseDenseHits(answer(), denseRes, docs, opts), opts.k, opts);
 }
 
 // [macro-memory 0.9.2 · W1] 为什么要导出 searchTool：文本层只有它能造出来。execute() 只回 note/hits，

@@ -30,6 +30,13 @@ const ONLY = arg('group', '')
 const JSON_OUT = flag('json')
 const VERBOSE = flag('verbose') || Boolean(ONLY)
 const ROWS_OUT = arg('rows', '')
+// [0.24.2 · 稠密] `--dense` 让这把尺子量**线上那条路**（`searchHybrid`：词法 + 稠密并票），
+// 与 bench-locomo 同名同义。为什么必须补：72 题金标一直是纯词法在读，而工具层跑的是
+// `searchHybrid`——稠密侧的任何改动（并票权重、模型、闸门）在这把尺子上都是隐形的，
+// 出了退步也看不见。给 dense 侧加改动之前，先有这个口径当护栏。
+const DENSE = flag('dense')
+const DENSE_TOP = Number(arg('dense-top', NaN))
+const DENSE_W = Number(arg('dense-w', NaN))
 // [macro-fusion 0.19.0 · F53] 留一审计的开关面：与 `bench-locomo` 同名同义（`--<名>=on|off`，默认 on）。
 // 关掉某一道先验时给引擎传 `false`（F52 补齐的八道硬关），所以这里量的是「这道先验本身」，
 // 不是「把它的权重调小」。中文题库是这五道中文专用先验（order / enum / rel-time / causal /
@@ -81,11 +88,21 @@ const rankOf = (hits, id) => {
   return -1
 }
 const flat = []
-const runGroup = (g, record = false) => {
+const DENSE_OPTS = {
+  ...(Number.isFinite(DENSE_TOP) ? { denseTop: DENSE_TOP } : {}),
+  ...(Number.isFinite(DENSE_W) ? { denseWeight: DENSE_W } : {}),
+  // 并票开关同名同义；不给就由引擎的闸门自己判。
+  ...(arg('dense-fuse', '') === 'off' ? { denseFuse: false } : {}),
+  ...(arg('dense-fuse', '') === 'on' ? { denseFuse: true } : {}),
+}
+const runGroup = async (g, record = false) => {
   const rows = []
   const docs = [...g.docs, ...(data.noise ?? [])]
+  if (DENSE && typeof engine.denseWarm === 'function') await engine.denseWarm(docs, {})
   for (const q of g.qs) {
-    const hits = engine.search(String(q.q), docs, { k: Math.max(K, 1), ...SEARCH })
+    const hits = DENSE && typeof engine.searchHybrid === 'function'
+      ? await engine.searchHybrid(String(q.q), docs, { k: Math.max(K, 1), ...SEARCH, ...DENSE_OPTS })
+      : engine.search(String(q.q), docs, { k: Math.max(K, 1), ...SEARCH })
     // 逐题行（`--rows=`）：与 bench-locomo 同形（s / q / ids / gold），bench-fold 只读这两项，
     // 所以中文题库和 LoCoMo 能共用同一把配对检验尺子。多跳题没有单一 gold，`gold` 记 `need`
     // 整组——它在 `hit@k` 上等价于「任一条进池」，真正的「全都要进」由 `rec` 那一列看。
@@ -112,9 +129,9 @@ const groups = (data.groups ?? []).filter((g) => !ONLY || g.id === ONLY)
 const known = (data.known ?? []).filter((g) => !ONLY || g.id === ONLY)
 
 const scored = []
-for (const g of groups) scored.push({ id: g.id, note: g.note, rows: runGroup(g, true) })
+for (const g of groups) scored.push({ id: g.id, note: g.note, rows: await runGroup(g, true) })
 const gaps = []
-for (const g of known) gaps.push({ id: g.id, note: g.note, rows: runGroup(g) })
+for (const g of known) gaps.push({ id: g.id, note: g.note, rows: await runGroup(g) })
 
 const summarize = (list) => {
   const rows = list.flatMap((g) => g.rows)
@@ -136,7 +153,9 @@ if (JSON_OUT) {
   console.log(JSON.stringify(out, null, 2))
 } else {
   const f = (x) => x.toFixed(4)
-  console.log(`zh-local v${data.dataset?.version ?? '?'} · ${scored.length} 组 / ${core.n} 题 · k=${K}`)
+  // 口径写在表头上：`--dense` 与纯词法的读数不能混着比，表头必须自己说明是哪条路。
+  const mode = DENSE ? `dense${Number.isFinite(DENSE_W) ? ` w=${DENSE_W}` : ''}${Number.isFinite(DENSE_TOP) ? ` top=${DENSE_TOP}` : ''}` : 'lexical'
+  console.log(`zh-local v${data.dataset?.version ?? '?'} · ${scored.length} 组 / ${core.n} 题 · k=${K} · 口径 ${mode}`)
   console.log('组'.padEnd(16) + 'n'.padStart(3) + '  hit@1   hit@k   漏')
   for (const g of scored) {
     const s = summarize([g])
