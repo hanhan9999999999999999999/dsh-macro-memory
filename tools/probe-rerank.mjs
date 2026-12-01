@@ -399,17 +399,28 @@ check(
 )
 const many = Array.from({ length: 100 }, (_, i) => ({ id: i }))
 check(
-  'R46 打分池只截中文：zh 取前 N 条、en 与 pool<=0 原样',
-  capRerankHits(many, 'zh', 24).length === 24 &&
-    capRerankHits(many, 'zh', 24)[23].id === 23 &&
-    capRerankHits(many, 'en', 24).length === 100 &&
-    capRerankHits(many, 'zh', 0).length === 100 &&
-    capRerankHits(many, 'zh', 200).length === 100,
+  'R46 打分池按语言分开：zh 只认 cjkPool、en 只认 pool，0/越界不截',
+  capRerankHits(many, 'zh', 0, 24).length === 24 &&
+    capRerankHits(many, 'zh', 0, 24)[23].id === 23 &&
+    capRerankHits(many, 'zh', 20, 0).length === 100 &&
+    capRerankHits(many, 'en', 20, 24).length === 20 &&
+    capRerankHits(many, 'en', 0, 24).length === 100 &&
+    capRerankHits(many, 'en', 200, 24).length === 100,
   JSON.stringify({
-    zh: capRerankHits(many, 'zh', 24).length,
-    en: capRerankHits(many, 'en', 24).length,
-    zero: capRerankHits(many, 'zh', 0).length,
+    zh: capRerankHits(many, 'zh', 0, 24).length,
+    zhZero: capRerankHits(many, 'zh', 20, 0).length,
+    en: capRerankHits(many, 'en', 20, 24).length,
+    enZero: capRerankHits(many, 'en', 0, 24).length,
   }),
+)
+followRr.configure({ pool: 20 })
+const poolSet = followRr.status()
+followRr.configure({ pool: null })
+const poolCleared = followRr.status()
+check(
+  'R47 status.pool 默认 0（不截），configure 能热改成 20、也能清回 0',
+  poolSet.pool === 20 && poolCleared.pool === 0,
+  JSON.stringify({ poolSet: poolSet.pool, poolCleared: poolCleared.pool }),
 )
 
 console.log(`\n${fail === 0 ? 'ALL PASS' : 'FAILED'}  probe-rerank：${pass}/${pass + fail}`)

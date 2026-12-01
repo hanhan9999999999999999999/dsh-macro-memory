@@ -18059,3 +18059,54 @@ h.score = Number(h.score) + w * top * t
 - 没调英文权重（0.8 的六档扫描见 0.22.x，平台区 0.5–1.2）。
 - 没动 `RERANK_POOL = 100` 这个引擎常量；英文仍吃满。
 - 没在 k=50 / k=100 口径上量池深——那会放大池截断的影响，等有人真用大 k 再量。
+
+## 9.328 混合口径与英文打分池（0.25.1）
+
+### 9.328.1 两个问题
+
+0.25.0 之后还剩两个没量过的开关：其一，英文每次检索都给前 100 条打分，而 k=20 的回执只看前 20 名，多算的 80 条是不是白算；其二，0.25.0 只量了「词法 + CE」，没量「稠密 + CE」，而稠密在中文上单独就有 +6.2pp，叠上去像是有便宜可捡。
+
+### 9.328.2 英文池深：20 与 100 逐位相同
+
+英文 LoCoMo（1,531 题、k=20、w=0.8、hash `79fa87e90f04`、`--dense=on`）：
+
+| pool | hit@1 | hit@3 | hit@5 | hit@10 | hit@20 | MRR | recall@20 |
+|---|---|---|---|---|---|---|---|
+| 20 | 0.5278 | 0.7472 | 0.8047 | 0.8472 | 0.8713 | 0.6466 | 0.7429 |
+| 100 | 0.5278 | 0.7472 | 0.8047 | 0.8472 | 0.8713 | 0.6466 | 0.7429 |
+
+不是巧合也不是读数坏了：`crossRerank` 只给前 `RERANK_POOL` 条打分，而回执取前 k 条；k=20 时第 21 名的分数再高也进不了榜。也就是说「池深」这件事在 k ≤ 20 的口径下根本不是变量——0.25.0 在中文上看到的逐位相同，是同一个机制，不是中文特有。代价才是变量：20 条约 0.12s，100 条约 0.6s（每对 5–6ms）。
+
+### 9.328.3 中文稠密 + CE：叠上去更差
+
+同一份中文语料、同一个 k，四行对照（稠密 `bge-small-zh-v1.5#q8`、CE `bge-reranker-base` w=1.3 pool=20）：
+
+| 口径 | hit@1 | hit@3 | hit@5 | hit@10 | hit@20 | MRR | recall@20 |
+|---|---|---|---|---|---|---|---|
+| 纯词法 | 0.3605 | 0.5611 | 0.6506 | 0.7577 | 0.8191 | 0.4876 | 0.6975 |
+| + 稠密 | 0.4226 | 0.6238 | 0.6976 | 0.7884 | 0.8498 | 0.5443 | 0.7166 |
+| + CE | **0.4827** | **0.6747** | **0.7355** | **0.7982** | 0.8191 | **0.5913** | 0.6975 |
+| + 稠密 + CE | 0.4592 | 0.6460 | 0.7120 | 0.7949 | 0.8498 | 0.5712 | 0.7159 |
+
+叠加比 CE 单独低 2.35pp，却把 hit@20 抬到稠密那一档（0.8498）。两件事同时成立，指向的不是「信号相互抵消」，而是**尺度污染**：稠密参与排序后 `h.score` 的底变了，而 CE 的加成是 `w · top · t`（`top` = 本批词法最高分），同一个 logit 被放大到不同量级，长尾题被「语义像但不对题」的候选挤掉。候选更全、排序更差。
+
+结论：中文二选一，默认 CE。没有中文 CE 模型的机器（或明确关掉 rerank）才开稠密，那里它是实打实的 +6.2pp。英文侧同向但更弱：`--dense=on --dense-all` 单独 +0.52pp，叠在 CE 上七项逐位相同，所以英文不引第二个模型。
+
+### 9.328.4 尺子：仓库外备一份 ORT
+
+仓库树里没有 `@huggingface/transformers` / `onnxruntime-node`，直接把 `MEOW_VEC_MODULE` 指到 vendor 会撞上 vendor 嵌套的 `onnxruntime-node@1.30`，报 `requested API version [31] is not available, only API versions [1, 30] are supported`。做法是在 `E:\Temp\bench-deps` 单独 `npm i @huggingface/transformers onnxruntime-node@1.31`，再把 `MEOW_VEC_MODULE` 指向它的 `dist/transformers.node.mjs`、`MEOW_VEC_MODEL_DIR` 指向模型目录。插件安装树零改动。
+
+另一个坑：`Start-Process powershell -File script.ps1 -extra '--dense=on --rerank=on'` 会把含空格的参数拆开，脚本只收到第一个 token，其余 flag 静默丢失（日志看起来正常）。改成脚本读 `$env:BENCH_EXTRA`、`$env:BENCH_DATA`、`$env:BENCH_VEC_MODEL`，在父 shell 设好再起。
+
+### 9.328.5 实现
+
+- `lib/rerank/provider.js`：`state.pool`（number，0=不截）、`capRerankHits(hits, lang, pool, cjkPool)` 按语言分流（zh 走 cjkPool，其余走 pool；0 或越界不截）、`status()` 增 `pool`、`configure()` 支持热改与清回 0。
+- `lib/index.js`：`MACRO_DEFAULTS.rerankPool = 20`、`MACRO_KEYS` 与 schema（`z.number().min(0).max(100)`）、createRerank 与热更新接线。
+- `tools/probe-rerank.mjs`：R46 改成按语言分流断言，新增 R47（`status.pool` 默认 0 / 热改 20 / 清回 0），49 → 50 条。
+- 引擎照旧不动：池语义与 `--rerank-pool` 相同，靠 provider 少返回分数实现。
+
+### 9.328.6 没做的事
+
+- 没在 k=50 / 100 上量池截断——那里第 21–100 名的分数真的会进榜，结论可能反转，等有人用大 k 再量。
+- 没换归一化去救「稠密 + CE」：0.24.7 已证明 rank 归一化本身是负的（−1.83pp），在这条线上重试等于用已知更差的尺子去修另一个问题。
+- 没动 `RERANK_POOL = 100` 常量，英文池靠 `rerankPool` 收到 20，设 0 即恢复吃满。

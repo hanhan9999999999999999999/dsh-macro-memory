@@ -8,7 +8,7 @@
 
 ![version](https://img.shields.io/npm/v/macro-memory?color=3BAEF0) ![license](https://img.shields.io/npm/l/macro-memory?color=2BD9C3) ![node](https://img.shields.io/badge/node-%E2%89%A524-0B1B2B) ![mcp](https://img.shields.io/badge/MCP-2025--06--18-3BAEF0) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2BD9C3)
 
-当前版本 **0.25.0**（每一版的代价、读数与回滚都记在 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)）。
+当前版本 **0.25.1**（每一版的代价、读数与回滚都记在 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)）。
 
 ![宏记忆](docs/images/hero.png)
 
@@ -470,6 +470,8 @@ hit@1 **+10.39pp**、MRR **+9.28pp**；四类问题全涨（multi-hop 0.2242→0
 
 0.25.0 又把中文的融合权重单独调了一档：英文那套 `w=0.8` 在中文上偏软，扫到 `w=1.3` 见顶——hit@1 **0.4644 → 0.4827**、MRR **0.5804 → 0.5913**（1.3 之后 hit@1 不再涨、MRR 反跌）。默认 `rerankCjkWeight = 1.3`，英文仍是 0.8；`rerankCjkPool = 24` 只给词法前 24 条打分，与 pool=100 的读数逐位相同，延迟从约 1.1s 收到约 260ms。两个键都可改，设 `''` / `0` 回到旧行为。
 
+0.25.1 把英文这侧的打分池也收窄了：同一份英文 LoCoMo（1,531 题、k=20、`w=0.8`）上，`--rerank-pool=20` 与 `--rerank-pool=100` 的 hit@1/3/5/10/20、MRR、recall@20 **七项逐位相同**（0.5278 / 0.7472 / 0.8047 / 0.8472 / 0.8713、0.6466、0.7429），而英文模型每对约 5–6ms：20 条约 0.12s、100 条约 0.6s（中文模型每对约 11ms，量级更大）。默认 `rerankPool = 20`；设 `0` 恢复吃满 100 条。实测里没有「池越深越准」这回事——CE 只搬前 20 名的顺序，第 21 名之后的分数进不了 k=20 的回执。
+
 这份模型**不自动下载**（比英文那份大一倍多）：把 `bge-reranker-base` 放到 `<库目录>/models/bge-reranker-base`（或共享缓存、或 `DSH_RERANK_CJK_MODEL_DIR` 指过去）就生效；没装只是照旧走词法，回执会记一条 `cjk` 跳过。代价是每次中文检索多 **p50 218ms / p95 244ms**（20 条候选），不想付就 `rerank: false`。
 
 ```powershell
@@ -516,7 +518,7 @@ node tools\bench-local.mjs --data=bench\zh-sem.json --dense   # 语义
 
 两条都留在代码里当**可复跑的口径**而不是改动：`rerankNorm` 三档仍可传（默认 `minmax`），
 `DSH_RERANK_TEXT=title` 能复现带标题那臂（默认 `content`）；`tools/bench-locomo.mjs --title=on` 是尺子
-的这一维，默认 off 时语料与 0.24.6 逐字节相同。判据 R26–R32 钉住这七件事（0.24.9 起连同中文 CE 的 R33–R42、0.25.0 的 R43–R46，49 条全绿）。
+的这一维，默认 off 时语料与 0.24.6 逐字节相同。判据 R26–R32 钉住这七件事（0.24.9 起连同中文 CE 的 R33–R42、0.25.0–0.25.1 的 R43–R47，50 条全绿）。
 
 ### 新写的记忆，下一问就能被语义检索找到（0.24.6）
 
@@ -730,7 +732,7 @@ c(x,y) = ww(x,y) × (n_x + n_y − 2·m_xy)
 | 项 | 现在 |
 | --- | --- |
 | 版本 | 0.24.1 |
-| 自证规模 | **107 支自检 / 5,582 条可执行断言** |
+| 自证规模 | **107 支自检 / 5,583 条可执行断言** |
 | 手册 | 1,280 字符（模型每轮看到的全部手册） |
 | 工具 schema | 8 个，合计 15,245 B |
 | 检索 | 2.9 ms（p50，1,200 条库；热问句不重拼索引） |

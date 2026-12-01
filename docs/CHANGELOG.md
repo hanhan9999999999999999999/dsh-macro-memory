@@ -5,6 +5,22 @@
 
 ---
 
+> **0.25.1 里程碑** · 英文重排池 100 → 20：七项读数逐位相同，延迟降到约 1/5
+>
+> **一、0.25.0 把中文池收到 24 条时留了个悬案：英文仍吃满引擎的 100 条。** 英文模型（`ms-marco-MiniLM-L-12-v2`）每对约 5–6ms，100 条约 0.6s/次检索——对交互式工具这是能感觉到的卡顿。
+>
+> **二、池深不是越深越准。** 英文 LoCoMo 1,531 题（k=20、`w=0.8`、`--dense=on`、语料 hash `79fa87e90f04`）两臂：`--rerank-pool=20` 与 `=100` 的 hit@1/3/5/10/20、MRR、recall@20 **七项逐位相同**（0.5278 / 0.7472 / 0.8047 / 0.8472 / 0.8713、0.6466、0.7429）。机制：引擎只重排前 100 名，而 k=20 的回执只看前 20 名；第 21 名之后哪怕 CE 给了高分，也进不了回执。
+>
+> **三、实现仍在 provider 出口。** 新增 `rerankPool`（默认 20，0 = 吃满 100）；`capRerankHits(hits, lang, pool, cjkPool)` 按语言分流——中文看 `rerankCjkPool`（默认 24），其余看 `rerankPool`；`status()` 报 `pool`，`configure()` 支持热改与清回。引擎的 `RERANK_POOL = 100` 一个字节没动。
+>
+> **四、顺带量到两条「别叠加」的负结论。**
+> - **中文「稠密 + CE」**：加 `bge-small-zh-v1.5` 稠密召回（hybrid 0.4226 / 0.8498 / MRR 0.5443）之后再上 CE，hit@1 **0.4827 → 0.4592（−2.35pp）**、MRR 0.5913 → 0.5712，只有 hit@20 涨到 0.8498。定位清楚：稠密单独 +6.2pp、CE 单独 +12.2pp，两个都开低于 CE 单独——稠密改过的词法分把 CE 的 logit 尺度带偏了。**二选一，别叠。**
+> - **英文「稠密 + CE」**：`--dense=on --dense-all` 单独只 +0.52pp（0.4866 → 0.4918）；叠在 CE 上七项读数与纯 CE **逐位相同**。英文不加稠密。
+>
+> **五、怎么量的（尺子本身有坑）。** 仓库树里没有 `@huggingface/transformers` / `onnxruntime-node`；借 vendor 的模块又撞上它嵌套的 `onnxruntime-node@1.30` 与 transformers 要求的 API 31 错配（`requested API version [31] is not available`）。做法：`E:\Temp\bench-deps` 单独装 transformers + ORT 1.31.1，用 `MEOW_VEC_MODULE` 指过去——插件安装树一个字节没动，量完即可删。
+>
+> **六、回滚与判据。** `rerankPool=0` 逐位回到 0.25.0（吃满 100 条）；`rerankCjkPool=0` 仍是中文吃满 100 条，0.25.0 语义不变。闸 `probe-rerank` 49 → **50 条**（R46 改为按语言分流、R47 钉 status/configure 的 pool）。
+
 > **0.25.0 里程碑** · 中文 CE 的融合权重：0.8 → 1.3，hit@1 再 +1.83pp
 >
 > **一、0.24.9 只解决了「能不能用」，没解决「用几分力」。** 中文问句接进 `bge-reranker-base` 后沿用英文的 `rerankWeight = 0.8`；但两份模型的 logit 尺度不同（英文 12 层 MiniLM，中文 base 6 层、输出更散），0.8 在中文上是偏软的一档。
