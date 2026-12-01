@@ -15329,11 +15329,18 @@ function denseModelCandidates(opts) {
   // 用户明明把 48MB 模型放在插件数据目录里，引擎却在别处找——报错只说「候选目录里没有 config.json」，
   // 用户看到的就是「语义检索配了没用」。这一条把「插件数据目录」补进候选，零配置可用。
   try {
-    const dsh = typeof process !== 'undefined'
-      ? (String(process.env?.DSH_HOME ?? '').trim() || join(homedir(), '.dsh'))
-      : '';
-    if (dsh.length > 0) out.push(join(dsh, 'macro-memory', 'models', 'bge-small-zh-v1.5'), join(dsh, 'macro-memory', 'models'));
-  } catch { /* 拿不到 DSH_HOME 就跳过这一条 */ }
+    // [0.24.5] DSH 根不能只认环境变量：profile 里跑时宿主未必传 `DSH_HOME`，而代码自己的
+    // 路径已经把答案写着（`<X>/vendor/...` / `<X>/profiles/...`）。零环境实测：这一条缺了，
+    // 装机树的模块能借到、模型却一条候选都落不在 DSH_HOME 下，于是 `ready` 又退回 `off`。
+    const dsh = dshHomeFromSelf(dirname(fileURLToPath(import.meta.url)))
+      ?? (String(process.env?.DSH_HOME ?? '').trim() || join(homedir(), '.dsh'));
+    if (dsh.length > 0) {
+      out.push(join(dsh, 'macro-memory', 'models', 'bge-small-zh-v1.5'), join(dsh, 'macro-memory', 'models'));
+      // 装配式布局的另一种写法：模型躺在 storage 位下（本机 `DSH_HOME/storages/meow-memory/models`）。
+      out.push(join(dsh, 'storages', 'meow-memory', 'models', 'bge-small-zh-v1.5'), join(dsh, 'storages', 'meow-memory', 'models'));
+      out.push(join(dsh, 'storages', 'macro-memory', 'models', 'bge-small-zh-v1.5'), join(dsh, 'storages', 'macro-memory', 'models'));
+    }
+  } catch { /* 拿不到 DSH 根就跳过这几条 */ }
   // [0.22.7] 用户级共享模型库：装一次、全机可用。
   // 为什么必须补这一条：`activeHomeDir()` 是引擎的 projectDir，默认 `.dsh-meow` **相对工作区**。
   // 于是 48MB 的 bge-small-zh 落在 `<工作区>/.dsh-meow/models/`——用户换项目就得重新下一遍，
@@ -15359,6 +15366,70 @@ function denseCachePath(opts) {
     if (typeof home === 'string' && home.length > 0) return home + '/dense-cache.json';
   } catch { /* 没有家目录就不落盘，只留内存 */ }
   return '';
+}
+
+// [0.24.5 · 依赖发现] 「可选依赖没装」不等于「语义检索不能用」。
+//
+// 实测（本机）三棵树：装机树 `vendor/dsh-macro-memory` 里有 `@huggingface/transformers`，
+// 而 profile 安装树 `profiles/desktop/node_modules/dsh-macro-memory` 只装了 `@deepseek-ai/*`——
+// 因为 transformers/onnxruntime 在 package.json 里是 **optionalDependencies**。于是同一台机器上，
+// 一份插件能跑语义、另一份 `denseStatus().err` 只有一句「Cannot find package」，用户看到的是
+// 「我明明装了依赖」。所以按已知位置挨个试，试到能 import 为止；报错也要把「试过哪几处」写出来。
+const DENSE_HF_SEGMENTS = ['node_modules', '@huggingface', 'transformers', 'dist', 'transformers.node.mjs'];
+// Windows 盘符大小写、结尾斜杠都能把人绊倒，这里统一折成小写去尾再比前缀；前缀必须停在目录边界上，
+// 免得 `D:/dsh-home2` 被当成 `D:/dsh-home` 的子目录。
+function underDir(child, parent) {
+  const norm = (p) => String(p ?? '').replace(/[\\/]+/g, '/').replace(/(?<!^[A-Za-z]:)\/+$/, '').toLowerCase();
+  const c = norm(child);
+  const p = norm(parent);
+  if (c.length === 0 || p.length === 0) return false;
+  return c === p || c.startsWith(p.endsWith('/') ? p : p + '/');
+}
+// 从「自己住在哪儿」倒推 DSH 根：`<X>/vendor/dsh-macro-memory/...` 与
+// `<X>/profiles/<名字>/node_modules/dsh-macro-memory/...` 都把 `<X>` 写死在路径里了。
+// 认不出来就返回 undefined，让调用方退回 `DSH_HOME` 或 `~/.dsh`——不猜。
+function dshHomeFromSelf(self) {
+  const p = String(self ?? '').replace(/[\\/]+/g, '/');
+  if (p.length === 0) return void 0;
+  const lower = p.toLowerCase();
+  for (const marker of ['/vendor/dsh-macro-memory', '/profiles/']) {
+    const at = lower.indexOf(marker);
+    if (at <= 0) continue;
+    if (marker === '/profiles/' && !/\/node_modules\/dsh-macro-memory(\/|$)/.test(lower.slice(at))) continue;
+    return p.slice(0, at);
+  }
+  return void 0;
+}
+function denseModuleCandidates(opts) {
+  const explicit = opts?.vecModule ?? (typeof process !== 'undefined' ? process.env?.[DENSE_MODULE_ENV] : void 0);
+  if (typeof explicit === 'string' && explicit.trim().length > 0) return [explicit.trim()];
+  const out = ['@huggingface/transformers'];
+  const add = (root) => {
+    if (typeof root !== 'string' || root.length === 0) return;
+    const spec = root.replace(/[\\/]+$/, '') + '/' + DENSE_HF_SEGMENTS.join('/');
+    if (!out.includes(spec)) out.push(spec);
+  };
+  // ① 引擎自己往上三层：`<插件根>/node_modules/...`（仓库态与装机树同构，装机树里通常就在这）。
+  let self = '';
+  try {
+    self = dirname(fileURLToPath(import.meta.url));
+    add(join(self, '..', '..', '..'));
+  } catch { /* 拿不到自身路径就跳过这一条 */ }
+  // ② 装在 DSH_HOME 下的那份，才允许去借 DSH_HOME 里别的插件树：同一台机器上
+  //    `vendor/dsh-macro-memory` 有依赖、`profiles/.../dsh-macro-memory` 没装依赖是常态，
+  //    借过来就能跑。反过来，仓库里跑测试时这里必须**一条都不加**——否则读数取决于
+  //    「这台机器有没有装插件」，尺子就不纯了（实测仓库树曾因此从 off 变 ready）。
+  //
+  //    DSH_HOME 不能只认环境变量：宿主进程未必把 `DSH_HOME` 传给插件（profile 里跑时
+  //    实测就没有），而路径本身已经把答案写着了——`<X>/vendor/dsh-macro-memory` 与
+  //    `<X>/profiles/<名字>/node_modules/dsh-macro-memory` 里的 `<X>` 就是 DSH 根。
+  const home = dshHomeFromSelf(self) ?? dshHomeDir();
+  if (self.length > 0 && underDir(self, home)) {
+    add(join(home, 'vendor', 'dsh-macro-memory'));
+    // ③ 插件数据目录：用户按 README 把依赖装到模型旁边的那条路。
+    add(join(home, 'macro-memory'));
+  }
+  return out;
 }
 
 function denseStatus() {
@@ -15485,17 +15556,29 @@ async function denseLoad(opts = {}) {
     const pathMod = await import('node:path');
     const dir = candidates.find((c) => fs.existsSync(pathMod.join(c, 'config.json')));
     if (dir === void 0) throw new Error('候选目录里没有 config.json：' + candidates.join(' | '));
-    const spec = String(opts?.vecModule ?? (typeof process !== 'undefined' ? process.env?.[DENSE_MODULE_ENV] : '') ?? '').trim() || '@huggingface/transformers';
-    // [macro-fusion 0.2.169] 「带斜杠就是路径」这个判据把 scoped 包名一起判死了：
-    // `@huggingface/transformers` 里有 "/"，于是被拼成 `file:///@huggingface/transformers`，
-    // 动态 import 报 `File URL path must be absolute`——这个错被 catch 成 state='off'，
-    // 于是稠密通道在本机**从未真正加载过一次**（denseStatus() 一直是 unloaded/off，
-    // 0.2.154 的闸门、0.2.166 的兜底全都在空转，而且一声不响）。
-    // 只有「真的像路径」的才按路径处理：file: 前缀、./ ../ 开头、盘符、或以 / 开头的绝对路径。
-    const asPath = spec.startsWith('file:') || spec.startsWith('.') || spec.startsWith('/') || /^[A-Za-z]:[\\/]/.test(spec);
-    const mod = asPath
-      ? await import(spec.startsWith('file:') ? spec : 'file:///' + spec.replace(/\\/g, '/'))
-      : await import(spec);
+    // [0.24.5] 按候选挨个试；每一条失败都留着，报错时把「试过哪几处」一起交出去。
+    const specs = denseModuleCandidates(opts);
+    const tried = [];
+    let mod = null;
+    for (const spec of specs) {
+      // [macro-fusion 0.2.169] 「带斜杠就是路径」这个判据把 scoped 包名一起判死了：
+      // `@huggingface/transformers` 里有 "/"，于是被拼成 `file:///@huggingface/transformers`，
+      // 动态 import 报 `File URL path must be absolute`——这个错被 catch 成 state='off'，
+      // 于是稠密通道在本机**从未真正加载过一次**（denseStatus() 一直是 unloaded/off，
+      // 0.2.154 的闸门、0.2.166 的兜底全都在空转，而且一声不响）。
+      // 只有「真的像路径」的才按路径处理：file: 前缀、./ ../ 开头、盘符、或以 / 开头的绝对路径。
+      const asPath = spec.startsWith('file:') || spec.startsWith('.') || spec.startsWith('/') || /^[A-Za-z]:[\\/]/.test(spec);
+      try {
+        const got = asPath
+          ? await import(spec.startsWith('file:') ? spec : 'file:///' + spec.replace(/\\/g, '/'))
+          : await import(spec);
+        if (typeof (got?.pipeline ?? got?.default?.pipeline) === 'function') { mod = got; break; }
+        tried.push(spec + '（模块里没有 pipeline）');
+      } catch (e) {
+        tried.push(spec + '（' + String(e?.message ?? e).slice(0, 120) + '）');
+      }
+    }
+    if (mod === null) throw new Error('找不到可用的 @huggingface/transformers，试过 ' + tried.length + ' 处：' + tried.join(' | '));
     const pipe = mod?.pipeline ?? mod?.default?.pipeline;
     const env = mod?.env ?? mod?.default?.env;
     if (typeof pipe !== 'function' || env === void 0) throw new Error('模块里没有 pipeline/env');
@@ -16022,6 +16105,10 @@ export {
   // [0.22.7] 候选目录清单导出去给探针读：模型找不找得到是**产品承诺**（零配置可用），
   // 不能只是内部实现细节——判据要能对着「候选里有没有那一条」写，而不是靠真下模型才验证。
   denseModelCandidates,
+  // [0.24.5] 依赖也能自己找：判据要能量「试过哪几处」，而不是只能看一句 Cannot find package。
+  denseModuleCandidates,
+  dshHomeFromSelf,
+  underDir,
   // [0.24.4] 缓存水位线是产品承诺（「缓存会不会无限长」），判据要能直接对着纯函数写：
   // 不必真起一次推理，就能验证「超限只留最近的 cap 条、不超一条不删」。
   denseCacheMax,

@@ -10859,6 +10859,27 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
         eng.includes('if (seen.has(d.id) || lexRank.has(d.id)) continue;') &&
         eng.includes('order = head.concat(extra, rest.filter((e) => !seen.has(e[0])));'),
     )
+    // [0.24.5] 依赖发现：「可选依赖没装」不等于「语义检索不能用」。同一台机器上
+    // `vendor/dsh-macro-memory` 里有 @huggingface/transformers，`profiles/.../dsh-macro-memory`
+    // 里只有 @deepseek-ai/*（前者装在 optionalDependencies），于是同一台机器一份能跑、一份只会报
+    // Cannot find package。改成按已知位置挨个试，并把「试过哪几处」写进报错；借 DSH_HOME 里的依赖
+    // 只给「自己也装在 DSH_HOME 下」的那份用——否则仓库里跑测试时读数会跟着本机装没装插件变
+    // （实测仓库树曾因此从 off 变 ready，尺子就不纯了）。
+    check(
+      'HZ 依赖发现: 模块候选按「显式 → 自己身边 → DSH_HOME 里那两处」排序，装机树缺 optionalDependencies 时能借到，仓库里一条不借',
+      occur("const DENSE_HF_SEGMENTS = ['node_modules', '@huggingface', 'transformers', 'dist', 'transformers.node.mjs'];") === 1 &&
+        occur('function denseModuleCandidates(opts) {') === 1 &&
+        occur('if (self.length > 0 && underDir(self, home)) {') === 1 &&
+        occur('function underDir(child, parent) {') === 1 &&
+        occur('function dshHomeFromSelf(self) {') === 1 &&
+        eng.includes("const home = dshHomeFromSelf(self) ?? dshHomeDir();") &&
+        eng.includes('const dsh = dshHomeFromSelf(dirname(fileURLToPath(import.meta.url)))') &&
+        eng.includes("return c === p || c.startsWith(p.endsWith('/') ? p : p + '/');") &&
+        eng.includes('for (const spec of specs) {') &&
+        eng.includes('mod = got; break;') &&
+        eng.includes('找不到可用的 @huggingface/transformers，试过 ') &&
+        !eng.includes('add(join(process.cwd()))'),
+    )
     const MeowHZ = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
     check(
       'HZ 常量导出: 探针要能读到真值，不许在测试里另写一份 0.2/4/0.45',

@@ -9910,3 +9910,17 @@ RRF 里两路的名次换成 `1/(K+r)` 与 `w/(K+i)`。`w < 1` 时，稠密第 i
 ### 241.5 回到读数
 
 缓存策略不参与排序，所以两个尺子的读数必须逐位不变：真库 72 题 0.9722 / 1.0000 / 0.9861，中文 LoCoMo 四类与 0.24.3 完全一致。如果哪天它变了，那说明淘汰逻辑碰到了不该碰的东西（比如把「当前库」的向量当冷条目删掉）——这比缓存变大严重得多。
+
+## 242. 可选依赖要靠「找得到」，不靠「装得上」（0.24.5）
+
+**242.1 装插件成功 ≠ 依赖齐全。** 语义检索用的 `@huggingface/transformers` 与 `onnxruntime-node` 是 optionalDependencies——这个选择是对的（装不上也不该让插件装不上），代价是「装好了但缺依赖」成为常态：本机 profile 树的 `node_modules` 里只有 `@deepseek-ai`，而 `vendor` 树里有 transformers。同一台机器、同一个插件版本，一份能跑语义、一份只会报 `Cannot find package`。
+
+**242.2 daemon 化的判据：谁离代码最近，谁先被找。** 候选顺序不是随便排的：显式配置 → 裸包名（Node 解析，插件自带优先）→ `<插件根>/node_modules` → DSH_HOME 里那两处。前两条保证「自己带的自己用」，第三条保证「仓库与装机树同一套逻辑」，第四条才轮到「借隔壁」。顺序本身就是策略：越靠前越不该被环境污染。
+
+**242.3 借要有边界，因为它会污染读数。** 允许 profile 树借 `vendor` 树的依赖——这正是修 bug 的那一半；但仓库树绝不许借。区别不靠「是不是仓库」这种猜法，而靠事实：`underDir(self, home)`。自己就住在 DSH_HOME 下，说明是真实安装态，借是合理的；自己住在用户的代码目录里，借就是让测试结果取决于这台机器装了什么。`home` 先用 `dshHomeFromSelf(self)` 从路径倒推——路径本身就写着答案（`<X>/vendor/dsh-macro-memory`、`<X>/profiles/<名>/node_modules/dsh-macro-memory`），而宿主进程不保证把 `DSH_HOME` 传给插件；只认环境变量的话，这条修在真机上直接失效。加候选后仓库树 `off → ready` 的实测就是这个坑的证据。
+
+**242.4 模块找到了、模型找不到，等于没修。** 零环境复测时正是这个形态：模块候选借到了 `vendor` 树的依赖，模型候选却还只认 `DSH_HOME` 环境变量，`state` 从 `ready` 退回 `off`，报错换成「候选目录里没有 config.json」。修法是让 `denseModelCandidates` 用同一个倒推出来的根，并补上 `storages/meow-memory/models`、`storages/macro-memory/models` 两条装配位——两处共用同一个 `home`，才不会一半亮一半暗。
+
+**242.5 报错是产品的一部分。** `找不到可用的 @huggingface/transformers，试过 2 处：<spec>（<原因>） | <spec>（<原因>）` 比 `Cannot find package` 多花几十字节，但它把「该装什么、插件找过哪里」直接交到用户手上。判据里也要钉住这句话——否则重构时它最容易悄悄退化成一句空话。
+
+**242.6 不做的事写清楚。** 不在检索路径上 `npm i`（静默联网装包是最坏的「帮忙」）；不把 transformers 打进产物（+200MB，且与 optional 语义相反）；不加 `process.cwd()` 候选（`cd` 到哪儿不该改变加载结果）。

@@ -194,5 +194,50 @@ ok('D35 cap=0 / 负数 = 不限（老行为原样保留，能整条关掉）',
   Meow.densePrunePlan(mkVecs(['a', 'b', 'c']), mkUsed(['a', 'b', 'c']), -5).length === 0)
 ok('D36 状态里报得出上限（用户/体检看得见，不是隐形行为）',
   Number.isFinite(Meow.denseStatus().cacheMax), `cacheMax=${Meow.denseStatus().cacheMax}`)
+// [0.24.5 · 依赖发现] D37–D40：「可选依赖没装」不等于「语义检索不能用」。
+// 实测同一台机器两棵树，vendor 那份有 @huggingface/transformers，profile 那份只有 @deepseek-ai/*，
+// 于是同一台机器一份能跑语义、一份只会报 Cannot find package。四条钉住「显式优先、自己身边优先、
+// 借只借 DSH_HOME 里的、路径判据不能把 dsh-home2 当 dsh-home」。
+ok('D37 显式给的模块路径就是唯一候选（A/B 要能钉死一份）',
+  (() => {
+    const old = process.env.MEOW_VEC_MODULE
+    process.env.MEOW_VEC_MODULE = 'X:/somewhere/transformers.node.mjs'
+    const got = Meow.denseModuleCandidates({})
+    if (old === undefined) delete process.env.MEOW_VEC_MODULE
+    else process.env.MEOW_VEC_MODULE = old
+    return got.length === 1 && got[0] === 'X:/somewhere/transformers.node.mjs'
+  })())
+ok('D38 第一候选还是裸包名，自己身边那条按 <插件根>/node_modules 往上三层算',
+  (() => {
+    const got = Meow.denseModuleCandidates({})
+    return got[0] === '@huggingface/transformers' &&
+      got.some((s) => s.replace(/\\/g, '/').endsWith('/node_modules/@huggingface/transformers/dist/transformers.node.mjs'))
+  })(), JSON.stringify(Meow.denseModuleCandidates({})))
+ok('D39 目录判据停在边界上：dsh-home2 不算 dsh-home，大小写与结尾斜杠都不影响',
+  Meow.underDir('D:/dsh-home2/vendor', 'D:/dsh-home') === false &&
+  Meow.underDir('D:/DSH-Home/vendor/x', 'D:/dsh-home/') === true &&
+  Meow.underDir('D:/dsh-home', 'D:/dsh-home') === true,
+  JSON.stringify([Meow.underDir('D:/dsh-home2/vendor', 'D:/dsh-home'), Meow.underDir('D:/DSH-Home/vendor/x', 'D:/dsh-home/')]))
+ok('D40 借依赖只借 DSH_HOME 里那几处，仓库里跑时一条都不借（尺子不许跟着本机装没装插件变）',
+  (() => {
+    const got = Meow.denseModuleCandidates({})
+    const borrowed = got.some((s) => /\/vendor\/dsh-macro-memory\/|\/macro-memory\/node_modules\//.test(s.replace(/\\/g, '/')))
+    const selfUnderHome = Meow.underDir(process.cwd(), Meow.dshHomeDir())
+    return selfUnderHome ? borrowed : borrowed === false
+  })(), JSON.stringify(Meow.denseModuleCandidates({})))
+ok('D41 DSH 根能从自己的路径倒推（宿主不传 DSH_HOME 时，装机树也能找到模型）',
+  Meow.dshHomeFromSelf('D:/dsh-home/profiles/desktop/node_modules/dsh-macro-memory/vendor/meow-memory/lib') === 'D:/dsh-home' &&
+  Meow.dshHomeFromSelf('D:\\dsh-home\\vendor\\dsh-macro-memory\\vendor\\meow-memory\\lib') === 'D:/dsh-home' &&
+  Meow.dshHomeFromSelf('D:/work/profiles/desktop/src') === undefined &&
+  Meow.dshHomeFromSelf('D:/document/DSH Memory Macro-Regulation System/vendor/meow-memory/lib') === undefined,
+  JSON.stringify([
+    Meow.dshHomeFromSelf('D:/dsh-home/profiles/desktop/node_modules/dsh-macro-memory/vendor/meow-memory/lib'),
+    Meow.dshHomeFromSelf('D:/document/DSH Memory Macro-Regulation System/vendor/meow-memory/lib'),
+  ]))
+ok('D42 模型候选跟着同一个 DSH 根走（模块找到了、模型找不到，等于没修）',
+  (() => {
+    const got = Meow.denseModelCandidates({})
+    return got.some((p) => /storages[\\/]meow-memory[\\/]models/.test(p)) || got.some((p) => /macro-memory[\\/]models/.test(p))
+  })(), JSON.stringify(Meow.denseModelCandidates({}).slice(-4)))
 console.log(`\n${pass} 通过 / ${fail} 失败`)
 process.exit(fail === 0 ? 0 : 1)

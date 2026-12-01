@@ -5,6 +5,22 @@
 
 ---
 
+> **0.24.5 里程碑** · 可选依赖没装，不等于语义检索不能用（零配置找模块）
+>
+> **一、问题是「装了插件」与「装了依赖」是两件事。** `@huggingface/transformers` 与 `onnxruntime-node` 在 `package.json` 里是 **optionalDependencies**（装不上也不该让插件装不上）。实测本机同一台机器两棵树：`D:\dsh-home\vendor\dsh-macro-memory` 里有这两包，`D:\dsh-home\profiles\desktop\node_modules\dsh-macro-memory` 的 `node_modules` 只有 `@deepseek-ai/*`。于是同一台机器上一份插件 `denseStatus().state = ready`，另一份只有一句 `Cannot find package '@huggingface/transformers'`——用户看到的是「我明明装了依赖」，实际是 DSH 装插件时没把可选依赖装进 profile 树。
+>
+> **二、修法：候选位置按序试，报错要说试过哪几处。** `denseModuleCandidates(opts)` 给出一张有序单子：显式 `MEOW_VEC_MODULE` / `opts.vecModule` 优先且**只回一条**（A/B 要能钉死一份）；否则裸包名 `@huggingface/transformers` 打头，接着是「引擎自己往上三层」的 `<插件根>/node_modules/...`（仓库态与装机树同构）。`denseLoad` 按单子挨个 `import`，第一个「模块里真有 `pipeline`」的胜出；全部失败时抛 `找不到可用的 @huggingface/transformers，试过 N 处：<每处 spec + 各自的首条错误>`，而不是原来那一句没有上下文的 `Cannot find package`。
+>
+> **三、「借」要有边界：只借 DSH_HOME 里的。** 装在 `DSH_HOME` 下的那份（`vendor/dsh-macro-memory`、`profiles/.../dsh-macro-memory`），允许把 `<DSH_HOME>/vendor/dsh-macro-memory` 与 `<DSH_HOME>/macro-memory` 上的依赖借过来——这正好治 profile 树缺依赖。反过来，**仓库里跑测试时一条都不借**：实测加完候选后仓库树的 `denseStatus()` 从 `off` 变 `ready`（因为本机恰好装了插件），读数就跟着「这台机器装没装插件」变，尺子不纯了。判据是 `underDir(self, home)`，`home` 优先从自己的路径倒推（`dshHomeFromSelf`：`<X>/vendor/dsh-macro-memory` 与 `<X>/profiles/<名>/node_modules/dsh-macro-memory` 里的 `<X>` 就是 DSH 根，认不出才退回 `DSH_HOME` 或 `~/.dsh`）——宿主进程未必把 `DSH_HOME` 传给插件，只认环境变量的话这条修在真机上等于没修；前缀必须停在目录边界上（`D:/dsh-home2` 不算 `D:/dsh-home` 的子目录，大小写与结尾斜杠都不影响）；`process.cwd()` 那条候选直接删掉——用户 `cd` 到哪儿不该改变加载了哪个模块。
+>
+> **四、读数（零配置，连 `DSH_HOME` 一起清掉）。** 仓库树 `off`（`试过 2 处`，报错里带上了两条路径与各自原因）；装机树 `ready`（`bge-small-zh-v1.5#q8` / dim 512 / 12,000 条缓存）；**profile 树由 `off` 变 `ready`**——就是这条修的主要那一半。这里抓到一个连带问题：模块借到了、模型候选却还在只认 `DSH_HOME` 环境变量，于是 `ready` 又退回 `off`，报错变成「候选目录里没有 config.json」。所以 `denseModelCandidates` 也改用同一个倒推出来的根，并补上 `storages/meow-memory/models` 与 `storages/macro-memory/models` 两条装配位。清掉 `DSH_HOME` 后实测两棵装机树都能找到 `bge-small-zh-v1.5`。检索读数不动：真库 72 题 `bench-local --dense` 与中文 LoCoMo 四类都不经过新增分支（`ready` 时走的还是原来那条 import）。
+>
+> **五、判据。** `probe-dense` 新增 D37–D42：显式路径是唯一候选 / 第一候选仍是裸包名且「自己身边」那条按 `<插件根>/node_modules` 算 / `underDir` 的边界（`dsh-home2`、大小写、结尾斜杠）/ 借依赖只借 DSH_HOME 且仓库里一条不借（跟着 `process.cwd()` 是否在 DSH_HOME 下自动换向）/ `dshHomeFromSelf` 的四种路径（两种装机布局认得出、`/profiles/` 但不在 `node_modules` 下的不认、仓库路径不认）/ 模型候选跟着同一个根走。`verify.mjs` 加一条 HZ：候选构造函数、`underDir` 的边界比较、逐个试的循环、报错文案、以及「不许再有 `add(join(process.cwd()))`」。
+>
+> **六、没做的事。** 没自动 `npm i` 可选依赖（装依赖是安装器的事，插件在检索路径上静默联网装包是最坏的一种「帮忙」）；没把 `transformers` 打进产物（+200MB 起步，且与「可选」的语义相反）；没改模型候选逻辑（本机已够用，改了也没有可量的收益）。
+
+---
+
 > **0.24.4 里程碑** · 向量缓存有了水位线：从「只增不减」到「留最近的 12,000 条」
 >
 > **一、问题是缓存没有上限，不是模型太慢。** 向量缓存按内容指纹存（键 = 条目文本的哈希）：改一条记忆就多一个键，删掉的条目也不会从文件里消失。本机 2,685 条的库养出了 **12,095 条向量 / 31.8MB** 的 `dense-cache.json`——4.5 倍冗余；而这份文件每次会话都要整份 `JSON.parse` 一遍（实测读+解析 67ms、base64 解码 14ms、23.6MB 常驻内存）。无上限的缓存不是缓存，是慢性泄漏：半年后它会变成几百 MB，用户看不见任何一条提示。

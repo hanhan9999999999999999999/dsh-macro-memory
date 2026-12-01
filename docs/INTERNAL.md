@@ -17900,3 +17900,32 @@ hit@1/@3/@5/@10 逐位不变是**结构保证**（前 12 名没动），不是�
 - 没改缓存格式：仍是 base64 JSON。换成二进制能再省 25% 体积、解析也更快，但要先解决老文件兼容与迁移，收益不足以撑一次格式破坏。
 - 没按「库变了」主动清理：`used` 已经能自然淘汰冷条目，主动清理只会制造一次性的重编码潮（用户感知成「语义检索突然变慢」）。
 - 没动默认路径：生产侧仍是 `~/.dsh-meow/dense-cache.json`，`MEOW_VEC_CACHE` 只是给测试与多环境用的。
+
+## 9.321 0.24.5：可选依赖没装，也要能自己找到（依赖发现）
+
+**9.321.1 现象是两棵树、一份能跑一份不能。** `@huggingface/transformers` 与 `onnxruntime-node` 是 **optionalDependencies**：装不上也不该让整个插件装不上，这是对的。但 DSH 装插件时并不保证把它们装进 profile 树。本机实测：
+
+- `D:\dsh-home\vendor\dsh-macro-memory\node_modules\@huggingface\transformers\dist\transformers.node.mjs` 存在 → `denseStatus().state = ready`；
+- `D:\dsh-home\profiles\desktop\node_modules\dsh-macro-memory\node_modules` 里只有 `@deepseek-ai` → 同一个 `Cannot find package '@huggingface/transformers'`。
+
+用户看到的不是「可选依赖没装」，而是「我明明装了插件，语义检索却是暗的」。这类「静默降级」最难报：没有错误气泡，只有一条 `state: off` 躲在状态里。
+
+**9.321.2 单子要短、要有序、要能被钉死。** `denseModuleCandidates(opts)` 返回有序的 spec 列表：
+
+1. 显式 `opts.vecModule` 或 `MEOW_VEC_MODULE` —— **只回一条**。A/B 时「我到底跑的是哪份模块」必须能钉死，给一串候选等于没说清。
+2. 裸包名 `@huggingface/transformers` —— 走 Node 的解析（插件自己装了就用自己那份，最干净）。
+3. `<插件根>/node_modules/@huggingface/transformers/dist/transformers.node.mjs` —— `<插件根>` 由 `dirname(fileURLToPath(import.meta.url))` 往上三层算。仓库态是 `vendor/meow-memory/lib` → 仓库根，装机树同构，两种树都不必特判。
+4. （仅当自己也在 DSH_HOME 下）`<DSH_HOME>/vendor/dsh-macro-memory/...` 与 `<DSH_HOME>/macro-memory/node_modules/...`。
+
+`denseLoad` 按单子逐个 `import`，判据是「模块里真有 `pipeline` 函数」——有些包能 import 成功但形状不对，那种要算失败、继续试下一处。
+
+**9.321.3 「借依赖」必须有边界，否则尺子会跟着机器变。** 加完候选后跑零配置复测，仓库树的 `denseStatus()` 从 `off` 变成了 `ready`——因为这台机器恰好装了插件，仓库里的测试代码借到了 `D:\dsh-home\vendor` 的依赖。这不是功能变好，是**读数失真**：同一个仓库在不同机器上会给出不同的稠密行为，check-all 就失去意义。所以两处收紧：
+
+- 借 DSH_HOME 的候选只在 `underDir(self, home)` 成立时加入，而 `home` 先用 `dshHomeFromSelf(self)` 从路径倒推（宿主不传 `DSH_HOME` 时唯一能拿到根的来源），倒推不出来才退回 `dshHomeDir()`（自己就装在 DSH_HOME 下，说明是真实安装态）；
+- 删掉 `process.cwd()` 那条候选。用户在哪个目录跑 `node`，不该决定插件加载了哪个模块。
+
+`underDir` 的比较必须停在目录边界：`D:/dsh-home2` 不是 `D:/dsh-home` 的子目录；盘符大小写、结尾斜杠都不影响（`D:/DSH-Home/vendor/x` 在 `D:/dsh-home/` 下）。
+
+**9.321.4 报错要带上「试过哪几处」。** 原来只有一句 `Cannot find package '...'`，用户既不知道该装什么、也不知道插件找过哪里。现在每处失败记 `spec（首条错误，截 120 字）`，全失败后抛 `找不到可用的 @huggingface/transformers，试过 N 处：<...>`。仓库态实测：`试过 2 处`，两条路径与各自原因都在一行里——这句话本身就是诊断信息。
+
+**9.321.5 判据。** `probe-dense` D37–D40 全部对着导出函数写（不真起推理）：显式路径是唯一候选 / 首候选仍是裸包名且自己身边那条按三层算 / `underDir` 的三种边界 / 借依赖只借 DSH_HOME 且仓库里一条不借（按 `process.cwd()` 是否在 DSH_HOME 下自动换向，仓库与装机树两种跑法都对）。`verify.mjs` 一条 HZ 钉源码形状，其中包含一条**否定断言** `!eng.includes('add(join(process.cwd()))')`——「删掉的那条候选不许被谁顺手加回来」。

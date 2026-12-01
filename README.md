@@ -442,6 +442,19 @@ hit@1 上涨**（0.068→0.259、0.191→0.238、0.356→0.386…）；**高于 
 真库 72 题（`bench-local --dense`）0.9722 / 1.0000 / 0.9861 逐位不变，英文 LoCoMo 六项逐位不变——配额只在
 「词法自己没把握」（榜首覆盖度 < 0.6）时才动手。`MEOW_FUSE_QUOTA="12,8"` 可改，`"0,0"` 一键回到 0.24.2。
 
+### 语义检索在「没装可选依赖」时也能自己找到模块（0.24.5）
+
+`@huggingface/transformers` 和 `onnxruntime-node` 是**可选依赖**：装不上也不该让插件装不上。但「可选」不等于「可以静默失明」——之前插件只认 `import '@huggingface/transformers'`，而 DSH 的 profile 安装树里往往没有这两个包（实测那份 `node_modules` 只有 `@deepseek-ai`），于是同一台机器上 `vendor` 那份能跑语义、`profiles` 那份永远 `state: off`，用户只看到「装了插件但语义不工作」。
+
+现在按候选单挨个试：显式 `MEOW_VEC_MODULE` → 包名 → `<插件根>/node_modules` → （自己装在 DSH_HOME 下时）`<DSH_HOME>/vendor/dsh-macro-memory` 与 `<DSH_HOME>/macro-memory`。找得到就用，找不到就退回纯词法——并把**试过的每一处及原因**写进 `denseStatus().err`，不再是一句没有上下文的 `Cannot find package`。
+
+```bash
+# 想钉死用哪份模块（A/B 或离线包）
+MEOW_VEC_MODULE=/abs/path/transformers.node.mjs
+```
+
+零配置实测：profile 树从 `off` 变 `ready`（`bge-small-zh-v1.5#q8` / dim 512 / 12,000 条缓存），仓库树仍是 `off` 且报「试过 2 处」——**仓库里跑测试不借机器的依赖**，读数才不会跟着「这台机器装没装插件」变。
+
 ### 语义缓存不会再越养越胖（0.24.4）
 
 语义检索要给每条记忆算一个向量，算过就存在 `~/.dsh-meow/dense-cache.json` 里省得重算。问题在于这个文件
@@ -648,7 +661,7 @@ c(x,y) = ww(x,y) × (n_x + n_y − 2·m_xy)
 | 项 | 现在 |
 | --- | --- |
 | 版本 | 0.24.1 |
-| 自证规模 | **106 支自检 / 5,542 条可执行断言** |
+| 自证规模 | **106 支自检 / 5,549 条可执行断言** |
 | 手册 | 1,280 字符（模型每轮看到的全部手册） |
 | 工具 schema | 8 个，合计 15,245 B |
 | 检索 | 2.9 ms（p50，1,200 条库；热问句不重拼索引） |
