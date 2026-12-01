@@ -8,7 +8,7 @@
 
 ![version](https://img.shields.io/npm/v/macro-memory?color=3BAEF0) ![license](https://img.shields.io/npm/l/macro-memory?color=2BD9C3) ![node](https://img.shields.io/badge/node-%E2%89%A524-0B1B2B) ![mcp](https://img.shields.io/badge/MCP-2025--06--18-3BAEF0) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2BD9C3)
 
-当前版本 **0.24.7**（每一版的代价、读数与回滚都记在 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)）。
+当前版本 **0.24.8**（每一版的代价、读数与回滚都记在 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)）。
 
 ![宏记忆](docs/images/hero.png)
 
@@ -454,6 +454,22 @@ MEOW_VEC_MODULE=/abs/path/transformers.node.mjs
 ```
 
 零配置实测：profile 树从 `off` 变 `ready`（`bge-small-zh-v1.5#q8` / dim 512 / 12,000 条缓存），仓库树仍是 `off` 且报「试过 2 处」——**仓库里跑测试不借机器的依赖**，读数才不会跟着「这台机器装没装插件」变。
+
+### 中文自己出的题：满分之后换一把更难的尺（0.24.8）
+
+自建的中文题库跑到 **72 题全绿**（hit@1 1.0000）——它挡得住「改坏了」，但量不出「换个说法还能不能找到」。所以另开一把尺子 `bench/zh-sem.json`：三组 16 题，题面故意绕开答案的字。
+
+| 口径 | hit@1 | hit@5 | MRR |
+|---|---|---|---|
+| 纯词法（不需要模型，`check-all` 量这一档） | 0.5000 | 0.6250 | 0.5625 |
+| 开语义通道（`bge-small-zh-v1.5`） | **0.5625** | **0.9375** | 0.7188 |
+
+差得最多的是 `syn-swap` 组（整句同义改写、与答案零实词重叠）：词法在 6 题里只答对 2 题，语义通道 6 题全进前 5。两组读数一起看才是完整画面——**回归靠旧尺，进步靠新尺**。
+
+```powershell
+node tools\bench-local.mjs --data=bench\zh-sem.json           # 词法
+node tools\bench-local.mjs --data=bench\zh-sem.json --dense   # 语义
+```
 
 ### 两条「本该更准」的改法，量完都是负的（0.24.7）
 

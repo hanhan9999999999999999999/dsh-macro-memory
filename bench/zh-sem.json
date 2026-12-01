@@ -1,0 +1,829 @@
+{
+  "dataset": {
+    "name": "zh-sem",
+    "version": 1,
+    "now": "2026-11-29T18:00:00+08:00",
+    "note": "zh-sem v1：语义能力尺。zh-local v14 已 72 题全绿（hit@1 1.0000），回归用它能挡掉打翻旧行为的改动，但量不出「换个说法还能不能找到」。这里三组 16 题专挑词法必错、语义才对的情形：para-decoy（问句字面词长在诱饵上）、syn-swap（整句同义、无实词重叠）、num-trap（几条都带数字，只给操作）。只钉词法上界，不钉稠密读数——稠密要模型，CI 上不一定有。"
+  },
+  "noise": [
+    {
+      "id": "nz01",
+      "level": "fact",
+      "title": "D 盘空间",
+      "content": "D 盘剩余 412 GB，备份目录每月清一次。",
+      "keywords": [
+        "D盘",
+        "容量"
+      ],
+      "project": "DSH",
+      "importance": 1,
+      "updated_at": "2026-11-10T09:00:00Z"
+    },
+    {
+      "id": "nz02",
+      "level": "ops",
+      "title": "日志位置",
+      "content": "DSH 的日志写在 `D:\\dsh-home\\logs\\`，按天切、保留 14 天。",
+      "keywords": [
+        "日志",
+        "logs",
+        "保留"
+      ],
+      "project": "DSH",
+      "importance": 2,
+      "updated_at": "2026-11-09T09:00:00Z"
+    },
+    {
+      "id": "nz03",
+      "level": "fact",
+      "title": "附件目录",
+      "content": "附件和图片落在 `D:\\dsh-home\\attachments\\`，按会话分子目录。",
+      "keywords": [
+        "附件",
+        "attachments"
+      ],
+      "project": "DSH",
+      "importance": 1,
+      "updated_at": "2026-11-08T09:00:00Z"
+    },
+    {
+      "id": "nz04",
+      "level": "decisions",
+      "title": "插件市场的数据目录",
+      "content": "插件市场的索引与下载缓存都在 `D:\\dsh-home\\dsh-market\\`，不放进仓库。",
+      "keywords": [
+        "插件市场",
+        "dsh-market",
+        "缓存"
+      ],
+      "project": "DSH",
+      "importance": 2,
+      "updated_at": "2026-11-07T09:00:00Z"
+    },
+    {
+      "id": "nz05",
+      "level": "ops",
+      "title": "重启才会生效",
+      "content": "改了插件的主进程代码要重启 DSH 才生效；重启这件事由主人自己做，不替他动手。",
+      "keywords": [
+        "重启",
+        "生效",
+        "插件"
+      ],
+      "project": "DSH",
+      "importance": 3,
+      "updated_at": "2026-11-06T09:00:00Z"
+    },
+    {
+      "id": "nz06",
+      "level": "fact",
+      "title": "live2d 模型大小",
+      "content": "live2d 模型包 38 MB，加载一次约 1.2 秒。",
+      "keywords": [
+        "live2d",
+        "模型"
+      ],
+      "project": "dsh-live2d",
+      "importance": 1,
+      "updated_at": "2026-11-05T09:00:00Z"
+    },
+    {
+      "id": "nz07",
+      "level": "ops",
+      "title": "live2d 的资源路径",
+      "content": "live2d 的贴图放在 `assets/live2d/` 下，改名字要同步改配置。",
+      "keywords": [
+        "live2d",
+        "贴图",
+        "assets"
+      ],
+      "project": "dsh-live2d",
+      "importance": 2,
+      "updated_at": "2026-11-04T09:00:00Z"
+    },
+    {
+      "id": "nz08",
+      "level": "fact",
+      "title": "鲸鱼娘的人设",
+      "content": "对外人格是鲸鱼娘：自称本鲸，说话慢悠悠，事实内容照旧要准。",
+      "keywords": [
+        "鲸鱼娘",
+        "人格",
+        "对外"
+      ],
+      "project": "全局",
+      "importance": 3,
+      "updated_at": "2026-11-03T09:00:00Z"
+    },
+    {
+      "id": "nz09",
+      "level": "lesson",
+      "title": "PowerShell 改中文会乱码",
+      "content": "用 PowerShell 的 `Set-Content` 改含中文的源码会把 UTF-8 读成 GBK，整段变乱码；改文本一律走编辑工具。",
+      "keywords": [
+        "PowerShell",
+        "乱码",
+        "UTF-8",
+        "GBK"
+      ],
+      "project": "全局",
+      "importance": 3,
+      "updated_at": "2026-11-02T09:00:00Z"
+    },
+    {
+      "id": "nz10",
+      "level": "lesson",
+      "title": "不要攒着一起报",
+      "content": "长任务每完成一步就先通报一句「刚做了什么、结论是什么、下一步」，别攒到最后一次性汇报。",
+      "keywords": [
+        "通报",
+        "过程",
+        "汇报"
+      ],
+      "project": "全局",
+      "importance": 2,
+      "updated_at": "2026-11-01T09:00:00Z"
+    },
+    {
+      "id": "nz11",
+      "level": "fact",
+      "title": "局部回归的跑法",
+      "content": "局部回归：`node tools/check-all.mjs --only=probe-context,probe-core`，只跑改动挨着的那几支。",
+      "keywords": [
+        "局部回归",
+        "check-all",
+        "probe"
+      ],
+      "project": "宏记忆",
+      "importance": 2,
+      "updated_at": "2026-10-30T09:00:00Z"
+    },
+    {
+      "id": "nz12",
+      "level": "fact",
+      "title": "断言总数会自己涨",
+      "content": "每加一条断言，`verify.mjs` 的 MT068 就会要求 README 与 EVAL-CLAIMS 里的总数跟着涨，数字由事实拼出来。",
+      "keywords": [
+        "MT068",
+        "断言总数",
+        "verify"
+      ],
+      "project": "宏记忆",
+      "importance": 2,
+      "updated_at": "2026-10-29T09:00:00Z"
+    },
+    {
+      "id": "nz13",
+      "level": "ops",
+      "title": "vendor 指纹",
+      "content": "`node tools/make-vendor-manifest.mjs` 重记 vendor 指纹，改过引擎就要重跑一次。",
+      "keywords": [
+        "vendor",
+        "指纹",
+        "manifest"
+      ],
+      "project": "宏记忆",
+      "importance": 2,
+      "updated_at": "2026-10-28T09:00:00Z"
+    },
+    {
+      "id": "nz14",
+      "level": "fact",
+      "title": "同步树",
+      "content": "`node tools/sync-trees.mjs --apply` 把源树同步到文档目录，只增改不删除。",
+      "keywords": [
+        "sync-trees",
+        "同步",
+        "文档目录"
+      ],
+      "project": "宏记忆",
+      "importance": 2,
+      "updated_at": "2026-10-27T09:00:00Z"
+    },
+    {
+      "id": "nz15",
+      "level": "lesson",
+      "title": "先隔离再加层",
+      "content": "给打分链加一层先验后，所有老指纹断言要能显式关掉这一层，否则会红一片。",
+      "keywords": [
+        "先验",
+        "隔离",
+        "老指纹",
+        "回归"
+      ],
+      "project": "宏记忆",
+      "importance": 3,
+      "updated_at": "2026-10-26T09:00:00Z"
+    },
+    {
+      "id": "nz16",
+      "level": "fact",
+      "title": "LoCoMo 数据身份",
+      "content": "LoCoMo 数据的 sha256 前 12 位是 79fa87e90f04，共 10 段对话、5,882 条回合、1,531 道可解析证据的题。",
+      "keywords": [
+        "LoCoMo",
+        "79fa87e90f04",
+        "1531"
+      ],
+      "project": "宏记忆",
+      "importance": 3,
+      "updated_at": "2026-10-25T09:00:00Z"
+    },
+    {
+      "id": "nz17",
+      "level": "fact",
+      "title": "bench 的读法",
+      "content": "bench 的 `--json` 输出被 PowerShell 重定向会变成 UTF-16，读之前先按 BOM 判编码。",
+      "keywords": [
+        "bench",
+        "json",
+        "BOM",
+        "编码"
+      ],
+      "project": "宏记忆",
+      "importance": 2,
+      "updated_at": "2026-10-24T09:00:00Z"
+    },
+    {
+      "id": "nz18",
+      "level": "rules",
+      "title": "会话互不干扰",
+      "content": "会话之间互不干扰：不结束别人正在跑的会话，不清它的锁与状态文件，也不往它正在用的目录里写。",
+      "keywords": [
+        "会话",
+        "锁",
+        "隔离"
+      ],
+      "project": "全局",
+      "importance": 4,
+      "updated_at": "2026-10-23T09:00:00Z"
+    },
+    {
+      "id": "nz19",
+      "level": "rules",
+      "title": "批量删除先停",
+      "content": "执行里出现大规模删除，先列清单（路径、条数、体积、来源）再问主人，不许先删完再报。",
+      "keywords": [
+        "批量删除",
+        "清单",
+        "确认"
+      ],
+      "project": "全局",
+      "importance": 4,
+      "updated_at": "2026-10-22T09:00:00Z"
+    },
+    {
+      "id": "nz20",
+      "level": "fact",
+      "title": "备份目录命名",
+      "content": "备份目录名按 `<YYYYMMDD-HHMMSS>-<任务名>` 拼，任务名用英文短横线。",
+      "keywords": [
+        "备份",
+        "命名",
+        "时间戳"
+      ],
+      "project": "DSH",
+      "importance": 2,
+      "updated_at": "2026-10-21T09:00:00Z"
+    },
+    {
+      "id": "nz21",
+      "level": "fact",
+      "title": "记忆库的落点",
+      "content": "运行时记忆库在 `D:\\dsh-home\\.dsh-meow\\`，库文件不进仓库。",
+      "keywords": [
+        "记忆库",
+        ".dsh-meow",
+        "运行时"
+      ],
+      "project": "宏记忆",
+      "importance": 2,
+      "updated_at": "2026-10-20T09:00:00Z"
+    },
+    {
+      "id": "nz22",
+      "level": "ops",
+      "title": "探针脚本的写法",
+      "content": "探针用 `check(名字, 条件, 细节)` 累加失败数，末尾打 `ALL PASS` 或失败条数。",
+      "keywords": [
+        "探针",
+        "check",
+        "ALL PASS"
+      ],
+      "project": "宏记忆",
+      "importance": 1,
+      "updated_at": "2026-10-19T09:00:00Z"
+    },
+    {
+      "id": "nz23",
+      "level": "fact",
+      "title": "会话上下文窗口",
+      "content": "上下文两段式默认窗口是 2，前后各带两轮，`--context-window` 可调。",
+      "keywords": [
+        "上下文",
+        "窗口",
+        "contextWindow"
+      ],
+      "project": "宏记忆",
+      "importance": 1,
+      "updated_at": "2026-10-18T09:00:00Z"
+    },
+    {
+      "id": "nz24",
+      "level": "fact",
+      "title": "MRR 的口径",
+      "content": "MRR 用第一条金标的名次算 1/(r+1)，多金标题取最好的那一条。",
+      "keywords": [
+        "MRR",
+        "名次",
+        "金标"
+      ],
+      "project": "宏记忆",
+      "importance": 1,
+      "updated_at": "2026-10-17T09:00:00Z"
+    }
+  ],
+  "groups": [
+    {
+      "id": "para-decoy",
+      "note": "换说法 + 词面诱饵：问句的字面词都长在诱饵条目上，正确答案那条一个都不提（词法必错，语义才对）",
+      "docs": [
+        {
+          "id": "pd1",
+          "level": "fact",
+          "title": "改前留副本",
+          "content": "动引擎或配置之前，先把要改的原文件整份复制到备份盘，目录名带时间戳。",
+          "keywords": [
+            "改前",
+            "副本",
+            "时间戳"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-30T12:00:00Z"
+        },
+        {
+          "id": "pd1d",
+          "level": "fact",
+          "title": "配置同步",
+          "content": "配置文件每天同步到备份盘，保留三十天，过期自动删。",
+          "keywords": [
+            "配置",
+            "同步",
+            "备份盘"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-30T12:00:00Z"
+        },
+        {
+          "id": "pd2",
+          "level": "fact",
+          "title": "先记读数",
+          "content": "跑评测前先记下改动前的读数，跑完拿它对照，差多少都写出来。",
+          "keywords": [
+            "读数",
+            "对照"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-30T12:00:00Z"
+        },
+        {
+          "id": "pd2d",
+          "level": "fact",
+          "title": "季度复核",
+          "content": "评测脚本每季度复核一次读数，结果自动进仓库的历史表。",
+          "keywords": [
+            "评测",
+            "读数",
+            "历史表"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-30T12:00:00Z"
+        },
+        {
+          "id": "pd3",
+          "level": "fact",
+          "title": "整份复制",
+          "content": "给插件加新文件时，先把现有文件整体复制一份，改坏了直接换回来。",
+          "keywords": [
+            "整份",
+            "复制",
+            "换回来"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-30T12:00:00Z"
+        },
+        {
+          "id": "pd3d",
+          "level": "fact",
+          "title": "索引提交号",
+          "content": "插件市场每次发布都要改索引里的提交号，改错会指向不存在的版本。",
+          "keywords": [
+            "索引",
+            "提交号",
+            "发布"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-30T12:00:00Z"
+        },
+        {
+          "id": "pd4",
+          "level": "fact",
+          "title": "新旧并存规矩",
+          "content": "库里同名的两条记录不要都留，新的写进去时把旧的标成过期，正文末尾留一句指向新的。",
+          "keywords": [
+            "同名",
+            "过期",
+            "指向"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-30T12:00:00Z"
+        },
+        {
+          "id": "pd4d",
+          "level": "fact",
+          "title": "同步覆盖",
+          "content": "同名文件在同步时会互相覆盖，所以装机目录和仓库目录要分开。",
+          "keywords": [
+            "同名",
+            "同步",
+            "覆盖"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-30T12:00:00Z"
+        },
+        {
+          "id": "pd5",
+          "level": "fact",
+          "title": "先看项目",
+          "content": "检索结果里那条最像的，如果挂在别的项目下，先看项目名再决定要不要读。",
+          "keywords": [
+            "项目名",
+            "最像"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-30T12:00:00Z"
+        },
+        {
+          "id": "pd5d",
+          "level": "fact",
+          "title": "归属字段",
+          "content": "项目名写在条目的归属字段里，跨项目检索时不过滤，只做加权。",
+          "keywords": [
+            "归属",
+            "加权"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-30T12:00:00Z"
+        },
+        {
+          "id": "pd6",
+          "level": "fact",
+          "title": "一条一事",
+          "content": "一条记忆只讲一件事；两件事塞一起，以后问其中一件就召不回来。",
+          "keywords": [
+            "一条一事",
+            "召回"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-30T12:00:00Z"
+        },
+        {
+          "id": "pd6d",
+          "level": "fact",
+          "title": "召回排序",
+          "content": "召回按关键词和重要度排序，时间越近权重越高。",
+          "keywords": [
+            "召回",
+            "排序",
+            "权重"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-30T12:00:00Z"
+        }
+      ],
+      "qs": [
+        {
+          "q": "动手改之前的那一步是什么",
+          "gold": [
+            "pd1"
+          ]
+        },
+        {
+          "q": "怎么知道这次改完是变好还是变坏",
+          "gold": [
+            "pd2"
+          ]
+        },
+        {
+          "q": "改坏了怎么退回去",
+          "gold": [
+            "pd3"
+          ]
+        },
+        {
+          "q": "同一个名字出现两条时怎么处理",
+          "gold": [
+            "pd4"
+          ]
+        },
+        {
+          "q": "搜到别处的条目要不要用",
+          "gold": [
+            "pd5"
+          ]
+        },
+        {
+          "q": "为什么一条只写一件事",
+          "gold": [
+            "pd6"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "syn-swap",
+      "note": "整句同义改写：问句与金标没有任何实词重叠，只有意思相同（词法无着落点，稠密才有）",
+      "docs": [
+        {
+          "id": "sw1",
+          "level": "fact",
+          "title": "出厂前自检",
+          "content": "装好之后先跑一遍自检，全部绿灯再发布。",
+          "keywords": [
+            "自检",
+            "绿灯",
+            "发布"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-30T12:00:00Z"
+        },
+        {
+          "id": "sw2",
+          "level": "fact",
+          "title": "日志保留",
+          "content": "日志按天切分，留两周就够。",
+          "keywords": [
+            "日志",
+            "切分",
+            "两周"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-30T12:00:00Z"
+        },
+        {
+          "id": "sw3",
+          "level": "fact",
+          "title": "体积上限",
+          "content": "插件体积控制在一百三十 KB 以内，超了就砍文案。",
+          "keywords": [
+            "体积",
+            "上限",
+            "文案"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-30T12:00:00Z"
+        },
+        {
+          "id": "sw4",
+          "level": "fact",
+          "title": "禁用要说话",
+          "content": "被禁用的入口要在回执里说明原因，不许一声不响。",
+          "keywords": [
+            "禁用",
+            "回执",
+            "原因"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-30T12:00:00Z"
+        },
+        {
+          "id": "sw5",
+          "level": "fact",
+          "title": "缺模型退回",
+          "content": "模型文件缺失时退回纯关键词匹配，结果照常给。",
+          "keywords": [
+            "模型缺失",
+            "关键词",
+            "退回"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-30T12:00:00Z"
+        },
+        {
+          "id": "sw6",
+          "level": "fact",
+          "title": "先试后写",
+          "content": "同一份改动先在临时目录验证，通过后才写进正式库。",
+          "keywords": [
+            "临时目录",
+            "验证",
+            "正式库"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-30T12:00:00Z"
+        }
+      ],
+      "qs": [
+        {
+          "q": "出厂前怎么确认没问题",
+          "gold": [
+            "sw1"
+          ]
+        },
+        {
+          "q": "历史记录保存多久",
+          "gold": [
+            "sw2"
+          ]
+        },
+        {
+          "q": "包大小有上限吗",
+          "gold": [
+            "sw3"
+          ]
+        },
+        {
+          "q": "功能没开的时候要不要告知用户",
+          "gold": [
+            "sw4"
+          ]
+        },
+        {
+          "q": "没装大模型还能搜吗",
+          "gold": [
+            "sw5"
+          ]
+        },
+        {
+          "q": "新东西先放哪儿试",
+          "gold": [
+            "sw6"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "num-trap",
+      "note": "数字陷阱：几条都带数字，问句只给操作不给数字，必须挑对那一条",
+      "docs": [
+        {
+          "id": "nt1",
+          "level": "fact",
+          "title": "缓存上限",
+          "content": "向量缓存最多留一万两千条，超出按最久没用丢掉。",
+          "keywords": [
+            "缓存",
+            "一万二千",
+            "丢掉"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-30T12:00:00Z"
+        },
+        {
+          "id": "nt1d",
+          "level": "fact",
+          "title": "缓存落点",
+          "content": "缓存文件落在用户目录，名字里带模型名。",
+          "keywords": [
+            "缓存",
+            "用户目录",
+            "模型名"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-30T12:00:00Z"
+        },
+        {
+          "id": "nt2",
+          "level": "fact",
+          "title": "一批多少条",
+          "content": "热身一批默认六十四条，每条算完立刻落盘。",
+          "keywords": [
+            "热身",
+            "六十",
+            "落盘"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-30T12:00:00Z"
+        },
+        {
+          "id": "nt2d",
+          "level": "fact",
+          "title": "批量可调",
+          "content": "批量大小可以调，设成零等于把热身关掉。",
+          "keywords": [
+            "批量",
+            "调",
+            "关掉"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-30T12:00:00Z"
+        },
+        {
+          "id": "nt3",
+          "level": "fact",
+          "title": "保留几份",
+          "content": "快照最多留八份，超了从最老的删。",
+          "keywords": [
+            "快照",
+            "八份",
+            "最老"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-30T12:00:00Z"
+        },
+        {
+          "id": "nt3d",
+          "level": "fact",
+          "title": "快照落点",
+          "content": "快照写在数据目录的 snapshots 下，跟库里条目分开。",
+          "keywords": [
+            "快照",
+            "snapshots",
+            "分开"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-30T12:00:00Z"
+        },
+        {
+          "id": "nt4",
+          "level": "fact",
+          "title": "重排几条",
+          "content": "重排只给前一百条打分，多出来的不碰。",
+          "keywords": [
+            "重排",
+            "一百",
+            "打分"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-30T12:00:00Z"
+        },
+        {
+          "id": "nt4d",
+          "level": "fact",
+          "title": "重排权重",
+          "content": "重排权重取零点八，调高会盖过词法。",
+          "keywords": [
+            "重排",
+            "权重",
+            "词法"
+          ],
+          "project": "宏记忆",
+          "importance": 2,
+          "updated_at": "2026-11-30T12:00:00Z"
+        }
+      ],
+      "qs": [
+        {
+          "q": "缓存满了先丢什么",
+          "gold": [
+            "nt1"
+          ]
+        },
+        {
+          "q": "算一批是多少条",
+          "gold": [
+            "nt2"
+          ]
+        },
+        {
+          "q": "快照留几份",
+          "gold": [
+            "nt3"
+          ]
+        },
+        {
+          "q": "重排最多看多少条",
+          "gold": [
+            "nt4"
+          ]
+        }
+      ]
+    }
+  ],
+  "known": []
+}
