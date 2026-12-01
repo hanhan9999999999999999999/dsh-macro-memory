@@ -15207,13 +15207,37 @@ async function denseWarm(docs, opts = {}) {
   return { state: 'ready', err: null, embedded, total: list.length, cached: denseVecs.size };
 }
 
+// [2026-12-01 · 0.22.9] 非对称检索的 query 指令。
+// bge 的中文检索模型（`bge-*-zh-v1.5`）是**非对称**训练的：文档侧裸文本编码，query 侧要带一句
+// 「为这个句子生成表示以用于检索相关文章：」才对得上——不带的后果不是报错，是余弦整体偏移、
+// 该近的不近，表现为「语义检索好像没什么用」。这句指令在模型卡里写着，代码里从来没人接。
+// 三条约束：
+//   1. 只对**中文 bge 检索模型**生效（`/^bge-.*zh/i`）。英文模型（`bge-small-en-v1.5`）与
+//      CE（`ms-marco-*`）一个字符都不加——英文那边 0.25 的权重是先按裸 query 定标的。
+//   2. 只管 query，不碰文档侧：文档侧加指令等于把指令本身编进向量，是无意义的偏置。
+//   3. 可整条关掉（`MEOW_DENSE_QPREFIX=off`）或整条替换（给任意字符串）：A/B 要能在同一份代码上
+//      只改一个开关，否则读数差会被怀疑是别的改动带进来的。
+const DENSE_QPREFIX_ENV = 'MEOW_DENSE_QPREFIX';
+const BGE_ZH_QUERY_INSTRUCTION = '为这个句子生成表示以用于检索相关文章：';
+function denseQueryText(query, opts = {}, rt = denseRt) {
+  const raw = typeof opts?.denseQueryPrefix === 'string'
+    ? opts.denseQueryPrefix
+    : (typeof process !== 'undefined' ? String(process.env?.[DENSE_QPREFIX_ENV] ?? '') : '');
+  const flagText = String(raw ?? '').trim();
+  if (flagText === 'off') return String(query ?? '');
+  if (flagText.length > 0) return flagText + String(query ?? '');
+  const model = String(rt?.model ?? '');
+  if (/^bge-.*zh/i.test(model)) return BGE_ZH_QUERY_INSTRUCTION + String(query ?? '');
+  return String(query ?? '');
+}
+
 // 只对「已经有向量」的条目算余弦：没预热过的条目这一轮就不参与稠密排序，
 // 这是「先能用、再变准」——而不是「让第一次检索等 24 秒」。
 async function denseRank(query, docs, opts = {}) {
   if (denseDisabled()) return null;
   const rt = await denseLoad(opts);
   if (rt.state !== 'ready') return null;
-  const qv = await denseEmbed([String(query ?? '')], opts);
+  const qv = await denseEmbed([denseQueryText(query, opts, rt)], opts);
   if (qv === null || qv.length === 0) return null;
   const q0 = qv[0];
   const scored = [];
@@ -15260,7 +15284,7 @@ async function denseNearest(query, docs, opts = {}) {
   if (rt.state !== 'ready') return null;
   const list = Array.isArray(docs) ? docs : [];
   if (list.length === 0) return null;
-  const qv = await denseEmbed([String(query ?? '')], opts);
+  const qv = await denseEmbed([denseQueryText(query, opts, rt)], opts);
   if (qv === null || qv.length === 0) return null;
   const q0 = qv[0];
   let max = -1;
@@ -15593,6 +15617,8 @@ export {
   denseStatus,
   denseCallInfo,
   denseFuseDepth,
+  // [0.22.9] query 指令是产品承诺（「语义检索到底有没有按模型卡用」），判据要能直接对着它写。
+  denseQueryText,
   // [0.22.7] 候选目录清单导出去给探针读：模型找不找得到是**产品承诺**（零配置可用），
   // 不能只是内部实现细节——判据要能对着「候选里有没有那一条」写，而不是靠真下模型才验证。
   denseModelCandidates,

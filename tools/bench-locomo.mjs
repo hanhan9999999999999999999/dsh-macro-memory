@@ -96,6 +96,13 @@ const RERANK_NORM = String(flag('rerank-norm', 'minmax'))
 // [0.22.8] 稠密并票的候选深度（引擎 DENSE_TOP_DOCS=30）。第二证据常常排在 30 名之后，
 // 这一档就是量「并票只看前 30 条」到底漏掉多少。
 const DENSE_TOP = Number(flag('dense-top', NaN))
+// [2026-12-01 · 0.22.9 研究] 稠密并票的权重（引擎 `DENSE_WEIGHT_DEFAULT = 0.25`）。
+// 0.25 是英文小语料上定的（照抄 0.911→0.933、换说法 0.500→0.571）；中文到底该给多少没人量过。
+// 这是纯标定，不改结构：一个标量扫一遍，扫完必须在**两个语种**上都不劣化才准动默认值。
+const DENSE_W = Number(flag('dense-w', NaN))
+// [2026-12-01 · 0.22.9 研究] query 指令的 A/B 开关：`--dense-qprefix=off` 关掉（老口径）、
+// 给任意字符串就替换指令、不给就用引擎默认（中文 bge 模型自动加指令）。
+const DENSE_QPREFIX = String(flag('dense-qprefix', ''))
 // [R0 · §4.2] `--rpool=N`：真正的「深取回、浅输出」。第一遍取 N 条、只把这 N 条交给 rerank，
 // 第二遍用 `k=K` 输出——这样 `--rpool=100` 量的才是「重排 100 条候选、只留 20 条」，
 // 而不是旧行为（第一遍就只有 K 条，rerank 永远只看得到 20 条）。
@@ -387,6 +394,8 @@ if (DENSE_MODE) {
   ...(DENSE_RESCUE_ON ? { denseRescue: true } : {}),
   ...(Number.isFinite(FUSE_COVER) ? { denseFuseCover: FUSE_COVER } : {}),
   ...(Number.isFinite(DENSE_TOP) ? { denseTop: DENSE_TOP } : {}),
+  ...(Number.isFinite(DENSE_W) ? { denseWeight: DENSE_W } : {}),
+  ...(DENSE_QPREFIX !== '' ? { denseQueryPrefix: DENSE_QPREFIX } : {}),
 }
     const __t0 = performance.now()
     let hits = DENSE_MODE ? await Meow.searchHybrid(qtext(q), docs, SEARCH_OPTS) : Meow.search(qtext(q), docs, SEARCH_OPTS)

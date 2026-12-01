@@ -17,6 +17,7 @@
  *   D10 searchHybrid 非 CJK 查询不动（语言门）
  *   D11 rescue 默认不再触发（回执上没有 rescueAdded / rescueTrimmed）
  *   D12 返回答疑里没有 trimmed 折尾标记
+ *   D28–D31 [0.22.9] query 指令：中文默认加、英文不加、能关、能换
  */
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
@@ -147,5 +148,31 @@ ok('D26 并票候选深度默认 100（丢掉了 30 那一档的多数第二证�
 ok('D27 denseTop 覆盖默认值（复现旧读数用 --dense-top=30）',
   Meow.denseFuseDepth({ denseTop: 30 }) === 30 && Meow.denseFuseDepth({ denseTop: 0 }) === 0,
   `30→${Meow.denseFuseDepth({ denseTop: 30 })} 0→${Meow.denseFuseDepth({ denseTop: 0 })}`)
+// [0.22.9 · 非对称检索] D28–D31：query 指令。
+// bge 中文检索模型是**非对称**训练的：文档裸编码、query 要带「为这个句子生成表示以用于检索相关文章：」。
+// 不带的后果不是报错，是余弦整体偏移——表现为「语义检索好像没什么用」，谁都查不出来。
+// 中文 LoCoMo 1,531 题实测（dense 开、rerank 关）：hit@1 0.3899→0.4076、MRR 0.5153→0.5270，
+// 五折全部同号；英文档 off/on 逐位相同（语言门挡对了）。这四条钉住「默认加、能关、能换、别碰英文」。
+const zhRt = { model: 'bge-small-zh-v1.5#q8' }
+const enRt = { model: 'bge-small-en-v1.5#q8' }
+const CE_RT = '为这个句子生成表示以用于检索相关文章：'
+ok('D28 中文 bge 模型默认加 query 指令（不带就等于没用模型卡）',
+  Meow.denseQueryText('王先生做了什么？', {}, zhRt) === CE_RT + '王先生做了什么？',
+  JSON.stringify(Meow.denseQueryText('王先生做了什么？', {}, zhRt)))
+ok('D29 英文 bge 模型一个字符都不加（那套权重按裸 query 定标）',
+  Meow.denseQueryText('what did he do', {}, enRt) === 'what did he do',
+  JSON.stringify(Meow.denseQueryText('what did he do', {}, enRt)))
+ok('D30 可以整条关掉（opts 与环境变量两条路都要认）', (() => {
+  const byOpt = Meow.denseQueryText('问题', { denseQueryPrefix: 'off' }, zhRt)
+  const old = process.env.MEOW_DENSE_QPREFIX
+  process.env.MEOW_DENSE_QPREFIX = 'off'
+  const byEnv = Meow.denseQueryText('问题', {}, zhRt)
+  if (old === undefined) delete process.env.MEOW_DENSE_QPREFIX
+  else process.env.MEOW_DENSE_QPREFIX = old
+  return byOpt === '问题' && byEnv === '问题'
+})(), JSON.stringify(Meow.denseQueryText('问题', { denseQueryPrefix: 'off' }, zhRt)))
+ok('D31 可以整条替换（A/B 要在同一份代码上只改一个开关）',
+  Meow.denseQueryText('问题', { denseQueryPrefix: 'Q: ' }, enRt) === 'Q:问题',
+  JSON.stringify(Meow.denseQueryText('问题', { denseQueryPrefix: 'Q: ' }, enRt)))
 console.log(`\n${pass} 通过 / ${fail} 失败`)
 process.exit(fail === 0 ? 0 : 1)
