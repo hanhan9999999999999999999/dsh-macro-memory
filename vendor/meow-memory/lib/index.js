@@ -10336,11 +10336,7 @@ function searchTool(dir, view) {
         scopes: scopeBookOf(exec),
         boost: privateBoostOf(parsed),
         on: parsed.rrf !== false,
-        // [0.24.2] 否定先验的**用户开关**要一路带到引擎层。0.24.2 之前回执走的是 keepBand 那张
-        // 中转榜（不跑尾部先验），所以只有本函数末尾那一处阻尼在起作用、`negationBoost:false`
-        // 看起来「关得掉」；回执改跑主路之后，引擎 `search()` 里那处 `opts.negation !== false`
-        // 才是真正决定跑不跑的地方——两个名字各认一半，等于关掉一个还在跑另一个。
-        // 探针 `probe-negation` N7 就是这条：关掉后仍有「含否定：」行。
+        // [0.24.2] 否定的用户开关要翻译到引擎（那里认 `opts.negation`）。
         negation: view?.()?.negationBoost !== false,
         // [macro-memory 0.19.0 · W5 F5] 会话上下文两段式：`search` 里读 `opts.context`。
         // 关掉 `contextExpand` 时逐位退回单段路（那是这条的能力回滚面，不是性能开关）。
@@ -10376,11 +10372,7 @@ function searchTool(dir, view) {
       // 等于「标了但没降权」：读者看到的先后不变，标记就成了一句空话。
       // 开关 `negationBoost`（默认开）：关掉即逐位退回 0.18.0 的顺序与回执形状。
       const negationOn = view?.()?.negationBoost !== false;
-      // [0.24.2] 别降两次。回执改跑主路（`answer()`）之后，`search()` 里那处
-      // `if (applyNegationDamp(outHits, query, docs, { on: opts.negation !== false }) > 0)` 已经把
-      // 同一条乘过 `NEGATION_DAMPEN` 并挂了 `_negated`；这里再乘一次就是 0.6² = 0.36，
-      // 顺序不一定变，但分数形状与 explain 的字都会跟「只降一次」对不上（并且和 bench 口径分叉）。
-      // 分工：引擎那处负责「跑不跑」（认 `opts.negation`），这里只在引擎没跑过时补一次。
+      // [0.24.2] 主路已降过一次（0.6），别再乘第二次变 0.36。
       const negationDone = Array.isArray(ranked) && ranked.some((h) => h != null && h._negated === true);
       // 判据与纯函数层共用 `applyNegationDamp` / `sortByScoreThenNew`（见 L1929 那段的理由）：
       // 同一份逻辑两个出口，bench 量到的就是这里跑到的。
@@ -15885,12 +15877,9 @@ function mostlyCjk(query) {
 
 async function searchHybrid(query, docs, opts = {}) {
   const lex = search(query, docs, { ...opts, keepBand: true });
-  // [0.24.2 · P0] 不融合的分支必须回「带六道先验的主路」，不能回融合源。
-  // `search(keepBand:true)` 为了给融合留宽池子，在 bandize 之后就直接 return（见上面 F36 那段），
-  // 六道先验一条都不跑——那是**候选池**的口径，不是回执的口径。之前这里回的是
-  // `trimByBand(lex, …)`，等于线上把先验整条跳过：真库 72 题 hit@1 1.0000 → 0.7639
-  // （rel-time 0.20 / version-ref 0.50 / rel-scale 0.17 / vs-13 漏），而 `--dense-w=0`
-  // 读数逐位不变，说明这与稠密无关，是回执拿错了榜。融合分支照旧用 `lex` 当源。
+  // [0.24.2 · P0] 不融合的分支必须回「带六道先验的主路」。`search(keepBand:true)` 是**候选池**
+  // 口径：bandize 之后直接 return，六道先验一条不跑（F36 有意）。之前这里回 `trimByBand(lex, …)`，
+  // 等于线上把先验整条跳过——真库 72 题 hit@1 1.0000 → 0.7639，而 `--dense-w=0` 逐位不变。
   const answer = () => search(query, docs, opts);
   // [0.22.6 · P0-1] 每条返回路径都留痕：arm 见 denseCall 那段注释。cover 记的是词法榜首覆盖度
   // （闸门判据就是这个数），没命中时是 null——排查「为什么这题没用上稠密」时它比 arm 更有用。
