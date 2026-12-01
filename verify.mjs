@@ -10847,6 +10847,18 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
         occur('delete h._dense;') === 1 &&
         eng.includes('for (const h of lexHits.slice(head))'),
     )
+    // [0.24.3] 配额融合：RRF 里 w=0.25 的稠密榜首只值 0.25/61≈0.0041，词法第 20 名是 1/80=0.0125
+    // ——「词法没找到但稠密很确定」在分数层永远进不了前 20。调 w 是二选一（w=1 时 hit@1 0.4037），
+    // 所以改成结构留座：前 12 名原封不动（hit@1 的护栏），其后插 8 条词法前排没有的稠密候选。
+    check(
+      'HZ 配额: 前 12 名不动、其后留 8 个座给「稠密确定但词法没进前排」的候选（默认开，MEOW_FUSE_QUOTA 可覆盖）',
+      occur('const DENSE_QUOTA_HEAD = 12;') === 1 &&
+        occur('const DENSE_QUOTA_SEATS = 8;') === 1 &&
+        eng.includes("String(process.env.MEOW_FUSE_QUOTA || '')") &&
+        eng.includes('const head = order.slice(0, qp);') &&
+        eng.includes('if (seen.has(d.id) || lexRank.has(d.id)) continue;') &&
+        eng.includes('order = head.concat(extra, rest.filter((e) => !seen.has(e[0])));'),
+    )
     const MeowHZ = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
     check(
       'HZ 常量导出: 探针要能读到真值，不许在测试里另写一份 0.2/4/0.45',

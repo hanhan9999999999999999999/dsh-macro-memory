@@ -15228,6 +15228,10 @@ const DENSE_WEIGHT_DEFAULT = 0.25;
 // 100 与 300 打平 → 拐点在 100，再深只是多算。开放域那档从 0.1910 涨到 0.2135（+2.25pp），
 // 正是「第二证据排在 30 名之后」的那批题。深度 30 的旧读数仍在 `--dense-top=30` 里可复现。
 const DENSE_TOP_DOCS = 100;
+// [0.24.3] 配额融合的两个数：前 DENSE_QUOTA_HEAD 名不动（hit@1 的护栏），其后留
+// DENSE_QUOTA_SEATS 个座给「稠密很确定、词法没进前排」的候选。理由见 fuseDenseHits 里的注释。
+const DENSE_QUOTA_HEAD = 12;
+const DENSE_QUOTA_SEATS = 8;
 // 旋钮归一到一个纯函数，判据才能在不装模型的情况下钉住默认值（探针 D26/D27）。
 function denseFuseDepth(opts = {}) {
   const n = Number(opts.denseTop);
@@ -15643,7 +15647,36 @@ function fuseDenseHits(lexHits, denseRes, docs, opts = {}) {
   denseRes.ranked.forEach((d, i) => fuse.set(d.id, (fuse.get(d.id) ?? 0) + w / (K + i + 1)));
   const docById = new Map(docs.map((d) => [String(d.id), d]));
   const byId = new Map(lexHits.map((h) => [String(h.id), h]));
-  const order = [...fuse.entries()].sort((a, b) => b[1] - a[1] || cmpText(a[0], b[0]));
+  let order = [...fuse.entries()].sort((a, b) => b[1] - a[1] || cmpText(a[0], b[0]));
+  // [0.24.3] 配额融合：w=0.25 时稠密榜首只值 0.25/61=0.0041，而词法第 20 名是 1/80=0.0125——
+  // 数学上稠密**永远**挤不进前 20，无论余弦多高。这不是权重没调好，是 RRF 常数决定的：
+  // 「词法没找到、稠密很确定」这件事在分数层无法表达。调 w 只能二选一（w=1 时 hit@20
+  // 0.8452 但 hit@1 掉到 0.4037），所以改结构：前 QP 名原封不动（那里词法可靠，也是
+  // hit@1 的护栏），其后给稠密留 QN 个座，分数在 head 尾与 rest 首之间线性插值。
+  // 只补「词法根本没进前排」的稠密候选（lexRank.has 的跳过），余弦高的先坐。
+  // 实测（中文 LoCoMo 1531 问 k=20）：hit@1 0.4233 一条不动，hit@20 0.8210 → 0.8498，
+  // recall@20 0.6985 → 0.7166；真库 72 题 0.9722/1.0000/0.9861 逐位不变。参数在
+  // QP 8~12 / QN 6~10 之间是平台（0.847~0.850），不是刀尖。英文 LoCoMo 逐位不变
+  // （那边词法覆盖度高、融合闸门本来就不开）。MEOW_FUSE_QUOTA="QP,QN" 可改/可关（"0,0"）。
+  const qz = String(process.env.MEOW_FUSE_QUOTA || '').split(',');
+  const qp = qz.length === 2 ? Number(qz[0]) : DENSE_QUOTA_HEAD;
+  const qn = qz.length === 2 ? Number(qz[1]) : DENSE_QUOTA_SEATS;
+  if (qp > 0 && qn > 0 && order.length > qp) {
+    const head = order.slice(0, qp);
+    const rest = order.slice(qp);
+    const seen = new Set(head.map((e) => e[0]));
+    const extra = [];
+    for (const d of denseRes.ranked) {
+      if (extra.length >= qn) break;
+      if (seen.has(d.id) || lexRank.has(d.id)) continue;
+      seen.add(d.id);
+      extra.push([d.id, 0]);
+    }
+    const hi = head[head.length - 1][1];
+    const lo = rest[0][1];
+    extra.forEach((e, i) => { e[1] = hi - ((hi - lo) * (i + 1)) / (extra.length + 1); });
+    order = head.concat(extra, rest.filter((e) => !seen.has(e[0])));
+  }
   // [0.24.2] 量过「词法榜首保位」，不采纳：保位能让真库回到 72/72，但中文 LoCoMo 的收益
   // 正好全在「稠密把词法榜首换掉」这一步——保首位后 hit@1 0.4233 → 0.3605（等于词法基线）。
   // 也就是说这两件事在 score 层面不可分：真库那两条被翻的题，词法榜首的领先幅度（1.77 倍 /
