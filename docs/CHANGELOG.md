@@ -5,6 +5,20 @@
 
 ---
 
+> **0.24.6 里程碑** · 语义检索不再「只管老记忆」（增量预热）
+>
+> **一、病根是两件事叠在同一个闸门上。** 0.24.5 之前预热只在「第一次检索」排一次（`denseWarmPromise === null`），然后**整库跑到底**：①会话里新写的记忆永远排不进队——语义检索对它们彻底失明，直到进程重启；②整库热身在本机 12,000 条向量上限的库上要跑几分钟，而 `denseSaveCache` 只在末尾落一次盘，中途退出全部白干。用户感受到的就是「语义检索好像只管老记忆」。
+>
+> **二、修法：把「一次性整库」换成「每次检索推一小步」。** `denseWarmPlan(docs, vecs, cap)` 是纯函数：按入参顺序挑出「还没有向量」的前 cap 条（键去重、已有的跳过）。`denseWarmTick` 编码一批、**每批置 dirty 并落一次盘**，返回 `{embedded, pending}`。`denseWarmKick` 做调度：一次只跑一小步，两秒看一次有没有新活，有新记忆下一问自然补上。默认 `DENSE_WARM_BATCH_DEFAULT = 64`（本机 12ms/条 ≈ 0.8s 后台活）；`MEOW_DENSE_WARM_BATCH=0/off` 可整条关掉，只留显式 `denseWarm`。
+>
+> **三、整库热身也边跑边落盘。** `denseWarm` 每 256 条落一次盘（原来只末尾一次），几分钟的活断了只丢最后一小段。
+>
+> **四、落盘实证（E:\Temp\warm-tick.mjs，3 条库、batch=2）。** 第一步 `embedded 2 / pending 1`，文件里 **2** 条；第二步 `embedded 1 / pending 0`，文件 **3** 条；第三步 `embedded 0 / pending 0`，文件仍 3 条。`denseStatus().warm` = `{batch:2, ticks:3, embedded:3, skipped:0}`。中途抓到一个真 bug：tick 里漏了 `denseCacheMeta.dirty = true`，`denseSaveCache` 第一道闸门直接返回 false——「算完却一条没写」，已补并写进判据。
+>
+> **五、判据。** `tools/probe-dense.mjs` 新增 D43–D47（默认 64 / 能关 / 上限 512；只挑缺向量的；cap 与顺序与去重；cap<=0 不排活；状态里报得出进度）→ **48 通过 / 0 失败**。`verify.mjs` 新增 HZ「增量预热」一条，钉住常量、纯函数、tick/kick、dirty 那一行，并用否定断言淘汰旧闸门。
+>
+> **六、没做的事。** 没改排序（`rankForSearch` 除调度入口外一字未动）；没改向量质量（`DENSE_BATCH = 1` 的「逐条编码」理由仍是「批内 padding 会让同一条记忆的向量随同批邻居变化」）；没动缓存水位线。
+
 > **0.24.5 里程碑** · 可选依赖没装，不等于语义检索不能用（零配置找模块）
 >
 > **一、问题是「装了插件」与「装了依赖」是两件事。** `@huggingface/transformers` 与 `onnxruntime-node` 在 `package.json` 里是 **optionalDependencies**（装不上也不该让插件装不上）。实测本机同一台机器两棵树：`D:\dsh-home\vendor\dsh-macro-memory` 里有这两包，`D:\dsh-home\profiles\desktop\node_modules\dsh-macro-memory` 的 `node_modules` 只有 `@deepseek-ai/*`。于是同一台机器上一份插件 `denseStatus().state = ready`，另一份只有一句 `Cannot find package '@huggingface/transformers'`——用户看到的是「我明明装了依赖」，实际是 DSH 装插件时没把可选依赖装进 profile 树。

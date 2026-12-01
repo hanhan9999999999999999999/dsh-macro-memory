@@ -10886,6 +10886,24 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
         !eng.includes("throw new Error('候选目录里没有 config.json：' + candidates.join(' | '));") &&
         !eng.includes('add(join(process.cwd()))'),
     )
+    // [0.24.6] 增量预热：新记忆不能永远没有向量。0.24.5 之前预热是「每进程排一次、整库跑到底、
+    // 只在末尾落一次盘」——会话里新写的条目直到重启都不会被编码（语义检索对它们失明），
+    // 而几分钟的热身一断就全白干。现在：一小批（默认 64）、每批落一次盘、有新活下一问再来。
+    check(
+      'HZ 增量预热: 每问推一小批、每批落一次盘、状态里报进度（新记忆下一问就能补上，整库热身不再白干）',
+      occur("const DENSE_WARM_BATCH_ENV = 'MEOW_DENSE_WARM_BATCH';") === 1 &&
+        occur('const DENSE_WARM_BATCH_DEFAULT = 64;') === 1 &&
+        occur('function denseWarmBatch() {') === 1 &&
+        occur('function denseWarmPlan(docs, vecs, cap) {') === 1 &&
+        occur('function denseWarmTick(docs, opts = {}) {') === 1 &&
+        occur('function denseWarmKick(docs, opts = {}) {') === 1 &&
+        eng.includes("if (denseRt.state !== 'off') denseWarmKick(docs, opts);") &&
+        // 「算完却一条没写」正是这一步踩过的坑：denseSaveCache 的第一道闸门是 dirty，漏了它就静默不写。
+        eng.includes('if (embedded > 0) { denseCacheMeta.dirty = true; await denseSaveCache(); }') &&
+        eng.includes('if (embedded > 0 && embedded % 256 === 0) await denseSaveCache();') &&
+        eng.includes('warm: {') &&
+        !eng.includes('if (denseWarmPromise === null'),
+    )
     const MeowHZ = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
     check(
       'HZ 常量导出: 探针要能读到真值，不许在测试里另写一份 0.2/4/0.45',

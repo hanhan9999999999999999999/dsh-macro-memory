@@ -239,5 +239,48 @@ ok('D42 模型候选跟着同一个 DSH 根走（模块找到了、模型找不�
     const got = Meow.denseModelCandidates({})
     return got.some((p) => /storages[\\/]meow-memory[\\/]models/.test(p)) || got.some((p) => /macro-memory[\\/]models/.test(p))
   })(), JSON.stringify(Meow.denseModelCandidates({}).slice(-4)))
+// [0.24.6 · 预热增量] D43–D47：新记忆不能永远没有向量。
+// 病：0.24.5 之前 `denseWarmPromise === null` 是每进程只排一次的闸门——会话里新写的条目
+// 直到重启都不会被编码，语义检索对它们彻底失明；而整库热身只在末尾落一次盘，中途退出全白干。
+// 这五条钉住：默认一小批、能关、只挑缺向量的、按顺序不重复、状态里看得见进度。
+ok('D43 自动预热默认一小批（64 条），能整条关（0/off），设多大都有上限',
+  (() => {
+    const old = process.env.MEOW_DENSE_WARM_BATCH
+    const probe = (v) => {
+      if (v === undefined) delete process.env.MEOW_DENSE_WARM_BATCH
+      else process.env.MEOW_DENSE_WARM_BATCH = v
+      return Meow.denseWarmBatch()
+    }
+    const got = [probe(undefined), probe('3'), probe('off'), probe('0'), probe('-2'), probe('100000')]
+    if (old === undefined) delete process.env.MEOW_DENSE_WARM_BATCH
+    else process.env.MEOW_DENSE_WARM_BATCH = old
+    return got[0] === 64 && got[1] === 3 && got[2] === 0 && got[3] === 0 && got[4] === 0 && got[5] === 512
+  })(), JSON.stringify([Meow.denseWarmBatch()]))
+ok('D44 只挑「还没有向量」的条目（新记忆下一问就能补上，老条目一条不重算）',
+  (() => {
+    const a = { id: 'a', content: '甲' }
+    const b = { id: 'b', content: '乙' }
+    const vecs = new Map([[Meow.denseKeyOf(a), new Float32Array(2)]])
+    const plan = Meow.denseWarmPlan([a, b], vecs, 10)
+    return plan.length === 1 && plan[0].key === Meow.denseKeyOf(b) && plan[0].text.includes('乙')
+  })(), JSON.stringify(Meow.denseWarmPlan([{ id: 'a', content: '甲' }, { id: 'b', content: '乙' }], null, 10).length))
+ok('D45 一小批就是一小批：cap 生效、按入参顺序、同一条不重复排队',
+  (() => {
+    const docs = [
+      { id: 'a', content: '1' }, { id: 'b', content: '2' }, { id: 'a', content: '1' }, { id: 'c', content: '3' }
+    ]
+    const plan = Meow.denseWarmPlan(docs, null, 2)
+    return plan.length === 2 && plan[0].text === '1' && plan[1].text === '2'
+  })())
+ok('D46 cap<=0 或空库 = 不排活（关掉预热时后台一声不响）',
+  Meow.denseWarmPlan([{ id: 'a', content: 'x' }], null, 0).length === 0 &&
+  Meow.denseWarmPlan([], null, 5).length === 0 &&
+  Meow.denseWarmPlan([{ id: 'a', content: 'x' }], null, -1).length === 0)
+ok('D47 状态里报得出预热进度（batch/busy/ticks/embedded 都在，用户能看见它在往前走）',
+  (() => {
+    const w = Meow.denseStatus().warm
+    return !!w && Number.isFinite(w.batch) && typeof w.busy === 'boolean' &&
+      Number.isFinite(w.ticks) && Number.isFinite(w.embedded)
+  })(), JSON.stringify(Meow.denseStatus().warm))
 console.log(`\n${pass} 通过 / ${fail} 失败`)
 process.exit(fail === 0 ? 0 : 1)

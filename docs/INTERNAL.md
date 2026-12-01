@@ -17936,3 +17936,15 @@ hit@1/@3/@5/@10 逐位不变是**结构保证**（前 12 名没动），不是�
 - 完整候选改由 `denseStatus().modelDirs` 提供，排错时自己去取。
 
 `verify.mjs` 同一条 HZ 里补了两正一负（`modelDirs: denseModelCandidates()` 在、新文案在、旧 `candidates.join(' | ')` 版报错不在）——断言条数不变，判据变严。
+
+## 9.323 0.24.6：预热从「一次性整库」改成「每次检索一小步」
+
+**9.323.1 病。** `rankForSearch` 原来只有一道闸门 `denseWarmPromise === null`：每进程排一次、整库跑到底、只在末尾 `denseSaveCache`。两个后果——新记忆永远没有向量（会话里写的条目直到重启都对语义检索隐形）；几分钟的热身中途退出就全白干（dirty 留着，文件没写）。
+
+**9.323.2 纯函数。** `denseWarmPlan(docs, vecs, cap)`：按入参顺序、键去重、已有向量的跳过，返回前 cap 条 `{key, text}`；cap 非正或库空返回 `[]`。抽成纯函数的理由和 0.24.4 的 `densePrunePlan` 一样——真起一次推理要装模型、预热几十秒，判据付不起。
+
+**9.323.3 一小步。** `denseWarmTick(docs, opts)`：按 `denseWarmBatch()` 取一批、逐条编码（`DENSE_BATCH = 1` 不变）、**置 dirty 后落一次盘**、更新 `denseWarmStat`，返回 `{embedded, pending}`。`denseWarmKick(docs, opts)`：`denseWarmBusy` 防重入、`DENSE_WARM_CHECK_MS = 2000` 节流、没有活就只花一次待办扫描。
+
+**9.323.4 坑。** tick 第一版忘了置 `dirty`：`denseSaveCache` 第一行 `if (!denseCacheMeta.dirty || denseCacheMeta.path === '') return false` 直接吞掉写入，表现是「`embedded` 有数、文件不存在」。判据里因此钉死整行 `if (embedded > 0) { denseCacheMeta.dirty = true; await denseSaveCache(); }`。
+
+**9.323.5 读数。** 集成：3 条库 / batch=2 → 文件 2 → 3 → 3 条，`warm` 计数 `ticks 3 / embedded 3`。探针 48/48。文档规模 5,555（其它 3,520 + verify 2,029 + 1）。

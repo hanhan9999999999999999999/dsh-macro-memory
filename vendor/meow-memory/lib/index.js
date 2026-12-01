@@ -15182,9 +15182,14 @@ function persistWindowIndex() {
   }
 }
 // 给 memory_search 用的入口：一次检索不阻塞在「建向量」上。
-// 第一次调用顺手把预热排进后台（不 await），等向量攒齐了下一问自然变准；
+// [0.24.6] 原来这里只排一次、整库预热到底：`denseWarmPromise === null` 是**每进程**只排一次的闸门，
+// 于是两个坑同时存在——①会话里新写的记忆永远拿不到向量，语义检索对它们彻底失明，直到重启；
+// ②整库预热在 2,685 条的库上要跑几分钟，而 `denseSaveCache` 只在末尾落一次盘，中途退出全白干。
+// 现在改成「每次检索顺手推一小步」：一小批（默认 64 条）、落了盘才算数、下次检索再来一批。
 // 预热失败也不影响本次结果——这条路上任何一环坏掉，退回去的答案都必须是词法原样。
-let denseWarmPromise = null;
+let denseWarmBusy = false;
+let denseWarmCheckedAt = 0;
+const denseWarmStat = { ticks: 0, embedded: 0, lastAt: 0, skipped: 0 };
 // [macro-fusion 0.5.0 · P1] 词法这一路换成 searchAdaptive：听不懂时再按「碎片 → 整词」的桥听一遍。
 // 稠密这一路只要接上了就用它的融合结果（FUSION 已经做了词法+稠密的取舍），接不上则整条路走词法。
 async function rankForSearch(query, docs, opts = {}) {
@@ -15195,9 +15200,7 @@ async function rankForSearch(query, docs, opts = {}) {
   if (denseDisabled()) return searchAdaptive(query, docs, o);
   let fused = null;
   try { fused = await searchHybrid(query, docs, o); } catch { fused = null; }
-  if (denseWarmPromise === null && denseRt.state !== 'off') {
-    denseWarmPromise = denseWarm(docs, opts).catch(() => null);
-  }
+  if (denseRt.state !== 'off') denseWarmKick(docs, opts);
   return fused ?? searchAdaptive(query, docs, o);
 }
 
@@ -15445,7 +15448,17 @@ function denseStatus() {
     cacheDirty: denseCacheMeta.dirty,
     // [0.24.5] 候选目录别塞进报错正文：真机上那是十来条绝对路径，检索回执会变成一张地图，
     // 而且路径里带着历史插件名，读者先看到的是「meow-memory」而不是「模型没就绪」。要排错来这里取。
-    modelDirs: denseModelCandidates()
+    modelDirs: denseModelCandidates(),
+    // [0.24.6] 预热进度也要能看见：只报「有没有向量」等于只报终点，报进度才知道它在往前走。
+    // batch=0 表示自动预热被 MEOW_DENSE_WARM_BATCH 关了；ticks/embedded 只在进程内有意义。
+    warm: {
+      batch: denseWarmBatch(),
+      busy: denseWarmBusy,
+      ticks: denseWarmStat.ticks,
+      embedded: denseWarmStat.embedded,
+      skipped: denseWarmStat.skipped,
+      lastAt: denseWarmStat.lastAt
+    }
   };
 }
 
@@ -15623,17 +15636,88 @@ function denseDot(a, b) {
   return s;
 }
 
+// [0.24.6] 自动预热的两个数：一小批多少条、两次「有没有新活」之间隔多久。
+// 为什么是 64：实测单条编码 12ms（本机 q8/512 维），64 条 ≈ 0.8s 后台活儿——一次检索顺手推完
+// 一批，用户感觉不到；而整库（12,000 条向量上限）分 188 次检索铺完，每次落一次盘，中途退出不白干。
+// 0 或 off = 关掉「自动预热」，只保留显式 denseWarm（判据与 bench 要能拿它当对照组）。
+const DENSE_WARM_BATCH_ENV = 'MEOW_DENSE_WARM_BATCH';
+const DENSE_WARM_BATCH_DEFAULT = 64;
+const DENSE_WARM_CHECK_MS = 2000;
+function denseWarmBatch() {
+  const raw = String(process.env?.[DENSE_WARM_BATCH_ENV] ?? '').trim();
+  if (raw === '') return DENSE_WARM_BATCH_DEFAULT;
+  if (raw === '0' || raw.toLowerCase() === 'off') return 0;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.min(512, Math.floor(n));
+}
+// 纯函数：从 docs 里挑「还没有向量」的前 cap 条（按入参顺序，键去重）。
+// 抽出来是为了判据能直接量策略——真起一次推理要装模型、预热几十秒，探针付不起。
+function denseWarmPlan(docs, vecs, cap) {
+  const list = Array.isArray(docs) ? docs : [];
+  const limit = Number(cap);
+  if (!Number.isFinite(limit) || limit <= 0) return [];
+  const seen = new Set();
+  const todo = [];
+  for (const d of list) {
+    if (todo.length >= limit) break;
+    const key = denseKeyOf(d);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (vecs !== null && typeof vecs?.has === 'function' && vecs.has(key)) continue;
+    todo.push({ key, text: denseTextOf(d) });
+  }
+  return todo;
+}
+// 后台一小步：编码、落盘、记账。失败静默（下一次检索再来）。
+async function denseWarmTick(docs, opts = {}) {
+  const cap = denseWarmBatch();
+  if (cap <= 0) return { state: 'idle', embedded: 0, pending: 0 };
+  const rt = await denseLoad(opts);
+  if (rt.state !== 'ready') return { state: rt.state, err: rt.err, embedded: 0, pending: 0 };
+  const todo = denseWarmPlan(Array.isArray(docs) ? docs : [], denseVecs, cap);
+  let embedded = 0;
+  for (let i = 0; i < todo.length; i += DENSE_BATCH) {
+    const batch = todo.slice(i, i + DENSE_BATCH);
+    let vecs = null;
+    try { vecs = await denseEmbed(batch.map((t) => t.text), opts); } catch { vecs = null; }
+    if (vecs === null) break;
+    for (let j = 0; j < batch.length; j++) {
+      denseVecs.set(batch[j].key, vecs[j]);
+      denseUsed.set(batch[j].key, Date.now());
+      embedded++;
+    }
+  }
+  // 一小批就落一次盘：这是「中途退出不白干」的全部代价（默认 32MB 文件，写一次几十毫秒）。
+  // dirty 必须在这里置位——denseSaveCache 的第一道闸门就是它，漏了会「算完却一条没写」。
+  if (embedded > 0) { denseCacheMeta.dirty = true; await denseSaveCache(); }
+  denseWarmStat.ticks++;
+  denseWarmStat.embedded += embedded;
+  denseWarmStat.lastAt = Date.now();
+  const left = denseWarmPlan(Array.isArray(docs) ? docs : [], denseVecs, 1);
+  return { state: 'ready', embedded, pending: left.length };
+}
+// 调度：一次只跑一小步；「有没有活」两秒看一次（12,000 条的库也只是一个 Map 查询的循环）。
+// 有新记忆进来 → 下一问自然补上；没有新活 → 这一步只花一次待办扫描。
+function denseWarmKick(docs, opts = {}) {
+  const cap = denseWarmBatch();
+  if (cap <= 0) return;
+  const now = Date.now();
+  if (denseWarmBusy) { denseWarmStat.skipped++; return; }
+  if (now - denseWarmCheckedAt < DENSE_WARM_CHECK_MS) { denseWarmStat.skipped++; return; }
+  denseWarmCheckedAt = now;
+  if (denseWarmPlan(Array.isArray(docs) ? docs : [], denseVecs, 1).length === 0) return;
+  denseWarmBusy = true;
+  denseWarmTick(docs, opts).catch(() => null).finally(() => { denseWarmBusy = false; });
+}
+
 // 预热：把库里还没有向量的条目编码掉，落盘。分批是为了「一次别把事件循环按太久」。
 async function denseWarm(docs, opts = {}) {
   if (denseDisabled()) return { state: 'off', err: 'disabled by MEOW_DENSE=0', embedded: 0, total: Array.isArray(docs) ? docs.length : 0, cached: 0 };
   const rt = await denseLoad(opts);
   if (rt.state !== 'ready') return { state: rt.state, err: rt.err, embedded: 0, total: Array.isArray(docs) ? docs.length : 0, cached: 0 };
   const list = Array.isArray(docs) ? docs : [];
-  const todo = [];
-  for (const d of list) {
-    const key = denseKeyOf(d);
-    if (!denseVecs.has(key)) todo.push({ key, text: denseTextOf(d) });
-  }
+  const todo = denseWarmPlan(list, denseVecs, list.length);
   let embedded = 0;
   for (let i = 0; i < todo.length; i += DENSE_BATCH) {
     const batch = todo.slice(i, i + DENSE_BATCH);
@@ -15646,6 +15730,8 @@ async function denseWarm(docs, opts = {}) {
       embedded++;
     }
     denseCacheMeta.dirty = true;
+    // 整库预热也要边跑边落盘：0.24.5 之前只末尾写一次，几分钟的活一断就全丢。
+    if (embedded > 0 && embedded % 256 === 0) await denseSaveCache();
   }
   if (embedded > 0) await denseSaveCache();
   return { state: 'ready', err: null, embedded, total: list.length, cached: denseVecs.size };
@@ -16117,6 +16203,16 @@ export {
   denseCacheMax,
   densePrunePlan,
   denseWarm,
+  // [0.24.6] 预热的两个开关要能被判据直接量：不装模型也要能验证「只挑缺向量的、cap 生效、
+  // 0/off 关掉自动预热」——策略是产品承诺（新记忆不能永远没有向量），不是实现细节。
+  denseWarmBatch,
+  denseWarmPlan,
+  // [0.24.6] 指纹也要导出去：判据要能造「这条已经有向量、那条没有」的场面，
+  // 否则「只挑缺向量的」根本没法量（哈希不公开，探针只能靠猜）。
+  denseKeyOf,
+  // [0.24.6] 一小步的入口也导出去：集成判据要能量「跑一步落一次盘、两步把库铺满」，
+  // 靠真检索去间接量会被语言门/覆盖度闸门挡住（它可能根本不调稠密）。
+  denseWarmTick,
   // [W3] 门控判据单独导出，好让 tools/probe-dense.mjs 直接量阈值行为，不必真起一次推理。
   denseFuseWanted,
   config as Config,
