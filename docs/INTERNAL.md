@@ -17377,3 +17377,137 @@ ESM 解析不到就 `state='off'` 静默退回词法。当时读数 `hit@1 0.347
 临时办法：在仓库 `node_modules\@huggingface` 建 junction 指向插件那份（`node_modules` 不在版本控制里），
 之后 `denseStatus()` = ready / `bge-small-zh-v1.5#q8` / dim 512 / 向量缓存 12,004 条。
 **教训**：`dense=on` 只说明「要它稠密」，`state` 才说明「真的用上了」——此后所有稠密读数都必须先看这一行。
+
+> 2026-12-01 更新：这个 junction 已经拆了（`cmd /c rmdir <junction>`，只删链接、不动目标）。
+> 拆的原因不是洁癖：它让 dense 由 `off` 变 `ready`，而 `check-all` 里有五支判据量的正是
+> 「没装模型时必须逐位退回词法」——verify 的 `HZ 行为`、probe-gold 的 G14/G15/G24、probe-band 的 D3a、
+> probe-empty-guard 的 85/15、probe-monotone 的 M4——删掉链接后逐支复跑全绿。
+> 也就是说这几支真的咬在降级面上。跑稠密 bench 用的临时链接不能留到提交之后。
+
+
+## 9.315 0.23.0：冷启动 163.9s → 2.7s（先把算法削掉 2/3，再把索引落盘）
+
+### 9.315.1 病根：每个进程都重切一遍，而切法本身很贵
+
+真库 `D:\document\DSH Memory Macro-Regulation System\.dsh-meow\memory.db` 2,660 条 active。
+`node bin/macro-memory.mjs search "…"` 单次冷启动 **160.5s**；`E:\Temp\prof-engine.mjs` 分段计时：
+`import 77ms / create 180ms / 首次内存检索 163,838ms / close 5ms`——全在第一次检索里。
+`MEOW_DENSE=off` 同样 161.9s，与稠密无关。
+
+`--cpu-prof` 后按两种口径聚合（`E:\Temp\prof-top.mjs` 数 self 时间、`E:\Temp\prof-incl.mjs` 数 inclusive）：
+
+| 口径 | 前三名 |
+|---|---|
+| inclusive | `searchHybrid`/`search`/`searchIndexOf`/`buildSearchIndex` **88.4%**，其中 `buildCoocSyn` **65.8%**（≈108s） |
+| self | `cmpText @ lib/index.js:3943` **28.8%**、`buildSearchIndex` **22.5%**、`keep.sort` 的比较器 `@ lib/index.js:4499` **11.7%** |
+| self（续） | `RegExp: \d+|\D+` **10.4%**、GC 8.7%、`pickFrom @ lib/index.js:4486` 6.9%、`buildCoocSyn` 3.5% |
+
+机制一句话：共现桥词表给**每个词**把它那一整行（真库上万元素）`sort` 一遍挑前六名，
+比较器每次比较都重跑一次 `/\d+|\D+/g` 切段——上亿次比较、上亿次切段、上亿次临时数组；
+项目层还在用 `ws.indexOf(b) >= 0` 做「同一条里出现过没有」的线性判定。
+而索引只有内存缓存（`SEARCH_INDEX_CACHE_MAX = 4`，键 = `indexSignature(docs)` + 十个口径位），
+**没有落盘**，所以 CLI / MCP 每起一个进程就要把这一切重做一遍。
+
+### 9.315.2 第一刀：三处等价加速（语义一行没改）
+
+| 位置 | 老写法 | 新写法 | 等价依据 |
+|---|---|---|---|
+| `cmpText` | 每次比较都 `x.match(/\d+|\D+/g)` | `cmpSegsOf(s)` 按串记忆化（`CMP_TEXT_SEGS`，上限 20,000，超了 `clear()` 重建） | 同一个串永远切出同一段；比较结果只依赖段 |
+| 项目层判同条 | `ws.indexOf(b) >= 0` | `const wsSet = new Set(ws)` + `wsSet.has(b)` | 集合成员判定与线性扫描同义 |
+| `pickFrom` | 整表 `sort` 后 `slice(0, COOC_TOP_PER_TERM)` | **有界 top-K**：满 6 名后只跟末位比，严格优于才挤进去 | 调用点要的从来只是前 6；并列靠「次数 → 次次数 → 词面」三级兜底 |
+
+`pickFrom` 的新比较器与插入逻辑（`vendor/meow-memory/lib/index.js`）：
+
+```js
+const K = COOC_TOP_PER_TERM
+const cmpEntry = (x, y) => (y[1] - x[1]) || (y[2] - x[2]) || cmpText(wById[x[0]], wById[y[0]])
+// …
+if (top.length >= K && cmpEntry(entry, top[K - 1]) >= 0) continue
+let i = top.length
+while (i > 0 && cmpEntry(top[i - 1], entry) > 0) i--
+top.splice(i, 0, entry)
+if (top.length > K) top.length = K
+```
+
+验证不看时钟看**逐位**：15 个固定问句、`k:5, mode:'local'`，改前改后 **105 个命中 id 全部相同、0 diff**
+（`E:\Temp\dump-hits.mjs` → `hits-before.json` / `hits-after.json`）。
+同一批 15 问整轮 **183.1s → 62.5s**；首次检索 **163.9s → 55.4s（3.0×）**，`MEOW_DENSE=off` 下同量。
+
+削完之后的新 profile：`buildSearchIndex` self **63.3%**（≈36s，落在 `lib/index.js:4629-4684` 的倒排构建与内联切词上）、
+GC 9.8%、`hanHas` 5.5%、`coocShareHan` 5.4%、`buildCoocSyn` 5.1%、`bumpIn` 1.3%、`pickFrom` 1.2%。
+
+### 9.315.3 第二刀：把索引写到盘上（真正的量级）
+
+索引是 docs 的**纯函数**：签名（条级哈希）+ 十个口径位就是它的键。既然进程一换就要重切一遍，
+那就落盘、下一个进程按键取回来。
+
+`searchIndexOf` 里的挂钩（`vendor/meow-memory/lib/index.js:4773` 起）：
+
+```js
+const diskFile = opts.diskCache === false || process.env.MEOW_INDEX_DISK === 'off' ? '' : indexDiskFile(key)
+const fromDisk = diskFile === '' ? null : loadIndexFromDisk(diskFile, key, docs, docs.length)
+const built = fromDisk === null ? buildSearchIndex(docs, opts, key) : fromDisk
+if (fromDisk === null && diskFile !== '') saveIndexToDisk(diskFile, key, built)
+```
+
+四条设计决定，每条都有理由：
+
+1. **用 `node:v8` 的 `serialize`/`deserialize`，不手写编解码。** 索引对象里有 `Map`（`postings`）、
+   `Set`（`titleSets`/`kwSets`/`charBridge`）、数组与字符串，22 个字段。`v8` 原样往返、**键序照旧**，
+   读回来的表与现建的表逐位相同。真库那份 **10,777,526 B（10.78MB）**，读回 **102ms**，写 **103ms**。
+2. **`hayAt` 是唯一的闭包，抽成工厂 `makeHayAt(docs, n)`。** 建表与读盘两条路调同一个工厂，
+   `loadIndexFromDisk` 末尾就是 `idx.hayAt = makeHayAt(docs, n)`——落盘前把它剔掉（闭包序列化不了）。
+3. **三道锁，一道都不靠人记得改版本号。**
+   - 签名（库变了 → 键变）、口径位（开关变了 → 键变）：沿用内存缓存那一套；
+   - **代码指纹**：把 13 个「决定这张表长什么样」的函数（`buildSearchIndex`、`buildCoocSyn`、
+     `buildCoocForms`、`buildLookupBridge`、`buildCharBridge`、`tokenizeSegs`、`tokenize`、
+     `finishToks`、`coocWordsOf`、`kwList`、`docText`、`indexSignature`、`cmpText`）的 `String(f)`
+     拼起来 FNV-1a 成 8 位 hex。改过建表逻辑、旧表自动作废——这就是「换切词 / 改门限 / 修排序」
+     之后不会拿旧表答新问题的机制。
+4. **坏文件当没命中，写入原子。** `loadIndexFromDisk` 任何异常（半个文件、magic 不符、指纹不符、
+   `__n` 不符）→ `unlinkSync` 后返回 null，**坏表绝不许参与排序**；`saveIndexToDisk` 写
+   `${file}.${process.pid}.tmp` 再 `renameSync`，并发的第二个进程永远看不到半个文件；盘上最多
+   `INDEX_DISK_MAX_FILES = 4` 份，超出按 mtime 淘汰。
+
+回滚一条命令：`MEOW_INDEX_DISK=off`（回到 55s 的现建口径），或删掉 `<家目录>/index-cache/`。
+注意 `opts.cache === false` 仍是「内存与盘都不缓存」的早退出——探针要测落盘必须
+`cache: true` + `clearSearchIndexCache()`。
+
+### 9.315.4 读数
+
+| 真库 2,660 条 | 0.22.9 | 0.23.0 第一刀 | 0.23.0 落盘后 |
+|---|---|---|---|
+| 首次检索（新进程第一问） | 163,838 ms | 55,357–55,752 ms | **2,729–3,065 ms** |
+| 同批 15 问整轮 | 183.1 s | 62.5–64.9 s | **5.5 s**（盘缓存已热） |
+| 索引读取 | — | — | **约 100 ms**（10.78 MB） |
+
+即：**首次建库仍要 55s**（那是真在切词），但只有那一次；之后每个新进程 3s 左右答第一问。
+注意「只那一次」的边界：改过那 13 个函数里任何一个，指纹就变，下一问重建一次——这是设计，不是抖动。
+库一改签名就变，下一问重建一次再落盘——写入侧不受影响。
+
+### 9.315.5 判据与回滚
+
+新增 `tools/probe-diskindex.mjs`（**8 条**，独立临时家目录 `E:\Temp\probe-diskindex-home`，跑完自删）：
+R37.1 读盘与现建**命中逐位相同**（id 与分数都不许飘）/ R37.2 盘上真落了文件 / R37.3 坏文件当没命中、
+结果不变、文件被换好 / R37.4 代码指纹不符就作废（改成 `deadbeef` 后作废并被真指纹覆盖）/
+R37.5 库变了换键（新条目查得到、文件数增长）/ R37.6 `diskCache:false` 一张不写 /
+R37.7 内存命中不再碰盘 / R37.8 `MEOW_INDEX_DISK=off` 一键回到不落盘。
+
+第一刀那三处没有单独写探针，理由写在判据里：它们改的是「选出哪六个人」，
+而**每一支既有探针都在拿旧口径的读数对照**——`probe-gold` 的 40 条样张、`probe-cooc` 的桥词表、
+`probe-hotpath` 的分数快照、`probe-fusion` 的端到端命中，选错一个桥词就会红；
+再加真库那份 105 命中逐位对照，覆盖比新写一支自证式探针更硬。
+
+账本：105 → **106 支**，断言行 5,519 → **5,527**。
+
+### 9.315.6 坑
+
+1. **`cache: false` 会把落盘一起关掉。** 探针第一版用 `{ cache: false, diskCache: true }`，
+   R37.2–R37.5 全红——盘上一个文件都没有。原因是 `searchIndexOf` 最前面就有
+   `if (opts.cache === false) return buildSearchIndex(...)` 的早退出（这是「本问不缓存」的既有语义）。
+   测落盘必须 `cache: true` + `clearSearchIndexCache()`。
+2. **PowerShell 会吞 `node -e` 里的双引号**（报 `SyntaxError: missing ) after argument list`），
+   带引号的脚本一律写成 `.cjs` / `.mjs` 文件再跑。
+3. **临时 junction 不能留到提交之后**（见 9.314.5 的补注）：它把 dense 从 `off` 变 `ready`，
+   五支量「降级面」的判据整片变红。
+4. 测量顺序：**先取 before 再改文件**。同一份代码上前后测，读数才有可比性。

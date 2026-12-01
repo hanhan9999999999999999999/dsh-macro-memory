@@ -992,6 +992,9 @@ function makeHostCtx() {
   'tools/probe-tx.mjs': '只经相对 import 取 MemoryDb（0.22.4），不拼仓内路径',
   'tools/probe-degrade.mjs': '只经相对 import 取 rerank provider 与 search 定义（0.22.x），不拼仓内路径',
   'tools/probe-dense.mjs': '只经显式路径 import 引擎并调 denseFuseWanted（0.22.5），不拼仓内路径',
+  // [0.23.0] 同一类写法：`../vendor/...` 相对 import 取引擎，临时家目录在系统 temp，
+  // 脚本里一个仓内路径都不拼。
+  'tools/probe-diskindex.mjs': '只经相对 import 取引擎（0.23.0），临时家目录在系统 temp',
   }
   const needRoot = steps.filter((f) => !(f in NO_ROOT))
   const notImported = needRoot.filter((f) => !/from '[^']*_root\.mjs'/.test(read(f)))
@@ -13330,13 +13333,20 @@ dt063: {
     `${vMissing.length ? `缺 ${vMissing.join(' ')}` : 'V1–V9 都在'} / check-all ${wiredV ? 'ok' : 'miss'}`,
   )
   const engineSrc2 = readFileSync(new URL('./vendor/meow-memory/lib/index.js', import.meta.url), 'utf8')
-  const lazyHay = /const hayArr = new Array\(n\);/.test(engineSrc2) && /const hayAt = \(di\) =>/.test(engineSrc2) && /hayAt\n?/.test(engineSrc2)
+  // [0.23.0 冷启动] `hayAt` 这只闭包不能落盘，所以抽成了模块级工厂 `makeHayAt(docs, n)`：
+  // 建索引与读盘两条路都调它。判据跟着从「在 buildSearchIndex 里」改成「只有工厂里分配 hayArr、
+  // 且 buildSearchIndex 与 loadIndexFromDisk 都从它取」——懒建这件事本身一个字没变。
+  const hayAlloc = (engineSrc2.match(/const hayArr = new Array\(n\);/g) ?? []).length
+  const lazyHay = hayAlloc === 1 &&
+    /function makeHayAt\(docs, n\) \{[\s\S]{0,200}const hayArr = new Array\(n\);/.test(engineSrc2) &&
+    /const hayAt = makeHayAt\(docs, n\);/.test(engineSrc2) &&
+    /idx\.hayAt = makeHayAt\(docs, n\);/.test(engineSrc2)
   const idxHasHay = /hayAt\s*\n?\s*\};/.test(engineSrc2) || engineSrc2.includes('hayAt\n  };') || /coocForms,\s*\n\s*hayAt/.test(engineSrc2)
   const projInSig = (/put\(String\(d\?\.project \?\? ''\)\); sep\(\);/.test(engineSrc2) ||
     /h = sigSep\(sigMixStr\(h, String\(d\?\.project \?\? ''\)\)\);/.test(engineSrc2)) && /prev\.p === d\.project/.test(engineSrc2)
   const lazyStats = /const verbStats = \{ calls: 0, built: 0, reused: 0 \};/.test(engineSrc2)
   check(
-    'VV071 引擎里是「懒建 + 随索引缓存 + 签名盯住 project」：hayArr/hayAt 在 buildSearchIndex 里、project 进 sigDocHash 与值比较、verbStats 记账',
+    'VV071 引擎里是「懒建 + 随索引缓存 + 签名盯住 project」：hayArr 只在 makeHayAt 里分配（建索引与读盘同一条路）、project 进 sigDocHash 与值比较、verbStats 记账',
     lazyHay && idxHasHay && projInSig && lazyStats,
     `懒建 ${lazyHay ? 'ok' : 'miss'} / 随索引 ${idxHasHay ? 'ok' : 'miss'} / project 进签名 ${projInSig ? 'ok' : 'miss'} / 记账 ${lazyStats ? 'ok' : 'miss'}`,
   )

@@ -4,6 +4,9 @@ import z from "../../../vendor/schemastery/lib/index.mjs";
 import { appendFileSync as appendFileSync2, existsSync as existsSync9, mkdirSync as mkdirSync6, readFileSync as readFileSync8, renameSync as renameSync6, statSync as statSync3, unlinkSync, writeFileSync as writeFileSync5 } from "node:fs";
 import { homedir as homedir4 } from "node:os";
 import { dirname as dirname6, join as join9 } from "node:path";
+// [2026-12-01 · 0.23.0 冷启动] 索引落盘缓存只认 V8 自己的结构化序列化：Map / Set / TypedArray
+// 都原样往返，且反序列化回来仍是同一批对象类型（键序也照旧），不用为每种字段手写编解码。
+import { deserialize as deserializeV8, serialize as serializeV8 } from "node:v8";
 
 // src/db.ts
 import { randomUUID } from "node:crypto";
@@ -3939,14 +3942,31 @@ function stampOf(h) {
   return 0;
 }
 
+// [2026-12-01 · 0.23.0 冷启动] 切段结果按字符串记住。这个比较器在 cooc 桥词表的排序里被调了上亿次
+// （真库 2,660 条建一次表 165s：`cmpText` 自占 28.8%，它内部那条 `\d+|\D+` 正则再占 10.4%），
+// 每次都重跑同一条正则、切同一批词。切段只由字符串本身决定，记住它不改变任何一次比较的结果
+// （同一个 x 必得同一只数组），比较逻辑一行没动。上限 20,000：词表规模就是这个量级，
+// 超了整张清掉重建——清空只影响速度，不影响结果。
+const CMP_TEXT_SEGS = new Map();
+const CMP_TEXT_SEGS_MAX = 20000;
+function cmpSegsOf(s) {
+  let segs = CMP_TEXT_SEGS.get(s);
+  if (segs === void 0) {
+    if (CMP_TEXT_SEGS.size >= CMP_TEXT_SEGS_MAX) CMP_TEXT_SEGS.clear();
+    segs = s.match(/\d+|\D+/g) ?? [];
+    CMP_TEXT_SEGS.set(s, segs);
+  }
+  return segs;
+}
+
 /** 字典序比较：按码元，不按 locale（locale 会随机器变，定序也就跟着变）；数字段按数值比，
  *  这样 `D1:2` 排在 `D1:10` 前面——纯码元序会把 10 排到 2 前面，与「时间先后」正好相反。 */
 function cmpText(a, b) {
   const x = a === null || a === void 0 ? "" : String(a);
   const y = b === null || b === void 0 ? "" : String(b);
   if (x === y) return 0;
-  const xa = x.match(/\d+|\D+/g) ?? [];
-  const ya = y.match(/\d+|\D+/g) ?? [];
+  const xa = cmpSegsOf(x);
+  const ya = cmpSegsOf(y);
   for (let i = 0; i < Math.min(xa.length, ya.length); i++) {
     const p = xa[i];
     const q = ya[i];
@@ -4484,21 +4504,32 @@ function buildCoocSyn(docs, n, opts) {
     }
   }
   // 一张表的门与排序：次数、条件概率、比例降序。
+  // [2026-12-01 · 0.23.0 冷启动] 只挑前 COOC_TOP_PER_TERM 名，不再整表排序。
+  // 调用点要的从来只是 `sort(...)` 之后切前六名（`list.slice(0, COOC_TOP_PER_TERM)`），
+  // 而并列靠 `sort` 的稳定性「先来先赢」——这里用「严格优于末位才挤进去、并列插在等值之后」
+  // 重现同一条规则，所以选出的人与顺序与老写法逐位相同；比较次数从 m·log m 掉到约 m。
+  // 真库实测：这一步原来是建表 165s 里的近一半（`pickFrom` 每次都对上万元素的候选表整排一次）。
+  const cmpEntry = (x, y) => (y[1] - x[1]) || (y[2] - x[2]) || cmpText(wById[x[0]], wById[y[0]]);
   const pickFrom = (map, a, dfa) => {
     const others = map && map.get(a);
     if (!others || dfa <= 0) return [];
-    const keep = [];
+    const top = [];
+    const K = COOC_TOP_PER_TERM;
     for (const [b, c] of others) {
       if (c < COOC_MIN_COUNT) continue;
       const ratio = c / dfa;
       if (ratio < COOC_MIN_RATIO) continue;
-      keep.push([b, ratio, c]);
+      const entry = [b, ratio, c];
+      if (top.length >= K && cmpEntry(entry, top[K - 1]) >= 0) continue;
+      // [macro-fusion 0.19.0 · F35] 同比例先看共现次数、再看词面：`sort` 是稳定的，缺这两级
+      // 兜底时并列的先后由「谁先在语料里出现」决定——同一批文档换个插入顺序，桥词表就换人。
+      // 用次数当第二级是因为它和比例同源、语义上更硬（比例相同、次数多的更可信）。
+      let i = top.length;
+      while (i > 0 && cmpEntry(top[i - 1], entry) > 0) i--;
+      top.splice(i, 0, entry);
+      if (top.length > K) top.length = K;
     }
-    // [macro-fusion 0.19.0 · F35] 同比例先看共现次数、再看词面：`sort` 是稳定的，缺这两级
-    // 兜底时并列的先后由「谁先在语料里出现」决定——同一批文档换个插入顺序，桥词表就换人。
-    // 用次数当第二级是因为它和比例同源、语义上更硬（比例相同、次数多的更可信）。
-    keep.sort((x, y) => (y[1] - x[1]) || (y[2] - x[2]) || cmpText(wById[x[0]], wById[y[0]]));
-    return keep.map(([b]) => b);
+    return top.map(([b]) => b);
   };
   const out = new Map();
   const terms = /* @__PURE__ */ new Set([...pairs.keys(), ...projPairs.keys()]);
@@ -4521,6 +4552,26 @@ function buildCoocSyn(docs, n, opts) {
     out.set(wById[a], words);
   }
   return out.size > 0 ? out : null;
+}
+
+// [macro-fusion 0.6.11] 原样匹配的 haystack：懒建、随索引缓存（账在 `verbStats` 上方）。
+// 只在「问句里有标识符」时才被碰到；没碰过的条目一个字节都不占。
+// [2026-12-01 · 0.23.0 冷启动] 抽成独立工厂：索引可以从盘上原样搬回来，唯独这个闭包不行
+// （函数不能落盘），所以建索引与读缓存两条路都调同一个工厂来装它，行为一字不差。
+function makeHayAt(docs, n) {
+  const hayArr = new Array(n);
+  return (di) => {
+    const got = hayArr[di];
+    if (got !== void 0) {
+      verbStats.reused++;
+      return got;
+    }
+    const d = docs[di];
+    const s = (String(d?.id ?? '') + ' ' + String(d?.project ?? '') + ' ' + docText(d)).toLowerCase();
+    hayArr[di] = s;
+    verbStats.built++;
+    return s;
+  };
 }
 
 function buildSearchIndex(docs, opts = {}, sig = null) {
@@ -4669,19 +4720,7 @@ function buildSearchIndex(docs, opts = {}, sig = null) {
   const charBridge = opts.charBridge === false || opts.inverted === false ? null : buildCharBridge(docs);
   // [macro-fusion 0.6.11] 原样匹配的 haystack：懒建、随索引缓存（账在 `verbStats` 上方）。
   // 只在「问句里有标识符」时才被碰到；没碰过的条目一个字节都不占。
-  const hayArr = new Array(n);
-  const hayAt = (di) => {
-    const got = hayArr[di];
-    if (got !== void 0) {
-      verbStats.reused++;
-      return got;
-    }
-    const d = docs[di];
-    const s = (String(d?.id ?? '') + ' ' + String(d?.project ?? '') + ' ' + docText(d)).toLowerCase();
-    hayArr[di] = s;
-    verbStats.built++;
-    return s;
-  };
+  const hayAt = makeHayAt(docs, n);
   return {
     __n: n,
     __sig: sig ?? indexSignature(docs),
@@ -4728,7 +4767,12 @@ function searchIndexOf(docs, opts) {
     searchIndexCache.set(key, hit);
     return hit;
   }
-  const built = buildSearchIndex(docs, opts, key);
+  // [2026-12-01 · 0.23.0 冷启动] 内存没有就先问盘：真库 2,660 条建一次 55s（改动前 165s），
+  // 从盘上读回来是 0.2s 级。`opts.diskCache === false` 可一键回到「只认内存」的旧口径。
+  const diskFile = opts.diskCache === false || process.env.MEOW_INDEX_DISK === 'off' ? '' : indexDiskFile(key);
+  const fromDisk = diskFile === '' ? null : loadIndexFromDisk(diskFile, key, docs, docs.length);
+  const built = fromDisk === null ? buildSearchIndex(docs, opts, key) : fromDisk;
+  if (fromDisk === null && diskFile !== '') saveIndexToDisk(diskFile, key, built);
   searchIndexCache.set(key, built);
   while (searchIndexCache.size > SEARCH_INDEX_CACHE_MAX) {
     const oldest = searchIndexCache.keys().next().value;
@@ -4747,6 +4791,125 @@ function clearSearchIndexCache() {
   const n = searchIndexCache.size;
   searchIndexCache.clear();
   return n;
+}
+
+// ═══ [2026-12-01 · 0.23.0 冷启动] 索引落盘：进程重开不用再切一遍词 ═══
+// 为什么要有这一层：内存缓存只保得住同一个进程里的下一问。CLI 一次 `search`、MCP 每次重启
+// 都是新进程，真库 2,660 条实测「import 8ms / create 200ms / **首次检索 163.9s**」——
+// 用户看到的是「这个工具卡住了」。索引本身是 docs 的纯函数（签名 + 口径位就是键），
+// 所以把它原样写到盘上，下次按键取回即可。
+// 落盘用 V8 结构化序列化：Map / Set / TypedArray 原样往返，键序照旧，读回来的表与现建的表
+// 逐位相同（判据 probe-cold C10 钉这一条：同一份库「读盘」与「现建」的命中 id 与分数必须一致）。
+// 文件名是键的两段 32 位 FNV（只用来起名，不做安全用途）；文件头带魔法串与完整键，
+// 对不上就当没命中——签名变了、口径变了、代码改了（MAGIC 里的版本号）都自动重建。
+const INDEX_DISK_MAGIC = 'meow-index-v1';
+const INDEX_DISK_MAX_FILES = 4;
+
+// 代码指纹：把「决定这张表长什么样」的几个函数的源码串起来哈希一遍。库没变、口径没变，但
+// 建表逻辑改了（换切词、改门限、修排序），指纹就变——旧表自动作废，不靠谁记得手改版本号。
+// 只算一次，几十 KB 的字符串哈希，微秒级。
+let INDEX_DISK_FP = '';
+function indexBuildFingerprint() {
+  if (INDEX_DISK_FP !== '') return INDEX_DISK_FP;
+  const src = [buildSearchIndex, buildCoocSyn, buildCoocForms, buildLookupBridge, buildCharBridge, tokenizeSegs, tokenize, finishToks, coocWordsOf, kwList, docText, indexSignature, cmpText]
+    .map((f) => String(f)).join('\u0000');
+  let h = 2166136261;
+  for (let i = 0; i < src.length; i++) h = Math.imul(h ^ src.charCodeAt(i), 16777619);
+  INDEX_DISK_FP = (h >>> 0).toString(16).padStart(8, '0');
+  return INDEX_DISK_FP;
+}
+
+function indexDiskDir() {
+  try {
+    const home = activeHomeDir();
+    if (typeof home === 'string' && home.length > 0) return join9(home, 'index-cache');
+  } catch { /* 没有家目录就只留内存缓存 */ }
+  return '';
+}
+
+function indexDiskFile(key) {
+  const dir = indexDiskDir();
+  if (dir === '') return '';
+  // 两段不同初值的 FNV-1a 拼成 64 位：起名够用，撞了也只是多一次重建。
+  let h1 = 2166136261;
+  let h2 = 0x811c9dc5 ^ 0x9e3779b9;
+  for (let i = 0; i < key.length; i++) {
+    const c = key.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 16777619);
+    h2 = Math.imul(h2 ^ ((c + 1) & 0xffff), 2246822519);
+  }
+  const name = (h1 >>> 0).toString(16).padStart(8, '0') + (h2 >>> 0).toString(16).padStart(8, '0');
+  return join9(dir, `idx-${name}.bin`);
+}
+
+function loadIndexFromDisk(file, key, docs, n) {
+  let raw;
+  try {
+    raw = readFileSync8(file);
+  } catch { return null; }
+  try {
+    const box = deserializeV8(raw);
+    if (!box || box.magic !== INDEX_DISK_MAGIC || box.key !== key) return null;
+    if (box.fp !== indexBuildFingerprint()) return null;
+    const idx = box.idx;
+    if (!idx || idx.__n !== n) return null;
+    // 闭包不落盘，回来时现装一只（与建索引那条路调的是同一个工厂）。
+    idx.hayAt = makeHayAt(docs, n);
+    return idx;
+  } catch {
+    // 半个文件（上次写到一半断电）、版本对不上——删掉当没命中，绝不让坏表参与排序。
+    try { unlinkSync(file); } catch { /* 删不掉就留着，下次还会再试一遍并继续失败 */ }
+    return null;
+  }
+}
+
+function saveIndexToDisk(file, key, idx) {
+  try {
+    const payload = {};
+    for (const k of Object.keys(idx)) if (k !== 'hayAt') payload[k] = idx[k];
+    const buf = serializeV8({ magic: INDEX_DISK_MAGIC, key, fp: indexBuildFingerprint(), idx: payload });
+    const dir = dirname6(file);
+    mkdirSync6(dir, { recursive: true });
+    // 先写临时名再原子改名：并发的第二个进程永远看不到半个文件。
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync5(tmp, buf);
+    renameSync6(tmp, file);
+    pruneIndexDisk(dir, file);
+    return true;
+  } catch { return false; /* 盘满 / 只读目录：退化成「每次都重建」，不影响正确性 */ }
+}
+
+function pruneIndexDisk(dir, keepFile) {
+  try {
+    const names = readdirSync(dir).filter((x) => x.startsWith('idx-') && x.endsWith('.bin'));
+    if (names.length <= INDEX_DISK_MAX_FILES) return;
+    const rows = names.map((x) => {
+      const p = join9(dir, x);
+      let t = 0;
+      try { t = statSync3(p).mtimeMs; } catch { /* 刚被别的进程删掉 */ }
+      return [p, t];
+    }).sort((a, b) => b[1] - a[1]);
+    for (const [p] of rows.slice(INDEX_DISK_MAX_FILES)) {
+      if (p === keepFile) continue;
+      try { unlinkSync(p); } catch { /* 别人在用就算了 */ }
+    }
+  } catch { /* 清理失败不影响主流程 */ }
+}
+
+// 缓存的自述里带上盘上那一层，探针才问得出「这一问是读盘还是现建」。
+function searchIndexDiskInfo() {
+  const dir = indexDiskDir();
+  if (dir === '') return { dir: '', files: 0, bytes: 0 };
+  let files = 0;
+  let bytes = 0;
+  try {
+    for (const x of readdirSync(dir)) {
+      if (!x.startsWith('idx-') || !x.endsWith('.bin')) continue;
+      files++;
+      try { bytes += statSync3(join9(dir, x)).size; } catch { /* 刚被删 */ }
+    }
+  } catch { /* 目录还不存在 */ }
+  return { dir, files, bytes };
 }
 
 // ═══════════ [macro-fusion 0.6.0 · P1] 规模自适应 idf：库变大时，idf 在自己的簇里再算一遍 ═══════════
@@ -15810,6 +15973,7 @@ export {
   searchIndexOf,
   searchIndexCacheInfo,
   clearSearchIndexCache,
+  searchIndexDiskInfo,
   // [macro-fusion 0.6.35] 文档身份层对探针开放：`probe-docid` 要量「复用了几只对象 / 几只数组」，
   // 也要能在同一进程里把账归零（不然上一支用例的复用数会漏进下一支）。
   stableDocFor,
