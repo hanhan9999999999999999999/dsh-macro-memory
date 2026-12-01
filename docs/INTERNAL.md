@@ -17511,3 +17511,109 @@ R37.7 内存命中不再碰盘 / R37.8 `MEOW_INDEX_DISK=off` 一键回到不落�
 3. **临时 junction 不能留到提交之后**（见 9.314.5 的补注）：它把 dense 从 `off` 变 `ready`，
    五支量「降级面」的判据整片变红。
 4. 测量顺序：**先取 before 再改文件**。同一份代码上前后测，读数才有可比性。
+
+## 9.316 0.24.0：建库 52.3s → 0.4s（项目层从逐对落表改成闭式）
+
+### 9.316.1 先把 0.23.0 剩下的账拆开
+
+0.23.0 把冷启动压到 3.1s，可那 3.1s 的构成是「读盘 0.1s + 检索 2.7s」——**建表那 55.8s 并没有消失，只是被藏进了「第一次」**。库一换、口径一改、代码指纹一变，用户仍要等将近一分钟。所以这一版不问「还能不能更快读到盘」，只问一件事：那 55.8s 到底花在哪。
+
+`E:\Temp\instrument.cjs` 在 `buildSearchIndex` 五个阶段各打一个点（量完由 `E:\Temp\deinstr2.cjs` 原样删掉，不留插桩），真库 n=2015（项目层单项目、并集 7,829 词）：
+
+| 段 | 耗时 |
+|---|---|
+| tokenizeDocs | 71ms |
+| docPrep | 0ms |
+| postings | 111ms |
+| **coocSyn** | **52,005ms** |
+| coocForms | 21ms |
+| lookupBridge | 120ms |
+| charBridge | 5ms |
+
+99.5% 在一处。`--cpu-prof` 会给错答案：`buildSearchIndex` 那 33.2s 的 self 时间全记在 `const coocSyn = buildCoocSyn(...)` 这一行——**内联帧的账落在调用行**，只看函数名会以为要动 `buildSearchIndex` 本身。
+
+### 9.316.2 病根：6,100 万格
+
+项目层（弱证据）的老写法是「每条 × 每个词 × 每个并集词」各往 Map 里写两格：
+
+```js
+for (const b of unionArr) {
+  if (ws.indexOf(b) >= 0) continue;                       // 同条里出现过就不算跨文档
+  const ww = hanHas(rowH, a, b) ? Math.min(COOC_W_PROJ, COOC_SHARE_HAN_W) : COOC_W_PROJ;
+  bumpIn(projPairs, a, b, ww); bumpIn(projPairs, b, a, ww);
+}
+```
+
+真库 2,015 条 × 平均 5.3 词 × 7,829 并集词 × 2 方向 = **6,100 万格**；每格还要现问一次共享汉字（`hanHas`，inclusive 5.5%）。表本身近 GB 堆。而它最终只是「每行取前六名」。
+
+### 9.316.3 闭式：c(x,y) = ww × (n_x + n_y − 2·m_xy)
+
+一层层看：这条规则的意思是「一条文档里恰好含 a、不含 b 时，(a→b) 与 (b→a) 各加一分」。对固定的一对词，计入的条数只能是三种之一——
+
+- 只含 a 的条数 = `n_x − m`（`m` = 两词同条的条数）
+- 只含 b 的条数 = `n_y − m`
+- 同条里两个都有的，因为 `ws.indexOf(b) >= 0` 被跳过，不计
+
+所以 `(a→b)` 与 `(b→a)` 各得 `ww × (n_x − m)` 与 `ww × (n_y − m)`，两者相加就是 `ww × (n_x + n_y − 2m)`。**这一层的分数可以一次算出来，不需要逐条落表**——`n` 和 `m` 各用一趟 O(总词数) 就数完（同一项目内词号化：`nArr` 是 `Int32Array`，`pairCnt` 的键是 `x*U+y`）。
+
+第二个观察让「取前六」也不用全量算：不跟 x 同过条的 y，分数是 `ww × (n_x + n_y)`，彼此的名次等于「`n_y` 降序、同数按词面升序」——与 `cmpEntry` 在「比值相同」时的兜底规则逐位一致。所以预排序一次（`rank`），从头取六即可；真正要逐对精算的只有跟 x 同过条的邻居（`adj`，≤ 6·n_x 条）。整层从 6,100 万次落表降到十万级算术。
+
+第三层：共享汉字在项目层**从来不影响数值**——权重是 `Math.min(COOC_W_PROJ, COOC_SHARE_HAN_W)`，两个常量都是 1。于是：
+
+```js
+const PROJ_W_UNIFORM = COOC_SHARE_HAN_W >= COOC_W_PROJ;
+const projWW = PROJ_W_UNIFORM ? null : (xa, ya) => (coocShareHan(wById[xa], wById[ya]) ? COOC_SHARE_HAN_W : COOC_W_PROJ);
+```
+
+常量哪天反过来（SHARE < PROJ），`projWW` 自己长回去，判据盯着这一行。原先那句 `Math.min(...)` 的写法保留在同条层（`pairUp`），一个字没动。
+
+### 9.316.4 等价性怎么证明
+
+不看信心看逐位。在 `buildCoocSyn` 末尾挂一个只在本机用的导出钩子（`MEOW_DUMP_COOC`，量完即删），把 `out` 原样吐成 JSON：
+
+- 老实现（0.23.0）真库产物 `E:\Temp\cooc-before.json`：756,767 B
+- 新实现（0.24.0）同一份真库：756,762 B（差 5 字节是行内换行，不是数据）
+- `E:\Temp\diffcooc.cjs` 逐行比：**行数 7,829 / 7,829，before-only 0 / after-only 0 / 数组不同 0**
+
+踩过的坑：第一版 dump 把 `pairs` 和 `projPairs` 一起 `JSON.stringify` → V8 直接 abort（exit 134，表太大）。只吐 `out` 才活。
+
+`probe-cooc` 那边：K10b 的朴素尺子照旧比（五组夹具：一个词覆盖整个并集、两条一模一样的词表、先全集再子集、重复关键词、顺序不同但集合相同），K10a 从「不造 self Set」改钉新形状（不落表 / 一趟数 / 闭式算分 / 邻居精算 + 预排序取六）。`verify.mjs` 里四处钉老实现字面的形状判据（`as: 同 project 那层只认跨文档`、`as: 三道门各在位`、`OR083`、`OR087`）同样改成钉新性质，**数值正确性一律交给与朴素尺子的逐位对照**——形状判据只负责「别又退回去逐对落表」。
+
+### 9.316.5 读数
+
+| 真库 2,660 条 | 0.22.9 | 0.23.0 | 0.24.0 |
+|---|---|---|---|
+| 建库（coocSyn） | 52,005ms | 52,005ms | **398ms** |
+| 冷启动第一问（默认口径） | 163.9s | 3.1s（读盘）/ 55.8s（现建） | **3.2–4.1s**（现建） |
+| 同批 15 问整轮 | 183.1s | 64.9s（现建）/ 5.5s（读盘） | **5.4s**（现建） |
+| 索引表规模 | 6,100 万格 | 6,100 万格 | **0 格**（只剩 n / pairCnt / adj） |
+
+`node E:\Temp\prof-engine.mjs`（`MEOW_DENSE=off`）：import 76–78ms / create 182–185ms / **search 3,155–4,097ms** / close 4–6ms。15 问整轮 `E:\Temp\dump-hits.mjs` 计时 **5.4s**。
+
+15 问对照：105 个命中 id 里 **104 个逐位相同**，唯一变动的是 `push 卡住`——多出来的那条是当天新写进库的记忆（`0mx42qx1`：把「wincred 能静默推」更正成「必须先清空 helper 表」），正文与关键词都直接命中这个问句。表逐位相同 + 数据当天变过，两条一起才叫可归因。
+
+### 9.316.6 落盘退休
+
+建库只剩 0.4s 之后，10.78MB 的索引文件换回来的只有百毫秒级；而「建 + 存」实测比现建更慢（多一遍 11.7MB 序列化 + 写盘）。三次取最小的实测：
+
+| 口径 | 首问耗时 |
+|---|---|
+| `MEOW_INDEX_DISK=off`（现建） | **2,634 / 3,161 / 3,838ms** |
+| 落盘开 · 冷（先删盘） | 3,510 / 3,956 / 4,456ms |
+| 落盘开 · 热 | 3,869 / 3,937 / 3,963ms |
+
+于是默认关掉：
+
+```js
+const diskWanted = process.env.MEOW_INDEX_DISK !== 'off' &&
+  (opts.diskCache === true || process.env.MEOW_INDEX_DISK === 'on');
+```
+
+机制与 8 条判据一条没删（万条级大库仍用得上，也免得下次从头再写）：R37.8 改成三面都测——默认不落盘、`=on` 打开、`=off` 硬关（连显式 `diskCache:true` 也不写）。
+
+### 9.316.7 坑
+
+1. **`--cpu-prof` 会骗人**：内联帧的 self 时间落在调用行，`buildSearchIndex` 那 33.2s 其实是 `buildCoocSyn` 的。要定位到具体段落只能插桩。
+2. **dump 钩子不能贪心**：把 Map 全量 `JSON.stringify` 会直接把进程 abort（exit 134），只吐最终 `out` 才活。
+3. **判据钉形状就得跟着实现改，且要保留「数值由尺子兜住」的分工**：这次四处改判据，一处没放水——`verify.mjs` 的断言总数因此稳在 5,527，`MT068`（文档数字 vs 实测）继续自洽。
+4. **改过实现就重测，不要拿旧读数写文档**：落盘那三条读数在 0.24.0 上重测之后结论直接反了（从「快 60×」变成「反而更慢」），照抄旧表就会在 CHANGELOG 里写假话。

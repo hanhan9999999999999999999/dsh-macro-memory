@@ -1,5 +1,5 @@
 /**
- * probe-diskindex —— 冷启动的判据 R37（0.23.0）
+ * probe-diskindex —— 冷启动的判据 R37（0.23.0 落盘 / 0.24.0 默认关）
  *
  * 背景：真库 2,660 条、首次检索 163.9s（`--cpu-prof` 里 `buildCoocSyn` 独占 65.8%）。
  * 0.23.0 做了两件事，这一支只管第二件：
@@ -16,6 +16,10 @@
  *   R37.5 库变了就换键：新条目要能查到，旧键的表不许冒充
  *   R37.6 `diskCache:false` 一张文件都不写（给「量别的轴」的探针留一条干净路）
  *   R37.7 内存缓存命中时不再碰盘（第二问不许重复反序列化）
+ *   R37.8 默认不落盘，要它得显式说（`MEOW_INDEX_DISK=on` 打开；`=off` 连显式 diskCache:true 也硬关）
+ *
+ * [0.24.0] 项目层改成闭式之后建库只剩 0.4s，一个 10.7MB 的索引文件换不回什么，反而多一遍
+ * 序列化 + 写盘，实测比现建还慢——所以落盘默认关掉了，机制留着给万条级大库，判据一条没删。
  *
  * 用法：node tools/probe-diskindex.mjs
  */
@@ -84,7 +88,7 @@ const Q = '索引落盘之后冷启动还慢吗'
 
 const files = () => (existsSync(CACHE_DIR) ? readdirSync(CACHE_DIR).filter((x) => x.startsWith('idx-') && x.endsWith('.bin')) : [])
 
-console.log('probe-diskindex — 0.23.0 冷启动 · 索引落盘\n')
+console.log('probe-diskindex — 0.23.0 落盘 · 0.24.0 默认关（要它得显式说）\n')
 
 // 基准：不落盘、现建一份，后面所有「读回来的」都要和它逐位相同
 const fresh = sigOf(search(Q, DOCS, FRESH))
@@ -158,14 +162,26 @@ ok('R37.7 内存缓存命中时不再碰盘', () => {
   eq(files().length, 0, '第二问又把表写回盘上，说明内存缓存没命中')
 })
 
-ok('R37.8 MEOW_INDEX_DISK=off 一键回到不落盘', () => {
+ok('R37.8 默认不落盘，要它得显式说：MEOW_INDEX_DISK=on 打开，=off / 不设都关', () => {
   const before = files().length
-  process.env.MEOW_INDEX_DISK = 'off'
+  // [0.24.0] 建库 0.4s 之后落盘默认关掉了：不设环境变量、也不传 diskCache 时一张都不许写。
+  delete process.env.MEOW_INDEX_DISK
+  clearSearchIndexCache()
+  eq(sigOf(search(Q, DOCS, { ...FRESH, cache: true })), fresh, '默认口径的结果')
+  eq(files().length, before, '默认口径的文件数')
+  process.env.MEOW_INDEX_DISK = 'on'
   try {
     clearSearchIndexCache()
-    const got = sigOf(search(Q, DOCS, DISK))
-    eq(got, fresh, '结果')
-    eq(files().length, before, '文件数')
+    eq(sigOf(search(Q, DOCS, { ...FRESH, cache: true })), fresh, 'MEOW_INDEX_DISK=on 的结果')
+    truthy(files().length > before, 'MEOW_INDEX_DISK=on 没打开落盘')
+  } finally {
+    process.env.MEOW_INDEX_DISK = 'off'
+  }
+  try {
+    const now = files().length
+    clearSearchIndexCache()
+    eq(sigOf(search(Q, DOCS, DISK)), fresh, 'MEOW_INDEX_DISK=off 的结果')
+    eq(files().length, now, 'MEOW_INDEX_DISK=off 仍然写了盘（显式 diskCache:true 也得听环境开关）')
   } finally {
     delete process.env.MEOW_INDEX_DISK
   }

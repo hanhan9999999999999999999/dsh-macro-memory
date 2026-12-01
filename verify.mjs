@@ -4328,13 +4328,19 @@ const neutral = optLines.some((l) => l.includes('cwd: neutralCwd') || /cwd:\s*st
     `${fMeow.COOC_W_SAME}/${fMeow.COOC_W_PROJ}/${fMeow.COOC_SHARE_HAN_W}/${fMeow.COOC_MIN_COUNT}/${fMeow.COOC_MIN_RATIO}/${fMeow.COOC_TOP_PER_TERM}`,
   )
   check(
-    'as: 同 project 那层只认跨文档（本项目并集减掉自己）：同条内部的词对不重复计',
-    (fMeowSrc.includes('const others = unionArr.filter((w) => !self.has(w));') ||
-      (fMeowSrc.includes('let onlySelf = true;') && fMeowSrc.includes('if (ws.indexOf(b) >= 0) continue;'))),
+    'as: 同 project 那层只认跨文档（本项目并集减掉自己）：同条内部的词对不重复计，而且不再逐对落表',
+    // [0.24.0] 项目层改成闭式：c(x,y) = ww × (n_x + n_y − 2·m_xy)，由「一趟数条数与同条次数」撑着，
+    // 所以形状判据也跟着换成闭式那一套——落表写进 projPairs 的老路一条都不许留。
+    fMeowSrc.includes('function buildCoocSyn(docs, n, opts) {') &&
+      fMeowSrc.includes('const pairCntOf = (L, i, j) => L.pairCnt.get(') &&
+      fMeowSrc.includes('w * (nx + L.n[j] - 2 * pairCntOf(L, i, j))') &&
+      fMeowSrc.includes('pairCnt.set(key, (pairCnt.get(key) ?? 0) + 1);') &&
+      !/bumpIn\(projPairs/.test(fMeowSrc) &&
+      !/projPairs\.set\(/.test(fMeowSrc),
     'project-cross-doc',
   )
   check(
-    'as: 三道门各在位：次数不够丢、条件概率太低丢、共享汉字降权',
+    'as: 三道门各在位：次数不够丢、条件概率太低丢、共享汉字降权（项目层在 SHARE ≥ PROJ 时短路）',
     fMeowSrc.includes('if (c < COOC_MIN_COUNT) continue;') &&
       fMeowSrc.includes('if (ratio < COOC_MIN_RATIO) continue;') &&
       // [0.6.23] 共享汉字判据按词对记忆一次（hanMemo）；[0.6.26] 记忆表换成词号下标数组、
@@ -4342,7 +4348,10 @@ const neutral = optLines.some((l) => l.includes('cwd: neutralCwd') || /cwd:\s*st
       fMeowSrc.includes('const hanMemo = [];') &&
       fMeowSrc.includes('got = coocShareHan(wById[a], wById[b]);') &&
       fMeowSrc.includes('hanHas(rowH, a, b) ? Math.min(w, COOC_SHARE_HAN_W) : w') &&
-      fMeowSrc.includes('hanHas(rowH, a, b) ? Math.min(COOC_W_PROJ, COOC_SHARE_HAN_W) : COOC_W_PROJ'),
+      // [0.24.0] 项目层：min(PROJ, SHARE) 在 SHARE ≥ PROJ 时恒等于 PROJ，闭式那一支连
+      // coocShareHan 都不用跑；两个常量一旦反过来说，projWW 就会真的去问共享汉字。
+      fMeowSrc.includes('const PROJ_W_UNIFORM = COOC_SHARE_HAN_W >= COOC_W_PROJ;') &&
+      fMeowSrc.includes('const projWW = PROJ_W_UNIFORM ? null : (xa, ya) => (coocShareHan(wById[xa], wById[ya]) ? COOC_SHARE_HAN_W : COOC_W_PROJ);'),
     'gates',
   )
   check(
@@ -14324,12 +14333,15 @@ dt063: {
   const partsD = {
     汉字判据按词对记忆: coocD.includes('const hanMemo = [];') && coocD.includes('got = coocShareHan(wById[a], wById[b]);'),
     两层走同一闭包: coocD.includes('hanHas(rowH, a, b) ? Math.min(w, COOC_SHARE_HAN_W) : w') &&
-      coocD.includes('hanHas(rowH, a, b) ? Math.min(COOC_W_PROJ, COOC_SHARE_HAN_W) : COOC_W_PROJ'),
+      coocD.includes('const PROJ_W_UNIFORM = COOC_SHARE_HAN_W >= COOC_W_PROJ;'),
     词表只解一遍: coocD.includes('const wordsArr = docs.map((d) => coocWordsOf(d).map(idOf));') &&
       (coocD.match(/coocWordsOf\(/g) ?? []).length === 1,
-    项目层提行: coocD.includes('let rowA = projPairs.get(a);') &&
-      coocD.includes('} else rowA.set(b, (rowA.get(b) ?? 0) + ww);') &&
-      coocD.includes('bumpIn(projPairs, b, a, ww);'),
+    // [0.24.0] 项目层不再「内层提行」——整层改成闭式，一趟数完 n 与 pairCnt，一个字都不往
+    // 表里写；原判据钉的 rowA/bumpIn(projPairs…) 已经不存在了。
+    项目层不落表: coocD.includes('const pairCntOf = (L, i, j) => L.pairCnt.get(') &&
+      coocD.includes('w * (nx + L.n[j] - 2 * pairCntOf(L, i, j))') &&
+      coocD.includes('const rank = new Array(U);') &&
+      (coocD.match(/projPairs/g) ?? []).length === 0,
     会话主题一趟算完: sessD.includes('let id = tid.get(t);') && sessD.includes('if (cnt[id] === 0) {') &&
       sessD.includes('cnt[id] += 1;') && sessD.includes('for (let k = 0; k < touched.length; k++) cnt[touched[k]] = 0;'),
     每会话不再造Set: sessD.includes('new Set()') === false && sessD.includes('for (const t of seen) sessDf.set') === false,
@@ -14338,7 +14350,7 @@ dt063: {
   }
   const missD = Object.keys(partsD).filter((k) => !partsD[k])
   check(
-    'OR083 引擎里共现层不再白跑：共享汉字按词对记忆一次、每条的词表只解一遍、项目层内层提行；会话主题的词号计数一趟走完、第二轮才按最终 sdf 定分、每会话不再造 Set',
+    'OR083 引擎里共现层不再白跑：共享汉字按词对记忆一次、每条的词表只解一遍、项目层改闭式不落表；会话主题的词号计数一趟走完、第二轮才按最终 sdf 定分、每会话不再造 Set',
     missD.length === 0,
     missD.length === 0 ? `${Object.keys(partsD).length} 件在位` : `缺 ${missD.join(' / ')}`,
   )
@@ -14828,13 +14840,19 @@ dt063: {
   const shapeProj = {
     不再造self集: coocCode27.includes('const self = new Set(ws);') === false,
     不再filter并集: coocCode27.includes('unionArr.filter(') === false,
-    先判全覆盖: coocCode27.includes('let onlySelf = true;') &&
-      coocCode27.includes('if (ws.indexOf(unionArr[k]) < 0) {') && coocCode27.includes('if (onlySelf) continue;'),
-    按并集序跳自己: coocCode27.includes('for (const b of unionArr) {') && coocCode27.includes('if (ws.indexOf(b) >= 0) continue;'),
+    // [0.24.0] 老判据钉的 onlySelf / indexOf 两条已经随整层重写消失；新形状是「一趟数 +
+    // 闭式 + 邻居精算 + 预排序取前六」，一个字都不往表里写（projPairs 出现次数必须为 0）。
+    条数与同条次数一趟数完: coocCode27.includes('nArr[loc[i]] += 1;') &&
+      coocCode27.includes('pairCnt.set(key, (pairCnt.get(key) ?? 0) + 1);'),
+    闭式算分: coocCode27.includes('const pairCntOf = (L, i, j) => L.pairCnt.get(') &&
+      coocCode27.includes('w * (nx + L.n[j] - 2 * pairCntOf(L, i, j))'),
+    邻居精算余下按预排序取六: coocCode27.includes('const adj = new Map();') &&
+      coocCode27.includes('const rank = new Array(U);') && coocCode27.includes('w * (nx + L.n[j])'),
+    不落表: (coocCode27.match(/projPairs/g) ?? []).length === 0,
   }
   const missProj = Object.keys(shapeProj).filter((k) => !shapeProj[k])
-  check('OR087 引擎里项目层：不再为每条造 self Set 与 others 数组，先判 onlySelf 再按并集序 indexOf 跳自己',
-    missProj.length === 0, missProj.length === 0 ? '四处全在' : `缺 ${missProj.join(',')}`)
+  check('OR087 引擎里项目层：不再逐对落表——条数与同条次数一趟数完、分数按闭式算、邻居精算 + 预排序取前六',
+    missProj.length === 0, missProj.length === 0 ? '五处全在' : `缺 ${missProj.join(',')}`)
 
   // 签名口径不变：头、尾各改一个字都换签名；等长改在正中间仍是同一张库（0.2.153 那版就这样，
   // 这一版只是把算术搬出闭包，不许顺手把口径也换了）。

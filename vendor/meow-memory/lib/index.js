@@ -4380,7 +4380,6 @@ function buildCoocSyn(docs, n, opts) {
   // 两级证据分别记账：同条层（强）与项目层（弱）各一张表，最后按「强在前、弱补位」合流。
   // 混在一张表里按比例排序的话，项目层的词会把同条层的桥词挤出前六——实测宽池换说法因此从
   // 14/14 掉回 13/14（救回来的那一题正是被项目层顶掉的）。
-  const projPairs = new Map();
   // [macro-fusion 0.6.23] 「共享汉字」按词对只算一次：同一个词对在项目层会被访问上万次
   // （每个同项目文档都要为它重跑两条正则 + 逐字符包含），而它只由 (a, b) 决定、且是对称的。
   // 记忆表只存布尔，「降权值」仍由调用点的基数决定（同条层 2、项目层 1），所以两层的打分不变。
@@ -4465,44 +4464,132 @@ function buildCoocSyn(docs, n, opts) {
     if (!byProject.has(p)) byProject.set(p, []);
     byProject.get(p).push(words);
   }
+  // ── 项目层（弱证据）：不落表，按闭式算 ─────────────────────────────────────
+  // [2026-12-01 · 0.24.0] 这一层原来是「每条 × 每个词 × 每个并集词」往 Map 里各写两格。
+  // 真库 1,788 条 / 并集 7,829 词 = **6,100 万格**，冷启动 52s 全花在这张表上，而且表本身占几 GB。
+  // 但它的值是闭式的：一条文档里凡「恰好含 a、不含 b」的，都会给 (a→b) 与 (b→a) 各记一分，
+  // 于是 c(x,y) = ww(x,y) × (n_x + n_y − 2·m_xy)，n 是含该词的条数、m 是两词同条的条数——
+  // 两个数用一趟 O(总词数) 就数完，不需要为任何一对分配格子。
+  // 真正要的又只是每行的前六名：不跟 x 同过条的 y 占绝大多数，它们的分数恰是 ww×(n_x + n_y)，
+  // 彼此的名次就是「n_y 降序、同数按词面」——直接在预排序里取前六；只有跟 x 同过条的那几个 y
+  // （|S| ≤ 6·n_x）才逐个精算。判据 probe-cooc 全表与 0.23.0 的离线对照钉这一条。
+  // 上界：Σ|S_x| = Σ 条内词对数 ≈ 5 万，整层从 6,100 万次落表降到十万级算术。
+  // 共享汉字只在「它真的会降权」时才问：SHARE ≥ PROJ 时 min(PROJ, SHARE) 恒等于 PROJ，
+  // 这个分支下连一次 coocShareHan 都不用跑（当前常量正是这个分支）。
+  const PROJ_W_UNIFORM = COOC_SHARE_HAN_W >= COOC_W_PROJ;
+  const projWW = PROJ_W_UNIFORM ? null : (xa, ya) => (coocShareHan(wById[xa], wById[ya]) ? COOC_SHARE_HAN_W : COOC_W_PROJ);
+  const projLayer = [];
+  const projHome = new Map();
+  const projWords = [];
   for (const [, list] of byProject) {
     if (list.length < 2) continue;
-    const union = new Set();
-    for (const ws of list) for (const w of ws) union.add(w);
-    const unionArr = [...union];
-    for (const ws of list) {
-      // [macro-fusion 0.6.27] 不再为每条造一只 `self` Set 与一只 `others` 数组：
-      // 老写法 10000 条就是 20000 只临时对象，而且 `unionArr.filter(...)` 每条都要把整个
-      // 并集扫一遍（真库里同一项目几百个词，扫一万遍就是几百万次空跑）。
-      // 现在直接按并集的顺序走、用 `ws.indexOf(b)` 跳掉自己那几个词——并集顺序不变，
-      // 跳过的位置也不变，所以写进表里的键序与老写法逐位相同。
-      // 顺带把「自己那几个词恰好覆盖整个并集」这一种情况先判掉，与老写法的 `continue` 同义。
-      let onlySelf = true;
-      for (let k = 0; k < unionArr.length; k++) {
-        if (ws.indexOf(unionArr[k]) < 0) {
-          onlySelf = false;
-          break;
-        }
-      }
-      if (onlySelf) continue;
-      for (const a of ws) {
-        // [macro-fusion 0.6.23] a 这一行在这一圈里要被写 unionArr.length 次（真库几十次），
-        // 回表取行只该取一次；对称的那一行（b）每次都不同，照旧回表。
-        // 建行的时机不变（第一次真要写这一行时才建），所以键的插入序与老写法逐位相同。
-        let rowA = projPairs.get(a);
-        const rowH = hanRow(a);
-        for (const b of unionArr) {
-          if (ws.indexOf(b) >= 0) continue;
-          const ww = hanHas(rowH, a, b) ? Math.min(COOC_W_PROJ, COOC_SHARE_HAN_W) : COOC_W_PROJ;
-          if (rowA === void 0) {
-            rowA = /* @__PURE__ */ new Map([[b, ww]]);
-            projPairs.set(a, rowA);
-          } else rowA.set(b, (rowA.get(b) ?? 0) + ww);
-          bumpIn(projPairs, b, a, ww);
+    const idxOf = new Map();
+    const words = [];
+    for (let d = 0; d < list.length; d++) {
+      const ws = list[d];
+      for (let k = 0; k < ws.length; k++) {
+        const w = ws[k];
+        if (!idxOf.has(w)) {
+          idxOf.set(w, words.length);
+          words.push(w);
         }
       }
     }
+    const U = words.length;
+    if (U < 2) continue;
+    const nArr = new Int32Array(U);
+    const pairCnt = new Map();
+    const adj = new Map();
+    for (let d = 0; d < list.length; d++) {
+      const ws = list[d];
+      const loc = new Array(ws.length);
+      for (let k = 0; k < ws.length; k++) loc[k] = idxOf.get(ws[k]);
+      for (let i = 0; i < loc.length; i++) nArr[loc[i]] += 1;
+      for (let i = 0; i < loc.length; i++) {
+        const x = loc[i];
+        for (let j = i + 1; j < loc.length; j++) {
+          const y = loc[j];
+          const key = x < y ? x * U + y : y * U + x;
+          pairCnt.set(key, (pairCnt.get(key) ?? 0) + 1);
+          let rx = adj.get(x);
+          if (rx === void 0) { rx = []; adj.set(x, rx); }
+          rx.push(y);
+          let ry = adj.get(y);
+          if (ry === void 0) { ry = []; adj.set(y, ry); }
+          ry.push(x);
+        }
+      }
+    }
+    // 预排序：n 降序、同数按词面升序——与 cmpEntry 在「ww 相同」时的名次规则逐位一致。
+    const rank = new Array(U);
+    for (let i = 0; i < U; i++) rank[i] = i;
+    rank.sort((x, y) => (nArr[y] - nArr[x]) || cmpText(wById[words[x]], wById[words[y]]));
+    const li = projLayer.length;
+    projLayer.push({ U, words, n: nArr, pairCnt, adj, rank, mark: new Int32Array(U), stamp: 1 });
+    for (let i = 0; i < U; i++) {
+      const w = words[i];
+      let home = projHome.get(w);
+      if (home === void 0) { home = []; projHome.set(w, home); projWords.push(w); }
+      home.push([li, i]);
+    }
   }
+  const pairCntOf = (L, i, j) => L.pairCnt.get(i < j ? i * L.U + j : j * L.U + i) ?? 0;
+  // 每行的前六名：单项目走「邻居精算 + 预排序取前六」，跨项目才全量扫（很少发生）。
+  const projPick = (x, dfa) => {
+    const home = projHome.get(x);
+    if (home === void 0 || dfa <= 0) return [];
+    const K = COOC_TOP_PER_TERM;
+    const top = [];
+    const push = (yw, c) => {
+      if (c < COOC_MIN_COUNT) return;
+      const ratio = c / dfa;
+      if (ratio < COOC_MIN_RATIO) return;
+      const entry = [yw, ratio, c];
+      if (top.length >= K && cmpEntry(entry, top[K - 1]) >= 0) return;
+      let i = top.length;
+      while (i > 0 && cmpEntry(top[i - 1], entry) > 0) i--;
+      top.splice(i, 0, entry);
+      if (top.length > K) top.length = K;
+    };
+    if (home.length === 1) {
+      const L = projLayer[home[0][0]];
+      const i = home[0][1];
+      const nx = L.n[i];
+      const stamp = L.stamp++;
+      const adj = L.adj.get(i);
+      if (adj !== void 0) {
+        for (let t = 0; t < adj.length; t++) {
+          const j = adj[t];
+          if (L.mark[j] === stamp) continue;
+          L.mark[j] = stamp;
+          const w = projWW === null ? COOC_W_PROJ : projWW(x, L.words[j]);
+          push(L.words[j], w * (nx + L.n[j] - 2 * pairCntOf(L, i, j)));
+        }
+      }
+      const rank = L.rank;
+      let taken = 0;
+      for (let t = 0; t < rank.length && taken < K; t++) {
+        const j = rank[t];
+        if (j === i || L.mark[j] === stamp) continue;
+        const w = projWW === null ? COOC_W_PROJ : projWW(x, L.words[j]);
+        push(L.words[j], w * (nx + L.n[j]));
+        taken++;
+      }
+    } else {
+      const acc = new Map();
+      for (let h = 0; h < home.length; h++) {
+        const L = projLayer[home[h][0]];
+        const i = home[h][1];
+        for (let j = 0; j < L.U; j++) {
+          if (j === i) continue;
+          const w = projWW === null ? COOC_W_PROJ : projWW(x, L.words[j]);
+          acc.set(L.words[j], (acc.get(L.words[j]) ?? 0) + w * (L.n[i] + L.n[j] - 2 * pairCntOf(L, i, j)));
+        }
+      }
+      for (const [yw, c] of acc) push(yw, c);
+    }
+    return top.map(([yw]) => yw);
+  };
   // 一张表的门与排序：次数、条件概率、比例降序。
   // [2026-12-01 · 0.23.0 冷启动] 只挑前 COOC_TOP_PER_TERM 名，不再整表排序。
   // 调用点要的从来只是 `sort(...)` 之后切前六名（`list.slice(0, COOC_TOP_PER_TERM)`），
@@ -4532,12 +4619,12 @@ function buildCoocSyn(docs, n, opts) {
     return top.map(([b]) => b);
   };
   const out = new Map();
-  const terms = /* @__PURE__ */ new Set([...pairs.keys(), ...projPairs.keys()]);
+  const terms = /* @__PURE__ */ new Set([...pairs.keys(), ...projWords]);
   for (const a of terms) {
     const dfa = kwDf.get(a) ?? 0;
     if (dfa <= 0) continue;
     const strong = pickFrom(pairs, a, dfa);
-    const weak = pickFrom(projPairs, a, dfa);
+    const weak = projPick(a, dfa);
     if (strong.length === 0 && weak.length === 0) continue;
     const seen = new Set();
     const list = [];
@@ -4767,9 +4854,13 @@ function searchIndexOf(docs, opts) {
     searchIndexCache.set(key, hit);
     return hit;
   }
-  // [2026-12-01 · 0.23.0 冷启动] 内存没有就先问盘：真库 2,660 条建一次 55s（改动前 165s），
-  // 从盘上读回来是 0.2s 级。`opts.diskCache === false` 可一键回到「只认内存」的旧口径。
-  const diskFile = opts.diskCache === false || process.env.MEOW_INDEX_DISK === 'off' ? '' : indexDiskFile(key);
+  // [2026-12-01 · 0.24.0 共现层闭式重写] 落盘默认关掉了：建库从 55s 掉到 0.4s 之后，
+  // 一个 10.7MB 的索引文件换回来的只有百毫秒级，实测反而更慢（读盘 + 反序列化 + 每次
+  // 还要多写一遍 11.7MB 的盘）。要它得显式说：`opts.diskCache === true` 或 `MEOW_INDEX_DISK=on`
+  // ——大库（万条以上）才有意义；`MEOW_INDEX_DISK=off` 是硬关，连显式 diskCache:true 也不写。
+  const diskWanted = process.env.MEOW_INDEX_DISK !== 'off' &&
+    (opts.diskCache === true || process.env.MEOW_INDEX_DISK === 'on');
+  const diskFile = diskWanted ? indexDiskFile(key) : '';
   const fromDisk = diskFile === '' ? null : loadIndexFromDisk(diskFile, key, docs, docs.length);
   const built = fromDisk === null ? buildSearchIndex(docs, opts, key) : fromDisk;
   if (fromDisk === null && diskFile !== '') saveIndexToDisk(diskFile, key, built);

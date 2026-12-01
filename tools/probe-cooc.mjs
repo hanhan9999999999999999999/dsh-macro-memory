@@ -485,27 +485,33 @@ const show = (m) => (m ? [...m].map(([k, v]) => k + '→' + v.join('/')).join(' 
       leaks.length === 0 && gotKeys === wantKeys,
       leaks.length ? leaks[0] : `键 ${table.size} 个 · 与尺子同集 ${gotKeys === wantKeys}`)
   }
-  // ── K10 项目层不再造 self Set / others 数组（0.6.27）─────────────────────────
-  // 老写法每条要造一只 `self = new Set(ws)` 与一只 `others = unionArr.filter(...)`：
-  // 一万条 = 两万只临时对象，而且 filter 每条都要把整个项目并集扫一遍。0.6.27 改成
-  // 先判「自己的词是否覆盖整个并集」（等价于老写法的 `others.length === 0 → continue`），
-  // 再按并集顺序走、用 `ws.indexOf(b) >= 0` 跳掉自己那几个词。
-  // 这一刀的风险全在**键序**上：并集顺序不能变、跳过的位置不能变、行什么时候建也不能变。
-  // 所以 K10a 钉形状，K10b 拿「一个词覆盖整个并集」「两条一模一样的词表」「子集」
-  // 「重复关键词」这些专门踩坑的夹具跟朴素尺子逐键逐值逐序对比。
+  // ── K10 项目层不落表（0.24.0 闭式重写）───────────────────────────────────────
+  // 项目层原来对「每条 × 每个词 × 每个并集词」各往 Map 里写两格：真库 2,015 条 /
+  // 并集 7,829 词 = 6,100 万格，冷启动 52s 全花在这张表上。但它的值是闭式的——
+  // 一条里凡「恰好含 a、不含 b」的都会给 (a→b)、(b→a) 各记一分，于是
+  //   c(x,y) = ww(x,y) × (n_x + n_y − 2·m_xy)
+  // （n 是含该词的条数、m 是两词同条的条数）。两个数用一趟 O(总词数) 数完，
+  // 每行只要前六名：不跟 x 同过条的 y 分数是 ww×(n_x+n_y)，按「n_y 降序、同数按词面」
+  // 预排序取前六即可，只有同过条的邻居才精算。
+  // 所以 K10a 改钉这套形状（不落表 / 闭式 / 一趟数 / 预排序），K10b 继续拿
+  // 「一个词覆盖整个并集」「两条一模一样的词表」「子集」「重复关键词」这些专门踩坑的
+  // 夹具跟朴素尺子逐键逐值逐序对比——数值等价由 K10b 负责，形状由 K10a 负责。
   {
     const src = readFileSync(new URL('../vendor/meow-memory/lib/index.js', import.meta.url), 'utf8')
     const begin = src.indexOf('function buildCoocSyn(docs, n, opts) {')
     const body = begin < 0 ? '' : src.slice(begin, src.indexOf('\nfunction buildCoocForms', begin))
     const code = body.split('\n').filter((l) => l.trim().startsWith('//') === false).join('\n')
     const shape = {
-      noSelfSet: code.includes('const self = new Set(ws);') === false,
-      noFilter: code.includes('unionArr.filter(') === false && code.includes('const others = unionArr') === false,
-      onlySelfFirst: code.includes('let onlySelf = true;') &&
-        code.includes('if (ws.indexOf(unionArr[k]) < 0) {') &&
-        code.includes('if (onlySelf) continue;'),
-      skipSelfByIndexOf: code.includes('for (const b of unionArr) {') && code.includes('if (ws.indexOf(b) >= 0) continue;'),
-      unionKept: code.includes('const union = new Set();') && code.includes('const unionArr = [...union];'),
+      noPerDocTable: code.includes('bumpIn(projPairs') === false && code.includes('projPairs.set(') === false,
+      closedForm: code.includes('const pairCntOf = (L, i, j) => L.pairCnt.get(') &&
+        code.includes('w * (nx + L.n[j] - 2 * pairCntOf(L, i, j))'),
+      onePassCount: code.includes('nArr[loc[i]] += 1;') &&
+        code.includes('pairCnt.set(key, (pairCnt.get(key) ?? 0) + 1);'),
+      neighborFirst: code.includes('const adj = new Map();') &&
+        code.includes('const rank = new Array(U);') &&
+        code.includes('w * (nx + L.n[j])'),
+      uniformGuard: code.includes('const PROJ_W_UNIFORM = COOC_SHARE_HAN_W >= COOC_W_PROJ;') &&
+        code.includes('projWW === null ? COOC_W_PROJ : projWW(x, L.words[j])'),
     }
     const miss = Object.keys(shape).filter((k) => !shape[k])
 
@@ -541,9 +547,9 @@ const show = (m) => (m ? [...m].map(([k, v]) => k + '→' + v.join('/')).join(' 
       const b = dump(naiveCooc(docs))
       if (a !== b) pdiﬀ.push(`${label}: 引擎 ${a} / 尺子 ${b}`)
     }
-    ok('K10a 项目层不再为每条造 self Set 与 others 数组：先判 onlySelf、再按并集序 indexOf 跳自己',
+    ok('K10a 项目层不再逐对落表：条数与同条次数一趟数完、分数按闭式 n_x + n_y − 2·m 算、邻居精算 + 预排序取前六',
       miss.length === 0, miss.length === 0 ? '五处形状全在' : `缺 ${miss.join(',')}`)
-    ok('K10b 去掉 self Set 之后共现表仍与朴素尺子逐键逐值逐序相同（覆盖全集 / 子集 / 同词表 / 重复词 / 空表混排）',
+    ok('K10b 闭式重写之后共现表仍与朴素尺子逐键逐值逐序相同（覆盖全集 / 子集 / 同词表 / 重复词 / 空表混排）',
       pdiﬀ.length === 0, pdiﬀ.length ? pdiﬀ[0].slice(0, 300) : `${FIXP.length} 组夹具全同`)
   }
 }
