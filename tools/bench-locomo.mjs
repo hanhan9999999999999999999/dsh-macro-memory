@@ -52,7 +52,7 @@ import { tmpdir } from 'node:os'
 
 const require = createRequire(import.meta.url)
 const here = fileURLToPath(new URL('.', import.meta.url))
-const ENGINE = here + '../vendor/meow-memory/lib/index.js'
+const ENGINE = String(process.env.MEOW_BENCH_ENGINE ?? '').trim() || here + '../vendor/meow-memory/lib/index.js'
 const Meow = require(ENGINE)
 // [R0 · §4.7] dense 口径标记：bench 走同步 `search`（纯词法），线上走 `searchHybrid`（dense 兜底）。
 // 未就绪时读数必须自己能说清「这是纯词法」，否则读的人会以为量的是线上那条路。
