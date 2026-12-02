@@ -3688,8 +3688,8 @@ const neutral = optLines.some((l) => l.includes('cwd: neutralCwd') || /cwd:\s*st
   const mq = await import(pathToFileURL(join(root, 'lib', 'macro', 'defs', 'search.js')).href)
 
   check(
-    'mq: 开关默认 off，写错/大小写错的都当 off（不猜用户想要什么）',
-    /multiQuery: 'off'/.test(indexSrcMq) &&
+    'mq: 开关出厂 conservative（0.26.0 起），写错/大小写错的仍当 off（不猜用户想要什么）',
+    /multiQuery: 'conservative'/.test(indexSrcMq) &&
       mq.multiQueryMode({}) === 'off' &&
       mq.multiQueryMode({ multiQuery: 'on' }) === 'off' &&
       mq.multiQueryMode({ multiQuery: ' CONServative ' }) === 'conservative',

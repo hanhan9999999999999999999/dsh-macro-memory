@@ -18178,3 +18178,30 @@ h.score = Number(h.score) + w * top * t
 - 回滚：`rerankPool = 20` + `rerankCjkPool = 24` 逐位回到 0.25.1；单个设 `0` 回到吃满 100 条。
 - 判据没加：`probe-rerank` 仍 50 条、`probe-dense` 48 条；`check-all` 断言总数仍是 5,583。
 - 没做的事：k=50/100 下的池截断仍未量（回执变长时第 21–100 名会真进榜，40 这个值可能要重看）；也没再试池深与 `rerankWeight` 的交互——`wide30w16` 那轮 400 题小样本（0.4847）已提示 w=1.6 不更好。
+## 9.330 查询分解出厂打开、稠密与 CE 的复核（0.26.0）
+
+### 9.330.1 出厂值为什么能改
+
+查询分解（0.4.0 P1）写完了但出厂一直是 `off`，因为当时没有能钉住它的判据。0.26.0 之前 `probe-mq` 补齐九条，覆盖四件事：切分是否真的发生（MQ1/MQ2）、有没有增量（MQ5）、会不会把原榜弄坏（MQ3/MQ4/MQ6）、代价多少（MQ9）。读数：20 题双实体句 20/20 切开、补充 49 条、救回 2 题、命中率 0.900 → 1.000、MRR 0.757 → 0.771、hit@3 0.750 → 0.750；原榜前 3 20/20 不动；gold 四档 44/44/14/9 题逐题名次完全相同；p50 0.86ms → 1.64ms。阴性对照 MQ7（子查询换成空数组）补充恒为 0，证明差异全部来自分解本身。
+
+### 9.330.2 append-only 的三条不变量
+
+- 只追加：`augmentByDecompose` 返回 `[...baseHits, ...shown]`（`lib/macro/defs/search.js:955` 附近），`shown` 只含「原榜同 id 不在」且 `score > 0` 的行。
+- 上界：段数 `MQ_MAX_SEGMENTS = 3`、每段 `MQ_MAX_ROWS_PER_SUB = 2` → 最多 +6 行；共识 id `MQ_MAX_CONSENSUS = 3`。
+- 预算不够就退回原样：`flags.multiQuerySkipped = true`，一个字不多给。
+
+因此回执条数可以超过 `k`（最多 +6），这与扩散段同类——`k` 约束的是排行榜那一段，不是整张回执。
+
+### 9.330.3 中文「稠密 + CE」：从判负到「闸门已经挡住」
+
+0.25.1 记的「二选一」（§9）是**强制并票**下的读数。0.26.0 把生产路径拉出来单独量：`--dense=on` 不带 `--dense-all` 时，同 300 题的七项读数与 `--dense=off` **逐位相同**（0.4400 / 0.6233 / 0.6833 / 0.7900 / 0.8500、MRR 0.5503、recall@20 0.7124），稠密照算（p50 18.9 → 20.3ms）但没并票。判据在引擎 `denseFuseWanted`：`cover = lexHits[0].cover`，`cover < DENSE_FUSE_COVER`（0.6）才并票；`cover` 由词法排序真实写入（`vendor/meow-memory/lib/index.js:6721`、`:6867`），`probe-dense` 的 D8b 钉住「没有 cover 字段 → 不猜」。
+
+强制臂（`--dense=on --dense-all`，全量 1,531 题）：0.4579 / 0.6506 / 0.7257 / 0.8054 / 0.8380、MRR 0.5738、recall@20 0.7045；纯词法 + CE 为 0.4886 / 0.6793 / 0.7453 / 0.8112 / 0.8491、0.5998、0.7181。同一批 300 题用 `--dense-fuse` 绕过闸门，读数与闸门臂几乎重合（0.4400 / 0.6200 / 0.6833 / 0.7967 / 0.8500、0.5505、0.7149）——差异集中在 gold2+ 的 hit@20（0.8022 → 0.7912）。
+
+### 9.330.4 实现与回滚
+
+- `lib/index.js`：`MACRO_DEFAULTS.multiQuery` = `off` → `conservative`，注释写依据；`multiQueryMode` 的「只认 conservative、其余一律 off」规则不动。
+- 版本 0.26.0：`lib/index.js` 的 `version`、`package.json`、`packaging/homebrew/macro-memory.rb`。
+- 回滚：`multiQuery: "off"` 逐位回到 0.25.2（MQ6 守着「没触发时不许漂移」）。
+- 判据：`probe-mq` 9 条、`probe-rerank` 50 条、`probe-dense` 48 条；`check-all` 断言总数不变（5,583）。
+- 没做的事：段数上限 3 与每段 2 行没再扫参数（MQ1 只钉「切开」，没量 4 段是否更好）；`dense-fuse` 这条「绕过闸门」的读法没有做成默认开关，因为它只用于复现负读数。

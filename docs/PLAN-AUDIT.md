@@ -1106,6 +1106,8 @@ UI 显示 `rerank: true`，但模型在不在、能不能用、这条查询走�
 **判据**
 - [ ] **R74**：启动日志包含该行
 
+> **0.26.0 进展**：multiQuery 已出厂 conservative（依据见 docs/CHANGELOG.md 的 0.26.0 与 docs/INTERNAL.md 9.330）。剩下三项仍是 consolidate: suggest / utoSupersede: suggest / 	opicPages: off——它们各要一份「默认打开会更好」的正向判据，不跟这一版一起翻。
+
 ---
 
 ## 5. 波次计划

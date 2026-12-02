@@ -8,7 +8,7 @@
 
 ![version](https://img.shields.io/npm/v/macro-memory?color=3BAEF0) ![license](https://img.shields.io/npm/l/macro-memory?color=2BD9C3) ![node](https://img.shields.io/badge/node-%E2%89%A524-0B1B2B) ![mcp](https://img.shields.io/badge/MCP-2025--06--18-3BAEF0) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2BD9C3)
 
-当前版本 **0.25.2**（每一版的代价、读数与回滚都记在 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)）。
+当前版本 **0.26.0**（每一版的代价、读数与回滚都记在 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)）。
 
 ![宏记忆](docs/images/hero.png)
 
@@ -654,6 +654,22 @@ c(x,y) = ww(x,y) × (n_x + n_y − 2·m_xy)
 落盘那一层同时**默认关掉**：建库只剩 0.4 s，一个 10.78 MB 的索引文件换不回什么，实测反而
 更慢（多一遍序列化 + 写盘）。要它得显式说（`MEOW_INDEX_DISK=on` 或 `diskCache: true`），
 留着给万条级大库；`MEOW_INDEX_DISK=off` 仍是硬关。
+
+### 一句话问两件事，不再只答一半（0.26.0）
+
+「A 和 B 有什么区别」「X 怎么说、Y 又说啥」这类句子有两个焦点。一次检索只会贴着其中一个跑——
+另一半不是没记住，是被前 20 名挤掉了。
+
+0.26.0 起 `multiQuery` 出厂是 `conservative`：句子真的能切开时（并列焦点、多问号），把每个子句各查一遍，
+只把**原榜没给出的**行按空位补在后面，最多 3 段 × 每段 2 行。原榜一个字不动——它只可能「多给」，
+不会「换掉对的那条」。
+
+自己怎么验（`node tools/probe-mq.mjs`，9 条）：20 题双实体问句 **20/20** 切得开；补充 49 条、救回 2 题，
+命中率 0.900 → **1.000**、MRR 0.757 → 0.771；原榜前 3 **20/20** 一条未动；gold 四档（44/44/14/9 题）逐题名次
+**完全相同**；延迟 p50 0.86ms → 1.64ms（只在真的切开时才多查一次本地检索）。
+
+一点必须说清的地方：回执条数可以超过 `k`（最多 +6）。补充段不计入 `k`，这是 append-only 的必然结果，不是越界。
+不想用就一行：`multiQuery: "off"`，逐位回到 0.25.2。
 
 ### 准在哪
 
