@@ -18615,3 +18615,43 @@ PLAN-AUDIT 的 D1 原方案是「`store.js` 加 `pruneSessions`、启动时跑�
 现有 `fresh/unchanged` 快路够用）；没有清 `restore/` 里的陈尸（那是主人决定的事）；
 也没有对活库主动触发一次剪枝——旧快照等下一次自然 `takeSnapshot` 时按「删最老」清掉，
 这样任何一次删除都有「库刚变过」这个前提，而不是我在验收时顺手删。
+
+### 9.340 账本的分母：没有消息的轮次不是一次尝试（0.28.0）
+
+#### 9.340.1 现象
+真库 inject 面板原文「邻域注入：19,349 轮里 23 轮带进上下文」，同期 `dream-debug.log` 1.45 MB / 19,603 行账。
+「最近 6 轮」六条一模一样：「邻域没带：这一轮没有消息」。
+
+#### 9.340.2 根因
+`lib/macro/neighbor.js:900`（0.28.0 前）：
+
+```js
+if (messages.length === 0) {
+  logLine('neighbor-skip', 'reason=empty-msg')
+  return decision
+}
+```
+
+pre-step 没有消息是常态（工具轮、空回合），决策链在这里就返回了。`injectledger.readInjectPanel` 里
+`const nRounds = chains.length + neighborSkips.length` 把这些行当出口计；`events.slice(-want)` 又原样
+取末尾 N 条。两侧都没区分「试过但没带」与「没走到这一步」。
+
+#### 9.340.3 做法
+- 写侧：改成 `if (messages.length === 0) return decision`，注释写明为什么不记。
+- 读侧：新增 `isNeighborNoise(e)`（`kind === 'nskip' && reason === 'empty-msg'`），拆出 `neighborNoise` /
+  `neighborTries`；分母改 `chains.length + neighborTries.length`；原因聚合只遍历 tries；scope 同口径；
+  明细先 `events.filter((e) => !isNeighborNoise(e))` 再 slice；另起一行报噪声总数。
+
+#### 9.340.4 为什么读侧也要改
+历史日志 19,626 行改不动也不该改（账本是 append-only 的证据）。只改写侧，老库面板仍是错的；只改读侧，
+日志还会继续为没发生的事变胖。两侧各收一半：新账不再脏，老账读得对。
+
+#### 9.340.5 读数与验证
+- 改前「19,349 轮里 23 轮」；改后「684 轮里 23 轮」，另列「18,688 轮没有消息」。
+- 684 = 23 链 + 134 空邻域（`empty`）+ 510 太短（`short`）+ 2 边缘单条（`edgeturn`）+ 15 子代理（`subagent`）。
+- `tools/probe-injectlog.mjs` I14.1–I14.6：分母 4（夹具 2 链 + 2 真出口，而不是 7）、噪声行计数、原因里
+  不再出「没有消息」、明细 4 条真事件、scope「邻域 4 轮」、源码里没有那句调用；**83/83**。
+
+#### 9.340.6 没做的事
+- 没给 `hit-skip` 加 query 文本（属引擎写侧字段，另开一版）：没有 query，「按问句补关键词」只能靠猜。
+- 没删老日志里的 18,688 行：账不回收，只调整读法。

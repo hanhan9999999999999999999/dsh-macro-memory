@@ -22,6 +22,7 @@ const L = await import(pathToFileURL(join(root, 'lib', 'macro', 'injectledger.js
 const A = await import(pathToFileURL(join(root, 'lib', 'macro', 'defs', 'admin.js')).href)
 const P = await import(pathToFileURL(join(root, 'lib', 'macro', 'prompt.js')).href)
 const adminSrc = readFileSync(join(root, 'lib', 'macro', 'defs', 'admin.js'), 'utf8')
+const neighborSrc = readFileSync(join(root, 'lib', 'macro', 'neighbor.js'), 'utf8')
 
 let pass = 0
 let fail = 0
@@ -459,6 +460,42 @@ const body = panel.body
   rmSync(capWs, { recursive: true, force: true })
   rmSync(legacy, { recursive: true, force: true })
   rmSync(soloWs, { recursive: true, force: true })
+}
+
+// ── I14 「没有消息」的轮次不算一轮：分母与明细都不数它（0.28.0）────────────────
+{
+  const ws2 = join(root, '.probe-injectlog-noise')
+  mkdirSync(join(ws2, '.dsh-meow'), { recursive: true })
+  const chain = (t, chars) =>
+    `[${t}] neighbor-chain pid=1 sid=n ids=2 chars=${chars} weak=0 offtopic=0 flagged=0 deduped=0 max=4 cap=420 minScore=0.35\n`
+  const noise = (t) => `[${t}] neighbor-skip pid=1 sid=n reason=empty-msg\n`
+  const skip = (t, reason) => `[${t}] neighbor-skip pid=1 sid=n reason=${reason}\n`
+  writeFileSync(
+    join(ws2, '.dsh-meow', 'dream-debug.log'),
+    chain('2026-12-02T10:00:00.000Z', 100) +
+      noise('2026-12-02T10:01:00.000Z') +
+      skip('2026-12-02T10:02:00.000Z', 'short') +
+      noise('2026-12-02T10:03:00.000Z') +
+      chain('2026-12-02T10:04:00.000Z', 200) +
+      noise('2026-12-02T10:05:00.000Z') +
+      skip('2026-12-02T10:06:00.000Z', 'empty'),
+    'utf8',
+  )
+  const panel = L.readInjectPanel({ workspace: ws2, dir: '.dsh-meow', config: {} })
+  const body = panel.body
+  ok('I14.1 分母只数真尝试：2 条链 + 2 条真出口 = 4 轮（不是 7 轮，不是 3 轮）',
+    /邻域注入：4 轮里 2 轮带进上下文/.test(body), (body.match(/邻域注入[^\n]*/) ?? [''])[0])
+  ok('I14.2 噪声单列一句，数字对得上',
+    /- 另有 3 轮没有消息/.test(body), (body.match(/- 另有 \d+ 轮没有消息[^\n]*/) ?? [''])[0])
+  ok('I14.3 「没带的原因」里不再出现「没有消息」（它已不是一种出口）',
+    !/没带的原因：[^\n]*没有消息/.test(body) && /问句太短/.test(body),
+    (body.match(/- 没带的原因[^\n]*/) ?? [''])[0])
+  ok('I14.4 最近几轮不印噪声行：4 条真事件都在，一条「没有消息」都没有',
+    /最近 4 轮/.test(body) && !body.split('最近 4 轮')[1].includes('没有消息'), 'recent')
+  ok('I14.5 scope 也不把噪声算进邻域轮数', /邻域 4 轮/.test(panel.scope), panel.scope)
+  ok('I14.6 写侧不再记这一行（源码里没有这句调用）',
+    !neighborSrc.includes("logLine('neighbor-skip', 'reason=empty-msg')"), 'neighbor.js')
+  rmSync(ws2, { recursive: true, force: true })
 }
 
 rmSync(ws, { recursive: true, force: true })
