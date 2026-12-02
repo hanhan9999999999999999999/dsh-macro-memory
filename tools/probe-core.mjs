@@ -26,6 +26,7 @@ import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { pathToFileURL } from 'node:url'
 import { root } from './_root.mjs'
+import { writeHomePointer } from './_home-pointer.mjs'
 
 const mod = (p) => import(pathToFileURL(join(root, p)).href)
 
@@ -60,10 +61,8 @@ process.env.DSH_HOME = join(tmp, 'dsh-home')
 // 会从旧目录复制一份过来（并在 stderr 留一条 warn）。指针一写，两边一致，迁移不发生，
 // 探针输出就干净了——顺手也证明「指针文件就是唯一真相」。
 mkdirSync(join(process.env.DSH_HOME, 'storages'), { recursive: true })
-writeFileSync(
-  join(process.env.DSH_HOME, 'storages', 'meow-memory-home.json'),
-  JSON.stringify({ homeDir: home }),
-)
+// [0.28.1] 统一护栏：DSH_HOME 不是临时目录就抛错，不再静默改生产指针。
+writeHomePointer(home)
 
 // ── C0 文件在位 ────────────────────────────────────────────────
 const files = [
@@ -317,7 +316,8 @@ check('C5 L0 里点了 memory_remember 的名字（模型得知道有这工具�
   const dshHome = join(tmp, 'dsh-home-bare')
   const bareHome = join(dshHome, 'storages', 'meow-memory')
   mkdirSync(bareHome, { recursive: true })
-  writeFileSync(join(dshHome, 'storages', 'meow-memory-home.json'), JSON.stringify({ homeDir: bareHome }))
+  // [0.28.1] 走统一护栏：dshHome 必须是临时目录，写生产指针会被当场拒绝。
+  writeHomePointer(bareHome, { dshHome })
   for (const d of ['bin', 'lib', 'vendor']) {
     cpSync(join(root, d), join(bare, d), {
       recursive: true,

@@ -96,8 +96,15 @@ const blobFile = join(out, 'sea-prep.blob')
 }
 
 // ── S6 产物真跑：自报版本 ─────────────────────────────────────────────────
+// 子进程必须拿到**沙箱 DSH_HOME**：产物里打包的插件会在启动时写
+// `<DSH_HOME>/storages/meow-memory-home.json` 与 `<DSH_HOME>/macro-memory/breadcrumbs.log`。
+// 12-03 就因为这里没传，生产指针被写成 `E:\Temp\macro-run-*\home`（目录随后被清掉），
+// 面包屑也被 SEA 进程的 boot/exit 行污染。
 {
-  const r = spawnSync(binFile, ['--version'], { encoding: 'utf8', timeout: 180000 })
+  const seaDshHome = join(tmp, 'dsh-home')
+  fs.mkdirSync(seaDshHome, { recursive: true })
+  const marineEnv = { ...process.env, DSH_HOME: seaDshHome, MEOW_MEMORY_HOME: join(tmp, 'home') }
+  const r = spawnSync(binFile, ['--version'], { encoding: 'utf8', timeout: 180000, env: marineEnv })
   ok(r.status === 0 && String(r.stdout ?? '').trim() === pkg.version, 'S6 产物自己报得出正确版本（真正被跑起来，不是看文件大小）', String(r.stdout ?? '').trim() || String(r.stderr ?? '').slice(-200))
 }
 
@@ -108,6 +115,8 @@ await (async () => {
   const child = spawn(binFile, ['mcp', '--data-dir', join(tmp, 'data'), '--home-dir', join(tmp, 'home')], {
     cwd: ws,
     stdio: ['pipe', 'pipe', 'pipe'],
+    // 同上：S7 也不能碰生产 DSH_HOME（指针 + 面包屑都往那儿写）
+    env: { ...process.env, DSH_HOME: join(tmp, 'dsh-home'), MEOW_MEMORY_HOME: join(tmp, 'home') },
   })
   let buf = ''
   let stderrText = ''

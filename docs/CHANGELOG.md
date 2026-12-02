@@ -3,6 +3,38 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.28.1 里程碑** · 宿主自己死掉时，至少留下「死前在干什么」的一行字
+>
+> **一、问题。** 12-02 23:58 宿主以 `0x80000003` 退出（前两次是 12-01 22:55 与 11-28 17:06 的
+> `0xC0000005`）。Crashpad 转储只答得了「故障落在 `DSH NEXT.exe` 本体」（`+0x1D50F81`，栈经
+> ntdll / KERNELBASE 的 `RaiseException`），答不了「死前哪条路径在飞、进程多大、是涨上去的还是平的」：
+> desktop 的 30 s 内存采样只覆盖 6 个 Electron 进程，**宿主 pid 13124 在 166 个样本里一次都没出现**。
+> 同一天 23:38 还有一笔独立的事故：一次 SEA / 探针运行把 `<DSH_HOME>/storages/meow-memory-home.json`
+> 写成了 `E:\Temp\macro-run-…\home`（随后该目录被删），「库在哪」这个全局真相指向空气。
+>
+> **二、做法。** ①宿主侧 `lib/core/breadcrumb.js`：`span / wrap / heartbeat / start`，同步追加、
+> 2 MB 轮转 `.1`、**永不抛**；`start()` 幂等，写 `op=host phase=boot`、起 30 s 心跳（`unref`）、
+> 挂 `exit` 钩子。②星图侧 `vendor/dsh-memory-nebula/lib/host/crumb.js`：同格式写同一个文件，
+> **只 import `node:fs|path|os`**——引擎是热载副本（`live.js` 把 `lib/` 拷到
+> `$DSH_HOME/memory-nebula/engine/<stamp>/` 再动态 import），跨包相对 import 在副本里必 404。
+> ③`nebula.refresh` 在 `building = true` 之后起 `crumbSpan`、`catch` 置 `crumbOk = false`、
+> `finally` 落 `{ ok, nodes, edges, buildMs, err }`；`nebula.tick` 只在决策点落 `defer|build(why)`。
+> ④`lib/index.js` 把 `rerank.preload` 与 `rerank.ce` 包进 `crumbs.wrap`：在飞时死掉就只剩 enter、
+> 没有 exit——这就是「谁在飞」的答案。⑤`tools/_home-pointer.mjs` 统一指针出口：
+> `assertSandboxDshHome()` 先放行 `tmpdir()` 之下的路径（探针家目录常叫 `dsh-home`，不能按名字误杀），
+> 否则抛 `[probe-guard]`；六支探针（core / mcp / rrf / serve / share / ui）不再裸写生产指针。
+>
+> **三、读数。** `tools/probe-breadcrumb.mjs` **45/45**（A 宿主 17 条、B 星图 15 条、C 接线 5 条、
+> D 护栏 8 条）；`verify.mjs` **2030/2030**；`probe-graph.mjs` 全绿；`check-all` **109 支 / 5,684 条**
+> （约 349 s，实测 348.9 s）。重建节流做成旋钮 `NEBULA_WATCH_DEBOUNCE=1`（`NEBULA_WATCH_MAX_GAP`
+> 可改上限，默认 30 s）：第一版把它写成默认，`probe-graph` 当场红 8 条（G3 / G9 / G10 / M2 / M3 / M5 /
+> HB1）——产品文案与探针超时全按「约 12 s 一轮巡检」校准，所以**默认关**，等面包屑量出「重建与退出
+> 是否同拍」再定。
+>
+> **四、边界与回滚。** 这一版不猜崩溃根因，只补读数面：`<DSH_HOME>/macro-memory/breadcrumbs.log`
+> 下一条心跳/一次进出就是证据；删掉该文件即回到原状，没有迁移、没有新依赖。确实要改生产指针时设
+> `MACRO_ALLOW_PROD_POINTER=1`。面包屑与节流开关都要重启 DSH 才生效。
+
 > **0.28.0 里程碑** · 账本只数真发生过的轮次：没有消息的回合不再算一次注入尝试
 >
 > **一、问题。** 邻域面板长期报着「19,349 轮里 23 轮带进上下文」。翻日志才发现，分母里 **18,665 轮**

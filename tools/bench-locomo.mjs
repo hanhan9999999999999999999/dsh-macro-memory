@@ -213,6 +213,11 @@ const ROWS_OUT = String(flag('rows', ''))
 // 给每轮挂上「那天中午」——同一会话同一天，正是这条先验要认的东西。
 const DATE_ANCHOR = ONOFF('date-anchor', 'on')
 const DATE_ANCHOR_W = Number(flag('date-anchor-w', NaN))
+// [0.29.0 · R1] 连段抑制的实验面：`--spread=on` 打开（默认 off，逐位不变），
+// `--spread-cap=N` / `--spread-decay=F` 覆盖引擎常量（默认同域 2 条、此后每条 ×0.6）。
+const SPREAD = ONOFF('spread', 'off')
+const SPREAD_CAP = Number(flag('spread-cap', NaN))
+const SPREAD_DECAY = Number(flag('spread-decay', NaN))
 const DIAG = DEPTH !== K
 
 if (!DATA || !existsSync(DATA)) {
@@ -432,6 +437,10 @@ if (DENSE_MODE) {
   proxDf: Number.isFinite(PROX_DF) ? PROX_DF : undefined,
   contextDeep: Number.isFinite(POOL) ? POOL : undefined,
   hop2: HOP2,
+  // [0.29.0 · R1] 连段抑制：默认关，`--spread=on` 才把开关交给引擎。
+  spread: SPREAD,
+  ...(Number.isFinite(SPREAD_CAP) ? { spreadCap: SPREAD_CAP } : {}),
+  ...(Number.isFinite(SPREAD_DECAY) ? { spreadDecay: SPREAD_DECAY } : {}),
   denseAll: DENSE_ALL,
   // [2026-11-29] 稠密兜底的三道门槛本来就是 opts 可覆盖的（引擎 :15266 / :15187 / :15188），
   // 这里只是把旋钮接出来——量「救命」改成「补位」值不值得。

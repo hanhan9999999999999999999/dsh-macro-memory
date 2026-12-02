@@ -10172,3 +10172,67 @@ grep 都要变慢。
 
 **为什么保留 `neighborReasonLabel("empty-msg")`**：老账仍要读得懂。「没有消息」不是故障，也不是一种出口，
 它只是**没走到这一步**。这两件事在文案上必须分开：前者说明真实状态，后者会让人以为注入试过一次。
+
+## 261. 崩溃面包屑：把「宿主怎么死的」变成一行可读的字（0.28.1 待发）
+
+12-02 23:58 宿主以 `0x80000003` 被带走，Crashpad 转储只答得了「故障落在 `DSH NEXT.exe` 本体」
+（`DSH NEXT.exe + 0x1D50F81`，栈经 ntdll / KERNELBASE 的 `RaiseException`），答不了三个真正要紧的
+问题：**死前哪条路径在飞、进程多大、是涨上去的还是平的**。desktop 的 30s 内存采样只覆盖 6 个 Electron
+进程（Browser / GPU / Tab / Utility），宿主 pid 13124 在 166 个样本里一次都没出现——它压根不在采样面里。
+于是每次崩溃都只能从「昨晚跑过什么」倒推。这一版不猜根因，只补读数面。
+
+### 261.1 三条纪律
+- **同步追加**：进程被 int3 / 杀进程带走时，缓冲区里的话是拿不到的。
+- **有界**：2 MB 轮转成 `.1`，只留一份——诊断设施不许自己变成磁盘问题的来源。
+- **永不抛**：写失败、路径被占、权限不足，全部吞掉。诊断设施不许成为新的崩溃源（A13 就是钉这个）。
+
+### 261.2 两侧各一份，写同一个文件
+- 宿主侧 `lib/core/breadcrumb.js`：`makeBreadcrumbs({ file, cap, now, pid, tag, mem })` →
+  `mark(op, phase, fields)` / `span(op, fields) → done(extra)` / `wrap(op, fn, fields)` /
+  `heartbeat()` / `start()` / `stop()`。`start()` 幂等，写 `op=host phase=boot node=…`、起一条
+  30 s 心跳（`unref`，不许拦着进程退）、挂 `process.on('exit')`。
+- 星图侧 `vendor/dsh-memory-nebula/lib/host/crumb.js`：**必须自包含**——引擎是热载副本
+  （`live.js` 把 `lib/` 整棵拷到 `\$DSH_HOME/memory-nebula/engine/<stamp>/` 再动态 import），
+  副本里任何跨包相对路径都会 404。所以它只 import `node:fs` / `node:path` / `node:os`，
+  自己算 `<DSH_HOME>/macro-memory/breadcrumbs.log`，与宿主侧逐字同一行格式（`src=nebula`）。
+- 行格式：`[ISO] pid=… src=… op=… phase=… rss=…MB heap=…MB up=…s k=v`；字段值里的空格与等号换成
+  `_`，保证一行一条、事后能 `grep`。
+
+### 261.3 记在哪
+- `nebula.refresh` 进门（`building = true` 之后）落 `crumbSpan`，`finally` 里落 exit：\
+  `ok / nodes / edges / buildMs / err(首行, 截 100 字)`，`catch` 先置 `crumbOk = false`，免得旧错误把
+  下一次成功记成失败。
+- `nebula.tick` 只在**决定要不要重建**时落一行：`defer`（攒着，带 `pendingMs`）或 `build`（带
+  `why=changed|settled` 与 `waitedMs`）。一天上千次重建，事后能数出「哪一拍建的、为什么」。
+- 宿主侧 `rerank.ce`（重排入口）与 `rerank.preload`（onnx 起来那一刻）都包在 `crumbs.wrap(...)` 里：
+  在飞时死掉，日志里就留一条只有 enter、没有 exit 的记录——这就是「谁在飞」的答案。
+
+### 261.4 重建节流：做成旋钮，默认关
+12-02 实测一轮全量重建 4599 条记忆 / 28340 条关联 / 850–1718 ms，节奏 12–24 s 一次，单日上千次。
+`watchDecision({ now, changed, state, base, maxGap })` 是纯函数，三档：
+- `idle`：签名没变、也没欠账 → 什么都不写；
+- `defer`：变了但还在连着变 → 先攒着（`pendingSince` 只记第一次）；
+- `build`：安静一拍（≥ `base`）或攒到 `maxGap`（默认 30 s）→ 重建。
+
+`NEBULA_WATCH_DEBOUNCE=1` 才打开（`NEBULA_WATCH_MAX_GAP` 可改上限）。**默认关**的理由是诚实：
+产品里 `linkflow.js` / `links.js` / `contract.js` / `portability.js` 的排队文案、`probe-graph.mjs`
+的超时、DESIGN 的判据全部按「约 12 s 一轮巡检」校准；在面包屑量出「重建与宿主退出是否相关」之前就改
+默认节奏，等于拿 UX 换一个还没证实的收益。第一版把 30 s 写成默认，`probe-graph` 当场红了 8 条
+（G3 / M2 / M3 / M5 / G9 / G10 / HB1），正好证明这个语义是有代价的。
+
+### 261.5 顺手的护栏：probe 不许改生产指针
+12-02 23:38，一次 SEA / 探针运行把 `<DSH_HOME>/storages/meow-memory-home.json` 写成了
+`E:\Temp\macro-run-…\home`（随后该目录被删），于是「库在哪」这个全局真相指向空气。
+`tools/_home-pointer.mjs` 现在统一出口：`assertSandboxDshHome()` 先看路径是否在 `tmpdir()` 之下
+（探针家目录常叫 `dsh-home`，不能按名字误杀），否则抛 `[probe-guard]` 并说清办法
+（确实要改生产指针请设 `MACRO_ALLOW_PROD_POINTER=1`）。六支探针（core / mcp / rrf / serve / share / ui）
+全部改道，D6 / D7 钉住「没有裸写残留、六支都走护栏」。
+
+### 261.6 判据与接线
+- `tools/probe-breadcrumb.mjs`：45 条，A1–A17 宿主侧（格式 / 转义 / span 成对 / wrap 同步异步都原样抛 /
+  心跳 / start 幂等 / 轮转 / 写不进去也不抛 / 路径跟着 DSH_HOME / 没设时退回 `~/.dsh`）、B1–B14 星图侧
+  （两侧路径常量逐字一致 / `src=nebula` / exit 带 ms 与 nodes / refresh 进门与 finally / `crumbOk` /
+  节流默认关 / `watchDecision` 三档 / 副本只 import node 内置 / 有界轮转）、C1–C5 接线（`lib/index.js`
+  真起了心跳、rerank 入口与预加载都包了、卸载时停、没有裸 provider 直通残留）、D1–D7 护栏。
+- 路径只有一个出处：`breadcrumbFile()` 走 `resolveMacroHome()`，**不在第二个文件里读 `DSH_HOME`**
+  ——verify 的「存储: 只有 platform.js 读 DSH_HOME」就是钉这条的，第一版自己读环境变量当场判红。

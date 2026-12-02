@@ -1,0 +1,303 @@
+#!/usr/bin/env node
+/**
+ * [macro-fusion 0.28.1] 崩溃面包屑 + 轮询节流 + 家目录指针护栏。
+ *
+ * 病根（12-02 取证）：
+ *   1. 宿主以 `0x80000003` / `0xC0000005` 直接被带走，Crashpad 只能证明故障落在 `DSH NEXT.exe`
+ *      本体；desktop 的内存采样器**完全不覆盖宿主进程**（pid 13124 在 166 个样本里一次没出现），
+ *      于是「死前在干什么、进程多大」没有任何历史，每次崩溃只能猜。
+ *   2. 星图引擎每 12s 全量重建一次（4599 条 / 28340 条关联 / 850–1718ms），活跃会话下等于常态
+ *      烧 10% CPU 去重算同一张图。
+ *   3. 同一天 23:38，一次 SEA/探针运行把 `<DSH_HOME>/storages/meow-memory-home.json` 写成了
+ *      `E:\Temp\macro-run-…\home`（随后被删）——「库在哪」这个全局真相指向空气。
+ *
+ * 断言分四组：
+ *   A 宿主侧面包屑（lib/core/breadcrumb.js）：格式、转义、成对、异常、心跳、轮转、绝不抛；
+ *   B 星图侧（vendor/…/host/crumb.js + watchDecision 节流）：同一份路径常量、只在 refresh 进出
+ *     与「该建了」时落盘、只依赖 node 内置模块（副本里跨包 import 会 404）、三档节流不饿死；
+ *   C 接线：lib/index.js 真起了心跳、真把 rerank 入口包了一层、卸载时停；
+ *   D 护栏：写指针必须是临时 DSH_HOME，生产目录当场拒绝，六支探针全部走护栏。
+ *
+ * 用法：node tools/probe-breadcrumb.mjs（挂进 check-all；只写临时目录）
+ */
+import { mkdtempSync, readFileSync, writeFileSync, existsSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { pathToFileURL } from 'node:url'
+import { root } from './_root.mjs'
+import { breadcrumbFile, makeBreadcrumbs, BREADCRUMB_REL } from '../lib/core/breadcrumb.js'
+import { crumb, crumbSpan, BREADCRUMB_REL as VENDOR_REL } from '../vendor/dsh-memory-nebula/lib/host/crumb.js'
+import { watchDecision } from '../vendor/dsh-memory-nebula/lib/host/nebula.js'
+import { writeHomePointer, assertSandboxDshHome, looksProductionDshHome } from './_home-pointer.mjs'
+
+let pass = 0
+let fail = 0
+const bad = []
+function ok(label, cond, extra) {
+  if (cond) {
+    pass++
+    console.log(`PASS  ${label}`)
+  } else {
+    fail++
+    bad.push(label)
+    console.log(`FAIL  ${label}${extra ? `  ${extra}` : ''}`)
+  }
+}
+const read = (rel) => readFileSync(join(root, rel), 'utf8')
+const lines = (file) => (existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean) : [])
+
+const tmp = mkdtempSync(join(tmpdir(), 'macro-breadcrumb-'))
+const sandboxHome = join(tmp, 'sandbox-home')
+
+// ══ A 宿主侧面包屑 ═════════════════════════════════════════════════════════
+{
+  const file = join(tmp, 'a', 'breadcrumbs.log')
+  const b = makeBreadcrumbs({ file, tag: 'host', now: () => 1_700_000_000_000 })
+  b.mark('demo', 'enter', { k: 'a b=c' })
+  const ls = lines(file)
+  ok('A1 mark 追加一行（不覆盖）', ls.length === 1, `lines=${ls.length}`)
+  ok(
+    'A2 行格式：ISO 时间 + pid + src + op + phase + rss + heap + up',
+    /^\[\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z\] pid=\d+ src=host op=demo phase=enter rss=[\d.]+MB heap=[\d.]+MB up=\d+s/.test(ls[0]),
+    ls[0],
+  )
+  ok('A3 字段值里的空格与等号被换成 _（保证一行一条）', ls[0].includes('k=a_b_c'), ls[0])
+
+  const done = b.span('work', { n: 3 })
+  done({ ok: 1 })
+  const after = lines(file)
+  ok(
+    'A4 span 进出成对且 exit 带 ms',
+    after.length === 3 && after[1].includes('op=work phase=enter') && after[1].includes('n=3') && after[2].includes('op=work phase=exit') && / ms=\d+/.test(after[2]),
+    after[2],
+  )
+
+  const out = b.wrap('sync-ok', () => 42)
+  ok('A5 wrap 同步成功：返回值原样、写 ok=1', out === 42 && lines(file).at(-1).includes('ok=1'), lines(file).at(-1))
+
+  const e = new Error('boom\nsecond line')
+  let same = null
+  try {
+    b.wrap('sync-bad', () => {
+      throw e
+    })
+  } catch (err) {
+    same = err
+  }
+  ok(
+    'A6 wrap 同步异常：原样抛出（同一个 Error）、写 ok=0 且只记首行',
+    same === e && lines(file).at(-1).includes('ok=0') && lines(file).at(-1).includes('err=boom') && !lines(file).at(-1).includes('second'),
+    lines(file).at(-1),
+  )
+
+  await b.wrap('async-bad', async () => {
+    throw new Error('nope')
+  }).then(
+    () => ok('A7 wrap 异步异常：reject 原样传回', false),
+    (err) => ok('A7 wrap 异步异常：reject 原样传回 + 落 ok=0', err instanceof Error && lines(file).at(-1).includes('ok=0')),
+  )
+
+  b.heartbeat({ extra: 'x' })
+  ok('A8 heartbeat 写 phase=heartbeat', lines(file).at(-1).includes('phase=heartbeat'), lines(file).at(-1))
+
+  const before = process.listenerCount('exit')
+  b.start()
+  const mid = process.listenerCount('exit')
+  b.start()
+  ok(
+    'A9 start 幂等：两次只起一份 exit 钩子',
+    mid - before === 1 && process.listenerCount('exit') === mid,
+    `before=${before} mid=${mid} now=${process.listenerCount('exit')}`,
+  )
+  ok('A10 start 落 boot 行（带 node 版本）', lines(file).some((l) => l.includes('op=host phase=boot') && l.includes('node=')), '')
+  b.stop()
+  ok('A11 stop 落 stop 行', lines(file).at(-1).includes('op=host phase=stop'), lines(file).at(-1))
+}
+
+// 轮转：cap 很小，写几行就该出现 .1，且新文件重新变小
+{
+  const file = join(tmp, 'rot', 'breadcrumbs.log')
+  const b = makeBreadcrumbs({ file, cap: 120 })
+  for (let i = 0; i < 6; i++) b.mark('spin', 'x', { i })
+  ok('A12 超过 cap 轮转成 .1（只留一份）', existsSync(file + '.1') && statSync(file).size <= 512, `size=${existsSync(file) ? statSync(file).size : 'n/a'}`)
+}
+
+// 绝不抛：把日志指向「父级是文件」的非法路径
+{
+  const blocker = join(tmp, 'blocker')
+  writeFileSync(blocker, 'x')
+  const b = makeBreadcrumbs({ file: join(blocker, 'sub', 'breadcrumbs.log') })
+  let threw = false
+  try {
+    b.mark('x', 'y')
+    b.span('x', {})()
+    b.heartbeat()
+  } catch {
+    threw = true
+  }
+  ok('A13 写不进去也绝不抛（诊断设施不许成为新的崩溃源）', threw === false)
+}
+
+// 路径常量与默认位置
+{
+  const old = process.env.DSH_HOME
+  process.env.DSH_HOME = sandboxHome
+  const f = breadcrumbFile()
+  ok('A14 breadcrumbFile 跟着 DSH_HOME 走：<DSH_HOME>/macro-memory/breadcrumbs.log', f === join(sandboxHome, ...BREADCRUMB_REL), f)
+  delete process.env.DSH_HOME
+  const g = breadcrumbFile()
+  ok('A15 没 DSH_HOME 时退回 ~/.dsh', g.endsWith(join('macro-memory', 'breadcrumbs.log')) && g.includes('.dsh'), g)
+  if (old === undefined) delete process.env.DSH_HOME
+  else process.env.DSH_HOME = old
+}
+
+// 进程级去重：同一进程里插件被装配多次也只挂一份 exit 与一份心跳
+// （12-03 第一次真跑就写出了三行一模一样的 `op=host phase=exit`，同 pid / 同 up / 同毫秒）。
+// 必须在**子进程**里量：本进程前面已经 start 过，钩子早挂上了，再 start 当然「新增 0」。
+{
+  const mod = pathToFileURL(join(root, 'lib/core/breadcrumb.js')).href
+  const code = `
+    const { makeBreadcrumbs } = await import(${JSON.stringify(mod)})
+    const before = process.listenerCount('exit')
+    const a = makeBreadcrumbs({ file: process.env.BR_FILE })
+    const b = makeBreadcrumbs({ file: process.env.BR_FILE })
+    a.start(); b.start(); a.start()
+    process.stdout.write(String(process.listenerCount('exit') - before))
+  `
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], {
+    env: { ...process.env, BR_FILE: join(tmp, 'dedupe.log') },
+    encoding: 'utf8',
+  })
+  const added = (r.stdout || '').trim()
+  ok('A16 同一进程里三次 start 只挂一份 exit 钩子', added === '1', `子进程新增 ${added || '?'} 个 / ${(r.stderr || '').slice(0, 80)}`)
+  const s = read('lib/core/breadcrumb.js')
+  ok(
+    'A17 心跳也走进程级单例（PROC.timer 门控 + stop 里按 pid 回收）',
+    /if \(!PROC\.timer\) \{/.test(s) && /PROC\.pid === process\.pid/.test(s) && /PROC\.exitHooked/.test(s),
+  )
+}
+
+// ══ B 星图侧 ═══════════════════════════════════════════════════════════════
+{
+  ok('B1 两侧写同一个文件：路径常量逐字一致', JSON.stringify(BREADCRUMB_REL) === JSON.stringify(VENDOR_REL), JSON.stringify([BREADCRUMB_REL, VENDOR_REL]))
+
+  const old = process.env.DSH_HOME
+  process.env.DSH_HOME = sandboxHome
+  crumb('nebula.refresh', 'enter', { force: 1 })
+  const done = crumbSpan('nebula.refresh', { force: 1 })
+  done({ ok: 1, nodes: 4599 })
+  const ls = lines(join(sandboxHome, 'macro-memory', 'breadcrumbs.log'))
+  ok(
+    'B2 vendor crumb 写 src=nebula 且字段齐全',
+    ls.some((l) => l.includes('src=nebula') && l.includes('op=nebula.refresh') && l.includes('phase=enter') && l.includes('force=1')),
+    ls.at(-2) || '',
+  )
+  ok('B3 vendor crumbSpan 的 exit 带 ms 与计数', /op=nebula\.refresh phase=exit .*force=1 .*nodes=4599 .*ms=\d+/.test(ls.at(-1)), ls.at(-1))
+  if (old === undefined) delete process.env.DSH_HOME
+  else process.env.DSH_HOME = old
+
+  const src = read('vendor/dsh-memory-nebula/lib/host/nebula.js')
+  ok('B4 refresh 进门就落 enter（crumbSpan 在 building=true 之后）', /this\.building = true[\s\S]{0,400}crumbSpan\('nebula\.refresh'/.test(src))
+  ok('B5 每轮结束都落 exit（finally 里调 crumbDone，成功/失败都记）', /finally \{[\s\S]{0,300}crumbDone\(\{[\s\S]{0,300}ok: crumbOk \? 1 : 0/.test(src))
+  ok('B6 失败会置 crumbOk=false（不让旧错误把成功记成失败）', /catch \(err\) \{\s*\n\s*crumbOk = false/.test(src))
+  ok(
+    'B7 节流默认关：NEBULA_WATCH_DEBOUNCE 门控，关着时仍是「签名一变就重建」（12s 巡检语义不变）',
+    /const debounce = process\.env\.NEBULA_WATCH_DEBOUNCE === '1'/.test(src) &&
+      /if \(!debounce\) \{\s*\n\s*if \(!changed\) return\s*\n\s*await this\.refresh\(\{ force: true \}\)/.test(src),
+  )
+  ok(
+    'B7b 打开后走 watchDecision 三档（defer/build 都落面包屑，重构期可复盘）',
+    /watchDecision\(\{ now: Date\.now\(\), changed, state, base, maxGap \}\)/.test(src) &&
+      /crumb\('nebula\.tick', 'defer'/.test(src) &&
+      /crumb\('nebula\.tick', 'build'/.test(src),
+  )
+  const crumbSrc = read('vendor/dsh-memory-nebula/lib/host/crumb.js')
+  const imports = crumbSrc.split('\n').filter((l) => l.startsWith('import ')).join('\n')
+  ok(
+    'B8 副本可加载：crumb.js 只 import node 内置模块（没有跨包相对路径）',
+    /node:fs/.test(imports) && /node:path/.test(imports) && /node:os/.test(imports) && !/\.\.\/\.\.\/\.\.\//.test(imports),
+    imports,
+  )
+  ok('B9 有界：vendor 侧也按 cap 轮转 .1', /BREADCRUMB_CAP/.test(crumbSrc) && /renameSync\(file, file \+ '\.1'\)/.test(crumbSrc))
+}
+
+// 节流决策：纯函数，直接把三档语义钉住
+{
+  const base = 12_000
+  const maxGap = 30_000
+  const st = { pendingSince: 0, quietTicks: 0 }
+  ok('B10 首次变化先攒着（defer，不立刻全量重建）', watchDecision({ now: 1000, changed: true, state: st, base, maxGap }) === 'defer' && st.pendingSince === 1000)
+  ok('B11 手停一拍就把攒下的建出来（unchanged + 有欠账 → build）', watchDecision({ now: 13_000, changed: false, state: st, base, maxGap }) === 'build')
+  st.pendingSince = 0
+  st.quietTicks = 0
+  const seq = []
+  for (let t = 20_000; t <= 60_000; t += 12_000) seq.push(watchDecision({ now: t, changed: true, state: st, base, maxGap }))
+  ok('B12 一直不停笔也不饿死：连拍到 maxGap 才 build', seq.includes('build') && seq.filter((x) => x === 'build').length === 1 && seq[0] === 'defer', seq.join(','))
+  st.pendingSince = 0
+  st.quietTicks = 0
+  ok('B13 build 之后的新变化重新攒（不是每拍重建）', watchDecision({ now: 60_000, changed: true, state: st, base, maxGap }) === 'defer')
+  st.pendingSince = 0
+  st.quietTicks = 3
+  ok('B14 没变化也没欠账 → idle（什么都不写）', watchDecision({ now: 70_000, changed: false, state: st, base, maxGap }) === 'idle')
+}
+
+// ══ C 接线 ═════════════════════════════════════════════════════════════════
+{
+  const idx = read('lib/index.js')
+  ok(
+    'C1 lib/index.js 引入并启动宿主面包屑',
+    /import \{ makeBreadcrumbs \} from '\.\/core\/breadcrumb\.js'/.test(idx) && /makeBreadcrumbs\(\{ tag: 'host' \}\)/.test(idx) && /crumbs\.start\(/.test(idx),
+  )
+  ok('C2 重排入口被包进面包屑（rerank.ce 在飞时死掉能看出来）', /setRerankProvider\(\(args\) => crumbs\.wrap\('rerank\.ce'/.test(idx))
+  ok('C3 预加载也包了一层（onnx 起来那一刻有记录）', /crumbs\s*\n?\s*\.wrap\('rerank\.preload'/.test(idx))
+  ok('C4 卸载时停心跳', /crumbs\.stop\(\)/.test(idx))
+  ok('C5 没有裸的 provider 直通残留', !/setRerankProvider\(\(args\) => rerank\.provider\(args\)\)/.test(idx))
+}
+
+// ══ D 家目录指针护栏 ═══════════════════════════════════════════════════════
+{
+  ok('D1 looksProductionDshHome 认 D:\\dsh-home', looksProductionDshHome('D:\\dsh-home'))
+  ok('D2 looksProductionDshHome 认 ~/.dsh', looksProductionDshHome(join(process.env.USERPROFILE || 'C:\\Users\\x', '.dsh')))
+
+  let refused = ''
+  try {
+    assertSandboxDshHome('D:\\dsh-home')
+  } catch (err) {
+    refused = String(err.message)
+  }
+  ok('D3 生产 DSH_HOME 当场拒绝且说清办法', refused.includes('[probe-guard]') && refused.includes('MACRO_ALLOW_PROD_POINTER=1'), refused.slice(0, 80))
+
+  const allowFile = writeHomePointer(join(tmp, 'home-a'), { dshHome: sandboxHome })
+  const back = JSON.parse(readFileSync(allowFile, 'utf8'))
+  ok('D4 临时 DSH_HOME 正常写指针', back.homeDir === join(tmp, 'home-a') && allowFile === join(sandboxHome, 'storages', 'meow-memory-home.json'), allowFile)
+
+  let blocked = false
+  try {
+    writeHomePointer(join(tmp, 'home-b'), { dshHome: 'D:\\dsh-home' })
+  } catch {
+    blocked = true
+  }
+  ok('D5 直接写生产指针被拦下（文件没被动过）', blocked)
+
+  const probes = ['probe-core', 'probe-mcp', 'probe-rrf', 'probe-serve', 'probe-share', 'probe-ui']
+  const raw = probes.filter((f) => /writeFileSync\(\s*join\(process\.env\.DSH_HOME, 'storages', 'meow-memory-home\.json'\)/.test(read(`tools/${f}.mjs`)))
+  ok('D6 六支探针里没有裸写指针的残留', raw.length === 0, raw.join(','))
+  const guarded = probes.filter((f) => read(`tools/${f}.mjs`).includes("from './_home-pointer.mjs'") && read(`tools/${f}.mjs`).includes('writeHomePointer('))
+  ok('D7 六支探针全部走护栏（import + 调用）', guarded.length === probes.length, `guarded=${guarded.length}/${probes.length}`)
+
+  // D8：spawn 出去的子进程同样是「写指针 + 写面包屑」的当事人。probe-sea 起的是打包产物，
+  // 它启动时会按 DSH_HOME 写指针与面包屑——不传沙箱 DSH_HOME，生产文件就被写成临时路径。
+  const sea = read('tools/probe-sea.mjs')
+  const bothSpawns = sea.split('spawn(').length - 1 + (sea.split('spawnSync(').length - 1)
+  const envPinned = (sea.match(/DSH_HOME: /g) || []).length
+  ok('D8 probe-sea 的每个子进程都钉住沙箱 DSH_HOME（指针与面包屑不外溢）', envPinned >= 2 && bothSpawns >= 2, `env 钉住 ${envPinned} 处 / spawn 共 ${bothSpawns} 处`)
+}
+
+console.log('')
+console.log(`ALL ${fail === 0 ? 'PASS' : 'FAIL'}（${pass}/${pass + fail}）`)
+if (fail > 0) {
+  console.log('失败：')
+  for (const b of bad) console.log(' - ' + b)
+  process.exitCode = 1
+}

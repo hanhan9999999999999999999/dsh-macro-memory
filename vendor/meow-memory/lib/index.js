@@ -5367,6 +5367,86 @@ function answerTurnBoost(hits, docs, w, query) {
     return add === void 0 ? h : { ...h, score: Number(h.score ?? 0) + w * add };
   });
 }
+// [0.29.0 · R1] 连段抑制：上下文扩展把 ±win 轮的正文拼进**每一条**，wide 榜因此按「邻域」打分——
+// 同一段对话的每一轮拿到的宽文本几乎一样，分数挤在同一个量级，融合后整段一起涌进前 20。
+// 中文 LoCoMo 实测（k=20，纯词法，`E:\Temp\an-dup.mjs`）：前 20 个槽位里 **59.2%** 是与更高名次
+// 条目同段、相隔 ≤4 轮的重复槽，而这些重复槽里只有 **3.2%** 是金标；折算下来前 20 只覆盖约 8 个
+// 不同的邻域（`E:\Temp\an-band2.mjs`：漏@20 的 280 题里，31% 是「金标的邻域已进前 20、它自己排到
+// 21–100」）。所以处方不是删条目（那会直接伤 gold2+ 的多条召回），而是**按连段衰减**：同一邻域里
+// 第 cap 条之后每多一条再乘一次 decay，让「同一段对话的另一轮」排到别的邻域后面，条目本身还在榜上、
+// 需要时取得到。只改分数不改集合，因此必须在所有先验与 CE 排完之后、切 k 之前跑。
+// 默认关（`MEOW_SPREAD=1` 或 `opts.spread` 才开）：它改排序结果，`probe-*` 那批「开关两档逐位相同」
+// 的判据要能拿它做对照；读数见 `docs/EVAL-CLAIMS.md` 与 CHANGELOG（默认值一改，既有读数不可比）。
+const SPREAD_CAP = 2;
+const SPREAD_DECAY = 0.6;
+function spreadRuns(hits, docs, query, opts = {}) {
+  if (hits.length < 3 || docs.length < 2) return 0;
+  const cap = Number.isFinite(opts.spreadCap) ? Math.max(0, Math.round(opts.spreadCap)) : SPREAD_CAP;
+  const decay = Number.isFinite(opts.spreadDecay) ? Number(opts.spreadDecay) : SPREAD_DECAY;
+  const win = Number.isFinite(opts.contextWindow) ? Math.round(opts.contextWindow) : CONTEXT_WIN;
+  if (!(win > 0) || !(decay > 0 && decay < 1)) return 0;
+  // [R1b] 「自己有没有对上问句」：拿这一条**自己的正文**（不是拼过邻居的宽文本）查问句词，
+  // 中文二元组里有一组出现就算对上。只有这个词集为空时才允许降权。
+  const ownOn = opts.spreadOwn !== false;
+  const qToks = ownOn ? [...new Set(tokenize(String(query ?? "")))].filter((t) => String(t).length >= 2) : [];
+  const keyOf = /* @__PURE__ */ new Map();
+  const idxOf = /* @__PURE__ */ new Map();
+  for (let i = 0; i < docs.length; i += 1) {
+    const d = docs[i];
+    if (d === null || d === void 0 || d.id === void 0) continue;
+    const key = contextKeyOf(d);
+    if (key === "") continue;
+    const id = String(d.id);
+    keyOf.set(id, key);
+    idxOf.set(id, i);
+  }
+  if (keyOf.size === 0) return 0;
+  const order = hits.map((h, i) => ({ h, i })).sort((a, b) => (Number(b.h.score ?? 0) - Number(a.h.score ?? 0)) || (a.i - b.i));
+  const ownOf = /* @__PURE__ */ new Map();
+  const ownHit = (idx) => {
+    if (!ownOn || qToks.length === 0) return 1;
+    const id = String(idx);
+    const cached = ownOf.get(id);
+    if (cached !== void 0) return cached;
+    const body = docText(docs[idx]).toLowerCase();
+    let n = 0;
+    for (let t = 0; t < qToks.length; t += 1) if (body.includes(String(qToks[t]).toLowerCase())) { n += 1; if (n > 0) break; }
+    ownOf.set(id, n);
+    return n;
+  };
+  const taken = /* @__PURE__ */ new Map();
+  let touched = 0;
+  for (const one of order) {
+    const key = keyOf.get(String(one.h.id));
+    if (key === void 0) continue;
+    const idx = idxOf.get(String(one.h.id));
+    const ownHits = ownHit(idx);
+    const box = taken.get(key);
+    let near = 0;
+    if (box !== void 0) for (let j = 0; j < box.length; j += 1) if (Math.abs(box[j] - idx) <= win) near += 1;
+    if (near >= cap) {
+      // 近邻已经够数：这一条按「超出几条」指数降权，但不从集合里消失（多金标的题还要靠它）。
+      // [R1b] 只降「自己一个字都没对上问句」的那些：正文自己带着问句词的条目，多半就是答案本身
+      // （它旁边的推断只是旁证），降它的权会把 hit@3~hit@10 直接打下去——实测过一版不看这一条，
+      // hit@3 0.5611→0.5395 / hit@5 0.6506→0.6120 / hit@10 0.7577→0.6969、MRR 0.4876→0.4765。
+      if (opts.spreadOwn !== false && ownHits > 0) {
+        if (box === void 0) taken.set(key, [idx]);
+        else box.push(idx);
+        continue;
+      }
+      const over = near - cap + 1;
+      one.h.score = Number(one.h.score ?? 0) * decay ** over;
+      if (one.h.explain !== void 0) one.h.explain.spread = over;
+      touched += 1;
+      continue;
+    }
+    if (box === void 0) taken.set(key, [idx]);
+    else box.push(idx);
+  }
+  if (touched === 0) return 0;
+  hits.sort((a, b) => (Number(b.score ?? 0) - Number(a.score ?? 0)) || cmpText(a.id, b.id));
+  return touched;
+}
 // [macro-fusion 0.19.0 · F23] 答案形态先验：问句表面已经说清了想要什么形状的答案
 // （when → 日期、how long → 时长、how many → 数、where → 地点），而候选正文自己写着这个形状。
 // 这一条与 F21/F22 都无关：它不需要上下文扩展，只要问句与候选正文，属于纯排序先验。
@@ -6030,6 +6110,8 @@ function search(query, docs, opts = {}) {
   // （冻结分数快照、顺序无关、haystack 计数这些判据必须与本特性解开）。用户开关仍是配置项
   // `contextExpand`；显式传 `opts.context` 优先于环境变量，bench 靠这条拿到两档对照。
   const ctxOn = opts.context !== void 0 ? opts.context !== false : process.env.MEOW_CONTEXT !== "0";
+  // [0.29.0 · R1] 连段抑制的开关与上下文扩展分开：`--spread=on` 或 `MEOW_SPREAD=1` 才开。
+  const spreadOn = opts.spread !== void 0 ? opts.spread !== false : process.env.MEOW_SPREAD === "1";
   if (ctxOn) {
     const ctxDocs = contextDocsOf(docs, Number.isFinite(opts.contextWindow) ? opts.contextWindow : CONTEXT_WIN);
     if (ctxDocs !== null) {
@@ -6080,6 +6162,8 @@ function search(query, docs, opts = {}) {
       // erank: false 关掉——那两路的分数随后会被 lendContextual 归一化，在内层加成等于白加，
       // 而且同一份额度会被算两遍（与 F23/F48「只在外层加一次」是同一条账）。
       if (crossRerank(boosted, docs, query, opts) > 0) sortByScoreThenNew(boosted);
+      // [0.29.0 · R1] 连段抑制：最后一步、只改分数不改集合（上一条注释里的「切 k 之前」）。
+      if (spreadOn) spreadRuns(boosted, docs, query, opts);
       return boosted.slice(0, kAsk);
     }
   }

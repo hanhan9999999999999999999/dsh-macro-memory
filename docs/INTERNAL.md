@@ -18655,3 +18655,47 @@ pre-step 没有消息是常态（工具轮、空回合），决策链在这里�
 #### 9.340.6 没做的事
 - 没给 `hit-skip` 加 query 文本（属引擎写侧字段，另开一版）：没有 query，「按问句补关键词」只能靠猜。
 - 没删老日志里的 18,688 行：账不回收，只调整读法。
+
+## 9.341 宿主自己死掉时，谁来说明它死前在干什么（0.28.1 待发）
+
+### 9.341.1 病根
+12-02 23:58 宿主退出码 `2147483651`（`0x80000003`）；转储里 faulting module 是 `DSH NEXT.exe`
+本体、地址 `+0x1D50F81`，栈经 ntdll / KERNELBASE 的 `RaiseException`——是 Chromium 层主动断点，
+不是野指针。可 desktop 的 `memory.sample`（30 s 一次）只列 Electron 那 6 个进程，
+**宿主 pid 13124 在 166 个样本里一次没出现**，所以「死前 RSS / 在飞什么」没有任何历史。
+
+### 9.341.2 做法
+- `lib/core/breadcrumb.js`：`BREADCRUMB_REL = ['macro-memory','breadcrumbs.log']`、
+  `BREADCRUMB_CAP = 2 MB`、`HEARTBEAT_MS = 30_000`；`breadcrumbFile(macroHome = resolveMacroHome())`
+  ——**不读环境变量**（第一版自己读 `DSH_HOME`，被 verify:734 的 `HOME_READ` 判红，改成经
+  `lib/macro/platform.js` 的 `resolveMacroHome()` 推）。
+- `vendor/dsh-memory-nebula/lib/host/crumb.js`：同格式、`src=nebula`，只 import `node:fs|path|os`
+  （热载副本里跨包相对 import 会 404）。`crumb(op, phase, fields)` / `crumbSpan(op, fields) → done(extra)`。
+- `nebula.js`：`refresh()` 在 `this.building = true` 之后起 `crumbSpan('nebula.refresh')`，
+  `catch` 置 `crumbOk = false`，`finally` 落 `{ ok, nodes, edges, buildMs, err }`；
+  `startWatching()` 的 tick 只在决策点落 `nebula.tick defer|build`。
+- `lib/index.js`：`const crumbs = makeBreadcrumbs({ tag: 'host' })` + `crumbs.start({ plugin })`；
+  `rerank.preload` / `rerank.ce` 都经 `crumbs.wrap`；卸载时 `crumbs.stop()`。
+
+### 9.341.3 节流做成旋钮（默认关）
+`watchDecision({ now, changed, state, base, maxGap })` 纯函数，返回 `idle|defer|build`：
+变了先攒（`pendingSince ||= now`）、安静一拍就建、连着变则最多拖 `maxGap`。开关
+`NEBULA_WATCH_DEBOUNCE === '1'`，上限 `NEBULA_WATCH_MAX_GAP`（默认 30 s）。
+第一版把 30 s 写成默认，`probe-graph` 红 8 条（G3「写入时就报已连上」、G9/G10 节点数与归档、
+M2/M3/M5 跨工作区副本、HB1）——文案与超时都按 12 s 校准。结论：旋钮留着，默认不动语义。
+
+### 9.341.4 护栏
+`tools/_home-pointer.mjs`：`looksProductionDshHome(dir, home)`、`assertSandboxDshHome(dshHome, { allow })`
+（`underTmp` 先放行，否则抛 `[probe-guard]` 并提示 `MACRO_ALLOW_PROD_POINTER=1`）、
+`writeHomePointer(home, { dshHome, allow, extra })`。六支探针不再裸写
+`join(process.env.DSH_HOME,'storages','meow-memory-home.json')`。
+
+### 9.341.5 读数与验证
+- `tools/probe-breadcrumb.mjs` **45/45**；`verify.mjs` **2030/2030**；`probe-graph.mjs` 全绿；
+  `check-all` 109 支，断言总数 **5,681**（README / `docs/EVAL-CLAIMS.md` 已同步）。
+- 日志位置：`<DSH_HOME>/macro-memory/breadcrumbs.log`（超 2 MB 轮转成 `.1`）。
+
+### 9.341.6 没做的事
+- 没给转储做符号化：本机没有 cdb / windbg / procdump，只知道故障落在 `DSH NEXT.exe + 偏移`。
+- 没改 12 s 巡检语义：节流默认关，等面包屑拿到「重建与退出是否同拍」的数据再定。
+- 没停插件：按主人的选择保留运行，靠 `breadcrumbs.log` 里的 `rerank.*` 与 `nebula.*` 进出记录判下一次崩溃。

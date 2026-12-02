@@ -23,6 +23,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { root } from './_root.mjs'
+// [0.28.1] 指针只许写临时 DSH_HOME：见 tools/_home-pointer.mjs 文件头（12-02 生产指针被污染的教训）。
+import { writeHomePointer } from './_home-pointer.mjs'
 
 const mod = (p) => import(pathToFileURL(join(root, p)).href)
 const here = (p) => join(root, p)
@@ -47,7 +49,7 @@ for (const d of [ws, home, dataDir]) mkdirSync(d, { recursive: true })
 
 process.env.DSH_HOME = join(tmp, 'dsh-home')
 mkdirSync(join(process.env.DSH_HOME, 'storages'), { recursive: true })
-writeFileSync(join(process.env.DSH_HOME, 'storages', 'meow-memory-home.json'), JSON.stringify({ homeDir: home }))
+writeHomePointer(home)
 
 const { createMacroEngine } = await mod('lib/core/engine.js')
 const { startServe } = await mod('lib/core/serve.js')

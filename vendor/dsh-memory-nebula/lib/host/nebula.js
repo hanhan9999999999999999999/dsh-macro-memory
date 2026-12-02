@@ -11,6 +11,8 @@ import { existsSync, readdirSync, statSync, readFileSync, writeFileSync, mkdirSy
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { readInventory, nebulaHome, dshHome } from './sources.js'
+// [macro-fusion 0.28.1] 崩溃面包屑：宿主被 int3/AV 直接带走时，这里留下「死前在重建哪一轮、建了多久、进程多大」。
+import { crumb, crumbSpan } from './crumb.js'
 import { cacheDir, cacheEnabled, implFingerprint, loadGraphCache, loadNewestGraphCache, saveGraphCache, sourceSetKey } from './graphcache.js'
 import { discoverSources, scanAllAsync, probeAll, adapterCatalog } from './adapters/index.js'
 import { appendIngest, describeSkips } from './adapters/ingest.js'
@@ -138,6 +140,37 @@ export function hubSlots(value, def = 12) {
   const n = Math.trunc(Number(value))
   if (!Number.isFinite(n) || n <= 0) return def
   return Math.min(HUB_CAP, n)
+}
+
+/**
+ * [macro-fusion 0.28.1] 轮询节流决策（纯逻辑，探针直接钉它）。
+ *
+ * 旧写法：签名一变就 `refresh({force:true})`。活跃会话下签名几乎每拍都变，于是变成
+ * 「每 12 秒全量重建一次」（12-02 实测：4599 条记忆 / 28340 条关联 / 850–1718ms，单日上千次）。
+ *
+ * 新语义（三档）：
+ *   idle  —— 没变化也没欠账：什么都不做；
+ *   defer —— 有变化但还不到建的时候：继续攒（`pendingSince` 记第一次变化的时间）；
+ *   build —— 该建了，两种来由：①签名安静一拍（手停了，把攒的改动追上）；②攒到 maxGap（一直不停笔也不饿死）。
+ *
+ * 状态就两个：`pendingSince`（第一次未建变化的时间）与 `quietTicks`（连续未变的拍数）。
+ * 只在 changed 时重置 quietTicks；idle 的拍子不再像旧逻辑那样把 pending 清掉。
+ *
+ * @param {{now:number, changed:boolean, state:{pendingSince:number, quietTicks:number}, base:number, maxGap:number}} args
+ * @returns {'idle'|'defer'|'build'}
+ */
+export function watchDecision({ now, changed, state, base, maxGap }) {
+  if (!changed) {
+    state.quietTicks += 1
+    // 手停了：上几拍攒下的改动现在建出来（否则「写完就不动」的用户永远看不到新图）。
+    if (state.pendingSince && state.quietTicks >= 1) return 'build'
+    return 'idle'
+  }
+  state.quietTicks = 0
+  if (!state.pendingSince) state.pendingSince = now
+  if (now - state.pendingSince >= maxGap) return 'build'
+  // 还有变化、但没攒够 maxGap：继续攒（base 是「安静一拍」的拍长，由调用方的 tick 节奏决定）。
+  return 'defer'
 }
 
 export class Nebula extends EventEmitter {
@@ -367,9 +400,14 @@ export class Nebula extends EventEmitter {
       // 1.11.24：把「这次没重建，是因为别人正在建」也如实记下来。
       // 只说「没重建」会被界面读成「什么都没变」，那是两件事。
       this.lastRefresh = { rebuilt: false, why: 'joined', ms: 0, at: Date.now() }
+      crumb('nebula.refresh', 'joined')
       return false
     }
     this.building = true
+    // [macro-fusion 0.28.1] 面包屑：这一轮重建的开始/结束都落盘（同步追加）。
+    // 宿主被 int3/AV 带走时，日志里最后一行就是「当时正在建图」还是「已经闲下来了」。
+    const crumbDone = crumbSpan('nebula.refresh', { force: opts.force ? 1 : 0 })
+    let crumbOk = true
     const started = Date.now()
     try {
       // 引擎文件是逐个复制的（热载），新模块可能还没到位 —— 用动态 import 兜住，
@@ -651,10 +689,18 @@ export class Nebula extends EventEmitter {
       this.emit('updated', { builtAt: graph.builtAt, stats: graph.stats })
       return true
     } catch (err) {
+      crumbOk = false
       this.lastError = err?.stack || String(err)
       this.log('重建失败：' + this.lastError)
       return false
     } finally {
+      crumbDone({
+        ok: crumbOk ? 1 : 0,
+        nodes: this.graph?.nodes?.length ?? 0,
+        edges: this.graph?.edges?.length ?? 0,
+        buildMs: this.lastBuildMs ?? 0,
+        err: crumbOk ? undefined : String(this.lastError).split('\n')[0].slice(0, 100),
+      })
       this.building = false
       this.buildProgress = null
       for (const wake of this._waiters.splice(0)) wake()
@@ -690,16 +736,46 @@ export class Nebula extends EventEmitter {
   startWatching(intervalMs = 15000) {
     if (this.timer) return
     if (this.demo) return // 示例数据是常量，没有「文件变化」可看
+    const base = Math.max(4000, intervalMs)
+    // [macro-fusion 0.28.1] 重建节流：**默认关**，用 NEBULA_WATCH_DEBOUNCE=1 打开。
+    //
+    // 为什么默认关：旧行为「签名一变就全量重建」恰好就是产品里写着的「约 12s 一轮巡检」——
+    // linkflow.js / links.js / contract.js / portability.js 的排队文案、探针的超时、DESIGN 的
+    // 判据都按这个节奏校准。12-02 实测一轮 4599 条 / 28340 条关联 / 850–1718ms，一天上千次，
+    // 确实肉疼；但在面包屑量出「重建与宿主退出是否相关」之前就改默认节奏，等于拿 UX 换一个
+    // 还没证实的收益。所以这里只把机制做好、留好旋钮：
+    //   ① 安静一拍（≥base）才建：连续写入时先攒着，等手停下来再建一次；
+    //   ② 最多拖 maxGap（默认 30s）：一直不停笔也不许饿死，到点就建。
+    // 打开后活跃期重建频率降到 1/2~1/5，读数滞后上限 maxGap；关着时语义与 0.28.0 逐字一致。
+    const debounce = process.env.NEBULA_WATCH_DEBOUNCE === '1'
+    const maxGap = Math.max(base, Number(process.env.NEBULA_WATCH_MAX_GAP) || 30_000)
+    const state = { pendingSince: 0, quietTicks: 0 }
     const tick = async () => {
       try {
         if (this.building) return
         const sig = this.computeSignature()
-        if (sig !== this.signature) await this.refresh({ force: true })
+        const changed = sig !== this.signature
+        if (!debounce) {
+          if (!changed) return
+          await this.refresh({ force: true })
+          return
+        }
+        const verdict = watchDecision({ now: Date.now(), changed, state, base, maxGap })
+        if (verdict === 'idle') return
+        if (verdict === 'defer') {
+          crumb('nebula.tick', 'defer', { pendingMs: Date.now() - state.pendingSince })
+          return
+        }
+        // [macro-fusion 0.28.1] 为什么这一轮会重建：签名变了（库/WAL/会话目录有写入）或攒到上限。
+        crumb('nebula.tick', 'build', { why: changed ? 'changed' : 'settled', waitedMs: state.pendingSince ? Date.now() - state.pendingSince : 0 })
+        await this.refresh({ force: true })
+        state.pendingSince = 0
+        state.quietTicks = 0
       } catch (err) {
         this.log('轮询异常：' + (err?.message || err))
       }
     }
-    this.timer = setInterval(tick, Math.max(4000, intervalMs))
+    this.timer = setInterval(tick, base)
     if (typeof this.timer.unref === 'function') this.timer.unref()
   }
 
