@@ -10355,7 +10355,9 @@ function searchTool(dir, view) {
       if (RERANK_PROVIDER !== null && ranked.length > 1) {
         try {
           const pool = ranked.slice(0, RERANK_POOL);
-          const got = await RERANK_PROVIDER({ query, docs, hits: pool });
+          // [0.26.3] 把「这次要返回几条」一起交给 provider：池比 k 小时，多出来的那几条会带着
+          // 没打分的词法分上榜（同一个问句 k=40 与 k=50 的榜内次序因此不同）。插件侧只抬不降。
+          const got = await RERANK_PROVIDER({ query, docs, hits: pool, k });
           const applied = got && got.scores
             ? crossRerank(pool, docs, query, { rerank: true, rerankWeight: got.weight, rerankScores: got.scores })
             : 0;

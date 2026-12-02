@@ -18236,3 +18236,28 @@ h.score = Number(h.score) + w * top * t
 - `tools/probe-graph.mjs` 新增 M 段五条（M1 副本单独成类、M2 列出 id 与两个工作区名、M3 同库重复不被吸走、M4 副本不计入重复、M5 段落带处置说明），全支 70 条全绿；`probe-words` 20 条、`probe-fusion` 794 条不受影响。
 - 探针夹具：`probe-graph` 在启动时就建 `ws2` 并登记进 `storages/workspace.json`（星图只在启动时读一次工作区清单），M 段用 `node:sqlite` 直接往两个库插同 id 的行。
 - **数据侧没动**：没有跨库对照/清理工具，也没删任何一条真库记忆。真要收重复的那一边，得先问过主人再动手。
+
+## 9.332 打分池必须盖住返回条数（0.26.3）
+
+### 9.332.1 现象与链路
+
+工具层（`vendor/meow-memory/lib/index.js` 的 `searchTool` 出口）先把全库排好序（`rankScoped` 传 `k: docs.length`），取前 `RERANK_POOL = 100` 条交给 `RERANK_PROVIDER({ query, docs, hits })`；provider 在 `lib/rerank/provider.js` 用 `capRerankHits` 截到 40 条打分（中文看 `cjkPool`，默认同为 40）。`memory_search` 的 `k` 上限是 50（`Math.max(1, Math.min(50, …))`），于是 `k = 41–50` 时尾部几条**没有 CE 分**，带着词法分参与最后排序；同时 minmax 归一化只在被打分的那 40 条里跑，`k=40` 与 `k=50` 得到的榜内次序并不一致。回执看不出这件事——条数够、理由也齐。
+
+### 9.332.2 判据
+
+provider 多收一个 `k`（引擎在调用点把它一起传下来），池取 `max(池, min(k, 100))`：
+
+- 只抬不降：`k ≤ 池` 时逐位等于老行为；`k > 池` 时抬到 k；引擎硬顶 100 封顶。
+- 池仍是唯一的延迟旋钮（100 对 ≈1.1s、40 对 ≈0.44s），新增的只是底线：**返回的每一条都必须打过 CE 分**。
+- 中文走同一条：`cjkPool` 同样被 `k` 抬起，不做语言特例。
+
+### 9.332.3 改了两处
+
+- `lib/rerank/provider.js`：`provider({ query, docs, hits, k })`；`capRerankHits(hits, lang, pool, cjkPool, minCover = 0)`，多出的第五参只做抬升（`Math.min(minCover, 100)`），四参调用逐位不变。
+- `vendor/meow-memory/lib/index.js`：`RERANK_PROVIDER({ query, docs, hits: pool, k })`——`k` 是同一函数体里 10223 行夹紧过的那一个（1–50）。
+
+### 9.332.4 验收与没做的事
+
+- `tools/probe-rerank.mjs` 新增 R48：`k=50` 抬到 50（en/zh 各一）、`k=20` 仍是 40、池 0 不截仍 100、`k=200` 封顶 100、`minCover=0` 与四参调用逐位等价。全支 51 条（原 50）全绿；R46 老契约原样通过。
+- 没改：词典、权重、minmax 归一化口径、`rerank:false` 的逐位不变承诺、引擎 `RERANK_POOL = 100`。
+- 没量：这一改在 LoCoMo 上的收益。`bench-locomo --rpool` 两遍法的 `FIRST_K = max(RPOOL, K)` 会同时改召回深度，量出来的差异分不清是「多打了分」还是「多取了候选」；产品侧 k≤40 逐位不变，才没有为它造一份新的评测口径。

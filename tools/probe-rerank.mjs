@@ -413,6 +413,26 @@ check(
     enZero: capRerankHits(many, 'en', 0, 24).length,
   }),
 )
+// [0.26.3] 池只许限制「不返回的候选」：这次要返回 k 条时，池至少盖到 k（硬顶仍是 100）。
+// 反方向钉住：k 比池小、或池本来就更大时，逐位等于老行为（只抬不降）。
+check(
+  'R48 打分池至少盖住返回条数：k=50 时 40 条的池抬到 50，k=20 时仍是 40，k=200 封顶 100',
+  capRerankHits(many, 'en', 40, 0, 50).length === 50 &&
+    capRerankHits(many, 'zh', 40, 24, 50).length === 50 &&
+    capRerankHits(many, 'en', 40, 0, 20).length === 40 &&
+    capRerankHits(many, 'en', 0, 0, 50).length === 100 &&
+    capRerankHits(many, 'en', 40, 0, 0).length === 40 &&
+    capRerankHits(many, 'en', 40, 0, 200).length === 100,
+  JSON.stringify({
+    k50: capRerankHits(many, 'en', 40, 0, 50).length,
+    k50zh: capRerankHits(many, 'zh', 40, 24, 50).length,
+    k20: capRerankHits(many, 'en', 40, 0, 20).length,
+    noCap: capRerankHits(many, 'en', 0, 0, 50).length,
+    noK: capRerankHits(many, 'en', 40, 0, 0).length,
+    k200: capRerankHits(many, 'en', 40, 0, 200).length,
+  }),
+)
+
 followRr.configure({ pool: 20 })
 const poolSet = followRr.status()
 followRr.configure({ pool: null })
