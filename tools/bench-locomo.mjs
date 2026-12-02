@@ -231,6 +231,12 @@ const STRIP_Q = String(flag('strip-q', ''))
 const STRIP_RE = STRIP_Q ? new RegExp(STRIP_Q, 'gi') : null
 const DENSE_MODE = flag('dense', '') !== ''
 const DENSE_ALL = flag('dense-all', '') !== ''
+// [0.25.2] 第二遍回执不再截到 K：让 CE 看到整池（产品路是「排全库 → 打分 → 才裁到 k」）。
+const WIDE_FINAL = String(flag('wide-final', '')) === 'on'
+// [0.25.2] 产品口径：memory_search 的真实路是「先给全库排序 → CE 只打前 POOL 条 → 排序 → 才裁到 k」，
+// 而 bench 默认两遍法先裁到 k=20 再打分，天然看不到「词法第 21–24 名被 CE 提上来」这条。
+// --rank-all=on 把第一遍的 k 开到 docs.length、最后再裁到 K，读数才与用户真正看到的一致。
+const RANK_ALL = String(flag('rank-all', '')) === 'on'
 const RESCUE_MAX = Number(flag('rescue-max', NaN))
 const RESCUE_COS = Number(flag('rescue-cos', NaN))
 const RESCUE_COVER = Number(flag('rescue-cover', NaN))
@@ -408,7 +414,8 @@ if (DENSE_MODE) {
   ...(DENSE_QPREFIX !== '' ? { denseQueryPrefix: DENSE_QPREFIX } : {}),
 }
     const __t0 = performance.now()
-    let hits = DENSE_MODE ? await Meow.searchHybrid(qtext(q), docs, SEARCH_OPTS) : Meow.search(qtext(q), docs, SEARCH_OPTS)
+    const FIRST_OPTS = RANK_ALL ? { ...SEARCH_OPTS, k: docs.length } : SEARCH_OPTS
+    let hits = DENSE_MODE ? await Meow.searchHybrid(qtext(q), docs, FIRST_OPTS) : Meow.search(qtext(q), docs, FIRST_OPTS)
     latMs.push(performance.now() - __t0)
     // [rerank 0.21.0 · F56] 两遍法：第一遍取序 → 只把前 RERANK_POOL 条交给真 provider 打分 →
     // 带着分数重跑一次（引擎在尾部 crossRerank 里按批内 min-max 加 `w·top`）。
@@ -416,8 +423,9 @@ if (DENSE_MODE) {
       const pool = hits.slice(0, Math.max(2, Number.isFinite(RPOOL) ? RPOOL : RERANK_POOL))
       const got = await rerankProvider({ query: qtext(q), docs, hits: pool })
       if (got && got.scores && got.scores.size > 0) {
-        const second = { ...SEARCH_OPTS, k: Number.isFinite(RPOOL) ? K : FIRST_K, rerank: true, rerankWeight: got.weight, rerankScores: got.scores, rerankNorm: RERANK_NORM }
+        const second = { ...SEARCH_OPTS, k: RANK_ALL ? docs.length : WIDE_FINAL ? FIRST_K : Number.isFinite(RPOOL) ? K : FIRST_K, rerank: true, rerankWeight: got.weight, rerankScores: got.scores, rerankNorm: RERANK_NORM }
         hits = DENSE_MODE ? await Meow.searchHybrid(qtext(q), docs, second) : Meow.search(qtext(q), docs, second)
+        if (RANK_ALL && hits.length > K) hits = hits.slice(0, K)
       }
     }
     let best = -1
