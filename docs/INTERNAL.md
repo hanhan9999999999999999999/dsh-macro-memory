@@ -18289,3 +18289,59 @@ provider 多收一个 `k`（引擎在调用点把它一起传下来），池取 
 
 - 没改权重、归一化、语言路由与 `rerank:false` 的逐位承诺。
 - k=10 的默认路径刻意不动：h@10 的收益是 0.59pp 的边缘值，代价是把每条召回从 0.22s 抬到 0.44s（中文 0.44s→0.88s）；要更深可以显式把 `rerankPool` 调到 80。
+
+## 9.334 稠密与重排同进程（0.26.5）
+
+### 9.334.1 现象与根因
+
+同时打开稠密召回与交叉编码器重排，进程直接退出：
+
+```
+The requested API version [31] is not available, only API versions [1, 30] are supported in this build.
+Current ORT Version is: 1.30.0
+```
+
+逐层查下来，冲突来自依赖树而不是我们的代码：`@huggingface/transformers@4.3.2` 在
+`node_modules/@huggingface/transformers/node_modules/onnxruntime-node` 里自带一份 **1.30.0**；
+安装树顶层是 **1.31.1**。两份 ORT 共享同一个进程级原生库注册点，**谁先加载谁定版本**：
+
+- 先稠密（transformers 4.3.2 需要 API 31）→ 原生库是 1.30.0 → 重排侧创建 session 时崩；
+- 先重排（1.31.1 提供 API 31）→ 稠密侧要求 31、拿到的也是 31 → 两边都正常。
+
+顺带排掉两个误判：机器上两份 `onnxruntime-node` 的 `package.json` 都是 1.31.1、DLL 也是
+`1.31.1.20261023`，真正的旧库只存在于 transformers 的嵌套目录里；而 `dist/transformers.js`
+是 **web 构建**（wasm 后端），node 侧入口是 `dist/transformers.node.mjs`——用错入口会把
+「API 30 的 wasm」误当成安装树的问题。
+
+### 9.334.2 做法
+
+- `createRerank()` 暴露 `preload()`：内部就是 `ensureRuntime()`，模型没下完/没装 ORT 时返回 `null`，不抛。
+- 插件启动、以及配置热改成「开重排」之后各调一次（`lib/index.js` 的 `warmRerank()`）。
+  启动时即点亮原生库，引擎随后加载稠密通道就只能拿到同一份 API。
+- `tools/bench-locomo.mjs` 增 `MEOW_BENCH_ORT=<path to onnxruntime-node/dist/index.js>`：
+  允许量尺先把安装树那份点亮，否则「稠密 + 重排」这一臂在 bench 里根本跑不起来。
+  未设该变量时逐位不变。
+
+### 9.334.3 读数（LoCoMo 英文 600 题、k=20、`--rank-all=on --rpool=100`、w=0.8）
+
+| 臂 | hit@1 | hit@5 | hit@20 | MRR | recall@20 |
+|---|---|---|---|---|---|
+| 只开重排 | **0.5333** | **0.7983** | **0.9050** | **0.6511** | 0.7780 |
+| 稠密 + 重排 | 0.5250 | 0.7783 | 0.8850 | 0.6344 | 0.7613 |
+
+全量 1,531 题上稠密单独用（`--dense-rescue=on`、hybrid 池 k=100）把 recall@20 抬到 **0.8054**
+（只走词法 0.7681）、hit@100 0.9654；但把前 80 条交给 CE 挑第一时只有 hit@1 0.5356、hit@5 0.8008，
+仍不如只开重排。结论写进 `docs/EVAL-CLAIMS.md`：**修的是「能一起跑」，不是「一起跑更准」**，
+默认仍只走重排。
+
+### 9.334.4 验收
+
+- `probe-rerank` R49：`preload()` 存在、模型缺失时返回 `null` 且不抛；全支 52 条全绿。
+- 手工复现脚本：先 `import onnxruntime-node/dist/index.js`（安装树 1.31.1）→ 再加载
+  `transformers.node.mjs` 跑一次 embedding → 再走 `createRerank().provider()` 打分 →
+  再跑一次 embedding，四步都成功（此前第二步或第三步必崩）。
+
+### 9.334.5 没做的事
+
+- 没升级/降级任何依赖版本，也没动 `package.json` 的 optionalDependencies 口径。
+- 没把稠密做成默认通道：读数不支持，且它需要额外 33MB 模型与 30MB 运行库。

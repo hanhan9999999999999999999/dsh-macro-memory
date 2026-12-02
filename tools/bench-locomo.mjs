@@ -53,6 +53,19 @@ import { tmpdir } from 'node:os'
 const require = createRequire(import.meta.url)
 const here = fileURLToPath(new URL('.', import.meta.url))
 const ENGINE = String(process.env.MEOW_BENCH_ENGINE ?? '').trim() || here + '../vendor/meow-memory/lib/index.js'
+// [0.26.5] 同一进程里既跑稠密（@huggingface/transformers）又跑重排（onnxruntime-node）时，
+// 谁的原生库先进场谁说了算：transformers 自带的嵌套 ORT 若是先加载，重排侧会拿到旧 API 直接崩
+// （`The requested API version [31] is not available … Current ORT Version is: 1.30.0`）。
+// 这里允许显式先把安装树那份 ORT 点亮，再加载引擎。
+const ORT_PRELOAD = String(process.env.MEOW_BENCH_ORT ?? '').trim()
+if (ORT_PRELOAD) {
+  try {
+    await import(pathToFileURL(ORT_PRELOAD).href)
+    console.log(`[ort] 预加载 ${ORT_PRELOAD}`)
+  } catch (e) {
+    console.log(`[ort] 预加载失败 ${e && e.message}`)
+  }
+}
 const Meow = require(ENGINE)
 // [R0 · §4.7] dense 口径标记：bench 走同步 `search`（纯词法），线上走 `searchHybrid`（dense 兜底）。
 // 未就绪时读数必须自己能说清「这是纯词法」，否则读的人会以为量的是线上那条路。

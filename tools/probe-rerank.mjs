@@ -454,5 +454,25 @@ check(
   JSON.stringify({ poolSet: poolSet.pool, poolCleared: poolCleared.pool }),
 )
 
+// [0.26.5] 同一进程里稠密（@huggingface/transformers）和重排各带一份 ONNX Runtime：
+// 嵌套的旧库先进场会让重排侧直接崩（API 31 vs 1.30）。插件的做法是启动时先 `preload()` 把
+// 我们要用的那份点亮。这里钉住：这个口存在、模型缺失时安静返回 null（不许抛）。
+const offRr = createRerank({ enabled: false, modelDir: 'Z:/no-such-model-dir' })
+let preloadThrew = null
+let preloadValue = null
+try {
+  preloadValue = await offRr.preload()
+} catch (err) {
+  preloadThrew = err && err.message ? err.message : String(err)
+}
+check(
+  'R49 预加载口存在：模型缺失时静默返回 null、不抛（稠密与重排同进程可共存的前提）',
+  typeof offRr.preload === 'function' &&
+    typeof followRr.preload === 'function' &&
+    preloadThrew === null &&
+    preloadValue === null,
+  JSON.stringify({ hasPreload: typeof offRr.preload, threw: preloadThrew, value: preloadValue }),
+)
+
 console.log(`\n${fail === 0 ? 'ALL PASS' : 'FAILED'}  probe-rerank：${pass}/${pass + fail}`)
 process.exit(fail === 0 ? 0 : 1)
