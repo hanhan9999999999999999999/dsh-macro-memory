@@ -18345,3 +18345,55 @@ Current ORT Version is: 1.30.0
 
 - 没升级/降级任何依赖版本，也没动 `package.json` 的 optionalDependencies 口径。
 - 没把稠密做成默认通道：读数不支持，且它需要额外 33MB 模型与 30MB 运行库。
+
+## 9.335 量尺的开关也要按值判（0.26.6）
+
+### 9.335.1 现象与两个叠在一起的坑
+
+- **坑一：开关只看「出现过」。** `tools/bench-locomo.mjs` 旧写法是 `const DENSE_MODE = flag('dense', '') !== ''`。`flag()` 对 `--dense=off` 返回字符串 `'off'`，而 `'off' !== ''` 为真——于是「显式关掉稠密」反而是打开。0.26.0 那批「`--dense=on` 与 `--dense=off` 七项逐位相同」的读数，两臂其实跑的是同一臂。
+- **坑二：那个臂里稠密根本没起来。** 0.26.5 之前 bench 固定 `require` 仓库树 `vendor/meow-memory/lib/index.js`；仓库树没有 `@huggingface/transformers` 与模型目录，稠密 `state=off`，七条返回路径里五条都是「安静退回词法」。跑得再多次也只是词法的复读。
+- 判据：日志里有没有 `[dense] warm state=ready`。只看到 `state=off` 或完全没有这行，说明这一臂量的是词法。
+
+### 9.335.2 修法
+
+- 开关按值判（`--dense` / `--dense-all` 同一套）：裸参数或空值算开；`on` 算开；`off` / `0` / `false` / `no` 算关。实现落在 `tools/bench-locomo.mjs` 的 `onOff(name)`。
+- 量尺环境（不动产品代码）：
+  - `$env:MEOW_BENCH_ENGINE='D:/dsh-home/vendor/dsh-macro-memory/vendor/meow-memory/lib/index.js'`
+  - `$env:MEOW_BENCH_ORT='D:/dsh-home/vendor/dsh-macro-memory/node_modules/onnxruntime-node/dist/index.js'`
+  - `$env:DSH_HOME='D:/dsh-home'`，**不设** `MEOW_VEC_MODEL_DIR`——让引擎按自己的候选发现找模型（`<DSH_HOME>/macro-memory/models/bge-small-zh-v1.5`），量的就是用户装完插件的那条路。
+
+### 9.335.3 读数（中文 LoCoMo `3e3d9aa70c59`、k=20、`--rerank=off`、剔 cat5）
+
+| 口径 | hit@1 | hit@3 | hit@5 | hit@10 | hit@20 | MRR | recall@20 | p50 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 纯词法 · 全量 1,531 | 0.3605 | 0.5611 | 0.6506 | 0.7577 | 0.8191 | 0.4876 | 0.6975 | 5.49ms |
+| 开稠密 · 全量 1,531 | **0.4233** | **0.6244** | **0.6982** | **0.7877** | **0.8498** | **0.5448** | **0.7166** | 13.07ms |
+| 纯词法 · 前 300 | 0.3567 | 0.5433 | 0.6433 | 0.7400 | 0.8033 | 0.4777 | 0.6824 | 5.59ms |
+| 开稠密 · 前 300 | **0.4267** | **0.5867** | **0.6700** | **0.7733** | **0.8433** | **0.5343** | **0.7074** | 12.33ms |
+
+分型（全量）：cat1 0.2242→0.3416、cat2 0.4688→0.5406、cat3 0.1798→0.2135、cat4 0.3841→0.4281。跳过 9 题（evidence 的 dia_id 不在 turnsOf 的 docs 里）。
+
+### 9.335.4 环境事实：中文 CE 在这台机器上没跑
+
+- `D:/dsh-home/macro-memory/models/bge-reranker-base` 只有 `config.json` / `tokenizer.json` / `tokenizer_config.json`，缺 `model_quantized.onnx` → `modelReady() === false`。
+- `startCjkRuntime()` 的 `cjkModelDir` 解析到 `C:/Users/Administrator/AppData/Local/dsh-macro-memory/models/bge-reranker-base`（同样不存在），于是中文问句 `pickRerankLang()` 返回 `none`、`status().lastSkip === 'cjk'`、`cjkSkipped` 计数 +1。
+- 这不是静默降级：`rerankDegradeNote()` 会在回执里明说「中文重排模型没装」并给出去处。要中文 CE：把完整的 bge-reranker-base（约 279 MB）放进 `memoryHome/models/bge-reranker-base`，或设 `DSH_RERANK_CJK_MODEL_DIR`。
+- 英文侧 `ms-marco-minilm-l12-v2` 目录完整（`model_quantized.onnx` 34MB），英文问句照常走 CE。
+
+### 9.335.5 复核命令
+
+```powershell
+$env:DSH_HOME='D:/dsh-home'
+$env:MEOW_BENCH_ENGINE='D:/dsh-home/vendor/dsh-macro-memory/vendor/meow-memory/lib/index.js'
+$env:MEOW_BENCH_ORT='D:/dsh-home/vendor/dsh-macro-memory/node_modules/onnxruntime-node/dist/index.js'
+# 稠密臂
+node tools/bench-locomo.mjs --data=_bench/locomo/locomo10_zh.json --k=20 --rerank=off --dense
+# 对照臂（去掉 --dense；显式写 --dense=off 也一样）
+node tools/bench-locomo.mjs --data=_bench/locomo/locomo10_zh.json --k=20 --rerank=off
+```
+
+### 9.335.6 没做的事
+
+- 没改产品默认：稠密本来就是「模型在就自动用」，这次只是把它量清楚、写进文档；英文侧仍不默认开 `denseAll`（同开读数略降）。
+- 没为中文重排补模型下载：`bge-reranker-base` 仍按「用户自己放」的约定，缺了就在回执里说明。
+- 没动 `--dense-fuse` / `--dense-rescue` 的语义，它们的行为在这一版里逐位不变。

@@ -254,8 +254,16 @@ const SOFTCTX = Number(flag('softctx', 0))
 // 让 query 落回真正承载语义的那几个词。参数是正则源串，空 = 不剥（默认，逐位不变）。
 const STRIP_Q = String(flag('strip-q', ''))
 const STRIP_RE = STRIP_Q ? new RegExp(STRIP_Q, 'gi') : null
-const DENSE_MODE = flag('dense', '') !== ''
-const DENSE_ALL = flag('dense-all', '') !== ''
+// [0.26.6] 开关不能只看「出现过」：`--dense=off` 以前也算真（`'' !== 'off'`），于是「显式关掉」
+// 反而打开了稠密，读数看着像「关掉也一模一样」。这里按值判，on/空值才算开，off/0/false/no 算关。
+const onOff = (name) => {
+  const v = flag(name, '')
+  if (v === true) return true
+  const s = String(v).trim().toLowerCase()
+  return s !== '' && s !== 'off' && s !== '0' && s !== 'false' && s !== 'no'
+}
+const DENSE_MODE = onOff('dense')
+const DENSE_ALL = onOff('dense-all')
 // [0.25.2] 第二遍回执不再截到 K：让 CE 看到整池（产品路是「排全库 → 打分 → 才裁到 k」）。
 const WIDE_FINAL = String(flag('wide-final', '')) === 'on'
 // [0.25.2] 产品口径：memory_search 的真实路是「先给全库排序 → CE 只打前 POOL 条 → 排序 → 才裁到 k」，

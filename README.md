@@ -8,7 +8,7 @@
 
 ![version](https://img.shields.io/npm/v/macro-memory?color=3BAEF0) ![license](https://img.shields.io/npm/l/macro-memory?color=2BD9C3) ![node](https://img.shields.io/badge/node-%E2%89%A524-0B1B2B) ![mcp](https://img.shields.io/badge/MCP-2025--06--18-3BAEF0) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2BD9C3)
 
-当前版本 **0.26.5**。每一版的改动、读数与回滚记在 [CHANGELOG](docs/CHANGELOG.md)。
+当前版本 **0.26.6**。每一版的改动、读数与回滚记在 [CHANGELOG](docs/CHANGELOG.md)。
 
 ![宏记忆](docs/images/hero.png)
 
@@ -177,10 +177,12 @@ LoCoMo 免费部分，k=20：
 | 语言 | 配置 | hit@1 | hit@20 | MRR |
 | --- | --- | --- | --- | --- |
 | 中文 | 纯词法 | 0.3605 | 0.8191 | 0.4876 |
+| 中文 | + 语义召回（稠密，无重排） | **0.4233** | **0.8498** | **0.5448** |
 | 中文 | + cross-encoder（k=20 打 80 条） | **0.4886** | **0.8687** | **0.6025** |
 | 英文 | + cross-encoder（k=20 打 80 条） | **0.5317** | **0.9033** | **0.6534** |
 
 - 重排默认开：`k=10` 打 40 条候选分（中文约 440 ms、英文约 220 ms），`k=20` 自动加深到 80 条（中文约 880 ms、英文约 440 ms），`k≥25` 打满 100 条。自己在设置里写过 `rerankPool` / `rerankCjkPool` 就按你的值来，不再自动加深。`rerank: false` 可整体关闭；缺模型或缺依赖时自动退回纯词法，并在回执中说明。
+- 语义召回（稠密向量）随模型就位自动生效：中文向量模型在 `memoryHome/models/bge-small-zh-v1.5`（约 48 MB）时，中文问句会把稠密结果并进候选池。全量 1,531 题、只跑检索的口径下 hit@1 **0.3605 → 0.4233**、hit@20 0.8191 → 0.8498，代价 p50 5.5 → 13.1 ms。没装模型或缺 `@huggingface/transformers` 时静默退回词法，回执会说是哪一环没就绪；`MEOW_DENSE=0` 可整体关掉。
 - 查询分解（`multiQuery`）0.26.0 起默认 `conservative`：双焦点问句切开后各查一遍，只在原榜之后追加，20 题样本命中率 0.900 → 1.000，p50 增加 0.78 ms；`multiQuery: "off"` 可回退。
 - 自建 gold 146 条（含 106 条干扰）：照抄 1.000 / 换说法 1.000 / 时间锚 0.889 / 误伤 0。
 
@@ -208,13 +210,13 @@ LoCoMo 免费部分，k=20：
 
 **开销多大？** 每轮固定约 0.4K token，检索 2.9 ms。开启重排（默认）时，每次 `memory_search` 另对候选打分：`k=10` 约 40 条（英文约 220 ms、中文约 440 ms），`k=20` 自动加深到 80 条，`k≥25` 打满 100 条（约 1.1 s）。中文模型一对约 11 ms、英文约 5.5 ms。`rerank: false` 可关闭。`onnxruntime-node` 为可选依赖，装不上则少一层精排，检索与写入照常。
 
-**中文搜得动吗？** 词法层采用二元组分词，能接住同词复现，接不住完全换说法；后者由 cross-encoder 补足。中文模型为 `bge-reranker-base`（量化 279 MB，不自动下载，放到 `~/.cache/dsh-macro-memory/models/bge-reranker-base` 或设 `DSH_RERANK_CJK_MODEL_DIR`），英文为 `ms-marco-MiniLM-L-12-v2`（33 MB，按需下载）。中文 LoCoMo 1,531 题 hit@1 由 0.3605 提升到 0.4886。
+**中文搜得动吗？** 词法层采用二元组分词，能接住同词复现，接不住完全换说法。换说法有两层补足：**语义召回**（`bge-small-zh-v1.5`，48 MB，放在 `memoryHome/models/bge-small-zh-v1.5` 即自动生效）把中文 LoCoMo hit@1 从 0.3605 抬到 0.4233；**cross-encoder**（`bge-reranker-base`，量化 279 MB，不自动下载，放到 `memoryHome/models/bge-reranker-base` 或设 `DSH_RERANK_CJK_MODEL_DIR`）再抬到 0.4886。两层互相独立，缺哪层就少哪层，回执会说明原因；两层都不在时按纯词法排序，检索与写入照常。
 
 **会不会记脏？** 写入有层级与项目约束；重复条目合并，被取代的标 stale 但不删除；体检面板覆盖上述十类问题。
 
 **会不会与其他记忆插件冲突？** 它接管记忆面：旧工具名与旧插件名不进入宿主，8 个工具的单行说明均 ≤200 字。
 
-**稠密检索和重排能一起开吗？** 能。两者各自带一份 ONNX Runtime，此前同时打开会因加载顺序不同而报 `requested API version [31]`；现在插件启动时先点亮自己要用的那份，两个通道可以共存。读数上仍建议只开重排：同一批 600 题，稠密与重排同开 hit@1 是 0.5250、只开重排是 0.5333。稠密更适合「没有装重排模型、但装了 33 MB 向量模型」的机器，它把候选池的召回率从 76.8% 抬到 80.5%。
+**稠密检索和重排能一起开吗？** 能。两者各自带一份 ONNX Runtime，此前同时打开会因加载顺序不同而报 `requested API version [31]`；现在插件启动时先点亮自己要用的那份，两个通道可以共存。英文侧仍建议只开重排：同一批 600 题，稠密与重排同开 hit@1 是 0.5250、只开重排是 0.5333。中文侧相反——稠密单独就把 hit@1 从 0.3605 抬到 0.4233（全量 1,531 题、无重排），所以装好中文向量模型就让它开着；重排模型（中文要 `bge-reranker-base`）再叠上去才有额外收益。
 
 **数据在哪？** 本地 SQLite，不上传、不联网，位置见[安装](#安装)。
 
@@ -226,7 +228,7 @@ LoCoMo 免费部分，k=20：
 
 | 项 | 当前 |
 | --- | --- |
-| 版本 | 0.26.5 |
+| 版本 | 0.26.6 |
 | 自证规模 | **107 支自检 / 5,590 条可执行断言** |
 | 手册 | 1,280 字符 |
 | 工具 schema | 8 个，合计 15,245 B |

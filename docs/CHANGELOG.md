@@ -3,6 +3,20 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.26.6 里程碑** · 量尺自己的开关也得准：`--dense=off` 以前反而打开稠密，「中文稠密没用」这条结论是空比
+>
+> **一、问题。** `tools/bench-locomo.mjs` 判断开关只看「参数出现过没有」（`flag('dense', '') !== ''`），而 `'off' !== ''` 为真——传 `--dense=off` 反而打开了稠密，所谓「on 与 off 两臂」其实是同一臂。第二件事叠在上面：0.26.5 之前 bench 固定加载仓库树 `vendor/meow-memory`，那棵树没有 `@huggingface/transformers`，稠密连加载都失败、静默退回词法。两条合起来，把「中文叠加稠密与不叠加逐位相同」写成了 EVAL 结论（0.26.0 那一行）。
+>
+> **二、做法。** 开关改成按值判：`on`、裸参数或空值算开，`off/0/false/no` 算关（`--dense-all` 同规则）。量尺本身改用安装树引擎并预加载 ONNX（0.26.5 开的两个口 `MEOW_BENCH_ENGINE` / `MEOW_BENCH_ORT`），模型交给引擎自己的候选发现，不设 `MEOW_VEC_MODEL_DIR`——量的就是用户装完插件后的那条路。
+>
+> **三、读数（同一台机器、同一份中文 LoCoMo、只跑检索 `--rerank=off`）。** 全量 1,531 题、k=20：纯词法 **0.3605 / 0.5611 / 0.6506 / 0.7577 / 0.8191**、MRR 0.4876、recall@20 0.6975；开启稠密 **0.4233 / 0.6244 / 0.6982 / 0.7877 / 0.8498**、MRR 0.5448、recall@20 0.7166——hit@1 **+6.28pp**、hit@3 +6.33pp、hit@5 +4.76pp、hit@10 +3.00pp、hit@20 +3.07pp，四类分型全线上涨（cat1 0.2242→0.3416、cat2 0.4688→0.5406、cat3 0.1798→0.2135、cat4 0.3841→0.4281），代价是 p50 5.49ms → 13.07ms。前 300 题同口径是 0.3567 → 0.4267（+7.00pp），与全量同向。结论：中文语义召回一直是有效的，只是没被量到；英文侧此前「稠密与重排同开略降」的读数不受影响（那一臂的 dense 是真的在跑）。
+>
+> **四、顺带说清的两件事。** ①中文 cross-encoder 在这台机器上一次都没跑：`bge-reranker-base` 目录只有 config 与 tokenizer、没有 `model_quantized.onnx`，语言门按设计跳过并在回执里说明「中文重排模型没装」——不是静默降级，这条作为环境事实记进 EVAL。②`--dense=off` 这个坑对所有用 bench 复核历史读数的人都成立，0.26.0 那行已标勘误，复核命令一并换了。
+>
+> **五、验收。** `check-all` 107 支 / 5,590 条断言全绿；`docs/EVAL-CLAIMS.md` 新增两行（勘误 + 环境事实），README 的 LoCoMo 表与两条常见问题补上语义召回这一层。
+
+---
+
 > **0.26.5 里程碑** · 稠密检索与重排不再互斥：同时打开时整个进程会因 ONNX Runtime 版本打架而崩
 >
 > **一、问题。** 稠密召回（`@huggingface/transformers` + ONNX）和交叉编码器重排（`onnxruntime-node`）是两个各自能用的能力，同时打开就直接退出：`The requested API version [31] is not available, only API versions [1, 30] are supported in this build. Current ORT Version is: 1.30.0`。根因不在我们的代码里——`@huggingface/transformers@4.3.2` 自带一份嵌套的 `onnxruntime-node@1.30.0`，而进程里的 ONNX 原生库**谁先进场谁说了算**：先跑稠密，重排侧就拿到旧 API 直接崩；反过来先跑重排，稠密侧能正常工作。用户看到的是「开了两个功能，插件不干活了」，日志里只有一行 ORT 版本号。
