@@ -1224,6 +1224,13 @@ const DAY = 86400000
 
 export const HYGIENE_META = {
   dup: { label: '疑似重复', hint: '两条记忆几乎在说同一件事，留着会各写一半、互相打脸' },
+  // [0.26.8] 与 dup 是两把尺子：dup 量「逐字相近」（稀有词签名 Jaccard ≥0.86），
+  // 这一条量「一条的整段正文原样躺在另一条里」——同一件事写了三版、后两版只共享前一段时，
+  // 逐字相似度常常只有三四成，dup 看不见，但读的人会连着读到三份。
+  contain: {
+    label: '同题旧账',
+    hint: '一条的整段正文原样包含在另一条里（同层、较短一条 ≥60 字）：0.26.7 起新写入会自动换代，这些是更早写下的旧账；同项目同版本的可以合并，跨项目或版本号不同的当初就是刻意分开的，别动',
+  },
   // [macro-fusion 0.26.2] 跨工作区副本：同一个 uid 同时躺在两个工作区库里，内容逐字相同。
   // 它不是「两条记忆该合并」——它们是同一份被复制过去的（换过库位置、导入过、拷过目录）。
   // 照着「疑似重复」去归档任何一条，另一边那个工作区的检索就直接空了，而这边看起来「整理干净了」。
@@ -1518,6 +1525,110 @@ export function* auditHygieneSteps({ nodes, edges, nodeIds = null, tokensById = 
   }
   mark('dup-count')
 
+  // [0.26.8] 同题旧账：一条的整段正文原样躺在另一条里。
+  // 为什么必须在面板上单列一类：0.26.7 让写侧的「旧版被新版整段包含」就地换代，但那只管新写入；
+  // 更早的库没人回补，而这类账在「疑似重复」里是看不见的——dup 量的是稀有词签名 Jaccard（≥0.86），
+  // 同一件事写成 178 / 491 / 1,116 字三版时，后两版只共享开头，签名相似度掉到三四成。
+  // 真库实测（2,225 条 active）：195 对、冗余 51,683 字，其中 192 对就是「新版以旧版开头」。
+  //
+  // 候选直接复用上面那张共享签名表：整段被包含必然共享大量稀有词，不必再 O(n²) 扫一遍。
+  // 采样上限与 dup 同源（每个词最多进 60 条倒排）；判据与写侧同源：同层、较短一条 ≥60 字。
+  const CONTAIN_MIN = 60
+  const stripOf = (s) => String(s || '').replace(/\s+/g, '')
+  const containPairs = []
+  const containSeen = new Set()
+  for (const key of shared.keys()) {
+    const ia = Math.floor(key / base)
+    const ib = key - ia * base
+    const na = memories[ia]
+    const nb = memories[ib]
+    if (!na || !nb || na.level !== nb.level) continue
+    if (na.status !== 'active' || nb.status !== 'active') continue
+    const ca = stripOf(na.content)
+    const cb = stripOf(nb.content)
+    if (ca.length < CONTAIN_MIN || cb.length < CONTAIN_MIN) continue
+    const [s, l, ns, nl] = ca.length <= cb.length ? [ca, cb, na, nb] : [cb, ca, nb, na]
+    if (!l.includes(s)) continue
+    const pk = ns.id < nl.id ? `${ns.id}\u0000${nl.id}` : `${nl.id}\u0000${ns.id}`
+    if (containSeen.has(pk)) continue
+    containSeen.add(pk)
+    containPairs.push({ s: ns, l: nl, short: s.length, long: l.length })
+    if ((++slice & 1023) === 0) yield 'contain'
+  }
+  mark('contain')
+  // 上面的签名候选有一个方向性盲点：同一件事的三版里，**更长的那版**签名会被后补的尾巴占满
+  // （尾巴里的词在库里更稀有），于是一页都不与短版重叠——短版整段躺在它里面，候选却没生成。
+  // 真库 195 对里有 192 对是「新版以旧版开头」，所以再按首 32 / 末 32 字建一张锚点表：
+  // 首字锚抓「追加在后」，末字锚抓「补在前面」，两边都是 O(n) 建表 + 组内比对。
+  // 中间插入的情形仍靠签名候选（尾巴没把签名占满时）；两处都没命中的，等下次写入再换代也不迟。
+  const anchors = new Map()
+  const addAnchor = (k, i) => {
+    let arr = anchors.get(k)
+    if (!arr) anchors.set(k, (arr = []))
+    if (arr.length < 60) arr.push(i)
+  }
+  for (let i = 0; i < memories.length; i++) {
+    const n = memories[i]
+    if (n.status !== 'active') continue
+    const t = stripOf(n.content)
+    if (t.length < CONTAIN_MIN) continue
+    addAnchor(`h\u0000${t.slice(0, 32)}`, i)
+    addAnchor(`t\u0000${t.slice(-32)}`, i)
+    if ((++slice & 2047) === 0) yield 'contain'
+  }
+  for (const ids of anchors.values()) {
+    for (let x = 0; x < ids.length; x++) {
+      for (let y = x + 1; y < ids.length; y++) {
+        const na = memories[ids[x]]
+        const nb = memories[ids[y]]
+        if (!na || !nb || na.level !== nb.level) continue
+        if (na.status !== 'active' || nb.status !== 'active') continue
+        const ca = stripOf(na.content)
+        const cb = stripOf(nb.content)
+        if (ca.length < CONTAIN_MIN || cb.length < CONTAIN_MIN) continue
+        const [s, l, ns, nl] = ca.length <= cb.length ? [ca, cb, na, nb] : [cb, ca, nb, na]
+        if (!l.includes(s)) continue
+        const pk = ns.id < nl.id ? `${ns.id}\u0000${nl.id}` : `${nl.id}\u0000${ns.id}`
+        if (containSeen.has(pk)) continue
+        containSeen.add(pk)
+        containPairs.push({ s: ns, l: nl, short: s.length, long: l.length })
+      }
+    }
+    if ((++slice & 511) === 0) yield 'contain'
+  }
+  mark('contain-anchor')
+  // 处置方向按写侧的判据分三档：同项目同版本才是「可以合并」；跨项目 / 版本号不同当初就是
+  // 刻意分开的（版本沿革各存一条是 0.19.0 的既定行为），照面板去合并等于合并两次不同的事。
+  const semverOf = (t) => {
+    const out = new Set()
+    for (const m of String(t || '').matchAll(/\b\d+\.\d+\.\d+\b/g)) out.add(m[0])
+    return out
+  }
+  const versionClash = (a, b) => {
+    const va = semverOf(a)
+    const vb = semverOf(b)
+    if (!va.size || !vb.size) return false
+    for (const v of va) if (!vb.has(v)) return true
+    for (const v of vb) if (!va.has(v)) return true
+    return false
+  }
+  for (const p of containPairs) {
+    p.same = String(p.s.project || '') === String(p.l.project || '')
+    p.clash = versionClash(p.s.content, p.l.content)
+  }
+  containPairs.sort((a, b) => b.short - a.short)
+  const contain = containPairs.slice(0, HY_MAX).map((p) => ({
+    id: p.s.id,
+    label: p.s.label,
+    ws: p.s.wsTitle,
+    level: p.s.level,
+    other: p.l.id,
+    otherLabel: p.l.label,
+    short: p.short,
+    long: p.long,
+    why: p.same && !p.clash ? 'mergeable' : p.same ? 'version' : 'project',
+  }))
+
   const dupPairs = []
   for (const key of exact) {
     const ia = Math.floor(key / base)
@@ -1799,10 +1910,11 @@ export function* auditHygieneSteps({ nodes, edges, nodeIds = null, tokensById = 
       ]
     : []
 
-  const items = { dup, mirror, oversize, stale, unread, thin, orphan, selfecho, unused, inflate, plainkw }
+  const items = { dup, contain, mirror, oversize, stale, unread, thin, orphan, selfecho, unused, inflate, plainkw }
   // 计数用「全部命中」，列表只留前 HY_MAX 条：payload 有上限，数字不失真。
   const full = {
     dup: dupOnly.length,
+    contain: containPairs.length,
     mirror: mirrorPairs.length,
     oversize: oversizeAll.length,
     stale: staleTotal,

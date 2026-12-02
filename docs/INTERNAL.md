@@ -18449,3 +18449,67 @@ node tools/bench-locomo.mjs --data=_bench/locomo/locomo10_zh.json --k=20 --reran
 - 没有回补历史：库里那 195 对没自动合并。写侧只拦新的，旧的留给用户按 `hygiene` 的「疑似重复」逐条处理——自动改历史库的风险远大于收益。
 - 没有改 `similarity` 的阈值：0.8 对逐字重复仍然合适，换尺子会让「同一件事」和「同一段话」两件事混在一起。
 - 没有做语义级同题识别（embedding 相似度）：那需要稠密通道常开，代价是 p50 5.5ms → 13.1ms，且会开始合并「说的是同一件事但措辞完全不同」的条目，误伤面太大。
+
+## 9.337 同题旧账：体检看得见「整段包含」，才谈得上处理（0.26.8）
+
+### 9.337.1 现象
+
+0.26.7 的回执里写了一句「历史库不回补，旧账走 hygiene 的『疑似重复』」。这句话当时是空的：体检面板里根本看不见这类旧账。
+
+对着真库（`D:\document\DSH Memory Macro-Regulation System\.dsh-meow\memory.db`，非 archived 2,758 条）量：
+
+| 层 | 短条 | 长条 | 关系 |
+| --- | --- | --- | --- |
+| project | 178 字 | 784 字 | 前 178 字原样相同，后面接了两段尾巴 |
+| lesson | 300 字 | 1,116 字 | 同上 |
+| project | 539 字 | 1,113 字 | 同上 |
+| lesson | 1,381 字 | 4,841 字 | 同上 |
+
+统计口径：同层、去掉空白后较短一条 ≥ 60 字、`long.includes(short)`。结果 **195 对 / 冗余正文 51,683 字**，其中 192 对是前缀包含，195 对全部落在长文的前 200 字内。只看 `active` 的 2,145 条：**183 对 / 47,766 字**。
+
+### 9.337.2 根因
+
+体检的「疑似重复」用的是稀有词签名 Jaccard ≥ 0.86（`vendor/dsh-memory-nebula/lib/host/graph.js` 的 `hyJaccardAtLeast`，倒排后 `POST_CAP = 60`）。它擅长抓「同一段话改了几个字」，抓不到「旧版整段原样出现在新版里」——短版的词被长版后补的正文稀释，相似度掉到三四成，正好落在阈值下面。
+
+两类关系是正交的：`dup` 量的是**改写**，`contain` 量的是**叠加**。调低阈值会把「同话题不同事」也拉进来，是不可逆的误合并风险，所以不调阈值，另立一类。
+
+### 9.337.3 做法
+
+判据四条：同层、两条都 `active`、去掉空白后较短一条 ≥ `CONTAIN_MIN`(60) 字、`long.includes(short)`。
+
+候选走两路：
+
+1. 复用 `dup` 已经建好的稀有词倒排（`shared` 表）——中间插入的情形靠它；
+2. 补一张首尾锚点表：首 32 字 `h\u0000…`、末 32 字 `t\u0000…`，每组最多 60 条，组内两两比对。
+
+第二路不是优化，是修盲点：长版越写越长时，它的签名会被后补的尾巴占满（尾巴的词更稀有），与短版零重叠——实测 6 个节点时只走签名只生成 3 对，补锚点后 6 对。
+
+每对按「能不能合并」分三档：`mergeable`（同项目且版本号不冲突）、`version`（长条又写进了另一个版本号）、`project`（跨项目）。面板只列清单与建议，**不改库**。
+
+`why=version` 只在长条另写一版时出现：短条的版本号必然也在长条里，比的是两边版本号集合。真库 20 对，不是漏判。
+
+### 9.337.4 读数
+
+真库 2,758 个节点跑完整一轮体检 **289 ms**（`contain` 扫描本身不建新索引）。
+
+counts：`dup 55 / contain 183 / oversize 82 / stale 15 / unread 1523 / orphan 2758 / unused 440`。
+
+交叉验证：独立脚本 `E:\Temp\contain-brute.mjs` 对 2,145 条 active 逐对枚举，得 **183 对 / mergeable 26 / version 20 / project 137**，与引擎 `counts.contain` **逐位一致**。
+
+### 9.337.5 边界
+
+跨层不算；短于 60 字不算（一句话本来就该重复出现）；非 active 不算（stale/archived 是老账）；版本号冲突的只标不并。面板不自动合并：合并会把旧正文推进留底表，属不可逆动作。
+
+### 9.337.6 验收
+
+`tools/probe-hygiene.mjs` 22 → 28 条（H1 改「十二类」，新增 P0 与 H23–H27：同项目 / 跨项目 / 版本冲突 / 跨层与短文本 / 计数口径）。`tools/probe-words.mjs` 的 `HY_KINDS` 10 → 11。107 支自检 / 5,611 条断言。
+
+加一个类目会连锁打红六处硬编码字面量，按这个清单改：`tools/criteria.mjs` 的判据 label 与 `ok` 里的 `HYGIENE_KINDS`、同文件的 `good` 样板字符串、`verify.mjs` 的 `kinds.length === 10` 与 `enums.length === 10`、`verify.mjs` 读 `probe-fusion.mjs` 后 `includes` 的那份字面量。漏一处就是「断言数回退」。
+
+### 9.337.7 顺带修的 CI：本地全绿看不见「仓库里没有」
+
+同一天查 GitHub Actions：三平台 node 24 每次 push 都红，失败步骤固定在第 7 步「不需要宿主的那批自检」，7 支探针 0.1 秒就 exit=1。
+
+原因是 `.gitignore` 挡着 `/vendor/schemastery/` 与 `/vendor/cosmokit/`——注释当时写「第三方 npm 包的本地镜像，VENDOR.json 里没登记」，实际两者都登记在 `vendor/VENDOR.json` 里，而 `vendor/meow-memory/lib/index.js` 用相对路径 `../../../vendor/schemastery/lib/index.mjs` 直接 import。本地这两个目录在（`npm i --no-save` 装的），仓库里没有，所以只在 CI 上 `ERR_MODULE_NOT_FOUND`。
+
+修法：把这 33 个文件 / 184,656 B 入库，`.gitignore` 的注释改成「相对 import 的 vendored 依赖必须入库」。在 `2645688` 的快照里复现：补目录前 5/12 通过，补上后 12/12、32.5s——因果同一条。

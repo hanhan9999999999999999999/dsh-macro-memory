@@ -190,7 +190,11 @@ const TOOL_BUDGET = { memory_search: 7960 }
 // 归档哪边会空）与一个 mirror 分支（印两个工作区名 + 两行 id），`HY_NAME` 多一条。
 // **schema 合计 25,156 B 没动**（≤ 25,200），也就是没多一个参数；`kind` 枚举仍是十类。
 // 按老规矩只给实测值留 ~1%（132,400）。
-const LITERAL_CEIL = 132400
+// 132,400 → 134,600（0.26.8）：实测 133,230（+830）。涨的全部在 nebula 的 `memory_admin` 一侧：
+// 体检多一类 `contain`——`HYGIENE_META` 多一条元信息、render 多一段「这一对是跨项目还是版本沿革」的
+// 分档说明与两行 id、`NAME` 多一条中文名。**schema 合计 25,166 B**（≤ 25,200），多出来的就是
+// `kind` 枚举里那个 `'contain'`，没多参数。按老规矩只给实测值留 ~1%（134,600）。
+const LITERAL_CEIL = 134600
 
 
 let failures = 0

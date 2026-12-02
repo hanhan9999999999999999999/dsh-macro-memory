@@ -533,13 +533,13 @@ export function apply(ctx) {
     ctx.tools.register({
       name: 'nebula_hygiene',
       description:
-        '记忆体检：把十类失效模式查出来给你——疑似重复、该更新了、关系是凑的、超重、没人读过、孤立、关键词自证、召回过没人读、写得多收得少、关键词夹泛词。只诊断不改任何记忆；要不要合并、删掉、补连接由你或主人决定。',
+        '记忆体检：把十一类失效模式查出来给你——疑似重复、同题旧账、该更新了、关系是凑的、超重、没人读过、孤立、关键词自证、召回过没人读、写得多收得少、关键词夹泛词。只诊断不改任何记忆；要不要合并、删掉、补连接由你或主人决定。',
       parameters: {
         type: 'object',
         properties: {
           kind: {
             type: 'string',
-            enum: ['dup', 'stale', 'thin', 'oversize', 'unread', 'orphan', 'selfecho', 'unused', 'inflate', 'plainkw'],
+            enum: ['dup', 'contain', 'stale', 'thin', 'oversize', 'unread', 'orphan', 'selfecho', 'unused', 'inflate', 'plainkw'],
             description: '只看某一类；不传就返回全部概览。',
           },
           limit: { type: 'number', description: '每类最多列多少条，默认 6。' },
@@ -561,6 +561,7 @@ export function apply(ctx) {
         const limit = pLim.value
         const NAME = {
           dup: '疑似重复',
+          contain: '同题旧账',
           mirror: '跨工作区副本',
           stale: '该更新了',
           thin: '关系是凑的',
@@ -594,7 +595,18 @@ export function apply(ctx) {
           if (k === 'mirror' && n > 0) {
             lines.push('（同一个 id 在两个工作区库里各存一份、内容逐字相同——是同一份被复制过去，不是两条该合并的记忆。别在这边归档：归档这边，另一边那个工作区的检索会直接空掉；要收就收重复的那一边。）')
           }
+          // [0.26.8] 同题旧账：处置方向跟着 why 走，不能一律「合并」。
+          if (k === 'contain' && n > 0) {
+            lines.push('（一条的整段正文原样包含在另一条里。标「可合并」的是同项目同版本，按 id 合并；标「版本不同」「跨项目」的是当初就该各存一条的，别动——合并了两边都少一份。）')
+          }
           for (const it of arr.slice(0, printed)) {
+            if (k === 'contain') {
+              const why = it.why === 'mergeable' ? '可合并' : it.why === 'version' ? '版本不同' : '跨项目'
+              lines.push(`- [${it.level || ''}] 短 ${String(it.short)} 字 ⊂ 长 ${String(it.long)} 字 · ${why}｜${cut(it.label || '', 30)} → ${cut(it.otherLabel || '', 30)}`)
+              lines.push(`  A: ${it.id}`)
+              lines.push(`  B: ${it.other}`)
+              continue
+            }
             if (k === 'plainkw' && Array.isArray(it.words)) {
               const ws = it.words.map((w) => `${String(w.k)}(${String(Math.round(Number(w.rate) * 100))}%)`).join('、')
               lines.push(`- [${it.level || ''}] ${cut(it.label || '', 40)} · ${ws}（${String(it.n)}/${String(it.kws)} 个词没区分力）`)

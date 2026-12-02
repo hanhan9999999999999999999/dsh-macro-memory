@@ -5282,8 +5282,8 @@ check(
     {
       const r = await runAdmin({ action: 'hygiene', kind: 'dups' })
       check(
-        'AU1 体检的 kind 给错：挡住并列出六个键，一次都不问星图（不许打成「这一类是 0」）',
-        r.error.includes('只认 dup / stale / thin / oversize / unread / orphan') &&
+        'AU1 体检的 kind 给错：挡住并列出十一个键，一次都不问星图（不许打成「这一类是 0」）',
+        r.error.includes('只认 dup / contain / stale / thin / oversize / unread / orphan') &&
           r.error.includes('给的是「dups」') &&
           r.error.includes('这次体检没有跑') &&
           !r.error.includes('记忆体检：共') &&

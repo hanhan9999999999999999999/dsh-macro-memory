@@ -3972,7 +3972,7 @@ const neutral = optLines.some((l) => l.includes('cwd: neutralCwd') || /cwd:\s*st
       const kinds = m ? m[1].split(',').map((x) => x.trim().replace(/['"\s]/g, '')).filter(Boolean) : []
       const e = adminSrcHy.match(/kind: \{ type: 'string', enum: \[([^\]]*)\]/)
       const enums = e ? e[1].split(',').map((x) => x.trim().replace(/['"\s]/g, '')).filter(Boolean) : []
-      const refs = /kind: \{ type: 'string', enum: HYGIENE_KINDS/.test(adminSrcHy); return kinds.length === 10 && (refs || (enums.length === 10 && kinds.join(',') === enums.join(',')))
+      const refs = /kind: \{ type: 'string', enum: HYGIENE_KINDS/.test(adminSrcHy); return kinds.length === 11 && (refs || (enums.length === 11 && kinds.join(',') === enums.join(',')))
     })(),
     'whitelist-sync',
   )
@@ -4841,7 +4841,7 @@ const neutral = optLines.some((l) => l.includes('cwd: neutralCwd') || /cwd:\s*st
   const fusionSrc64 = readFileSync(join(root, 'tools', 'probe-fusion.mjs'), 'utf8')
   check(
     'hyg: 体检的类别按白名单守，不认识的当场说清「没跑」',
-    adminSrc64.includes("const HYGIENE_KINDS = ['dup', 'stale', 'thin', 'oversize', 'unread', 'orphan', 'selfecho', 'unused', 'inflate', 'plainkw']") &&
+    adminSrc64.includes("const HYGIENE_KINDS = ['dup', 'contain', 'stale', 'thin', 'oversize', 'unread', 'orphan', 'selfecho', 'unused', 'inflate', 'plainkw']") &&
       /function guardHygiene\(args\)/.test(adminSrc64) &&
       /const name = raw\.trim\(\)\.toLowerCase\(\)/.test(adminSrc64) &&
       adminSrc64.includes('if (!HYGIENE_KINDS.includes(name)) {') &&
@@ -6512,13 +6512,13 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   //   单项 7,800 → 7,960（实测 7,877）、整字面量 127,000 → 128,700（实测 127,472）；合计线不动。
   // 0.20.0·F55 收口：整字面量 128,700 → 130,300（实测 129,019）；schema 两条线**不动**
   //   （25,112 ≤ 25,200、7,877 ≤ 7,960）——涨的是回执说明文字，没多一个参数。
-  // 0.26.2：130,300 → 132,400（实测 131,081）。涨的是 nebula 体检拆出「跨工作区副本」
+  // 0.26.8：132,400 → 134,600（实测 133,230）。涨的是体检新增第十一类 contain 的枚举与文案
   //   的 render 分支与抬头说明；schema 合计 25,156 ≤ 25,200 没动，`kind` 枚举仍十类。
   check(
-    '脚本: 体积判据量的是 schema（25,200 + 单项 7,960），整字面量另有粗胖线 132,400',
+    '脚本: 体积判据量的是 schema（25,200 + 单项 7,960），整字面量另有粗胖线 134,600',
     probeSrc.includes('const BUDGET_BYTES = 25200') &&
       probeSrc.includes('const TOOL_BUDGET = { memory_search: 7960 }') &&
-      probeSrc.includes('const LITERAL_CEIL = 132400') &&
+      probeSrc.includes('const LITERAL_CEIL = 134600') &&
       probeSrc.includes('ok(sum <= BUDGET_BYTES') &&
       probeSrc.includes("'体积：单项 schema ' + name + ' 没有膨胀'"),
   )

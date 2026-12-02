@@ -69,10 +69,10 @@ function audit(nodes, edges = []) {
 // 0.26.2：mirror（跨工作区副本）进元数据表——它是「同一份被复制过去」，处置与
 // 「疑似重复」相反，hint 必须说清这件事，不能只给一句标签。
 check(
-  'H1 体检十一类都有 label 与 hint，且五新类的 hint 要说清「为什么这是病」（不是一句标签）',
-  Object.keys(hy.HYGIENE_META).length === 11 &&
+  'H1 体检十二类都有 label 与 hint，且六新类的 hint 要说清「为什么这是病」（不是一句标签）',
+  Object.keys(hy.HYGIENE_META).length === 12 &&
     ['dup', 'stale', 'thin', 'oversize', 'unread', 'orphan'].every((k) => hy.HYGIENE_META[k]?.hint.length > 10) &&
-    ['mirror', 'selfecho', 'unused', 'inflate', 'plainkw'].every((k) => hy.HYGIENE_META[k]?.label.length > 0 && hy.HYGIENE_META[k]?.hint.length > 30),
+    ['contain', 'mirror', 'selfecho', 'unused', 'inflate', 'plainkw'].every((k) => hy.HYGIENE_META[k]?.label.length > 0 && hy.HYGIENE_META[k]?.hint.length > 30),
   Object.keys(hy.HYGIENE_META).length + ' 类',
 )
 
@@ -263,6 +263,51 @@ check(
   'H22 元信息：plainkw 有中文名，hint 说清「为什么这是病」（泛词占额度，不是一句标签）',
   (hy.HYGIENE_META.plainkw?.label ?? '').length > 0 && (hy.HYGIENE_META.plainkw?.hint ?? '').length > 30,
   hy.HYGIENE_META.plainkw?.label ?? 'missing',
+)
+
+// ── 10. 同题旧账（contain）：一条的整段正文原样躺在另一条里 ────────────────────────
+// 与 dup 是两把尺子：同一件事写成三版时逐字相似度掉到三四成，dup（稀有词签名 0.86）看不见，
+// 但读的人会连着读到三份。0.26.7 起写侧会就地换代，这些是更早的旧账，只能在面板上列出来。
+const CORE = '同题旧账这一条要能查出来：一条的整段正文原样包含在另一条里，两边的字面相似度却不高的那种情形也要能查出来，否则旧账永远没人处理。'
+const TAILTEXT = '后面这段是后来补的，补完之后旧版就整段躺在里面了，而两条的逐字相似度只有三成多一点——dup 那一类看不见它。'
+const longBody = CORE + TAILTEXT
+check('P0 语料够长（去掉空白 ≥60 字，否则会被 CONTAIN_MIN 挡下）', CORE.replace(/\s+/g, '').length >= 60, String(CORE.replace(/\s+/g, '').length))
+const cShort = { ...node('c-short', 'fact', ['旧账'], CORE), project: '同题' }
+const cLong = { ...node('c-long', 'fact', ['旧账'], longBody), project: '同题' }
+const cProj = { ...node('c-proj', 'fact', ['旧账'], longBody), project: '别的项目' }
+const cVerShort = { ...node('c-ver-a', 'fact', ['旧账'], `0.18.0 的旧版：${CORE}`), project: '同题' }
+// 版本冲突只在「长的那条又写进了另一个版本号」时才出现：短的那条的版本号必然也在长的里面，
+// 不额外提一版就永远同版本——这也是真库里 `why=version` 很少的原因（不是漏判）。
+const cVerLong = { ...node('c-ver-b', 'fact', ['旧账'], `0.18.0 的旧版：${CORE}${TAILTEXT}后来升到 0.19.0 了。`), project: '同题' }
+const cCrossLevel = node('c-level', 'lesson', ['旧账'], longBody)
+const cTiny = { ...node('c-tiny', 'fact', ['旧账'], '太短的一条。'), project: '同题' }
+const containR = audit([cShort, cLong, cProj, cVerShort, cVerLong, cCrossLevel, cTiny, { ...node('c-tiny-host', 'fact', ['旧账'], `前缀${'太短的一条。'}后缀${TAILTEXT}`), project: '同题' }])
+const cPair = (containR.items.contain || []).find((x) => x.id === 'c-short' && x.other === 'c-long')
+check(
+  'H23 整段包含能查出来：短条 ≥60 字、同层同项目 → 一对，why=mergeable',
+  cPair !== undefined && cPair.why === 'mergeable' && cPair.short === CORE.replace(/\s+/g, '').length,
+  JSON.stringify(cPair ?? null),
+)
+check(
+  'H24 跨项目不报「可合并」：标注 why=project（当初就各存一条，照面板合并会少一份）',
+  (containR.items.contain || []).some((x) => x.id === 'c-short' && x.other === 'c-proj' && x.why === 'project'),
+  JSON.stringify((containR.items.contain || []).filter((x) => x.other === 'c-proj').map((x) => x.why)),
+)
+check(
+  'H25 版本号不同标 why=version（版本沿革各存一条是既定行为，不能当重复合并）',
+  (containR.items.contain || []).some((x) => x.id === 'c-ver-a' && x.other === 'c-ver-b' && x.why === 'version'),
+  JSON.stringify((containR.items.contain || []).filter((x) => x.other === 'c-ver-b').map((x) => x.why)),
+)
+check(
+  'H26 跨层不算（同层才比）· 短于 60 字不算：两类假阳都挡住',
+  !(containR.items.contain || []).some((x) => x.other === 'c-level') &&
+    !(containR.items.contain || []).some((x) => x.id === 'c-tiny' || x.other === 'c-tiny' || x.other === 'c-tiny-host'),
+  `${String(containR.counts.contain)} 对 / 列出 ${String(containR.items.contain.length)}`,
+)
+check(
+  'H27 计数用全量、列表只留前 40 条：counts.contain 与 items 条数是两本账，不能混',
+  typeof containR.counts.contain === 'number' && containR.counts.contain >= containR.items.contain.length,
+  `${String(containR.counts.contain)} vs ${String(containR.items.contain.length)}`,
 )
 
 console.log('')
