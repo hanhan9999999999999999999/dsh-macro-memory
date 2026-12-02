@@ -33,6 +33,7 @@ import { spawnSync } from 'node:child_process'
 import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { isNativeCrash } from './native-crash.mjs'
 
 const version = (() => {
   try {
@@ -270,46 +271,63 @@ const runTmp = mkdtempSync(join(tmpdir(), 'macro-run-'))
 const newCwd = () => mkdtempSync(join(tmpdir(), 'macro-cwd-'))
 const t0 = Date.now()
 
-/** 跑一支：预算、超时、断言条数、耗时都按传入的基线算（收敛轮会传刚写盘的新基线）。 */
+/**
+ * 跑一支：预算、超时、断言条数、耗时都按传入的基线算（收敛轮会传刚写盘的新基线）。
+ *
+ * 0.26.9 起：原生崩溃重跑一次。
+ * 病根不在代码——同一支单跑连做两次都全绿，全批跑时偶发 0xC0000005（node:sqlite /
+ * WASM 在机器忙的时候死一次）。以前这一死就记一支假红，`--update-baselines` 还会跳过它、
+ * 保留旧账，发版验收先花半小时怀疑自己。现在只对崩溃码重跑一次（见 tools/native-crash.mjs），
+ * 第二次的日志单独存一份（`*.try2.log`），第一次的码写进输出——**重试不是修复**，
+ * 所以它必须留名，不能悄悄变绿。
+ */
 const measure = (file, what, bl) => {
-  const outFile = join(home, `${file.replace(/[\\/]/g, '_')}.log`)
-  const errFile = join(home, `${file.replace(/[\\/]/g, '_')}.err.log`)
-  const fd = openSync(outFile, 'w')
-  const fdErr = openSync(errFile, 'w')
-  const stepCwd = newCwd()
-  const budget = budgetFor(bl, file)
-  const started = Date.now()
-  const run = spawnSync(process.execPath, [join(root, file)], {
-    cwd: stepCwd,
-    // 关键：不用 'pipe'（沙箱下 EPERM）；stdout 与 stderr 各一个文件 fd。
-    // 0.6.68 修：两者共用同一个 fd 时，子进程的 stderr（引擎告警、`[macro-memory]` 日志）
-    // 会把 stdout 的断言行从中间撕开，`countPass` 收尾数出来就少几条——每跑一次少 3~4 条，
-    // 于是「断言数回退」这支钟一直在晃，`--update-baselines` 记进去的还是个抖动的数。
-    stdio: ['ignore', fd, fdErr],
-    // TEMP / TMP 指到本轮专属的根：探针各自 mkdtemp 出来的目录就全落在那儿（见 runTmp）
-    env: { ...process.env, TEMP: runTmp, TMP: runTmp },
-    windowsHide: true,
-    // 超过预算直接杀掉：宁可给一条「超时」的红，也不要让整条验收命令停在那里
-    timeout: budget,
-    killSignal: 'SIGKILL',
-  })
-  closeSync(fdErr)
-  closeSync(fd)
-  // 这一支的 cwd 用完就删：留下东西就是下一支的污染源（见 newCwd 上面那段）。
-  try { rmSync(stepCwd, { recursive: true, force: true, maxRetries: 1, retryDelay: 10 }) } catch {}
-  const ms = Date.now() - started
-  const output = readFileSync(outFile, 'utf8')
-  const errText = readFileSync(errFile, 'utf8')
-  // spawnSync 被 timeout 杀掉时 status 为 null、error.code 为 ETIMEDOUT
-  const timedOut = run.error?.code === 'ETIMEDOUT' || (run.signal !== null && run.signal !== undefined)
-  const failed = run.status !== 0 && !timedOut
-  const pass = countPass(output)
-  const base = bl.counts?.[file]
-  const lastMs = bl.ms?.[file]
-  // 被杀掉的那次耗时不参与漂移判定：它只是「至少这么久」，不是真实用时
-  const slow =
-    !timedOut && Number.isInteger(lastMs) && lastMs > 0 && ms >= SLOW_FLOOR_MS && ms > lastMs * SLOW_FACTOR
-  return { file, what, ok: !failed && !timedOut, code: run.status, ms, pass, base, budget, timedOut, lastMs, slow, output, errText }
+  const once = (attempt) => {
+    const suffix = attempt > 1 ? `.try${attempt}` : ''
+    const outFile = join(home, `${file.replace(/[\\/]/g, '_')}${suffix}.log`)
+    const errFile = join(home, `${file.replace(/[\\/]/g, '_')}${suffix}.err.log`)
+    const fd = openSync(outFile, 'w')
+    const fdErr = openSync(errFile, 'w')
+    const stepCwd = newCwd()
+    const budget = budgetFor(bl, file)
+    const started = Date.now()
+    const run = spawnSync(process.execPath, [join(root, file)], {
+      cwd: stepCwd,
+      // 关键：不用 'pipe'（沙箱下 EPERM）；stdout 与 stderr 各一个文件 fd。
+      // 0.6.68 修：两者共用同一个 fd 时，子进程的 stderr（引擎告警、`[macro-memory]` 日志）
+      // 会把 stdout 的断言行从中间撕开，`countPass` 收尾数出来就少几条——每跑一次少 3~4 条，
+      // 于是「断言数回退」这支钟一直在晃，`--update-baselines` 记进去的还是个抖动的数。
+      stdio: ['ignore', fd, fdErr],
+      // TEMP / TMP 指到本轮专属的根：探针各自 mkdtemp 出来的目录就全落在那儿（见 runTmp）
+      env: { ...process.env, TEMP: runTmp, TMP: runTmp },
+      windowsHide: true,
+      // 超过预算直接杀掉：宁可给一条「超时」的红，也不要让整条验收命令停在那里
+      timeout: budget,
+      killSignal: 'SIGKILL',
+    })
+    closeSync(fdErr)
+    closeSync(fd)
+    // 这一支的 cwd 用完就删：留下东西就是下一支的污染源（见 newCwd 上面那段）。
+    try { rmSync(stepCwd, { recursive: true, force: true, maxRetries: 1, retryDelay: 10 }) } catch {}
+    const ms = Date.now() - started
+    const output = readFileSync(outFile, 'utf8')
+    const errText = readFileSync(errFile, 'utf8')
+    // spawnSync 被 timeout 杀掉时 status 为 null、error.code 为 ETIMEDOUT
+    const timedOut = run.error?.code === 'ETIMEDOUT' || (run.signal !== null && run.signal !== undefined)
+    const failed = run.status !== 0 && !timedOut
+    const pass = countPass(output)
+    const base = bl.counts?.[file]
+    const lastMs = bl.ms?.[file]
+    // 被杀掉的那次耗时不参与漂移判定：它只是「至少这么久」，不是真实用时
+    const slow =
+      !timedOut && Number.isInteger(lastMs) && lastMs > 0 && ms >= SLOW_FLOOR_MS && ms > lastMs * SLOW_FACTOR
+    return { file, what, ok: !failed && !timedOut, code: run.status, ms, pass, base, budget, timedOut, lastMs, slow, output, errText }
+  }
+  const first = once(1)
+  // 超时不重跑（预算是墙，重跑只会再撞一次）；普通 FAIL 也不重跑（那是代码真红）
+  if (first.ok || first.timedOut || !isNativeCrash(first.code)) return first
+  const second = once(2)
+  return { ...second, retried: true, firstCode: first.code, firstMs: first.ms, retryPassed: second.ok }
 }
 
 /**
@@ -317,7 +335,7 @@ const measure = (file, what, bl) => {
  * 抽成函数是因为收敛轮要把刚重跑的那几支再打一遍——同一份格式，两处不许各写一套。
  */
 const showStep = (r) => {
-  const { file, what, ms, pass, base, budget, timedOut, lastMs, slow, output, errText } = r
+  const { file, what, ms, pass, base, budget, timedOut, lastMs, slow, output, errText, retried, firstCode, firstMs } = r
   const failed = !r.ok && !timedOut
   const mark = timedOut ? '⏱' : failed ? '✗' : '✓'
   const secs = (ms / 1000).toFixed(1)
@@ -336,6 +354,13 @@ const showStep = (r) => {
   if (slow)
     say(
       `    ~ 比基线慢 ${(ms / lastMs).toFixed(1)} 倍（上次 ${(lastMs / 1000).toFixed(1)}s，这次 ${secs}s）——不判红，先看是不是机器忙`,
+    )
+  // 重试不是修复：第一次怎么死的、重跑后是否活过来，都得写出来，否则「重试」就成了掩盖
+  if (retried)
+    say(
+      `    ↻ 第一次死于原生崩溃（exit ${firstCode}，${(firstMs / 1000).toFixed(1)}s），重跑一次${
+        r.ok ? '后通过' : '仍崩'
+      }——第一次的日志留在 *.log，重跑的留在 *.try2.log`,
     )
   if (failed || (timedOut && verbose) || verbose) {
     const lines = output.trimEnd().split('\n')
@@ -361,6 +386,7 @@ let grown = results.filter((r) => r.base !== undefined && r.pass > r.base)
 const unreported = results.filter((r) => r.base === undefined && r.pass > 0)
 const timedOutSteps = results.filter((r) => r.timedOut)
 const slowSteps = results.filter((r) => r.slow)
+const retriedSteps = results.filter((r) => r.retried)
 
 const versionBefore = baselines.version
 
@@ -477,6 +503,7 @@ if (json) {
         regressed: regressed.map((r) => ({ file: r.file, from: r.base, to: r.pass })),
         grown: grown.map((r) => ({ file: r.file, from: r.base, to: r.pass })),
         timedOut: timedOutSteps.map((r) => ({ file: r.file, budgetMs: r.budget, ms: r.ms })),
+        retried: retriedSteps.map((r) => ({ file: r.file, firstCode: r.firstCode, ok: r.ok, pass: r.pass })),
         slow: slowSteps.map((r) => ({ file: r.file, lastMs: r.lastMs, ms: r.ms, ratio: Number((r.ms / r.lastMs).toFixed(2)) })),
         seconds: Number(secs),
         steps: results.map((r) => ({
@@ -489,6 +516,8 @@ if (json) {
           slow: r.slow,
           pass: r.pass,
           baseline: r.base ?? null,
+          retried: r.retried ?? false,
+          firstCode: r.firstCode ?? null,
         })),
 
       },
@@ -517,6 +546,12 @@ if (json) {
   }
   if (unreported.length > 0) {
     console.log(`基线里还没记：${unreported.map((r) => r.file).join('，')}（跑 --update-baselines 记账）`)
+  }
+  if (retriedSteps.length > 0) {
+    console.log(`原生崩溃重跑 ${retriedSteps.length} 支：`)
+    for (const r of retriedSteps)
+      console.log(`  ↻ ${r.file}  exit ${r.firstCode} → ${r.ok ? `重跑通过（${r.pass} 条）` : '重跑仍崩'}`)
+    console.log('  说明：这是环境性的偶发崩溃（同机单跑通常绿），重试只把假红挡掉；要查真因就按 *.log 那一份看死在哪一行。')
   }
   if (timedOutSteps.length > 0) {
     console.log(`超时被杀 ${timedOutSteps.length} 支：${timedOutSteps.map((r) => `${r.file}（>${Math.round(r.budget / 1000)}s）`).join('，')}`)

@@ -16,6 +16,10 @@
  *   C12 旧仓库名仍能解析（改名后 301；这条是 PLAN §16 第 2 条要求的）
  *   C13 ci.yml 的 --only 名单里每个名字都能在 check-all 的 STEPS 里找到（改名后不许静默跑空集）
  *   C14 YAML 形状：没有 tab、没有行尾空格、缩进是 2 的倍数
+ *   C15 原生崩溃码认得出（0xC0000005 / 0xC00000FD / 0xC0000409），普通退出码不认
+ *   C16 check-all 只对原生崩溃重跑，且最多一次（once(1) → once(2)，没有 once(3)）
+ *   C17 超时与普通 FAIL 不进入重跑（预算是墙、真红不许被拖成假绿）
+ *   C18 重跑必须留名：输出点名第一次的码，第二次的日志单独一份
  *
  * 诚实说明：这一支是**静态判据**——它证「文件里该有的都在」，证不了「GitHub 上跑得过」。
  * 第一次 push 之后的真实运行记录才算数（与 build-sea 那次同样的教训：静态判据证材料对）。
@@ -25,6 +29,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { root } from './_root.mjs'
+import { NATIVE_CRASH_CODES, isNativeCrash } from './native-crash.mjs'
 
 let pass = 0
 let fail = 0
@@ -181,6 +186,44 @@ for (const [file, text] of [['ci.yml', ci], ['release.yml', rel]]) {
   })
 }
 check('C14 YAML 形状：没有 tab、没有行尾空格、缩进是 2 的倍数', shape.length === 0, shape.slice(0, 3).join(' · ') || '干净')
+
+// C15 崩溃码的行为（不是抄常量，是真调函数）
+const crashYes = [3221225477, 3221225725, 3221226505, -1073741819, 0xc0000409]
+const crashNo = [0, 1, 2, 127, 3221225478, null, undefined, 'SIGKILL']
+const yesOk = crashYes.every((c) => isNativeCrash(c) === true)
+const noOk = crashNo.every((c) => isNativeCrash(c) === false)
+check(
+  'C15 原生崩溃码认得出，普通退出码不认',
+  yesOk && noOk && NATIVE_CRASH_CODES.length === 3,
+  `认：0xC0000005/0xC00000FD/0xC0000409（含 int32 负数）· 不认：0/1/127/null/undefined/signal`,
+)
+
+// C16 只对崩溃重跑、最多一次
+check(
+  'C16 check-all 只对原生崩溃重跑，且最多一次',
+  /const first = once\(1\)/.test(checkAllSrc) &&
+    /!isNativeCrash\(first\.code\)\) return first/.test(checkAllSrc) &&
+    /const second = once\(2\)/.test(checkAllSrc) &&
+    !/once\(3\)/.test(checkAllSrc),
+  'once(1) → 命中崩溃码 → once(2)',
+)
+
+// C17 超时与普通 FAIL 都不重跑
+check(
+  'C17 超时与普通 FAIL 不进入重跑（预算是墙、真红不许被拖成假绿）',
+  /if \(first\.ok \|\| first\.timedOut \|\| !isNativeCrash\(first\.code\)\) return first/.test(checkAllSrc),
+  '三个出口都在 isNativeCrash 之前',
+)
+
+// C18 重跑留名
+check(
+  'C18 重跑必须留名：输出点名第一次的码，第二次日志单独一份',
+  checkAllSrc.includes('↻ 第一次死于原生崩溃') &&
+    checkAllSrc.includes('.try${attempt}') &&
+    checkAllSrc.includes('retriedSteps') &&
+    checkAllSrc.includes('原生崩溃重跑'),
+  '汇总段 + 单支行 + *.try2.log',
+)
 
 console.log('')
 if (fail === 0) {
