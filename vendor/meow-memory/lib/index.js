@@ -9791,6 +9791,42 @@ function applyMerge(db, level, merged, asked) {
 //   印完整 id：多 26 个字符，换来「这个 id 一定指得回那一条」。
 //   注：这段注释故意放在 factory 外面——tools/probe-toolsize.mjs 量的「schema」
 //   包含 output 对象里的 render 实现，注释写在里面会把体积算进去（多 746 B）。
+// [macro-fusion 0.26.7] 同题换代：两段正文去掉空白后互相整段包含，就是同一件事的旧版与新版。
+// 为什么需要它：写侧去重用的是 similarity ≥ 0.8 的「逐字重复度」，而真库里最脏的一类恰恰是
+//   「同一句开头、越写越长」——178 字 → 491 字 → 1,116 字，重复度只有三四成，判定不成重复，
+//   于是同一件事在库里留下三份 active，检索时并排出现、注入时各占一份预算，读的人以为有三条证据。
+//   真库实测（主工作区 2,225 条 active）：整段包含的成对条目 195 对、冗余正文 51,683 字。
+// 判据尽量窄：同层 + 同项目 + 版本号相同 + 较短的一段 ≥ 60 字（防止「0.2.31」这种短标签包含进一切）。
+const CONTAIN_MIN = 60;
+const stripWs = (s) => String(s ?? "").replace(/\s+/g, "");
+function containmentUpgrade(existing, asked) {
+  const next = stripWs(asked.content);
+  if (next.length < CONTAIN_MIN) return null;
+  const projNext = typeof asked.project === "string" && asked.project.trim() ? asked.project.trim() : null;
+  for (const r of existing) {
+    const projOld = typeof r.project === "string" && r.project.trim() ? r.project.trim() : null;
+    if (projOld !== projNext) continue;
+    if (versionsDiffer(r.content, asked.content)) continue;
+    if (stripWs(r.content).length < CONTAIN_MIN) continue;
+    const old = stripWs(r.content);
+    if (next === old) continue;
+    if (next.includes(old)) {
+      return {
+        row: r,
+        grow: true,
+        note: `同题换代：这次的内容把已有条目（旧 ${String(r.content ?? "").length} 字）整段包含进去了，就地换成新的 ${asked.content.length} 字，没新开一条。`,
+      };
+    }
+    if (old.includes(next)) {
+      return {
+        row: r,
+        grow: false,
+        note: `已有更全的同题条目（${String(r.content ?? "").length} 字），这次给的 ${asked.content.length} 字整段被它包含——按「短版不覆盖长版」保留原文，只并了关键词。要压短就先 memory_read 再 memory_update(overwrite: true)。`,
+      };
+    }
+  }
+  return null;
+}
 function rememberTool(dir) {
   return {
     name: "memory_remember",
@@ -9928,6 +9964,31 @@ function rememberTool(dir) {
           ...after?.project ? { project: after.project } : {},
           dropped,
           note: noteOf(mergeNote)
+        };
+      }
+      const contained = containmentUpgrade(existing, { content, project, subcategory, goal, corrected, importance, keywords, overwrite });
+      if (contained) {
+        const mergeNote = applyMerge(db, level, contained.row, {
+          content,
+          project,
+          subcategory,
+          goal,
+          corrected,
+          importance,
+          keywords,
+          overwrite: contained.grow ? true : overwrite
+        });
+        markWritten(workspace, source_session ?? "unknown", [contained.row.id], dir);
+        const afterC = db.findById(contained.row.id)?.row;
+        return {
+          ok: true,
+          id: contained.row.id,
+          level,
+          merged: true,
+          keywords: afterC?.keywords ?? contained.row.keywords,
+          ...afterC?.project ? { project: afterC.project } : {},
+          dropped,
+          note: noteOf([contained.note, mergeNote].filter((s) => s.length > 0).join("\n"))
         };
       }
       const row = db.insert({

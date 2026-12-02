@@ -280,6 +280,49 @@ const stateB = await call('memory_update', { id: stateA.id, content: '交付态�
 check('M14e 阴性对照：`0.2.135 交付态`这种快照更新仍就地改（只有「版本标记」才触发保护）',
   stateB.ok === true && stateB.id === stateA.id, `${String(stateB.id ?? '').slice(0, 8)} / ${stateB.id === stateA.id}`)
 
+// ── M15–M18：同题换代（0.26.7）──────────────────────────────────────────
+// 为什么单独一段：去重尺子是「逐字重复度 ≥ 0.8」，可同一件事的旧版与新版往往只共享开头——
+// 178 字 → 491 字 → 1,116 字，重复度掉到三四成，于是同一件事留下三份 active。
+// 这段只量「整段包含」这一种关系，以及三条不该动的边界（跨版本号、跨项目、谁更长）。
+const CORE = '台账脚本每天 03:10 跑一次，先扫 pending 队列再把结果写回 dream_log，失败重试两次；扫到的行按 id 升序处理，坏了的第一时间记一笔。'
+const TAIL =
+  '补充：扫描时按 id 升序，遇到 status 为 stale 的行先跳过；写回前比对 content 的哈希，哈希相同就不写，避免制造假的更新时间；重试间隔 2 秒、8 秒，三次都失败就记 incident-ledger 并把该行标成 notReady；早上第一件事是看 incident-ledger 有没有新增，再看 dream_log 的尾部三行。'
+const GROWN = `${CORE}${TAIL}`
+check('M15 语料前提：短版是长版的整段前缀', GROWN.startsWith(CORE) && CORE.length >= 60, `${CORE.length} → ${GROWN.length} 字`)
+const m15Level = 'lesson'
+const countOf = (level) => V.getDb(workspace, '.dsh-meow').list(level, { status: 'active' }).length
+const beforeGrow = countOf(m15Level)
+const g1 = await call('memory_remember', { content: CORE, level: m15Level, keywords: ['台账', '重试'], importance: 2, project: '台账项目' })
+const g2 = await call('memory_remember', { content: GROWN, level: m15Level, keywords: ['哈希'], importance: 2, project: '台账项目' })
+check('M15 旧版整段被新版包含时走「同题换代」而不是新开一条', g2.merged === true && g2.id === g1.id, `${g1.id?.slice(0, 8)} → ${g2.id?.slice(0, 8)}`)
+check('M15b 就地换成新正文（长版整段进来，不是只并了关键词）', row(g2.id)?.content === GROWN, `${String(row(g2.id)?.content ?? '').length} 字`)
+check('M15c 条目数只 +1（首写那一条；换代没有再加一行）', countOf(m15Level) === beforeGrow + 1, `${beforeGrow} → ${countOf(m15Level)}`)
+check('M15d 回执说清这是换代（不是「已写入」）、并给出旧短版字数', String(g2.note ?? '').includes('同题换代') && String(g2.note ?? '').includes(`${CORE.length} 字`), flat(g2.note).slice(0, 150))
+check('M15e 换代前的旧正文进了留底表（reason=merge-overwrite）', revRows(g1.id).some((r) => r.content === CORE && r.reason === 'merge-overwrite'), `${revRows(g1.id).length} 版`)
+// 反方向：先长后短 —— 短版不许把长版压回去
+const beforeShort = countOf('rules')
+const r1 = await call('memory_remember', { content: GROWN, level: 'rules', keywords: ['台账'], importance: 2, project: '台账项目' })
+const r2 = await call('memory_remember', { content: CORE, level: 'rules', keywords: ['重试'], importance: 2, project: '台账项目' })
+check('M16 短版命中「已有更全版本」时不新开一条', r2.merged === true && r2.id === r1.id, `${r1.id?.slice(0, 8)} → ${r2.id?.slice(0, 8)}`)
+check('M16b 长版正文原样保留（短版没把细节压掉）', row(r2.id)?.content === GROWN, `${String(row(r2.id)?.content ?? '').length} 字`)
+check('M16c 回执明说按「短版不覆盖长版」处理，并给出压短的正路', String(r2.note ?? '').includes('短版不覆盖长版') && String(r2.note ?? '').includes('memory_update'), flat(r2.note).slice(0, 150))
+check('M16d 条目数只 +1（第二个项目那一条也不重复）', countOf('rules') === beforeShort + 1, `${beforeShort} → ${countOf('rules')}`)
+// 边界一：两边版本号不同 → 各存一条（历史版本不覆写，即便整段包含）
+const VSHORT = '版本 0.18.0 的台账脚本：每天 03:10 扫 pending 队列，失败重试两次。'
+const VLONG = `${VSHORT}补充：版本 0.19.0 起改成按哈希比对写回，重试间隔 2 秒、8 秒，三次失败记 incident-ledger 并标 notReady，早上先看账本尾部三行再决定要不要补跑。`
+const beforeV = countOf('fact')
+const v1 = await call('memory_remember', { content: VSHORT, level: 'fact', keywords: ['版本', '台账'], importance: 2, project: '版本项目' })
+const v2 = await call('memory_remember', { content: VLONG, level: 'fact', keywords: ['哈希'], importance: 2, project: '版本项目' })
+check('M17 阴性对照：版本号不同时即便整段包含也不换代（历史版本另存一条）', v2.merged === false && v2.id !== v1.id, `${v1.id?.slice(0, 8)} / ${v2.id?.slice(0, 8)}`)
+check('M17b 两条正文各自原样在库里（新版没被并进旧版）', V.getDb(workspace, '.dsh-meow').list('fact', { status: 'active' }).some((r) => r.content === VLONG), '')
+check('M17c 条目数 +2（两条都新开）', countOf('fact') === beforeV + 2, `${beforeV} → ${countOf('fact')}`)
+// 边界二：不同项目 → 不换代（同名脚本在两个项目里各说各的）
+const beforeX = countOf('topic')
+const x1 = await call('memory_remember', { content: CORE, level: 'topic', keywords: ['台账'], importance: 2, project: '甲台账' })
+const x2 = await call('memory_remember', { content: GROWN, level: 'topic', keywords: ['哈希'], importance: 2, project: '乙台账' })
+check('M18 阴性对照：跨项目的整段包含不换代（各项目各存一条）', x2.merged === false && x2.id !== x1.id, `${x1.id?.slice(0, 8)} / ${x2.id?.slice(0, 8)}`)
+check('M18b 条目数 +2，两条都在', countOf('topic') === beforeX + 2, `${beforeX} → ${countOf('topic')}`)
+
 for (const dir of [home, stubDir]) {
   try {
     rmSync(dir, { recursive: true, force: true })

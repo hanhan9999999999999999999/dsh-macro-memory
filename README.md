@@ -8,7 +8,7 @@
 
 ![version](https://img.shields.io/npm/v/macro-memory?color=3BAEF0) ![license](https://img.shields.io/npm/l/macro-memory?color=2BD9C3) ![node](https://img.shields.io/badge/node-%E2%89%A524-0B1B2B) ![mcp](https://img.shields.io/badge/MCP-2025--06--18-3BAEF0) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2BD9C3)
 
-当前版本 **0.26.6**。每一版的改动、读数与回滚记在 [CHANGELOG](docs/CHANGELOG.md)。
+当前版本 **0.26.7**。每一版的改动、读数与回滚记在 [CHANGELOG](docs/CHANGELOG.md)。
 
 ![宏记忆](docs/images/hero.png)
 
@@ -64,7 +64,7 @@
 
 | 工具 | 用途 |
 | --- | --- |
-| `memory_remember` | 记一条：内容、层级、项目、关键词、重要度。相近条目自动合并，被顶掉的标 stale 并留「已被取代」 |
+| `memory_remember` | 记一条：内容、层级、项目、关键词、重要度。逐字重复自动合并；同一件事的旧版被新版整段包含时就地换代（旧正文留底），被包含则保留更全的那条 |
 | `memory_search` | 检索：本地打分 + 星图扩散。`mode=graph` 只看关联，`bridge` 找强相关未读，`similar` 找相似条目 |
 | `memory_read` | 读全文并带出邻居（`neighbors=0` 可关）；给预算时只砍邻居，正文不截断 |
 | `memory_update` | 改内容 / 状态 / 关键词。`patch` 改一句，`append` 补一段，`restore` 退回上一版 |
@@ -170,7 +170,7 @@ npx -y macro-memory trust "/你的/项目目录"
 | 检索延迟 | **2.9 ms**（p50） | 1,200 条库，Windows 11 本机 |
 | 冷启动首问 | **3.2 s** | 真库 2,660 条，含建表 0.4 s |
 | 批量写入 | **29 ms / 2,000 条** | 事务包裹（逐条写入为 64 s） |
-| 自检规模 | **107 支 / 5,590 条断言** | `node tools/check-all.mjs` |
+| 自检规模 | **107 支 / 5,605 条断言** | `node tools/check-all.mjs` |
 
 LoCoMo 免费部分，k=20：
 
@@ -194,7 +194,7 @@ LoCoMo 免费部分，k=20：
 - **体检**：面板检查重复、该更新、凑数、超重、没人读、孤立、自证、召回没读、写多收少、泛词十类，另把「同一份记忆被复制进另一个工作区」单列一类，不混进重复。
 - **降级**：模型缺失、依赖缺失、图损坏、库损坏都退回词法并说明原因，不抛错、不留半截状态。
 - **隐私**：其他 agent 的 `private` 条目不会进入检索候选池，`memory_read` 也读不到，回执会说明这是他人的 private 记忆。
-- **自证**：107 支探针、5,590 条可执行断言；每条判据都验证过「能被打红」，断言数下降即判红。
+- **自证**：107 支探针、5,605 条可执行断言；每条判据都验证过「能被打红」，断言数下降即判红。
 
 ## 边界与口径
 
@@ -212,7 +212,7 @@ LoCoMo 免费部分，k=20：
 
 **中文搜得动吗？** 词法层采用二元组分词，能接住同词复现，接不住完全换说法。换说法有两层补足：**语义召回**（`bge-small-zh-v1.5`，48 MB，放在 `memoryHome/models/bge-small-zh-v1.5` 即自动生效）把中文 LoCoMo hit@1 从 0.3605 抬到 0.4233；**cross-encoder**（`bge-reranker-base`，量化 279 MB，不自动下载，放到 `memoryHome/models/bge-reranker-base` 或设 `DSH_RERANK_CJK_MODEL_DIR`）再抬到 0.4886。两层互相独立，缺哪层就少哪层，回执会说明原因；两层都不在时按纯词法排序，检索与写入照常。
 
-**会不会记脏？** 写入有层级与项目约束；重复条目合并，被取代的标 stale 但不删除；体检面板覆盖上述十类问题。
+**会不会记脏？** 写入有层级与项目约束；逐字重复合并，同一件事的旧版被新版整段包含时不再另存一条（旧正文进留底表，被取代的标 stale 但不删除）；体检面板覆盖上述十类问题。
 
 **会不会与其他记忆插件冲突？** 它接管记忆面：旧工具名与旧插件名不进入宿主，8 个工具的单行说明均 ≤200 字。
 
@@ -228,8 +228,8 @@ LoCoMo 免费部分，k=20：
 
 | 项 | 当前 |
 | --- | --- |
-| 版本 | 0.26.6 |
-| 自证规模 | **107 支自检 / 5,590 条可执行断言** |
+| 版本 | 0.26.7 |
+| 自证规模 | **107 支自检 / 5,605 条可执行断言** |
 | 手册 | 1,280 字符 |
 | 工具 schema | 8 个，合计 15,245 B |
 | 检索 | 2.9 ms（p50，1,200 条库） |
