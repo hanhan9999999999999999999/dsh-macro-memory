@@ -109,12 +109,24 @@ const DENSE_QPREFIX = String(flag('dense-qprefix', ''))
 // 第二遍用 `k=K` 输出——这样 `--rpool=100` 量的才是「重排 100 条候选、只留 20 条」，
 // 而不是旧行为（第一遍就只有 K 条，rerank 永远只看得到 20 条）。
 const RPOOL = Number(flag('rpool', NaN))
+// [0.26.4] provider 侧打分池（不是 `--rerank-pool`：那是「喂进去几条」，
+// 这两个才是「真正打几条的 CE 分」）。0 与缺省同义：吃满引擎给的上限。
+const RERANK_CFG_POOL = Number(flag('rerank-cfg-pool', NaN))
+const RERANK_CFG_CJK_POOL = Number(flag('rerank-cfg-cjk-pool', NaN))
 let rerankProvider = null
 if (RERANK) {
   const { createRerank } = await import(new URL('../lib/rerank/provider.js', import.meta.url).href)
   const rr = createRerank({
     modelDir: RERANK_MODEL || undefined,
     weight: Number.isFinite(RERANK_WEIGHT) ? RERANK_WEIGHT : undefined,
+    // [0.26.4] 打分池必须能在 bench 里拧：`--rerank-pool` 只改喂进去的条数，
+    // provider 自己的 `pool`（默认 40）才是真正的截断点。不传这两个参数，
+    // 「池 40 vs 100」两臂是等价的（0.25.2 的读数就是这么来的）。
+    pool: Number.isFinite(RERANK_CFG_POOL) ? RERANK_CFG_POOL : undefined,
+    cjkPool: Number.isFinite(RERANK_CFG_CJK_POOL) ? RERANK_CFG_CJK_POOL : undefined,
+    // 显式给池就是「钉住这个数」：不再按 4k 自动加深（0.26.4 的 autoDepth 语义）。
+    poolAuto: Number.isFinite(RERANK_CFG_POOL) ? false : undefined,
+    cjkPoolAuto: Number.isFinite(RERANK_CFG_CJK_POOL) ? false : undefined,
     requireFrom: RERANK_REQUIRE
       ? pathToFileURL(join(RERANK_REQUIRE, 'package.json')).href
       : import.meta.url,
@@ -123,7 +135,7 @@ if (RERANK) {
     warn: (m) => console.warn(m),
   })
   rerankProvider = rr.provider
-  console.log(`[rerank] ${RERANK_MODEL || rr.modelDir} weight=${rr.status().weight} pool=${RERANK_POOL}`)
+  console.log(`[rerank] ${RERANK_MODEL || rr.modelDir} weight=${rr.status().weight} pool=${RERANK_POOL} cfgPool=${Number.isFinite(RERANK_CFG_POOL) ? RERANK_CFG_POOL : '默认'}`)
 }
 // [macro-memory 0.17.0 · W3] 两个回滚面的量化开关。计划 §1.4 明令「两档各跑一次、差值同框记进
 // docs/EVAL-CLAIMS.md，不许只报开着那一档」——所以这两个参数必须存在，且默认值就是出厂默认值。

@@ -251,7 +251,7 @@ check('R32 环境变量去空白并认大小写，未知值退回 content', envT
 //   2) 中文模型**不自动下载**（279MB 不该替用户决定），目录不在时英文模型也不替它跑；
 //   3) 两种分词器按**文件**辨（tokenizer.json / vocab.txt），不按目录名。
 const {
-  pickRerankLang, defaultCjkModelDir, cjkModelCandidates, resolveCjkModelDir, capRerankHits,
+  pickRerankLang, defaultCjkModelDir, cjkModelCandidates, resolveCjkModelDir, capRerankHits, RERANK_DEPTH_FACTOR,
 } = await import('../lib/rerank/provider.js')
 const { tokenizerKindOf, modelFilesOf, modelFilePathOf, SP_MODEL_FILES, MODEL_FILES } = await import('../lib/rerank/runtime.js')
 
@@ -415,18 +415,29 @@ check(
 )
 // [0.26.3] 池只许限制「不返回的候选」：这次要返回 k 条时，池至少盖到 k（硬顶仍是 100）。
 // 反方向钉住：k 比池小、或池本来就更大时，逐位等于老行为（只抬不降）。
+// [0.26.4] 池不只「盖住 k」，还要按 4k 取深池：LoCoMo 英文 600 题上 k=20 时
+// 池 40→80 的 hit@20 是 0.8900→0.9050，而 k=10 的 hit@10 三段一样（深度只在 k>10 时值钱）。
+// 反方向钉住：k=10 仍然只打到配置的 40 条，默认路径逐位不变。
 check(
-  'R48 打分池至少盖住返回条数：k=50 时 40 条的池抬到 50，k=20 时仍是 40，k=200 封顶 100',
-  capRerankHits(many, 'en', 40, 0, 50).length === 50 &&
-    capRerankHits(many, 'zh', 40, 24, 50).length === 50 &&
-    capRerankHits(many, 'en', 40, 0, 20).length === 40 &&
+  'R48 打分池盖住返回条数并按 4k 取深池：k=50 吃满 100，k=20 抬到 80，k=10 仍是 40，显式配置不加深',
+  capRerankHits(many, 'en', 40, 0, 50).length === 100 &&
+    capRerankHits(many, 'zh', 40, 24, 50).length === 100 &&
+    capRerankHits(many, 'en', 40, 0, 20).length === 80 &&
+    capRerankHits(many, 'en', 40, 0, 10).length === 40 &&
     capRerankHits(many, 'en', 0, 0, 50).length === 100 &&
     capRerankHits(many, 'en', 40, 0, 0).length === 40 &&
-    capRerankHits(many, 'en', 40, 0, 200).length === 100,
+    capRerankHits(many, 'en', 40, 0, 200).length === 100 &&
+    // 用户自己写了池就不再按 4k 加深：仍然只盖住 k（不许有没打分的尾巴），但不再多打。
+    capRerankHits(many, 'en', 20, 0, 20, false).length === 20 &&
+    capRerankHits(many, 'en', 20, 0, 50, false).length === 50 &&
+    capRerankHits(many, 'zh', 0, 24, 20, false).length === 24 &&
+    RERANK_DEPTH_FACTOR === 4,
   JSON.stringify({
     k50: capRerankHits(many, 'en', 40, 0, 50).length,
     k50zh: capRerankHits(many, 'zh', 40, 24, 50).length,
     k20: capRerankHits(many, 'en', 40, 0, 20).length,
+    k10: capRerankHits(many, 'en', 40, 0, 10).length,
+    explicit20: capRerankHits(many, 'en', 20, 0, 20, false).length,
     noCap: capRerankHits(many, 'en', 0, 0, 50).length,
     noK: capRerankHits(many, 'en', 40, 0, 0).length,
     k200: capRerankHits(many, 'en', 40, 0, 200).length,

@@ -8,7 +8,7 @@
 
 ![version](https://img.shields.io/npm/v/macro-memory?color=3BAEF0) ![license](https://img.shields.io/npm/l/macro-memory?color=2BD9C3) ![node](https://img.shields.io/badge/node-%E2%89%A524-0B1B2B) ![mcp](https://img.shields.io/badge/MCP-2025--06--18-3BAEF0) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2BD9C3)
 
-当前版本 **0.26.3**。每一版的改动、读数与回滚记在 [CHANGELOG](docs/CHANGELOG.md)。
+当前版本 **0.26.4**。每一版的改动、读数与回滚记在 [CHANGELOG](docs/CHANGELOG.md)。
 
 ![宏记忆](docs/images/hero.png)
 
@@ -177,10 +177,10 @@ LoCoMo 免费部分，k=20：
 | 语言 | 配置 | hit@1 | hit@20 | MRR |
 | --- | --- | --- | --- | --- |
 | 中文 | 纯词法 | 0.3605 | 0.8191 | 0.4876 |
-| 中文 | + cross-encoder（池 40） | **0.4886** | **0.8491** | **0.5998** |
-| 英文 | + cross-encoder（池 40） | **0.5304** | **0.8896** | **0.6509** |
+| 中文 | + cross-encoder（k=20 打 80 条） | **0.4886** | **0.8687** | **0.6025** |
+| 英文 | + cross-encoder（k=20 打 80 条） | **0.5317** | **0.9033** | **0.6534** |
 
-- 中文重排每次约 440 ms（40 条候选，每条 11 ms），英文约 220 ms（每条 5.5 ms）。`rerank: false` 可整体关闭；缺模型或缺依赖时自动退回纯词法，并在回执中说明。
+- 重排默认开：`k=10` 打 40 条候选分（中文约 440 ms、英文约 220 ms），`k=20` 自动加深到 80 条（中文约 880 ms、英文约 440 ms），`k≥25` 打满 100 条。自己在设置里写过 `rerankPool` / `rerankCjkPool` 就按你的值来，不再自动加深。`rerank: false` 可整体关闭；缺模型或缺依赖时自动退回纯词法，并在回执中说明。
 - 查询分解（`multiQuery`）0.26.0 起默认 `conservative`：双焦点问句切开后各查一遍，只在原榜之后追加，20 题样本命中率 0.900 → 1.000，p50 增加 0.78 ms；`multiQuery: "off"` 可回退。
 - 自建 gold 146 条（含 106 条干扰）：照抄 1.000 / 换说法 1.000 / 时间锚 0.889 / 误伤 0。
 
@@ -206,7 +206,7 @@ LoCoMo 免费部分，k=20：
 
 ## 常见问题
 
-**开销多大？** 每轮固定约 0.4K token，检索 2.9 ms。开启重排（默认）时，每次 `memory_search` 另对 ≤40 条候选打分，中文约 440 ms、英文约 220 ms；`rerank: false` 可关闭。`onnxruntime-node` 为可选依赖，装不上则少一层精排，检索与写入照常。
+**开销多大？** 每轮固定约 0.4K token，检索 2.9 ms。开启重排（默认）时，每次 `memory_search` 另对候选打分：`k=10` 约 40 条（英文约 220 ms、中文约 440 ms），`k=20` 自动加深到 80 条，`k≥25` 打满 100 条（约 1.1 s）。中文模型一对约 11 ms、英文约 5.5 ms。`rerank: false` 可关闭。`onnxruntime-node` 为可选依赖，装不上则少一层精排，检索与写入照常。
 
 **中文搜得动吗？** 词法层采用二元组分词，能接住同词复现，接不住完全换说法；后者由 cross-encoder 补足。中文模型为 `bge-reranker-base`（量化 279 MB，不自动下载，放到 `~/.cache/dsh-macro-memory/models/bge-reranker-base` 或设 `DSH_RERANK_CJK_MODEL_DIR`），英文为 `ms-marco-MiniLM-L-12-v2`（33 MB，按需下载）。中文 LoCoMo 1,531 题 hit@1 由 0.3605 提升到 0.4886。
 
@@ -224,14 +224,14 @@ LoCoMo 免费部分，k=20：
 
 | 项 | 当前 |
 | --- | --- |
-| 版本 | 0.26.3 |
+| 版本 | 0.26.4 |
 | 自证规模 | **107 支自检 / 5,589 条可执行断言** |
 | 手册 | 1,280 字符 |
 | 工具 schema | 8 个，合计 15,245 B |
 | 检索 | 2.9 ms（p50，1,200 条库） |
 | 冷启动 | 3.2 s（真库 2,660 条）；建表 0.4 s；落盘索引默认关（`MEOW_INDEX_DISK=on` 开启） |
 | 每轮固定开销 | 约 0.4K token |
-| 对外检索口径 | 中文 hit@1 0.4886 / 英文 0.5304（LoCoMo 免费部分，k=20） |
+| 对外检索口径 | 中文 hit@1 0.4886 / 英文 0.5317（LoCoMo 免费部分，k=20） |
 | lib/client.js | 190,368 B，sha256 `CBDE145F…` |
 | 存储 | 本地 SQLite（每工作区一份）+ 可重建星图索引 + 自动快照 |
 | 许可 | MIT |
