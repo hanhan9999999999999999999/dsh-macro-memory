@@ -818,6 +818,10 @@
             if (k === 'dup') {
               text = (it.a.label || '').slice(0, 22) + ' ⇄ ' + (it.b.label || '').slice(0, 22) + ' · ' + it.sim
               jump = it.a.id
+            } else if (k === 'mirror') {
+              // 跨工作区副本：重点是「哪两个工作区各有一份」，标题只是方便认人。
+              text = (it.a.ws || '') + ' ⇄ ' + (it.b.ws || '') + ' · ' + (it.a.label || '').slice(0, 18)
+              jump = it.a.id
             } else if (k === 'stale') {
               text = (it.label || '').slice(0, 26) + ' · ' + it.days + T(' 天')
               jump = it.id
@@ -882,6 +886,7 @@
 
   const HY_NAME = {
     dup: T('疑似重复'),
+    mirror: T('跨工作区副本'),
     oversize: T('太长'),
     stale: T('该更新'),
     unread: T('没人读'),

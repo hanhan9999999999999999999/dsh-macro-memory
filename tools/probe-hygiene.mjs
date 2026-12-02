@@ -65,12 +65,14 @@ function audit(nodes, edges = []) {
   return r.value
 }
 
-// ── 1. 九类元数据：新三类不是只加 key ─────────────────────────────────────────────
+// ── 1. 十一类元数据：新类不是只加 key ─────────────────────────────────────────────
+// 0.26.2：mirror（跨工作区副本）进元数据表——它是「同一份被复制过去」，处置与
+// 「疑似重复」相反，hint 必须说清这件事，不能只给一句标签。
 check(
-  'H1 体检十类都有 label 与 hint，且四新类的 hint 要说清「为什么这是病」（不是一句标签）',
-  Object.keys(hy.HYGIENE_META).length === 10 &&
+  'H1 体检十一类都有 label 与 hint，且五新类的 hint 要说清「为什么这是病」（不是一句标签）',
+  Object.keys(hy.HYGIENE_META).length === 11 &&
     ['dup', 'stale', 'thin', 'oversize', 'unread', 'orphan'].every((k) => hy.HYGIENE_META[k]?.hint.length > 10) &&
-    ['selfecho', 'unused', 'inflate', 'plainkw'].every((k) => hy.HYGIENE_META[k]?.label.length > 0 && hy.HYGIENE_META[k]?.hint.length > 30),
+    ['mirror', 'selfecho', 'unused', 'inflate', 'plainkw'].every((k) => hy.HYGIENE_META[k]?.label.length > 0 && hy.HYGIENE_META[k]?.hint.length > 30),
   Object.keys(hy.HYGIENE_META).length + ' 类',
 )
 

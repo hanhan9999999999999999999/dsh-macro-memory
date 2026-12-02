@@ -85,13 +85,22 @@ mkdirSync(join(home, 'storages', 'meow-memory'), { recursive: true })
 // 建库（等价于这个工作区第一次开会话）
 const Meow = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
 Meow.getDb(ws, '.dsh-meow')
+// [0.26.2] 第二个工作区：M 段要验「同一个 id 躺在两个工作区库里」时体检怎么判。
+// 它在这里就被建库并登记进注册表——星图的工作区清单只在启动时读一次注册表，
+// 事后再加一个目录它不会去扫。
+const ws2 = join(home, 'ws2')
+mkdirSync(ws2, { recursive: true })
+Meow.getDb(ws2, '.dsh-meow')
 // 信任闸：window-index 里登记过的窗口在启动时会被 seed 成受信任工作区
 const meowHome = join(home, 'storages', 'meow-memory')
 writeFileSync(join(meowHome, 'window-index.json'), JSON.stringify({ 'sess-graph': ws }), 'utf8')
 // 星图的工作区来源 = 注册表（生产就是这个文件）
 writeFileSync(
   join(home, 'storages', 'workspace.json'),
-  JSON.stringify({ unit: { name: 'workspace', version: 2 }, tables: { workspaces: { 'ws-probe': { path: ws, title: 'probe-ws' } } } }),
+  JSON.stringify({
+    unit: { name: 'workspace', version: 2 },
+    tables: { workspaces: { 'ws-probe': { path: ws, title: 'probe-ws' }, 'ws-probe-2': { path: ws2, title: 'probe-ws-2' } } },
+  }),
   'utf8',
 )
 
@@ -256,6 +265,56 @@ check('G2 拿到第一条的完整 id', typeof firstId === 'string' && firstId.l
 
   const stale = text(await run('memory_admin', { action: 'hygiene', kind: 'stale' }))
   check('H7 只看别的类别时不掺这句话（不制造噪音）', !stale.includes('稀有词签名'), stale.split('\n')[0].slice(0, 30))
+}
+
+// M: 跨工作区副本不是「两条该合并的记忆」（0.26.2）
+// 真库实测：2,712 行里有 584 行 id 与另一工作区逐字相同——同一份被复制过去。
+// 照「疑似重复」去合并/归档，另一边那个工作区的检索会直接空掉，而这边看起来干净了。
+// 这一组同时钉住反方向：同一个库里两条一样的，仍然必须算重复（别把镜子当挡箭牌把它放了）。
+{
+  const { DatabaseSync } = await import('node:sqlite')
+  const dbA = new DatabaseSync(join(ws, '.dsh-meow', 'memory.db'))
+  const dbB = new DatabaseSync(join(ws2, '.dsh-meow', 'memory.db'))
+  const now = Date.now()
+  const ins = (db, id, content, level) => db.prepare(
+    `INSERT INTO ${level} (id,title,content,importance,keywords,status,source_session,hit_count,read_count,created_at,updated_at,last_accessed_at,project)
+     VALUES (?,?,?,?,?,?,?,0,0,?,?,?,?)`,
+  ).run(id, '', content, 2, JSON.stringify(['口径', '副本', '体检', '跨库', '幂等']), 'active', '', now, now, now, '口径探针')
+
+  const MIRROR = '发版之前必须先把当前树备份到 D 盘，出问题先还原备份再排查。'
+  const mirrorId = 'mtmirror0001'
+  ins(dbA, mirrorId, MIRROR, 'lesson')
+  ins(dbB, mirrorId, MIRROR, 'lesson')
+  // 反方向：同一个库里两条一模一样的（不同 id）——这不是副本，是要合并的重复。
+  // 正文故意与上面那句不共享字面，免得同一库里的第三条被拉进副本那一对。
+  const SAMEP = '同一个库里两条一样的记忆，体检要合并：保留信息更全的那条，另一条标已归档。'
+  const sameIdA = 'mtsame000001'
+  const sameIdB = 'mtsame000002'
+  ins(dbA, sameIdA, SAMEP, 'lesson')
+  ins(dbA, sameIdB, SAMEP, 'lesson')
+  dbA.close()
+  dbB.close()
+
+  const hy = async () => panelMod.stripHead(text(await run('memory_admin', { action: 'hygiene' })))
+  let body = ''
+  const t0 = Date.now()
+  while (Date.now() - t0 < 40000) {
+    body = await hy()
+    if (body.includes('跨工作区副本（1）') || body.includes('跨工作区副本（2）')) break
+    await new Promise((r) => setTimeout(r, 2000))
+  }
+  const section = (name) => (body.split('\n\n').find((b) => b.startsWith(name)) ?? '')
+  const mirrorSec = section('跨工作区副本')
+  const dupSec = section('疑似重复')
+  check('M1 跨工作区副本单独成一类，抬头带数字', /^跨工作区副本（\d+）/.test(mirrorSec), mirrorSec.split('\n')[0])
+  check('M2 副本按 id 列在这一类里（连两个工作区名一起给）', mirrorSec.includes(mirrorId.slice(0, 8)) && mirrorSec.includes('probe-ws'), mirrorSec.split('\n').slice(0, 2).join(' ⏎ '))
+  check(
+    'M3 同一库里的重复仍算疑似重复，别被「副本」这一类吸走',
+    dupSec.includes(sameIdA.slice(0, 8)) && dupSec.includes(sameIdB.slice(0, 8)) && !dupSec.includes(mirrorId.slice(0, 8)),
+    dupSec.split('\n')[0],
+  )
+  check('M4 副本这一类不掺进疑似重复的计数', !dupSec.includes(mirrorId.slice(0, 8)), dupSec.split('\n')[0])
+  check('M5 副本段落带处置说明（别在这边归档）', mirrorSec.includes('别在这边归档') && mirrorSec.includes('另一边'), mirrorSec.slice(0, 60))
 }
 
 // GB: 星图概况的 hubs 参数（0.2.71）——给多少列多少

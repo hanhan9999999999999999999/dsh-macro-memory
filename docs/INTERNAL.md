@@ -18205,3 +18205,34 @@ h.score = Number(h.score) + w * top * t
 - 回滚：`multiQuery: "off"` 逐位回到 0.25.2（MQ6 守着「没触发时不许漂移」）。
 - 判据：`probe-mq` 9 条、`probe-rerank` 50 条、`probe-dense` 48 条；`check-all` 断言总数不变（5,583）。
 - 没做的事：段数上限 3 与每段 2 行没再扫参数（MQ1 只钉「切开」，没量 4 段是否更好）；`dense-fuse` 这条「绕过闸门」的读法没有做成默认开关，因为它只用于复现负读数。
+
+## 9.331 体检里的「跨工作区副本」（0.26.2）
+
+### 9.331.1 真库读数与问题
+
+真库（`<repo>/.dsh-meow/memory.db`，2,712 行）体检：共 5,118 项，疑似重复 396、该更新了 92、关系是凑的 397、超重 135、没人读过 2,551、孤立 92。逐条核对后确认「疑似重复」里绝大多数是**同一份被复制过去**：本库 584 行与 `D:\document\DSH Live2D\.dsh-meow\memory.db`（591 行）的同一 id、同一正文、同一状态逐字一致。插件自己没有跨库复制逻辑（`lib/core/engine.js` 只有 workspace/global 两种库位置），是导入/拷目录/恢复脚本这类外部动作留下的。
+
+两者在体检里长得一样，处置方向却相反：合并或归档任意一条，另一个工作区里那条同 id 的记忆就没了，而这边显示「整理干净了」。这属于「看起来成功了，其实另一边空了」——商业口径里最贵的一类。
+
+复现方式：`E:\Temp\dup-probe4.mjs` 用 `node:sqlite` 的 `DatabaseSync` 按七张层级表比对 id / content / status；直接打开原库会 `unable to open database file`（errcode 14），先把两份库 `Copy-Item` 到临时目录再读。
+
+### 9.331.2 判据：只读节点字段
+
+`vendor/dsh-memory-nebula/lib/host/graph.js` 生成 `dupPairs` 之后先拆对：`na.uid === nb.uid && na.level === nb.level && na.storeId !== nb.storeId` → 跨工作区副本（`mirrorPairs`），其余进 `dupOnly`。
+
+- 不解析节点 id 字符串（`meow:<store.key>:<level>:<rawId>`）——那是适配器的内部约定，解析它等于把两份代码绑死；`uid` / `level` / `storeId` 都是节点自带字段（`adapters/meow.js:233` 建节点时就写了）。
+- `items` 新增 `mirror`（同样 `slice(0, HY_MAX)`），每项 `a/b` 各带 `{ id, label, ws }` 与 `sim`；`full.dup` 改成 `dupOnly.length`，`full.mirror = mirrorPairs.length`，`total` 循环自动含新类。
+- 渲染（`lib/index.js`）：默认总览多一段「跨工作区副本（N）」，抬头一句「同一个 id 在两个工作区库里各存一份、内容逐字相同——是同一份被复制过去，不是两条该合并的记忆。别在这边归档：归档这边，另一边那个工作区的检索会直接空掉；要收就收重复的那一边。」每项印 `- <label> · <wsA> ⇄ <wsB>（逐字重复度 <sim>）` + 两行 `A:`/`B:` id。
+- 面板：`lib/web/app.js` 的 `HY_NAME` 与列表分支（`<wsA> ⇄ <wsB> · <label>`，点击跳到 `a` 一侧）、`lib/web/i18n.js` 的 `"跨工作区副本": "Copied into another workspace"`。
+
+### 9.331.3 反方向与边界
+
+- **同一个库里两条一样的，仍必须算重复**：`mirror` 的判据要求 `storeId` 不同，同库同内容进 `dup`。探针 M3 钉住这一点——否则「副本」会变成一把挡箭牌，把所有真重复都放过去。
+- **`kind` 枚举不动**：`lib/macro/defs/admin.js` 的 `HYGIENE_KINDS` 仍是十类，hint 那行是 `probe-words` 的契约（单行 ≤200 字、括号里逐词对 schema）。副本只随默认总览出现，`kind='mirror'` 不可筛；硬要筛会连锁改 schema、探针与对外文案。
+- 体检仍然只诊断、不改任何记忆。
+
+### 9.331.4 验收与没做的事
+
+- `tools/probe-graph.mjs` 新增 M 段五条（M1 副本单独成类、M2 列出 id 与两个工作区名、M3 同库重复不被吸走、M4 副本不计入重复、M5 段落带处置说明），全支 70 条全绿；`probe-words` 20 条、`probe-fusion` 794 条不受影响。
+- 探针夹具：`probe-graph` 在启动时就建 `ws2` 并登记进 `storages/workspace.json`（星图只在启动时读一次工作区清单），M 段用 `node:sqlite` 直接往两个库插同 id 的行。
+- **数据侧没动**：没有跨库对照/清理工具，也没删任何一条真库记忆。真要收重复的那一边，得先问过主人再动手。

@@ -96,6 +96,7 @@
     " 天前": " d ago",
     " 个月前": " mo ago",
     "疑似重复": "Likely duplicate",
+    "跨工作区副本": "Copied into another workspace",
     "太长": "Too long",
     "该更新": "Should update",
     "没人读": "Never read",

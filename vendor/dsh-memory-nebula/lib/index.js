@@ -561,6 +561,7 @@ export function apply(ctx) {
         const limit = pLim.value
         const NAME = {
           dup: '疑似重复',
+          mirror: '跨工作区副本',
           stale: '该更新了',
           thin: '关系是凑的',
           oversize: '超重',
@@ -588,11 +589,22 @@ export function apply(ctx) {
           // 真正的「列了几条 / 还剩几条」由 listTail() 统一说。
           const printed = Math.min(limit, arr.length)
           lines.push('', `${labelOf(k)}（${n}）`)
+          // [macro-fusion 0.26.2] 跨工作区副本不是「两条记忆」，处置方向也相反：
+          // 合并/归档是错的（另一边会空），要做的是定「哪个工作区该留着它」。
+          if (k === 'mirror' && n > 0) {
+            lines.push('（同一个 id 在两个工作区库里各存一份、内容逐字相同——是同一份被复制过去，不是两条该合并的记忆。别在这边归档：归档这边，另一边那个工作区的检索会直接空掉；要收就收重复的那一边。）')
+          }
           for (const it of arr.slice(0, printed)) {
             if (k === 'plainkw' && Array.isArray(it.words)) {
               const ws = it.words.map((w) => `${String(w.k)}(${String(Math.round(Number(w.rate) * 100))}%)`).join('、')
               lines.push(`- [${it.level || ''}] ${cut(it.label || '', 40)} · ${ws}（${String(it.n)}/${String(it.kws)} 个词没区分力）`)
               lines.push(`  ${it.id}`)
+              continue
+            }
+            if (k === 'mirror' && it.a && it.b) {
+              lines.push(`- ${cut(it.a.label || '', 40)} · ${it.a.ws || ''} ⇄ ${it.b.ws || ''}（逐字重复度 ${it.sim}）`)
+              lines.push(`  A: ${it.a.id}`)
+              lines.push(`  B: ${it.b.id}`)
               continue
             }
             if (k === 'dup' && it.a && it.b) {

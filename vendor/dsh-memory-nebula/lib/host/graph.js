@@ -1224,6 +1224,13 @@ const DAY = 86400000
 
 export const HYGIENE_META = {
   dup: { label: '疑似重复', hint: '两条记忆几乎在说同一件事，留着会各写一半、互相打脸' },
+  // [macro-fusion 0.26.2] 跨工作区副本：同一个 uid 同时躺在两个工作区库里，内容逐字相同。
+  // 它不是「两条记忆该合并」——它们是同一份被复制过去的（换过库位置、导入过、拷过目录）。
+  // 照着「疑似重复」去归档任何一条，另一边那个工作区的检索就直接空了，而这边看起来「整理干净了」。
+  mirror: {
+    label: '跨工作区副本',
+    hint: '同一个 id 在两个工作区库里各存一份、内容逐字相同：同一份记忆被复制过去，不是两条该合并的；先定「哪个工作区该留着它」，别在这边归档',
+  },
   oversize: { label: '超重', hint: '单条正文超过 4000 字，读它一次就吃掉一大截上下文' },
   stale: { label: '该更新了', hint: '还挂着 active，但同一项目里有更新、更重要的记忆覆盖了它' },
   unread: { label: '没人读过', hint: '写下一周以上、一次都没被检索命中过' },
@@ -1669,7 +1676,30 @@ export function* auditHygieneSteps({ nodes, edges, nodeIds = null, tokensById = 
     .slice(0, HY_MAX)
     .map((n) => ({ id: n.id, label: n.label, ws: n.wsTitle, level: n.level, importance: n.importance || 0 }))
 
-  const dup = dupPairs.slice(0, HY_MAX).map((p) => ({
+  // [macro-fusion 0.26.2] 先按「是不是同一份被复制过去的」把重复对拆开：
+  // uid + level 相同、只差 store（工作区库）→ 跨工作区副本，不是两条语义重复的记忆。
+  // 判据只看节点自己带的字段（uid / level / storeId），不解析 id 字符串——id 的拼法
+  // 是适配器的内部约定，解析字符串等于把两份代码绑死在一起。
+  const mirrorPairs = []
+  const dupOnly = []
+  for (const p of dupPairs) {
+    const na = byId.get(p.a)
+    const nb = byId.get(p.b)
+    const mirror = Boolean(
+      na && nb
+      && typeof na.uid === 'string' && na.uid !== '' && na.uid === nb.uid
+      && na.level === nb.level
+      && na.storeId !== nb.storeId,
+    )
+    ;(mirror ? mirrorPairs : dupOnly).push(mirror ? { ...p, mirror: true } : p)
+  }
+  mark('dup-split')
+  const dup = dupOnly.slice(0, HY_MAX).map((p) => ({
+    a: { id: p.a, label: byId.get(p.a)?.label || '', ws: byId.get(p.a)?.wsTitle || '' },
+    b: { id: p.b, label: byId.get(p.b)?.label || '', ws: byId.get(p.b)?.wsTitle || '' },
+    sim: Number(p.j.toFixed(3)),
+  }))
+  const mirror = mirrorPairs.slice(0, HY_MAX).map((p) => ({
     a: { id: p.a, label: byId.get(p.a)?.label || '', ws: byId.get(p.a)?.wsTitle || '' },
     b: { id: p.b, label: byId.get(p.b)?.label || '', ws: byId.get(p.b)?.wsTitle || '' },
     sim: Number(p.j.toFixed(3)),
@@ -1769,10 +1799,11 @@ export function* auditHygieneSteps({ nodes, edges, nodeIds = null, tokensById = 
       ]
     : []
 
-  const items = { dup, oversize, stale, unread, thin, orphan, selfecho, unused, inflate, plainkw }
+  const items = { dup, mirror, oversize, stale, unread, thin, orphan, selfecho, unused, inflate, plainkw }
   // 计数用「全部命中」，列表只留前 HY_MAX 条：payload 有上限，数字不失真。
   const full = {
-    dup: dupPairs.length,
+    dup: dupOnly.length,
+    mirror: mirrorPairs.length,
     oversize: oversizeAll.length,
     stale: staleTotal,
     unread: unreadAll.length,
