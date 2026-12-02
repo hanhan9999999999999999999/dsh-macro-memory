@@ -18656,7 +18656,7 @@ pre-step 没有消息是常态（工具轮、空回合），决策链在这里�
 - 没给 `hit-skip` 加 query 文本（属引擎写侧字段，另开一版）：没有 query，「按问句补关键词」只能靠猜。
 - 没删老日志里的 18,688 行：账不回收，只调整读法。
 
-## 9.341 宿主自己死掉时，谁来说明它死前在干什么（0.28.1 待发）
+## 9.341 宿主自己死掉时，谁来说明它死前在干什么（0.28.1）
 
 ### 9.341.1 病根
 12-02 23:58 宿主退出码 `2147483651`（`0x80000003`）；转储里 faulting module 是 `DSH NEXT.exe`
@@ -18691,7 +18691,7 @@ M2/M3/M5 跨工作区副本、HB1）——文案与超时都按 12 s 校准。�
 `join(process.env.DSH_HOME,'storages','meow-memory-home.json')`。
 
 ### 9.341.5 读数与验证
-- `tools/probe-breadcrumb.mjs` **45/45**；`verify.mjs` **2030/2030**；`probe-graph.mjs` 全绿；
+- `tools/probe-breadcrumb.mjs` **45/45**（0.28.2 起 51/51）；`verify.mjs` **2030/2030**；`probe-graph.mjs` 全绿；
   `check-all` 109 支，断言总数 **5,681**（README / `docs/EVAL-CLAIMS.md` 已同步）。
 - 日志位置：`<DSH_HOME>/macro-memory/breadcrumbs.log`（超 2 MB 轮转成 `.1`）。
 
@@ -18699,3 +18699,30 @@ M2/M3/M5 跨工作区副本、HB1）——文案与超时都按 12 s 校准。�
 - 没给转储做符号化：本机没有 cdb / windbg / procdump，只知道故障落在 `DSH NEXT.exe + 偏移`。
 - 没改 12 s 巡检语义：节流默认关，等面包屑拿到「重建与退出是否同拍」的数据再定。
 - 没停插件：按主人的选择保留运行，靠 `breadcrumbs.log` 里的 `rerank.*` 与 `nebula.*` 进出记录判下一次崩溃。
+
+## 9.342 12 秒巡检近 95% 是空转：按「连续空建」退避（0.28.2）
+
+### 9.342.1 病根
+面包屑（9.341）上线后第一次拿到真数字：81 次 `nebula.refresh`，间隔 p50 12.0s / p90 48s，
+`buildMs` p50 1,139ms / p90 1,661ms，其中 **76/80 次建完规模一模一样**（nodes/edges 前后相同），
+21 次签名抖动全部来自 WAL（`wal:` 段的 size/mtime），一次真正的内容变化都没带来。
+即：宿主每小时花约 5 分钟重建一个没有变化的图，同时把 RSS 从 `72.4MB` 抬到 `592.3MB`（见 9.341 的读数）。
+
+### 9.342.2 做法
+- `nebula.js` 新增 `const WATCH_IDLE_BACKOFF = 2`：连续 **2** 次「建完没变化」才开始退避。取 2 不取 1——
+  写库与补边常跨两拍，第一拍空建是正常的。
+- `watchDecision({ now, changed, state, base, maxGap, idle = 0 })`：`idle` 可选、默认 0，旧三档逐字不变；
+  `idle >= WATCH_IDLE_BACKOFF && now - state.pendingSince < maxGap` 时返回 `'defer'`。
+- `refresh()` 落图前比 `prevGraph.nodes.length` / `prevGraph.edges.length`：涨了归零，没涨 +1（`this.idleBuilds`）。
+- `startWatching()`：未变即清 `pendingSince` 返回；`idle` 到阈值后首抖记 `pendingSince`，
+  `waitedMs < maxGap` 就 `crumb('nebula.tick','defer',{ idle, waitedMs })` 走人；到 `maxGap` 就建。一拍真变则归零、回到 12s。
+
+### 9.342.3 读数与验证
+- `tools/probe-breadcrumb.mjs` **51/51**（A 17 + B 21 + C 5 + D 8）：B7c/B7d 钉源码，
+  B15–B18 钉行为（idle=1 等价旧版 / idle=2 首抖 defer 并记 pendingSince / idle=5 但到 36,000 必 build / 归零即恢复）。
+- `probe-graph.mjs` ALL PASS；`verify.mjs` **2030/2030**；`check-all` 109 支，断言总数 **5,690**。
+
+### 9.342.4 没做的事
+- 没改「算什么」：`maxGap` 仍是滞后上限，退避不会让图超过 30s 不更新。
+- 没加运行期开关：`NEBULA_WATCH_DEBOUNCE=1` 是另一条路（旧口径），两条同时开各自生效。
+- 没动签名口径（WAL 只取 size、sessions 只取 count）：那会改变「什么算变」，等退避的读数出来再定。

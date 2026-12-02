@@ -10173,7 +10173,7 @@ grep 都要变慢。
 **为什么保留 `neighborReasonLabel("empty-msg")`**：老账仍要读得懂。「没有消息」不是故障，也不是一种出口，
 它只是**没走到这一步**。这两件事在文案上必须分开：前者说明真实状态，后者会让人以为注入试过一次。
 
-## 261. 崩溃面包屑：把「宿主怎么死的」变成一行可读的字（0.28.1 待发）
+## 261. 崩溃面包屑：把「宿主怎么死的」变成一行可读的字（0.28.1）
 
 12-02 23:58 宿主以 `0x80000003` 被带走，Crashpad 转储只答得了「故障落在 `DSH NEXT.exe` 本体」
 （`DSH NEXT.exe + 0x1D50F81`，栈经 ntdll / KERNELBASE 的 `RaiseException`），答不了三个真正要紧的
@@ -10236,3 +10236,29 @@ grep 都要变慢。
   真起了心跳、rerank 入口与预加载都包了、卸载时停、没有裸 provider 直通残留）、D1–D7 护栏。
 - 路径只有一个出处：`breadcrumbFile()` 走 `resolveMacroHome()`，**不在第二个文件里读 `DSH_HOME`**
   ——verify 的「存储: 只有 platform.js 读 DSH_HOME」就是钉这条的，第一版自己读环境变量当场判红。
+
+## 262. 重建退避：连续空建就不必每 12 秒重建一次（0.28.2）
+
+9.341 的面包屑第一次给出真读数：81 次重建的间隔 p50 12.0s、p90 48s，`buildMs` p50 1,139ms / p90 1,661ms，
+其中 **76/80 次建完规模一字不变**；21 次签名抖动全部来自 WAL 的 size/mtime。也就是说「变了才建」这条判据
+方向是对的，但**签名把「有人写了库」当成了「图变了」**——一次 append-only 的写入在规模上什么都没改，
+却仍要花 1.1 秒把 4,585 个节点、28,225 条边重新摆一遍。这一版只补一层退避，不动判据本身。
+
+### 262.1 三条约束
+- **只吃空转**：某一拍真变了（规模涨了）`idleBuilds` 立刻归零，下一拍恢复 12s 语义。
+- **不吃滞后**：退避不是无限等，到 `NEBULA_WATCH_MAX_GAP`（默认 30s）照样建，最坏延迟不变。
+- **不改旧语义**：`watchDecision` 的 `idle` 是可选参数、默认 0，B10–B14 一条都不用改。
+
+### 262.2 做法
+- `WATCH_IDLE_BACKOFF = 2`：连续两次空建才退避。取 1 太急（写库与补边常跨两拍，第一拍空建正常），
+  取 3 太钝（启用一个新记忆要等到 36s 后）。
+- `refresh()` 落图前比 `prevGraph.nodes.length` / `prevGraph.edges.length`：涨了归零，没涨 +1。
+  只看规模不看内容——内容改了规模没改（换词、改权重）本来也不该触发重建。
+- `startWatching()`：未变即清 `pendingSince` 并返回；`idle` 到阈值后首抖记 `pendingSince`，
+  `waitedMs < maxGap` 就落一行 `nebula.tick defer`（带 `idle` 与 `waitedMs`）走人。
+
+### 262.3 判据
+- `tools/probe-breadcrumb.mjs` **51 条**：B7c / B7d 钉源码（阈值常量、defer 分支、`grew` 比较），
+  B15–B18 钉行为（`idle=1` 与旧版等价 / `idle=2` 首抖 defer 并记 `pendingSince` /
+  `idle=5` 但到 `maxGap` 必 build / 归零后下一拍 `unchanged` 即 build）。
+- `probe-graph.mjs` 全绿（真引擎 + 热载副本两侧同判）。

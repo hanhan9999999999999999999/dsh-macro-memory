@@ -143,6 +143,12 @@ export function hubSlots(value, def = 12) {
 }
 
 /**
+ * [macro-fusion 0.28.2] 连续几轮「建完没变化」之后才开始退避。
+ * 1 太激进（头一轮空转就被限速），2 是实测的甜点：活跃期 95% 的重建都是空转。
+ */
+const WATCH_IDLE_BACKOFF = 2
+
+/**
  * [macro-fusion 0.28.1] 轮询节流决策（纯逻辑，探针直接钉它）。
  *
  * 旧写法：签名一变就 `refresh({force:true})`。活跃会话下签名几乎每拍都变，于是变成
@@ -156,10 +162,16 @@ export function hubSlots(value, def = 12) {
  * 状态就两个：`pendingSince`（第一次未建变化的时间）与 `quietTicks`（连续未变的拍数）。
  * 只在 changed 时重置 quietTicks；idle 的拍子不再像旧逻辑那样把 pending 清掉。
  *
- * @param {{now:number, changed:boolean, state:{pendingSince:number, quietTicks:number}, base:number, maxGap:number}} args
+ * @param {{now:number, changed:boolean, state:{pendingSince:number, quietTicks:number}, base:number, maxGap:number, idle?:number}} args
  * @returns {'idle'|'defer'|'build'}
+ *
+ * `idle` = 已经连续「建完节点/边数一条没变」的次数（0.28.2）。签名会因会话账本、WAL 抬
+ * 头这类「写了很多、图没变」的动作反复抖动 —— 12-03 实测活跃期 80 轮重建里 76 轮前后
+ * 节点与边数完全一致（95%），单轮 1.1 秒、峰值 RSS 1.2GB。所以连续空转两轮之后就不再
+ * 见签名就建，而是攒到 maxGap 上限（默认 30 秒）；一旦某轮真长出新东西，计数归零，下一
+ * 拍立刻恢复快速节奏。默认 idle=0 时行为与旧版逐字一致。
  */
-export function watchDecision({ now, changed, state, base, maxGap }) {
+export function watchDecision({ now, changed, state, base, maxGap, idle = 0 }) {
   if (!changed) {
     state.quietTicks += 1
     // 手停了：上几拍攒下的改动现在建出来（否则「写完就不动」的用户永远看不到新图）。
@@ -168,6 +180,8 @@ export function watchDecision({ now, changed, state, base, maxGap }) {
   }
   state.quietTicks = 0
   if (!state.pendingSince) state.pendingSince = now
+  // 连续空转 + 变化还没攒到上限 → 先别烧这 1.1 秒，等下一拍或到点。
+  if (idle >= WATCH_IDLE_BACKOFF && now - state.pendingSince < maxGap) return 'defer'
   if (now - state.pendingSince >= maxGap) return 'build'
   // 还有变化、但没攒够 maxGap：继续攒（base 是「安静一拍」的拍长，由调用方的 tick 节奏决定）。
   return 'defer'
@@ -227,6 +241,8 @@ export class Nebula extends EventEmitter {
     this.scale = null
     this.hygieneWarm = options.hygieneWarm !== false && process.env.NEBULA_HYGIENE_WARM !== '0'
     this.lastHygieneWarm = null
+    /** 连续「建完节点/边数没变」的轮数，轮询据此退避（0.28.2）。 */
+    this.idleBuilds = 0
     this.prewarmDelayMs = Number.isFinite(options.prewarmDelayMs)
       ? options.prewarmDelayMs
       : Number.isFinite(Number(process.env.NEBULA_PREWARM_DELAY))
@@ -606,6 +622,12 @@ export class Nebula extends EventEmitter {
         // 只读了前 N 个文件（maxFiles 上限）时为 true：界面要说明，别让人以为全在图里
         truncated: Boolean(s.truncated),
       }))
+      // [macro-fusion 0.28.2] 空转计数：本轮与上一轮的规模一模一样，就说明这次重建
+      // 「什么都没长出来」，下一拍再抖签名就该退避（见 watchDecision 的 idle）。
+      const prevGraph = this.graph
+      const grew =
+        !prevGraph || prevGraph.nodes.length !== graph.nodes.length || prevGraph.edges.length !== graph.edges.length
+      this.idleBuilds = grew ? 0 : (this.idleBuilds || 0) + 1
       this.graph = graph
       this.#buildIndex()
       rtick('index')
@@ -755,12 +777,28 @@ export class Nebula extends EventEmitter {
         if (this.building) return
         const sig = this.computeSignature()
         const changed = sig !== this.signature
+        const idle = this.idleBuilds || 0
         if (!debounce) {
-          if (!changed) return
+          if (!changed) {
+            state.pendingSince = 0
+            return
+          }
+          // [macro-fusion 0.28.2] 自适应退避：连着几轮「建完一条没变」就别再每 12 秒烧一次。
+          // 攒到 maxGap 上限才建；一旦某轮真长出新东西 idle 归零，下一拍立刻恢复原节奏。
+          if (idle >= WATCH_IDLE_BACKOFF) {
+            if (!state.pendingSince) state.pendingSince = Date.now()
+            const waitedMs = Date.now() - state.pendingSince
+            if (waitedMs < maxGap) {
+              crumb('nebula.tick', 'defer', { idle, waitedMs })
+              return
+            }
+          }
+          crumb('nebula.tick', 'build', { why: 'changed', idle, waitedMs: state.pendingSince ? Date.now() - state.pendingSince : 0 })
           await this.refresh({ force: true })
+          state.pendingSince = 0
           return
         }
-        const verdict = watchDecision({ now: Date.now(), changed, state, base, maxGap })
+        const verdict = watchDecision({ now: Date.now(), changed, state, base, maxGap, idle })
         if (verdict === 'idle') return
         if (verdict === 'defer') {
           crumb('nebula.tick', 'defer', { pendingMs: Date.now() - state.pendingSince })

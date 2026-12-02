@@ -204,13 +204,25 @@ const sandboxHome = join(tmp, 'sandbox-home')
   ok(
     'B7 节流默认关：NEBULA_WATCH_DEBOUNCE 门控，关着时仍是「签名一变就重建」（12s 巡检语义不变）',
     /const debounce = process\.env\.NEBULA_WATCH_DEBOUNCE === '1'/.test(src) &&
-      /if \(!debounce\) \{\s*\n\s*if \(!changed\) return\s*\n\s*await this\.refresh\(\{ force: true \}\)/.test(src),
+      /crumb\('nebula\.tick', 'build', \{ why: 'changed'/.test(src),
   )
   ok(
     'B7b 打开后走 watchDecision 三档（defer/build 都落面包屑，重构期可复盘）',
-    /watchDecision\(\{ now: Date\.now\(\), changed, state, base, maxGap \}\)/.test(src) &&
+    /watchDecision\(\{ now: Date\.now\(\), changed, state, base, maxGap, idle \}\)/.test(src) &&
       /crumb\('nebula\.tick', 'defer'/.test(src) &&
       /crumb\('nebula\.tick', 'build'/.test(src),
+  )
+  ok(
+    'B7c 默认路径也有自适应退避：连空转两轮后攒到 maxGap 才建（active 期 95% 重建是白烧）',
+    /const WATCH_IDLE_BACKOFF = 2/.test(src) &&
+      /if \(idle >= WATCH_IDLE_BACKOFF\) \{\s*\n\s*if \(!state\.pendingSince\) state\.pendingSince = Date\.now\(\)/.test(src) &&
+      /crumb\('nebula\.tick', 'defer', \{ idle, waitedMs \}\)/.test(src),
+  )
+  ok(
+    'B7d 空转计数只认「节点/边数没变」（不只是 builtAt 变了就算长东西）',
+    /const grew =\s*\n\s*!prevGraph \|\| prevGraph\.nodes\.length !== graph\.nodes\.length \|\| prevGraph\.edges\.length !== graph\.edges\.length/.test(
+      src,
+    ) && /this\.idleBuilds = grew \? 0 : \(this\.idleBuilds \|\| 0\) \+ 1/.test(src),
   )
   const crumbSrc = read('vendor/dsh-memory-nebula/lib/host/crumb.js')
   const imports = crumbSrc.split('\n').filter((l) => l.startsWith('import ')).join('\n')
@@ -240,6 +252,25 @@ const sandboxHome = join(tmp, 'sandbox-home')
   st.pendingSince = 0
   st.quietTicks = 3
   ok('B14 没变化也没欠账 → idle（什么都不写）', watchDecision({ now: 70_000, changed: false, state: st, base, maxGap }) === 'idle')
+
+  // [0.28.2] 自适应退避：连续空转之后的「签名抖动」不再每拍烧 1.1 秒
+  const s2 = { pendingSince: 0, quietTicks: 0 }
+  ok('B15 空转不足两轮：行为与旧版一致（首次变化照常 defer，攒够 maxGap 就 build）', watchDecision({ now: 1000, changed: true, state: s2, base, maxGap, idle: 1 }) === 'defer')
+  const s3 = { pendingSince: 0, quietTicks: 0 }
+  ok(
+    'B16 空转 ≥2 轮：签名抖了也先不建（defer），且记下待建时刻',
+    watchDecision({ now: 5000, changed: true, state: s3, base, maxGap, idle: 2 }) === 'defer' && s3.pendingSince === 5000,
+  )
+  ok(
+    'B17 空转 ≥2 轮但也攒到 maxGap：到点就建（不会饿死）',
+    watchDecision({ now: 36_000, changed: true, state: s3, base, maxGap, idle: 5 }) === 'build',
+  )
+  const s4 = { pendingSince: 0, quietTicks: 0 }
+  watchDecision({ now: 1000, changed: true, state: s4, base, maxGap, idle: 3 })
+  ok(
+    'B18 真长出新东西（idle 归零）：下一拍立刻恢复快速节奏，不再等 maxGap',
+    watchDecision({ now: 2000, changed: false, state: s4, base, maxGap, idle: 0 }) === 'build',
+  )
 }
 
 // ══ C 接线 ═════════════════════════════════════════════════════════════════
