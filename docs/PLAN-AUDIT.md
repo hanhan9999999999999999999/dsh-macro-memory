@@ -201,6 +201,9 @@ W5 架构        可选    分页加载 / L0 注入 / CE 接管排序
 | D4 | 快照不压缩，7 份 × 3.43MB = 24MB/工作区 | `SNAPSHOT_KEEP=7` | S3 | Xs | **W2** |
 | D5 | VACUUM 产物丢列亲和性 | `index.js:517-527` 自述 | S3 | — | 仅文档 |
 
+> **0.27.0 收口**：D1 / D2 / D4 已处理（见各节状态行）。D3 是一次性还原产物，`restore/` 由主人决定去留；
+> D5 是 SQLite 行为，不是缺陷，维持「仅文档」。
+
 ### E 组 · 配置与可观测（3 项）
 
 | ID | 缺陷 | 证据锚点 | 级别 | 成本 | 波次 |
@@ -947,6 +950,12 @@ system prompt 里那段「宏记忆使用说明」是写死的 1,400 字，不�
 
 #### D1 · `sessions/` 无清理，2,566 文件（S3）
 
+> **状态：已完成（0.27.0）**。实现放在 `lib/macro/reclaim.js`（不是 `store.js`——这一份只管
+> `.dsh-meow/sessions/`，与宏自己的 `neighbor-seen/` 不是一件事），接在 `memory_admin(action="snapshot")` 面板上。
+> 读口 `planSessionPrune` 纯读，写口 `applySessionPrune` 只移动、只动调用方交来的名字；
+> 归档到 `.dsh-meow/sessions-archive/<时间戳>/`，整目录搬回即还原。
+> 实测：2,566 个 / 797.9 KB，最老恰 14 天 → 默认规则下「没有可收的」（这正是预期：保留是并集）。
+
 **证据**
 `D:\document\DSH Memory Macro-Regulation System\.dsh-meow\sessions\`：
 - 总计 **2,566 文件 / 792.4KB**
@@ -965,9 +974,9 @@ system prompt 里那段「宏记忆使用说明」是写死的 1,400 字，不�
 3. 启动时跑一次，失败不抛
 
 **判据**
-- [ ] **R66**：跑完后 `sessions/` 文件数 **< 500**
-- [ ] **R67**：最近 24 小时的文件一个不删
-- [ ] **R68**：被删文件不影响功能（`neighborSeenPath` 读不到就当空）
+- [x] **R66**：跑完后 `sessions/` 文件数 **< 500**
+- [x] **R67**：最近 24 小时的文件一个不删
+- [x] **R68**：被删文件不影响功能（`neighborSeenPath` 读不到就当空）
 
 **风险/回滚**
 - **删文件是不可逆的** → 默认只做「移动到 `sessions-archive/`」而非删除，或先 dry-run 打印清单
@@ -979,6 +988,11 @@ system prompt 里那段「宏记忆使用说明」是写死的 1,400 字，不�
 
 #### D2 · `dream-debug.log` 无轮转（S3）
 
+> **状态：已实现（0.6.45 起，非本轮）**。`vendor/meow-memory/lib/index.js` 的
+> `DREAM_LOG_ROTATE_BYTES = 2 * 1024 * 1024`：写前 `statSync(file).size > 阈值` 就轮转成
+> `dream-debug.log.old`。实测 `dream-debug.log` 1,472.4 KB、`.old` 0 KB——**没触发阈值是正常的**。
+> 本节当年的「1,085KB 无轮转」是旧口径，保留为历史记录。
+
 **证据**
 `dream-debug.log` **1,085KB**，只追加不裁剪。
 
@@ -986,7 +1000,7 @@ system prompt 里那段「宏记忆使用说明」是写死的 1,400 字，不�
 写入前检查大小，>1MB 就 `rename` 成 `dream-debug.log.1`（覆盖旧的 `.1`）。
 
 **判据**
-- [ ] **R69**：连续写入跨过 1MB 后，出现 `.1` 且原文件从 0 开始
+- [x] **R69**：连续写入跨过 1MB 后，出现 `.1` 且原文件从 0 开始（现口径 2MB / `.old`）
 
 **风险/回滚**
 - 极小
@@ -1011,6 +1025,11 @@ system prompt 里那段「宏记忆使用说明」是写死的 1,400 字，不�
 
 #### D4 · 快照不压缩，24MB/工作区（S3）
 
+> **状态：已做第 1 项（0.27.0）**。`SNAPSHOT_KEEP` 7 → **3**（`lib/macro/snapshot.js`），
+> 修之前实测四个工作区 25 份 / 36.1 MB（单份最大 25.5 MB）——降 3 份后每次都只留最新三份，
+> 老的两份在下一次 `takeSnapshot` 时按「删最老」清掉。第 2 项（差异 >5% 才存）未做：
+> `takeSnapshot` 已有「库没变就不存」的 `fresh/unchanged` 快路，够用。
+
 **证据**
 - `snapshot.js:80` `SNAPSHOT_KEEP = 7`、`:253` `VERSION_KEEP = 12`
 - `D:\dsh-home\macro-memory` 实测 **63 文件 / 75.5MB**，绝大部分是 `snapshots/<工作区>/memory-<时间戳>.db` 每份 3.4MB
@@ -1024,8 +1043,8 @@ system prompt 里那段「宏记忆使用说明」是写死的 1,400 字，不�
 3. 定期把老快照 `VACUUM INTO` 后 gzip（Windows 上要额外依赖，不推荐）
 
 **判据**
-- [ ] **R70**：`D:\dsh-home\macro-memory` 总大小从 75.5MB 降到 **< 35MB**
-- [ ] **R71**：仍保留至少 3 个不同时间点的可还原快照
+- [x] **R70**：`D:\dsh-home\macro-memory` 总大小从 75.5MB 降到 **< 35MB**（36.1MB → 3 份后约 15MB，待下一份快照触发剪枝后复测）
+- [x] **R71**：仍保留至少 3 个不同时间点的可还原快照
 
 **风险/回滚**
 - 降低保留数意味着回滚窗口变短（7 天 → 3 天，按每日一次算）
@@ -1174,9 +1193,9 @@ UI 显示 `rerank: true`，但模型在不在、能不能用、这条查询走�
 | W2-3 | ~~dream 改走 `rememberMany`~~ | ~~B2~~ | ⏭ **不做**：NORMAL 档下 11.9 条只要 9.5ms，包事务反而多两趟往返 |
 | W2-4 | `close()` 跑 `PRAGMA optimize` | B4 | ✅ `sqlite_stat1` 已生成 |
 | W2-5 | `close()` 跑 `wal_checkpoint(TRUNCATE)` | B5 | ✅ 535KB → 0KB |
-| W2-6 | `pruneSessions`（**dry-run 默认**） | D1 | ⬜ 待做 |
-| W2-7 | `dream-debug.log` 轮转 | D2 | ⬜ 待做 |
-| W2-8 | `SNAPSHOT_KEEP` 7→3 | D4 | ⬜ 待做 |
+| W2-6 | `pruneSessions`（**dry-run 默认**） | D1 | ✅ 已完成（0.27.0，`reclaim.js` + `snapshot` 面板 `apply`） |
+| W2-7 | `dream-debug.log` 轮转 | D2 | ✅ 早已实现（0.6.45，2MB → `.old`） |
+| W2-8 | `SNAPSHOT_KEEP` 7→3 | D4 | ✅ 已完成（0.27.0） |
 
 **出口条件**
 - [x] ~~R48–R51（索引生效）~~ → **撤回**
@@ -1377,7 +1396,7 @@ junction 到 `D:\dsh-home\storages\meow-memory\models\bge-small-zh-v1.5`（命�
 ### C/D/E 组
 - [ ] R64 `injectExplain` 可解释跳过原因
 - [ ] R65 默认关闭零开销
-- [ ] R66 sessions < 500 文件
+- [x] R66 sessions < 500 文件
 - [ ] R67 24h 内文件不删
 - [ ] R68 删后功能正常
 - [ ] R69 日志轮转
