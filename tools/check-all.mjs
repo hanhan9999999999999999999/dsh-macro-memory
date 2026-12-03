@@ -88,6 +88,7 @@ const STEPS = [
   ['tools/probe-verbatim.mjs', '原样匹配账：库没变时不许重拼 haystack（懒建+随索引缓存、改正文/project/keywords 都要跟着变、与现拼口径逐位等价、无标识符问句一条不建、只按条数缓存必红）'],
   ['tools/probe-order.mjs', '定序账：只排前 k 不许改任何一名的顺序（与全量排序逐位对拍、截断长度、档位同步、k<=0 退回全序、并列按 id 自然序、指认档恒 -1、换序不变、丢档位筛选必红）'],
   ['tools/probe-hotpath.mjs', '热路账：回执对象不许先挂后摘（不再用 delete、平行数组不跨查询残留、原样补分/层级意图/断言密度只落在该落的那条上、自适应换尺子要清缓存）'],
+  ['tools/probe-packtool.mjs', '0.29.0 · K1b 工具层打包：真库文档不带 session 时也要能并（keyOf 显式传键、不碰 docFromRow 也不点亮 F21）；块内正文按 created_at 排成对话顺序；块几何 ids/pack 完整、块分数=块内最高分；pack 默认关、pack:false 与不传逐位相同；render 标「同一段对话的 N 轮并成一块」'],
   ['tools/probe-pack.mjs', '0.29.0 · K1 片段打包：同段轮距 ≤2×窗口的命中并成一块（只改回执形态、不动分数与次序）；默认关（不传 pack 与 pack:false 逐位相同）；块的 id=最高分那条、ids 按对话顺序、content 同序拼接、分数不改原对象；maxN=5 封顶后另起一块而不是丢掉；没有 session 字段的库原样返回'],
   ['tools/probe-cover.mjs', '覆盖度账：顺倒排往回加，不再每条×每个问句词重算（两条路对拍逐位相同、覆盖度语义没变、空手问句不留 NaN、换尺子那趟先重记账）'],
   ['tools/probe-score.mjs', '打分账：顺倒排打分，不再每条×每个问句词查表（倒排记着词频与字段命中位、两条路对拍逐位相同、字段权重仍按每问参数算、换尺子那趟候选先重铺）'],

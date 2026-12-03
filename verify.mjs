@@ -6514,11 +6514,12 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   //   （25,112 ≤ 25,200、7,877 ≤ 7,960）——涨的是回执说明文字，没多一个参数。
   // 0.26.8：132,400 → 134,600（实测 133,230）。涨的是体检新增第十一类 contain 的枚举与文案
   //   的 render 分支与抬头说明；schema 合计 25,156 ≤ 25,200 没动，`kind` 枚举仍十类。
+  // 0.29.0 K1b：26,700 + 单项 9,400、粗胖线 136,700（`pack` 参数与块字段，实测 26,544 / 9,254 / 135,915）。
   check(
-    '脚本: 体积判据量的是 schema（25,200 + 单项 7,960），整字面量另有粗胖线 134,600',
-    probeSrc.includes('const BUDGET_BYTES = 25200') &&
-      probeSrc.includes('const TOOL_BUDGET = { memory_search: 7960 }') &&
-      probeSrc.includes('const LITERAL_CEIL = 134600') &&
+    '脚本: 体积判据量的是 schema（26,700 + 单项 9,400），整字面量另有粗胖线 136,700',
+    probeSrc.includes('const BUDGET_BYTES = 26700') &&
+      probeSrc.includes('const TOOL_BUDGET = { memory_search: 9400 }') &&
+      probeSrc.includes('const LITERAL_CEIL = 136700') &&
       probeSrc.includes('ok(sum <= BUDGET_BYTES') &&
       probeSrc.includes("'体积：单项 schema ' + name + ' 没有膨胀'"),
   )

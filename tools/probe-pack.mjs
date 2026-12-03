@@ -120,5 +120,30 @@ ok('K9 上限 5 时六条分成 5+1 两块（第二条只有自己，回老造�
   twoBlocks.length === 2 && twoBlocks[0].pack?.n === 5 && twoBlocks[1].id === 'A5' && twoBlocks[1].pack === undefined
   && JSON.stringify(twoBlocks[0].ids) === JSON.stringify(['A0', 'A1', 'A2', 'A3', 'A4']), JSON.stringify(twoBlocks.map((h) => [h.id, h.pack?.n])))
 
+// ── K10 锚点门：同一个 session 里混了两个话题 ─────────────────────────────
+// 真库的 session 是「一次工作会话」，相邻条目未必是一件事。K1 只看轮距，会把两个话题拼成一块；
+// K1c 的 anchor 模式再要一道「与本块锚点相关」的闸（IDF 加权余弦，阈值 0.10）。
+const mixedDocs = [
+  { id: 'M1', session: 'M', content: '部署脚本：先 rsync 到 staging，再切 symlink，回滚把链接指回上一版', created_at: 1 },
+  { id: 'M2', session: 'M', content: '配色方案：主色深海蓝配米白，强调色只用珊瑚橙一点', created_at: 2 },
+  { id: 'M3', session: 'M', content: '部署流程：冻结写入、跑迁移、切 symlink，失败就停在原地等人', created_at: 3 },
+  { id: 'M4', session: 'M', content: '字体选择：正文用思源宋体，标题用思源黑体，字号差两个档', created_at: 4 },
+  { id: 'M5', session: 'M', content: '深色模式：背景降到 #141821，文字对比度不低于 4.5:1', created_at: 5 },
+]
+const mixedHits = ['M1', 'M2', 'M3', 'M4', 'M5'].map((id, i) => ({ id, score: 5 - i }))
+const bySession = V.packHits(mixedHits, mixedDocs, { window: 4 })
+const byAnchor = V.packHits(mixedHits, mixedDocs, { window: 4, mode: 'anchor' })
+const crossTopic = (out) => out.filter((h) => (h.ids ?? []).length > 1 && new Set((h.ids ?? []).map((id) => (id === 'M1' || id === 'M3') ? 'deploy' : 'visual')).size > 1).length
+ok('K10 对照：只按轮距并块时，同一段会话里的两个话题被拼成一块（这是锚点门要拦的）',
+  crossTopic(bySession) > 0, JSON.stringify(bySession.map((h) => h.ids ?? [h.id])))
+ok('K10b 锚点门开着时，跨话题的一律不并（合成夹具：部署 / 视觉各走各的）',
+  crossTopic(byAnchor) === 0, JSON.stringify(byAnchor.map((h) => h.ids ?? [h.id])))
+ok('K10c 锚点门不是「一律不并」：同话题相邻两条照样并成一块',
+  byAnchor.some((h) => JSON.stringify(h.ids) === JSON.stringify(['M1', 'M3'])), JSON.stringify(byAnchor.map((h) => h.ids ?? [h.id])))
+ok('K10d 锚点门不改名次与分数：代表仍是块内最高分，块外顺序不动',
+  JSON.stringify(byAnchor.map((h) => h.id)) === JSON.stringify(['M1', 'M2', 'M4', 'M5'])
+  && byAnchor[0].score === 5 && byAnchor.every((h, i) => i === 0 || Number(h.score) <= Number(byAnchor[i - 1].score)),
+  JSON.stringify(byAnchor.map((h) => [h.id, h.score])))
+
 console.log(`\n${fail === 0 ? 'ALL PASS' : 'FAILED'} · probe-pack ${pass}/${pass + fail}`)
 process.exit(fail === 0 ? 0 : 1)

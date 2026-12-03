@@ -272,6 +272,8 @@ const WIN_METRIC = String(flag('win-metric', '')) === 'on'
 // [0.29.0 · K1] 片段打包的评测面：`--pack=on` 在取回之后把同一段相邻轮并成一块，
 // 名次与 win@k 都按「用户实际看到的第 k 块」计。默认关，读数与旧口径逐位不变。
 const PACK = String(flag('pack', '')) === 'on'
+const PACK_ANCHOR = String(flag('pack', '')) === 'anchor'
+const PACK_ON = PACK || PACK_ANCHOR
 const winAgg = { 1: 0, 3: 0, 5: 0, 10: 0, 20: 0, n: 0 }
 const turnOf = (id) => {
   const m = /^D(\d+):(\d+)$/.exec(String(id ?? ''))
@@ -543,7 +545,7 @@ if (DENSE_MODE) {
       }
     }
     // [0.29.0 · K1] 片段打包：只动回执形态（条数 / content / ids），不改任何分数与次序。
-    if (PACK) hits = Meow.packHits(hits, docs, { window: CONTEXT_WINDOW })
+    if (PACK_ON) hits = Meow.packHits(hits, docs, { window: CONTEXT_WINDOW, ...(PACK_ANCHOR ? { mode: 'anchor' } : {}) })
     let best = -1
     for (const g of gold) {
       const r = rankOf(hits, g)
@@ -678,7 +680,7 @@ if (DENSE_MODE) {
         rank: best,
         gold: gold ?? [],
         ids: hits.map((h) => h.id),
-        ...(PACK ? { packs: hits.map((h) => h.pack ?? null), members: hits.map((h) => h.ids ?? [h.id]) } : {}),
+        ...(PACK_ON ? { packs: hits.map((h) => h.pack ?? null), members: hits.map((h) => h.ids ?? [h.id]) } : {}),
         scores: hits.map((h) => (Number.isFinite(h.score) ? Number(h.score.toFixed(6)) : null)),
       })
     }

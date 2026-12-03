@@ -5310,18 +5310,91 @@ const PACK_DIST_MUL = 2;
 // 一条块塞一整段对话等于把 k 变成「k 段落」，用户读到的是一堵墙。5 是「一问答三连 + 两轮铺垫」，
 // 再长就该另起一块（打分没变，只是换了一块放）。
 const PACK_MAX_N = 5;
+// [0.29.0 · K1c] 锚点相关门：真库里 session 是「一次工作会话」，相邻两条未必是一件事；
+// 只按轮距并块会跨话题拼接（F21 的注释记着同 session 混装把 gold-recall 0.929 砸到 0.429）。
+// 这里给一个**不用模型**的闸：IDF 加权余弦，词表只在本段会话内统计，代价 O(段内条数)。
+// 阈值 0.10 是量出来的（英文 LoCoMo 邻轮 p50 0.079 / 同段随机轮 p50 0.048；0.10 时留住 38% 的邻轮、
+// 误收 18% 的远轮）——它只决定「并到哪儿停」，不参与排序，所以宁可略松（宁可多并一轮，别把一问答三连拆散）。
+const PACK_SIM_MIN = 0.1;
+// 中文另有一条线：CJK 二元组下的余弦整体低一档（中文 LoCoMo 邻轮 p50 0.020 / 远轮 p50 0.000），
+// 0.03 是同一条工作点（留住约 40% 邻轮、误收约 17% 远轮）；拿 0.10 去量中文会把九成邻轮拦在门外。
+const PACK_SIM_MIN_CJK = 0.03;
+const PACK_WORD = /[^a-z0-9\u4e00-\u9fff]+/;
+const PACK_CJK = /[\u4e00-\u9fff]/;
+// 中文没有空格，按「一整句」切词的话，两句只要不完全相同余弦就是 0——锚点门会把所有邻轮都拦掉。
+// 所以含汉字的段再切一层二元组（发布前先跑 → 发布/布前/前先/先跑），英文段照旧整词。
+function packTokens(text) {
+  const out = [];
+  const parts = String(text ?? "").toLowerCase().split(PACK_WORD);
+  for (let i = 0; i < parts.length; i += 1) {
+    const p = parts[i];
+    if (p.length <= 1) continue;
+    if (PACK_CJK.test(p)) {
+      for (let j = 0; j + 1 < p.length; j += 1) out.push(p.slice(j, j + 2));
+    } else out.push(p);
+  }
+  return out;
+}
+// 每段会话一套向量：tf(1+log) × idf，L2 归一化。只算一次，缓存进 Map（键是会话键）。
+function packVectors(docsOfKey) {
+  const toks = [];
+  const df = /* @__PURE__ */ new Map();
+  for (let i = 0; i < docsOfKey.length; i += 1) {
+    const ts = packTokens(docText(docsOfKey[i]));
+    toks.push(ts);
+    const seen = /* @__PURE__ */ new Set();
+    for (let j = 0; j < ts.length; j += 1) if (!seen.has(ts[j])) { seen.add(ts[j]); df.set(ts[j], (df.get(ts[j]) ?? 0) + 1); }
+  }
+  const N = docsOfKey.length || 1;
+  const vecs = [];
+  for (let i = 0; i < toks.length; i += 1) {
+    const tf = /* @__PURE__ */ new Map();
+    for (let j = 0; j < toks[i].length; j += 1) tf.set(toks[i][j], (tf.get(toks[i][j]) ?? 0) + 1);
+    const vec = /* @__PURE__ */ new Map();
+    let norm = 0;
+    for (const [w, c] of tf) {
+      const v = (1 + Math.log(c)) * Math.log(1 + N / (1 + (df.get(w) ?? 0)));
+      vec.set(w, v);
+      norm += v * v;
+    }
+    norm = Math.sqrt(norm) || 1;
+    for (const [w, v] of vec) vec.set(w, v / norm);
+    vecs.push(vec);
+  }
+  return vecs;
+}
+function packCos(a, b) {
+  let sum = 0;
+  const [x, y] = a.size <= b.size ? [a, b] : [b, a];
+  for (const [w, v] of x) { const u = y.get(w); if (u !== void 0) sum += v * u; }
+  return sum;
+}
 function packHits(hits, docs, opts = {}) {
   if (!Array.isArray(hits) || hits.length < 2) return hits;
   if (!Array.isArray(docs) || docs.length === 0) return hits;
   const win = Number.isFinite(opts.window) ? Math.round(opts.window) : CONTEXT_WIN;
   const limit = Number.isFinite(opts.limit) ? Math.max(0, Math.round(opts.limit)) : Math.max(0, win) * PACK_DIST_MUL;
   const maxN = Number.isFinite(opts.maxN) ? Math.max(1, Math.round(opts.maxN)) : PACK_MAX_N;
+  // 打包单元：session = 同段按轮距并（bench 口径，也是默认，回执逐位与 0.29.0 K1 相同）；
+  // anchor = 再加一道「与本块锚点相关」的闸，给真库这种混话题 session 用。
+  const mode = opts.mode === "anchor" ? "anchor" : "session";
+  const simMin = Number.isFinite(opts.simMin) ? opts.simMin : PACK_SIM_MIN;
+  const gateOn = mode === "anchor" && simMin > 0;
+  // [0.29.0 · K1b] 会话键可以由调用方直接给（`opts.keyOf`）：工具路径里的文档对象是
+  // `docFromRow` 造的，**故意不带 source_session**（带了会顺带点亮默认开着的 F21 上下文融合，
+  // 而真库的 session 是「一次工作会话」、里面的条目未必相干，F21 自己的注释记着那种混装会把
+  // gold-recall 从 0.929 砸到 0.429）。所以打包不从文档上读 session，改由调用方把行上的
+  // 键传进来——只影响这一处，别的检索路径一个字不动。
+  // 键（会话）从哪来：传了 `opts.keyOf` 就问它，否则按文档自带的 source_session / session。
+  const posOfRaw = /* @__PURE__ */ new Map();
   const posOf = /* @__PURE__ */ new Map();
   const seqOf = /* @__PURE__ */ new Map();
   for (let i = 0; i < docs.length; i += 1) {
     const d = docs[i];
     if (d === null || d === void 0 || d.id === void 0) continue;
-    const key = contextKeyOf(d);
+    posOfRaw.set(String(d.id), d);
+    const raw = typeof opts.keyOf === "function" ? opts.keyOf(String(d.id)) : contextKeyOf(d);
+    const key = raw === null || raw === void 0 || raw === "" ? "" : String(raw);
     if (key === "") continue;
     const box = seqOf.get(key);
     const pos = box === void 0 ? 0 : box.length;
@@ -5330,6 +5403,35 @@ function packHits(hits, docs, opts = {}) {
     posOf.set(String(d.id), { key, pos, doc: d });
   }
   if (posOf.size === 0) return hits;
+  // 会话 → { docs, vecs, indexOf(id) }；只在 anchor 模式下建，session 模式一分钱不花。
+  const vecBox = /* @__PURE__ */ new Map();
+  const vecOf = (key, id) => {
+    let box = vecBox.get(key);
+    if (box === void 0) {
+      const list = seqOf.get(key) ?? [];
+      const vecs = packVectors(list);
+      const idx = /* @__PURE__ */ new Map();
+      for (let i = 0; i < list.length; i += 1) if (list[i]?.id !== void 0) idx.set(String(list[i].id), i);
+      box = { vecs, idx };
+      vecBox.set(key, box);
+    }
+    const at = box.idx.get(String(id));
+    return at === void 0 ? null : box.vecs[at];
+  };
+  // 门线：显式给了 simMin 就用它；没给时按锚点正文选语言——中文走 0.03，其余走 0.10。
+  const simMinOf = (anchorId) => {
+    if (Number.isFinite(opts.simMin)) return simMin;
+    const doc = posOf.get(String(anchorId))?.doc;
+    return PACK_CJK.test(docText(doc)) ? PACK_SIM_MIN_CJK : simMin;
+  };
+  const related = (anchorId, candId, key) => {
+    if (!gateOn) return true;
+    if (anchorId === void 0 || candId === void 0) return true;
+    const a = vecOf(key, anchorId);
+    const b = vecOf(key, candId);
+    if (a === null || b === null) return true;
+    return packCos(a, b) >= simMinOf(anchorId);
+  };
   const blocks = [];
   for (let r = 0; r < hits.length; r += 1) {
     const h = hits[r];
@@ -5340,13 +5442,17 @@ function packHits(hits, docs, opts = {}) {
     for (let b = 0; b < blocks.length; b += 1) {
       const blk = blocks[b];
       if (blk.members === null || blk.key !== info.key || blk.members.length >= maxN) continue;
-      if (info.pos >= blk.lo - limit && info.pos <= blk.hi + limit) { target = blk; break; }
+      if (info.pos < blk.lo - limit || info.pos > blk.hi + limit) continue;
+      // 距离够近还不够：锚点模式下还要跟本块的锚点相关（锚点 = 建块时那条，代表换了也不换锚）。
+      if (!related(blk.anchorId, h.id, info.key)) continue;
+      target = blk;
+      break;
     }
     if (target === null) {
-      blocks.push({ hit: h, key: info.key, members: [{ rank: r, hit: h, pos: info.pos }], lo: info.pos, hi: info.pos });
+      blocks.push({ hit: h, key: info.key, anchorId: h.id, members: [{ rank: r, hit: h, pos: info.pos, doc: info.doc }], lo: info.pos, hi: info.pos });
       continue;
     }
-    target.members.push({ rank: r, hit: h, pos: info.pos });
+    target.members.push({ rank: r, hit: h, pos: info.pos, doc: info.doc });
     target.lo = Math.min(target.lo, info.pos);
     target.hi = Math.max(target.hi, info.pos);
     // 块的代表 = 块内分数最高的那条；同分取名次靠前的（块是按名次建出来的，先到先得）。
@@ -5356,7 +5462,14 @@ function packHits(hits, docs, opts = {}) {
   for (let b = 0; b < blocks.length; b += 1) {
     const blk = blocks[b];
     if (blk.members === null || blk.members.length === 1) { out.push(blk.hit); continue }
-    const members = blk.members.slice().sort((x, y) => x.pos - y.pos);
+    // [0.29.0 · K1b] 块内顺序按**写下时间**排，不按 `pos`：`pos` 是文档在这一次传入列表里的
+    // 下标，真库的列表顺序是「最近更新在前」，照着它拼出来是一段倒着念的对话。`created_at`
+    // 只在插入时写、同段会话里单调递增；bench 造的文档没有这个字段，退回 `pos`（与旧行为一致）。
+    const turnOf = (m) => {
+      const c = Number(m.doc === null || m.doc === void 0 ? NaN : m.doc.created_at);
+      return Number.isFinite(c) ? c : m.pos;
+    };
+    const members = blk.members.slice().sort((x, y) => (turnOf(x) - turnOf(y)) || (x.pos - y.pos));
     const ids = [];
     const parts = [];
     for (let m = 0; m < members.length; m += 1) {
@@ -10339,6 +10452,11 @@ function searchTool(dir, view) {
         context: { type: "integer", minimum: 0, maximum: 3, default: 0, description: T("memory_search.param.context") },
         min_rel: { type: "number", minimum: 0, maximum: 1, default: 0.3, description: T("memory_search.param.min_rel") },
         dedupe: { type: "boolean", default: true, description: T("memory_search.param.dedupe") },
+        pack: {
+          type: "boolean",
+          default: false,
+          description: "\u540C\u4E00\u6BB5\u5BF9\u8BDD\u91CC\u540D\u6B21\u76F8\u90BB\u7684\u51E0\u6761\u5E76\u6210\u4E00\u5757\uFF08\u540C session\u3001\u8F6E\u8DDD\u22642\u00D7\u7A97\u53E3\u3001\u6700\u591A 5 \u6761\uFF09\uFF0C\u5757\u5E26 ids \u4E0E\u8FDE\u7EED\u6B63\u6587\u3002\u9ED8\u8BA4\u5173\u3002"
+        },
         explain: { type: "boolean", default: false, description: T("memory_search.param.explain") },
         band_keep: {
           type: "boolean",
@@ -10376,6 +10494,18 @@ function searchTool(dir, view) {
                 context: { type: "object", description: T("memory_search.out.hits.context") },
                 keywords: { type: "array", items: { type: "string" }, description: T("memory_search.out.hits.keywords") },
                 matched: { type: "array", items: { type: "string" } },
+                // [0.29.0 · K1] pack=true 时才有：这一块里的成员 id（按对话顺序）与块的几何信息。
+                ids: { type: "array", items: { type: "string" } },
+                pack: {
+                  type: "object",
+                  additionalProperties: false,
+                  properties: {
+                    n: { type: "number" },
+                    lo: { type: "number" },
+                    hi: { type: "number" },
+                    session: { type: "string" }
+                  }
+                },
                 // [macro-memory 0.19.0 · W5 F4] 否定面标记（只在真降权时出现）。
                 negated: { type: "boolean" },
                 project: { type: "string", description: T("memory_search.out.hits.project") },
@@ -10439,6 +10569,8 @@ function searchTool(dir, view) {
           lines.push(`[${String(hi + 1)}] [${proj}${bandTag}] [${String(h.id ?? "")}] [${rel}${day}] \u5173\u4E8E\uFF1A${about}`);
           // [0.19.0 F5] 命中词：引擎现算，一个都没对上就不印（靠关联进来的条目词面本来就不沾）。
           if (Array.isArray(h.matched) && h.matched.length > 0) lines.push(`  \u547D\u4E2D\u8BCD\uFF1A${h.matched.join("\u3001")}`);
+          // [0.29.0 · K1] 一条回执里装着好几轮时，正文是连续几轮的拼接——先说清它不是一条。
+          if (Array.isArray(h.ids) && h.ids.length > 1) lines.push(`  \u540C\u4E00\u6BB5\u5BF9\u8BDD\u7684 ${String(h.ids.length)} \u8F6E\u5E76\u6210\u4E00\u5757\uFF08\u8F6E\u5E8F ${String(h.pack?.lo ?? 0)}\u2013${String(h.pack?.hi ?? 0)}\uFF0C\u4E0B\u9762\u6309\u5BF9\u8BDD\u987A\u5E8F\u8FDE\u7740\u6392\uFF09`);
           const ctx = h.context ?? null;
           if (ctx !== null) for (const it of ctx.before ?? []) {
             const ln = ctxLine("\u2191", it);
@@ -10795,10 +10927,23 @@ function searchTool(dir, view) {
         ? `这 ${reordered.length} 条只是沾了一两个常见词（首条 ${guard.top.toFixed(2)} 分，低于空手线 ${guard.floor.toFixed(1)}，而且连档位都没排上），当它不是「找到了」：库里多半没有这一问的答案。换词再查——用条目名 / 项目名 / 专有名词；确实想看这 ${reordered.length} 条候选就关掉 emptyGuard，或者传 band_keep: false 配合 min_rel: 0。`
         : "";
       if (guardFires) reordered.length = 0;
+      // [0.29.0 · K1] pack=true：同一段对话里名次相邻的几条并成一块。
+      // 为什么在工具层做、而不是让 `search()` 自己决定：工具路径给 `search()` 的 k 是 docs.length
+      // （先全排再切），打包必须发生在「已经切到 k 条之后」——否则整段会话会被并成一块。
+      // 排序与分数一个字不动：块只是把几条已入选的命中装进同一个回执位。
+      const packOn = parsed.pack === true;
+      // 会话键从命中行上取（`docs` 里没有）：只喂给打包，别的检索路径不碰。
+      const sessOf = /* @__PURE__ */ new Map();
+      for (let f = 0; f < filtered.length; f += 1) {
+        const r = filtered[f];
+        if (r === null || r === void 0 || r.id === void 0) continue;
+        sessOf.set(String(r.id), r.source_session ?? null);
+      }
+      const shownHits = packOn ? packHits(reordered, docs, { window: CONTEXT_WIN, mode: 'anchor', keyOf: (id) => sessOf.get(id) }) : reordered;
       const note = [plain, guardNote, gateNote, weakNote, levelNote, scopeNote, statusNote, daysNote, kNote, cmNote, relNote, rescueNote, bandNote, liftNote, histNote, relClampNote, dedupeNote, statusDownNote, stripNote].filter((s) => s.length > 0).join("\n");
       const resp = {
         note,
-        hits: reordered.map((h) => {
+        hits: shownHits.map((h) => {
           const row = byId.get(h.id);
           // [macro-memory 0.9.2 · W1] 档号可能挂在两个地方：词法直出时是 `h._bandOut`；
           // 稠密救援（`rescueByDense`）捞回来的条目是新造的对象，按 `h.band` 带出来的
@@ -10820,6 +10965,9 @@ function searchTool(dir, view) {
             keywords: row?.keywords ?? [],
             // [macro-memory 0.19.0 · W5 F5] 一个词都没对上就整个字段不出现——宁可不给，也不许编。
             ...matchedWords.length > 0 ? { matched: matchedWords } : {},
+            // [0.29.0 · K1] pack=true 且这一块真并了 ≥2 条时才出现：成员 id 与块的几何信息。
+            // 单条块不带这两个字段——回执形状与不开打包时逐位相同。
+            ...Array.isArray(h.ids) && h.ids.length > 1 ? { ids: h.ids, pack: h.pack } : {},
             // [macro-memory 0.19.0 · W5 F4] 这条记忆是「否定面」——命中词在它里面前面挂着
             // 不 / 没 / 别 / 未 / 无 / 勿 / 甭 / not / never / no。默认整个字段不出现
             // （只有真降权了才写），所以关掉 negationBoost 时回执逐位退回 0.18.0。
