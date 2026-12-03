@@ -19236,3 +19236,46 @@ hit@1 +6.27pp、MRR +4.96pp；平均取回 80.64 → 111.82。README 里原来�
 `publish` 的「附到 Release」一步先 `cd "$RUNNER_TEMP/macro-memory-sea"`（二进制在那儿），再 `gh release create`。四支二进制全绿、合并清单也算好了，gh 却报 `failed to run git: fatal: not a git repository`——gh 靠 `.git` 找仓库，而 `RUNNER_TEMP` 不在 checkout 里。修法是给这一步加 `GH_REPO: ${{ github.repository }}`，让 gh 不靠本地仓库元数据；没有改成「cd 回仓库再写绝对路径」，那会把「产物在哪」和「仓库在哪」又搅在一起。
 
 同一次还踩到：macOS 测试 job 首次排队 10 分钟被 `cancelled`（runner 排队上限），`rerun-failed-jobs` 重跑后 46 秒过。这条不是代码问题，但每次发版都要预留一次重跑的时间——0.30.1 那次也是同一处。
+
+## 9.355 星图每 30 秒重算一张一模一样的图：mtime 冒充内容（0.32.0）
+
+### 9.355.1 症状：规模恒定，CPU 与内存照烧
+
+`D:\dsh-home\macro-memory\breadcrumbs.log`（732,388 B / 5,427 行）里 `op=nebula.refresh` 占 **2,662 行**，enter 与 exit 各 1,331 行，`joined` 0 行——没有一次是中途被打断的，全是跑完的。每次 exit 的读数**逐字相同**：`nodes=4640 edges=28621`。耗时按时间顺序抽样为 354 / 653 / 3,613 / 4,168 / 4,792 / 5,183 / 5,642 / 6,356 / 5,853 / 5,337 / 4,124 / 3,294 ms；RSS 从 81 MB 涨到 1,416–1,768 MB，heap 896–1,028 MB。有个短命进程（pid 16248）11 秒内建了 12 次；跑满 82,740 s 的宿主进程（pid 16860）则是这份增长的来源。
+
+判据很简单：**输入没变（节点边数恒定）、产物没变（同一张图）、成本却按拍计**——要么签名把噪声当成了变化，要么每拍都在绕过缓存。
+
+### 9.355.2 先证明「sessions 进签名」不是多算
+
+`vendor/dsh-memory-nebula/lib/host/graph.js:554` 的 `for (const ledger of ledgers)` 用会话账本建**共激活边**：同一段对话里一起被提到的记忆之间连边。所以 sessions 目录确实改变图的输出，把它放进签名是对的。错的是**放进签名的东西**——`computeSignature()` 在 `nebula.js:311-327` 取的是目录里 `s{文件数}:{最新 mtime}`，而一段对话每轮都会重写自己的 json 文件：文件数不变、mtime 每轮都变、ids 一条不变。签名因此每拍都「变」，`:544` 的 `if (!opts.force && signature === this.signature && ...)` 永远不命中，`tick` 走 `:797` 的 `await this.refresh({ force: true })`。
+
+一句话：**把「文件被碰过」当成了「图该重画」**。mtime 是写入的副产品，不是内容的摘要。
+
+### 9.355.3 四处改动（缺一处都不成立）
+
+1. **签名拆两半**（`nebula.js`）。`sessionParts` 收集 sessions 那几段，`this.coreSignature` 是「去掉 session 段之后」的拼接，`this.coreSeen` 在每次 `refresh()` 开头记下当前 core 值。core 变了 → 立刻重建（零延迟，重要变化不等退避）；只有 sessions 变 → 进退避分支。
+2. **账本内容指纹**（`#ledgerRows` / `#ledgerSignature`）。逐行取 `ws\0sessionId\0kind\0ids.join(',')`，排序后按 `h = (h * 31 + code) >>> 0` 哈希，产出 `g{行数}:{hash}`。这个字符串进签名，替掉目录 mtime。行数也进指纹，是因为「删掉一份账本」与「两份内容互相抵消」不能算出同一个值。
+3. **按文件缓存解析**（`vendor/dsh-memory-nebula/lib/host/adapters/meow.js`）。`readSessionFileCached(file)` 以 `size + ':' + round(mtimeMs)` 为键缓存 `readJsonSafe` 的结果，`Map` 超过 6,000 条整表清空（不清单条：清一条要维护 LRU，收益不值这份复杂度）。没有这层，算指纹本身要 344 ms，每拍做一次仍然贵；有了它热读 116 ms。
+4. **判定写成纯函数并接线**（`signatureVerdict({ changed, coreChanged, ledgerSig, seenLedgerSig })`）。`!changed || coreChanged` → `build`；任一指纹为空（证不出来）→ `build`；相等 → `skip`。`tick` 里 skip 分支只做三件事：`this.signature = sig`、落 `crumb('nebula.tick', 'skip', { why: 'sessions-mtime-only', idle })`、`state.pendingSince = 0`。写成纯函数是为了能被探针直接打真值表——判断逻辑不该只活在 `setInterval` 里。
+
+### 9.355.4 读数
+
+真实库 4,288,512 B、14 个工作区：建图 **1,621 ms**，`nodes=4,290 edges=25,944`。整拍开销 = `computeSignature` 116 ms + 账本热读 106 ms ≈ **230 ms**；原来那一拍是 1,621 ms 建图 + 之后被 GC 扫掉的几百 MB 短命对象。按 30 秒一拍折算：约 13% 的一个核 → 约 2%，且 RSS 不再单调爬升。
+
+### 9.355.5 保守边界：证不出来就重建
+
+`#ledgerRows()` 遍历 `this.stores`，跳过没有 `sessionsDir` 的；`store.adapter !== 'meow'` 时**返回 null**，`#ledgerSignature()` 随之返回空串，`signatureVerdict` 判 `build`。也就是「非 meow 来源带 sessions 目录」这条路径永远走重建——那类来源的账本格式没有约定，猜一个解析器去省 CPU，省下来的是别人的正确性。
+
+缓存侧的失效面是明确的：只按 `(size, mtime)` 命中。文件被原地改成同样长度、且 mtime 被复原（`utimes` 回写旧值）时会读到旧内容。这与 SQLite 自己判新不判内容的口径同源，且不改任何磁盘格式；真遇到就删缓存目录，无迁移。
+
+### 9.355.6 探针：E 组必须造一个真库
+
+`tools/probe-breadcrumb.mjs` 从 51 条加到 67 条。前 9 条（B19–B27）钉逻辑与接线：`signatureVerdict` 的五种入参组合、tick 里确实先问 verdict 再决定、`coreSignature` 确实剔掉了 session 段、两处 `ledgerSig` 确实记账、meow 缓存确实在 `readSessionLedgers` 里被调用——这四条走正则，防的是「函数写好了但没人用」。
+
+E1–E7 是端到端：临时目录里造 `.dsh-meow/memory.db`（3 条 fact：m1/m2/m3）+ `sessions/s1.json`，`new Nebula({ roots: [父目录] })` 建图，断言 3 个节点、指纹非空、core 里没有 `s` 段；然后 `utimesSync` 只改 mtime，`startWatching(4000)` 等 4,700 ms，断言 `nb.lastRefresh.at` **没有变**；再改 ids 并 `refresh({force: true})`，断言指纹变了。
+
+三条坑记在这里，免得下次重踩：
+
+- 节点 id 形如 `meow:ws:fact:m1`，没有 `n.uid`；断言要 `String(n.uid || n.id).split(':').pop()`。
+- `lastRefresh.rebuilt` 在建图时就已经是 `true`，跳过时它不变——判「有没有重建」要比 `lastRefresh.at`，不能比 `rebuilt === false`。
+- `roots` 传的是**父目录**（引擎在下面扫子目录找 `.dsh-meow`），传库本身会扫出 0 个来源，然后你会以为是判定写错了。

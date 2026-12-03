@@ -289,6 +289,30 @@ export function scan(store) {
  * 这些账本是「谁和谁一起被点亮过」的原始证据，用来做 Hebbian 共激活连边。
  * @param {string} sessionsDir
  */
+// [macro-fusion 0.32.0] 每个会话文件按 (size, mtimeMs) 记住解析结果。
+//
+// 为什么需要：以前这个函数只在建图时跑一次，随便多重都无所谓。0.32.0 起「这一拍该不该
+// 重建」要靠账本内容指纹来判断（会话目录的 mtime 每拍都在抖，但 ids 往往一条没变），
+// 于是每次心跳都要把整个目录读一遍；2566 个文件、800KB 逐个 JSON.parse 下来，
+// 比重建本身还贵。缓存之后只有真被写过的那个文件才重读。
+const ledgerFileCache = new Map()
+function readSessionFileCached(file) {
+  let st
+  try {
+    st = statSync(file)
+  } catch {
+    return null
+  }
+  const stamp = st.size + ':' + Math.round(st.mtimeMs)
+  const hit = ledgerFileCache.get(file)
+  if (hit && hit.stamp === stamp) return hit.rec
+  const rec = readJsonSafe(file, null)
+  // 目录改名/删除后旧条目会一直躺着：够多就整表清一次，重建成本只是再 stat 一遍。
+  if (ledgerFileCache.size > 6000) ledgerFileCache.clear()
+  ledgerFileCache.set(file, { stamp, rec })
+  return rec
+}
+
 export function readSessionLedgers(sessionsDir) {
   const out = []
   if (!sessionsDir || !existsSync(sessionsDir)) return out
@@ -300,7 +324,7 @@ export function readSessionLedgers(sessionsDir) {
   }
   for (const name of names) {
     if (!name.endsWith('.json')) continue
-    const rec = readJsonSafe(join(sessionsDir, name), null)
+    const rec = readSessionFileCached(join(sessionsDir, name))
     if (!rec || typeof rec !== 'object') continue
     const sessionId = name.replace(/\.json$/, '')
     const currentProject = typeof rec.currentProject === 'string' ? rec.currentProject : ''

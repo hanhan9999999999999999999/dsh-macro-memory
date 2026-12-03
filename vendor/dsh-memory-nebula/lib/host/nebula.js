@@ -17,6 +17,7 @@ import { cacheDir, cacheEnabled, implFingerprint, loadGraphCache, loadNewestGrap
 import { discoverSources, scanAllAsync, probeAll, adapterCatalog } from './adapters/index.js'
 import { appendIngest, describeSkips } from './adapters/ingest.js'
 import { buildGraphAsync, findNode, auditHygiene, auditHygieneAsync } from './graph.js'
+import { readSessionLedgers as meowSessionLedgers } from './adapters/meow.js'
 import { recall, recallAsync, resolveIds, ensureTokenCacheAsync } from './recall.js'
 import { bridge as bridgeFn } from './bridge.js'
 import { readLedger, markSeen, readCooldown, markCooldown, ledgerStats } from './ledger.js'
@@ -187,6 +188,23 @@ export function watchDecision({ now, changed, state, base, maxGap, idle = 0 }) {
   return 'defer'
 }
 
+/**
+ * [macro-fusion 0.32.0] 签名变了之后先判「这次抖动会不会改图」（纯逻辑，探针直接钉它）。
+ *
+ * 分立理由（12-04 面包屑）：2662 条 `nebula.refresh`、joined 0、每次 1–6 秒、RSS 长到 1.7GB，
+ * 而每次建出来的图节点/边数一模一样（4640 / 28621）。会话账本目录每轮对话都被重写，
+ * mtime 一直在动，可 `ids` 常常一条没加 —— 签名抖一下就整图重算，纯属白烧。
+ *
+ * @param {{changed:boolean, coreChanged:boolean, ledgerSig:string, seenLedgerSig:string}} args
+ * @returns {'skip'|'build'} skip = 这次的签名变化不影响任何节点或共激活边，只需记账
+ */
+export function signatureVerdict({ changed, coreChanged, ledgerSig, seenLedgerSig }) {
+  // 没变化、库变了、或者还没记账（见不到上一轮的指纹）—— 一律重建：宁可多算一次，不可漏更新。
+  if (!changed || coreChanged) return 'build'
+  if (!ledgerSig || !seenLedgerSig) return 'build'
+  return ledgerSig === seenLedgerSig ? 'skip' : 'build'
+}
+
 export class Nebula extends EventEmitter {
   constructor(options = {}) {
     super()
@@ -208,6 +226,12 @@ export class Nebula extends EventEmitter {
     this.inventory = { plugins: [], skills: [], mcp: [] }
     this.graph = { nodes: [], edges: [], clusters: [], stats: { nodes: 0, edges: 0 }, builtAt: 0 }
     this.signature = ''
+    // [macro-fusion 0.32.0] 签名分两半：core 是「库/WAL/人工边/清单」这些真会改图的输入，
+    // 会话账本目录另算（它每拍都在抖，见 tick 里的说明）。coreSeen 记上一轮处理过的 core。
+    this.coreSignature = ''
+    this.coreSeen = ''
+    /** 上一轮建图时用到的会话账本内容指纹；空串表示「还不知道」，下一拍照旧重建。 */
+    this.ledgerSig = ''
     this.building = false
     /**
      * 建图走到哪了：{ stage, label, step, total, nodes, ms, at }，没在建就是 null。
@@ -292,6 +316,9 @@ export class Nebula extends EventEmitter {
     this.configError = found.config && found.config.error ? String(found.config.error) : ''
     this.stores = stores
     const parts = []
+    // [macro-fusion 0.32.0] 会话目录那一项单独记一份：它的 mtime 每拍都在动，但图不一定变。
+    // core 签名不含它，于是「库没变、只有会话目录抖了一下」不会被当成真变化（见 tick）。
+    const sessionParts = []
     for (const store of stores) {
       parts.push(`${store.id}:${store.size}:${Math.round(store.mtimeMs || 0)}`)
       // 库是 WAL 模式时（meow-memory 就是），新写入先进 <db>-wal，主库文件的
@@ -321,8 +348,10 @@ export class Nebula extends EventEmitter {
           }
         }
         parts.push(`s${names.length}:${latest}`)
+        sessionParts.push(`s${names.length}:${latest}`)
       } catch {
         parts.push('s0:0')
+        sessionParts.push('s0:0')
       }
     }
     let linkSig = ''
@@ -340,7 +369,47 @@ export class Nebula extends EventEmitter {
       linkSig = 'l0:0'
     }
     const invSig = `${this.inventory?.skills?.length || 0}:${this.inventory?.plugins?.length || 0}:${this.inventory?.mcp?.length || 0}`
-    return parts.join('|') + '|' + linkSig + '|' + invSig
+    const tail = '|' + linkSig + '|' + invSig
+    this.coreSignature = parts.filter((p) => !sessionParts.includes(p)).join('|') + tail
+    return parts.join('|') + tail
+  }
+
+  /**
+   * [macro-fusion 0.32.0] 会话账本的内容指纹。
+   *
+   * 会话目录的 mtime 每轮对话都在变，可 `ids` 常常一条没加：签名一变就整图重建，
+   * 于是 4640 条记忆的图每隔 12–30 秒被重算一次，每次 1–6 秒、掉几百 MB 垃圾对象
+   * （12-04 面包屑里 2662 条 nebula.refresh、joined 0、RSS 长到 1.7GB）。
+   * 这里按「建图真正吃进去的东西」算指纹：sessionId + kind + ids。指纹没变就说明
+   * 这次的签名抖动不会改变任何一个节点或一条共激活边，直接记账、不重建。
+   *
+   * 只对 meow 工作区（会话账本来源）成立：别的 adapter 若也带 sessionsDir，
+   * 我们没法用同一套规则复现它的账本，返回空串表示「证不出来」，照旧重建。
+   */
+  #ledgerRows(ledgers) {
+    if (Array.isArray(ledgers)) return ledgers
+    const rows = []
+    for (const store of this.stores || []) {
+      if (!store.sessionsDir) continue
+      if (store.adapter !== 'meow') return null
+      for (const row of meowSessionLedgers(store.sessionsDir)) rows.push({ ...row, ws: store.key })
+    }
+    return rows
+  }
+
+  #ledgerSignature(ledgers) {
+    const rows = this.#ledgerRows(ledgers)
+    if (!rows) return ''
+    // 顺序无关：先归一成一行一条再排序，readdir 的返回顺序不该影响指纹。
+    const lines = rows
+      .map((r) => `${r.ws || ''}\u0000${r.sessionId || ''}\u0000${r.kind || ''}\u0000${(r.ids || []).join(',')}`)
+      .sort()
+    let h = 0
+    for (const line of lines) {
+      for (let i = 0; i < line.length; i++) h = (h * 31 + line.charCodeAt(i)) | 0
+      h = (h * 31 + 10) | 0
+    }
+    return `g${lines.length}:${h}`
   }
 
   /**
@@ -435,6 +504,9 @@ export class Nebula extends EventEmitter {
       }
       rtick('modules')
       const signature = this.computeSignature()
+      // [macro-fusion 0.32.0] 进了 refresh 就算这一轮的签名被处理过了：tick 只拿 coreSeen
+      // 判断「库有没有真的变」，不用等建图结束。
+      this.coreSeen = this.coreSignature
       // 来源集合指纹：宽松读盘（下面 loadNewestGraphCache）靠它分辨「这份图是不是这一批库长出来的」。
       const srcKey = sourceSetKey((this.stores || []).map((st) => st.id))
       rtick('signature')
@@ -515,6 +587,8 @@ export class Nebula extends EventEmitter {
           // 过期的缓存里记的是**旧签名**：写成当前签名的话，下一次 refresh 会认为
           // 「什么都没变」，这张旧图就永远换不掉了。
           this.signature = hit.sig || signature
+          // 读盘恢复的这份图是按 hit.ledgers 建的：指纹也照着它记，下一拍才不会白重建一次。
+          this.ledgerSig = this.#ledgerSignature(this.ledgers)
           this.staleGraph = stale
           // 恢复不是重建：这一轮的建图耗时是 0，cacheAgeMs 才是「这份图多大年纪」。
     // 以前这里把年纪当成本写进 buildMs，20 万条上会看到「buildMs 43780」，像是刚建了 43 秒。
@@ -632,6 +706,8 @@ export class Nebula extends EventEmitter {
       this.#buildIndex()
       rtick('index')
       this.signature = signature
+      // 记账：这一轮真正吃进去的账本内容，下一拍拿它跟新读到的比。
+      this.ledgerSig = this.#ledgerSignature(ledgers)
       this.staleGraph = false
       this.lastBuildMs = Date.now() - started
       this.cacheAgeMs = 0
@@ -778,6 +854,24 @@ export class Nebula extends EventEmitter {
         const sig = this.computeSignature()
         const changed = sig !== this.signature
         const idle = this.idleBuilds || 0
+        // [macro-fusion 0.32.0] 变了之后先分清「谁变了」：
+        //   core（库 / WAL / 人工边 / 清单）变了 → 图真会变，照旧立刻建；
+        //   只有会话账本目录的 mtime 抖了 → 再看账本内容指纹，一条 id 都没变就直接记账。
+        // 12-04 面包屑里 2662 条 nebula.refresh、每次 1–6 秒、RSS 涨到 1.7GB，病根就在这里：
+        // 会话目录每轮对话都被重写，可 ids 往往原样，签名一抖就整图重算。
+        if (
+          signatureVerdict({
+            changed,
+            coreChanged: this.coreSignature !== this.coreSeen,
+            ledgerSig: changed ? this.#ledgerSignature() : '',
+            seenLedgerSig: this.ledgerSig,
+          }) === 'skip'
+        ) {
+          this.signature = sig
+          crumb('nebula.tick', 'skip', { why: 'sessions-mtime-only', idle })
+          state.pendingSince = 0
+          return
+        }
         if (!debounce) {
           if (!changed) {
             state.pendingSince = 0

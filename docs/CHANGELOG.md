@@ -3,6 +3,18 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.32.0 里程碑** · 星图不再每 30 秒整图重算：会话账本的时间戳不再冒充内容变化
+>
+> **一、问题。** `D:\dsh-home\macro-memory\breadcrumbs.log` 里 `op=nebula.refresh` 占了 **2,662 行**（enter 1,331 / exit 1,331），而每次 exit 的规模**一模一样**：`nodes=4640 edges=28621`。单次耗时 354 ms 起，最长 **6,356 ms**；宿主 RSS 从 81 MB 一路涨到 **1,416–1,768 MB**，heap 896–1,028 MB。图没变、读数不变、CPU 和垃圾对象照烧——这不是「图大所以慢」，是「每拍都在重建一张完全相同的图」。
+>
+> **二、根因。** `computeSignature()` 把 `sessions/` 目录的 `s{文件数}:{最新 mtime}` 算进了签名（`vendor/dsh-memory-nebula/lib/host/nebula.js:311`）。会话账本确实进图——共激活边就是从账本里的 ids 建的——所以它进签名本身没错；错在**用目录 mtime 代替内容**：一段对话每轮都在重写自己的 json，mtime 秒级变化，而 ids 一条没变。签名变了 → 整图重算 → 结果与上一张逐位相同。
+>
+> **三、做法。** 四处一起改，才既快又不丢变化。①签名拆两半：`core`（各 store 的 `size:mtime` + `-wal` + linkSig + invSig）与 `full`（core + sessions 项），`core` 一变立刻重建，只有 sessions 变才走退避；②账本读出来算**内容指纹**（每行 `ws\0sessionId\0kind\0ids`，排序后哈希成 `g{行数}:{hash}`），指纹与上次相同就跳过——判的是内容，不是时间；③`readSessionLedgers` 按文件 `(size, mtime)` 缓存解析结果（上限 6,000 条，满了整表清空），让「算指纹」这件事本身便宜到可以每拍做一次；④判定写成纯函数 `signatureVerdict()` 并接进 tick，跳过时落一条 `nebula.tick / skip`（`why: sessions-mtime-only`）——下次再有人怀疑「图到底重没重建」，看日志就有答案，不用猜。
+>
+> **四、读数。** 真实库（4,288,512 B、14 个工作区）：建图 **1,621 ms**，`nodes=4,290 edges=25,944`；账本冷读 **344 ms** → 热读 **116 ms**（2,715 行），整拍跳过 ≈ **230 ms**。也就是原来每 30 秒烧掉 1.6 秒（约 13% 的一个核）变成约 2%，且不再产出每秒几百 MB 的短命对象。`tools/probe-breadcrumb.mjs` 从 51 条加到 **67 条**：B19–B27 钉住判定真值表与三处接线，E1–E7 端到端造一个真库（3 条 fact + 1 份会话账本），只 `utimesSync` 改 mtime → 等 4.7 秒断言 `lastRefresh.at` 不变；改了 ids 才允许重建。
+>
+> **五、边界与保守处。** 指纹只对 `meow` 适配器成立：来源不是 meow 却带 `sessionsDir` 时，`#ledgerRows()` 返回 `null`，判定一律走「重建」——证不出来就不省这一步，宁可慢也不许漏。缓存只按 `(size, mtime)` 命中，文件被原地改写但长度与时间都没动（例如 `utimes` 被反向复原）时会读旧值，这与 SQLite 自身以 mtime 判新的口径同源，真遇到就删一次缓存目录，无迁移、无格式变化。
+>
 > **0.31.0 里程碑** · 四平台二进制：`brew install` 不再停在占位符上
 >
 > **一、问题。** 单文件二进制（SEA）不能跨平台交叉编译——在 Ubuntu 上打出来的只会是 linux-x64。`release.yml` 因此只在 `ubuntu-latest` 上打一份，Release 附件长期只有 `macro-memory-linux-x64` 与 `SHA256SUMS.txt`，而 formula 里写死四个平台四段 `sha256`。结果是 macOS（arm64 / intel）与 linux-arm64 的用户 `brew install` 必然失败：不是校验不过，是那个文件根本不存在；其余三段只能一直停在 `__SHA256_*` 占位符上。

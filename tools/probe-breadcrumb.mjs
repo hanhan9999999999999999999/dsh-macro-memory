@@ -20,15 +20,16 @@
  *
  * 用法：node tools/probe-breadcrumb.mjs（挂进 check-all；只写临时目录）
  */
-import { mkdtempSync, readFileSync, writeFileSync, existsSync, statSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, statSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
+import { DatabaseSync } from 'node:sqlite'
 import { root } from './_root.mjs'
 import { breadcrumbFile, makeBreadcrumbs, BREADCRUMB_REL } from '../lib/core/breadcrumb.js'
 import { crumb, crumbSpan, BREADCRUMB_REL as VENDOR_REL } from '../vendor/dsh-memory-nebula/lib/host/crumb.js'
-import { watchDecision } from '../vendor/dsh-memory-nebula/lib/host/nebula.js'
+import { watchDecision, signatureVerdict, Nebula } from '../vendor/dsh-memory-nebula/lib/host/nebula.js'
 import { writeHomePointer, assertSandboxDshHome, looksProductionDshHome } from './_home-pointer.mjs'
 
 let pass = 0
@@ -273,6 +274,52 @@ const sandboxHome = join(tmp, 'sandbox-home')
   )
 }
 
+// [0.32.0] 签名判定：会话目录 mtime 每拍都在抖，但账本 ids 常常一条没加。
+{
+  const v = (a) => signatureVerdict(a)
+  ok(
+    'B19 core 变了（库 / WAL / 人工边 / 清单）→ 立刻重建',
+    v({ changed: true, coreChanged: true, ledgerSig: 'g1:1', seenLedgerSig: 'g1:1' }) === 'build',
+  )
+  ok(
+    'B20 只有会话目录抖了、账本指纹一致 → 跳过（这就是 2662 次重建风暴的出口）',
+    v({ changed: true, coreChanged: false, ledgerSig: 'g7:9', seenLedgerSig: 'g7:9' }) === 'skip',
+  )
+  ok(
+    'B21 账本内容真变了（新增 id）→ 重建',
+    v({ changed: true, coreChanged: false, ledgerSig: 'g8:3', seenLedgerSig: 'g7:9' }) === 'build',
+  )
+  ok(
+    'B22 还没记过账（冷启动 / 读盘那份没有账本）→ 宁可多算一次',
+    v({ changed: true, coreChanged: false, ledgerSig: 'g1:1', seenLedgerSig: '' }) === 'build' &&
+      v({ changed: true, coreChanged: false, ledgerSig: '', seenLedgerSig: 'g1:1' }) === 'build',
+  )
+  ok('B23 没变化时绝不给出跳过结论（避免把「没问」当成「可以省」）', v({ changed: false, coreChanged: false, ledgerSig: 'g1:1', seenLedgerSig: 'g1:1' }) === 'build')
+
+  const neb = read('vendor/dsh-memory-nebula/lib/host/nebula.js')
+  ok(
+    'B24 接线：tick 先问 signatureVerdict，跳过时落面包屑并推进签名',
+    /signatureVerdict\(\{\s*\n\s*changed,/.test(neb) &&
+      /crumb\('nebula\.tick', 'skip', \{ why: 'sessions-mtime-only', idle \}\)/.test(neb) &&
+      /this\.signature = sig\s*\n\s*crumb\('nebula\.tick', 'skip'/.test(neb),
+  )
+  ok(
+    'B25 签名分两半：core 里剔掉会话目录项（否则判定永远只会重建）',
+    /const sessionParts = \[\]/.test(neb) && /this\.coreSignature = parts\.filter\(\(p\) => !sessionParts\.includes\(p\)\)\.join\('\|'\) \+ tail/.test(neb),
+  )
+  ok(
+    'B26 建图与读盘之后都记账（ledgerSig），下一拍才有得比',
+    /this\.ledgerSig = this\.#ledgerSignature\(ledgers\)/.test(neb) && /this\.ledgerSig = this\.#ledgerSignature\(this\.ledgers\)/.test(neb),
+  )
+  const meowSrc = read('vendor/dsh-memory-nebula/lib/host/adapters/meow.js')
+  ok(
+    'B27 会话文件按 (size, mtime) 缓存解析结果（2566 个文件不再每拍全量 JSON.parse）',
+    /const ledgerFileCache = new Map\(\)/.test(meowSrc) &&
+      /if \(hit && hit\.stamp === stamp\) return hit\.rec/.test(meowSrc) &&
+      /readSessionFileCached\(join\(sessionsDir, name\)\)/.test(meowSrc),
+  )
+}
+
 // ══ C 接线 ═════════════════════════════════════════════════════════════════
 {
   const idx = read('lib/index.js')
@@ -323,6 +370,57 @@ const sandboxHome = join(tmp, 'sandbox-home')
   const bothSpawns = sea.split('spawn(').length - 1 + (sea.split('spawnSync(').length - 1)
   const envPinned = (sea.match(/DSH_HOME: /g) || []).length
   ok('D8 probe-sea 的每个子进程都钉住沙箱 DSH_HOME（指针与面包屑不外溢）', envPinned >= 2 && bothSpawns >= 2, `env 钉住 ${envPinned} 处 / spawn 共 ${bothSpawns} 处`)
+}
+
+// ══ E 端到端：真库 + 真会话账本（0.32.0 那场重建风暴只有跑一遍才认得出来）══════
+{
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+  const eRoots = join(tmp, 'e-roots')
+  const ws = join(eRoots, 'ws')
+  const meowDir = join(ws, '.dsh-meow')
+  const sessions = join(meowDir, 'sessions')
+  mkdirSync(sessions, { recursive: true })
+  const db = new DatabaseSync(join(meowDir, 'memory.db'))
+  db.exec(
+    'CREATE TABLE fact (id TEXT PRIMARY KEY, status TEXT, title TEXT, content TEXT, project TEXT, keywords TEXT, importance INTEGER, created_at INTEGER, updated_at INTEGER, last_accessed_at INTEGER)',
+  )
+  const t0 = Date.now()
+  for (const id of ['m1', 'm2', 'm3']) {
+    db.prepare('INSERT INTO fact VALUES (?,?,?,?,?,?,?,?,?,?)').run(id, 'active', '标题' + id, '内容' + id, 'proj', 'k1,k2', 1, t0, t0, t0)
+  }
+  db.close()
+  const sessFile = join(sessions, 's1.json')
+  writeFileSync(sessFile, JSON.stringify({ injected: ['m1', 'm2'], searched: ['m1', 'm3'] }), 'utf8')
+
+  // 面包屑与缓存目录都落在沙箱家目录里：E 段跑完不留痕。
+  process.env.DSH_HOME = sandboxHome
+  const nb = new Nebula({ roots: [eRoots], log: () => {} })
+  await nb.refresh({ force: true })
+  const ids = new Set(nb.graph.nodes.map((n) => String(n.uid || n.id).split(':').pop()))
+  ok('E1 真库能建图（造的三条记忆都在图里）', ['m1', 'm2', 'm3'].every((x) => ids.has(x)), `nodes=${nb.graph.nodes.length} ids=${[...ids].join(',')}`)
+  ok('E2 建图时记下了账本指纹', typeof nb.ledgerSig === 'string' && /^g[1-9]\d*:-?\d+$/.test(nb.ledgerSig), nb.ledgerSig)
+  ok('E3 core 签名里不含会话目录项（否则跳过永远不成立）', !/\bs\d+:\d+/.test(nb.coreSignature))
+
+  const builtSig = nb.signature
+  const builtAt = nb.lastRefresh?.at
+  const future = new Date(Date.now() + 30_000)
+  utimesSync(sessFile, future, future)
+  ok('E4 只动会话 mtime：签名确实变了（风暴的入口就在这里）', nb.computeSignature() !== builtSig)
+
+  nb.startWatching(4000)
+  await sleep(4700)
+  nb.stopWatching()
+  ok(
+    'E5 心跳一拍：账本内容没变 → 不重建（lastRefresh 还停在建图那一次）',
+    nb.lastRefresh?.at === builtAt,
+    `at=${nb.lastRefresh?.at} builtAt=${builtAt}`,
+  )
+  ok('E6 跳过后签名被推进（同一件事不会每拍重判）', nb.signature !== builtSig)
+
+  const seenSig = nb.ledgerSig
+  writeFileSync(sessFile, JSON.stringify({ injected: ['m1', 'm2', 'm3'], searched: ['m1', 'm3'] }), 'utf8')
+  await nb.refresh({ force: true })
+  ok('E7 账本真变了：重建并换掉指纹（跳过不等于永久闭眼）', nb.ledgerSig !== seenSig, `${seenSig} → ${nb.ledgerSig}`)
 }
 
 console.log('')
