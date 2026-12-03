@@ -205,6 +205,29 @@ export function signatureVerdict({ changed, coreChanged, ledgerSig, seenLedgerSi
   return ledgerSig === seenLedgerSig ? 'skip' : 'build'
 }
 
+/**
+ * [macro-fusion 0.32.1] 只有会话账本在长（内存没动）时，把重建攒一拍再用（纯逻辑，探针直接钉它）。
+ *
+ * 为什么还要攒：0.32.0 把「mtime 抖、ids 没变」挡住了，但**一段对话每加一条记忆，账本 ids 就真变**
+ * ——那是真变化，得重建。问题是它一次对话里会变几十次，每次都整图重算：12-04 实测修复后 41 分钟里
+ * 仍有 26 次 `why=changed`（平均 1.1 秒），RSS 从 81MB 长到 1.7GB 的主要来源就是这个节奏。
+ * 共激活边晚 60 秒出现对召回几乎没有影响（新记忆的正文检索走的是库，不是这张图），所以压一拍。
+ *
+ * `gap = 0` 时逐字退回 0.32.0 的行为（变了就建），留作对照与回滚。
+ *
+ * @param {{changed:boolean, coreChanged:boolean, now:number, pendingSince:number, gap:number}} args
+ * @returns {'none'|'defer'|'build'}
+ *   none  = 签名没变，交给后面的常规分支；defer = 记下这次变化，下一拍再看；build = 现在建。
+ */
+export function ledgerCoalesceVerdict({ changed, coreChanged, now, pendingSince, gap }) {
+  if (!changed) return 'none'
+  if (coreChanged) return 'build' // 库/WAL/人工边变了，图真的会变，不许等
+  const ms = Number(gap)
+  if (!Number.isFinite(ms) || ms <= 0) return 'build' // 旋钮关掉 = 0.32.0
+  if (!pendingSince) return 'defer'
+  return now - pendingSince >= ms ? 'build' : 'defer'
+}
+
 export class Nebula extends EventEmitter {
   constructor(options = {}) {
     super()
@@ -847,13 +870,16 @@ export class Nebula extends EventEmitter {
     // 打开后活跃期重建频率降到 1/2~1/5，读数滞后上限 maxGap；关着时语义与 0.28.0 逐字一致。
     const debounce = process.env.NEBULA_WATCH_DEBOUNCE === '1'
     const maxGap = Math.max(base, Number(process.env.NEBULA_WATCH_MAX_GAP) || 30_000)
-    const state = { pendingSince: 0, quietTicks: 0 }
+    // [macro-fusion 0.32.1] 只有会话账本在长时的攒拍窗口；0 = 变了就建（0.32.0 的老行为）。
+    const ledgerGap = Math.max(0, Number(process.env.NEBULA_LEDGER_COALESCE_MS ?? 60_000) || 0)
+    const state = { pendingSince: 0, quietTicks: 0, ledgerPendingSince: 0 }
     const tick = async () => {
       try {
         if (this.building) return
         const sig = this.computeSignature()
         const changed = sig !== this.signature
         const idle = this.idleBuilds || 0
+        const coreChanged = this.coreSignature !== this.coreSeen
         // [macro-fusion 0.32.0] 变了之后先分清「谁变了」：
         //   core（库 / WAL / 人工边 / 清单）变了 → 图真会变，照旧立刻建；
         //   只有会话账本目录的 mtime 抖了 → 再看账本内容指纹，一条 id 都没变就直接记账。
@@ -862,7 +888,7 @@ export class Nebula extends EventEmitter {
         if (
           signatureVerdict({
             changed,
-            coreChanged: this.coreSignature !== this.coreSeen,
+            coreChanged,
             ledgerSig: changed ? this.#ledgerSignature() : '',
             seenLedgerSig: this.ledgerSig,
           }) === 'skip'
@@ -870,7 +896,27 @@ export class Nebula extends EventEmitter {
           this.signature = sig
           crumb('nebula.tick', 'skip', { why: 'sessions-mtime-only', idle })
           state.pendingSince = 0
+          state.ledgerPendingSince = 0
           return
+        }
+        // [macro-fusion 0.32.1] 只有账本在长（一条对话里加了好几轮记忆）时，攒一拍再建：
+        // 图里只有共激活边跟着变，晚 60 秒没有功能影响，但能把「每轮对话一次 1.1 秒全量重算」压掉。
+        const ledgerOnly = changed && !coreChanged
+        const now = Date.now()
+        if (ledgerOnly && !state.ledgerPendingSince) state.ledgerPendingSince = now
+        if (ledgerOnly) {
+          const coalesce = ledgerCoalesceVerdict({
+            changed,
+            coreChanged,
+            now,
+            pendingSince: state.ledgerPendingSince,
+            gap: ledgerGap,
+          })
+          if (coalesce === 'defer') {
+            crumb('nebula.tick', 'defer', { why: 'ledger-coalesce', waitedMs: now - state.ledgerPendingSince })
+            return
+          }
+          state.ledgerPendingSince = 0
         }
         if (!debounce) {
           if (!changed) {
@@ -887,7 +933,11 @@ export class Nebula extends EventEmitter {
               return
             }
           }
-          crumb('nebula.tick', 'build', { why: 'changed', idle, waitedMs: state.pendingSince ? Date.now() - state.pendingSince : 0 })
+          crumb('nebula.tick', 'build', {
+            why: coreChanged ? 'core' : ledgerOnly ? 'ledger' : 'changed',
+            idle,
+            waitedMs: state.pendingSince ? Date.now() - state.pendingSince : 0,
+          })
           await this.refresh({ force: true })
           state.pendingSince = 0
           return

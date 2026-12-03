@@ -29,7 +29,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { root } from './_root.mjs'
 import { breadcrumbFile, makeBreadcrumbs, BREADCRUMB_REL } from '../lib/core/breadcrumb.js'
 import { crumb, crumbSpan, BREADCRUMB_REL as VENDOR_REL } from '../vendor/dsh-memory-nebula/lib/host/crumb.js'
-import { watchDecision, signatureVerdict, Nebula } from '../vendor/dsh-memory-nebula/lib/host/nebula.js'
+import { watchDecision, signatureVerdict, ledgerCoalesceVerdict, Nebula } from '../vendor/dsh-memory-nebula/lib/host/nebula.js'
 import { writeHomePointer, assertSandboxDshHome, looksProductionDshHome } from './_home-pointer.mjs'
 
 let pass = 0
@@ -203,9 +203,10 @@ const sandboxHome = join(tmp, 'sandbox-home')
   ok('B5 每轮结束都落 exit（finally 里调 crumbDone，成功/失败都记）', /finally \{[\s\S]{0,300}crumbDone\(\{[\s\S]{0,300}ok: crumbOk \? 1 : 0/.test(src))
   ok('B6 失败会置 crumbOk=false（不让旧错误把成功记成失败）', /catch \(err\) \{\s*\n\s*crumbOk = false/.test(src))
   ok(
-    'B7 节流默认关：NEBULA_WATCH_DEBOUNCE 门控，关着时仍是「签名一变就重建」（12s 巡检语义不变）',
+    'B7 节流默认关：NEBULA_WATCH_DEBOUNCE 门控；关着时 core 一变就建，只有账本变才攒拍（12s 巡检语义不变）',
     /const debounce = process\.env\.NEBULA_WATCH_DEBOUNCE === '1'/.test(src) &&
-      /crumb\('nebula\.tick', 'build', \{ why: 'changed'/.test(src),
+      /if \(!debounce\) \{/.test(src) &&
+      /why: coreChanged \? 'core' : ledgerOnly \? 'ledger' : 'changed'/.test(src),
   )
   ok(
     'B7b 打开后走 watchDecision 三档（defer/build 都落面包屑，重构期可复盘）',
@@ -320,6 +321,31 @@ const sandboxHome = join(tmp, 'sandbox-home')
   )
 }
 
+// [0.32.1] 只有账本在长时攒一拍：一段对话里加十条记忆，不该换来十次 1.1 秒的全量重算。
+{
+  const c = (a) => ledgerCoalesceVerdict(a)
+  ok('B28 库/WAL/人工边变了（core）→ 不许攒，立刻建', c({ changed: true, coreChanged: true, now: 1000, pendingSince: 0, gap: 60_000 }) === 'build')
+  ok('B29 只有账本变了、窗口还没到 → 攒着（第一次先记时间）', c({ changed: true, coreChanged: false, now: 10_000, pendingSince: 0, gap: 60_000 }) === 'defer' && c({ changed: true, coreChanged: false, now: 30_000, pendingSince: 10_000, gap: 60_000 }) === 'defer')
+  ok('B30 攒到窗口上限 → 建（一直不停笔也不饿死）', c({ changed: true, coreChanged: false, now: 70_000, pendingSince: 10_000, gap: 60_000 }) === 'build')
+  ok('B31 gap=0 逐字退回 0.32.0（变了就建，留作对照与回滚）', c({ changed: true, coreChanged: false, now: 10_001, pendingSince: 10_000, gap: 0 }) === 'build')
+  ok('B32 签名没变时不插手（交给常规分支）', c({ changed: false, coreChanged: false, now: 10_000, pendingSince: 0, gap: 60_000 }) === 'none')
+  const neb = read('vendor/dsh-memory-nebula/lib/host/nebula.js')
+  ok(
+    'B33 接线：tick 里只有账本变才走攒拍，攒的时候落 why=ledger-coalesce',
+    /const ledgerOnly = changed && !coreChanged/.test(neb) &&
+      /crumb\('nebula\.tick', 'defer', \{ why: 'ledger-coalesce', waitedMs: now - state\.ledgerPendingSince \}\)/.test(neb) &&
+      /const ledgerGap = Math\.max\(0, Number\(process\.env\.NEBULA_LEDGER_COALESCE_MS \?\? 60_000\) \|\| 0\)/.test(neb),
+  )
+  ok(
+    'B34 面包屑分得清「谁改了图」：build 的 why 是 core / ledger / changed',
+    /why: coreChanged \? 'core' : ledgerOnly \? 'ledger' : 'changed'/.test(neb),
+  )
+  ok(
+    'B35 跳过与建完都要清掉攒拍计时（否则下一次账本变化会被上一轮的旧时间戳提前放行）',
+    /state\.ledgerPendingSince = 0\s*\n\s*return/.test(neb) && /^\s*state\.ledgerPendingSince = 0$/m.test(neb),
+  )
+}
+
 // ══ C 接线 ═════════════════════════════════════════════════════════════════
 {
   const idx = read('lib/index.js')
@@ -421,6 +447,23 @@ const sandboxHome = join(tmp, 'sandbox-home')
   writeFileSync(sessFile, JSON.stringify({ injected: ['m1', 'm2', 'm3'], searched: ['m1', 'm3'] }), 'utf8')
   await nb.refresh({ force: true })
   ok('E7 账本真变了：重建并换掉指纹（跳过不等于永久闭眼）', nb.ledgerSig !== seenSig, `${seenSig} → ${nb.ledgerSig}`)
+
+  // [0.32.1] 账本真长了一条 id —— 这是「真变化」，但一段对话里会变几十次，先攒一拍。
+  const beforeCoalesce = nb.lastRefresh?.at
+  writeFileSync(sessFile, JSON.stringify({ injected: ['m1', 'm2', 'm3'], searched: ['m2', 'm3'] }), 'utf8')
+  nb.startWatching(4000)
+  await sleep(4700)
+  nb.stopWatching()
+  ok(
+    'E8 只有账本在长时攒一拍：心跳一拍不重建（窗口默认 60s）',
+    nb.lastRefresh?.at === beforeCoalesce,
+    `at=${nb.lastRefresh?.at} before=${beforeCoalesce}`,
+  )
+  const crumbs = readFileSync(join(sandboxHome, 'macro-memory', 'breadcrumbs.log'), 'utf8')
+  ok(
+    'E9 面包屑写清是「攒拍」而不是「没变化」（否则线上分不清省了还是瞎了）',
+    /op=nebula\.tick phase=defer .*why=ledger-coalesce/.test(crumbs),
+  )
 }
 
 console.log('')

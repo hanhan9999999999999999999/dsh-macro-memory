@@ -19279,3 +19279,45 @@ E1–E7 是端到端：临时目录里造 `.dsh-meow/memory.db`（3 条 fact：m
 - 节点 id 形如 `meow:ws:fact:m1`，没有 `n.uid`；断言要 `String(n.uid || n.id).split(':').pop()`。
 - `lastRefresh.rebuilt` 在建图时就已经是 `true`，跳过时它不变——判「有没有重建」要比 `lastRefresh.at`，不能比 `rebuilt === false`。
 - `roots` 传的是**父目录**（引擎在下面扫子目录找 `.dsh-meow`），传库本身会扫出 0 个来源，然后你会以为是判定写错了。
+
+## 9.356 账本真的在长：一张 1.1 秒的图不该为每条新记忆重画（0.32.1）
+
+### 9.356.1 症状：0.32.0 之后仍有 26 次重建 / 41 分钟
+
+`breadcrumbs.log` 长到 5,769 行之后（778,910 B），新代码从 21:23:58 开始接管（第一行 `nebula.tick phase=skip why=sessions-mtime-only`，pid 16860，当时 RSS 已 2,065.5 MB / heap 1,115.8 MB）。此后 41 分钟：`tick skip=1`、`tick build=26`、`tick defer=51`，`refresh exit=28` 里**27 次是真建**（`buildMs>0`，平均 **1,126 ms**），只有 1 次是缓存命中（`buildMs=0 ms=368`）。也就是说 mtime 那条路已经堵住，但 92% 的刷新仍在重画整图。
+
+判据同上一条：如果 26 次重建各自产出的图不同，那这 1.1 秒是必要成本；如果只是账本多了一条 id，那这张图重画的 99.9% 是原来就有的东西。
+
+### 9.356.2 为什么「账本变了」必须重建，但不能每变一次就建
+
+`graph.js:554` 的共激活边来自会话账本里的 ids，所以账本内容变了，图**确实**会变——0.32.0 的 `signatureVerdict` 判 `build` 是对的，不是又一处误报。问题在节奏：会话账本是「按轮追加」的流水，一段对话里用户每说一件事、助手每存一条记忆，文件就重写一次、ids 就多一个。把「每一条 id」都当成一次发布事件，等于每写一行草稿就重印一本书。
+
+关键区分是**谁在等这张图**：正文检索、`memory_search`、体检、导出都不读它（它们直接读 SQLite 与条目）；读它的只有星图视图与共激活扩展。视图晚 60 秒看到几条新边，没有功能损失；而每 90 秒烧 1.1 秒 CPU、顺手制造几百 MB 短命对象，是持续损失。
+
+### 9.356.3 改动：一个纯函数、一个窗口、一个更清楚的 why
+
+1. **纯函数** `ledgerCoalesceVerdict({ changed, coreChanged, now, pendingSince, gap })`（`vendor/dsh-memory-nebula/lib/host/nebula.js:208` 之后）。返回 `'none' | 'defer' | 'build'`：没变化 → `none`（交给后面的常规分支，不抢语义）；core 变了 → `build`（零延迟）；`gap<=0` → `build`（旋转到 0.32.0 的老行为）；还没记时 → `defer`；`now - pendingSince >= gap` → `build`，否则 `defer`。
+2. **窗口** 在 `startWatching` 里读一次：`const ledgerGap = Math.max(0, Number(process.env.NEBULA_LEDGER_COALESCE_MS ?? 60_000) || 0)`。进程级、读一次，改环境变量要重启宿主——这里不做热更新，免得「同一段代码两种节奏」把面包屑读乱。
+3. **接线**：`tick` 里先算 `coreChanged`（0.32.0 已算过一次，这次提到 skip 判定之前共用），再做 `const ledgerOnly = changed && !coreChanged`；只有 `ledgerOnly` 才进攒拍分支，`defer` 时落 `crumb('nebula.tick', 'defer', { why: 'ledger-coalesce', waitedMs })`。
+4. **why 拆分**：`build` 面包屑从 `why: 'changed'` 改成 `coreChanged ? 'core' : ledgerOnly ? 'ledger' : 'changed'`。原来那一行分不清「库长了新记忆」和「账本多了条流水」，线上复盘只能靠猜；现在一眼能看出是谁改了图。
+5. **清计时**：skip 与 build 之后都 `state.ledgerPendingSince = 0`。不清的话，上一轮的旧起点会让下一轮的第一个 defer 立刻被「已经等够了」放行，窗口形同虚设。
+
+### 9.356.4 读数与探针（67 → 77 条）
+
+按同样的写入量折算：修复前 41 分钟 26 次 × 1.1 秒 ≈ **28.6 秒 CPU**；修复后上限是每 60 秒一次，同样 41 分钟最多 **≈ 41 次**（实际受 `idle>=2` 退避进一步压低），而在「一段对话连加十条记忆」这种最坏形态下，从 10 次重算压到 **1 次**。
+
+`tools/probe-breadcrumb.mjs` 加 10 条：
+
+- **B28–B32** 纯函数真值：core 立即建 / 窗口内 defer / 到点建 / `gap=0` 回退 / 没变化不插手；
+- **B33–B34** 接线正则：`ledgerOnly` 这一层确实存在、defer 面包屑带 `why=ledger-coalesce`、环境变量名与默认值逐字对得上、`why` 三元确实落地；
+- **B35** 清计时：skip 分支与攒拍分支都写了 `state.ledgerPendingSince = 0`（正则同时钉住「清零后紧跟 return」与独立成行的那一处）；
+- **E8–E9** 端到端：真库造好之后把会话账本的 `searched` 从 `['m1','m3']` 改成 `['m2','m3']`（ids 真变），`startWatching(4000)` 等 4.7 秒，断言 `lastRefresh.at` 没动，并从沙箱 `breadcrumbs.log` 里读到 `op=nebula.tick phase=defer … why=ledger-coalesce`。
+
+E9 第一次写红了个假的：正则写成 `op=nebula.tick phase=defer why=ledger-coalesce`，而 `crumb()` 在 `phase` 之后先写 `rss/heap/up` 三个固定字段，`why` 排在后面。**面包屑的行格式是「固定字段 + 追加字段」，判据要么用 `.*` 跨过固定段，要么只锚 `why=` 本身**——记在这里，下次别再写一条永远红不了的死正则。
+
+### 9.356.5 边界
+
+- 图视图的共激活边最迟晚 `ledgerGap`（默认 60 秒）出现；**正文检索与记忆读写不经过这张图**，本条不改变任何召回读数。
+- `NEBULA_LEDGER_COALESCE_MS=0` 时逐字退回 0.32.0：变了就建，B31 钉住这条回滚路径。
+- core 变化（真新增记忆、WAL 提交、人工边、清单）永远即时重建——攒拍只对「账本 ids 变了」这一种信号生效。
+- 与 0.28.1 的 `NEBULA_WATCH_DEBOUNCE` 是两层不同的闸：那个管「连续写入时先攒着」，这个管「只有账本在长时攒一拍」；两者同时打开时，先过本条的 `ledgerOnly` 分支，再过 `watchDecision` 的三档，语义不冲突（B7/B7b 分别钉住两层仍各自生效）。
