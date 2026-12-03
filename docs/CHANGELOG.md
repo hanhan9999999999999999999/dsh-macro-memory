@@ -13,6 +13,8 @@
 >
 > **四、自证。** `tools/probe-ci.mjs` 的 C7 从「只认 `needs: [test]`」改成同时接受 `[test, binaries]`，并要求 `binaries:` job 与四个 target 名齐全，缺一个即红——这条防的是有人把矩阵改回单平台却仍然绿灯。断言总数不变：`check-all` 112 支 / 5,757 条。
 >
+> **六、formula 收尾（2026-12-04 04:40Z）。** Release 的 SHA256SUMS.txt（356 B）四处哈希与 packaging/homebrew/macro-memory.rb 里新灌的四处逐位一致：gen-formula --apply --sums 把 __SHA256_* 四个占位换成了真值（9c2f94e3 / 1e9212be / 0706e3cb / e5b6f163）。probe-homebrew 11/11 全绿。第一次 --sums 读出来「四个平台全缺」，是因为同一条命令里失败的 curl -o 把 SHA256SUMS.txt 覆盖成了空响应体——生成器没猜、如实报缺，这条行为（缺产物保留占位）正好把它自己救回来了。
+
 > **五、边界与回滚。** 产物未做 Apple 公证与 Windows 代码签名：macOS 首次运行可能被 Gatekeeper 拦，`xattr -d com.apple.quarantine` 可解，要彻底消掉得配证书，不在这版范围。平台标签取自 `actions/runner-images` 现行清单：`macos-15-intel` 是 x64 macOS 15 的正式标签，`macos-latest` 已迁到 macOS 26 arm64，`ubuntu-24.04-arm` 对公开仓免费。要退回单平台：把 `publish` 的 `needs` 改回 `[test]`、删掉 `binaries` job，formula 会退回占位符状态。
 
 > **0.30.1 里程碑** · 市场里写着 0.30.0、点安装却装回 0.29.0：条目钉错了 commit
