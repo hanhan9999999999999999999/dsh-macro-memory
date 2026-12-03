@@ -15,6 +15,8 @@
 >
 > **五、边界与保守处。** 指纹只对 `meow` 适配器成立：来源不是 meow 却带 `sessionsDir` 时，`#ledgerRows()` 返回 `null`，判定一律走「重建」——证不出来就不省这一步，宁可慢也不许漏。缓存只按 `(size, mtime)` 命中，文件被原地改写但长度与时间都没动（例如 `utimes` 被反向复原）时会读旧值，这与 SQLite 自身以 mtime 判新的口径同源，真遇到就删一次缓存目录，无迁移、无格式变化。
 >
+> **六、发布与 formula（2026-12-04 05:46Z）。** tag `v0.32.0` 的 release run `47207696790` 全绿：3 支测试 + 4 支二进制 + 汇总，共 **6 分 30 秒**（测试先出，四支二进制各 40–90 秒并行；macOS 测试排队 4 分钟才起跑，是本仓的常态噪声）。Release id `468389375`，五个附件全部 uploaded（linux-arm64 128,453,760 / linux-x64 131,927,232 / mac-arm64 126,607,872 / mac-x64 128,430,432 / SHA256SUMS.txt 356 B）；正文由本页该节去 `>` 前缀生成，共 1,666 字符。四处哈希 `a9b5d66611bba552…` / `923af655f22ad52a7…` / `d4b03c122ca7b8635…` / `96f6bb5a1209fdb5b…` 由 `gen-formula --apply --sums` 灌进 `packaging/homebrew/macro-memory.rb`，与 Release 附件逐位一致，`probe-homebrew` 11/11。同一个 run 把 `dsh-macro-memory@0.32.0` 与 `macro-memory@0.32.0` 推到 npm（幂等判断命中就跳过，重发不中断）。
+>
 > **0.31.0 里程碑** · 四平台二进制：`brew install` 不再停在占位符上
 >
 > **一、问题。** 单文件二进制（SEA）不能跨平台交叉编译——在 Ubuntu 上打出来的只会是 linux-x64。`release.yml` 因此只在 `ubuntu-latest` 上打一份，Release 附件长期只有 `macro-memory-linux-x64` 与 `SHA256SUMS.txt`，而 formula 里写死四个平台四段 `sha256`。结果是 macOS（arm64 / intel）与 linux-arm64 的用户 `brew install` 必然失败：不是校验不过，是那个文件根本不存在；其余三段只能一直停在 `__SHA256_*` 占位符上。
