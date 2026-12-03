@@ -18963,3 +18963,30 @@ C19 在修好后的树上打印「142 个探针，相对 import 全部已入库�
 ### 9.348.5 没做的事
 没有把判据扩到 `import('./x.mjs')` 动态写法与 `require`：探针全是静态 ESM import，扩了也只是空转。
 也没有让 probe-ci 去比对 `git status` 的未跟踪文件——本地草稿多，那会把正常开发判红；只查「探针真的 import 了、但索引里没有」这一种。
+
+## 9.349 0.29.0 发版实录：三条卡点与各自的判据
+
+### 9.349.1 链路
+`git push origin main` → `git tag -a v0.29.0` → `git push origin v0.29.0` → `release.yml` 先整跑 `ci.yml`（三平台 × Node 24），
+过了才在同一个 run 里依次 `build-dual --apply --pack`、`build-sea`、`gh release create`。CI 那一段是本仓历史上第一次真正跑绿（v0.28.2 起一直红在 9.348 那个文件）。
+
+### 9.349.2 卡点一：environment `npm` 里没有 `NPM_TOKEN`
+publish job 的日志原话是 `没有 NPM_TOKEN：这次不发 npm，只出二进制。`——workflow 把缺 secret 当成「这次不发」而不是失败，所以 run 是绿的、npm 上却没有新版本。
+要恢复自动发就得在仓库 environment `npm` 里加 `NPM_TOKEN`；在那之前只能本机 `node tools/build-dual.mjs --apply --pack --out E:\Temp\macro-memory-dual-029` 再 `npm publish <tgz> --access public`。
+
+### 9.349.3 卡点二：`npm publish` 先回「处理中」，再回 409
+本机 npm 11.13.0 的 `npm publish` 打印 `+ dsh-macro-memory@0.29.0` 之后还有一行 `Your package is being processed and may take a few minutes to become available.`，
+此时 `https://registry.npmjs.org/<pkg>/0.29.0` 是 **404**、`npm view` 仍报 0.28.4；紧接着重发会得到
+`E409 … Cannot publish over previously staged version "0.29.0"`（npm 的暂存发布队列）。**这不是失败，是还没落地**。
+两条判据：(a) 不重复发、不改版本号、不 unpublish；(b) 等 `npm view <pkg>@0.29.0 version --prefer-online` 有输出，再用 `dist.shasum` 比对本地 tarball 的 sha1。
+本次 `dsh-macro-memory@0.29.0` 的 `shasum` 是 `592146c38eb1623abdba7ac5164dc4093f741b6a`，与 `npm publish` 自己打印的 shasum 逐位相同，两个包随后 `dist-tags.latest` 都指向 0.29.0。
+（`npm stage list` 是 npm ≥ 11.15 才有的子命令；本机 11.13 没有，可用 `npx -y npm@latest stage list`，本次它回 `No staged packages found`——包已经落地，队列已清空。）
+
+### 9.349.4 卡点三：macOS runner 分不到机器
+首轮 release run 里 windows/ubuntu success、macOS `cancelled`（`runner_id: 0`、steps 为空、15 分钟没等到机器），连带 publish 被 skip。
+用 `POST /repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs`（PAT 走 `git credential fill`，HTTP 201）重跑，第二次拿到机器后 publish 才跑起来。
+所以「release run 红了」先看是不是 `cancelled` + `runner_id 0`，那是排队问题，不是代码问题。
+
+### 9.349.5 落地后核对
+三件都成立才算发完：`git rev-list --count origin/main..HEAD` 为 0 且 tag 在远端；`gh release view v0.29.0` 对应的 API 里 assets 有 `macro-memory-linux-x64` 与 `SHA256SUMS.txt`、body 是本版说明；
+`npm view dsh-macro-memory version` 与 `npm view macro-memory version` 都是 0.29.0。
