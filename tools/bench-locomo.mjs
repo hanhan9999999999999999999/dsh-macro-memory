@@ -259,6 +259,58 @@ const SOFTCTX = Number(flag('softctx', 0))
 // 让 query 落回真正承载语义的那几个词。参数是正则源串，空 = 不剥（默认，逐位不变）。
 const STRIP_Q = String(flag('strip-q', ''))
 const STRIP_RE = STRIP_Q ? new RegExp(STRIP_Q, 'gi') : null
+// [0.29.0 · R2] RM3 伪相关反馈（实验面，默认 0 = 关、读数逐位不变）：先拿原问句取一遍，
+// 从前 `--rm3-docs` 条的正文里挑 idf 最高的 `--rm3-terms` 个词拼回问句再检索。
+// 目的是治「问句用词与记忆用词不同」这一类漏召回；拼词会稀释 cover，所以必须与不拼那一臂对比着看。
+// [0.29.0 · R3] 窗口口径（默认关）：精确轮次之外，另记「金标落在返回片段的 ±contextWindow 轮内」。
+// 产品里一条命中返的是前后各 contextWindow 轮，用户看到的是片段而不是单轮；只报精确轮次会低估实效。
+// 开关默认关，读数与旧口径逐位不变；打开只多打印一行 `win@k`，不改任何排序。
+const WIN_METRIC = String(flag('win-metric', '')) === 'on'
+const winAgg = { 1: 0, 3: 0, 5: 0, 10: 0, 20: 0, n: 0 }
+const turnOf = (id) => {
+  const m = /^D(\d+):(\d+)$/.exec(String(id ?? ''))
+  return m ? { sess: Number(m[1]), no: Number(m[2]) } : null
+}
+const RM3 = Math.max(0, Number(flag('rm3', 0)) || 0)
+const RM3_TERMS = Math.max(1, Number(flag('rm3-terms', 8)) || 8)
+const RM3_DOCS = Math.max(1, Number(flag('rm3-docs', 5)) || 5)
+const RM3_STOP = new Set('the a an and or but if then than that this these those of in on at to for with from by as is are was were be been being it its he she they them his her their our your my me we you i not no do does did has have had will would can could should may might must about into over under more most other some such only own same so too very just also what when where who whom which why how'.split(' '))
+const rm3Terms = (text) => {
+  const out = []
+  const t = String(text ?? '').toLowerCase()
+  for (const m of t.matchAll(/[a-z][a-z0-9']+/g)) {
+    const w = m[0].replace(/'s$/, '')
+    if (w.length >= 3 && !RM3_STOP.has(w)) out.push(w)
+  }
+  // 中文：双字滑窗当词（与引擎的召回粒度对齐到「近似」即可，反馈只用来挑词）
+  for (const m of t.matchAll(/[\u4e00-\u9fff]+/g)) {
+    const s = m[0]
+    for (let i = 0; i + 2 <= s.length; i += 1) out.push(s.slice(i, i + 2))
+  }
+  return out
+}
+const buildDf = (docs) => {
+  const df = new Map()
+  for (const d of docs) {
+    for (const w of new Set(rm3Terms(d.content))) df.set(w, (df.get(w) ?? 0) + 1)
+  }
+  return df
+}
+const expandQuery = (q, hits, df, nDocs) => {
+  const tf = new Map()
+  for (const h of hits.slice(0, RM3_DOCS)) for (const w of rm3Terms(h.content)) tf.set(w, (tf.get(w) ?? 0) + 1)
+  const qSet = new Set(rm3Terms(q))
+  const scored = []
+  for (const [w, c] of tf) {
+    if (qSet.has(w)) continue
+    const d = df.get(w) ?? 0
+    if (d <= 0 || d > nDocs * 0.5) continue
+    scored.push([w, c * Math.log(1 + nDocs / d)])
+  }
+  scored.sort((a, b) => b[1] - a[1])
+  const picked = scored.slice(0, RM3_TERMS).map((x) => x[0])
+  return picked.length > 0 ? `${q} ${picked.join(' ')}` : q
+}
 // [0.26.6] 开关不能只看「出现过」：`--dense=off` 以前也算真（`'' !== 'off'`），于是「显式关掉」
 // 反而打开了稠密，读数看着像「关掉也一模一样」。这里按值判，on/空值才算开，off/0/false/no 算关。
 const onOff = (name) => {
@@ -400,6 +452,7 @@ if (DENSE_MODE) {
 // 所以 keywords 只影响召回、不影响精排 —— 不需要额外开关去「让精排只看轮」。
 
   agg.docs += docs.length
+  const rm3Df = RM3 > 0 ? buildDf(docs) : null
   const goldIds = new Set(docs.map((d) => d.id))
   const sidOf = new Map(docs.map((d) => [d.id, d.session]))
   const allSessionNos = Object.keys(sample.conversation ?? {})
@@ -457,16 +510,22 @@ if (DENSE_MODE) {
 }
     const __t0 = performance.now()
     const FIRST_OPTS = RANK_ALL ? { ...SEARCH_OPTS, k: docs.length } : SEARCH_OPTS
-    let hits = DENSE_MODE ? await Meow.searchHybrid(qtext(q), docs, FIRST_OPTS) : Meow.search(qtext(q), docs, FIRST_OPTS)
+    // [0.29.0 · R2] RM3：反馈用第一遍的前 RM3_DOCS 条，拼词后重取（只改问句，不改引擎）。
+    let queryText = qtext(q)
+    if (RM3 > 0 && rm3Df) {
+      const fb = DENSE_MODE ? await Meow.searchHybrid(queryText, docs, { ...FIRST_OPTS, k: RM3_DOCS }) : Meow.search(queryText, docs, { ...FIRST_OPTS, k: RM3_DOCS })
+      queryText = expandQuery(queryText, fb, rm3Df, docs.length)
+    }
+    let hits = DENSE_MODE ? await Meow.searchHybrid(queryText, docs, FIRST_OPTS) : Meow.search(queryText, docs, FIRST_OPTS)
     latMs.push(performance.now() - __t0)
     // [rerank 0.21.0 · F56] 两遍法：第一遍取序 → 只把前 RERANK_POOL 条交给真 provider 打分 →
     // 带着分数重跑一次（引擎在尾部 crossRerank 里按批内 min-max 加 `w·top`）。
     if (RERANK && hits.length > 1) {
       const pool = hits.slice(0, Math.max(2, Number.isFinite(RPOOL) ? RPOOL : RERANK_POOL))
-      const got = await rerankProvider({ query: qtext(q), docs, hits: pool })
+      const got = await rerankProvider({ query: queryText, docs, hits: pool })
       if (got && got.scores && got.scores.size > 0) {
         const second = { ...SEARCH_OPTS, k: RANK_ALL ? docs.length : WIDE_FINAL ? FIRST_K : Number.isFinite(RPOOL) ? K : FIRST_K, rerank: true, rerankWeight: got.weight, rerankScores: got.scores, rerankNorm: RERANK_NORM }
-        hits = DENSE_MODE ? await Meow.searchHybrid(qtext(q), docs, second) : Meow.search(qtext(q), docs, second)
+        hits = DENSE_MODE ? await Meow.searchHybrid(queryText, docs, second) : Meow.search(queryText, docs, second)
         if (RANK_ALL && hits.length > K) hits = hits.slice(0, K)
       }
     }
@@ -493,6 +552,21 @@ if (DENSE_MODE) {
         best,
         n: gold.length,
       })
+    }
+    if (WIN_METRIC) {
+      winAgg.n += 1
+      const g = gold.map(turnOf).filter(Boolean)
+      const list = hits.map((h) => turnOf(h.id)).filter(Boolean)
+      for (const kk of [1, 3, 5, 10, 20]) {
+        let covered = false
+        for (const l of list.slice(0, kk)) {
+          for (const t of g) {
+            if (t.sess === l.sess && Math.abs(t.no - l.no) <= CONTEXT_WINDOW) { covered = true; break }
+          }
+          if (covered) break
+        }
+        if (covered) winAgg[kk] += 1
+      }
     }
     agg.n += 1
     agg.retrieved += hits.length
@@ -712,7 +786,7 @@ if (ROWS_OUT) {
         version: 1,
         datasetSha: dataSha,
         k: K,
-        params: { hop2: HOP2, context: CONTEXT, contextWindow: CONTEXT_WINDOW },
+        params: { hop2: HOP2, context: CONTEXT, contextWindow: CONTEXT_WINDOW, rm3: RM3, rm3Terms: RM3_TERMS, rm3Docs: RM3_DOCS },
         n: rowsOut.length,
         rows: rowsOut,
       },
@@ -732,6 +806,9 @@ if (JSON_OUT) {
   console.log(
     `  hit@1 ${f4(t.hitAt['1'])}  hit@3 ${f4(t.hitAt['3'] ?? 0)}  hit@5 ${f4(t.hitAt['5'] ?? 0)}  hit@10 ${f4(t.hitAt['10'] ?? 0)}  hit@${K} ${f4(t.hitAt[String(K)])}  MRR ${f4(t.mrr)}  ${pre}recall@${K} ${f4(t[`recallAt${K}`])}  ${pre}平均取回 ${t.avgRetrieved}  空回 ${f4(t.emptyRate)}`,
   )
+  if (WIN_METRIC && winAgg.n > 0) {
+    console.log(`  win@1 ${f4(winAgg[1] / winAgg.n)}  win@3 ${f4(winAgg[3] / winAgg.n)}  win@5 ${f4(winAgg[5] / winAgg.n)}  win@10 ${f4(winAgg[10] / winAgg.n)}  win@20 ${f4(winAgg[20] / winAgg.n)}  窗口 ±${CONTEXT_WINDOW} 轮（${winAgg.n} 题，金标落在任一返回片段内即算覆盖）`)
+  }
   {
     const L = result.latency
     console.log(`  检索耗时 p50 ${L.p50}ms  p95 ${L.p95}ms  max ${L.max}ms  n=${L.n}（只计引擎本体那一次，不含 rerank 第二遍）`)
