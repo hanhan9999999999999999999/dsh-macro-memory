@@ -136,6 +136,9 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # gh 要在 checkout 之外（RUNNER_TEMP）造 Release，没有 .git 就猜不出仓库：
+          # 首跑四支二进制全绿、就卡在 gh release create 的「not a git repository」。
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/macro-memory-sea"

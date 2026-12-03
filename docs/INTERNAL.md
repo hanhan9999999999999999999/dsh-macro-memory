@@ -19230,3 +19230,9 @@ hit@1 +6.27pp、MRR +4.96pp；平均取回 80.64 → 111.82。README 里原来�
 改 `$RUNNER_TEMP/macro-memory-sea` 后四支全绿。顺带把 `publish` 的 `download-artifact` 路径与两处 `cd` 统一成同一个名字：第一版里下载到 `.../sea`、`cd` 到 `.../macro-memory-sea`，只改一处会出现「下载成功、cd 失败」这种更难看的红。
 
 另一条实测：`binaries` 保留 `needs: [test]`，四支二进制在测试全绿后同时起跑，各自 40–80 秒，整条 run 2 分 27 秒。并列跑四支而不串行，是矩阵真正的收益——不是「多打三份」，是「三份同时在跑」。
+
+### 9.353.7 第二次实跑的教训：gh 在 checkout 之外认不出仓库
+
+`publish` 的「附到 Release」一步先 `cd "$RUNNER_TEMP/macro-memory-sea"`（二进制在那儿），再 `gh release create`。四支二进制全绿、合并清单也算好了，gh 却报 `failed to run git: fatal: not a git repository`——gh 靠 `.git` 找仓库，而 `RUNNER_TEMP` 不在 checkout 里。修法是给这一步加 `GH_REPO: ${{ github.repository }}`，让 gh 不靠本地仓库元数据；没有改成「cd 回仓库再写绝对路径」，那会把「产物在哪」和「仓库在哪」又搅在一起。
+
+同一次还踩到：macOS 测试 job 首次排队 10 分钟被 `cancelled`（runner 排队上限），`rerun-failed-jobs` 重跑后 46 秒过。这条不是代码问题，但每次发版都要预留一次重跑的时间——0.30.1 那次也是同一处。
