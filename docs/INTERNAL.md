@@ -18931,3 +18931,35 @@ win@k 逐位相同：门拆掉的块本来就不含金标（金标那几条仍�
 真库的 session 混装是**已知事实**（2,181 条 active 抽三条查询只有一条并出 2 条），session 档在真库上的收益不可测、误并风险真实。
 所以 `searchTool` 里固定 `mode: 'anchor'`，bench 保持 session 档（K1 的读数不重算）。探针 `tools/probe-packtool.mjs` P6 系列用混话题夹具钉住这个默认，
 `tools/probe-pack.mjs` K10–K10d 用合成夹具钉住纯函数那一侧（同话题照并、跨话题不并、代表与分数不动）。
+
+## 9.348 「本机全绿」和「CI 全绿」差了一个被 ignore 的文件（0.29.0）
+
+### 9.348.1 症状：npm 有版本，GitHub Release 一个都没有
+`v0.28.2`、`v0.28.3`、`v0.28.4` 的 release run 全是 failure，而 npm 上 0.28.4 的发布时间比那次 release run 的结束时间晚 7 分钟——
+说明那三个版本都是本机手工 `npm publish` 上去的，`release.yml` 里 `gh release create` 那一步从来没执行到。
+本机的 `node tools/check-all.mjs` 一直是 111 支全绿，所以三年（三个版本）没人怀疑 CI。
+
+### 9.348.2 根因：`.gitignore` 的 `_*.mjs` 吃掉了探针依赖
+release 先跑 `ci.yml`，红在 step 7「不需要宿主的那批自检」：
+`probe-core`、`probe-rrf`、`probe-mcp`、`probe-share` 四支 0 条断言直接退出，`汇总：8/12 通过，4 支失败（12.1s）`。
+日志里的原文是 `code: 'ERR_MODULE_NOT_FOUND'`，`url: file:///home/runner/work/dsh-macro-memory/dsh-macro-memory/tools/_home-pointer.mjs`。
+
+`tools/_home-pointer.mjs` 是 0.28.1 加的「生产家目录指针的唯一写口」（`writeHomePointer` / `assertSandboxDshHome` / `looksProductionDshHome`），
+被 `probe-core.mjs:29`、`probe-mcp.mjs:29`、`probe-rrf.mjs:23`、`probe-share.mjs:27`、`probe-serve.mjs:27`、`probe-ui.mjs:26`、`probe-breadcrumb.mjs:32` import。
+而 `.gitignore:21` 的 `_*.mjs` 只给 `tools/_root.mjs` 开了例外，于是它是一个**只在开发机上存在**的文件。
+`.gitignore:5-9` 早就记过同型事故（vendor 的两个依赖被 ignore、CI 全红），这次是同一条规则第二次咬人。
+
+### 9.348.3 做法：先把文件放进索引，再钉一条判据
+- `.gitignore` 补 `!tools/_home-pointer.mjs`，并写清为什么；`git add -f` 让它进索引（现在 `git ls-files tools/_home-pointer.mjs` 有输出）。
+- `tools/probe-ci.mjs` 新增 C19/C19b：读 `readdirSync('tools')` 的全部 `.mjs` 源码，用 `/from\s+'\.\/([A-Za-z0-9_.-]+\.mjs)'/g` 抽出相对 import，
+  逐个查 `git ls-files tools` 的集合，缺一个就点名（`probe-core.mjs → tools/_home-pointer.mjs`）。判据只认 **git 索引**，磁盘上有没有不算数——这正是 CI checkout 与开发机的差别。
+- C19b 是阴性对照：往判定函数里塞一个不存在的文件名，必须被点名，否则这条判据可能是恒绿的。
+  样本串要拼出来（`"import { a } from './" + '__ghost_not_tracked.mjs' + "'"`）：直接写进源码会被 C19 自己扫成真 import（第一版就这么红的）。
+
+### 9.348.4 读数
+`probe-ci` 18 → **20 条**，suite 111 支 / 5,739 → **5,741** 条断言；`tools/baselines.json` 的 `counts["tools/probe-ci.mjs"]` 同步 20。
+C19 在修好后的树上打印「142 个探针，相对 import 全部已入库」；把这个文件从索引里摘掉（`git rm --cached`）再跑，它会把这 7 个引用点逐个点名。
+
+### 9.348.5 没做的事
+没有把判据扩到 `import('./x.mjs')` 动态写法与 `require`：探针全是静态 ESM import，扩了也只是空转。
+也没有让 probe-ci 去比对 `git status` 的未跟踪文件——本地草稿多，那会把正常开发判红；只查「探针真的 import 了、但索引里没有」这一种。

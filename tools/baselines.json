@@ -83,7 +83,7 @@
     "tools/probe-mcp.mjs": 12,
     "tools/probe-sea.mjs": 20,
     "tools/probe-homebrew.mjs": 11,
-    "tools/probe-ci.mjs": 18,
+    "tools/probe-ci.mjs": 20,
     "tools/probe-verdict.mjs": 39,
     "tools/probe-inject-index.mjs": 32,
     "tools/probe-dream-slim.mjs": 16,

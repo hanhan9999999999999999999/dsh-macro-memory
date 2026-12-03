@@ -20,6 +20,10 @@ Thumbs.db
 # 临时脚本（tools/_root.mjs 是核心入口，必须入库）
 _*.mjs
 !tools/_root.mjs
+# 0.28.x 的坑：这个文件被上面那条挡在仓库外，而 core/rrf/mcp/share 四个探针 import 它，
+# 于是每次 tag 触发的三平台 CI 同时 ERR_MODULE_NOT_FOUND，release job 直接被 skip——
+# 本机 check-all 全绿，npm 与 GitHub Release 一个都没发出去。守由 probe-ci C19 钉住。
+!tools/_home-pointer.mjs
 
 # 本地运行产物
 .dsh-*

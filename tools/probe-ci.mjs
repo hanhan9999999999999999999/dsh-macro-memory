@@ -20,13 +20,16 @@
  *   C16 check-all 只对原生崩溃重跑，且最多一次（once(1) → once(2)，没有 once(3)）
  *   C17 超时与普通 FAIL 不进入重跑（预算是墙、真红不许被拖成假绿）
  *   C18 重跑必须留名：输出点名第一次的码，第二次的日志单独一份
+ *   C19 探针 import 的每个 tools/*.mjs 都在 git 索引里（本地有、CI 上没有的那类红）
+ *   C19b 阴性对照：清单里少一个文件必须被点名（判据不许恒绿）
  *
  * 诚实说明：这一支是**静态判据**——它证「文件里该有的都在」，证不了「GitHub 上跑得过」。
  * 第一次 push 之后的真实运行记录才算数（与 build-sea 那次同样的教训：静态判据证材料对）。
  *
  * 用法：node tools/probe-ci.mjs
  */
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { root } from './_root.mjs'
 import { NATIVE_CRASH_CODES, isNativeCrash } from './native-crash.mjs'
@@ -223,6 +226,50 @@ check(
     checkAllSrc.includes('retriedSteps') &&
     checkAllSrc.includes('原生崩溃重跑'),
   '汇总段 + 单支行 + *.try2.log',
+)
+
+// C19 探针 import 的每个 tools 文件都必须入库
+//
+// 0.28.x 的教训：`tools/_home-pointer.mjs` 被 `.gitignore` 的 `_*.mjs` 挡在仓库外，
+// 四个探针（core / rrf / mcp / share）import 它 → 每次 tag 触发的 CI 在三平台同时
+// ERR_MODULE_NOT_FOUND，release job 被 skip，npm 与 Release 一个都没发出去，
+// 而本机 check-all 全绿。判据只认 git 索引：磁盘上有没有不算数。
+function untrackedImports(sources, tracked) {
+  const missing = []
+  for (const { name, src } of sources) {
+    for (const m of src.matchAll(/from\s+'\.\/([A-Za-z0-9_.-]+\.mjs)'/g)) {
+      if (!tracked.has(`tools/${m[1]}`)) missing.push(`${name} → tools/${m[1]}`)
+    }
+  }
+  return missing
+}
+
+const toolsDir = join(root, 'tools')
+const toolNames = readdirSync(toolsDir).filter((f) => f.endsWith('.mjs'))
+const toolSources = toolNames.map((name) => ({ name, src: readFileSync(join(toolsDir, name), 'utf8') }))
+const lsFiles = spawnSync('git', ['ls-files', 'tools'], { cwd: root, encoding: 'utf8' })
+const trackedTools = new Set(
+  String(lsFiles.stdout || '')
+    .split('\n')
+    .map((s) => s.trim())
+    .filter(Boolean),
+)
+const realMissing = untrackedImports(toolSources, trackedTools)
+check(
+  'C19 探针 import 的每个 tools 文件都在 git 索引里（本地有、CI 上没有的那类红）',
+  lsFiles.status === 0 && realMissing.length === 0,
+  realMissing.length > 0
+    ? `没入库：${realMissing.join(' · ')}`
+    : `${toolSources.length} 个探针，相对 import 全部已入库`,
+)
+
+// 阴性对照的样本串要拼出来：直接写进源码会被上面那条扫描当成真 import（自己踩过）
+const ghostSrc = "import { a } from './" + '__ghost_not_tracked.mjs' + "'"
+const ghost = untrackedImports([{ name: 'x.mjs', src: ghostSrc }], trackedTools)
+check(
+  'C19b 阴性对照：清单里少一个文件必须被点名',
+  ghost.length === 1 && ghost[0].includes('__ghost_not_tracked.mjs'),
+  ghost.length === 1 ? '点名了假文件（判据不是恒绿）' : `没收住：${JSON.stringify(ghost)}`,
 )
 
 console.log('')
