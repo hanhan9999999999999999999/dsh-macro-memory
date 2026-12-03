@@ -1,14 +1,20 @@
 name: release
 
 # 只有打 tag 才走这条路，而且必须先过 ci.yml 那一份（三平台 × Node 24）。
-# 发版的三件东西：两个 npm 包（同一份代码的两个名字）、每个平台一个二进制。
+# 发版的三件东西：两个 npm 包（同一份代码的两个名字）、每个平台一个二进制、一份合并的 SHA256SUMS。
 #
-# 凭据：`NPM_TOKEN` 存在 GitHub 的 environment `npm` 里。没有这个 secret 时
-# publish 步骤自己会说「没有凭据，这次不发」然后正常退出——**不猜、不静默、不假装发过**。
+# [0.30.2] 二进制改成四平台矩阵。以前只在 ubuntu 上打一份，Release 里永远只有 linux-x64，
+# 于是 Homebrew formula 三个平台的 sha256 只能留占位符——`brew install` 实际上装不上。
+# SEA 无法跨平台编译（要目标平台的 node 可执行文件），所以必须由各平台 runner 原生各打一份。
+# `workflow_dispatch` 是给矩阵本身留的试跑口：手动触发时不发 npm、不建 Release，只验能不能打出来。
+#
+# 凭据：`NPM_TOKEN` 存在 GitHub 的 environment `npm` 里。没有这个 secret 时，publish 步骤自己会说
+# 「没有凭据，这次不发」，然后正常退出——不猜、不静默、不假装发过。
 
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -21,9 +27,49 @@ jobs:
   test:
     uses: ./.github/workflows/ci.yml
 
-  publish:
-    name: 发版（两个 npm 包 + 每个平台的二进制）
+  binaries:
+    name: 二进制（${{ matrix.target }}）
     needs: [test]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: linux-x64
+          - os: ubuntu-24.04-arm
+            target: linux-arm64
+          - os: macos-latest
+            target: mac-arm64
+          - os: macos-15-intel
+            target: mac-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: 打本平台的单文件二进制
+        shell: bash
+        run: |
+          set -euo pipefail
+          node tools/build-sea.mjs --apply --out "$RUNNER_TEMP/sea"
+          ls -l "$RUNNER_TEMP/sea"
+
+      # 只传二进制本体：每个平台各自那份 SHA256SUMS.txt 会在合并时互相覆盖，
+      # 合并后的那份由 publish 作业统一重算。
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sea-${{ matrix.target }}
+          path: ${{ runner.temp }}/sea/macro-memory-*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: 发版（两个 npm 包 + 所有平台的二进制）
+    needs: [test, binaries]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: npm
@@ -35,7 +81,8 @@ jobs:
           node-version: '24'
           registry-url: 'https://registry.npmjs.org'
 
-      - name: tag 与 package.json 的版本必须同一个号
+      - name: tag 与 package.json 的版本必须是同一个号
+        if: startsWith(github.ref, 'refs/tags/')
         shell: bash
         run: |
           set -euo pipefail
@@ -51,7 +98,8 @@ jobs:
           node tools/build-dual.mjs --apply --pack --out "$RUNNER_TEMP/macro-memory-dual"
           ls -l "$RUNNER_TEMP/macro-memory-dual"
 
-      - name: 发布（没有凭据就不发，明说）
+      - name: 发布 npm（没有凭据就不发，明说）
+        if: startsWith(github.ref, 'refs/tags/')
         shell: bash
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
@@ -66,22 +114,32 @@ jobs:
             npm publish "$tgz" --access public
           done
 
-      - name: 打二进制（本 runner 那一份）
+      - name: 收齐四个平台的二进制
+        uses: actions/download-artifact@v4
+        with:
+          pattern: sea-*
+          path: ${{ runner.temp }}/sea
+          merge-multiple: true
+
+      - name: 重算合并的 SHA256SUMS
         shell: bash
         run: |
           set -euo pipefail
-          node tools/build-sea.mjs --apply --out "$RUNNER_TEMP/macro-memory-sea"
-          ls -l "$RUNNER_TEMP/macro-memory-sea"
+          cd "$RUNNER_TEMP/sea"
+          rm -f SHA256SUMS.txt
+          sha256sum macro-memory-* > SHA256SUMS.txt
+          ls -l
+          cat SHA256SUMS.txt
 
-      - name: 附到 Release（sha256 一起带上）
+      - name: 附到 Release（二进制 + 合并后的 sha256）
+        if: startsWith(github.ref, 'refs/tags/')
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          sum="$RUNNER_TEMP/macro-memory-sea/SHA256SUMS.txt"
-          bin=$(ls "$RUNNER_TEMP"/macro-memory-sea/macro-memory-* | grep -v 'SHA256SUMS' | head -n 1)
-          gh release create "$GITHUB_REF_NAME" "$bin" "$sum" \
+          cd "$RUNNER_TEMP/sea"
+          gh release create "$GITHUB_REF_NAME" macro-memory-* SHA256SUMS.txt \
             --title "$GITHUB_REF_NAME" \
             --notes "见 docs/CHANGELOG.md 同版本号那一节。" \
-            || gh release upload "$GITHUB_REF_NAME" "$bin" "$sum" --clobber
+            || gh release upload "$GITHUB_REF_NAME" macro-memory-* SHA256SUMS.txt --clobber

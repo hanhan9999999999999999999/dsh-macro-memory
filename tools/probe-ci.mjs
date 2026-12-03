@@ -121,10 +121,19 @@ check(
 )
 
 // C7 release 结构
+// [0.30.2] 二进制改成四平台矩阵之后，发版要等的从「测试」变成「测试 + 四份二进制」：
+// 只等测试就发版，Release 里会缺平台附件，Homebrew formula 又得回去吃占位符。
+// 判据直接钉住矩阵的四个 target 名——少一个都算红，因为 formula 用的就是这四个名字。
+const REL_TARGETS = ['linux-x64', 'linux-arm64', 'mac-arm64', 'mac-x64']
+const relTargetsMissing = REL_TARGETS.filter((t) => !new RegExp(`target:\\s*${t}\\s*$`, 'm').test(rel))
 check(
-  'C7 release.yml：publish 依赖 test（全绿才发版）',
-  /needs:\s*\[test\]/.test(rel) && /^ {2}test:\s*$/m.test(rel) && /^ {2}publish:\s*$/m.test(rel),
-  'needs: [test]'
+  'C7 release.yml：publish 等 test 与四平台二进制（少一个平台 formu 就得吃占位符）',
+  /needs:\s*\[test(?:,\s*binaries)?\]/.test(rel) &&
+    /^ {2}test:\s*$/m.test(rel) &&
+    /^ {2}binaries:\s*$/m.test(rel) &&
+    /^ {2}publish:\s*$/m.test(rel) &&
+    relTargetsMissing.length === 0,
+  relTargetsMissing.length ? `矩阵缺 target：${relTargetsMissing.join(', ')}` : `四个 target 齐（${REL_TARGETS.join(' / ')}）`
 )
 
 // C8 tag 与版本同号

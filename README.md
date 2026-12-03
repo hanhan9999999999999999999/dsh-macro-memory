@@ -8,7 +8,7 @@
 
 ![version](https://img.shields.io/npm/v/macro-memory?color=3BAEF0) ![license](https://img.shields.io/npm/l/macro-memory?color=2BD9C3) ![node](https://img.shields.io/badge/node-%E2%89%A524-0B1B2B) ![mcp](https://img.shields.io/badge/MCP-2025--06--18-3BAEF0) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2BD9C3)
 
-当前版本 **0.30.1**。每一版的改动、读数与回滚记在 [CHANGELOG](docs/CHANGELOG.md)。
+当前版本 **0.31.0**。每一版的改动、读数与回滚记在 [CHANGELOG](docs/CHANGELOG.md)。
 
 ![宏记忆](docs/images/hero.png)
 
@@ -98,7 +98,7 @@ memory_update({ id: '0mww…', patch: [{ find: '十分钟', replace: '600 秒' }
 
 - **七层主库是唯一真源**：`soul` / `rules` / `user` / `project` / `topic` / `fact` / `lesson`。分层决定读取顺序：先准则、再用户、最后细节。
 - **星图只是索引**：邻居、共现、实体提及都在这里；损坏可删掉重算，主库不受影响。
-- **快照是兜底**：开工前存一致副本（每小时最多一份，保留 7 份）；复原前先比对。
+- **快照是兜底**：开工前存一致副本（每小时最多一份，保留 3 份）；复原前先比对。
 
 ## 三张对外面
 
@@ -156,7 +156,7 @@ npx -y macro-memory trust "/你的/项目目录"
 - 宿主 Node ≥ 24（`node:sqlite` 依赖）。没有原生依赖，也没有 install 脚本。
 - macOS 上 DSH 的 `app.asar` 带完整性校验（`ElectronAsarIntegrity`），插件不改宿主，走 `profiles` 安装面。
 - 复原库：先 `node tools/restore-live-db.mjs --dry-run` 核对，再去掉 `--dry-run`（先退出 DSH）。
-- Homebrew formula 的版本与四个平台 `sha256` 由 `node tools/gen-formula.mjs --apply --sums <产物目录>` 从 `SHA256SUMS.txt` 写入，不手工抄写。
+- Release 由四平台矩阵各编一份单文件二进制（linux-x64 / linux-arm64 / mac-arm64 / mac-x64），合并成一份 `SHA256SUMS.txt`；Homebrew formula 的版本与四个 `sha256` 由 `node tools/gen-formula.mjs --apply --sums <产物目录>` 写入，不手工抄写。
 
 ## 性能与评测
 
@@ -172,14 +172,18 @@ npx -y macro-memory trust "/你的/项目目录"
 | 批量写入 | **29 ms / 2,000 条** | 事务包裹（逐条写入为 64 s） |
 | 自检规模 | **112 支 / 5,757 条断言** | `node tools/check-all.mjs` |
 
-LoCoMo 免费部分，k=20：
+LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分）：
 
-| 语言 | 配置 | hit@1 | hit@20 | MRR |
-| --- | --- | --- | --- | --- |
-| 中文 | 纯词法 | 0.3605 | 0.8191 | 0.4876 |
-| 中文 | + 语义召回（稠密，无重排） | **0.4233** | **0.8498** | **0.5448** |
-| 中文 | + cross-encoder（k=20 打 80 条） | **0.4886** | **0.8687** | **0.6025** |
-| 英文 | + cross-encoder（k=20 打 80 条） | **0.5317** | **0.9033** | **0.6534** |
+| 语料 | 语言 | 配置 | hit@1 | hit@20 | MRR |
+| --- | --- | --- | --- | --- | --- |
+| 全量 1,531 题 | 中文 | 纯词法 | 0.5069 | 0.8903 | 0.6276 |
+| 全量 1,531 题 | 中文 | + 语义召回（稠密） | **0.5696** | **0.9007** | **0.6772** |
+| 抽样 200 题 | 中文 | + 语义召回 + cross-encoder | 0.5600 | 0.8550 | 0.6644 |
+| 抽样 200 题 | 英文 | + cross-encoder | 0.6500 | — | 0.7393 |
+
+- 中文 cross-encoder 是**判负项**，出厂不叠：它把 hit@1 抬到 0.5600（与只用稠密持平），却把 hit@20 从 0.9300 压到 0.8550、recall@20 从 0.8323 压到 0.7514 —— 长尾金标被挤出前 20。模型放在 `memoryHome/models/bge-reranker-base` 或设 `DSH_RERANK_CJK_MODEL_DIR` 才启用，默认不开。
+- 英文同理，稠密不默认开：英文问句被语言门挡在稠密之外（问句 CJK 占比 <0.3 即不进），强行打开（`denseAll`）实测 hit@1 0.6150 → 0.5900。英文的增益来自 cross-encoder：0.6500 / MRR 0.7393。
+- 抽样两行用的是 `--limit=200` 的前 200 题，与全量行**不可直接横比**；同一批题内部的 A/B 才有效。全量读数可用 `node tools/bench-locomo.mjs --data=_bench/locomo/locomo10_zh.json --k=20 --rank-all=on --rpool=40 --pack=anchor --rerank=off --dense=on` 复算。
 
 - 重排默认开：`k=10` 打 40 条候选分（中文约 440 ms、英文约 220 ms），`k=20` 自动加深到 80 条（中文约 880 ms、英文约 440 ms），`k≥25` 打满 100 条。自己在设置里写过 `rerankPool` / `rerankCjkPool` 就按你的值来，不再自动加深。`rerank: false` 可整体关闭；缺模型或缺依赖时自动退回纯词法，并在回执中说明。
 - 语义召回（稠密向量）随模型就位自动生效：中文向量模型默认在 `memoryHome/models/bge-small-zh-v1.5`，**不在时启动后后台自动下**（0.30.0，约 24 MB：先写 `.part` 再原子改名，断网就安静退回词法，下次启动接着补），下完当场生效、不用重启。中文问句会把稠密结果并进候选池：全量 1,531 题、只跑检索的口径下 hit@1 **0.5069 → 0.5696**（+6.3pp）、hit@10 0.8419 → 0.8622、hit@20 0.8903 → 0.9007、MRR **0.6276 → 0.6772**、win@10 0.8942 → 0.9092，代价是平均取回 80.6 → 111.8 条。英文问句默认不进这一路（实测 hit@1 −2.5pp）。`DSH_MACRO_DENSE_PROVISION=0` 关自动下载，`MEOW_DENSE=0` 关整条路，`MEOW_VEC_MODEL_DIR` 指了自有模型就完全不插手；缺 `@huggingface/transformers` 时静默退回词法，回执会说是哪一环没就绪。
@@ -213,13 +217,13 @@ LoCoMo 免费部分，k=20：
 
 **开销多大？** 每轮固定约 0.4K token，检索 2.9 ms。开启重排（默认）时，每次 `memory_search` 另对候选打分：`k=10` 约 40 条（英文约 220 ms、中文约 440 ms），`k=20` 自动加深到 80 条，`k≥25` 打满 100 条（约 1.1 s）。中文模型一对约 11 ms、英文约 5.5 ms。`rerank: false` 可关闭。`onnxruntime-node` 为可选依赖，装不上则少一层精排，检索与写入照常。
 
-**中文搜得动吗？** 词法层采用二元组分词，能接住同词复现，接不住完全换说法。换说法有两层补足：**语义召回**（`bge-small-zh-v1.5`，48 MB，放在 `memoryHome/models/bge-small-zh-v1.5` 即自动生效）把中文 LoCoMo hit@1 从 0.3605 抬到 0.4233；**cross-encoder**（`bge-reranker-base`，量化 279 MB，不自动下载，放到 `memoryHome/models/bge-reranker-base` 或设 `DSH_RERANK_CJK_MODEL_DIR`）再抬到 0.4886。两层互相独立，缺哪层就少哪层，回执会说明原因；两层都不在时按纯词法排序，检索与写入照常。
+**中文搜得动吗？** 词法层采用二元组分词，能接住同词复现，接不住完全换说法。补足这一层靠**语义召回**（`bge-small-zh-v1.5`，量化模型约 24 MB，放在 `memoryHome/models/bge-small-zh-v1.5` 即自动生效；不在时启动后自动下载）：中文 LoCoMo 全量 1,531 题上 hit@1 从 0.5069 抬到 0.5696、MRR 从 0.6276 抬到 0.6772。cross-encoder（`bge-reranker-base`，量化 279 MB，不自动下载）在中文上是判负项——200 题抽样里 hit@1 与只用稠密持平（0.5600），hit@20 反而从 0.9300 掉到 0.8550，所以默认不叠。两层各自独立，缺哪层就少哪层，回执会说明原因；都不在时按纯词法排序，检索与写入照常。
 
 **会不会记脏？** 写入有层级与项目约束；逐字重复合并，同一件事的旧版被新版整段包含时不再另存一条（旧正文进留底表，被取代的标 stale 但不删除）；更早写下的同类旧账由体检的「同题旧账」列出（标明可合并 / 版本不同 / 跨项目三档，不会替你合并）；体检面板覆盖上述十一类问题。
 
 **会不会与其他记忆插件冲突？** 它接管记忆面：旧工具名与旧插件名不进入宿主，8 个工具的单行说明均 ≤200 字。
 
-**稠密检索和重排能一起开吗？** 能。两者各自带一份 ONNX Runtime，此前同时打开会因加载顺序不同而报 `requested API version [31]`；现在插件启动时先点亮自己要用的那份，两个通道可以共存。英文侧仍建议只开重排：同一批 600 题，稠密与重排同开 hit@1 是 0.5250、只开重排是 0.5333。中文侧相反——稠密单独就把 hit@1 从 0.3605 抬到 0.4233（全量 1,531 题、无重排），所以装好中文向量模型就让它开着；重排模型（中文要 `bge-reranker-base`）再叠上去才有额外收益。
+**稠密检索和重排能一起开吗？** 能。两者各自带一份 ONNX Runtime，此前同时打开会因加载顺序不同而报 `requested API version [31]`；现在插件启动时先点亮自己要用的那份，两个通道可以共存。英文侧仍建议只开重排：同一批 600 题上稠密与重排同开 hit@1 是 0.5250、只开重排是 0.5333；中文侧相反，稠密单独就把 hit@1 从 0.5069 抬到 0.5696（全量 1,531 题、无重排），装好中文向量模型就让它开着。中文重排模型（`bge-reranker-base`）在长尾上是负收益，别叠。
 
 **数据在哪？** 本地 SQLite，不上传、不联网，位置见[安装](#安装)。
 
@@ -231,14 +235,14 @@ LoCoMo 免费部分，k=20：
 
 | 项 | 当前 |
 | --- | --- |
-| 版本 | 0.30.1 |
+| 版本 | 0.31.0 |
 | 自证规模 | **112 支自检 / 5,757 条可执行断言** |
 | 手册 | 1,280 字符 |
 | 工具 schema | 8 个，合计 15,662 B |
 | 检索 | 2.9 ms（p50，1,200 条库） |
 | 冷启动 | 3.2 s（真库 2,660 条）；建表 0.4 s；落盘索引默认关（`MEOW_INDEX_DISK=on` 开启） |
 | 每轮固定开销 | 约 0.4K token |
-| 对外检索口径 | 中文 hit@1 0.4886 / 英文 0.5317（LoCoMo 免费部分，k=20） |
+| 对外检索口径 | 中文 hit@1 0.5069（纯词法）/ 0.5696（含语义召回），全量 1,531 题；英文 0.6500（200 题抽样，含重排） |
 | lib/client.js | 190,368 B，sha256 `CBDE145F…` |
 | 存储 | 本地 SQLite（每工作区一份）+ 可重建星图索引 + 自动快照 |
 | 许可 | MIT |

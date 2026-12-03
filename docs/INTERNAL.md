@@ -19155,3 +19155,33 @@ hit@1 +6.27pp、MRR +4.96pp；平均取回 80.64 → 111.82。README 里原来�
   `README` / formula，索引由发版第二步单独改，改完让 `check-market` 当场核。
 - 没有放宽判据给「只想换文档的发版」留口子：那种情况该做的是发新版本号（哪怕只差文档），不是允许条目指向旧 commit。
 
+## 9.353 四平台二进制：SEA 不跨平台，发版只在 ubuntu 打了一份（0.31.0）
+
+### 9.353.1 事实
+
+`tools/build-sea.mjs` 走的是 `node --experimental-sea-config` + `postject` 往 Node 可执行文件里塞 blob，产物架构跟随构建机（`process.arch`），不能交叉编译。`.github/workflows/release.yml` 原来只有一个 `test` job（`runs-on: ubuntu-latest`）在其中打一份二进制，所以 Release 附件从 0.26 起一直是 `macro-memory-linux-x64` 加一个 `SHA256SUMS.txt`。
+
+而 `packaging/homebrew/macro-memory.rb` 有四个分支：`on_macos/on_arm`、`on_macos/on_intel`、`on_linux/on_arm`、`on_linux/on_intel`，每支一个 `url` 加一段 `sha256`。三段永远停在 `__SHA256_*` 占位符上，等价于 `brew install` 在 macOS 与 linux-arm64 上必然失败——不是校验不过，是那个文件不存在。用户侧的观察是「装不上」，工程侧的观察是「发版矩阵缺三省」。
+
+### 9.353.2 做法
+
+`release.yml` 拆成两段：`binaries`（矩阵）与 `publish`（汇总）。
+
+- 矩阵四格：`linux-x64`/ubuntu-latest、`linux-arm64`/ubuntu-24.04-arm、`mac-arm64`/macos-latest、`mac-x64`/macos-15-intel，`fail-fast: false`——一份坏掉不掩盖其余三份的结论。
+- 每格产物上传为 `sea-<target>`，路径收窄到 `${{ runner.temp }}/sea/macro-memory-*`，避免把各平台自带的 `SHA256SUMS.txt` 一起收进去（合并时同名互盖）。
+- `publish` 用 `needs: [test, binaries]` 与 `download-artifact pattern: sea-*`、`merge-multiple: true`，先 `rm -f SHA256SUMS.txt` 再 `sha256sum macro-memory-* > SHA256SUMS.txt` 重算，最后 `gh release create ... macro-memory-* SHA256SUMS.txt`。
+- 新增 `workflow_dispatch`。版本校验、`npm publish`、建 Release 三步各自加 `if: startsWith(github.ref, 'refs/tags/')`，手动触发只跑矩阵与测试：验证矩阵不必先占一个版本号，也不会把半成品挂上 Release。
+
+### 9.353.3 探针
+
+`tools/probe-ci.mjs` C7 原来只匹配 `needs:\s*\[test\]`，矩阵化之后要么放宽成「包含 test」而失去约束力，要么保持不变而误报。改成：接受 `[test]` 或 `[test, binaries]`，一旦出现 `binaries` 就要求 `^  binaries:\s*$` 存在且 `REL_TARGETS = ['linux-x64','linux-arm64','mac-arm64','mac-x64']` 四个 target 名齐全，缺一个即红。断言条数不变，基线仍 5,757。
+
+### 9.353.4 平台标签
+
+标签取自 `actions/runner-images` 现行清单而不是印象：`macos-latest` 已迁到 macOS 26 arm64；x64 macOS 的正式标签是 `macos-15-intel`（`macos-13` 早已下架）；`ubuntu-24.04-arm` 对公开仓免费。写错标签的表现是 job 一直 queued 到被取消，和「runner 忙」在日志里长得一样，所以标签必须核对清单。
+
+### 9.353.5 没做的事
+
+- 不做 Apple 公证 / Windows 代码签名：需要证书与密钥托管，属于发布链路之外的一步；macOS 首次运行被 Gatekeeper 拦时 `xattr -d com.apple.quarantine` 可解，这条写在 CHANGELOG 的边界里。
+- 不改 `build-sea.mjs` 的架构推断：它读 `process.arch` 是对的，缺的是「换台机器再跑一次」，把矩阵塞进脚本没有意义。
+- 不在 CI 里回写 formula 的 sha256：回写要 commit 到 main，CI 拿写权限去改自己的仓库属于自举风险，仍由本机 `tools/gen-formula.mjs --apply --sums <目录>` 灌。

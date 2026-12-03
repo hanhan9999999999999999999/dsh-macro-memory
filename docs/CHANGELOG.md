@@ -3,6 +3,18 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.31.0 里程碑** · 四平台二进制：`brew install` 不再停在占位符上
+>
+> **一、问题。** 单文件二进制（SEA）不能跨平台交叉编译——在 Ubuntu 上打出来的只会是 linux-x64。`release.yml` 因此只在 `ubuntu-latest` 上打一份，Release 附件长期只有 `macro-memory-linux-x64` 与 `SHA256SUMS.txt`，而 formula 里写死四个平台四段 `sha256`。结果是 macOS（arm64 / intel）与 linux-arm64 的用户 `brew install` 必然失败：不是校验不过，是那个文件根本不存在；其余三段只能一直停在 `__SHA256_*` 占位符上。
+>
+> **二、做法。** 发版拆成「矩阵出产物」与「汇总发版」两段。`binaries` job 用 `strategy.matrix` 在 `ubuntu-latest`(linux-x64) / `ubuntu-24.04-arm`(linux-arm64) / `macos-latest`(mac-arm64) / `macos-15-intel`(mac-x64) 上各跑一次 `tools/build-sea.mjs`，产物按 `sea-<target>` 命名上传；`publish` job 改成 `needs: [test, binaries]`，等齐后 `download-artifact` 合并，先删掉各平台自带的 `SHA256SUMS.txt`（同名会互相覆盖），再用 `sha256sum macro-memory-*` 重算一份合并清单挂到 Release。另外加 `workflow_dispatch` 手动口：这时版本校验、npm 发布、建 Release 三步都跳过，只验矩阵能不能出四份产物——想验证矩阵，不必先占一个版本号。
+>
+> **三、读数。** 见下（矩阵实跑结果补在这一节）。
+>
+> **四、自证。** `tools/probe-ci.mjs` 的 C7 从「只认 `needs: [test]`」改成同时接受 `[test, binaries]`，并要求 `binaries:` job 与四个 target 名齐全，缺一个即红——这条防的是有人把矩阵改回单平台却仍然绿灯。断言总数不变：`check-all` 112 支 / 5,757 条。
+>
+> **五、边界与回滚。** 产物未做 Apple 公证与 Windows 代码签名：macOS 首次运行可能被 Gatekeeper 拦，`xattr -d com.apple.quarantine` 可解，要彻底消掉得配证书，不在这版范围。平台标签取自 `actions/runner-images` 现行清单：`macos-15-intel` 是 x64 macOS 15 的正式标签，`macos-latest` 已迁到 macOS 26 arm64，`ubuntu-24.04-arm` 对公开仓免费。要退回单平台：把 `publish` 的 `needs` 改回 `[test]`、删掉 `binaries` job，formula 会退回占位符状态。
+
 > **0.30.1 里程碑** · 市场里写着 0.30.0、点安装却装回 0.29.0：条目钉错了 commit
 >
 > **一、问题。** 用户在插件市场看到 0.30.0，点「安装」装下来的却是 0.29.0 的代码。根因不是市场缓存：
