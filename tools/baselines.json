@@ -15,7 +15,7 @@
     "tools/check-yaml.mjs": 0,
     "tools/doctor.mjs": 170,
     "tools/probe-load.mjs": 14,
-    "tools/check-market.mjs": 50,
+    "tools/check-market.mjs": 51,
     "tools/probe-toolsize.mjs": 5,
     "tools/probe-tools.mjs": 22,
     "tools/probe-words.mjs": 20,

@@ -135,6 +135,39 @@ if (isRepo) {
   check(/^[0-9a-f]{40}$/.test(head), 'HEAD 有提交', head)
   const reachable = source.commit === head ? 0 : git('merge-base', '--is-ancestor', source.commit, 'HEAD').status
   check(reachable === 0, 'commit 是 HEAD 或它的祖先（拉下来能装到）', source.commit === head ? '就是 HEAD' : '在历史里')
+  // ── 4b. 每条版本条目必须真的装着那个版本 ────────────────────────────────
+  // [0.30.0] 踩过的坑：发版时只把顶部版本号从 0.29.0 改成 0.30.0，commit 还是旧的，
+  // 结果市场里「最新版」装下去是上一版的代码，而 check-market 只验了「commit 存在」。
+  // 判据取 commit 自己的 package.json：比 tag 稳（历史条目未必打 tag），比提交信息稳（措辞会变）。
+  // 固定核最新 5 条、无论对错只记一条，断言数与仓库状态无关。
+  const probeDepth = Math.min(5, entry.versions.length)
+  const versionMismatch = []
+  for (let i = 0; i < probeDepth; i += 1) {
+    const v = entry.versions[i]
+    // 归一化之后 `commit` 只在 source 里（顶层那个是另一份索引的形状），
+    // 取错字段会让 git show 直接非零退出、整支变成空断言——所以两处都试。
+    const commit = v.source?.commit ?? v.commit
+    if (!commit) {
+      versionMismatch.push(`${v.version} 没有 commit`)
+      continue
+    }
+    const show = git('show', `${commit}:package.json`)
+    if (show.status !== 0) {
+      versionMismatch.push(`${v.version} 的 commit 读不到 package.json`)
+      continue
+    }
+    try {
+      const atCommit = JSON.parse(show.stdout).version
+      if (atCommit !== v.version) versionMismatch.push(`${v.version} 的 commit 里是 ${atCommit}`)
+    } catch {
+      versionMismatch.push(`${v.version} 的 commit 里 package.json 不是 JSON`)
+    }
+  }
+  check(
+    versionMismatch.length === 0,
+    '最新 5 条版本条目：commit 里的 package.json 就是那个版本',
+    versionMismatch.length === 0 ? `核对 ${probeDepth} 条` : versionMismatch.join('；'),
+  )
   // 索引自己也得进仓库，否则远端拿不到这份索引
   const tracked = git('ls-files', '--error-unmatch', 'plugin-market/index.json')
   check(tracked.status === 0, '索引文件已被 git 跟踪', 'plugin-market/index.json')
