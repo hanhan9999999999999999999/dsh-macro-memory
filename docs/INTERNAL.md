@@ -18990,3 +18990,42 @@ publish job 的日志原话是 `没有 NPM_TOKEN：这次不发 npm，只出二�
 ### 9.349.5 落地后核对
 三件都成立才算发完：`git rev-list --count origin/main..HEAD` 为 0 且 tag 在远端；`gh release view v0.29.0` 对应的 API 里 assets 有 `macro-memory-linux-x64` 与 `SHA256SUMS.txt`、body 是本版说明；
 `npm view dsh-macro-memory version` 与 `npm view macro-memory version` 都是 0.29.0。
+
+## 9.350 中文稠密的门槛不是算法，是「模型不在那儿」（0.30.0）
+
+### 9.350.1 病根：`denseLoad` 只找不下载，一次失败就再也不试
+`vendor/meow-memory/lib/index.js:15983` 的 `denseLoad()` 在候选目录里找不到 `config.json` 就 `throw`，外层把 `denseRt.state` 置成 `'off'`（`L16030`），**同一进程内不再重试**（`L15737 denseModelCandidates` 只列目录，没有任何下载分支）。候选清单是：`MEOW_VEC_MODEL_DIR` → `<home>/dense-model` → `<home>/models/bge-small-zh-v1.5` → 插件数据目录那一条（`L15851 add(join(home,'macro-memory'))` 一路加进来的）。
+所以「中文语义召回」在这台机器上能跑，只因为 `D:\dsh-home\macro-memory\models\bge-small-zh-v1.5` 是人工放的；换一台机器、换一个 `DSH_HOME`，同一个版本就是纯词法，而回执只会说一句 `state=off`，用户看不出差在哪一步。
+对照重排通道：`lib/rerank/provider.js` 早就是「没有就自己下」，稠密这条路一直没有对齐——这是产品缺口，不是模型能力缺口。
+
+### 9.350.2 为什么做自动下载，而不是在 README 里写三条命令
+写文档的方案试过一次：`README.md` 原来那句「中文向量模型在 `memoryHome/models/bge-small-zh-v1.5`（约 48 MB）」后面没有任何获取途径，读者第一步就卡住；而语义召回的价值（中文 hit@1 +7.5pp）只有模型在场时才兑现。
+自动下载的代价是 24 MB 一次性的流量，收益是「装了插件就有」；何况重排通道已经建立了同一个先例，两条信号不该有两种安装体验。
+约束照旧守：不联网也能用（词法照跑）、不阻塞启动（后台、失败只 `debug`）、不重复下（已过最小字节的文件直接跳过）。
+
+### 9.350.3 做法：`lib/dense/provision.js` + 引擎只开一个「重试口」
+- 新文件 `lib/dense/provision.js`：`DENSE_REPO = 'Xenova/bge-small-zh-v1.5'`，五件套 `DENSE_FILES` 各带最小字节（`config.json` 200B、`tokenizer.json` 100KB、`tokenizer_config.json` 100B、`vocab.txt` 50KB、`onnx/model_quantized.onnx` 20MB）——最小字节不是为了校验完整性，是为了把「HTML 错误页 / 半截文件」挡在门外，让下次启动还能补。
+  落盘先写 `.part` 再 `rename`，失败 `unlink` 半截；`denseModelReady(dir)` 逐件比大小，所以 `provisionDense` 天生可重入，只补缺的那几件。源固定 `HF_ENDPOINT || 'https://hf-mirror.com'`（`env.localModelPath` 那套离线策略不变）。
+- `lib/index.js` 在 `mountEngine('meow'…)` 之后调 `warmDense()`，四个门：`MEOW_DENSE==='0'`、`DSH_MACRO_DENSE_PROVISION==='0'`、`MEOW_VEC_MODEL_DIR` 非空（用户自己指了模型就不插手）、任一候选 `denseModelReady` 为真。成功后调 `Meow.denseReset?.()`，失败只记 `logger.debug`。
+- 引擎补 `denseReset()`：**只有** `denseRt.state === 'off'` 时才允许回到 `'unloaded'` 并返回 true，其余状态一律不动。这一条是为了不改「失败不重试」的原语义——重试权在调用方，且只在「模型现在确实在了」之后用一次；下载完成当场生效，不需要重启宿主。
+
+### 9.350.4 读数：稠密值得开，中文 CE 不值得叠
+中文 LoCoMo 前 200 题（k=20、`--rank-all=on --rpool=40 --pack=anchor`、`--rerank=on --rerank-weight=0.8`，此时 CE 因语言门未生效，等价纯词法）：
+
+| 臂 | hit@1 | hit@3 | hit@5 | hit@10 | hit@20 | MRR | recall@20 | win@10 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 纯词法 | 0.4850 | 0.6900 | 0.7800 | 0.8350 | 0.9000 | 0.6099 | 0.7964 | 0.8650 |
+| 稠密 `bge-small-zh-v1.5#q8` | **0.5600** | 0.7300 | 0.7950 | 0.8800 | 0.9300 | 0.6692 | 0.8323 | 0.9200 |
+| 稠密 + 中文 CE | 0.5600 | 0.7450 | 0.7800 | 0.8350 | **0.8550** | 0.6644 | 0.7514 | 0.9200 |
+
+hit@1 +7.50pp、hit@10 +4.50pp、hit@20 +3.00pp——召回和定序一起涨，不是只把池子搅了一遍。第三行是同参数再叠 `bge-reranker-base`（本机第一次真正跑起来，日志有 `[rerank] 中文重排运行时就绪`）：hit@1 不动、**hit@20 掉 7.50pp**、recall@20 掉 8.09pp，CE 打分池把长尾金标挤出前 20。**判负，中文不叠 CE**，保持 opt-in（`DSH_RERANK_CJK_MODEL_DIR` 指了才用）。
+英文侧的反向证据也一并量了：`--dense=on --dense-all=on` + CE w=1.0 与不叠稠密的 CE w=1.0 七项逐位相同（0.6500/0.8100/0.8400/0.8850/0.9000、MRR 0.7393），w=1.0 时 CE 分完全支配排序；w=0.8 下稠密把英文 hit@1 从 0.6500 拖到 0.6150。**英文不默认开稠密**——这个不是偏好，是两次独立读数。
+
+### 9.350.5 自证与回滚
+`tools/probe-dense-provision.mjs` 15 条，全部用假 `fetch`、不联网：五件套落地与 `.part` 不残留、`onnx/` 子目录、二次调用零请求、半截正文报「太小」、404 带状态码、无候选给 `no-dense-dir`、可重入只补缺的、`denseReset` 只在 `off` 时允许重试。实跑 `15/15`。
+端到端另有一条真下载（`E:\Temp\dense-e2e.mjs`）：`{ok:true, bytes:24560590}` 落到临时目录，`pipeline('feature-extraction', dir, {dtype:'q8'})` 编出 `dim [2,512]`、首条 L2 范数 1.0000——「下载 → 引擎能用」这条链本身是真的，不只是探针里的假 `fetch`。
+回滚三档：`DSH_MACRO_DENSE_PROVISION=0`（不下模型）、`MEOW_DENSE=0`（整条稠密路关掉）、删掉 `lib/dense/provision.js` 与 `warmDense()` 调用并撤 `denseReset` 导出。前两档都只需要环境变量，不碰代码。
+`tools/check-all.mjs` 给 112 支自检统一设 `DSH_MACRO_DENSE_PROVISION=0`，否则一轮 check-all 会变成 112 次网络测试。
+
+### 9.350.6 没做的事
+没做「按需在检索线程里同步下载」——首问会卡 24 MB；没做断点续传（`.part` 每次重下，24 MB 一次能接受）；没做 sha256 校验（只比字节数，够挡错误页，不够挡投毒，真要做得先决定信任锚）；没把中文 CE 从代码里删掉（数据和闸门都已就位，将来换更强的中文 CE 只要换目录即可，判负的是这一颗模型，不是这条路）。

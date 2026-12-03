@@ -15853,6 +15853,14 @@ function denseModuleCandidates(opts) {
   return out;
 }
 
+// [0.30.0] 下载补完后的「再试一次」：denseLoad 失败会记住 state='off' 且不再重试，而模型是**后台**
+// 下的——第一次检索很可能比下载先到，进程就永远停在 off 上（用户看到的还是「中文一般」）。
+// 只清 off：unloaded/loading/ready 一律不动（ready 时重置会把已加载的 extractor 丢给 GC）。
+function denseReset() {
+  if (denseRt.state !== 'off') return false;
+  denseRt = { state: 'unloaded', err: null, extractor: null, model: '', dim: 0, loadedAt: 0 };
+  return true;
+}
 function denseStatus() {
   return {
     state: denseRt.state,
@@ -16605,6 +16613,8 @@ export {
   denseGate,
   denseNearest,
   denseStatus,
+  // [0.30.0] 补完模型后允许「重新试一次」：没有它，用户要重启才吃得到那 7.5pp。
+  denseReset,
   denseCallInfo,
   denseFuseDepth,
   // [0.22.9] query 指令是产品承诺（「语义检索到底有没有按模型卡用」），判据要能直接对着它写。
