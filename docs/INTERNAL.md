@@ -19029,3 +19029,59 @@ hit@1 +7.50pp、hit@10 +4.50pp、hit@20 +3.00pp——召回和定序一起涨，
 
 ### 9.350.6 没做的事
 没做「按需在检索线程里同步下载」——首问会卡 24 MB；没做断点续传（`.part` 每次重下，24 MB 一次能接受）；没做 sha256 校验（只比字节数，够挡错误页，不够挡投毒，真要做得先决定信任锚）；没把中文 CE 从代码里删掉（数据和闸门都已就位，将来换更强的中文 CE 只要换目录即可，判负的是这一颗模型，不是这条路）。
+
+## 9.351 0.30.0 之后的两条对照：英文稠密仍判负，中文词级并票中性（后记，无代码改动）
+
+### 9.351.1 两个问题
+
+0.30.0 把中文稠密的「可达性」补上了，接着要回答两件会影响出厂默认值的事：
+
+1. 英文稠密在 0.28.2 记过一笔「w=0.8 时拖低 hit@1 3.5pp」。当时怀疑是**打分池盖不住稠密带进来的候选**（池 40，稠密排进来的没被 CE 打过分）。把池加深到 100 再量一次，如果掉点消失，英文就该默认开稠密。
+2. 中文一直是 bigram。`Intl.Segmenter` 能切出整词，把整词以「另一票」并进去（不替换 bigram），会不会把「换说法」那一侧补上？
+
+### 9.351.2 英文：池加深到 100，掉点还在
+
+| 臂（`--limit=200 --rank-all=on --rpool=100 --rerank=on --rerank-weight=0.8 --pack=anchor`） | hit@1 | hit@10 | hit@20 | MRR | recall@20 | win@10 | 平均取回 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 纯词法 + 池 100 | **0.6150** | 0.9050 | 0.9450 | 0.7278 | 0.8256 | 0.9400 | 53.8 |
+| + 稠密（`--dense=on --dense-all=on`） | 0.5900 | 0.9150 | 0.9400 | 0.7205 | 0.8406 | 0.9500 | 67.3 |
+
+hit@1 **−2.50pp**、hit@20 −0.50pp、MRR −0.73pp，换回来的是 hit@10 +1.00pp、recall@20 +1.50pp。分型：cat1 0.4524→0.3571（−9.5pp）、cat2 0.7937→0.7460、cat4 0.6071→0.6190。
+
+结论：**掉点不是池深造成的**。英文的排序权已经交给 CE，稠密只在「CE 没打过分」的尾部改变相对次序，而那一段恰好是长尾噪声。英文保持「默认不进稠密」（引擎 `searchHybrid` 的 `mostlyCjk` 闸门），真要用仍是 `--dense-all` / `denseAll` 显式开。
+
+### 9.351.3 中文：词级并票，单开小赚、叠上稠密归零
+
+做法（只在实验分支里，已撤）：`tokenizeSegs` 的汉字段在 bigram 之后，再用 `Intl.Segmenter('zh-Hans', {granularity:'word'})` 切整词，长度 ≥2 的词以 `#词` 前缀并入同一份 token 表（前缀让它在 IDF 里自成一项，不会被当成同一个条目）；开关 `MEOW_ZH_WORDSEG=1`，默认关。
+
+| 臂（中文 200 题、k=20、`--pack=anchor`、`--rerank=off`） | hit@1 | hit@10 | hit@20 | MRR | recall@20 | win@10 | win@20 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 纯词法（bigram） | 0.4850 | 0.8350 | **0.9000** | 0.6099 | 0.7964 | 0.8650 | 0.9250 |
+| 纯词法 + 词级并票 | **0.5100** | **0.8500** | 0.8850 | 0.6294 | 0.8014 | **0.9050** | 0.9250 |
+| + 稠密（出厂口径） | 0.5600 | 0.8800 | 0.9300 | 0.6692 | 0.8323 | 0.9200 | 0.9650 |
+| + 稠密 + 词级并票 | 0.5600 | 0.8750 | 0.9250 | 0.6696 | **0.8373** | 0.9200 | **0.9700** |
+
+单开词级并票：hit@1 +2.50pp、win@10 +4.00pp，但 hit@20 **−1.50pp**；分型 cat1 0.2857（与 bigram 同）、cat2 0.6984（+4.8pp）、cat4 0.5357（+2.4pp）。
+叠上稠密：hit@1 逐位相同、hit@10/hit@20 各 −0.50pp、MRR +0.04pp、recall@20 +0.50pp —— 全是噪声级；只有 cat1 0.3333→0.3810（+4.8pp，n=42）和 win@20 +0.5pp 像点信号。
+
+### 9.351.4 为什么两条都没进代码
+
+- 英文那条是**判负**：换了更公平的池深，掉点仍在，说明稠密对英文排序是负贡献，不是配置问题。
+- 中文这条是**中性偏负**：出厂口径（稠密开着）下与现状逐位持平，而单开时「hit@1 涨、hit@20 跌」正是「换名次不换覆盖」的形状——把长尾候选挤出前 20。真正会用到它的场景（没有向量模型的小库）恰好也是长尾最脆弱的场景。
+- 还有一条工程理由：`Intl.Segmenter` 的切法跟 ICU 版本走，Node 24 的 ICU 与旧版不保证切出同一串；而仓库的既有判据是「同一份代码三平台逐位同分」（colddiff / probe-lex 都钉这个）。为一个噪声级的收益引入平台相关的切词差异，不划算。
+- 于是：`vendor/meow-memory/lib/index.js` 的实验补丁整段撤掉（`git checkout --` 还原），`doctor` 复跑 ALL PASS，只把读数留在这里。
+
+### 9.351.5 判据与复核命令
+
+英文两臂（只差 `--dense=on --dense-all=on`）：
+
+```
+$env:MEOW_BENCH_ORT='D:\dsh-home\vendor\dsh-macro-memory\node_modules\onnxruntime-node\dist\index.js'
+$env:MEOW_VEC_MODULE='D:\dsh-home\vendor\dsh-macro-memory\node_modules\@huggingface\transformers\dist\transformers.node.mjs'
+$env:MEOW_VEC_MODEL_DIR='D:\dsh-home\macro-memory\models\bge-small-zh-v1.5'
+$env:DSH_RERANK_MODEL_DIR='D:\dsh-home\macro-memory\models\ms-marco-MiniLM-L-6-v2'
+node tools/bench-locomo.mjs --data=_bench/locomo/locomo10.json --limit=200 --k=20 --rank-all=on --rpool=100 `
+  --rerank=on --rerank-weight=0.8 --win-metric=on --pack=anchor --rerank-require=D:/dsh-home/vendor/dsh-macro-memory
+```
+
+中文四臂：把 `--data` 换成 `locomo10_zh.json`、`--rpool=40 --rerank=off`，稠密臂加 `--dense=on`，词级臂加 `MEOW_ZH_WORDSEG=1`。语料 hash 分别是 `79fa87e90f04`（英）/ `3e3d9aa70c59`（中），换数据后先看这一行对不对。
