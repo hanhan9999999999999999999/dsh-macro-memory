@@ -269,6 +269,9 @@ const STRIP_RE = STRIP_Q ? new RegExp(STRIP_Q, 'gi') : null
 // 产品里一条命中返的是前后各 contextWindow 轮，用户看到的是片段而不是单轮；只报精确轮次会低估实效。
 // 开关默认关，读数与旧口径逐位不变；打开只多打印一行 `win@k`，不改任何排序。
 const WIN_METRIC = String(flag('win-metric', '')) === 'on'
+// [0.29.0 · K1] 片段打包的评测面：`--pack=on` 在取回之后把同一段相邻轮并成一块，
+// 名次与 win@k 都按「用户实际看到的第 k 块」计。默认关，读数与旧口径逐位不变。
+const PACK = String(flag('pack', '')) === 'on'
 const winAgg = { 1: 0, 3: 0, 5: 0, 10: 0, 20: 0, n: 0 }
 const turnOf = (id) => {
   const m = /^D(\d+):(\d+)$/.exec(String(id ?? ''))
@@ -391,7 +394,12 @@ const row = {
   return out
 }
 const rankOf = (hits, id) => {
-  for (let i = 0; i < hits.length; i += 1) if (hits[i].id === id) return i
+  for (let i = 0; i < hits.length; i += 1) {
+    const h = hits[i]
+    if (h.id === id) return i
+    // [0.29.0 · K1] 打包后一块覆盖多轮：金标落在块的 ids 里，就算这一块命中。
+    if (Array.isArray(h.ids) && h.ids.includes(id)) return i
+  }
   return -1
 }
 const pct = (n, d) => (d > 0 ? n / d : 0)
@@ -534,6 +542,8 @@ if (DENSE_MODE) {
         if (RANK_ALL && hits.length > K) hits = hits.slice(0, K)
       }
     }
+    // [0.29.0 · K1] 片段打包：只动回执形态（条数 / content / ids），不改任何分数与次序。
+    if (PACK) hits = Meow.packHits(hits, docs, { window: CONTEXT_WINDOW })
     let best = -1
     for (const g of gold) {
       const r = rankOf(hits, g)
@@ -561,12 +571,16 @@ if (DENSE_MODE) {
     if (WIN_METRIC) {
       winAgg.n += 1
       const g = gold.map(turnOf).filter(Boolean)
-      const list = hits.map((h) => turnOf(h.id)).filter(Boolean)
+      // [0.29.0 · K1] 一块覆盖多轮：块内任一轮落在金标 ±窗口内，就算这块覆盖到了。
+      const list = hits.map((h) => (Array.isArray(h.ids) ? h.ids : [h.id]).map(turnOf).filter(Boolean))
       for (const kk of [1, 3, 5, 10, 20]) {
         let covered = false
-        for (const l of list.slice(0, kk)) {
-          for (const t of g) {
-            if (t.sess === l.sess && Math.abs(t.no - l.no) <= CONTEXT_WINDOW) { covered = true; break }
+        for (const ls of list.slice(0, kk)) {
+          for (const l of ls) {
+            for (const t of g) {
+              if (t.sess === l.sess && Math.abs(t.no - l.no) <= CONTEXT_WINDOW) { covered = true; break }
+            }
+            if (covered) break
           }
           if (covered) break
         }
@@ -664,6 +678,7 @@ if (DENSE_MODE) {
         rank: best,
         gold: gold ?? [],
         ids: hits.map((h) => h.id),
+        ...(PACK ? { packs: hits.map((h) => h.pack ?? null), members: hits.map((h) => h.ids ?? [h.id]) } : {}),
         scores: hits.map((h) => (Number.isFinite(h.score) ? Number(h.score.toFixed(6)) : null)),
       })
     }

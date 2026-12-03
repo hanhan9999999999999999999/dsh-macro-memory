@@ -5296,6 +5296,84 @@ function contextDocsOf(docs, win) {
   contextDocsCache.set(docs, { win, n: docs.length, docs: out });
   return out;
 }
+// [macro-fusion 0.29.0 · K1] 片段打包：一次检索里同一段对话的相邻轮会各占一个名次。
+// 现象（英文 LoCoMo 前 200 题，k=20）：返回 19.32 条只覆盖 6.72 段对话，同一段的相邻轮反复占位；
+// win@1 的 61 个漏题里 50 个的金标其实就在 top-20 窗口内，其中 27 个排第 2——**占位者与被挤掉的是同一段**。
+// 做法：按名次走一遍，同 session 且与已有的块「轮距 ≤ 2×contextWindow」的命中并进该块；
+// 块只做展示层的合并，**不改任何分数与次序**：块的名次 = 块内最好那条的名次，
+// `id` 仍是那条最好的，`ids` 给出块内全部轮，`content` 是块内各轮正文按对话顺序拼起来。
+// 为什么阈值是 2×窗口而不是窗口本身：两条相邻命中各自的 ±win 邻域本来就重叠，用户看到的是同一段落；
+// 阈值取窗口宽度时只能并住紧邻的两轮，取 2× 才能把「一问答三连」并成一块（读数见 DESIGN §265）。
+// 默认关（`opts.pack`）：它改回执条数与 `content`，读数未落定之前不许换默认值。
+const PACK_DIST_MUL = 2;
+// 块内最多并几条：不封顶时 0.29.0 那趟 200 题里最大并到 15 轮（中位 3、95 分位 8），
+// 一条块塞一整段对话等于把 k 变成「k 段落」，用户读到的是一堵墙。5 是「一问答三连 + 两轮铺垫」，
+// 再长就该另起一块（打分没变，只是换了一块放）。
+const PACK_MAX_N = 5;
+function packHits(hits, docs, opts = {}) {
+  if (!Array.isArray(hits) || hits.length < 2) return hits;
+  if (!Array.isArray(docs) || docs.length === 0) return hits;
+  const win = Number.isFinite(opts.window) ? Math.round(opts.window) : CONTEXT_WIN;
+  const limit = Number.isFinite(opts.limit) ? Math.max(0, Math.round(opts.limit)) : Math.max(0, win) * PACK_DIST_MUL;
+  const maxN = Number.isFinite(opts.maxN) ? Math.max(1, Math.round(opts.maxN)) : PACK_MAX_N;
+  const posOf = /* @__PURE__ */ new Map();
+  const seqOf = /* @__PURE__ */ new Map();
+  for (let i = 0; i < docs.length; i += 1) {
+    const d = docs[i];
+    if (d === null || d === void 0 || d.id === void 0) continue;
+    const key = contextKeyOf(d);
+    if (key === "") continue;
+    const box = seqOf.get(key);
+    const pos = box === void 0 ? 0 : box.length;
+    if (box === void 0) seqOf.set(key, [d]);
+    else box.push(d);
+    posOf.set(String(d.id), { key, pos, doc: d });
+  }
+  if (posOf.size === 0) return hits;
+  const blocks = [];
+  for (let r = 0; r < hits.length; r += 1) {
+    const h = hits[r];
+    if (h === null || h === void 0 || h.id === void 0) { blocks.push({ hit: h, key: null, members: null }); continue; }
+    const info = posOf.get(String(h.id));
+    if (info === void 0) { blocks.push({ hit: h, key: null, members: null }); continue; }
+    let target = null;
+    for (let b = 0; b < blocks.length; b += 1) {
+      const blk = blocks[b];
+      if (blk.members === null || blk.key !== info.key || blk.members.length >= maxN) continue;
+      if (info.pos >= blk.lo - limit && info.pos <= blk.hi + limit) { target = blk; break; }
+    }
+    if (target === null) {
+      blocks.push({ hit: h, key: info.key, members: [{ rank: r, hit: h, pos: info.pos }], lo: info.pos, hi: info.pos });
+      continue;
+    }
+    target.members.push({ rank: r, hit: h, pos: info.pos });
+    target.lo = Math.min(target.lo, info.pos);
+    target.hi = Math.max(target.hi, info.pos);
+    // 块的代表 = 块内分数最高的那条；同分取名次靠前的（块是按名次建出来的，先到先得）。
+    if (Number(h.score ?? 0) > Number(target.hit.score ?? 0)) target.hit = h;
+  }
+  const out = [];
+  for (let b = 0; b < blocks.length; b += 1) {
+    const blk = blocks[b];
+    if (blk.members === null || blk.members.length === 1) { out.push(blk.hit); continue }
+    const members = blk.members.slice().sort((x, y) => x.pos - y.pos);
+    const ids = [];
+    const parts = [];
+    for (let m = 0; m < members.length; m += 1) {
+      ids.push(members[m].hit.id);
+      const d = posOf.get(String(members[m].hit.id)).doc;
+      // 块内每轮只取自己的正文：title / keywords 是条目的字段，拼进来会在同一块里重复 N 遍。
+      parts.push(String(d.content ?? docText(d)));
+    }
+    out.push({
+      ...blk.hit,
+      ids,
+      content: parts.join("\n"),
+      pack: { n: members.length, lo: blk.lo, hi: blk.hi, session: blk.key }
+    });
+  }
+  return out;
+}
 // [macro-fusion 0.19.0 · F21] 两段式**加分**而不是加权平均：
 //   score = base_norm + (1-w) * wide_norm * (1 - base_norm)
 // 为什么不是 0.5/0.5 的平均：平均会把「自己字面就对上、只是邻居不像」的条目往下按——
@@ -6205,6 +6283,10 @@ function search(query, docs, opts = {}) {
           out[i] = { ...out[i], content: d.content, contextText: "turn" };
         }
       }
+      // [macro-fusion 0.29.0 · K1] 片段打包的接入口：切完 k 才并块（并块会减少条数，绝不回填新东西），
+      // 且放在 `contextText` 之后——块里每一轮先各自还原成本轮正文，再按对话顺序拼成一块。
+      const packOn = opts.pack === true || (typeof opts.pack === "number" && Number.isFinite(opts.pack) && opts.pack > 0);
+      if (packOn) return packHits(out, docs, { window: Number.isFinite(opts.contextWindow) ? opts.contextWindow : CONTEXT_WIN });
       return out;
     }
   }
@@ -16574,6 +16656,9 @@ export {
   resumeAndDream,
   scanTurn,
   search,
+  // [macro-fusion 0.29.0 · K1] 片段打包对探针与 bench 开放：`bench-locomo --pack=on` 要拿同一批 hits
+  // 在同一份 docs 上并块，`probe-pack` 要能直接喂小夹具断言块内 ids / 内容顺序。
+  packHits,
   searchHybrid,
   searchAdaptive,
   // [rerank 0.21.0 · F56] 重排通道的两个出口：插件层注册 provider，探针读最后一次失败原因。
