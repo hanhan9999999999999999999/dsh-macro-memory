@@ -9,7 +9,7 @@
 >
 > **二、做法。** 发版拆成「矩阵出产物」与「汇总发版」两段。`binaries` job 用 `strategy.matrix` 在 `ubuntu-latest`(linux-x64) / `ubuntu-24.04-arm`(linux-arm64) / `macos-latest`(mac-arm64) / `macos-15-intel`(mac-x64) 上各跑一次 `tools/build-sea.mjs`，产物按 `sea-<target>` 命名上传；`publish` job 改成 `needs: [test, binaries]`，等齐后 `download-artifact` 合并，先删掉各平台自带的 `SHA256SUMS.txt`（同名会互相覆盖），再用 `sha256sum macro-memory-*` 重算一份合并清单挂到 Release。另外加 `workflow_dispatch` 手动口：这时版本校验、npm 发布、建 Release 三步都跳过，只验矩阵能不能出四份产物——想验证矩阵，不必先占一个版本号。
 >
-> **三、读数。** 见下（矩阵实跑结果补在这一节）。
+> **三、读数。** 矩阵在 `cf21c76` 上实跑（run `47184108636`，`workflow_dispatch`）：3 支测试 + 4 支二进制 + 汇总全绿，全程 **2 分 27 秒**（二进制四支各自 40–80 秒，并行）；四份产物 `sea-linux-x64` 44.1 MB / `sea-linux-arm64` 44.0 MB / `sea-mac-arm64` 39.5 MB / `sea-mac-x64` 40.8 MB（压缩后体积，单个二进制本体约 131 MB）。第一次跑三支红在同一处：`build-sea.mjs` 有门「`--out` 目录名里得带 macro-memory」，我先写成 `$RUNNER_TEMP/sea`，脚本 exit 2——改目录名即可，细节见 INTERNAL 9.353.6。
 >
 > **四、自证。** `tools/probe-ci.mjs` 的 C7 从「只认 `needs: [test]`」改成同时接受 `[test, binaries]`，并要求 `binaries:` job 与四个 target 名齐全，缺一个即红——这条防的是有人把矩阵改回单平台却仍然绿灯。断言总数不变：`check-all` 112 支 / 5,757 条。
 >

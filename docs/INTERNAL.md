@@ -19222,3 +19222,11 @@ hit@1 +6.27pp、MRR +4.96pp；平均取回 80.64 → 111.82。README 里原来�
 ### 9.354.5 另一半事实：语言门本来就在
 
 `searchHybrid` 的入口是 `if (!opts.denseAll && !mostlyCjk(query)) { mark('gate-en'); return answer() }`（:16575），`DENSE_CJK_RATIO = 0.3`。英文问句默认根本不进稠密——之前量的「英文 −2.5pp」是 `--dense-all=on` 强行绕门的产物，不是默认路径的行为。这条写进 EVAL-CLAIMS 是为了防止下一次又有人拿英文掉点来质疑默认值。
+
+### 9.353.6 第一次矩阵实跑的教训：产物目录名也是判据
+
+`tools/build-sea.mjs` 对 `--out` 有名字门：目录名不含 `macro-memory` 就 exit 2，理由是「产物是要发出去的，别混进 `dist`/`sea` 这类通用名」。矩阵首跑把 `--out` 写成 `$RUNNER_TEMP/sea`，四支里三支同时红，日志只有一行「现在叫 sea」——它连自己在第几步都没进，SIG 都没有。
+
+改 `$RUNNER_TEMP/macro-memory-sea` 后四支全绿。顺带把 `publish` 的 `download-artifact` 路径与两处 `cd` 统一成同一个名字：第一版里下载到 `.../sea`、`cd` 到 `.../macro-memory-sea`，只改一处会出现「下载成功、cd 失败」这种更难看的红。
+
+另一条实测：`binaries` 保留 `needs: [test]`，四支二进制在测试全绿后同时起跑，各自 40–80 秒，整条 run 2 分 27 秒。并列跑四支而不串行，是矩阵真正的收益——不是「多打三份」，是「三份同时在跑」。
