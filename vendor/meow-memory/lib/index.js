@@ -1452,6 +1452,11 @@ var CONFIG_DEFAULTS = {
   // `contextWindow` 是拼进来的邻轮半径（0 = 关，4 = 出厂：F45 起由 2 调到 4，理由见 `CONTEXT_WIN`）。
   contextExpand: true,
   contextWindow: 4,
+  // [0.29.0 · P1] 出口形态：`"turn"`（出厂）= 每条命中只给**自己那一轮**的正文，邻域仅参与打分；
+  // `"blob"` = 旧行为（第二段命中的 content 是 ±win 轮拼成的邻域全文）。两条形态的排序逐位相同
+  // （重排模型取文本走 `pairText(byId.get(hit.id))`，吃的是原始 docs，从来不吃拼接块；200 题含
+  // rerank 实测 ids+scores 200/200 全等），所以这是纯展示修复。回退面 `MEOW_CONTEXT_TEXT=blob`。
+  contextText: "turn",
   // [macro-memory 0.17.0 · W3] 空手判定的行为开关（默认**关**，见 docs/PLAN-COMMERCIAL.md §1.4）。
   // 关着时 `verdictOf` 照样算（只读测量，计划 §1.2 B 第 1 步）——它只决定「要不要按绝对分线
   // 把拿不准的结果收掉」，不决定「要不要描述这一问属于哪一路空手」。
@@ -6164,7 +6169,31 @@ function search(query, docs, opts = {}) {
       if (crossRerank(boosted, docs, query, opts) > 0) sortByScoreThenNew(boosted);
       // [0.29.0 · R1] 连段抑制：最后一步、只改分数不改集合（上一条注释里的「切 k 之前」）。
       if (spreadOn) spreadRuns(boosted, docs, query, opts);
-      return boosted.slice(0, kAsk);
+      const out = boosted.slice(0, kAsk);
+      // [0.29.0 · P1] 出口形态：第二段（wide）命中的 `content` 是 ±win 轮拼起来的整段邻域文本，
+      // 第一段（base）命中的是本轮正文——同一次检索里片段忽长忽短，重排模型与使用者看到的也不是一回事。
+      // 实测同一问前 10 条：5 条 75–358 字、4 条 1,757–1,895 字，其中三条是同段对话的重叠窗口
+      // （`E:\Temp\ctx-shape.mjs`）。`contextText: "turn"` 把 content 还原成本轮正文，邻居仍由
+      // 调用方按 `context` 参数另取（`memory_search` 的邻居行本来就带箭头打印、且会跳过已印过的条目）。
+      // 默认 `"blob"` = 旧行为逐位不变：它直接改重排模型的输入文本，读数未量之前不许换默认值。
+      // 默认 `"turn"`：它只改回执，不改任何一次打分（读数见下），所以可以当产品默认值用。
+      // 隔离阀 `MEOW_CONTEXT_TEXT=blob` 留给「要拿旧回执逐字对照」的探针。
+      const ctxText = opts.contextText === void 0
+        ? (process.env.MEOW_CONTEXT_TEXT === "blob" ? "blob" : "turn")
+        : opts.contextText;
+      if (out.length > 0 && ctxText === "turn") {
+        const ownOf = /* @__PURE__ */ new Map();
+        for (let i = 0; i < docs.length; i += 1) {
+          const d = docs[i];
+          if (d !== null && d !== void 0 && d.id !== void 0) ownOf.set(String(d.id), d);
+        }
+        for (let i = 0; i < out.length; i += 1) {
+          const d = ownOf.get(String(out[i].id));
+          if (d === void 0 || d.content === void 0) continue;
+          out[i] = { ...out[i], content: d.content, contextText: "turn" };
+        }
+      }
+      return out;
     }
   }
   const now = opts.now === void 0 ? Date.now() : opts.now;

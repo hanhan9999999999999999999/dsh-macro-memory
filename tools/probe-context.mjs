@@ -205,8 +205,12 @@ const shapeDocs = () => {
   return rows
 }
 const WHENS = 'When did Bob adopt the greyhound from the shelter?'
-const whenOff = Meow.search(WHENS, shapeDocs(), { prox: false, k: 10, answerTypeW: 0, statementW: 1 })
-const whenOn = Meow.search(WHENS, shapeDocs(), { prox: false, k: 10, statementW: 1 })
+// [0.29.0 · P1] 这两臂要读「形态先验实际看到的文本」：它跑在第二段（wide）命中上，看到的仍是
+// ±win 轮拼起来的邻域正文；0.29.0 起回执默认只给单轮（`contextText: "turn"`），若照默认读
+// `h.content` 就会按「自己没日期」算期望，而先验其实被邻居的日期加过分。这里显式取旧形态，
+// 断言的是先验的算术，不是回执长相。
+const whenOff = Meow.search(WHENS, shapeDocs(), { prox: false, k: 10, answerTypeW: 0, statementW: 1, contextText: 'blob' })
+const whenOn = Meow.search(WHENS, shapeDocs(), { prox: false, k: 10, statementW: 1, contextText: 'blob' })
 const maxWhenOff = Math.max(...whenOff.map((h) => Number(h.score)), 0)
 const DATE_IN = /\b(19\d{2}|20\d{2})\b|\b(january|february|march|april|may|june|july|august|september|october|november|december)\b/i
 const expectOf = (h) => Number(h.score) + (DATE_IN.test(String(h.content)) ? 0.25 * maxWhenOff : 0)
@@ -460,6 +464,39 @@ ok('R7 系数只有一处，且绑到共用弱档 PRIOR_WEAK_W；两处调用（
   ok('F52b 八道先验各有 `opts.<name> === false` 硬关出口（硬关优先于数值旋钮）',
     offs.every((n) => new RegExp(`opts\\.${n} === false`).test(engineSrc)),
     offs.filter((n) => !new RegExp(`opts\\.${n} === false`).test(engineSrc)).join(',') || '八道齐')
+}
+
+// ── [0.29.0 · P1] 回执形态：命中条目只给自己的正文，邻域只参与打分 ──
+// 病根：第二段（wide）命中的 content 是 ±win 轮拼成的邻域全文，第一段的是单轮——
+// 同一次检索里片段忽长忽短（实测同一问前 10 条：5 条 75–358 字、4 条 1,757–1,895 字，
+// 其中三条还是同段对话的重叠窗口）。修法只动出口，不动任何一次打分，所以两档的
+// ids 与分数必须逐位相同；这条判据就是「它真的只是展示修复」的证据。
+{
+  const docsOf = shapeDocs()
+  const ownOf = new Map(docsOf.map((d) => [String(d.id), String(d.content ?? '')]))
+  const opt = { prox: false, k: 10, statementW: 1 }
+  const turnOn = Meow.search(WHENS, docsOf, opt)
+  const blobOn = Meow.search(WHENS, docsOf, { ...opt, contextText: 'blob' })
+  ok('P1a 出厂回执每条只给自己的正文',
+    turnOn.length > 1 && turnOn.every((h) => String(h.content ?? '') === ownOf.get(String(h.id))),
+    `${turnOn.length} 条，最长 ${Math.max(...turnOn.map((h) => String(h.content ?? '').length))} 字`)
+  const blobLonger = blobOn.filter((h) => String(h.content ?? '').length > String(ownOf.get(String(h.id)) ?? '').length)
+  ok('P1b `contextText:"blob"` 退回旧形态（有命中带着邻居正文）',
+    blobLonger.length > 0,
+    `带邻居的 ${blobLonger.length}/${blobOn.length} 条`)
+  const sig = (list) => list.map((h) => `${String(h.id)}:${Number(h.score).toFixed(9)}`).join(',')
+  ok('P1c 两档 ids 与分数逐位相同（只改回执、不改排序）',
+    sig(turnOn) === sig(blobOn),
+    sig(turnOn) === sig(blobOn) ? '逐位相同' : '分叉')
+  // 隔离阀：环境变量能整段退回旧形态（探针要拿旧回执逐字对照时用）。
+  const saved = process.env.MEOW_CONTEXT_TEXT
+  process.env.MEOW_CONTEXT_TEXT = 'blob'
+  const envBlob = Meow.search(WHENS, docsOf, opt)
+  if (saved === void 0) delete process.env.MEOW_CONTEXT_TEXT
+  else process.env.MEOW_CONTEXT_TEXT = saved
+  ok('P1d `MEOW_CONTEXT_TEXT=blob` 是隔离阀（不传 opts 也退回旧形态）',
+    envBlob.some((h) => String(h.content ?? '').length > String(ownOf.get(String(h.id)) ?? '').length),
+    `带邻居的 ${envBlob.filter((h) => String(h.content ?? '').length > String(ownOf.get(String(h.id)) ?? '').length).length} 条`)
 }
 
 console.log(fail === 0 ? `\nALL PASS  probe-context：${pass}/${pass}` : `\nFAIL ${fail} / PASS ${pass}`)

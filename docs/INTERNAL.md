@@ -18726,3 +18726,37 @@ M2/M3/M5 跨工作区副本、HB1）——文案与超时都按 12 s 校准。�
 - 没改「算什么」：`maxGap` 仍是滞后上限，退避不会让图超过 30s 不更新。
 - 没加运行期开关：`NEBULA_WATCH_DEBOUNCE=1` 是另一条路（旧口径），两条同时开各自生效。
 - 没动签名口径（WAL 只取 size、sessions 只取 count）：那会改变「什么算变」，等退避的读数出来再定。
+
+## 9.343 邻域文本为什么可以从回执里摘掉而不动一次打分（0.28.3）
+
+### 9.343.1 病根
+- `contextDocsOf`（`vendor/meow-memory/lib/index.js:5247`）按 session 分组，给每条生成
+  `{...d, content: parts.join(" \n")}`：±win 轮（出厂 4）焊成一段。两段式里第一段跑原始 `docs`、
+  第二段跑这份宽文本，`blendContextual`（`:5299`）按 id 合并，**留的是哪一边的 hit 对象，回执就长哪样**——
+  于是同一个榜里既有 75 字的单轮，也有 1,895 字的九轮块，还能同时出现三份重叠窗口。
+- 实测（`E:\Temp\ctx-shape.mjs`，LoCoMo 会话 1 第 1 问）：前 10 条长度 75 / 324 / 303 / 358 / 339 /
+  1,182 / 1,895 / 1,857 / 1,757，后 4 条里 `D10:6`/`D10:7`/`D10:8` 窗口互相重叠。
+
+### 9.343.2 做法
+- `search()` 上下文路出口（`vendor/meow-memory/lib/index.js:6170` 起）在 `boosted.slice(0, kAsk)` 之后
+  还原 `content`：`out[i] = { ...out[i], content: docs[own].content, contextText: "turn" }`。
+- 形态选择：`opts.contextText` > `MEOW_CONTEXT_TEXT`（`blob` 才退回）> 出厂 `turn`。
+- bench 实验面：`--ctx-text=turn|blob`（`tools/bench-locomo.mjs`），默认不下发参数，命令行逐位不变。
+
+### 9.343.3 读数
+- 200 题（`--limit=200 --rank-all=on --rpool=40 --rerank=on --rerank-weight=0.8`）两档
+  `ids+scores` **200/200 全等**；hit@1 0.5400 / hit@20 0.9000 两档相同。
+- `tools/probe-context.mjs` **64/64**（P1a–P1d 新增 4 条）；`verify.mjs` ALL PASS；
+  `check-all` 109 支 / **5,694** 条。
+
+### 9.343.4 为什么排序不受影响（归因）
+- 重排模型取文本走 `lib/rerank/provider.js:376` 的 `textOf(byId.get(hit.id) ?? hit, TEXT_MODE)`：
+  `byId` 来自**原始 docs**，所以 CE 从一开始就只吃单轮，从未吃过大拼接块。
+- 八道先验（形态 / 陈述 / 邻近 / 顺序 / 枚举 / 相对时间 / 因果 / 版本指代）读的是 `h.content`，
+  但它们在还原**之前**跑，看到的仍是宽文本——语义与 0.28.2 完全一致，这也是「形态先验会因邻居的日期
+  给本条加分」这一既有行为得以保留的原因（`probe-context` C25 显式用 `contextText: 'blob'` 读这份文本）。
+
+### 9.343.5 没做的事
+- 没把 k 条里的同邻域条目合并成一个块（那会改候选集合与 hit@k 的定义，要另立读数）。
+- 没改 `context` 参数默认值（仍是 0 行邻居），也没给渲染层加新的去重规则。
+- 没动 `CONTEXT_WIN`（仍是 4）：它现在只影响打分，不再影响回执长相。

@@ -218,6 +218,9 @@ const DATE_ANCHOR_W = Number(flag('date-anchor-w', NaN))
 const SPREAD = ONOFF('spread', 'off')
 const SPREAD_CAP = Number(flag('spread-cap', NaN))
 const SPREAD_DECAY = Number(flag('spread-decay', NaN))
+// [0.29.0 · P1] 出口形态的实验面：`--ctx-text=turn` 让每条命中只给自己的正文（邻域只参与打分），
+// 默认 `blob` 与既有读数逐位相同。它改的是重排模型看到的文本，命中 id 集合会变，必须成对跑。
+const CTX_TEXT = String(flag('ctx-text', 'blob')).toLowerCase() === 'turn' ? 'turn' : 'blob'
 const DIAG = DEPTH !== K
 
 if (!DATA || !existsSync(DATA)) {
@@ -494,6 +497,8 @@ if (DENSE_MODE) {
   spread: SPREAD,
   ...(Number.isFinite(SPREAD_CAP) ? { spreadCap: SPREAD_CAP } : {}),
   ...(Number.isFinite(SPREAD_DECAY) ? { spreadDecay: SPREAD_DECAY } : {}),
+  // [0.29.0 · P1] 出口形态：只有显式 `--ctx-text=turn` 才下发，旧命令行逐位不变（引擎默认 blob）。
+  ...(CTX_TEXT === 'turn' ? { contextText: 'turn' } : {}),
   denseAll: DENSE_ALL,
   // [2026-11-29] 稠密兜底的三道门槛本来就是 opts 可覆盖的（引擎 :15266 / :15187 / :15188），
   // 这里只是把旋钮接出来——量「救命」改成「补位」值不值得。
