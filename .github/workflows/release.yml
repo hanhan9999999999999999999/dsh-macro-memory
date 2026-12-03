@@ -3,7 +3,7 @@ name: release
 # 只有打 tag 才走这条路，而且必须先过 ci.yml 那一份（三平台 × Node 24）。
 # 发版的三件东西：两个 npm 包（同一份代码的两个名字）、每个平台一个二进制、一份合并的 SHA256SUMS。
 #
-# [0.30.2] 二进制改成四平台矩阵。以前只在 ubuntu 上打一份，Release 里永远只有 linux-x64，
+# [0.31.0] 二进制改成四平台矩阵。以前只在 ubuntu 上打一份，Release 里永远只有 linux-x64，
 # 于是 Homebrew formula 三个平台的 sha256 只能留占位符——`brew install` 实际上装不上。
 # SEA 无法跨平台编译（要目标平台的 node 可执行文件），所以必须由各平台 runner 原生各打一份。
 # `workflow_dispatch` 是给矩阵本身留的试跑口：手动触发时不发 npm、不建 Release，只验能不能打出来。
