@@ -19085,3 +19085,73 @@ node tools/bench-locomo.mjs --data=_bench/locomo/locomo10.json --limit=200 --k=2
 ```
 
 中文四臂：把 `--data` 换成 `locomo10_zh.json`、`--rpool=40 --rerank=off`，稠密臂加 `--dense=on`，词级臂加 `MEOW_ZH_WORDSEG=1`。语料 hash 分别是 `79fa87e90f04`（英）/ `3e3d9aa70c59`（中），换数据后先看这一行对不对。
+
+## 9.352 市场里写着 0.30.0、装下来是 0.29.0：索引只改了版本号，没改 commit（0.30.1）
+
+### 9.352.1 病根
+
+插件市场的「安装」不是按版本号去 npm 找包，而是按条目里的 `source.commit` **拉整棵 git 树**再装。所以
+条目上的 `version` 只是给人看的标签，真正决定装到哪版代码的是那个 40 位 sha。
+
+0.30.0 发版时，版本号脚本对 `plugin-market/index.json` 做的是**全文件替换** `"version": "0.29.0"` → `"version": "0.30.0"`：
+顶部条目的 `version` 变了，`commit` 还是 `ef493c9`（`chore(release): 版本号推到 0.29.0`，那份 package.json 是 0.29.0）。
+更麻烦的是同一次替换把**原来的 0.29.0 条目也改成了 0.30.0**——两个条目都指向 0.29.0，用户装哪个都是旧代码。
+
+自检为什么没红：`check-market` 在 `if (isRepo)` 块里只验三件事——commit 是 40 位 hex、不是全 0、`cat-file -e` 存在且
+`merge-base --is-ancestor` 成立。「这个 commit 里写的是不是这个版本」不在判据里，于是索引错了、绿灯照旧。
+
+### 9.352.2 修法
+
+两步，顺序不能换：
+
+1. **先把代码提交**（版本号 bump + 修复），拿到 sha `9f80149`；
+2. **再改索引**：顶部插 0.30.1 条目指向 `9f80149`，0.30.0 钉回 `878f1e2`，0.29.0 按历史原样插回第二位。
+   镜像 `index.cn.json` 的 `source.url` 必须是 `https://gh-proxy.com/https:/github.com/…`（单斜杠，双斜杠过不了宿主
+   `gitUrl` 的 pathname 两段规则）。
+
+这也是为什么发版总是「代码提交 → 索引提交」两个 commit：索引要引用前一个 commit 的 sha，自引用在同一提交里做不到。
+
+### 9.352.3 新判据与那个假绿
+
+在 `tools/check-market.mjs` 的 `if (isRepo)` 块内、`check(reachable === 0, …)` 之后加一条：
+
+```js
+const probeDepth = Math.min(5, entry.versions.length)
+for (let i = 0; i < probeDepth; i += 1) {
+  const v = entry.versions[i]
+  const commit = v.source?.commit ?? v.commit
+  ...
+  const show = git('show', `${commit}:package.json`)
+  if (atCommit !== v.version) versionMismatch.push(...)
+}
+check(versionMismatch.length === 0, '最新 5 条版本条目：commit 里的 package.json 就是那个版本', ...)
+```
+
+三个坑，都是同一种病——**空断言看起来像绿灯**：
+
+- 归一化之后的条目 `commit` 只挂在 `source` 下，顶层 `v.commit` 是 `undefined`；`git show 'undefined:package.json'`
+  非零退出，循环里一句 `continue` 就把整支跳过去了。所以两处都要取，且「没有 commit」本身记一条不通过。
+- `show.status !== 0` 与 `JSON.parse` 失败原先都走 `catch {}`，等于「读不出来就算对」。现在都记 mismatch。
+- 断言数固定 1 条（不管 5 条里错几条），否则计数随仓库状态抖动，基线跟着抖。
+
+正负对照：正常 `PASS … 核对 5 条`；把顶部 commit 换回 `ef493c9` 得 `FAIL … 0.30.0 的 commit 里是 0.29.0`。
+
+### 9.352.4 顺带刷新的读数（README 同步）
+
+中文 LoCoMo **全量 1,531 题**（10 段对话 / 5,882 轮，跳过 9 题无金标，k=20、`--rank-all=on --rpool=40 --pack=anchor --rerank=off`）：
+
+| 臂 | hit@1 | hit@10 | hit@20 | MRR | recall@20 | win@10 |
+|---|---|---|---|---|---|---|
+| 纯词法 | 0.5069 | 0.8419 | 0.8903 | 0.6276 | 0.7903 | 0.8942 |
+| 开稠密 | **0.5696** | 0.8622 | 0.9007 | **0.6772** | 0.8191 | 0.9092 |
+
+hit@1 +6.27pp、MRR +4.96pp；平均取回 80.64 → 111.82。README 里原来的 200 题数字（0.3605 → 0.4233）是 0.26.6 时代的
+代码状态，换成这组。两条对照（英文稠密 −2.50pp、中文词级并票中性）见 §9.351，结论不变。
+
+### 9.352.5 没做的事
+
+- 没有把「市场索引版本对账」放进 `doctor`：doctor 管两棵树同步与加载面，市场索引的语义归 `check-market`，两边各有各的尺子。
+- 没有自动重写索引的脚本：这次的错正是脚本全文件替换造成的。版本号 bump 只改 `package.json` / `lib/index.js` /
+  `README` / formula，索引由发版第二步单独改，改完让 `check-market` 当场核。
+- 没有放宽判据给「只想换文档的发版」留口子：那种情况该做的是发新版本号（哪怕只差文档），不是允许条目指向旧 commit。
+
