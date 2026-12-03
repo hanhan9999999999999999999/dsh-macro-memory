@@ -8,7 +8,7 @@
 
 ![version](https://img.shields.io/npm/v/macro-memory?color=3BAEF0) ![license](https://img.shields.io/npm/l/macro-memory?color=2BD9C3) ![node](https://img.shields.io/badge/node-%E2%89%A524-0B1B2B) ![mcp](https://img.shields.io/badge/MCP-2025--06--18-3BAEF0) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2BD9C3)
 
-当前版本 **0.28.4**。每一版的改动、读数与回滚记在 [CHANGELOG](docs/CHANGELOG.md)。
+当前版本 **0.29.0**。每一版的改动、读数与回滚记在 [CHANGELOG](docs/CHANGELOG.md)。
 
 ![宏记忆](docs/images/hero.png)
 
@@ -65,7 +65,7 @@
 | 工具 | 用途 |
 | --- | --- |
 | `memory_remember` | 记一条：内容、层级、项目、关键词、重要度。逐字重复自动合并；同一件事的旧版被新版整段包含时就地换代（旧正文留底），被包含则保留更全的那条 |
-| `memory_search` | 检索：本地打分 + 星图扩散。`mode=graph` 只看关联，`bridge` 找强相关未读，`similar` 找相似条目 |
+| `memory_search` | 检索：本地打分 + 星图扩散。`mode=graph` 只看关联，`bridge` 找强相关未读，`similar` 找相似条目；`pack` 把同一段对话里相邻的几条并成一块（锚点相关才并，块内按写下顺序连着排） |
 | `memory_read` | 读全文并带出邻居（`neighbors=0` 可关）；给预算时只砍邻居，正文不截断 |
 | `memory_update` | 改内容 / 状态 / 关键词。`patch` 改一句，`append` 补一段，`restore` 退回上一版 |
 | `memory_link` | 手工连线、解释两条记忆的连接路径、静音自动连错的边 |
@@ -184,6 +184,7 @@ LoCoMo 免费部分，k=20：
 - 重排默认开：`k=10` 打 40 条候选分（中文约 440 ms、英文约 220 ms），`k=20` 自动加深到 80 条（中文约 880 ms、英文约 440 ms），`k≥25` 打满 100 条。自己在设置里写过 `rerankPool` / `rerankCjkPool` 就按你的值来，不再自动加深。`rerank: false` 可整体关闭；缺模型或缺依赖时自动退回纯词法，并在回执中说明。
 - 语义召回（稠密向量）随模型就位自动生效：中文向量模型在 `memoryHome/models/bge-small-zh-v1.5`（约 48 MB）时，中文问句会把稠密结果并进候选池。全量 1,531 题、只跑检索的口径下 hit@1 **0.3605 → 0.4233**、hit@20 0.8191 → 0.8498，代价 p50 5.5 → 13.1 ms。没装模型或缺 `@huggingface/transformers` 时静默退回词法，回执会说是哪一环没就绪；`MEOW_DENSE=0` 可整体关掉。
 - 查询分解（`multiQuery`）0.26.0 起默认 `conservative`：双焦点问句切开后各查一遍，只在原榜之后追加，20 题样本命中率 0.900 → 1.000，p50 增加 0.78 ms；`multiQuery: "off"` 可回退。
+- 对话打包（`pack`，0.29.0，默认关）：同一段对话里相邻的几轮并成一块，代表取分数最高的一条，块内按写下顺序连着排。固定预算英文 k=10 时 hit@1 **0.5400 → 0.6850**（+14.5pp），hit@10 不变；中文 win@10 **0.8200 → 0.8650**。它换的是名次不是条数——同样十条占位，金标更可能落在第一屏。真库里一个 session 往往混着几件事，所以默认关，按库的写作习惯自行开启。
 - 自建 gold 146 条（含 106 条干扰）：照抄 1.000 / 换说法 1.000 / 时间锚 0.889 / 误伤 0。
 
 历史逐版读数（0.22.4–0.26.0 的完整表格与实验记录）见 [docs/READINGS.md](docs/READINGS.md)。
@@ -230,7 +231,7 @@ LoCoMo 免费部分，k=20：
 
 | 项 | 当前 |
 | --- | --- |
-| 版本 | 0.28.4 |
+| 版本 | 0.29.0 |
 | 自证规模 | **111 支自检 / 5,739 条可执行断言** |
 | 手册 | 1,280 字符 |
 | 工具 schema | 8 个，合计 15,662 B |
