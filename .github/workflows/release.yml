@@ -109,8 +109,17 @@ jobs:
             echo "没有 NPM_TOKEN：这次不发 npm，只出二进制。"
             exit 0
           fi
+          # 幂等：同一个版本号已经发过就跳过，让「重跑一次发版」不至于死在 E403。
+          # 判据看 registry 有没有这个版本，不看本地时间戳。包名从 tarball 文件名里剥版本号。
+          ver=$(node -p "require('./package.json').version")
           for tgz in "$RUNNER_TEMP"/macro-memory-dual/*.tgz; do
             echo "→ $tgz"
+            name=$(basename "$tgz" .tgz)
+            name=${name%-$ver}
+            if npm view "$name@$ver" version >/dev/null 2>&1; then
+              echo "   $name@$ver 已经在 registry 上，跳过"
+              continue
+            fi
             npm publish "$tgz" --access public
           done
 
