@@ -3013,6 +3013,9 @@ var SYN_W = 0.6;
 // 判据量两件事：①df 超过 35% 的词一个都不许扩；②照抄池/锚点池逐条零漂移（扩表不能改老读数）。
 // 第三参 n 缺省时这道门关着——老调用方（探针/外部脚本）行为一字不变。
 var SYN_MAX_DF_RATIO = 0.35;
+// [macro-fusion 0.28.4 · P1] 比例门的下限（见 `synExpandOf`）：小库里 floor(n*0.35) 恒为 0，
+// 只兜到 1 会让「两条以上都有的词」一个都扩不了。只给声明层用，手工表与共现层照旧。
+var SYN_MIN_DF_CAP = 2;
 // 每个问句词最多扩几个：手工表一组平均 3~4 个，自学习最多 6 个，合流后按 6 截断。
 // 截断是为了防「一个高频问句词被扩成一串，把整条 query 稀释掉」——扩词是桥，不是主力。
 var SYN_MAX_PER_TERM = 6;
@@ -3034,9 +3037,18 @@ function synMapOf() {
 // 第四参 cooc 缺省 null 时，行为与 0.3.0 一字不差：老探针和外部脚本调三个参数照样跑。
 function synExpandOf(qTerms, df, n, cooc, forms, extra) {
   const map = synMapOf();
-  const cap = Number.isFinite(n) && n > 0 ? Math.max(1, Math.floor(n * SYN_MAX_DF_RATIO)) : Infinity;
+  // [macro-fusion 0.29.0 · P1] 小库下限，但**只兜「用户自己声明的对照」那一层**：
+  // `floor(n * 0.35)` 在 n ≤ 5 时是 0，`Math.max(1, …)` 只把它抬到 1，于是两三条文档的新库里任何出现在 2 条以上的
+  // 词都不许扩——刚建库的人写一句「口语对照：存档＝备份。」也连不上（实测：4 条文档 + 一条对照，问「存档放在
+  // 哪个目录」时扩词表恒空，正解直接掉出候选）。声明是用户亲手写的等价关系，df 门在这里没有判断力，兜到 2 是
+  // 把「按比例算出来是 0」这件事补上；统计共现与手工同义表照旧吃 0.35 的原门（它们在小库里最容易把噪声撒开，
+  // 实测放宽会多捞一条同域条目）。
+  // n ≥ 6 时 floor(n*0.35) 本来就 ≥ 2，两式恒等——大库逐位不变。
+  const capRatio = Number.isFinite(n) && n > 0 ? Math.max(1, Math.floor(n * SYN_MAX_DF_RATIO)) : Infinity;
+  const cap = capRatio;
+  const capDecl = Number.isFinite(n) && n > 0 ? Math.max(SYN_MIN_DF_CAP, capRatio) : Infinity;
   const out = /* @__PURE__ */ new Map();
-  const usable = (a, list) => !qTerms.includes(a) && !list.includes(a) && (df.get(a) ?? 0) > 0 && (df.get(a) ?? 0) <= cap;
+  const usable = (a, list, c = cap) => !qTerms.includes(a) && !list.includes(a) && (df.get(a) ?? 0) > 0 && (df.get(a) ?? 0) <= c;
   // 名额按**碎片**算（就是打分用的那个坐标系）。试过放宽到两倍、试过按整词算名额，两版在冷域
   // 十题上都更差（hit@3 0.90 → 0.60）：多出来的名额被同项目层的邻居占走（番茄/整枝/蚜虫），
   // 它们能命中别的条目，把答文档从第三挤到第四。扩词是桥，桥要窄。
@@ -3085,13 +3097,13 @@ function synExpandOf(qTerms, df, n, cooc, forms, extra) {
       for (const a of extra.get(t) ?? []) {
         if (typeof a !== "string" || a.length === 0) continue;
         if (list.length >= SYN_MAX_PER_TERM) break;
-        if (usable(a, list)) {
+        if (usable(a, list, capDecl)) {
           list.push(a);
           grew = true;
         }
         for (const f of tokenize(a)) {
           if (list.length >= SYN_MAX_PER_TERM) break;
-          if (f.length < 2 || f === a || !usable(f, list)) continue;
+          if (f.length < 2 || f === a || !usable(f, list, capDecl)) continue;
           list.push(f);
           grew = true;
         }

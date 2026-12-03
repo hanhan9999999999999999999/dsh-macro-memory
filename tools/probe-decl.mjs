@@ -274,5 +274,39 @@ const scoreOf = (q, id, opts = {}) => {
     `${pct(allOff.hit1)} / ${pct(allOff.hit3)} / ${r3(allOff.mrr)}`)
 }
 
+// ── D9 小库下限（0.29.0 P1）：比例门在小库里不许退化成「一个都扩不了」 ──────
+{
+  // 病根：cap = max(1, floor(n * 0.35))。n ≤ 5 时 floor 恒为 0、max 只兜到 1，于是「两条以上都有的词」
+  // 一个都不许扩——刚建库的人写一条「口语对照：存档＝备份。」也连不上桥。
+  // 处方：下限抬到 SYN_MIN_DF_CAP = 2。n ≥ 6 时 floor(n*0.35) 本来就 ≥ 2，大库逐位不变。
+  const small = [
+    { id: 's9-backup', title: '备份目录', content: '改之前先留底：备份写到 E:\\Temp\\f26-backup。', level: 'rules', keywords: ['备份', '留底'] },
+    { id: 's9-dec', title: '口语对照', content: '口语对照：存档＝备份。', level: 'rules' },
+    { id: 's9-other', title: '日志目录', content: '日志写在 D:\\dsh-home\\logs\\。', level: 'fact', keywords: ['日志', '目录'] },
+  ]
+  const idx3 = V.searchIndexOf(small, {})
+  const exp3 = V.synExpandOf(['存档'], idx3.df, small.length, idx3.coocSyn, null, idx3.lookupSyn)
+  const pairs3 = exp3 === null ? [] : [...exp3]
+  const hit3 = pairs3.some(([t, alts]) => t === '存档' && alts.includes('备份'))
+  console.log(`MEASURE 小库：n=3 · df(备份)=${idx3.df.get('备份')} · 扩词 ${exp3 === null ? 'null' : JSON.stringify(pairs3)}`)
+  ok('D9 三条文档的新库里，声明对照（存档＝备份）仍能扩出词：正解不掉出候选',
+    hit3, exp3 === null ? 'null' : JSON.stringify(pairs3))
+
+  // 比例门本身不许被顺手放宽：n=6 时 cap=2，df=3 的词照旧不扩。
+  const df6 = new Map([['备份', 3], ['快照', 1]])
+  const exp6 = V.synExpandOf(['存档'], df6, 6, null, null, null)
+  const alts6 = exp6 === null ? [] : (exp6.get('存档') ?? [])
+  console.log(`MEASURE 比例门：n=6 · cap=2 · df(备份)=3 · 扩词 ${JSON.stringify(alts6)}`)
+  ok('D9 大库口径一点没动：n=6 时 cap 仍是 2，df=3 的词照旧不扩（0.35 的比例门不许被下限顺手放宽）',
+    !alts6.includes('备份') && alts6.includes('快照'), JSON.stringify(alts6))
+
+  // 上限按比例走的另一头也要对：n=100 时 cap=35，df=36 不扩、df=35 扩。
+  const hi36 = V.synExpandOf(['存档'], new Map([['备份', 36]]), 100, null, null, null)
+  const hi35 = V.synExpandOf(['存档'], new Map([['备份', 35]]), 100, null, null, null)
+  console.log(`MEASURE 比例门：n=100 · cap=35 · df=36 ${hi36 === null ? 'null' : '扩'} / df=35 ${hi35 === null ? 'null' : '扩'}`)
+  ok('D9 n=100 时边界与旧口径一致：cap=35 封住 df=36、放过 df=35（下限只兜小库，不动比例）',
+    hi36 === null && hi35 !== null, `36→${hi36 === null ? 'null' : '扩'} · 35→${hi35 === null ? 'null' : '扩'}`)
+}
+
 console.log(`\n${fail === 0 ? 'ALL PASS' : 'FAILED'} · probe-decl ${pass}/${pass + fail}`)
 process.exit(fail === 0 ? 0 : 1)
