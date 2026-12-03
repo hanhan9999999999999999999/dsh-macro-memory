@@ -55,15 +55,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          node tools/build-sea.mjs --apply --out "$RUNNER_TEMP/sea"
-          ls -l "$RUNNER_TEMP/sea"
+          node tools/build-sea.mjs --apply --out "$RUNNER_TEMP/macro-memory-sea"
+          ls -l "$RUNNER_TEMP/macro-memory-sea"
 
       # 只传二进制本体：每个平台各自那份 SHA256SUMS.txt 会在合并时互相覆盖，
       # 合并后的那份由 publish 作业统一重算。
       - uses: actions/upload-artifact@v4
         with:
           name: sea-${{ matrix.target }}
-          path: ${{ runner.temp }}/sea/macro-memory-*
+          path: ${{ runner.temp }}/macro-memory-sea/macro-memory-*
           if-no-files-found: error
           retention-days: 7
 
@@ -118,14 +118,14 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           pattern: sea-*
-          path: ${{ runner.temp }}/sea
+          path: ${{ runner.temp }}/macro-memory-sea
           merge-multiple: true
 
       - name: 重算合并的 SHA256SUMS
         shell: bash
         run: |
           set -euo pipefail
-          cd "$RUNNER_TEMP/sea"
+          cd "$RUNNER_TEMP/macro-memory-sea"
           rm -f SHA256SUMS.txt
           sha256sum macro-memory-* > SHA256SUMS.txt
           ls -l
@@ -138,7 +138,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          cd "$RUNNER_TEMP/sea"
+          cd "$RUNNER_TEMP/macro-memory-sea"
           gh release create "$GITHUB_REF_NAME" macro-memory-* SHA256SUMS.txt \
             --title "$GITHUB_REF_NAME" \
             --notes "见 docs/CHANGELOG.md 同版本号那一节。" \
