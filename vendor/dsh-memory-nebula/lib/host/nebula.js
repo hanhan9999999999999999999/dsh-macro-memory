@@ -757,6 +757,9 @@ export class Nebula extends EventEmitter {
         manual,
         mutes,
         inventory: this.inventory,
+        // [0.32.4] 上一轮的「已分词节点」交给这一轮复用；没动过的记忆不再重新分词。
+        // 它不进任何结构判断，只是省一次纯 CPU 的解析。
+        prev: this._prepared || null,
         onStep: (stage) => setStage(stage),
       })
       rtick('buildGraph')
@@ -787,6 +790,8 @@ export class Nebula extends EventEmitter {
       this.#buildIndex()
       rtick('index')
       this.signature = signature
+      // [0.32.4] 留住这一轮的分词结果，下一轮只重算变过的那几条。
+      this._prepared = graph.prepared || null
       // 记账：这一轮真正吃进去的账本内容，下一拍拿它跟新读到的比。
       this.ledgerSig = this.#ledgerSignature(ledgers)
       this.staleGraph = false

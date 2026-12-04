@@ -199,6 +199,37 @@ export function* buildGraphSteps(input) {
   const mutes = Array.isArray(input.mutes) ? input.mutes : []
   // 屏蔽对用「小 id + 0x00 + 大 id」做键；建边时直接跳过，等于人工否掉这条推断
   const muteSet = new Set(mutes.map((m) => (m.a < m.b ? m.a + '\u0000' + m.b : m.b + '\u0000' + m.a)))
+  // [0.32.4] 增量准备：磁盘上没动过的记忆，分词与实体提取可以整段复用上一轮的结果。
+  // 这两步是建图里最贵的部分（4,600 条上 366–581ms，占一次重建的三到四成），
+  // 而一次重建通常只多出一条新记忆——把没变的重新分词一遍纯属白烧 CPU。
+  //
+  // 复用的前提是「内容一模一样」：标题、正文、项目、目标、关键词、层级、重要度、创建时间
+  // 全部一致才算没动。idf 与 df 每轮都在变，签名（sigIds）照旧全量重算，这里只省解析。
+  //
+  // 只复用真正的 Map/Set：从图缓存里恢复出来的节点是 JSON，tokens 是数组、entities 是普通对象，
+  // 拿来当 Map 用会直接炸，所以必须逐个类型守住。
+  const prevById = (() => {
+    const prev = Array.isArray(input.prev)
+      ? input.prev
+      : input.prev && Array.isArray(input.prev.nodes)
+        ? input.prev.nodes
+        : null
+    if (!prev || prev.length === 0) return null
+    const map = new Map()
+    for (const old of prev) if (old && old.id) map.set(old.id, old)
+    return map
+  })()
+  const contentKeyOf = (n) =>
+    [
+      n.title || '',
+      n.content || '',
+      n.project || '',
+      n.goal || '',
+      (n.keywords || []).join('\u0001'),
+      n.level || '',
+      n.importance ?? '',
+      n.createdAt ?? '',
+    ].join('\u0002')
 
   /** @type {Map<string,number>} nodeId -> index */
   const index = new Map()
@@ -223,22 +254,33 @@ export function* buildGraphSteps(input) {
       const i = base + k
       index.set(n.id, i)
       const text = [n.title, n.content, n.project, n.goal, ...(n.keywords || [])].filter(Boolean).join('\n')
-      const tokens = tokenize(text)
-      const entities = pruneEntities(extractEntities(text))
+      const contentKey = contentKeyOf(n)
+      const old = prevById ? prevById.get(n.id) : null
+      // 内容没变、且上一轮那份是真的 Map/Set（不是缓存还原的 JSON），就整段复用。
+      const reusable =
+        Boolean(old) &&
+        old.contentKey === contentKey &&
+        old.tokens instanceof Set &&
+        old.entities instanceof Map &&
+        old.keywords instanceof Set
+      const tokens = reusable ? old.tokens : tokenize(text)
+      const entities = reusable ? old.entities : pruneEntities(extractEntities(text))
       nodes.push({
         ...n,
         kind: n.kind || 'memory',
         i,
         tokens,
-        blob: text.toLowerCase(),
+        blob: reusable ? old.blob : text.toLowerCase(),
         sigIds: null,
         entities,
-        keywords: new Set((n.keywords || []).map((x) => String(x).toLowerCase())),
+        keywords: reusable ? old.keywords : new Set((n.keywords || []).map((x) => String(x).toLowerCase())),
         heat: heatOf(n, now),
+        contentKey,
       })
     }
     yield 'nodes'
   }
+  mark('prep-nodes')
   const n = nodes.length
   if (n === 0) {
     return {
@@ -293,6 +335,7 @@ export function* buildGraphSteps(input) {
       yield 'df'
     }
   }
+  mark('df')
   // ---------- 大图取样（5 万条级） ----------
   // 词表是有上限的：5 万条记忆里，一个常用词会出现几百上千次。旧规则（关键词 df > 70
   // 或 token df > 160 就整条跳过）在小库里是对的，到 5 万条会把几乎所有词滤掉，
@@ -370,6 +413,7 @@ export function* buildGraphSteps(input) {
       yield 'sig'
     }
   }
+  mark('sig')
 
   mark('nodes')
   // ---------- 倒排索引（候选生成，避免 O(n²)） ----------
@@ -1177,7 +1221,7 @@ export function* buildGraphSteps(input) {
         return layer.list.length ? { list: layer.list, stats: layer.stats } : null
       })()
 
-  return {
+  const result = {
     nodes: outNodes,
     edges: outEdges,
     clusters: clusters.slice(0, 60),
@@ -1197,6 +1241,10 @@ export function* buildGraphSteps(input) {
     },
     builtAt: now,
   }
+  // [0.32.4] 内部交接：下一轮重建要复用这批节点的分词与实体（它们不进 outNodes）。
+  // 不可枚举，所以缓存序列化、界面回传、JSON.stringify 都看不到它。
+  Object.defineProperty(result, 'prepared', { value: nodes, enumerable: false, configurable: true })
+  return result
 }
 
 /**

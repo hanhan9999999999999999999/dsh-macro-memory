@@ -307,6 +307,31 @@ const searchesOf = (flow) => flow.calls.filter((c) => c.name === 'memory_search'
     msg2.includes('memory_update') && msg2.includes('缺少必填参数 id') && bridge.calls === 0,
     `msg=${msg2.slice(0, 60)} calls=${bridge.calls}`,
   )
+
+  // [0.32.4] 冗余和冲突是两件事。冲突判的是「两条话对不上」，冗余判的是「同一件事被写了好几遍」。
+  // 后者以前一条都进不了候选：实测真库里单是一句目标就存了 42 份，召回前五名被副本占满。
+  // 这里钉三件事：同标题要认、不同内容不许并、命中项没有全文时退到 preview/title 也能判。
+  const dupHits = [
+    { id: 'meow:a:topic:1', level: 'topic', title: '目标：让这个插件成为单一融合入口', preview: '目标：让这个插件成为单一融合入口，功能齐全且宿主能正常加载 起因：主人要求' },
+    { id: 'meow:a:topic:2', level: 'topic', title: '目标：让这个插件成为单一融合入口', preview: '目标：让这个插件成为单一融合入口，功能齐全且宿主能正常加载 起因：主人要求' },
+    { id: 'meow:a:fact:3', level: 'fact', title: 'DSH 进程退出码', preview: '完全无关的一条：Windows 上被强杀的进程落到退出码 1。' },
+  ]
+  const dups = sp.duplicateCandidatesOf({ hits: dupHits, content: '目标：让这个插件成为单一融合入口，功能齐全且宿主能正常加载 目标：继续推进', newId: 'meow:a:topic:9' })
+  check(
+    'S18 同一句话写了两遍能认出来（why=duplicate，且无关的那条不进候选）',
+    dups.length === 2 && dups.every((c) => c.why === 'duplicate') && !dups.some((c) => c.id === 'meow:a:fact:3'),
+    `认出 ${dups.length} 条：${dups.map((c) => c.id8 + '/' + c.kind).join(' ')}`,
+  )
+  check(
+    'S19 提示语说的是「讲同一件事」，不再套「它写 X、你写 Y」的冲突口吻',
+    (() => {
+      const note = sp.supersedeSuggestNote(dups)
+      return note.includes('讲同一件事') && /重合 \d+%/.test(note) && !note.includes('它写')
+    })(),
+    sp.supersedeSuggestNote(dups).split('\n')[0],
+  )
+  const noDup = sp.duplicateCandidatesOf({ hits: [{ id: 'meow:a:lesson:7', level: 'lesson', title: '别的教训', preview: '另一件完全不相干的事，讲的是进程退出码。' }], content: '目标：让这个插件成为单一融合入口' })
+  check('S20 同主题但内容不同的两条不许并（宁可漏判，不可误杀）', noDup.length === 0, `误判 ${noDup.length} 条`)
 }
 
 console.log('')
