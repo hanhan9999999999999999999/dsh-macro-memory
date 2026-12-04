@@ -16567,26 +16567,11 @@ function denseRescueWanted(lexHits, opts = {}) {
 
 // 对外的入口：词法先算（它永远在），稠密能上就上。
 // 稠密这一路失败时**返回词法原样**，不返回空、不抛错——「可选」的含意就是失败等于没有。
-// [2026-11-29] 中文才走稠密：英文（LoCoMo 1,531 题）实测 dense 是净负——hit@1 +0.26pp，
-// 但 hit@5 −0.66pp、hit@10 −0.98pp、hit@20 −1.30pp，MRR 也微降。英文词法（词干化 + 同义归一）
-// 已经足够强，稠密补进来的平票只会打散强序；而中文没有词干化，二元组分词接不住「换个说法」，
-// 同一套 dense 在中文 40 题上是 hit@5 +10pp、MRR +4.5pp、时效类翻倍。
-// 所以按问句里的 CJK 占比决定要不要请稠密出手：≥30% 算中文，低于就彻底不动（与 0.2.165 逐位相同）。
-const DENSE_CJK_RATIO = 0.3;
-function mostlyCjk(query) {
-  const s = String(query ?? "");
-  let cjk = 0;
-  let total = 0;
-  for (let i = 0; i < s.length; i++) {
-    const c = s.charCodeAt(i);
-    if (c <= 32) continue;
-    total++;
-    if (c >= 0x3400 && c <= 0x9fff) cjk++;
-    else if (c >= 0xf900 && c <= 0xfaff) cjk++;
-  }
-  if (total === 0) return false;
-  return cjk / total >= DENSE_CJK_RATIO;
-}
+// [2026-12-05 · 0.40.0] 这里原来有一条语言门：`mostlyCjk(query)` ≥0.3 才算中文、英文一次都不进稠密，
+// 连同它依赖的 `DENSE_CJK_RATIO` 与判定函数一并撤掉。判「该不该请稠密出手」的尺子换成
+// `denseFuseWanted`（榜首词法覆盖 < 0.6），与问句语种无关——理由见 CHANGELOG 0.40.0：
+// 旧读数（hit@5 −0.66pp）是「拿中文小模型编英文」，换成 `bge-small-en-v1.5` 后英文并票
+// hit@20 +2.03pp、多跳 hit@1 +4.3pp，中文那道覆盖度闸门照旧拦着，读数一位没掉。
 
 async function searchHybrid(query, docs, opts = {}) {
   const lex = search(query, docs, { ...opts, keepBand: true });
@@ -16602,8 +16587,10 @@ async function searchHybrid(query, docs, opts = {}) {
   };
   // [0.2.165] 退路也要走同一个裁剪口径，否则「关掉稠密」和「纯词法」两条路的条数不一样。
   if (opts.dense === false) { mark('off'); return answer(); }
-  // [2026-11-29] 语言门：非中文问句一次都不进稠密，行为与「没装模型」完全相同。
-  if (!opts.denseAll && !mostlyCjk(query)) { mark('gate-en'); return answer(); }
+  // [2026-12-05 · 0.40.0] 语言门撤掉：非中文问句以前一次都不进稠密，与「没装模型」逐位相同。
+  // 实测（LoCoMo 1,531 题，bge-small-en-v1.5）全量并票 hit@1 +65/−54、多跳 +17/−5（p≈0.01）、
+  // 时序 +10/−2、单跳 +35/−42——该拦的是「词法有把握」那一档，不是整个英文语种。
+  // 现在中英同一道覆盖度闸门（DENSE_FUSE_COVER）；`denseAll` 依旧是「跳过闸门、全量并票」。
   // [0.22.6 · P0-1] MEOW_DENSE=0 单独认出来：denseRank 内部也会判这一条并交 null，行为逐位相同，
   // 但那样记下来的 arm 会是 not-ready——把「用户主动关掉」说成「装不上」，正是假话的一种。
   if (denseDisabled()) { mark('off-env'); return answer(); }

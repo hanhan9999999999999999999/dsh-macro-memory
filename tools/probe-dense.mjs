@@ -116,7 +116,10 @@ console.log('\n── 引擎侧的 arm 留痕 ──')
 await Meow.searchHybrid('备份放在哪', docs, { ...baseOpts, dense: false })
 ok('D20 dense:false → arm=off', Meow.denseCallInfo().arm === 'off', `arm=${Meow.denseCallInfo().arm}`)
 await Meow.searchHybrid('where is the backup', docs, baseOpts)
-ok('D21 英文问句 → arm=gate-en', Meow.denseCallInfo().arm === 'gate-en', `arm=${Meow.denseCallInfo().arm}`)
+const enArm = Meow.denseCallInfo()
+ok('D21 英文问句不再被语言门拦下（0.40.0 起与中文同一道覆盖度闸门）',
+  ['not-ready', 'off-env', 'confident', 'rescue', 'fuse'].includes(enArm.arm),
+  `arm=${enArm.arm}`)
 await Meow.searchHybrid('备份放在哪', docs, baseOpts)
 const cjkArm = Meow.denseCallInfo()
 ok('D22 中文问句 → arm 是「参与过」的那几种',
