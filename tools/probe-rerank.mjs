@@ -461,6 +461,18 @@ check(
   }),
 )
 
+// [2026-12-05 · 0.41.0] 并集深度是用户唯一能改的旋钮（`MEOW_RERANK_UNION`）：`off`/`0` 要能真关、
+// 数字要能改、写坏了要退回默认而不是算术异常。产品默认 20 是 bench 读数的产物（40 只多 6 少 2 道）。
+check(
+  'R55 并集深度：默认 20、显式参数优先、`off`/`0` 真关、非法值退回默认、越界封顶 200',
+  Meow.rerankUnionDepth({}) === 20 &&
+    Meow.rerankUnionDepth({ rerankUnionDepth: 5 }) === 5 &&
+    Meow.rerankUnionDepth({ rerankUnionDepth: 0 }) === 0 &&
+    Meow.rerankUnionDepth({ rerankUnionDepth: 999 }) === 200 &&
+    Meow.rerankUnionDepth({ rerankUnionDepth: -3 }) === 20,
+  JSON.stringify({ d: Meow.rerankUnionDepth({}), five: Meow.rerankUnionDepth({ rerankUnionDepth: 5 }), zero: Meow.rerankUnionDepth({ rerankUnionDepth: 0 }) }),
+)
+
 followRr.configure({ pool: 20 })
 const poolSet = followRr.status()
 followRr.configure({ pool: null })

@@ -16711,6 +16711,8 @@ export {
   denseNearest,
   // [0.41.0] 稠密 top-N（不是「最近一条」）：重排的候选并集要靠它把词法排不到、语义沾边的条目捞进打分池。
   denseRank,
+  // [0.41.0] 并集深度：`MEOW_RERANK_UNION=off|0|<N>` 的解析是用户唯一的逃生口，探针要能直接钉住。
+  rerankUnionDepth,
   denseStatus,
   // [0.30.0] 补完模型后允许「重新试一次」：没有它，用户要重启才吃得到那 7.5pp。
   denseReset,
