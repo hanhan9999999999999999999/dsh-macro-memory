@@ -354,6 +354,77 @@ for (const [id, text] of CLEAN) {
   } finally {
     rmSync(tmpCwd, { recursive: true, force: true })
   }
+
+  // R41–R43：批量导入是第五条写路。`macro-memory import` 不经过 remember / update，
+  // 所以 L0 必须在 importJsonl 的出口自己说一句；vendor 里那两条写路（versionSplitUpdate /
+  // insertMany）分别只在 updateTool 与 legacy 迁移里被调用，前者已被 update.js 覆盖，
+  // 后者搬的是本机既有旧文件、没有新增外泄面——这里把「只有这两处」钉成判据。
+  const P = await import(pathToFileURL(join(root, 'lib', 'macro', 'portability.js')).href)
+  const Meow = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
+  const dirtyBody = `第一条正常\nOPENAI_API_KEY=${SECRETS[0][1]}`
+  const wsImp = mkdtempSync(join(tmpdir(), 'probe-secret-import-'))
+  try {
+    const text = [
+      JSON.stringify({ level: 'fact', content: dirtyBody, keywords: ['导入'], importance: 1 }),
+      JSON.stringify({ level: 'fact', content: '第二条也正常', keywords: ['导入'], importance: 1 }),
+    ].join('\n') + '\n'
+    const stamp = P.importStamp({ text, dbPath: P.portableDbPath({ workspace: wsImp }) })
+    const rep = P.importJsonl({ workspace: wsImp, text, dryRun: false, apply: stamp })
+    const rows = Meow.getDb(wsImp, '.dsh-meow').list('fact')
+    const kept = rows.some((r) => r.content === dirtyBody)
+    const sidecar = join(wsImp, '.dsh-meow', 'secret-hits.jsonl')
+    const raw = existsSync(sidecar) ? readFileSync(sidecar, 'utf8') : ''
+    ok(
+      'R41 批量导入：回执一行汇总、sidecar 记到条目、库里正文逐字未改',
+      rep.status === 'imported' &&
+        rep.inserted === 2 &&
+        rep.secretNote.includes('有 1 条像') &&
+        rep.secretNote.includes('OpenAI') &&
+        !rep.secretNote.includes(SECRETS[0][1]) &&
+        kept &&
+        raw.includes('openai') &&
+        !raw.includes(SECRETS[0][1]),
+      `status=${rep.status} inserted=${rep.inserted} 正文一致=${kept} note=${JSON.stringify(rep.secretNote.slice(0, 36))}`,
+    )
+  } finally {
+    try {
+      Meow.closeAllDbs?.()
+    } catch {
+      /* 关不掉也照样删目录，删不掉会在下面报警 */
+    }
+    rmSync(wsImp, { recursive: true, force: true })
+  }
+
+  const wsClean = mkdtempSync(join(tmpdir(), 'probe-secret-import-clean-'))
+  try {
+    const text = JSON.stringify({ level: 'fact', content: '只有普通正文', keywords: ['a'], importance: 1 }) + '\n'
+    const stamp = P.importStamp({ text, dbPath: P.portableDbPath({ workspace: wsClean }) })
+    const rep = P.importJsonl({ workspace: wsClean, text, dryRun: false, apply: stamp })
+    ok(
+      'R42 干净导入不说话，也不建 sidecar（不印「没有密钥」这种废话）',
+      rep.status === 'imported' && rep.secretNote === '' && !existsSync(join(wsClean, '.dsh-meow', 'secret-hits.jsonl')),
+      `note=${JSON.stringify(rep.secretNote)}`,
+    )
+  } finally {
+    try {
+      Meow.closeAllDbs?.()
+    } catch {
+      /* 同上 */
+    }
+    rmSync(wsClean, { recursive: true, force: true })
+  }
+
+  const portSrc = readFileSync(join(root, 'lib', 'macro', 'portability.js'), 'utf8')
+  const vendorSrc = readFileSync(join(root, 'vendor', 'meow-memory', 'lib', 'index.js'), 'utf8')
+  const countOf = (src, name) => (src.match(new RegExp('\\b' + name + '\\(', 'g')) ?? []).length
+  ok(
+    'R43 五条写路都在册：导入接了；vendor 两条写路各只有「一处定义 + 一处调用」',
+    portSrc.includes("from './secret.js'") &&
+      portSrc.includes('importSecretNote(') &&
+      countOf(vendorSrc, 'versionSplitUpdate') === 2 &&
+      countOf(vendorSrc, 'insertMany') === 2,
+    `split=${countOf(vendorSrc, 'versionSplitUpdate')} many=${countOf(vendorSrc, 'insertMany')}`,
+  )
 }
 
 console.log('')

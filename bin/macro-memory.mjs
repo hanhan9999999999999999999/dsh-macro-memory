@@ -856,6 +856,7 @@ async function cmdImport(args) {
   out([
     `导入完成：写进 ${r.inserted} 条 · 跳过 ${r.skipped} 条${r.replaced > 0 ? ` · 替换 ${r.replaced} 条` : ''} · 连线 ${r.links} 条`,
     `  库：${r.dbPath}`,
+    r.secretNote,
     r.links > 0 ? '  连线已写进星图 sidecar，下一轮巡检（约 12 秒）会把它们收进图里。' : '',
   ].filter((x) => x !== '').join('\n'))
   process.exit(0)

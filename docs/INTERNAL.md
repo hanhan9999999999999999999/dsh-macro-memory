@@ -19834,3 +19834,13 @@ C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 **七、一支能自己红在 CI 里的体检，等于没有体检。** 0.38.0 的 tag 推上去之后，CI 三平台全红在 `不需要宿主的那批自检`——根因不在代码，在 `probe-tools` 的烟雾测试：它会跑 `tools/check-release.mjs --offline`，而这支的 L2 判据要求「本地有 `v<version>` tag」，`actions/checkout` 默认不取 tag，于是三平台各红一次，信息量为零，还把 mac-arm64 那台真问题埋在后面。修法是给体检加 `--skip-tag`（只跳过 tag 两条，其余照查，跳过原因写在输出里），烟雾测试改用它；工程机上仍然默认全查。**判据要分清「环境没有」与「东西是坏的」——分不清就会训练所有人忽略红灯。**
 
 **八、二进制 job 的 30 分钟不够。** `release.yml` 的 `binaries` 与 `publish` 两个 job 原来都是 `timeout-minutes: 30`；0.38.0 的 mac-arm64 在「打本平台的单文件二进制」这一步被取消，`publish` 直接 skipped，Release 一个资产都没产。现在两处都是 45。这类超时**不是失败是取消**，日志里看不到红叉，只有 `completed / cancelled`——发版后必须看 `publish` 是不是真的跑了，而不是看整条 run 的结论。
+
+## 九、批量导入也是写路：没人从那儿走过的路，最容易被当成「不归我管」（0.38.1）
+
+**一、症状。** 0.38.0 上线后 `probe-redact` 44 条全绿、`memory_remember` 会提醒，但 `macro-memory import` 把一份带 `sk_live_…` 的 JSONL 整批写进库时，回执只有「导入完成：写进 2 条」，一句提醒都没有。计划表里写的是「导出回导 … 无检查」，实现时先接了主路，这条就留在了缺口里——而它恰恰是**密钥最可能成批进库**的那条。
+
+**二、为什么不能只在一处提醒。** 导入的语义是「整批」，一次几十条。逐条甩一句，回执会长到看不见要紧的那句；只在第一条上提醒，则第一条干净、后面十九条带密钥时一声不响。所以回执只给一行汇总（这批几条命中、哪几类、前三个 id），账本仍逐条记——汇总给人看，明细留给以后查。
+
+**三、vendor 那两条写路为什么不接。** `versionSplitUpdate` 只有一个调用方 `updateTool`，而 `memory_update` 已经在回执里说过一句；`insertMany` 只有一个调用方 `migrateLegacy`，搬的是本机既有的 `PROJECT.md`（内容本来就在盘上明文躺着），不构成新增外泄面。更关键的是不能在那里另抄一张规则表：vendor 是热载副本，跨包相对路径会 404（星图那侧踩过），两份名单必然漂。所以改法不是「多挂两个钩子」，而是把「只有这两处」钉成判据：R43 数 `versionSplitUpdate(` / `insertMany(` 各恰好 2 次，多一个调用方就红——**判据替你做决定，比注释提醒可靠。**
+
+**四、接法与读数。** `importSecretNote` 放在 `lib/macro/secret.js`（3,737 → 5,326 B / 122 行），`importJsonl` 在事务提交之后用「真写进去的那批」调它（`portability.js` 745 行），CLI 印在「库：」下一行。R41 端到端（回执汇总 + sidecar 记 id + 库里正文逐字相同 + 两处都不含密钥原文）、R42 干净导入不说话也不建文件、R43 五条路在册；`probe-redact` 44 → 47，账本 6,016 → 6,019。

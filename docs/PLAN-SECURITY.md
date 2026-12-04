@@ -187,11 +187,11 @@
 
 | 路径 | 位置 | 现状 |
 |---|---|---|
-| `memory_remember` | `lib/macro/defs/remember.js:399-403`（`payload` 之后、`flow.call` 之前） | 无检查 |
-| `memory_update` 改正文 | `lib/macro/defs/update.js:133-141` | 无检查 |
-| 版本分裂另插一条 | `vendor/meow-memory/lib/index.js:9868-9870`（`versionSplitUpdate` → `db.insert`） | 无检查 |
-| dream / migration 批量 | `vendor/meow-memory/lib/index.js:13302-13312`（`insertMany`） | 无检查 |
-| 导出回导 | `lib/macro/portability.js:546-606`（`importJsonl` → `store.insert`） | 无检查 |
+| `memory_remember` | `lib/macro/defs/remember.js`（拿到新 id 之后、取代处理之前） | **已接（0.38.0）** |
+| `memory_update` 改正文 | `lib/macro/defs/update.js`（最终拼回执之前） | **已接（0.38.0）** |
+| 版本分裂另插一条 | `vendor/meow-memory/lib/index.js:9868`（`versionSplitUpdate` → `db.insert`） | **已覆盖**：只在 `updateTool` 里被调用，`memory_update` 那条已接；R43 钉住「一处定义 + 一处调用」 |
+| dream / migration 批量 | `vendor/meow-memory/lib/index.js:13312`（`insertMany`） | **已覆盖**：唯一调用方是 `migrateLegacy`（搬本机既有 `PROJECT.md`，内容本就在盘上）；R43 同钉 |
+| 导出回导 | `lib/macro/portability.js`（`importJsonl` → `store.insert`） | **已接（0.38.1）**：事务提交后用 `importSecretNote` 扫「真写进去的那批」 |
 
 **三种策略的代价**：
 
@@ -203,7 +203,7 @@
 
 **为什么不把标记落进表里**：七层表结构（`vendor/meow-memory/lib/index.js:452-465`）没有 `flags` 列，加列要迁移 2,417 条 + 改 `COMMON_COLS` + 改所有 SELECT——为一个「提示」付这个代价不值。写 sidecar jsonl 就够。
 
-**0.38.0 已落地**：`memory_remember` 与 `memory_update` 两条主路接上（`lib/macro/secret.js` + `scanSecrets`，正文原样、回执一句、账本一行），探针 R36–R40 守线。落点比原计划多一条路（update），`vendor` 的版本分裂、`insertMany` 与 `importJsonl` 三条**尚未接**——导出一份旧库再导回，命中的密钥不会报。账本落在**工作区**的 `.dsh-meow/secret-hits.jsonl`（与 `memory.db` 同处，没有库就不建文件），不是本节原先写的 `macroHome()`：账要跟着数据走，否则一个工作区的命中会被另一个工作区的体检当成自己的。
+**已落地（0.38.0 → 0.38.1 补齐）**：`memory_remember` 与 `memory_update` 在 0.38.0 接上（`lib/macro/secret.js` + `scanSecrets`，正文原样、回执一句、账本一行），`importJsonl` 在 0.38.1 接上（`importSecretNote`，整批一行汇总、逐条写账）。`vendor` 的版本分裂与 `insertMany` 两条**不在 vendor 里再挂一次**：前者只经 `updateTool`（已被 `memory_update` 覆盖），后者只被 `migrateLegacy` 调用（搬的是本机既有文件）；另抄一张规则表等于养第二份会漂的名单，且热载副本里跨包相对路径 404。`probe-redact` 的 R43 把「这两条只有一处定义 + 一处调用」钉成判据，多一个调用方就红。账本落在**工作区**的 `.dsh-meow/secret-hits.jsonl`（与 `memory.db` 同处，没有库就不建文件），不是本节原先写的 `macroHome()`：账要跟着数据走，否则一个工作区的命中会被另一个工作区的体检当成自己的。
 **验证**：S1（20 条样本）+ 真库回归（`bin/macro-memory.mjs stats` 前后条数不变）。
 **挡不住**：agent 明知故犯地写；直接 INSERT；以及**已经存在的**历史条目。
 **工时**：只做回执提示 3h；打标落库 10h；脱敏存储 6h + 改 3 处 probe/claim。
