@@ -3,6 +3,18 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.32.2 里程碑** · 库在长也不再整图重画：结构性变化与数据变化分家
+>
+> **一、问题。** 0.32.1 上线后第二天，`D:\dsh-home\macro-memory\breadcrumbs.log` 里 pid=13948 仍然**每 12 秒一条** `op=nebula.tick phase=build why=core`，后面跟着 `op=nebula.refresh phase=enter … force=1` → `exit … nodes=4633 edges=28557 buildMs=1109 ms=1152`；下一拍 `nodes` 变 4634、再下一拍 4634，`buildMs` 969 / 1013 / 1124，RSS 一路到 **1.89 GB**。攒拍（defer）只在 `idle=2` 的退避里出现过，**一次都没轮到数据变化**。
+>
+> **二、根因。** 0.32.1 只把「会话账本目录」从 core 签名里拆了出去，**库自己那一项 `${store.id}:${store.size}:${mtime}` 与 `-wal` 的 size/mtime 还在 core 里**。本会话每写一条记忆，这两个数就动一次 → `coreChanged` 恒真 → tick 判成「结构变了」立刻整图重建。信号没错（图里确实多了一个节点），错的是分级：**「多了一个库文件大小的数字」不等于「多了一个工作区」**。`nodes` 每次 +1、`buildMs` 每次 1 秒，正是「为一条新记忆重画 4,600 个节点」的现场。
+>
+> **三、做法。** ①`computeSignature()` 新增 `coreParts`：**只装来源集合**（`${store.id}:${store.adapter}`）与人工边/清单摘要，库的 `size/mtime`、`-wal`、会话目录 mtime 全部只进完整签名；顺带删掉已无用的 `sessionParts`。②库与 WAL 单独再算一路 **`dataSignature`**（`dataParts`），因为它要回答的是另一个问题——「库里的数据动过吗」；tick 里 `dataOnly = changed && !coreChanged` 统一涵盖「账本在长」与「库在长」。③**两个窗口**：`NEBULA_DATA_COALESCE_MS`（默认 **15 000 ms**，新记忆要「写完立刻搜得到」）与 `NEBULA_LEDGER_COALESCE_MS`（默认 **60 000 ms**，共激活边只是注脚，可以慢）。④`signatureVerdict` 加 `dataChanged` 一票：**库长了、账本 ids 没变，也绝不许 skip**——0.32.2 第一版就栽在这里，新记忆会永远画不进图（探针 E14 抓到）。⑤`nebula.tick phase=defer` 的 `why` 为 **`data-coalesce`**，并带 `ledger=true|false` 与 `gap`；`phase=build` 的 `why` 为 **`core / ledger / data`**（`changed` 已不可能单独出现）。⑥账本指纹**一拍只算一次**：`ledgerSigNow` 提到 `signatureVerdict` 之前算好，skip 判定与 why 标签共用，省掉一次 116 ms 的热读。⑦**读入口自检**：新增 `ensureFresh({ force })`，`nebula_recall` / `inspect` / `link` / `path` / `stats` / `hygiene` / `bridge` 七个读工具先核对一次磁盘（800 ms 冷却；`nebula_link` 与显式 `fresh: true` 的 inspect 跳过冷却）。攒拍省下的是重建次数，不能把「刚写完搜不到」当作代价。⑧**连线的预检也要自检**：写记忆时顺手连线的判定根本不到 `nebula_link`——`graphState()` 轮询的是 `nebula_inspect`，而它原来不刷新图，于是刚写的节点永远判成「还没建到」、直接排队（探针 G3 两条红就栽在这里）。现在 inspect 接受 `fresh` 参数、`graphState` 第一次探测带 `fresh: true`。
+>
+> **四、读数。** 真实主库副本（4.1 MB + 4.0 MB WAL）：建图 **2,014 ms、nodes=2,298、edges=13,989**；核心签名长度 **54 字符**、完整签名 114 字符。插入一条 fact 之后：`完整签名变了=true`、**`core 变了=false`**、**`data 变了=true`**，心跳一拍 `lastRefresh.at` **不动**，图规模仍是 2,298；把窗口调成 2 000 ms，第二拍就把新记忆画进图（E14）。自检 `tools/probe-breadcrumb.mjs` **77 → 88 条**，`tools/probe-graph.mjs` 与 `tools/probe-evidence.mjs` 也一并回到 **ALL PASS**（全库合计 112 支 / 5,794 条）。B36 钉「库那一项不在 core 里」、B37 钉「账本指纹一拍只算一次」、B38 钉双窗口、B39 钉 `dataChanged` 拦在 skip 之前、B40 钉读入口自检与 `force` 跳过冷却、B41 钉「连线预检先自检」；E10–E14 在真库上走完整链路（写一行 → core 不变 → 一拍不重建 → 面包屑 `why=data-coalesce` → 窗口到点真建）。G3 从「关联已排队 1 条」变成「已连上」，写第二条带 `links` 的记忆后星图当场多一条边。
+>
+> **五、边界。** 新记忆最迟 **15 秒**进图（不再是一分钟），账本带来的共激活边最迟 **60 秒**；**新工作区出现、工作区被删、adapter 变了、人工边改了**仍然是即时重建——这些改的是结构，等一分钟会让人以为插件没反应。两个旋钮都能给 `0`：`NEBULA_DATA_COALESCE_MS=0` 让库变化逐拍重建，`NEBULA_LEDGER_COALESCE_MS=0` 退回 0.32.0 的账本逐拍行为，留作对照与回滚。读盘恢复的图按缓存里那份账本记指纹，若磁盘后来又写过一次，`ledger=true` 会如实出现，这是报告而不是错误。攒拍只推迟「图重新画一遍」，不推迟「读之前先确认图没过期」：任何读入口（包括写记忆时的连线预检）遇到库比图新，会先补一次再回答，所以「刚存完立刻搜/立刻连」仍然成立。
+
 > **0.32.1 里程碑** · 只有账本在长时攒一拍：一段对话不再换来几十次整图重算
 >
 > **一、问题。** 0.32.0 上线后仍有一类重建没被挡住：`D:\dsh-home\macro-memory\breadcrumbs.log` 里，新代码接管之后的 **41 分钟仍出现 26 次 `nebula.tick phase=build why=changed`**（平均 **1,126 ms**，最长 6.3 s），中间夹着 51 次 defer；宿主 RSS 已到 **1.65 GB**、heap 1.1 GB。这不是 mtime 抖动——是账本里的 **ids 真的在长**。

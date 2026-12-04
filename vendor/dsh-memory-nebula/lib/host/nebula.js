@@ -195,12 +195,14 @@ export function watchDecision({ now, changed, state, base, maxGap, idle = 0 }) {
  * 而每次建出来的图节点/边数一模一样（4640 / 28621）。会话账本目录每轮对话都被重写，
  * mtime 一直在动，可 `ids` 常常一条没加 —— 签名抖一下就整图重算，纯属白烧。
  *
- * @param {{changed:boolean, coreChanged:boolean, ledgerSig:string, seenLedgerSig:string}} args
+ * @param {{changed:boolean, coreChanged:boolean, dataChanged?:boolean, ledgerSig:string, seenLedgerSig:string}} args
  * @returns {'skip'|'build'} skip = 这次的签名变化不影响任何节点或共激活边，只需记账
  */
-export function signatureVerdict({ changed, coreChanged, ledgerSig, seenLedgerSig }) {
-  // 没变化、库变了、或者还没记账（见不到上一轮的指纹）—— 一律重建：宁可多算一次，不可漏更新。
-  if (!changed || coreChanged) return 'build'
+export function signatureVerdict({ changed, coreChanged, dataChanged, ledgerSig, seenLedgerSig }) {
+  // 没变化、结构变了、库里的数据变了、或者还没记账（见不到上一轮的指纹）—— 一律重建：
+  // 宁可多算一次，不可漏更新。dataChanged 必须在这里拦一道：0.32.2 把库挪出 core 之后，
+  // 「库长了、账本一条 id 没变」会被判成 skip，新记忆就永远画不进图（E14 抓到的就是这一步）。
+  if (!changed || coreChanged || dataChanged) return 'build'
   if (!ledgerSig || !seenLedgerSig) return 'build'
   return ledgerSig === seenLedgerSig ? 'skip' : 'build'
 }
@@ -221,7 +223,7 @@ export function signatureVerdict({ changed, coreChanged, ledgerSig, seenLedgerSi
  */
 export function ledgerCoalesceVerdict({ changed, coreChanged, now, pendingSince, gap }) {
   if (!changed) return 'none'
-  if (coreChanged) return 'build' // 库/WAL/人工边变了，图真的会变，不许等
+  if (coreChanged) return 'build' // 来源集合/人工边/清单变了，图的结构真的会变，不许等
   const ms = Number(gap)
   if (!Number.isFinite(ms) || ms <= 0) return 'build' // 旋钮关掉 = 0.32.0
   if (!pendingSince) return 'defer'
@@ -253,6 +255,9 @@ export class Nebula extends EventEmitter {
     // 会话账本目录另算（它每拍都在抖，见 tick 里的说明）。coreSeen 记上一轮处理过的 core。
     this.coreSignature = ''
     this.coreSeen = ''
+    this.dataSignature = ''
+    this.dataSeen = ''
+    this.lastFreshCheck = 0
     /** 上一轮建图时用到的会话账本内容指纹；空串表示「还不知道」，下一拍照旧重建。 */
     this.ledgerSig = ''
     this.building = false
@@ -339,11 +344,25 @@ export class Nebula extends EventEmitter {
     this.configError = found.config && found.config.error ? String(found.config.error) : ''
     this.stores = stores
     const parts = []
-    // [macro-fusion 0.32.0] 会话目录那一项单独记一份：它的 mtime 每拍都在动，但图不一定变。
-    // core 签名不含它，于是「库没变、只有会话目录抖了一下」不会被当成真变化（见 tick）。
-    const sessionParts = []
+    // [macro-fusion 0.32.2] 签名分三层：
+    //   · parts     —— 完整签名（库 size/mtime、WAL、会话目录 mtime、人工边、清单），用来判「有没有变」；
+    //   · coreParts —— 只留来源集合与人工边/清单（结构），变了才说明图的结构真变了，必须立刻建；
+    //   · 会话目录与库的 size/mtime 都只进 parts，不进 coreParts：它们每轮对话都会动，
+    //     可图里往往只是多一条节点，攒一拍再画就够（见 tick 的 data-coalesce）。
+    // 0.32.1 只把会话目录拆了出去，库那一项 `{id}:{size}:{mtime}` 还在 core 里 —— 结果本会话
+    // 每写一条记忆 core 就变一次，tick 判成 why=core 立刻重算，攒拍永远轮不到（12-04 面包屑
+    // pid=13948 每 12 秒一条 build why=core、nodes 每次 +1、buildMs 969–1124）。
+    const coreParts = []
+    // dataParts：库与 WAL 的 size/mtime。它回答的是「库里的数据动过吗」——动过就说明有新记忆/
+    // 新状态，图必须更新（但按 data-coalesce 短窗口攒一拍）。会话目录不进这里：它每轮对话都抖，
+    // 挡它的是 ledgerSig（ids 真变才算）。缺了它，signatureVerdict 会把「库长了、账本没变」判成
+    // skip，新记忆永远画不进图（探针 E14 抓到的就是这一步）。
+    const dataParts = []
     for (const store of stores) {
-      parts.push(`${store.id}:${store.size}:${Math.round(store.mtimeMs || 0)}`)
+      coreParts.push(`${store.id}:${store.adapter || ''}`)
+      const storeSig = `${store.id}:${store.size}:${Math.round(store.mtimeMs || 0)}`
+      parts.push(storeSig)
+      dataParts.push(storeSig)
       // 库是 WAL 模式时（meow-memory 就是），新写入先进 <db>-wal，主库文件的
       // size/mtime 一动不动。只看主库会得出「没有变化」，于是新记忆永远进不了图，
       // 要等对方进程关库触发 checkpoint 才看得到。所以 WAL 也要算进签名。
@@ -353,7 +372,11 @@ export class Nebula extends EventEmitter {
           // 空的 -wal 不算变化：我们自己每读一次库都会顺手建出一个 0 字节的
           // -wal（WAL 模式是持久设置在库里），把它算进去就变成「读完必变」，
           // 每一次刷新都会以为库变了，永远重建不完。
-          if (wal.size > 0) parts.push(`w${Math.round(wal.size)}:${Math.round(wal.mtimeMs)}`)
+          if (wal.size > 0) {
+            const walSig = `w${Math.round(wal.size)}:${Math.round(wal.mtimeMs)}`
+            parts.push(walSig)
+            dataParts.push(walSig)
+          }
         } catch {
           /* 没有 -wal：数据已经在主库那份里了，上面那行就够 */
         }
@@ -371,10 +394,8 @@ export class Nebula extends EventEmitter {
           }
         }
         parts.push(`s${names.length}:${latest}`)
-        sessionParts.push(`s${names.length}:${latest}`)
       } catch {
         parts.push('s0:0')
-        sessionParts.push('s0:0')
       }
     }
     let linkSig = ''
@@ -393,7 +414,8 @@ export class Nebula extends EventEmitter {
     }
     const invSig = `${this.inventory?.skills?.length || 0}:${this.inventory?.plugins?.length || 0}:${this.inventory?.mcp?.length || 0}`
     const tail = '|' + linkSig + '|' + invSig
-    this.coreSignature = parts.filter((p) => !sessionParts.includes(p)).join('|') + tail
+    this.coreSignature = coreParts.join('|') + tail
+    this.dataSignature = dataParts.join('|')
     return parts.join('|') + tail
   }
 
@@ -530,6 +552,7 @@ export class Nebula extends EventEmitter {
       // [macro-fusion 0.32.0] 进了 refresh 就算这一轮的签名被处理过了：tick 只拿 coreSeen
       // 判断「库有没有真的变」，不用等建图结束。
       this.coreSeen = this.coreSignature
+      this.dataSeen = this.dataSignature
       // 来源集合指纹：宽松读盘（下面 loadNewestGraphCache）靠它分辨「这份图是不是这一批库长出来的」。
       const srcKey = sourceSetKey((this.stores || []).map((st) => st.id))
       rtick('signature')
@@ -844,6 +867,44 @@ export class Nebula extends EventEmitter {
    * 已经有一轮在跑就不另起（并发重建只会互相覆盖），直接复用那一次。
    * @param {{force?:boolean}} [opts]
    */
+  /**
+   * [macro-fusion 0.32.2] 读之前先自检：图是不是已经跟磁盘对不上了。
+   *
+   * tick 的攒拍是为了「写很多条别画很多次」；可读的人要的是「我现在就要看到刚写的那条」。
+   * 两个诉求不冲突：写入路径完全不碰这个方法，只有 recall / stats / inspect / path / hygiene
+   * 这些**读工具**在入口处调一次。图空就建；图在但签名过期也建（跳过 800ms 内的重复自检）。
+   *
+   * 为什么必须补这一步：0.32.2 让库变化走 15 秒窗口后，写完立刻读会拿到上一张图——
+   * 关联显示「已排队」、新记忆搜不到，用户以为没存进去（probe-graph G3/G11/HB1 就是这么红的）。
+   *
+   * @returns {Promise<boolean>} 这次有没有真的重建
+   */
+  async ensureFresh(opts = {}) {
+    if (this.demo) return false
+    // force：跳过 800ms 冷却。用户显式连线（nebula_link）时用——那一刻「图里有没有这两条」
+    // 决定了这次连边是成功还是排队，不能因为「半秒前刚查过、当时还没它」就放弃。
+    const force = opts.force === true
+    if (!this.graph || this.graph.nodes.length === 0) {
+      await this.refresh()
+      return true
+    }
+    if (this.building) {
+      try {
+        await (this._bgPromise || Promise.resolve())
+      } catch {
+        /* 建失败由 refresh 自己记日志，这里只等它收尾 */
+      }
+      return false
+    }
+    const now = Date.now()
+    if (!force && now - (this.lastFreshCheck || 0) < 800) return false
+    this.lastFreshCheck = now
+    const sigNow = this.computeSignature()
+    if (sigNow === this.signature) return false
+    await this.refresh({ force: true })
+    return true
+  }
+
   refreshInBackground(opts = {}) {
     if (this.building) return this._bgPromise || null
     const p = this.refresh(opts).finally(() => {
@@ -872,7 +933,10 @@ export class Nebula extends EventEmitter {
     const maxGap = Math.max(base, Number(process.env.NEBULA_WATCH_MAX_GAP) || 30_000)
     // [macro-fusion 0.32.1] 只有会话账本在长时的攒拍窗口；0 = 变了就建（0.32.0 的老行为）。
     const ledgerGap = Math.max(0, Number(process.env.NEBULA_LEDGER_COALESCE_MS ?? 60_000) || 0)
-    const state = { pendingSince: 0, quietTicks: 0, ledgerPendingSince: 0 }
+    // [macro-fusion 0.32.2] 库在长要用更短的窗口：账本只是共激活边的注脚，晚一分钟没人看得出来；
+    // 库里的新记忆却是用户刚刚存下的那一条——他要的是「刚写完就能搜到」，不能跟着等一分钟。
+    const dataGap = Math.max(0, Number(process.env.NEBULA_DATA_COALESCE_MS ?? 15_000) || 0)
+    const state = { pendingSince: 0, quietTicks: 0, dataPendingSince: 0 }
     const tick = async () => {
       try {
         if (this.building) return
@@ -880,8 +944,12 @@ export class Nebula extends EventEmitter {
         const changed = sig !== this.signature
         const idle = this.idleBuilds || 0
         const coreChanged = this.coreSignature !== this.coreSeen
+        const dataChanged = this.dataSignature !== this.dataSeen
+        // [macro-fusion 0.32.2] 账本指纹只在签名真变了之后才算（热读一次 116ms，空白拍不烧）。
+        const ledgerSigNow = changed ? this.#ledgerSignature() : ''
+        const ledgerChanged = ledgerSigNow !== this.ledgerSig
         // [macro-fusion 0.32.0] 变了之后先分清「谁变了」：
-        //   core（库 / WAL / 人工边 / 清单）变了 → 图真会变，照旧立刻建；
+        //   core（来源集合 / 人工边 / 清单）变了 → 图真会变，照旧立刻建；
         //   只有会话账本目录的 mtime 抖了 → 再看账本内容指纹，一条 id 都没变就直接记账。
         // 12-04 面包屑里 2662 条 nebula.refresh、每次 1–6 秒、RSS 涨到 1.7GB，病根就在这里：
         // 会话目录每轮对话都被重写，可 ids 往往原样，签名一抖就整图重算。
@@ -889,34 +957,39 @@ export class Nebula extends EventEmitter {
           signatureVerdict({
             changed,
             coreChanged,
-            ledgerSig: changed ? this.#ledgerSignature() : '',
+            dataChanged,
+            ledgerSig: ledgerSigNow,
             seenLedgerSig: this.ledgerSig,
           }) === 'skip'
         ) {
           this.signature = sig
           crumb('nebula.tick', 'skip', { why: 'sessions-mtime-only', idle })
           state.pendingSince = 0
-          state.ledgerPendingSince = 0
+          state.dataPendingSince = 0
           return
         }
         // [macro-fusion 0.32.1] 只有账本在长（一条对话里加了好几轮记忆）时，攒一拍再建：
         // 图里只有共激活边跟着变，晚 60 秒没有功能影响，但能把「每轮对话一次 1.1 秒全量重算」压掉。
-        const ledgerOnly = changed && !coreChanged
+        // [macro-fusion 0.32.2] 「库在长」是同一类事，但窗口要短得多：15 秒。新记忆就是用户
+        // 刚存下的那一条，他要「写完立刻搜得到」；60 秒会让人以为插件没生效。
+        // core（来源集合/人工边/清单）一变仍然立刻建——加新工作区、策展人工边不用等窗口。
+        const dataOnly = changed && !coreChanged
         const now = Date.now()
-        if (ledgerOnly && !state.ledgerPendingSince) state.ledgerPendingSince = now
-        if (ledgerOnly) {
+        if (dataOnly && !state.dataPendingSince) state.dataPendingSince = now
+        if (dataOnly) {
+          const gap = ledgerChanged ? ledgerGap : dataGap
           const coalesce = ledgerCoalesceVerdict({
             changed,
             coreChanged,
             now,
-            pendingSince: state.ledgerPendingSince,
-            gap: ledgerGap,
+            pendingSince: state.dataPendingSince,
+            gap,
           })
           if (coalesce === 'defer') {
-            crumb('nebula.tick', 'defer', { why: 'ledger-coalesce', waitedMs: now - state.ledgerPendingSince })
+            crumb('nebula.tick', 'defer', { why: 'data-coalesce', ledger: ledgerChanged, gap, waitedMs: now - state.dataPendingSince })
             return
           }
-          state.ledgerPendingSince = 0
+          state.dataPendingSince = 0
         }
         if (!debounce) {
           if (!changed) {
@@ -934,7 +1007,7 @@ export class Nebula extends EventEmitter {
             }
           }
           crumb('nebula.tick', 'build', {
-            why: coreChanged ? 'core' : ledgerOnly ? 'ledger' : 'changed',
+            why: coreChanged ? 'core' : ledgerChanged ? 'ledger' : 'data',
             idle,
             waitedMs: state.pendingSince ? Date.now() - state.pendingSince : 0,
           })
@@ -949,7 +1022,7 @@ export class Nebula extends EventEmitter {
           return
         }
         // [macro-fusion 0.28.1] 为什么这一轮会重建：签名变了（库/WAL/会话目录有写入）或攒到上限。
-        crumb('nebula.tick', 'build', { why: changed ? 'changed' : 'settled', waitedMs: state.pendingSince ? Date.now() - state.pendingSince : 0 })
+        crumb('nebula.tick', 'build', { why: coreChanged ? 'core' : ledgerChanged ? 'ledger' : changed ? 'data' : 'settled', waitedMs: state.pendingSince ? Date.now() - state.pendingSince : 0 })
         await this.refresh({ force: true })
         state.pendingSince = 0
         state.quietTicks = 0

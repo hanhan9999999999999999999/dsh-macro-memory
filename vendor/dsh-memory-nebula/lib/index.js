@@ -208,7 +208,7 @@ export function apply(ctx) {
       },
       output: out,
       async execute(args = {}) {
-        if (!nebula.graph || nebula.graph.nodes.length === 0) await nebula.refresh()
+        await nebula.ensureFresh()
         const query = String(args.query || '').trim()
         const ids = Array.isArray(args.memory_ids) ? args.memory_ids.filter((x) => typeof x === 'string' && x.trim()) : []
         if (!query && ids.length === 0) return 'nebula_recall 需要 query 或 memory_ids 至少一个。'
@@ -253,12 +253,16 @@ export function apply(ctx) {
         properties: {
           id: { type: 'string', description: '记忆 id（星图完整 id，或 meow-memory 的裸 id）。' },
           neighbors: { type: 'number', description: '最多列出多少条邻居，默认 12。' },
+          fresh: { type: 'boolean', description: '先核对一次磁盘（刚写完记忆时用）。' },
         },
         required: ['id'],
         additionalProperties: false,
       },
       output: out,
       async execute(args = {}) {
+        // [0.32.2] 读一条记忆之前先核对磁盘：写记忆时 graphState 会拿这里的结果判
+        // 「节点在不在图里」，图不刷新就会把刚写完的记忆判成「还没建到」，用户的 links 白排队。
+        await nebula.ensureFresh({ force: args.fresh === true })
         const id = String(args.id || '').trim()
         if (!id) return 'nebula_inspect 需要 id。'
         const d = nebula.detail(id)
@@ -328,7 +332,7 @@ export function apply(ctx) {
         // 这时候除了 refresh/ensure 之外读任何属性都是 undefined，直接调 nebula.link
         // 会抛「nebula.link is not a function」——一句话把使用者引到「版本不对」的错方向上。
         // 跟 nebula_recall/nebula_stats 一样，先等一轮建图再判断。
-        if (!nebula.graph || nebula.graph.nodes.length === 0) await nebula.refresh()
+        await nebula.ensureFresh({ force: true })
         try {
         if (action === 'link') {
           const r = nebula.link(a, b, String(args.note || ''))
@@ -382,7 +386,7 @@ export function apply(ctx) {
         if (!a || !b) return '需要 a 和 b 两个 id。'
         // [macro-fusion 0.18.0 · W4-B] 同 nebula_link：先等建图，别让 facade 的空门面
         // 被读成「 nebula.path is not a function」。
-        if (!nebula.graph || nebula.graph.nodes.length === 0) await nebula.refresh()
+        await nebula.ensureFresh()
         const pMh = numParam('maxHops', args.maxHops, { min: 1, max: 12, def: 6 })
         const r = await nebula.path(a, b, { maxHops: pMh.value })
         if (!r || !r.found) {
@@ -446,7 +450,7 @@ export function apply(ctx) {
       },
       output: out,
       async execute(args = {}) {
-        if (!nebula.graph || nebula.graph.nodes.length === 0) await nebula.refresh()
+        await nebula.ensureFresh()
         // [macro-memory 0.19.0 · W5 F14] 点名的连接数走最早的分支：它要的是「这几条各连了几个」，
         // 与「星图整体长什么样」无关，把概况一起印出来只会让解析器多认几行。
         const askedIds = Array.isArray(args.ids) ? args.ids.map((x) => String(x ?? '').trim()).filter((x) => x !== '').slice(0, 40) : []
@@ -549,7 +553,7 @@ export function apply(ctx) {
       },
       output: out,
       async execute(args = {}) {
-        if (!nebula.graph || nebula.graph.nodes.length === 0) await nebula.refresh()
+        await nebula.ensureFresh()
         const h = await nebula.hygieneAsync()
         // [macro-fusion 0.2.40] 空图时「共 0 项」会被读成「很干净」——那其实是没算。
         // 凭据只能用「图里有多少节点」：h.total 是「查出多少毛病」，两种情况下都可能是 0。
@@ -664,7 +668,7 @@ export function apply(ctx) {
       },
       output: out,
       async execute(args = {}) {
-        if (!nebula.graph || nebula.graph.nodes.length === 0) await nebula.refresh()
+        await nebula.ensureFresh()
         const ids = Array.isArray(args.memory_ids) ? args.memory_ids.filter((x) => typeof x === 'string' && x.trim()) : []
         const query = String(args.query || '').trim()
         if (ids.length === 0 && !query) return 'nebula_bridge 需要 memory_ids 或 query 至少一个。'

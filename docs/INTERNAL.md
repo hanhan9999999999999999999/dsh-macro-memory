@@ -19321,3 +19321,129 @@ E9 第一次写红了个假的：正则写成 `op=nebula.tick phase=defer why=le
 - `NEBULA_LEDGER_COALESCE_MS=0` 时逐字退回 0.32.0：变了就建，B31 钉住这条回滚路径。
 - core 变化（真新增记忆、WAL 提交、人工边、清单）永远即时重建——攒拍只对「账本 ids 变了」这一种信号生效。
 - 与 0.28.1 的 `NEBULA_WATCH_DEBOUNCE` 是两层不同的闸：那个管「连续写入时先攒着」，这个管「只有账本在长时攒一拍」；两者同时打开时，先过本条的 `ledgerOnly` 分支，再过 `watchDecision` 的三档，语义不冲突（B7/B7b 分别钉住两层仍各自生效）。
+
+## 9.357 库在长，图却没结构变化：core 签名里的 size/mtime 冒充「新工作区」（0.32.2）
+
+### 9.357.1 症状：攒拍上线了，可它一次都没被走到
+
+`D:\dsh-home\macro-memory\breadcrumbs.log`（6,165 行 / 828,085 B）尾部 pid=13948 的序列，每 12 秒重复一遍：
+
+```
+op=nebula.tick phase=defer rss=… idle=2 waitedMs=12017 / 24017 / 36017
+op=nebula.tick phase=build rss=… why=core idle=0 waitedMs=36017
+op=nebula.refresh phase=enter rss=… force=1
+op=nebula.refresh phase=exit rss=… ok=1 nodes=4633 edges=28557 buildMs=1109 ms=1152
+```
+
+下一拍 `nodes=4634 edges=28565 buildMs=969 ms=1013`，再下一拍 `nodes=4634 edges=28565 buildMs=1124 ms=1168`，RSS 爬到 1.89 GB。`phase=defer` 那些行全是 `idle=2` 的自适应退避（0.28.2），**没有一条是 `why=data-coalesce` / `why=ledger-coalesce`**：0.32.1 的攒拍分支根本没进过。
+
+### 9.357.2 根因：把「库文件多大」当成了「图的结构变了」
+
+0.32.1 只把**会话账本目录**从 core 签名里拆了出去：
+
+```js
+const sessionParts = []
+…
+this.coreSignature = parts.filter((p) => !sessionParts.includes(p)).join('|') + tail
+```
+
+但 `parts` 里还有两项属于「数据」，不属于「结构」：
+
+```js
+parts.push(`${store.id}:${store.size}:${Math.round(store.mtimeMs || 0)}`)
+…
+if (wal.size > 0) parts.push(`w${Math.round(wal.size)}:${Math.round(wal.mtimeMs)}`)
+```
+
+本会话每写一条记忆，sqlite 的主库或 `-wal` 就长一点。于是每一拍 `coreSignature !== this.coreSeen` 都成立 → `coreChanged=true` → `signatureVerdict()` 返回 `build`（这条路径优先级最高，是对的）→ `dataOnly = changed && !coreChanged` 恒为 false → 攒拍分支不可达。
+
+教训不是「少算一项」，而是**分级粒度错了**：`core` 里混着两种完全不同的东西——
+
+- **结构**：有哪些库、库的 adapter、人工边、清单（技能/插件/MCP）。变了说明「图里该多一整片节点或一整类边」。
+- **数据**：库多大、`-wal` 多大、会话目录 mtime。变了只说明「里面多了几行」。
+
+前者必须秒级生效，后者一分钟画一次完全够。混在一起，就只能二选一：要么每条记忆都重画 4,600 个节点，要么连新工作区都要等一分钟。
+
+### 9.357.3 改动
+
+1. `computeSignature()` 新增 `const coreParts = []`，store 循环首行 `coreParts.push(`${store.id}:${store.adapter || ''}`)`；`size/mtime`、`-wal`、会话目录项一律只进 `parts`。末尾 `this.coreSignature = coreParts.join('|') + tail`（原来是 `parts.filter(p => !sessionParts.includes(p))`），并删掉随之无用的 `sessionParts`（B25 改成正反两面钉：有 `coreParts`、**没有** `store.size`、也**不许**再出现 `sessionParts`）。
+2. tick 里 `ledgerOnly` → `dataOnly`：`changed && !coreChanged` 同时覆盖「账本在长」与「库在长」。
+3. `nebula.tick phase=defer` 的字段：`{ why: 'data-coalesce', ledger: ledgerChanged, waitedMs }`——`ledger` 说明这一拍顺带有没有账本变化，线上不用再猜是谁在长。
+4. `nebula.tick phase=build` 的 `why` 三档：`coreChanged ? 'core' : ledgerChanged ? 'ledger' : 'data'`；debounce 分支同样改（`core / ledger / data / settled`）。`changed` 这个笼统值退役。
+5. `const ledgerSigNow = changed ? this.#ledgerSignature() : ''` 提到 `signatureVerdict` 之前，skip 判定与 `ledgerChanged` 共用一次结果——账本热读一次 116 ms，不做两遍。
+
+### 9.357.4 读数与探针
+
+真实主库副本（`.dsh-meow\memory.db` 4,188 KB + `-wal` 4,023 KB，复制到临时 roots 下跑）：建图 **2,014 ms / nodes=2,298 / edges=13,989**；`coreSignature` 长度 **54 字符**，完整签名 114 字符。往副本里插一条 fact：`computeSignature() !== 旧签名` 为 true、**`coreSignature` 没变**、`startWatching(4000)` 心跳一拍之后 `lastRefresh.at` 不动、节点数仍 2,298。
+
+`tools/probe-breadcrumb.mjs` 77 → **83 条**：
+
+- **B36** 库那一项只进 `parts`、不进 `coreParts`（就是本条漏掉的那一处，正反两面都钉）。
+- **B37** `ledgerSigNow` 只算一次并被 `signatureVerdict` 复用。
+- **E10** 真库插一行 → 完整签名变、core 不变。
+- **E11** 心跳一拍不重建。
+- **E12** 面包屑是 `why=data-coalesce` 且带 `ledger=` 标记。
+- **E13** 整段面包屑里不出现 `phase=build … why=core`（退化成 0.32.1 就红）。
+
+写 E12 时踩了一次：一开始断言 `ledger=false`，实际拿到 `ledger=true`。查下去是**读盘恢复**的图按 `hit.ledgers` 记账，而磁盘上的账本后来又变过一次——这是如实报告，不是 bug。断言改成 `ledger=(true|false)`，把「为什么可能是 true」写进注释，比强行钉死一个假期望更值钱。
+
+### 9.357.5 边界与回退
+
+- 图视图滞后分两档：**库里的新记忆最迟 15 秒**（`NEBULA_DATA_COALESCE_MS`），**账本带来的共激活边最迟 60 秒**（`NEBULA_LEDGER_COALESCE_MS`）。读工具入口另有 `ensureFresh()` 兜底（见 9.357.6）。正文检索、记忆读写、体检、导出都不经过这张图。
+- **结构变化仍然即时**：新增/删除工作区、adapter 变了、人工边增删、清单变了 → `coreChanged=true` → 立刻重建。9.356.5 最后一条说的「core 变化永远即时重建」仍然成立，只是 core 的构成从「库大小 + WAL + 会话目录 + 人工边 + 清单」收窄成了「来源集合 + 人工边 + 清单」。
+- `NEBULA_LEDGER_COALESCE_MS=0` 逐字退回 0.32.0 行为（B31 仍钉着）。
+- 读盘恢复的 `ledger` 标记可能为 `true`：缓存里的图按缓存那份账本记指纹，磁盘若被别的进程写过就会不等。`ledger` 是诊断位，不参与判定。
+
+### 9.357.6 第二版：把库挪出 core 之后，`signatureVerdict` 把新记忆判成了「没事」
+
+9.357.3 那套改动跑通探针（83/83）之后，我去跑全量自检，`probe-graph` 从 70 条掉到 64 条、`probe-evidence` 32 → 28：**写入时就报「关联已排队」，星图里只有 1 条记忆 0 条连接**。这不是探针太挑，是产品坏了——写完一条记忆，图里永远看不到它。
+
+三层原因，一层比一层靠里：
+
+1. **`signatureVerdict` 只用账本指纹判 skip。** 它的逻辑是「没变 → build；core 变 → build；账本指纹相同 → skip」。库的 size/mtime 从 core 挪走之后，「库长了、账本里一条 id 都没加」会命中 `ledgerSig === seenLedgerSig` → **skip**。tick 直接 `return`，连攒拍分支都进不去。0.32.1 时代它之所以没暴露，是因为库的 size/mtime 还在 core 里，`coreChanged` 恒真、永远走不到这一行。
+2. **攒拍窗口对「用户刚写的那条」太长了。** 就算 skip 修好，库变化走 60 秒窗口意味着「写完一分钟内搜不到」。真实用户不会等：他存完就问「你记得吗」，答案是「不记得」，插件就废了。
+3. **读路径没有自检。** 所有读工具的开头只有一句 `if (!nebula.graph || nodes.length === 0) await nebula.refresh()` —— 图非空就假定它新鲜。图上写的是「上一次建图的快照」，可读的人要的是「现在」。
+
+对应三处改动：
+
+- **`dataSignature` 单独一路。** `computeSignature()` 里新增 `dataParts`，只装库的 `{id}:{size}:{mtime}` 与 `-wal` 的 `{size}:{mtime}`（会话目录不进：它每轮都抖，挡它的是 `ledgerSig`）。`this.dataSeen` 在 refresh 提交签名时一起更新。tick 里 `const dataChanged = this.dataSignature !== this.dataSeen`，并把它作为一票传给 `signatureVerdict`：`if (!changed || coreChanged || dataChanged) return 'build'`。**库长了、账本没变 → 不是 skip，是 build（但按短窗口攒）。**
+- **两个窗口。** `NEBULA_DATA_COALESCE_MS` 默认 **15 000**（新记忆要「写完立刻搜得到」），`NEBULA_LEDGER_COALESCE_MS` 默认 **60 000**（共激活边只是注脚）。tick 里 `const gap = ledgerChanged ? ledgerGap : dataGap`，`state.ledgerPendingSince` 随之改名 `state.dataPendingSince`（B35 同步改），defer 面包屑多带 `gap`。
+- **读时 `ensureFresh()`。** 新方法：图空 → `refresh()`；正在建 → 等它；800 ms 内刚自检过 → 直接返回；否则 `computeSignature() !== this.signature` 就 `refresh({ force: true })`。子插件里 6 处 `if (!nebula.graph || nodes.length === 0) await nebula.refresh()` 全部换成 `await nebula.ensureFresh()`（recall / inspect / link / path / stats / hygiene / bridge / sources / ingest 都过这一道）。**写入路径完全不碰它**，所以攒拍该省的一次没少省；读的人则永远拿到新鲜图。
+
+探针从 83 加到 **87 条**：B38 钉双窗口、B39 钉 `dataChanged` 拦在 skip 之前、B40 钉 `ensureFresh` 的 800 ms 冷却与 6 处接线，E14 把 `NEBULA_DATA_COALESCE_MS` 设成 2 000 后等三拍，断言 `m5` 真的被画进图——这条是专门防「只验证了不建、没验证会建」的反向故障。
+
+踩坑记录两条：
+
+- `startWatching(intervalMs)` 有 `Math.max(4000, intervalMs)` 下限。E14 第一版等 4.4 秒，而第一拍才刚记下 `pendingSince`，必然 defer——不是窗口坏了，是我把秒数算错了。等 9.5 秒（三拍）才成立。
+- `nebula.js` 是 **CRLF**。用 `\n` 拼多行模板做字符串替换会静默失配（`s === before` 才报错，而我当时只比了长度），结果只改了一半：`dataParts.push(walSig)` 写进去了，`const dataParts = []` 没写进去。**多行替换先探测换行符**，并且每一处 `rep()` 都要 `includes` 断言，不能只看最后长度变了没。
+
+### 9.357.7 第三版：攒拍没让图变旧，预检却拿旧图下结论
+
+9.357.6 的改动跑完，`probe-breadcrumb` 87/87、`probe-evidence` 也回到了 32/32，唯独 `probe-graph` 还固定两条红：
+
+```text
+FAIL  G3 写入时就报「已连上」  关联已排队 1 条（星图还没建到这条记忆（约 12s 一轮巡检））
+FAIL  G3 星图里真的多了一条边  宏记忆 · 星图：2 条记忆 / 0 条连接 / 1 个工作区 / 1 个会话账本
+```
+
+诡异的是「读得到、写不到」：同一份沙箱里，`memory_remember` 之后紧接着调一次 `memory_admin stats`，图立刻从 56 条变成 57 条、连接 31 → 36；可 `remember` 自己的输出里，那条 `links` 仍然是「已排队」。把 `ensureFresh` 打上 `[fresh]` 探针再看，整个 `remember` 期间**一条 `[fresh] enter` 都没有**——它压根没走读路径。
+
+三层原因：
+
+1. **给 `nebula_link` 加 `force` 是打在空处。** 第一反应是「写记忆时的连线被 800 ms 冷却挡住了」，于是让 `nebula_link` 用 `ensureFresh({ force: true })`。但 `lib/macro/linkflow.js` 的 `applyLinks()` 在调工具**之前**先做了一次预检：`const state = await graphState(anchor, exec)`，`state !== 'ready'` 就直接 `queuePending()` 并 return。真正调 `nebula_link` 的那行（`tryCall('nebula_link', …)`）只有 state === 'ready' 才走得到。
+2. **`graphState()` 靠轮询 `nebula_inspect` 判断「节点在不在图里」。** 它问的不是数据库，是图：「这条记忆建进来了吗？」图没刷新，答案就永远是「没有」。
+3. **`nebula_inspect` 是七个读工具里唯一没有 `ensureFresh` 的那个。** recall / link / path / stats / hygiene / bridge 在 9.357.6 里都加了，inspect 漏了——因为它长得像「内部工具」，而实际上它是写路径的裁判。
+
+对应三处改动：
+
+- **`nebula_inspect` 接受 `fresh`。** parameters 加 `fresh: { type: 'boolean' }`，execute 首行 `await nebula.ensureFresh({ force: args.fresh === true })`。默认仍走 800 ms 冷却，只有明确要求「现在就核对」时才强刷。
+- **`graphState()` 第一次探测带 `fresh: true`。** 循环前 `let first = true`，第一次 `tryCall('nebula_inspect', { id, neighbors: 0, ...(first ? { fresh: true } : {}) })`，之后 `first = false` 走普通轮询。一次强刷足够：写记忆那一刻库刚变，之后每 2 秒的轮询没必要次次重算签名。
+- **`ensureFresh` 的签名比较写成两行。** `const sigNow = this.computeSignature()` + `if (sigNow === this.signature) return false`，省掉重复求值，也让探针能钉住「比的是签名而不是时间」。
+
+读数：`probe-graph` 从 2 红回到 **ALL PASS**（G3「写入时就报已连上」、G3「星图里真的多了一条边」、G11 8 → 9 节点、HB1 两条都「已连上」）；`probe-breadcrumb` **88/88**（新增 B41 钉这五处接线）；`probe-evidence` **32/32**。隔离复现脚本（复制探针沙箱、清信任闸、重写 `workspace.json` 路径）里，`memory_remember` 的输出是 `已连上`，库 `fact rows 51 → 52`、图 `56 → 57`。
+
+踩坑三条：
+
+- **调试打印不能按行删。** 第一版插的是多行 `if (process.env.NEBULA_FRESH_DEBUG) { console.error(…) }`，按行过滤只删了首行，留下孤立的 `console.error` 和一个游离的 `}`，下一次加载直接 `SyntaxError: Private field '#syncEdgeStats' must be declared in an enclosing class`。要么插单行，要么删的时候按整块匹配。
+- **复制沙箱要改 `storages/workspace.json` 里的绝对路径。** 那份文件存的是原沙箱的工作区路径，不改的话 nebula 去读原库（`-wal` 一直是 786 952 字节），签名永远不变、图永远不更新——这个假象骗了两轮诊断。复制后必须把每个 `tables.workspaces[k].path` 重指到新 home 下。
+- **`trusted-workspaces/` 要清空。** 复制过来的库带「非本机创建」标记，写入会被 #64 的信任闸拒掉，报错是 `此工作区自带未信任的外部记忆库…请让用户执行 /meow-trust 恢复。` 诊断脚本里直接清掉该目录即可，不要为此去改信任逻辑。

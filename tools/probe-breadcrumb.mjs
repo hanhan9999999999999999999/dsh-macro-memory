@@ -206,7 +206,7 @@ const sandboxHome = join(tmp, 'sandbox-home')
     'B7 节流默认关：NEBULA_WATCH_DEBOUNCE 门控；关着时 core 一变就建，只有账本变才攒拍（12s 巡检语义不变）',
     /const debounce = process\.env\.NEBULA_WATCH_DEBOUNCE === '1'/.test(src) &&
       /if \(!debounce\) \{/.test(src) &&
-      /why: coreChanged \? 'core' : ledgerOnly \? 'ledger' : 'changed'/.test(src),
+      /why: coreChanged \? 'core' : ledgerChanged \? 'ledger' : 'data'/.test(src),
   )
   ok(
     'B7b 打开后走 watchDecision 三档（defer/build 都落面包屑，重构期可复盘）',
@@ -305,8 +305,12 @@ const sandboxHome = join(tmp, 'sandbox-home')
       /this\.signature = sig\s*\n\s*crumb\('nebula\.tick', 'skip'/.test(neb),
   )
   ok(
-    'B25 签名分两半：core 里剔掉会话目录项（否则判定永远只会重建）',
-    /const sessionParts = \[\]/.test(neb) && /this\.coreSignature = parts\.filter\(\(p\) => !sessionParts\.includes\(p\)\)\.join\('\|'\) \+ tail/.test(neb),
+    'B25 签名分两半：core 只留来源集合（会话目录与库的 size/mtime 都不在 core 里）',
+    /const coreParts = \[\]/.test(neb) &&
+      /coreParts\.push\(`\$\{store\.id\}:\$\{store\.adapter \|\| ''\}`\)/.test(neb) &&
+      !/coreParts\.push\([^\n]*store\.size/.test(neb) &&
+      /this\.coreSignature = coreParts\.join\('\|'\) \+ tail/.test(neb) &&
+      !/sessionParts/.test(neb),
   )
   ok(
     'B26 建图与读盘之后都记账（ledgerSig），下一拍才有得比',
@@ -324,25 +328,69 @@ const sandboxHome = join(tmp, 'sandbox-home')
 // [0.32.1] 只有账本在长时攒一拍：一段对话里加十条记忆，不该换来十次 1.1 秒的全量重算。
 {
   const c = (a) => ledgerCoalesceVerdict(a)
-  ok('B28 库/WAL/人工边变了（core）→ 不许攒，立刻建', c({ changed: true, coreChanged: true, now: 1000, pendingSince: 0, gap: 60_000 }) === 'build')
+  ok('B28 结构变了（core：来源集合/人工边/清单）→ 不许攒，立刻建', c({ changed: true, coreChanged: true, now: 1000, pendingSince: 0, gap: 60_000 }) === 'build')
   ok('B29 只有账本变了、窗口还没到 → 攒着（第一次先记时间）', c({ changed: true, coreChanged: false, now: 10_000, pendingSince: 0, gap: 60_000 }) === 'defer' && c({ changed: true, coreChanged: false, now: 30_000, pendingSince: 10_000, gap: 60_000 }) === 'defer')
   ok('B30 攒到窗口上限 → 建（一直不停笔也不饿死）', c({ changed: true, coreChanged: false, now: 70_000, pendingSince: 10_000, gap: 60_000 }) === 'build')
   ok('B31 gap=0 逐字退回 0.32.0（变了就建，留作对照与回滚）', c({ changed: true, coreChanged: false, now: 10_001, pendingSince: 10_000, gap: 0 }) === 'build')
   ok('B32 签名没变时不插手（交给常规分支）', c({ changed: false, coreChanged: false, now: 10_000, pendingSince: 0, gap: 60_000 }) === 'none')
   const neb = read('vendor/dsh-memory-nebula/lib/host/nebula.js')
   ok(
-    'B33 接线：tick 里只有账本变才走攒拍，攒的时候落 why=ledger-coalesce',
-    /const ledgerOnly = changed && !coreChanged/.test(neb) &&
-      /crumb\('nebula\.tick', 'defer', \{ why: 'ledger-coalesce', waitedMs: now - state\.ledgerPendingSince \}\)/.test(neb) &&
+    'B33 接线：库在长或账本在长都走攒拍，攒的时候落 why=data-coalesce 并标出是不是账本、等了多久窗口',
+    /const dataOnly = changed && !coreChanged/.test(neb) &&
+      /crumb\('nebula\.tick', 'defer', \{ why: 'data-coalesce', ledger: ledgerChanged, gap, waitedMs: now - state\.dataPendingSince \}\)/.test(neb) &&
       /const ledgerGap = Math\.max\(0, Number\(process\.env\.NEBULA_LEDGER_COALESCE_MS \?\? 60_000\) \|\| 0\)/.test(neb),
   )
   ok(
-    'B34 面包屑分得清「谁改了图」：build 的 why 是 core / ledger / changed',
-    /why: coreChanged \? 'core' : ledgerOnly \? 'ledger' : 'changed'/.test(neb),
+    'B38 「库在长」和「账本在长」用两个窗口：新记忆 15 秒内进图（写完立刻搜得到），账本仍 60 秒',
+    /const dataGap = Math\.max\(0, Number\(process\.env\.NEBULA_DATA_COALESCE_MS \?\? 15_000\) \|\| 0\)/.test(neb) &&
+      /const gap = ledgerChanged \? ledgerGap : dataGap/.test(neb),
   )
   ok(
-    'B35 跳过与建完都要清掉攒拍计时（否则下一次账本变化会被上一轮的旧时间戳提前放行）',
-    /state\.ledgerPendingSince = 0\s*\n\s*return/.test(neb) && /^\s*state\.ledgerPendingSince = 0$/m.test(neb),
+    'B34 面包屑分得清「谁改了图」：build 的 why 是 core / ledger / data 三档',
+    /why: coreChanged \? 'core' : ledgerChanged \? 'ledger' : 'data'/.test(neb),
+  )
+  ok(
+    'B36 库自己那一项不再进 core：否则每写一条记忆 core 就变，攒拍永远轮不到（0.32.1 漏掉的就是这一处）',
+    /const storeSig = `\$\{store\.id\}:\$\{store\.size\}:\$\{Math\.round\(store\.mtimeMs \|\| 0\)\}`/.test(neb) &&
+      /parts\.push\(storeSig\)/.test(neb) &&
+      /dataParts\.push\(storeSig\)/.test(neb) &&
+      !/coreParts\.push\([^\n]*mtimeMs/.test(neb),
+  )
+  ok(
+    'B39 库长大了不许被 skip 吃掉：dataChanged 单独算一路指纹，并拦在 signatureVerdict 里（否则新记忆永远画不进图）',
+    /const dataChanged = this\.dataSignature !== this\.dataSeen/.test(neb) &&
+      /if \(!changed \|\| coreChanged \|\| dataChanged\) return 'build'/.test(neb) &&
+      /this\.dataSignature = dataParts\.join\('\|'\)/.test(neb) &&
+      /signatureVerdict\(\{\s*\n\s*changed,\s*\n\s*coreChanged,\s*\n\s*dataChanged,/.test(neb),
+  )
+  ok(
+    'B37 账本指纹一拍只算一次（skip 判定与 why 共用，热读 116ms 不重复烧）',
+    /const ledgerSigNow = changed \? this\.#ledgerSignature\(\) : ''/.test(neb) &&
+      /ledgerSig: ledgerSigNow,\s*\n\s*seenLedgerSig: this\.ledgerSig,/.test(neb),
+  )
+  ok(
+    'B40 读之前先自检：读工具入口走 ensureFresh（图空才建、过期也建），写入路径不碰它，攒拍不受影响',
+    /async ensureFresh\(opts = \{\}\) \{/.test(neb) &&
+      /const force = opts\.force === true/.test(neb) &&
+      /if \(!force && now - \(this\.lastFreshCheck \|\| 0\) < 800\) return false/.test(neb) &&
+      /const sigNow = this\.computeSignature\(\)\s*\n\s*if \(sigNow === this\.signature\) return false/.test(neb) &&
+      // 七个入口：recall / inspect / link / path / stats / hygiene / bridge（inspect 是 0.32.2 补的）
+      (read('vendor/dsh-memory-nebula/lib/index.js').match(/await nebula\.ensureFresh\(/g) || []).length >= 7 &&
+      // 显式连线（nebula_link）那一刻必须强制自检：刚写的那条记忆在不在图里，
+      // 决定这次连边是成功还是排队，不能因为「半秒前查过、当时还没它」就放弃。
+      /await nebula\.ensureFresh\(\{ force: true \}\)/.test(read('vendor/dsh-memory-nebula/lib/index.js')),
+  )
+  ok(
+    'B41 连线前的预检也要自检：写记忆时判「节点在不在图里」走的是 nebula_inspect，它不刷新就会把刚写的判成没建到',
+    /fresh: \{ type: 'boolean'/.test(read('vendor/dsh-memory-nebula/lib/index.js')) &&
+      /await nebula\.ensureFresh\(\{ force: args\.fresh === true \}\)/.test(read('vendor/dsh-memory-nebula/lib/index.js')) &&
+      /let first = true/.test(read('lib/macro/linkflow.js')) &&
+      /neighbors: 0, \.\.\.\(first \? \{ fresh: true \} : \{\}\)/.test(read('lib/macro/linkflow.js')) &&
+      /\n      first = false/.test(read('lib/macro/linkflow.js')),
+  )
+  ok(
+    'B35 跳过与建完都要清掉攒拍计时（否则下一次库变化会被上一轮的旧时间戳提前放行）',
+    /state\.dataPendingSince = 0\s*\n\s*return/.test(neb) && /^\s*state\.dataPendingSince = 0$/m.test(neb),
   )
 }
 
@@ -462,8 +510,65 @@ const sandboxHome = join(tmp, 'sandbox-home')
   const crumbs = readFileSync(join(sandboxHome, 'macro-memory', 'breadcrumbs.log'), 'utf8')
   ok(
     'E9 面包屑写清是「攒拍」而不是「没变化」（否则线上分不清省了还是瞎了）',
-    /op=nebula\.tick phase=defer .*why=ledger-coalesce/.test(crumbs),
+    /op=nebula\.tick phase=defer .*why=data-coalesce/.test(crumbs),
   )
+
+  // [0.32.2] 库自己长大（本会话每写一条记忆）也算数据变化：图该更新，但不该每 12 秒重画一次。
+  // 0.32.1 的漏洞就在这里——库的 size/mtime 还在 core 签名里，一写记忆就成了 why=core。
+  const nb2 = new Nebula({ roots: [eRoots], log: () => {} })
+  await nb2.refresh({ force: true })
+  const builtAt2 = nb2.lastRefresh?.at
+  const core2 = nb2.coreSignature
+  const sig2 = nb2.signature
+  const db2 = new DatabaseSync(join(meowDir, 'memory.db'))
+  const t1 = Date.now()
+  db2.prepare('INSERT INTO fact VALUES (?,?,?,?,?,?,?,?,?,?)').run('m4', 'active', '标题m4', '内容m4', 'proj', 'k1,k2', 1, t1, t1, t1)
+  db2.close()
+  ok(
+    'E10 库长大但来源集合没变：完整签名变了、core 没变（否则又会被判成 why=core 立刻重建）',
+    nb2.computeSignature() !== sig2 && nb2.coreSignature === core2,
+    `sig=${nb2.computeSignature() !== sig2} core=${nb2.coreSignature === core2}`,
+  )
+  nb2.startWatching(4000)
+  await sleep(4700)
+  nb2.stopWatching()
+  ok(
+    'E11 账本没动、库在长：心跳一拍不重建（攒到窗口再画）',
+    nb2.lastRefresh?.at === builtAt2,
+    `at=${nb2.lastRefresh?.at} builtAt=${builtAt2}`,
+  )
+  const crumbs2 = readFileSync(join(sandboxHome, 'macro-memory', 'breadcrumbs.log'), 'utf8')
+  ok(
+    'E12 面包屑分得清：库长起来走的是 why=data-coalesce（不是 why=core 立刻重画），并带上 ledger 标记',
+    // ledger 这一位只说明「顺带账本也变了」：读盘恢复的图按缓存里那份账本记账，
+    // 磁盘后来又被写过一次时它会是 true —— 那是如实报告，不该被断言钉成 false。
+    /op=nebula\.tick phase=defer [^\n]*why=data-coalesce ledger=(?:true|false)/.test(crumbs2),
+    `${crumbs2.split('\n').filter((l) => l.includes('data-coalesce')).slice(-2).join(' | ') || '（没有 data-coalesce 行）'}  recorded=${nb2.ledgerSig} ledgers=${nb2.ledgers?.length}`,
+  )
+  ok(
+    'E13 没有退化成 why=core：库长大也不该触发立刻重建（0.32.1 就是这么被绕过的）',
+    !/op=nebula\.tick phase=build [^\n]*why=core/.test(crumbs2),
+  )
+
+  // [0.32.2] 短窗口的另一半：到点必须真的建。只验「等一会儿没建」会放过「永远不建」这种反向故障。
+  process.env.NEBULA_DATA_COALESCE_MS = '2000'
+  const nb3 = new Nebula({ roots: [eRoots], log: () => {} })
+  await nb3.refresh({ force: true })
+  const builtAt3 = nb3.lastRefresh?.at
+  const db3 = new DatabaseSync(join(meowDir, 'memory.db'))
+  const t2 = Date.now()
+  db3.prepare('INSERT INTO fact VALUES (?,?,?,?,?,?,?,?,?,?)').run('m5', 'active', '标题m5', '内容m5', 'proj', 'k1,k2', 1, t2, t2, t2)
+  db3.close()
+  nb3.startWatching(1000) // 实际被 clamp 到 4000ms 一拍：第一拍记账、第二拍就过窗
+  await sleep(9500)
+  nb3.stopWatching()
+  const ids3 = new Set(nb3.graph.nodes.map((n) => String(n.uid || n.id).split(':').pop()))
+  ok(
+    'E14 窗口到点真的会建：DATA_COALESCE_MS=2000 时新记忆 m5 被画进图（旋钮也能给 0 完全回退成「变了就建」）',
+    nb3.lastRefresh?.at > builtAt3 && ids3.has('m5'),
+    `at=${nb3.lastRefresh?.at} builtAt=${builtAt3} m5=${ids3.has('m5')}`,
+  )
+  delete process.env.NEBULA_DATA_COALESCE_MS
 }
 
 console.log('')
