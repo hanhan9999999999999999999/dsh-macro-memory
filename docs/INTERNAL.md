@@ -19464,3 +19464,14 @@ FAIL  G3 星图里真的多了一条边  宏记忆 · 星图：2 条记忆 / 0 �
 
 - **0 是 falsy，不是 undefined。** `tools/check-all.mjs:327` 取 `bl.counts?.[file]` 之后，`:352` 的三元把 0 当成「已登记」而不是「未报告」，`:550` 的合计又直接累加 `base`——一个 0 能安安静静待三十几个版本。
 - **判据过期比没判据更危险。** `check-yaml.mjs` 一直按「三件套各自装配」验，可 0.3x 起两套引擎早融合进 `dsh-macro-memory` 的 vendor；它还不 exit 1，所以布局变了也只会打印一行「缺 memory-nebula」然后照样 exit 0。
+
+## 0.35.1 · 计时判据第三次假红：S6 换成机制量，churn 修到真被读的那批行上
+
+`tools/probe-sigseal.mjs` 的 S6 在 `check-all` 整批里量到 `1.23×`（判据 `≥ 1.25×`），同一份代码单跑 1.47×。同一个病 0.6.74 用「三对取最好」补过一次——那次把取数法搬走了，没把判据的性质搬走：只要判据是「快多少倍」，机器忙闲就能决定它红不红。
+
+- **判据换轴。** 改成 `oldOne.seal.miss >= PAIR - 4 && newOne.seal.miss <= 2 && newOne.seal.hit >= PAIR - 4`，量的是 `docObjCacheInfo()` 的 `sigMiss` / `sigHit` 增量：旧写法每问现造文档对象，**重算 199 / 命中 1**；合并版 **重算 0 / 命中 200**。加速比降级成 extra 里的读数。
+- **`bench()` 的 churn 原来抬在错的数组上。** `const byId = new Map(rows.map((r) => [r.id, r]))` 用的是 `rows`，而 `mk()` 读的是 `rowsA` / `rowsB`（`dbRead()` 出来的副本）——`last_accessed_at` 全抬在没人读的行上，`db.bumpHit` 一点没模拟到。签名改成 `bench(label, mk, rowsRef, churn, total)`，`byId` 用 `rowsRef` 建。修对后读数从 1.23× 变成 **1.98×**（1.0128ms vs 0.512ms）。
+- **同类判据还有一支。** `tools/probe-verbatim.mjs` 的 V7（10,000 条原样匹配通道 ≤ 7ms）也是绝对阈值，整批 7.45ms / 单跑 6.4ms。本次不动，但留在这里：真红时按同一帖药换机制量，别挪阈值。
+
+读数：`tools/probe-sigseal.mjs` **7/7**；断言总数不变（**114 支 / 5,942 条**），本版只动探针。
+- **把「版本号七处」写死成一支脚本。** 0.33.0 / 0.34.0 / 0.34.1 三次发版，README 门面上的「当前版本」一次都没改——0.35.0 把 doctor 的版本号判据从 WARN 升成 FAIL 之后才暴露。新增 `tools/bump-version.mjs`（手动账本登记、`smoke: true` 跑 `--check`）：七处必改点（`package.json`、`lib/index.js`、`tools/baselines.json`、`packaging/homebrew/macro-memory.rb`、README 首段、README 表格版本行、`docs/EVAL-CLAIMS.md` 健康基线行尾格）任一处对不上就整批不写盘，并校验 CHANGELOG 已有该版本段（标题必须含「里程碑」或「修复」，否则读侧抽不出来）。`--check` 只读，可随时跑。

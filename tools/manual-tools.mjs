@@ -18,6 +18,12 @@
 
 export const MANUAL_TOOLS = [
   {
+    file: 'tools/bump-version.mjs',
+    smoke: true,
+    args: ['--check'],
+    why: '发版时把版本号一次落全（七处必改点写死在脚本里）；--check 只读不写盘，适合随时跑',
+  },
+  {
     file: 'tools/cost-baseline.mjs',
     smoke: true,
     why: '0.1.x 的一次性成本基线：只读两套引擎源码数静态开销，输出是人读报表，没有可断言的判决',

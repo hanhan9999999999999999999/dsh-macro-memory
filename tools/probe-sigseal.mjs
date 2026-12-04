@@ -217,10 +217,13 @@ const sigOf = (rows) => V.indexSignature(rows.map(oldDocFor))
   const guardBefore = JSON.stringify(guardDocs)
   for (let i = 0; i < Q; i++) V.search(queries[i], guardDocs, { k: 5, explain: i % 3 === 0 })
   const guardAfter = JSON.stringify(guardDocs)
-  const bench = (label, mk, churn, total = TOTAL) => {
+  const bench = (label, mk, rowsRef, churn, total = TOTAL) => {
     const ids = []
     let hits = 0
-    const byId = new Map(rows.map((r) => [r.id, r]))
+    // 0.35.1：churn 要改「真正被读的那批行」。原来固定用 `rows` 建 byId，而 mk() 读的是
+    // rowsA / rowsB——`last_accessed_at` 抬在没人读的副本上，量尺把收益量大了。
+    const byId = new Map(rowsRef.map((r) => [r.id, r]))
+    const seal0 = V.docObjCacheInfo()
     const t0 = performance.now()
     for (let i = 0; i < total; i++) {
       const got = V.search(queries[i % Q], mk(), { k: 5 })
@@ -230,7 +233,14 @@ const sigOf = (rows) => V.indexSignature(rows.map(oldDocFor))
       // 不模拟这一点，量尺就把收益量大了（行全一样时连 0.6.35 都不用换格）。
       if (churn) for (const h of got) { const r = byId.get(h.id); if (r !== undefined) r.last_accessed_at = (r.last_accessed_at ?? 0) + 1000 }
     }
-    return { label, perQuery: +((performance.now() - t0) / total).toFixed(4), hits, idStr: ids.join('|') }
+    const seal1 = V.docObjCacheInfo()
+    return {
+      label,
+      perQuery: +((performance.now() - t0) / total).toFixed(4),
+      hits,
+      idStr: ids.join('|'),
+      seal: { miss: seal1.sigMiss - seal0.sigMiss, hit: seal1.sigHit - seal0.sigHit, bump: seal1.sigBump - seal0.sigBump },
+    }
   }
   // 预热（索引缓存按签名认库，冷启动那一趟两边都一样贵，混进来比没有意义）
   for (let i = 0; i < Q; i++) {
@@ -253,14 +263,18 @@ const sigOf = (rows) => V.indexSignature(rows.map(oldDocFor))
   let newOne = null
   let ratio = 0
   for (let k = 0; k < 3; k++) {
-    const a = bench('0.6.35', () => V.stableDocs(dbRead(rowsA).map(V.stableDocFor)), true, PAIR)
-    const b = bench('0.6.36', () => V.stableDocsOf(dbRead(rowsB)), true, PAIR)
+    const a = bench('0.6.35', () => V.stableDocs(dbRead(rowsA).map(V.stableDocFor)), rowsA, true, PAIR)
+    const b = bench('0.6.36', () => V.stableDocsOf(dbRead(rowsB)), rowsB, true, PAIR)
     const r = +(a.perQuery / b.perQuery).toFixed(2)
     if (oldOne === null || r > ratio) { oldOne = a; newOne = b; ratio = r }
   }
-  check('S6 生产口径：合并版明显更快（判据 ≥ 1.25×，三对里最好的一对），命中串逐字相同',
-    ratio >= 1.25 && oldOne.hits === newOne.hits && oldOne.idStr === newOne.idStr && guardBefore === guardAfter,
-    `${N} 条 / 每对 ${PAIR} 问 · 0.6.35 ${oldOne.perQuery}ms vs 0.6.36 ${newOne.perQuery}ms（${ratio}×） · 命中串${oldOne.idStr === newOne.idStr ? '逐字相同' : '不一致！'} · 文档对象${guardBefore === guardAfter ? '未被就地改' : '被就地改了！'}`)
+  // 0.35.1：判据从「快多少倍」换成「每问要不要整表重算」。速度比会随机器忙闲漂——0.6.74 用
+  // 「三对取最好」补过一次，2026-12-04 整批里仍量到 1.23× 假红（同代码单跑 1.47×）。盖章计数是
+  // 机制量：旧写法每问现造对象，一次都命中不了；合并版除首问外每问都走章。加速比只作读数。
+  const sealOk = oldOne.seal.miss >= PAIR - 4 && newOne.seal.miss <= 2 && newOne.seal.hit >= PAIR - 4
+  check('S6 生产口径：合并版每问都用章（不重算），旧写法每问都重算；命中串逐字相同（加速比只作读数）',
+    sealOk && oldOne.hits === newOne.hits && oldOne.idStr === newOne.idStr && guardBefore === guardAfter,
+    `${N} 条 / 每对 ${PAIR} 问 · 盖章：旧 重算${oldOne.seal.miss}/命中${oldOne.seal.hit} vs 新 重算${newOne.seal.miss}/命中${newOne.seal.hit} · 读数 ${ratio}×（0.6.35 ${oldOne.perQuery}ms vs 0.6.36 ${newOne.perQuery}ms，不作判据） · 命中串${oldOne.idStr === newOne.idStr ? '逐字相同' : '不一致！'} · 文档对象${guardBefore === guardAfter ? '未被就地改' : '被就地改了！'}`)
 }
 
 console.log(fail === 0 ? GREEN(`\nALL PASS  ${pass}/${pass + fail}`) : RED(`\nFAILED  ${fail}/${pass + fail}`))
