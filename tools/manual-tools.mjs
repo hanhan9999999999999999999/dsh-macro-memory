@@ -18,6 +18,12 @@
 
 export const MANUAL_TOOLS = [
   {
+    file: 'tools/check-release.mjs',
+    smoke: true,
+    args: ['--offline'],
+    why: '发版体检：tag 在不在（本地 + 远端）、Release 四份二进制与 SHA256SUMS 在不在、formula 四个哈希是否与之一致、npm 两个包的 latest 是否指到这一版；--offline 只查本地，--version 复查历史版本，--tgz 比对 tarball SHA1 与 registry dist.shasum',
+  },
+  {
     file: 'tools/harden-acl.mjs',
     smoke: true,
     why: 'L3 ACL 硬化（PLAN-SECURITY §4.3）：默认 dry-run，只打印当前 DACL 与将要执行的两条顺序敏感命令；--apply 才动手（先 /save 备份 ACL，两条命令顺序不可交换）',

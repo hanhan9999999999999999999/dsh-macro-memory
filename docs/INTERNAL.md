@@ -19809,3 +19809,10 @@ C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 
 **边界。** 引擎、检索、注入、融合一个字节没动；脱敏只作用于**回执文本**，写入、存储、导出、CLI 全走原样——它是 L1，不是 L0。它挡不住的六类这里说清：①用户写进正文时就已经是裸密钥（那是 L0 的活，本轮没做）；②`export` 与 CLI 直接读库；③超过 40 位的 google key；④base64 套娃里的密钥；⑤自然语言描述的口令（「我的密码是生日加 520」）；⑥被截断成半截的私钥。**一条会漏的规则写在文档里比写在代码里便宜**，所以这段不删。
 
+**七、发版体检：本地全绿，证明不了发出去的东西是对的。** 0.37.0 这次差点栽在这上面——`package.json` 与 formula 都是 0.37.0、本地 `check-all` 117/117、`doctor` ALL PASS，可 **`v0.37.0` 的 tag 从来没推过**：GitHub 上最新 Release 还是 v0.36.5，formula 里 `releases/download/v0.37.0/...` 直接 404，四个 sha256 也还是上一版二进制的。这一类错全在仓库之外，`verify.mjs` 与 `doctor.mjs` 从定义上看不见。
+
+`tools/check-release.mjs` 就是补这个洞的：十二条只读判据，逐层对账——`package.json` 与 `lib/index.js` 版本一致 → 本地有 `v<ver>` tag → 远端也有（`git ls-remote`，这一步专门抓「tag 建了没推」）→ formula 版本与四个平台哈希齐 → GitHub Release 存在且有四份二进制 + `SHA256SUMS.txt` + 非空发版说明 → `SHA256SUMS.txt` 里四个哈希都在 formula 里 → npm 两个包的 `latest` 都指到这一版 → 给了 `--tgz <目录>` 时再比 tarball 的 SHA1 与 registry 的 `dist.shasum`。
+
+三个用法对应三种场合：默认全查（发完版跑一次）；`--offline` 只查本地（tag 在不在、formula 自洽），所以它登记进手动账本时 `args: ['--offline']`，`probe-tools` 冒烟跑它不碰网络；`--version 0.36.5` 复查历史版本——这时「formula 版本」「SHA256SUMS 对齐」「npm latest」三条会 SKIP 而不是 FAIL，因为 formula 与 latest 只记当前版本，拿它们去判历史版本只会得到误导性的红。
+
+实测三档：0.37.0 全绿（12/12）、0.36.5 历史全绿（8 PASS + 4 SKIP）、不存在的 0.36.6 得到 3 条 FAIL 并按预期 `exitCode=1`。顺带记两个 Windows 上的小坑：判失败要用 `process.exitCode = 1`，硬调 `process.exit(1)` 在还有未收 socket 时会触发 `Assertion failed: !(handle->flags & UV_HANDLE_CLOSING)`；`npm` 在 pwsh 里会被 `npm.ps1` 执行策略拦住，要写 `npm.cmd`。
