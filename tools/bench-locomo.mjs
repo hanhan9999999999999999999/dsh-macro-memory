@@ -417,6 +417,7 @@ const agg = {
   hit: Object.fromEntries(ks.map((k) => [k, 0])),
   mrr: 0,
   recall: 0,
+  recallOld: 0,
   retrieved: 0,
   empty: 0,
   // v2 加层
@@ -547,10 +548,19 @@ if (DENSE_MODE) {
     // [0.29.0 · K1] 片段打包：只动回执形态（条数 / content / ids），不改任何分数与次序。
     if (PACK_ON) hits = Meow.packHits(hits, docs, { window: CONTEXT_WINDOW, ...(PACK_ANCHOR ? { mode: 'anchor' } : {}) })
     let best = -1
+    // [0.36.1] recall 的真口径：进前 K 的金标条数 / 金标总条数。
+    // 旧写法是 `best >= 0 ? 1 / gold.length`，只认「至少命中一条」——gold 三条命中两条也记 1/3，
+    // 既不是 recall 也不是 hitAny（0/1），两个定义都不是的混合量。PLAN-SCORE.md:77 把旧口径
+    // 写成「多跳题按任一条进池算」，而按那个定义该记 1，代码记的却是 1/|gold|，读数和文档一直对不上。
+    // 旧口径保留在 recallOld 里，历史读数仍可复现对照，不作废。
+    let hitsInK = 0
     for (const g of gold) {
       const r = rankOf(hits, g)
       if (r >= 0 && (best < 0 || r < best)) best = r
+      if (r >= 0 && r < K) hitsInK += 1
     }
+    const recVal = gold.length > 0 ? hitsInK / gold.length : 0
+    const recOld = best >= 0 && gold.length > 0 ? 1 / gold.length : 0
     // [W3] 词法置信度标定：门控 fuse 用 `hits[0].cover` 当闸门，但「cover 高就代表词法答得对」
     // 这个前提一直没被量过。这里额外跑一遍纯词法（只取 cover，不算分），把「榜首 cover」和
     // 「纯词法自己的名次」成对存下来，最后分桶看每个阈值下的精确率——门控该设 0.6 还是 0.2
@@ -607,10 +617,9 @@ if (DENSE_MODE) {
     for (const ck of CURVE_KS) if (best >= 0 && best < ck) agg.kCurve[ck] += 1
 
     for (const k of ks) if (best >= 0 && best < k) agg.hit[k] += 1
-    if (best >= 0) {
-      agg.mrr += 1 / (best + 1)
-      agg.recall += 1 / gold.length
-    }
+    if (best >= 0) agg.mrr += 1 / (best + 1)
+    agg.recall += recVal
+    agg.recallOld += recOld
 
     // 九维：多条金标「全命中」
     if (gold.length > 0) {
@@ -636,7 +645,6 @@ if (DENSE_MODE) {
     // 九维：跨 session + 时间切片（金标最早出现在第几个 session）
     if (gold.length > 0) {
       const sessSet = new Set(gold.map((g) => sidOf.get(g)))
-      const recVal = best >= 0 ? 1 / gold.length : 0
       if (sessSet.size > 1) {
         agg.cross.n += 1
         if (best >= 0 && best < K) agg.cross.hit += 1
@@ -661,10 +669,11 @@ if (DENSE_MODE) {
     if (best >= 0 && best < K) a.hitK += 1
     byCat.set(cat, a)
     const gk = gold.length > 1 ? 'gold2+' : 'gold1'
-    const g = byGold.get(gk) ?? { n: 0, hitK: 0, recall: 0 }
+    const g = byGold.get(gk) ?? { n: 0, hitK: 0, recall: 0, recallOld: 0 }
     g.n += 1
     if (best >= 0 && best < K) g.hitK += 1
-    if (best >= 0) g.recall += 1 / gold.length
+    g.recall += recVal
+    g.recallOld += recOld
     byGold.set(gk, g)
     const sizeKey = docs.length > 400 ? 'docs>400' : docs.length > 200 ? 'docs201-400' : 'docs<=200'
     const s = bySize.get(sizeKey) ?? { n: 0, hitK: 0 }
@@ -710,6 +719,9 @@ const result = {
     hitAt: Object.fromEntries(ks.map((k) => [k, Number(f4(pct(agg.hit[k], N)))])),
     mrr: Number(f4(pct(agg.mrr, N))),
     [`recallAt${K}`]: Number(f4(pct(agg.recall, N))),
+    // 旧口径：`best >= 0 ? 1/|gold|`，只认「至少命中一条」。留着是为了让 0.36.0 及以前
+    // 文档里的 recall 读数还能逐位对照（0.7429 / gold2+ 0.3212），不是现行定义。
+    [`recallOldAt${K}`]: Number(f4(pct(agg.recallOld, N))),
     avgRetrieved: Number(pct(agg.retrieved, N).toFixed(2)),
     emptyRate: Number(f4(pct(agg.empty, N))),
   },
@@ -727,7 +739,7 @@ const result = {
   byGoldCount: Object.fromEntries(
     [...byGold].sort().map(([c, a]) => [
       c,
-      { n: a.n, [`hitAt${K}`]: Number(f4(pct(a.hitK, a.n))), [`recallAt${K}`]: Number(f4(pct(a.recall, a.n))) },
+      { n: a.n, [`hitAt${K}`]: Number(f4(pct(a.hitK, a.n))), [`recallAt${K}`]: Number(f4(pct(a.recall, a.n))), [`recallOldAt${K}`]: Number(f4(pct(a.recallOld ?? 0, a.n))) },
     ]),
   ),
   byCorpusSize: Object.fromEntries(
@@ -826,7 +838,7 @@ if (JSON_OUT) {
     `数据集 ${dataSha} · ${sampleSeen} 段对话 / ${agg.docs} 条对话轮 / ${N} 问（剔 cat5${CAT5 ? '；本次只跑 cat5' : ''}）· k=${K}${DIAG ? ` depth=${DEPTH} deep=${Math.max(DEPTH * 2, 80)}` : ''} · negation=${NEGATION ? 'on' : 'off'}${WIN > 1 ? ` · win=${WIN}` : ''} · dense=${DENSE_MODE ? (DENSE_STATE === 'ready' ? 'on' : 'on（模型未就绪，实际回退词法）') : 'off（纯词法）'} · context=${CONTEXT ? 'on' : 'off'}@${CONTEXT_WINDOW}`,
   )
   console.log(
-    `  hit@1 ${f4(t.hitAt['1'])}  hit@3 ${f4(t.hitAt['3'] ?? 0)}  hit@5 ${f4(t.hitAt['5'] ?? 0)}  hit@10 ${f4(t.hitAt['10'] ?? 0)}  hit@${K} ${f4(t.hitAt[String(K)])}  MRR ${f4(t.mrr)}  ${pre}recall@${K} ${f4(t[`recallAt${K}`])}  ${pre}平均取回 ${t.avgRetrieved}  空回 ${f4(t.emptyRate)}`,
+    `  hit@1 ${f4(t.hitAt['1'])}  hit@3 ${f4(t.hitAt['3'] ?? 0)}  hit@5 ${f4(t.hitAt['5'] ?? 0)}  hit@10 ${f4(t.hitAt['10'] ?? 0)}  hit@${K} ${f4(t.hitAt[String(K)])}  MRR ${f4(t.mrr)}  ${pre}recall@${K} ${f4(t[`recallAt${K}`])}（旧口径 ${f4(t[`recallOldAt${K}`] ?? 0)}）  ${pre}平均取回 ${t.avgRetrieved}  空回 ${f4(t.emptyRate)}`,
   )
   if (WIN_METRIC && winAgg.n > 0) {
     console.log(`  win@1 ${f4(winAgg[1] / winAgg.n)}  win@3 ${f4(winAgg[3] / winAgg.n)}  win@5 ${f4(winAgg[5] / winAgg.n)}  win@10 ${f4(winAgg[10] / winAgg.n)}  win@20 ${f4(winAgg[20] / winAgg.n)}  窗口 ±${CONTEXT_WINDOW} 轮（${winAgg.n} 题，金标落在任一返回片段内即算覆盖）`)
@@ -843,7 +855,7 @@ if (JSON_OUT) {
   for (const [c, a] of Object.entries(result.byCategory))
     console.log(`  ${catLabel(c)} n=${a.n} hit@1 ${a.hitAt1} hit@${K} ${a[`hitAt${K}`]}`)
   for (const [c, a] of Object.entries(result.byGoldCount))
-    console.log(`  ${c} n=${a.n} hit@${K} ${a[`hitAt${K}`]} ${pre}recall@${K} ${a[`recallAt${K}`]}`)
+    console.log(`  ${c} n=${a.n} hit@${K} ${a[`hitAt${K}`]} ${pre}recall@${K} ${a[`recallAt${K}`]}（旧口径 ${a[`recallOldAt${K}`] ?? 0}）`)
   for (const [c, a] of Object.entries(result.byCorpusSize)) console.log(`  ${c} n=${a.n} hit@${K} ${a[`hitAt${K}`]}`)
 
   // [W3] cover 标定表：每一档「词法榜首覆盖度」下面，词法自己答对多少、融合之后答对多少。

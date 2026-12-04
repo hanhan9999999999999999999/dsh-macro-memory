@@ -19492,3 +19492,68 @@ FAIL  G3 星图里真的多了一条边  宏记忆 · 星图：2 条记忆 / 0 �
 - **引擎版本 0.32.8 → 0.33.0**（`vendor/meow-memory/package.json`），`node tools/make-vendor-manifest.mjs` 重算 VENDOR.json（44 文件 / 2,450,499 B / sha `6446e59c…`）。
 
 读数：`tools/probe-db-index.mjs` **11/11**；10,000 条 `ORDER BY created_at DESC LIMIT 10` 的 p95 **0.50ms → 0.018ms（27.5×）**；断言总数 **114 支 / 5,942 条 → 115 支 / 5,953 条**。
+
+## 0.36.1 · recall 一直在撒谎：命中条数根本没进分子
+
+**发现了什么。** 上一轮（0.36.0 之后）把 `gold2+ recall@20 = 0.3212` 写进计划当「最大短板」，还专门去查了漏掉的 gold 与已召回 gold 的空间关系，想做成组召回。绕了一圈才发现：同一批题的 `hit@20` 是 **0.802**，而 `recall@20` 报 0.3212——recall 只可能 `<= hitAny`，但 0.32 对 0.80 这个差距不该用「召回差」解释。真正的解释是**这个量根本不含命中条数**。
+
+**代码里的三处。** `tools/bench-locomo.mjs` 原文（0.36.0 时）：
+
+- `:610-613` `if (best >= 0) { agg.mrr += 1 / (best + 1); agg.recall += 1 / gold.length }`
+- `:639` `const recVal = best >= 0 ? 1 / gold.length : 0`
+- `:667` `if (best >= 0) g.recall += 1 / gold.length`
+
+`best` 是「最优金标名次」，循环里从头到尾没有算过「命中了几条金标」。所以：gold 3 条命中 2 条 → 记 1/3；命中 1 条 → 也记 1/3；gold 5 条命中 4 条 → 记 1/5。这个量既不随命中条数变，也不随题目难度变，**买不到任何解释**。
+
+**它和文档也不一致。** `docs/PLAN-SCORE.md:77` 那行注释写的是「多跳题按『任一条进池』算」。按那个定义该记 1（就是 hitAny）；代码记的是 `1/|gold|`。也就是说，实现、文档、读数三方各说各话，而 115 支 / 5,953 条断言里没有一条碰过这个量——它四年没被人验过。
+
+**改法。** 在同一个循环里补 `hitsInK`：
+
+```js
+let best = -1
+let hitsInK = 0
+for (const g of gold) {
+  const r = rankOf(hits, g)
+  if (r >= 0 && (best < 0 || r < best)) best = r
+  if (r >= 0 && r < K) hitsInK += 1
+}
+const recVal = gold.length > 0 ? hitsInK / gold.length : 0
+const recOld = best >= 0 && gold.length > 0 ? 1 / gold.length : 0
+```
+
+`byGold` 初始化补 `recallOld: 0`，`total` 加 `recallOldAt$K`，`byGoldCount` 每档也带 `recallOldAt$K`，打印行加上「（旧口径 x.xxxx）」。**旧口径不删**——历史文档里的 0.7429 要能逐位复现，否则这一版就变成「把旧账抹掉」。
+
+**读数（英文 LoCoMo 1,531 题、语料 `79fa87e90f04`、k=20、negation=on、纯词法、context=on@4）。** `hit@1/3/5/10/20` 与 `MRR` **逐位不变**（0.4866 / 0.6754 / 0.7590 / 0.8282 / 0.8713 / 0.6035）——说明动的是口径不是检索。`recall@20` 0.7429 → **0.8089**；旧口径 0.7429 原样复现。按 gold 条数：
+
+| gold 条数 | n | 旧 recall@20 | 真 recall@20 | hit@20 |
+| --- | --- | --- | --- | --- |
+| 1 | 1,122 | 0.8966 | 0.8966 | 0.8966 |
+| 2 | 228 | 0.4123 | **0.6513** | 0.8246 |
+| 3 | 80 | 0.2667 | **0.5542** | 0.8000 |
+| 4+ | 101 | 0.1586 | **0.3926** | 0.7525 |
+| 合计 gold2+ | 409 | 0.3212 | **0.5684** | 0.8020 |
+
+gold1 一栏两个口径相同，是最干净的阴性对照：单金标题下 `1/|gold|` 恰好等于「命中条数/条数」，公式错不出差别。
+
+**判据设计，以及上一版为什么是假判据。** `tools/probe-locomo-bench.mjs` 加 C14–C14e 共 7 条。构造上，语料里新增 3 道 `gold3probe*` 题：专属词只出现在 3 个不同 session 的轮里 → 三条金标必然占榜首三位 → 真 recall 1.0、旧口径 1/3。
+
+第一版 C14c 用**聚合值**判（`rNew > rOld + 0.05`），实测差只有 **0.0405** 红了：语料里单金标题占绝大多数，它们的两个口径本来就相等，把差距摊薄了。改成题目级（`--rows` 落盘后逐题核对）才稳。
+
+但真正的坑是 C14c2：它算的是「子集上手算真口径 vs 手算旧口径」，两边都是探针自己算的，**恒成立**。变异测试时它照样绿——一条永远绿的判据等于没写。于是补 C14c3：
+
+```js
+const rowsTruth = rowsArr.reduce((s, r) => s + hitsOf(r) / ((r.gold ?? []).length || 1), 0) / rowsArr.length
+ok('C14c3 逐题手算的真 recall 平均值 == total.recall@K（输出与取证同一份数据）',
+   Math.abs(rowsTruth - rNew) <= 1e-4, ...)
+```
+
+这才是抓回退的主判据：变异回旧公式时手算仍是真口径、`total` 变成旧口径，两者对不上就红。实测变异读数 `手算=0.500000 输出=0.4595 行数=74 n=74`——行数与 n 相等，说明分母没错，差别只在分子。
+
+**变异登记。** `tools/mutate-probe.mjs` 加 `M59`（`find: 'const recVal = gold.length > 0 ? hitsInK / gold.length : 0'` → `repl: 'const recVal = best >= 0 && gold.length > 0 ? 1 / gold.length : 0'`）。`--only=M59` → **RED-OK**，抓住 1 漏网 0。顺带发现 `tools/manual-tools.mjs` 里 `mutate-probe` 的说明还写着「12 个变异约 3 分钟」，实际清单已经 67 条——改成不带过期数字的说法（这是第二次数到过期账，上一次是 `probe-verbatim` 的 V7）。
+
+**边界。**
+
+1. **只动评测**：`tools/bench-locomo.mjs`、`tools/probe-locomo-bench.mjs`、`tools/mutate-probe.mjs`、`tools/manual-tools.mjs`、`docs/PLAN-SCORE.md`。引擎、`lib/`、`vendor/` 一个字节没改，检索分数与延迟逐位不变。
+2. **断言总数不变**：115 支 / 5,953 条。`probe-locomo-bench` 是手动工具（`manual-tools.mjs:86`，`smoke: true`，约 20s），不进 check-all，所以它的 34 → 37 条不影响账本。
+3. **历史读数不改写**：`PLAN-SCORE.md`、`EVAL-CLAIMS.md`、`READINGS.md` 里的 0.7429 是旧口径真实读数，保留原文；只在 `PLAN-SCORE.md:77` 那一行补更正说明与两个口径的对照。
+4. **下一步的对象变了**：`gold2+` 从「0.32 / 看起来无解」变成「0.57 / 还剩 0.43」。上一轮基于 0.3212 做的「成组召回」评估没有开工是对的——如果先开工，会去优化一个不存在的缺口。

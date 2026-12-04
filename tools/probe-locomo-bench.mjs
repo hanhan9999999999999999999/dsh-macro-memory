@@ -36,7 +36,7 @@
  * 用法：node tools/probe-locomo-bench.mjs [--verbose]
  */
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { root } from './_root.mjs'
@@ -101,6 +101,16 @@ const buildSample = (spec) => {
   push('topic1 detail1', [bySession(1)[0], bySession(1)[1] ?? bySession(1)[0]], 1)
   push('topic1 detail1', [bySession(1)[0], bySession(1)[1] ?? bySession(1)[0], bySession(1)[2] ?? bySession(1)[0]], 1)
   push('topic1 detail1', [bySession(1)[0], bySession(2)[0] ?? bySession(1)[0]], 1)
+  // **recall 口径题（0.36.1）**：3 条金标全部进榜。专属词只出现在这 3 轮里，所以它们必然
+  // 占据榜首三位 → 真 recall（进前 K 的条数 / 金标条数）= 1.0；旧口径 `best >= 0 ? 1/|gold|`
+  // 会把这题记成 1/3。两个口径在这里分叉，于是「公式被改回去」这件事有了不依赖 LoCoMo 的判据。
+  const hit3Word = `gold3probe${spec.id}`
+  const hit3Set = [1, 2, 3].map((s) => allDia.find((d) => d.session === s)).filter(Boolean)
+  hit3Set.forEach((d) => {
+    const turn = conversation[`session_${d.session}`].find((x) => x.dia_id === d.dia)
+    if (turn) turn.text = `${turn.text} ${hit3Word}`
+  })
+  if (hit3Set.length === 3) push(hit3Word, hit3Set.map((d) => d.dia), 4)
   // 一条刻意问不中的题（造 miss 桶）
   push('zzzznonexistenttoken', [bySession(1)[0]], 4)
 
@@ -190,7 +200,8 @@ try {
     }
   }
 
-  const curved = run(['--curve', `--k=${K}`, `--depth=${DEPTH}`])
+  const rowsPath = join(dir, 'rows.json')
+  const curved = run(['--curve', `--k=${K}`, `--depth=${DEPTH}`, `--rows=${rowsPath}`])
   const plain = run([`--k=${K}`, `--depth=${DEPTH}`])
 
   if (!curved || !plain) {
@@ -411,6 +422,90 @@ try {
         `depth>k=${JSON.stringify([a['1'], a['2-5'], a['6-k'], a.miss])} depth=k=${JSON.stringify([b['1'], b['2-5'], b['6-k'], b.miss])}`,
       )
     }
+  }
+
+  /* ── C14 recall 口径：命中条数必须进分子 ──────────────────────────────
+   * 0.36.0 及以前的写法是 `best >= 0 ? 1 / gold.length`：只要命中一条就记 1/|gold|，
+   * 命中几条根本没参与。于是 gold 五条命中四条也记 1/5，报出来的 recall 比 hitAny 还低，
+   * 既不是 recall（命中条数/金标条数）也不是 hitAny（0 或 1）。
+   * PLAN-SCORE.md:77 把它写成「多跳题按『任一条进池』算」，可按那个定义该记 1 ——
+   * 文档与实现一直对不上，读数（gold2+ 0.3212）也就没有可解释的含义。
+   * 语料里那 3 道「gold3probe* 金标三条全进榜」的题就是为了让两个口径分叉：
+   * 真口径记 1.0，旧口径记 1/3。公式一旦被改回去，C14c 立刻红。
+   */
+  const rNew = t[`recallAt${K}`]
+  const rOld = t[`recallOldAt${K}`]
+  ok(
+    'C14 recall@K 与旧口径都出现在 total 里',
+    typeof rNew === 'number' && typeof rOld === 'number',
+    `new=${rNew} old=${rOld}`,
+  )
+  ok(
+    'C14b 旧口径恒不高于真口径（命中条数 ≥「至少命中一条」，同除以 |gold|）',
+    typeof rNew === 'number' && typeof rOld === 'number' && rOld <= rNew + 1e-9,
+    `old=${rOld} new=${rNew}`,
+  )
+  ok(
+    'C14b2 聚合上真口径也严格更高（不含分母一致的单金标题）',
+    typeof rNew === 'number' && typeof rOld === 'number' && rNew > rOld,
+    `new=${rNew} old=${rOld}`,
+  )
+  {
+    // 逐题取证比聚合值硬：语料里那 3 道 gold3probe 题，金标三条全部落在前 K 名。
+    // 手算真 recall = 3/3 = 1.0、旧口径 = 1/3 —— 差 0.6667，比任何聚合噪声都大。
+    // 上一版这条用聚合值判（差 > 0.05），实测只有 0.0405：语料里单金标题占绝大多数，
+    // 它们的两个口径本来就相等，把差距摊薄了。所以改成题目级。
+    let rowsArr = []
+    try {
+      rowsArr = JSON.parse(readFileSync(rowsPath, 'utf8')).rows ?? []
+    } catch {
+      rowsArr = []
+    }
+    const hit3 = rowsArr.filter((r) => String(r.q).startsWith('gold3probe'))
+    const topOf = (r) => (r.ids ?? []).slice(0, K)
+    const hitsOf = (r) => (r.gold ?? []).filter((g) => topOf(r).includes(g)).length
+    const all3In = hit3.length > 0 && hit3.every((r) => (r.gold ?? []).length === 3 && hitsOf(r) === 3)
+    ok(
+      'C14c 三条金标全进榜的题逐题核对：gold=3 且前 K 名命中 3 条',
+      all3In,
+      hit3.length === 0
+        ? 'rows 里找不到 gold3probe 题（--rows 没写出来？）'
+        : hit3.map((r) => `${r.q}: gold=${(r.gold ?? []).length} 命中=${hitsOf(r)}`).join(' | '),
+    )
+    const realAvg = hit3.length ? hit3.reduce((s, r) => s + hitsOf(r) / ((r.gold ?? []).length || 1), 0) / hit3.length : 0
+    const oldAvg = hit3.length
+      ? hit3.reduce((s, r) => s + ((r.rank ?? -1) >= 0 ? 1 / ((r.gold ?? []).length || 1) : 0), 0) / hit3.length
+      : 0
+    ok(
+      'C14c2 同一批题两个口径分叉（真 1.0 vs 旧 1/3，差 > 0.6）',
+      hit3.length > 0 && realAvg - oldAvg > 0.6,
+      `真=${realAvg.toFixed(4)} 旧=${oldAvg.toFixed(4)} 差=${(realAvg - oldAvg).toFixed(4)} 题数=${hit3.length}`,
+    )
+    // C14c3：**逐题手算的值必须等于 bench 自己报出来的聚合值**。
+    // 这条才是抓「公式被改回去」的主判据：变异回 `1/|gold|` 时手算仍是真口径，
+    // 而 total 变成旧口径，两者对不上就红。上一版只算子集分叉（手算 vs 手算），
+    // 恒成立、抓不到任何变异——记在这里免得再写一次这种假判据。
+    const rowsTruth = rowsArr.length
+      ? rowsArr.reduce((s, r) => s + hitsOf(r) / ((r.gold ?? []).length || 1), 0) / rowsArr.length
+      : 0
+    ok(
+      'C14c3 逐题手算的真 recall 平均值 == total.recall@K（输出与取证同一份数据）',
+      rowsArr.length > 0 && Math.abs(rowsTruth - rNew) <= 1e-4,
+      `手算=${rowsTruth.toFixed(6)} 输出=${rNew} 行数=${rowsArr.length} n=${t.n}`,
+    )
+  }
+  ok(
+    'C14d 真口径不超过 hitAny（recall ≤ hit@K 恒成立）',
+    typeof rNew === 'number' && rNew <= (t.hitAt[String(K)] ?? 0) + 1e-9,
+    `recall=${rNew} hit@${K}=${t.hitAt[String(K)]}`,
+  )
+  {
+    const g2 = curved.byGoldCount['gold2+']
+    ok(
+      'C14e gold2+ 的真 recall 也在 [>0, hitAt] 区间内',
+      !!g2 && g2[`recallAt${K}`] > 0 && g2[`recallAt${K}`] <= g2[`hitAt${K}`] + 1e-9,
+      g2 ? `recall=${g2[`recallAt${K}`]} hit=${g2[`hitAt${K}`]} old=${g2[`recallOldAt${K}`]}` : '没有 gold2+ 档',
+    )
   }
 } finally {
   try {

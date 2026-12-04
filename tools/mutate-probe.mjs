@@ -184,6 +184,13 @@ const MUTANTS = [
     repl: "    else if (best >= 5 || best < 0) agg.firstRank['6-k'] += 1",
   },
   {
+    id: 'M59',
+    file: 'tools/bench-locomo.mjs',
+    why: 'recall 回到「命中一条就记 1/|gold|」——命中条数不进分子，多金标题的 recall 比 hitAny 还低，读不出含义（0.36.1 修掉的那个 bug）',
+    find: '    const recVal = gold.length > 0 ? hitsInK / gold.length : 0',
+    repl: '    const recVal = best >= 0 && gold.length > 0 ? 1 / gold.length : 0',
+  },
+  {
     id: 'M8',
     file: 'tools/bench-locomo.mjs',
     why: '#1 桶吞掉所有命中（首命中率虚报为 hit@K）',

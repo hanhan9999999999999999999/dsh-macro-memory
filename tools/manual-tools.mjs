@@ -86,12 +86,12 @@ export const MANUAL_TOOLS = [
     file: 'tools/probe-locomo-bench.mjs',
     smoke: true,
     args: [],
-    why: '守尺子的探针：造 3 段假对话（形状同 locomo10.json）喂 bench-locomo，断言九维读数的内部一致性。零数据集、零网络、零 LLM，约 20s，随时可跑',
+    why: '守尺子的探针：造 3 段假对话（形状同 locomo10.json）喂 bench-locomo，断言九维读数与 recall 口径的内部一致性。零数据集、零网络、零 LLM，约 20s，随时可跑',
   },
   {
     file: 'tools/mutate-probe.mjs',
     smoke: false,
-    why: '变异测试驱动器：证明 probe 的判据「改坏了会红」，不是只会绿。要改仓库里的被测文件（改完必还原），且串行跑 12 个变异约 3 分钟，不进自动冒烟；换探针或改判据后手动跑一次（--only=M1,M7 可只跑几条）',
+    why: '变异测试驱动器：证明 probe 的判据「改坏了会红」，不是只会绿。要改仓库里的被测文件（改完必还原），串行跑 67 个变异很慢，不进自动冒烟；换探针或改判据后手动跑一次（--only=M1,M59 可只跑几条）',
   },
   {
     file: 'tools/restore-live-db.mjs',
