@@ -1,10 +1,11 @@
 # 设置界面改版方案（PLAN-SETTINGS）
 
-> 状态：草案 v1 · 2026-12-04 · 对应插件 0.36.4
-> 配套原型：[`docs/proto/settings-preview.html`](proto/settings-preview.html)（单文件、零外链、46 个可编辑字段 + 4 个只读项）
+> 状态：v2 · 2026-12-04 · 对应插件 0.36.4
+> 配套原型：[`docs/proto/settings-preview.html`](proto/settings-preview.html)（单文件、零外链、46 个可编辑字段 + 4 个只读项、深/白双主题）
+> 视觉基准：macOS Sonoma 系统设置（分组卡片 + 侧栏 + 毛玻璃工具条 + 克制动效）
 > 本文只谈设置页这一屏。星图面板、注入引擎、检索算法不在范围内。
 
-**一句话**：出厂设置页是 9 组 34 项「一列到底」的 760px 表单，没有导航、没有搜索、错误会静默丢输入、也没有白色档；改版把它做成「左导航 + 右单列」的两栏面板，字段扩到 46 项（新增 12 个真实生效的宿主配置），补上白色高级风与错误反馈，并且**一个字节都不动 `vendor/` 与 `lib/client.js`**。
+**一句话**：出厂设置页是 9 组 34 项「一列到底」的 760px 表单，没有导航、没有搜索、错误会静默丢输入、也没有白色档；这一版把它做成 macOS 语汇的「左导航 + 右分组卡」面板——46 项字段（新增 12 个真实生效的宿主配置）、深色/白色两套完整 token、十类真实动效（尊重 `prefers-reduced-motion`）、错误就地反馈，并且给出落进 `vendor/` 与 `client.js` 的逐行改法。
 
 ---
 
@@ -12,464 +13,438 @@
 
 | 维度 | 现状 | 改版后 |
 | --- | --- | --- |
-| 分组 / 字段 | 9 组 34 项，单列直排 | 10 组 46 项 + 1 组只读，左导航跳转 |
-| 页宽 | `max-width:760px` | 内容区 940px 上限，左侧 252px 导航 |
+| 分组 / 字段 | 9 组 34 项，单列直排 | 10 个字段组 46 项 + 运行状态（只读）+ 危险操作，左导航跳转 |
+| 页宽 / 栏宽 | `max-width:760px` | 内容上限 820px，侧栏 236px（900–1080 收 208px） |
 | 找到某项 | 滚动 + 肉眼找 | 搜索框（`/` 聚焦）+ 导航计数徽标 |
-| 改动可见性 | 顶部一句「已保存」4s 消失 | sticky 页头常驻保存态 + 「N 项已改动」+ 行级微光 |
-| 非法输入 | 静默清空草稿，无提示 | 行内红字 + 边框高亮 + 保留用户输入 |
+| 改动可见性 | 顶部一句「已保存」4s 消失 | 吸顶页头常驻保存态 +「N 项已改动」+ 行级琥珀徽标 + 底部上浮提示条 |
+| 非法输入 | 静默清空草稿，无提示 | 行内红字 + 红边 + 浅红底，保留用户输入 |
 | 时间段 | 单个文本框，解析失败即丢 | 胶囊分段编辑器，逐段报错 |
-| 主题 | 只有宿主变量，无白色档 | 深色 / 白色高级风 / 跟随，三档 |
-| 字号 | 16 / 13 / 12 / 11 | 20 / 15 / 13 / 12 / 11（仍 5 档，标题与分节拉开层级） |
-| 危险操作 | 与普通行同权重 | 独立淡红卡片 + 二次确认 |
+| 主题 | 只有宿主变量，无白色档 | 深色 / 白色 / 跟随，三档；两套 token 都完整 |
+| 材质 | 纯色平铺 | 标题栏/侧栏/工具条毛玻璃 + 内容区不透明，三层 |
+| 动效 | 0（只有 CSS 默认值） | 10 类，120–260ms，三条曲线；`reduce` 下全关位移 |
+| 字体 | 系统默认 + 等宽 | `-apple-system` 字体栈，22 字重层级 |
+| 圆角 | 10 / 8 / 999 混用 | 只三档：控件 8 / 卡片 12 / 大卡片 16 |
+| 危险操作 | 与普通行同权重 | 独立淡红卡片 + 二次确认弹窗 |
 
-**改哪里**：`tools/patch-settings-fields.mjs`（构建期补丁，唯一合法改法）+ `lib/index.js`（新增配置键与 schema）。**不改哪里**：`vendor/**`、`lib/client.js`（产物）、`tools/check-client-bundle.mjs` 的 11 条断言。
+**改哪里**：`tools/patch-settings-fields.mjs`（构建期补丁，唯一合法改法）+ `lib/index.js`（新增配置键与 schema）+ `vendor/meow-memory/lib/client.js` 的 `CSS2` 样式块。**不改哪里**：`vendor/**` 的其余文件、`lib/client.js`（构建产物）、`tools/check-client-bundle.mjs` 的 11 条断言。
 
 ---
 
-## 1. 现状盘点
+## 1. 设计目标：macOS 语汇的六条硬要求
 
-### 1.1 构建链：面板代码是三条流拼出来的
+| # | 要求 | 落地判据（可检验） |
+| --- | --- | --- |
+| 1 | 系统语汇 | 字体栈以 `-apple-system,"SF Pro Text","SF Pro Display"` 开头；圆角只有 8/12/16 三档；分组卡 + 发丝分隔线；38px 轻量标题栏含三颗交通灯；控件高 26px、导航项 28px |
+| 2 | 材质分层 | 标题栏/侧栏/工具条 `backdrop-filter: saturate(180%) blur(20px)` + 半透明底；内容区与卡片不透明；阴影最多两级 |
+| 3 | 动效 | 10 类动效全部可触发，时长与曲线见 §4 表；不用 `display:none` 做折叠 |
+| 4 | 克制 | 单一强调色（深 `#0A84FF` / 浅 `#007AFF`）；成功/警告/危险只出现在语义位置；无渐变、无发光、无彩色图标；8px 网格 |
+| 5 | 真做进原型 | 单 HTML、零外链、`<style>` 1 + `<script>` 1、双主题持久化到 `localStorage['macro-memory-theme']`、`?theme=dark\|light\|auto` 可强制 |
+| 6 | 自证 | §4 动效清单表 + §8 验收读数 + §6 真实代码落点（带行号） |
+
+### 1.1 为什么是「macOS 设置」而不是「Web 后台」
+
+- macOS 设置的信息密度靠**行**而不是卡片网格：一行一个设置，右侧控件固定宽度右对齐，扫读成本最低；46 个字段正好是这种形态。
+- 系统设置的层级只靠**材质 + 发丝线**，不靠投影和描边；投影一多就变成 Web 后台。
+- 动效只服务于「状态变化」（开关、分段、折叠、保存），不做入场动画和装饰性位移——这是 Apple HIG 的「motion as feedback」。
+- 白色档不是深色反相：内容纯白、侧栏 `#F2F2F7`、分隔线 `rgba(60,60,67,.10)`，用线和底差代替阴影。
+
+---
+
+## 2. 现状盘点与问题清单
+
+### 2.1 出厂形态（实测）
+
+| 项 | 读数 | 来源 |
+| --- | --- | --- |
+| 设置页容器 | `.meowmm_set_page`，`max-width:760px`，纵向 `gap:10px` | `vendor/meow-memory/lib/client.js:2023` |
+| 分组数 | 9 组 | 页面「基础 / 检索与注入 / 星图邻域 / 精排与融合 / 反思与合并 / 合并任务模型 / 空闲整理 / 回复与目录 / 目录与迁移」 |
+| 字段数 | 34 项 = vendor 19 + 补丁 15 | `tools/patch-settings-fields.mjs:29-52` 的 `NEW_FIELDS`：8 inject + 6 neighbor + 1 reply |
+| 设置页 CSS | `var CSS2`，约 2,973 字符，34 个 `.meowmm_set_*` 选择器 | `client.js:2022` |
+| CSS 注入 | `<style data-plugin-css="meow-memory-settings-css">` | `client.js:2021`、`2546-2556` |
+| 挂载点 | `ctx.slots.inject("settings.section", …)` | `client.js:2589` |
+| 宿主可读键 | 24 个 = 已暴露 8 + 待暴露 12 + 无读取点 4 | 见 §5.3 |
+
+### 2.2 十四个问题（按影响排序）
+
+1. **没有导航**：34 项塞进一列，滚动 3 屏才能找到「目录与迁移」；扩到 46 项后更严重。
+2. **没有搜索**：键名 `inject.hitTopK` 与中文标签都在页面上，但只能肉眼找。
+3. **没有白色档**：只有 `var(--dsw-alias-*)`，白色宿主下卡片与背景糊在一起。
+4. **错误静默**：数字越界时输入框被清回旧值，用户不知道自己填错了。
+5. **时间段是单文本框**：`09:00-12:00,13:00-18:00` 解析失败即丢，没有逐段提示。
+6. **改动不可见**：只有顶部「已保存」4 秒；不知道改了哪几项、能不能撤销。
+7. **保存态不常驻**：滚动离开页头后，不知道当前是否已落盘。
+8. **危险操作与普通行同权重**：清空本库、迁移目录混在列表里，误触成本高。
+9. **缺少依赖态**：子开关在父开关关闭时仍可点，点了不生效也没有原因说明。
+10. **没有折叠说明区**：设计依据、token、状态规范只能写在文档里，评审时要两处对照。
+11. **单位与精度不统一**：`0.6`、`0.35`、`320` 混排，没有等宽对齐，扫读困难。
+12. **焦点环缺失**：键盘 Tab 到控件只有浏览器默认描边，与深色底对比不足。
+13. **中文排版**：正文 13px、hint 12px，行高 1.5，密而不断行；长 hint 会顶到控件。
+14. **无 reduced-motion 处理**：一旦加动效，前庭敏感用户没有退出开关。
+
+---
+
+## 3. 视觉系统
+
+### 3.1 Token：共享尺度（两档一致）
+
+| Token | 值 | 用途 |
+| --- | --- | --- |
+| `--s1`…`--s8` | 4 / 8 / 12 / 16 / 20 / 24 / 32 / 40 | 8px 网格 |
+| `--r-sm` | 8px | 输入框、按钮、键名胶囊 |
+| `--r-md` / `--r-lg` | 12px / 12px | 分组卡、面板 |
+| `--r-xl` | 16px | 弹窗 |
+| `--r-pill` | 999px | 开关、徽标、保存条 |
+| `--fs-11/12/13/15/20` | 11 / 12 / 13 / 15 / 20px | 辅助 / 正文 / 字段名 / 小标题 / 页面标题 |
+| `--lh` | 1.55 | 正文行高 |
+| `--dur-1/2/3/4` | 120 / 180 / 220 / 260ms | hover / 分组淡入 / 开关与分段 / 折叠 |
+| `--ease-out` | `cubic-bezier(.22,.61,.36,1)` | 位移与淡入 |
+| `--ease-io` | `cubic-bezier(.4,0,.2,1)` | 颜色过渡 |
+| `--spring` | `cubic-bezier(.34,1.56,.64,1)` | 滑块、胶囊、按钮回弹 |
+| `--side-w` | 236px（900–1080 收 208px） | 侧栏 |
+| `--max-w` | 820px | 内容上限 |
+| `--bar-h` | 38px | 标题栏 |
+
+### 3.2 Token：颜色双列
+
+| Token | 深色（默认） | 白色 | 用途 |
+| --- | --- | --- | --- |
+| `--bg` | `#1c1c1e` | `#ffffff` | 内容底 |
+| `--bg-2` | `#2c2c2e` | `#f2f2f7` | 分段轨道、次级底 |
+| `--side-bg` | `rgba(44,44,46,.72)` | `rgba(242,242,247,.78)` | 侧栏（毛玻璃） |
+| `--head-bg` | `rgba(28,28,30,.72)` | `rgba(255,255,255,.78)` | 吸顶页头（毛玻璃） |
+| `--titlebar` | `rgba(44,44,46,.86)` | `rgba(246,246,248,.90)` | 标题栏（毛玻璃） |
+| `--panel` | `#2c2c2e` | `#ffffff` | 卡片 |
+| `--panel-2` | `#3a3a3c` | `#f7f7fa` | 行 hover、表头 |
+| `--panel-3` | `#48484a` | `#e5e5ea` | 开关轨道（关） |
+| `--control-bg` | `rgba(255,255,255,.06)` | `#ffffff` | 输入框底 |
+| `--line` | `rgba(255,255,255,.09)` | `rgba(60,60,67,.10)` | 发丝分隔线 |
+| `--line-2` | `rgba(255,255,255,.18)` | `rgba(60,60,67,.18)` | 控件边框 |
+| `--tx` | `#f2f2f7` | `#1c1c1e` | 主文字 |
+| `--tx-2` | `#c7c7cc` | `#3a3a3c` | 正文 |
+| `--tx-3` | `#8e8e93` | `#8e8e93` | hint、单位、禁用 |
+| `--accent` | `#0a84ff` | `#007aff` | 唯一强调色 |
+| `--accent-2` | `#409cff` | `#0063ce` | 强调色 hover |
+| `--accent-weak` | `rgba(10,132,255,.16)` | `rgba(0,122,255,.10)` | 选中底 |
+| `--accent-line` | `rgba(10,132,255,.45)` | `rgba(0,122,255,.35)` | 选中边 |
+| `--on-accent` | `#ffffff` | `#ffffff` | 强调底上的字 |
+| `--warn` | `#ff9f0a` | `#b45309` | 已改动 |
+| `--warn-weak` | `rgba(255,159,10,.15)` | `rgba(255,149,0,.12)` | 徽标底 |
+| `--warn-line` | `rgba(255,159,10,.34)` | `rgba(255,149,0,.32)` | 徽标边 |
+| `--danger` | `#ff453a` | `#d70015` | 危险、错误 |
+| `--danger-weak` | `rgba(255,69,58,.14)` | `rgba(255,59,48,.08)` | 危险卡底 |
+| `--danger-line` | `rgba(255,69,58,.34)` | `rgba(255,59,48,.26)` | 危险卡边 |
+| `--ok` | `#30d158` | `#248a3d` | 已保存、正常 |
+| `--ok-weak` | `rgba(48,209,88,.15)` | `rgba(52,199,89,.12)` | 状态点光晕 |
+| `--ring` | `rgba(10,132,255,.35)` | `rgba(0,122,255,.28)` | 焦点环 |
+| `--shadow-1` | `0 1px 2px rgba(0,0,0,.35)` | `0 1px 2px rgba(0,0,0,.05)` | 一级阴影 |
+| `--shadow-2` | `0 18px 44px -16px rgba(0,0,0,.72)` | `0 18px 40px -18px rgba(0,0,0,.28)` | 弹窗（唯一二级） |
+| `--knob` | `#ffffff` | `#ffffff` | 开关滑块 |
+| `--sel-arrow` | `#a1a1a6` | `#8e8e93` | 下拉箭头 |
+| `--seg-bg` | `rgba(255,255,255,.08)` | `rgba(120,120,128,.12)` | 分段轨道 |
+| `--seg-thumb` | `#636366` | `#ffffff` | 分段选中胶囊 |
+| `--row-hover` | `rgba(255,255,255,.035)` | `rgba(0,0,0,.025)` | 行 hover |
+| `--window-line` | `rgba(255,255,255,.10)` | `rgba(0,0,0,.10)` | 弹窗/浮层边 |
+| `--tl-close/min/max` | `#ff5f57` / `#febc2e` / `#28c840` | 同左 | 交通灯（两档一致） |
+
+**对比度**：两档正文 `--tx` 对 `--panel` ≥ 7:1；`--tx-3` ≥ 4.5:1；`--accent` 上的白字深档 3.6:1（大字/粗体场景），白色档 4.6:1。白色档的 `--warn` 从 `#ff9f0a` 压到 `#b45309`，就是为了在纯白底上过 AA。
+
+### 3.3 三层材质
 
 ```
-vendor/meow-memory/lib/client.js  ──┐
-vendor/dsh-memory-nebula/lib/client.js ──┼─► build.mjs（纯文本拼接）─► lib/client.js（产物）
-tools/patch-settings-fields.mjs  ──┘                                  190,368 B
+┌ 标题栏 38px   var(--titlebar) + blur(20) saturate(180%)   ← 固定，不随内容滚
+├ 侧栏 236px    var(--side-bg)  + blur(20) saturate(180%)   ← 固定，独立滚动
+├ 页头 sticky   var(--head-bg)  + blur(20) saturate(180%)   ← 吸顶
+└ 内容区        var(--bg) 不透明 + var(--panel) 卡片          ← 唯一实底
 ```
 
-四条硬事实（改动前必须记住）：
+- 毛玻璃只用在「内容会从下面经过」的三个面，卡片与弹窗面板一律不透明——半透明叠半透明会把对比度拖死。
+- 滚动边缘用 `mask-image` 做 14px（上）/16px（下）渐隐，到顶/到底自动取消（`.main.at-top` / `.main.at-bottom`）。
+- 阴影只有两级：`--shadow-1` 给分段胶囊与滑块，`--shadow-2` 只给弹窗。
 
-1. `lib/client.js` 是**产物**，190,368 B，直接改会在下次 `npm run build` 时消失，且 `probe-settings` S0 会报「vendor bundle 被手改」。
-2. `build.mjs:70` 调 `applySettingsFields(meow)`，真正往面板里塞字段、塞文案、塞样式的是 `tools/patch-settings-fields.mjs`（30,210 B，396 行）。**所有 UI 改动都在这里做**。
-3. 该脚本是**锚点式**的：每处 `replace` 都断言「命中次数必须恰好为 1」，少一处或多一处直接抛错终止构建。所以新增补丁也必须自带唯一性断言，不许模糊匹配。
-4. `vendor/VENDOR.json` 记录 vendor 三个文件的哈希；改 vendor 会同时踩 S0 的哈希断言。
+### 3.4 排版与密度
 
-### 1.2 面板组件结构（行号指 `vendor/meow-memory/lib/client.js`）
-
-| 区域 | 行号 | 说明 |
-| --- | --- | --- |
-| `resolveSettingsNs(probe)` | 1996 | 猜设置命名空间 |
-| `bindSettingsScope(scope, order)` | 2006 | `scope.bind({namespace})`，候选 `macro-memory → dsh-macro-memory → meow-memory` |
-| `CSS_ID2` / `CSS2` | 2021 / 2022–2054 | 33 行样式，全部 `.meowmm_set_*` 前缀 |
-| `FIELDS` | 2056–2111 | 出厂 7 组 19 项 |
-| `parseSuppressWindows` / `serialize` | 2116–2130 | 正则 `^(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})$`，分隔 `[,，]` |
-| `fieldValue` / `inUserLayer` / `draftKey` / `jsonEqual` | 2133–2150 | 值解析与草稿键 |
-| `MemorySettingsSection(props)` | 2162–2488 | 组件本体，327 行 |
-| `apply2` / `reset` | 2185 / 2229 | 写入 + 「落盘」二次校验（立即比一次、300ms 后再比一次） |
-| `softService` / `probeMutationRejection` | 2489 / 2498 | 服务探测 |
-| `injectSettingsCss()` | 2539–2549 | **`tag.textContent = CSS2;`（:2548）是唯一注入点** |
-| `applySettingsPage(ctx, opts)` | 2550–2601 | 注册 `settings.section` 槽位，`order:35` |
-
-渲染结构（:2467–2487）：`div.meowmm_set_page` → 标题 → 说明 → 可选只读横幅 → saved 文本 → error → 9 个 `div.meowmm_set_card`（每组一张卡，卡内 group 标题 + 字段行）。**没有导航、没有锚点、没有折叠、没有搜索、没有 sticky、没有分区序号。**
-
-### 1.3 字段清单：9 组 34 项
-
-出厂 `FIELDS` 19 项 + 补丁新增 15 项 = **34 项**（补丁 `NEW_FIELDS` 位于 `tools/patch-settings-fields.mjs:29-52`）。
-
-| 组 | 项数 | 字段 | 来源 |
+| 元素 | 字号 | 行高 | 间距 |
 | --- | --- | --- | --- |
-| base 基础 | 1 | `enabled` | vendor |
-| inject 检索与注入 | 11 | `hitTopK` `titleMax` `injectMaxChars` / `injectFloor` `injectQuestionFloor` `injectBodyMax` `injectSessionBudget` `injectRepeatSim` `injectMarginRatio` `injectReinjectTurns` `injectTurnMaxChars` | 3 vendor + 8 补丁 |
-| neighbor 星图邻域 | 6 | `neighborInject` `neighborMax` `neighborChars` `neighborMinScore` `neighborSuspectTurns` `neighborSoloEdge` | 补丁 |
-| reflect 反思与合并 | 2 | `reflect` `reflectTurns` | vendor |
-| delegate 合并任务模型 | 2 | `model`（`sub:'delegate'`）`effort`（`sub:'delegate'`） | vendor |
-| dream 空闲整理 | 7 | `enabled`(sub) `idleMinutes` `suppressWindows` `suppressLeadMinutes` `checkMinutes` `timeZone` `rulesReviewDays` | vendor |
-| language 语言 | 1 | `promptLang` | vendor |
-| storage 目录与迁移 | 3 | `projectDir` `homeDir`（`type:'homeDir'`）`autoMigrate` | vendor |
-| reply 回复与目录 | 1 | `projectMaxChars` | 补丁 |
+| 页面标题 | 20px / 600 | 1.3 | 页头下 12px |
+| 分组名 | 13px / 600 | 1.4 | 卡片头 12px 16px 8px |
+| 分组说明 | 12px | 1.55 | 同上，`--tx-3` |
+| 字段名 | 13px / 500 | 1.4 | 行上下 10px |
+| hint / 键名 | 12px / 11px | 1.55 | 字段名下一行 |
+| 数值 | 12px `tabular-nums` | 1.4 | 右对齐，宽 96–120px |
+| 单位 | 11px | 1 | 输入框右侧 6px |
 
-补丁默认值（`DEFAULTS_BLOCK` :283-307）：`injectFloor 0.35`、`injectQuestionFloor 0.6`、`injectBodyMax 240`、`injectSessionBudget 0`、`injectRepeatSim 0.25`、`injectMarginRatio 0.2`、`injectReinjectTurns 12`、`injectTurnMaxChars 0`、`neighborInject true`、`neighborMax 4`、`neighborChars 420`、`neighborMinScore 0.35`、`neighborSuspectTurns 3`、`neighborSoloEdge 0.55`、`projectMaxChars 3000`。
+- 字段行 `padding:10px 16px`；控件高 26px；导航项 28px——比 Web 后台紧一档，接近系统设置。
+- 键名一律等宽 `--mono`，做成可点胶囊：点一下复制 `data-copy`，给 toast 反馈。
 
-### 1.4 样式现状（`CSS2`，33 行）
+### 3.5 状态规范
 
-- **0 个 `@media`**：760px 一行排到底，窄屏靠字段名自然换行。
-- **0 个 `:focus` / `:focus-visible`**：键盘用户看不到焦点。
-- **0 个 `transition`**：所有状态是硬切。
-- 字号只有 **4 档**：16 / 13 / 12 / 11。
-- **4 个硬编码强调色**：`#f59e0b`（override 徽标）、`#60a5fa`（prefill 徽标）、`#f43f5e`（错误）、`#34d399`（已保存）——不跟宿主主题走，白色底上 `#34d399` 对比度不足。
-- 卡片背景用 `color-mix(in srgb, currentColor 3%, transparent)`：深色底靠「提亮」、浅色底靠「压暗」，**没有真正的白色档 token**。
-
-### 1.5 宿主配置面：24 个键
-
-`lib/index.js:57` `MACRO_DEFAULTS` 定义 24 个真实配置键，`MACRO_KEYS`（:194）是白名单，`Config`（:259）是 zod schema，`resolveConfig`（:328）语义为「嵌套段铺底、根键覆盖」。
-
-| 类别 | 键 | 结论 |
+| 状态 | 视觉 | 实现 |
 | --- | --- | --- |
-| 已上面板（8） | `neighborInject` `neighborMax` `neighborChars` `neighborMinScore` `neighborSuspectTurns` `neighborSoloEdge` `injectTurnMaxChars` `projectMaxChars` | 本轮只做视觉与分组归类 |
-| 待暴露（12） | `compatAliases` `guideMaxChars` `multiQuery` `consolidate` `autoSupersede` `topicPages` `rerank` `rerankWeight` `rerankCjkWeight` `rerankCjkPool` `rerankPool` `rerankCjkModelDir` | **进 §4 扩容清单** |
-| 无读取点（4） | `toolWaitMs` `flushThrottleMs` `salienceHint` `evidenceCount` | 在 `lib/` 内只剩「默认值 / 白名单 / schema」三处声明，grep 不到任何读取点，**不暴露**（见 D5） |
-
-### 1.6 判据工具现状
-
-| 工具 | 断言内容 | 与本方案的关系 |
-| --- | --- | --- |
-| `tools/probe-settings.mjs`（13,706 B） | S0–S6，逐条扫描 `lib/client.js` **文本**：字段在不在、类型对不对、分组顺序、三语文案、schema 白名单、写入是否真透传 | 改面板必须让它继续全绿；新增字段要补对应断言 |
-| `tools/check-client-bundle.mjs`（2,598 B） | 11 条：`__macroGuarded` 位置、3 处 `load`、3 个注册 id、组合层 require 两个子模块、`SETTINGS_NS_CANDIDATES` 仍在、无未替换原 id | **红线**：破坏任何一条即产物非法 |
-| `tools/probe-toolsize.mjs` | 工具 schema 体积（`BUDGET_BYTES 26700`、`memory_search 9400`） | 与设置页无关，仅提醒别顺手改工具描述 |
+| hover | 行底 `--row-hover` 120ms；导航图标上抬 1px | `.row{transition:background var(--dur-1) linear}`，`.nav-b:hover svg{transform:translateY(-1px)}` |
+| focus | `--accent` 边 + 3px `--ring`，仅键盘可见 | `:focus-visible` |
+| 禁用 | 整行 `opacity:.55`，右侧写依赖原因 | `.row.is-off` |
+| 错误 | 红边 + `--danger-weak` 底 + 行下红字 | `.r-err[role=alert]`，输入值保留 |
+| 已改动 | 琥珀徽标 + 导航计数 | `.badge.chg`，非 `hidden` |
+| 保存中 | 页头圆点 `busy` +「保存中…」 | `markSaved()` 320ms |
+| 已保存 | 绿点 +「已保存 · HH:MM:SS」+ 底部上浮条 1.8s | `showSavebar()` |
 
 ---
 
-## 2. 问题清单
+## 4. 动效清单（10 类，原型实测）
 
-按「用户能感知 + 有代码证据」筛选，14 条。处置列里「本轮」= 本次原型已体现、「落地」= 写进 §5 实施步骤。
+| # | 元素 | 触发 | 时长 | 曲线 | 具体位移/变化 | `prefers-reduced-motion: reduce` |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 分组卡 `.group` | 点导航跳转 | 180ms | `--ease-out` | `opacity 0→1`，`translateY(8px→0)` | 动画关闭，直接显示 |
+| 2 | 开关滑块 `.sw .knob` | 点开关 | 220ms | `--spring` | `translateX(0→13px)`；轨道颜色同步 220ms `--ease-io` | 位移取消，只换色 |
+| 3 | 分段胶囊 `.seg-thumb` | 切主题 | 220ms / 180ms | `--spring` / `--ease-out` | `translateX` + `width` 跟随选中项 | 位移取消，瞬时到位 |
+| 4 | 行 hover `.row` | 鼠标进入 | 120ms | `linear` | 背景 `--row-hover` 淡入 | 保留（颜色过渡不算位移） |
+| 5 | 导航图标 `.nav-b svg` | hover | 180ms | `--ease-out` | `translateY(-1px)` | 取消位移 |
+| 6 | 按钮 `.btn` | 按下 | 220ms | `--spring` | `scale(.97)`，抬起回弹 | 取消缩放 |
+| 7 | 折叠面板 `.acc-body` | 点「设计说明」 | 260ms / 180ms | `--ease-out` / `linear` | `grid-template-rows 0fr→1fr` + `opacity`；箭头旋转 45° 用 `--spring` | 过渡关闭，直接展开 |
+| 8 | 内容边缘 `.main` | 滚动 | 即时 | — | `mask-image` 上下渐隐 14/16px，到顶/到底归零 | `mask-image:none` |
+| 9 | 保存条 `.savebar` | 保存成功 | 220ms | `--spring` | `translate(-50%,10px)→(-50%,0)` + `scale(.98→1)`，1.8s 后落下 | 只淡入淡出，不上浮 |
+| 10 | 弹窗 `.modal-wrap` / `.modal` | 打开 | 180ms / 220ms | `--ease-out` / `--spring` | 遮罩淡入 + 面板 `translateY(8px) scale(.97)→1` | 直接显示 |
 
-| # | 现象 | 证据 | 影响 | 处置 |
-| --- | --- | --- | --- | --- |
-| P1 | 34 项一列到底，无导航无锚点 | 渲染结构 `:2467-2487`，无 nav 元素 | 找「静默时间段」要滚 3000px，不知道自己在哪一组 | 本轮：左导航 + 当前组高亮 + 计数徽标 |
-| P2 | 无搜索 | 全组件无 input 过滤逻辑 | 记得键名但记不住分组时只能硬找 | 本轮：搜索框，匹配字段名/hint/键名，`/` 聚焦 |
-| P3 | 「已保存」提示固定在页面顶部 | `:2481` saved 文本在卡片之前 | 滚到底改开关，看不到是否保存成功 | 落地：sticky 页头常驻保存态 + 行级 1.2s 微光 |
-| P4 | 默认态每行都挂「Default」徽标 | `:2458` 每字段常驻徽标 | 34 个蓝标签 = 纯噪声，真改动反而看不出 | 本轮：只在「已改动」时显示 amber 徽标 |
-| P5 | 数字非法输入静默丢 | `:2375-2383` 空串/非有限数/未变一律 `clearDraft`，无错误态 | 用户以为改成功，实际被丢弃 | 本轮：行内红字「不能大于 10」+ 边框高亮 + 保留输入 |
-| P6 | 时间段解析失败静默丢 | `:2394-2400` `setSuppressText(null)` 后直接 return | 输入消失且红字同时消失，最恶劣的一种 | 本轮：胶囊分段编辑器，逐段报错（格式/越界/倒序/重叠） |
-| P7 | 库根目录「自定义」radio 是死控件 | `:2330-2331` `onChange: () => {}` | 点它没反应，只有点输入框才生效 | 本轮：点 radio 即聚焦输入框；落地修 `onChange` |
-| P8 | 页宽锁死 760px | `.meowmm_set_page{max-width:760px}` | 宽屏右侧大片留白，控件与说明挤在一起 | 本轮：940px + 两栏 |
-| P9 | 无 focus-visible、无 transition | CSS2 里 0 处 | 键盘不可见焦点；状态硬切显廉价 | 本轮：`--ring` 焦点环 + 160ms 过渡 |
-| P10 | 4 个硬编码色不跟主题 | `#f59e0b` `#60a5fa` `#f43f5e` `#34d399` | 白色底上对比度不足，且与宿主主题割裂 | 本轮：语义色 token 化（warn/danger/ok） |
-| P11 | 没有白色档 | 全靠 `color-mix` 提亮/压暗 | 浅色宿主下卡片几乎消失 | 本轮：完整白档 token（§3.1） |
-| P12 | 分组无说明，hint 与字段名同权重 | 每行 label 13px、hint 12px，无 group blurb | 34 项平铺，用户不知道哪组更值得调 | 本轮：每组一句 blurb + 二级标题 15px |
-| P13 | 无「已改动 N 项」汇总，无批量恢复 | 只有单行「恢复默认」 | 试完一轮旋钮后无法一键回到出厂 | 本轮：页头计数 + 「全部恢复默认」+ 二次确认 |
-| P14 | 危险操作与普通设置同权重 | 无危险区概念 | 迁移目录 / 清空库混在表单里，误触代价高 | 本轮：独立淡红卡片 + 命令式确认弹窗 |
+**实测（`--dump-dom` + 注入断言，33 项全过）**：点导航后目标卡在 240ms 内带 `.enter`；开关 `aria-checked` 翻转且「已改动」计数 +1；分段胶囊 `translateX(1px→43px)`；折叠面板 `aria-expanded` 与 `.open` 同步、`acc-body` 高度从 0 到内容高；保存条 `.on` 出现且 1.8s 后消失；`--head-h` 实测 81px；`.main.at-top` 在滚动 400px 后取消。
+
+**两个已知的截图伪影（不是缺陷）**：
+- headless `--virtual-time-budget` 会冻结 CSS transition 的动画时钟：主题切换时带 `background` 过渡的 `.inp` / `.sel select` 会停在深色旧值，看起来像「白色档输入框发黑」。诊断脚本读到 `--bg-2=#f1f1ee` 但 `backgroundColor=rgb(18,22,29)`，`document.styleSheets` 只有一条 `.inp{background:var(--bg-2)}`，排除层叠问题。截图副本注入 `*{transition:none!important}` 后像素正常。**真实浏览器不受影响**。
+- 同理，折叠面板在 virtual-time 下高度停在 0；用无过渡副本测终态即为内容高。
 
 ---
 
-## 3. 视觉方案
+## 5. 信息架构与字段扩容
 
-### 3.0 五条原则
+### 5.1 导航（12 组）
 
-1. **一屏一事**：左导航负责「去哪」，右列负责「改什么」，页头负责「改没改成」。三者不抢。
-2. **默认安静，改动出声**：出厂态只有文字与发丝线；只有「已改动 / 新增 / 只读」三种徽标会亮。
-3. **控件右对齐、说明左对齐**：眼睛沿左侧一列扫标签，右手在固定 x 位置操作，不用来回找。
-4. **错误在行内，不在页顶**：错误的距离必须等于出错控件的距离。
-5. **不用颜色代替层级**：层级靠字号、字重、留白与线，颜色只表达语义（warn / danger / ok）。
-
-### 3.1 主题系统：深色 + 白色高级风
-
-三档：`深色` / `白色` / `跟随`，默认 **跟随**（理由见 D3）。切换控件在页头右上角，三格 segmented，存 `localStorage['macro-memory-theme']`。
-
-**白色不是反色**，六条规矩：
-
-1. 底色不用纯白，用**近白暖灰** `#f6f6f4`；卡片才是纯白 `#ffffff`，靠 1px 发丝线浮起来。
-2. 白色档**取消投影**（`--shadow:none`），只用分割线表达层次；投影只留给弹窗与 toast。
-3. 强调色**克制**：深板岩蓝 `#2e4b73`，只出现在开关开启态、焦点环、当前导航条、链接。
-4. 语义色降饱和：warn `#8a6520`、danger `#a3453b`、ok `#2c7561`，都用低透明度底（7–9%）而不是实色块。
-5. 圆角只留一档主值 **12px**（卡片），控件 6px、弹窗 16px、徽标 999px。
-6. 字号只留 4 档主用（20 / 15 / 13 / 12）+ 1 档辅助（11），不新增中间档。
-
-**双列 token 表**（落地即照抄；星图面板复用本表，不另立一套）
-
-| Token | 用途 | 深色 | 白色高级风 |
+| 组 | id | 行数 | 说明 |
 | --- | --- | --- | --- |
-| `--bg` | 页面底 | `#0e1116` | `#f6f6f4` |
-| `--bg-2` | 侧栏 / 输入框底 | `#12161d` | `#f1f1ee` |
-| `--panel` | 卡片面 | `#171c24` | `#ffffff` |
-| `--panel-2` | 卡片内二级面 | `#1c222b` | `#f7f7f4` |
-| `--panel-3` | 胶囊 / 键名 chip | `#212933` | `#edede8` |
-| `--line` | 分割线 / 卡片边 | `#262e39` | `#e8e7e2` |
-| `--line-2` | 控件边 / hover 边 | `#333d4b` | `#d6d5cf` |
-| `--tx` | 主文字 | `#e8ecf3` | `#15171a` |
-| `--tx-2` | 次文字 / 值 | `#a6b0bf` | `#4b5058` |
-| `--tx-3` | 说明 / 占位符 | `#79838f` | `#6e7278` |
-| `--accent` | 强调 / 开关开启 | `#6ea8fe` | `#2e4b73` |
-| `--accent-2` | 强调 hover | `#8fbaff` | `#243c5d` |
-| `--accent-weak` | 强调底（选中行） | `rgba(110,168,254,.13)` | `rgba(46,75,115,.07)` |
-| `--accent-line` | 强调边 / 导航条 | `rgba(110,168,254,.42)` | `rgba(46,75,115,.30)` |
-| `--warn` | 已改动 | `#d8a44e` | `#8a6520` |
-| `--warn-weak` | 已改动底 | `rgba(216,164,78,.13)` | `rgba(138,101,32,.09)` |
-| `--warn-line` | 已改动边 | `rgba(216,164,78,.34)` | `rgba(138,101,32,.26)` |
-| `--danger` | 错误 / 危险 | `#e27a72` | `#a3453b` |
-| `--danger-weak` | 错误底 | `rgba(226,122,114,.12)` | `rgba(163,69,59,.07)` |
-| `--danger-line` | 错误边 | `rgba(226,122,114,.38)` | `rgba(163,69,59,.26)` |
-| `--ok` | 已保存 | `#5cbfa0` | `#2c7561` |
-| `--ok-weak` | 已保存底 | `rgba(92,191,160,.13)` | `rgba(44,117,97,.09)` |
-| `--ring` | 焦点环 | `rgba(110,168,254,.30)` | `rgba(46,75,115,.16)` |
-| `--shadow` | 卡片投影 | `0 1px 2px rgba(0,0,0,.30), 0 12px 32px -16px rgba(0,0,0,.72)` | `none` |
-| `--shadow-pop` | 弹窗 / toast | `0 24px 64px -20px rgba(0,0,0,.72)` | `0 16px 40px -22px rgba(20,22,26,.30)` |
-| `--seg-shadow` | segmented 底 | `0 1px 2px rgba(0,0,0,.20)` | `0 0 0 1px var(--line-2)` |
-| `--head-bg` | sticky 页头底 | `rgba(14,17,22,.82)` | `rgba(246,246,244,.90)` |
-| `--row-hover` | 行 hover | `rgba(255,255,255,.022)` | `rgba(20,22,26,.020)` |
-| `--knob` | 开关圆钮 | `#0e1116` | `#ffffff` |
-| `--sel-arrow` | 下拉箭头 | `#8a94a2` | `#7e838a` |
+| 基础 | `g-base` | 3 | 总开关、兼容旧工具名、主题页面索引 |
+| 检索与注入 | `g-inject` | 12 | 命中条数/标题字数/块上限/分阈/问句系数/正文与会话预算/重复阈值/重注入/每轮上限/多查询 |
+| 星图邻域 | `g-neighbor` | 6 | 邻域开关、条数、字数上限、强度门槛、错边观察轮数、单条边缘阈值 |
+| 精排与融合 | `g-rerank` | 6 | 交叉精排开关、融合权重、候选池、中文融合权重、中文候选池、中文模型目录 |
+| 反思与合并 | `g-reflect` | 4 | 自动反思、反思间隔、合并任务模型、冲突自动取代 |
+| 合并任务模型 | `g-delegate` | 2 | 任务模型 id（留空跟随会话）、推理强度 |
+| 空闲整理 | `g-dream` | 7 | 整理开关、空闲判定、静默时间段、静默前保护、检查间隔、时区、准则复查周期 |
+| 回复与目录 | `g-reply` | 2 | 目录视图上限、指南文本预算 |
+| 语言 | `g-language` | 1 | 提示词语言 |
+| 目录与迁移 | `g-storage` | 3 | 项目记忆目录、库根目录预设、自动迁移旧目录 |
+| 运行状态（只读） | `g-runtime` | 4 行 | 库位置、条目数、星图边数、版本 |
+| 危险操作 | `g-danger` | 0 行 | 迁移、清空本库两个按钮（二次确认） |
 
-两档都必须显式声明 `color-scheme`（`dark` / `light`），否则原生下拉、滚动条、复选框会按系统主题渲染，在反向主题里穿帮。
+> 页脚口径：**46 个可编辑字段 + 4 个只读项 / 12 个导航组**。导航计数徽标只统计「已改动」的字段，不统计只读行。
 
-**切换开关落点**：`applySettingsPage` 注册的是 `settings.section` 槽位，面板本身没有全局页头。落地时首选**读宿主主题**（跟随 DSH 自己的主题属性/`prefers-color-scheme`），三档控件只覆盖「本面板」；即：`auto` = 跟随宿主，`dark`/`light` = 强制。这样不新增配置键、不碰 schema（见 D3）。
+### 5.2 46 = 34 + 12
 
-### 3.2 度量阶
+- 出厂 34 项：vendor 19 + 补丁 15（`tools/patch-settings-fields.mjs:29-52`，8 inject + 6 neighbor + 1 reply）。
+- 新增 12 项全部是宿主已读、但面板没暴露的键，逐键读取行号：
 
-| 类别 | 值 |
-| --- | --- |
-| 间距 | 4 / 8 / 12 / 16 / 20 / 24 / 32 / 40（`--s1`–`--s8`） |
-| 圆角 | 6 控件 / 8 小卡 / 12 主卡 / 16 弹窗 / 999 徽标与开关 |
-| 字号 | 20（页标题 600）/ 15（分组标题 600）/ 13（字段名 500、输入值 400）/ 12（hint、副标题）/ 11（徽标、单位、键名） |
-| 行高 | 1.6（说明）/ 1.35（标题） |
-| 宽度 | 侧栏 252 / 内容 940 / 数字输入 132 / 文本输入 300 / 下拉 178 |
-| 动效 | 160ms `cubic-bezier(.2,.7,.3,1)`，只用于颜色与位移，不做缩放 |
-| 断点 | 1080（侧栏 252→216）/ 900（侧栏转顶部横滚）/ 720（字段行堆叠，控件满宽） |
-
-### 3.3 组件规范
-
-| 组件 | 规范 |
-| --- | --- |
-| 分组卡片 | `--panel` 底、1px `--line` 边、12px 圆角、行间 1px 分割线（不用行内 padding 撑分隔） |
-| 字段行 | 左：字段名 13/500 + 键名 chip（mono 11）+ hint 12/`--tx-3`；右：控件 + 单位 + 「恢复默认」。行 padding 14px 16px |
-| 开关 | 36×20 轨道，开= `--accent`，关= `--panel-3`，圆钮 `--knob`，位移 16px，`aria-checked` |
-| 数字 | 132px，右对齐，`tabular-nums`，单位后缀在框外 8px 处；数值与默认值不同才亮 amber |
-| 下拉 | 178px，自绘箭头（CSS 三角，无图片），`appearance:none` |
-| 时间段 | 胶囊列表（`--panel-3` 底、mono 数字、× 删除）+ 「添加一段」虚线按钮；解析错误红字挂在行下 |
-| 路径预设 | 四个 radio 行，选中行 `--accent-weak` 底 + 1px `--accent-line`；自定义行内嵌输入框，占位符写「填一个绝对路径，留空不生效」 |
-| 徽标 | 高 18px、11px、padding 0 7px、999 圆角；三种：`新增`（accent-weak）、`已改动`（warn-weak）、`只读`（panel-3） |
-| 只读行 | 值用 mono 右对齐 + `只读` 徽标，整行 `cursor:default`，不可聚焦 |
-| 危险卡片 | `--danger-weak` 底 + `--danger-line` 边，标题带警示图标，三个动作各占一行，右对齐按钮 |
-| 弹窗 | 居中 480px，`--shadow-pop`，标题 15 + 正文 13 + 底部「取消 / 确认」；`Esc` 关闭，焦点锁在弹窗内 |
-
-### 3.4 状态与反馈
-
-| 状态 | 表现 |
-| --- | --- |
-| 出厂态 | 无徽标、无红字、「恢复默认」为 40% 透明且不可点 |
-| 已改动 | amber 徽标 + 页头「N 项已改动」计数 |
-| 保存中 | 页头 pill 转「保存中…」，控件不禁用（写失败要能重试） |
-| 已保存 | 页头绿点 + 「已保存」，2.4s 后回落到「已保存」常驻文案，不消失 |
-| 校验失败 | 行内红字 + `--danger` 边框 + `aria-invalid` + `aria-describedby` 指向错误文本；**保留用户输入** |
-| 写入未落盘 | 复用宿主 `settings.saveNotApplied` 文案，附「重试」按钮 |
-| 搜索无结果 | 空状态：图标 + 「没有匹配的设置项」+ 「清空搜索」按钮 |
-| 危险操作 | 命令式确认：按钮文案写明后果（如「确认清空」），不用「确定/取消」泛词 |
-
-### 3.5 键盘与无障碍
-
-- 全站 `:focus-visible` 2px `--accent` 焦点环，`outline-offset:2px`。
-- 搜索框 `aria-label`，`/` 聚焦、`Esc` 清空并失焦。
-- 开关用 `role="switch"` + `aria-checked`；导航用 `aria-current="true"`。
-- 徽标文字不依赖颜色（「已改动」有字，不是只有色点）。
-- 对比度：正文 `--tx`/`--bg` ≥ 12:1，hint `--tx-3`/`--bg` ≥ 4.6:1（两档都测）。
-- 减少动效：`@media (prefers-reduced-motion: reduce)` 下把 `--dur` 归零。
-
-### 3.6 响应式
-
-| 断点 | 变化 |
-| --- | --- |
-| ≥1080 | 两栏，侧栏 252 |
-| 900–1080 | 侧栏 216，字号不变 |
-| 720–900 | 侧栏转顶部横向滚动条（sticky），导航项横向排 |
-| <720 | 字段行堆叠：控件换到下一行、满宽；数字输入右对齐改为左对齐 |
-
-### 3.7 token 落点（不改 vendor 的注入方式）
-
-| 要落的东西 | 落点 | 锚点（必须唯一） |
+| 键 | 读取点（`lib/index.js`） | 归属组 |
 | --- | --- | --- |
-| 主题变量与全部新样式 | 新增 `var SETTINGS_CSS_V2 = \`…\`;`，紧随 `var CSS2` 之后 | `var CSS2 = ` 全文 1 处（已验证） |
-| 注入 | 把 `tag.textContent = CSS2;` 改成 `tag.textContent = CSS2 + SETTINGS_CSS_V2;` | `tag.textContent = CSS2;` 全文 1 处（已验证） |
-| 组件结构（导航 / 搜索 / 分组 blurb / 危险区） | 替换 `MemorySettingsSection` 的返回块与行渲染函数 | `"meowmm_set_page"` 全文 4 处（CSS 1 + 渲染 1 + 另 2 处），**不能整段替换**，只替换渲染函数体内那一段并断言命中 1 次 |
-| 字段与默认值 | 扩展 `NEW_FIELDS` / `DEFAULTS_BLOCK` / `FIELDS_BLOCK` / `GROUP_BLOCK` | 现有锚点已自带断言，按现有写法追加 |
-| 三语文案 | `TEXT`（en/zh/ja），zh 由 `escZh`（:342）转 `\uXXXX` | 追加到现有数组尾部 |
+| `compatAliases` | 379 / 380 / 648 | 基础 |
+| `topicPages` | 621 | 基础 |
+| `multiQuery` | 620 | 检索与注入 |
+| `guideMaxChars` | 767 | 回复与目录 |
+| `rerank` | 424 / 447 / 525 | 精排与融合 |
+| `rerankWeight` | 425 / 526 / 2237 | 精排与融合 |
+| `rerankPool` | 435 / 436 / 529 | 精排与融合 |
+| `rerankCjkWeight` | 430 / 527 | 精排与融合 |
+| `rerankCjkPool` | 431 / 433 / 528 | 精排与融合 |
+| `rerankCjkModelDir` | 428 | 精排与融合 |
+| `consolidate` | 622 | 反思与合并 |
+| `autoSupersede` | 623 | 反思与合并 |
+
+### 5.3 四个不暴露的键
+
+`toolWaitMs`、`flushThrottleMs`、`salienceHint`、`evidenceCount` 只出现在默认值 / 白名单 / schema 里，没有读取点。暴露了也不会生效，留在 PLAN 里备查，不进面板。
 
 ---
 
-## 4. 设置项扩容清单（12 条）
+## 6. macOS 风格落进真实代码的落点
 
-原则：**只暴露在 `lib/` 里有真实读取点的键**。每条都能指出「改了它，运行时哪里会变」。
+### 6.1 `vendor/meow-memory/lib/client.js`（样式与结构）
 
-| # | 键 | 新分组 | 类型 / 默认 | 读取点 | 为什么值得暴露 |
-| --- | --- | --- | --- | --- | --- |
-| 1 | `compatAliases` | 基础 | bool / `false` | `lib/index.js:379`、`:380`、`:648` | 决定是否保留 `memory_remember`/`nebula_link` 等旧工具名；关掉省 schema token。属「性能 vs 兼容」取舍，必须可关 |
-| 2 | `topicPages` | 基础 | `'off' \| 'on'` / `'off'` | `lib/index.js:621` | 为每个项目生成一层主题页索引；开着检索更准但多一跳，属典型成本开关 |
-| 3 | `multiQuery` | 检索与注入 | `'conservative' \| 'off'` / `'conservative'` | `lib/index.js:620` | 多查询扩召回；关掉即退化为单查询，延迟敏感场景要用 |
-| 4 | `guideMaxChars` | 回复与目录 | num / `GUIDE_MAX_CHARS` | `lib/index.js:767` `guideBudget(macro.guideMaxChars)` | `memory_admin guide` 一次能吐多少字；与 `projectMaxChars` 是同一类预算，缺一个就半边可调 |
-| 5 | `rerank` | 精排与融合 | bool / `true` | `lib/index.js:424`、`:447`、`:525` | 总闸门：关掉与 0.20.0 逐位相同（有 probe-rerank R1 守着）。是最该让人一键关掉的旋钮 |
-| 6 | `rerankWeight` | 精排与融合 | num 0–4 / `0.8` | `lib/index.js:425`、`:526`、`:2237` | 语义分与向量分的融合权重，直接决定排序口味 |
-| 7 | `rerankPool` | 精排与融合 | num 0–100 / `40` | `lib/index.js:435`、`:436`、`:529` | 精排候选池大小；`0` = 用内置默认。延迟与精度的手柄 |
-| 8 | `rerankCjkWeight` | 精排与融合 | string / `'1.3'` | `lib/index.js:430`、`:527` | 中文专用权重（乘在通用权重上）；中文库必须能调 |
-| 9 | `rerankCjkPool` | 精排与融合 | num 0–100 / `40` | `lib/index.js:431`、`:433`、`:528` | 中文候选池；与 7 分开是因为中文短句的池子要更小 |
-| 10 | `rerankCjkModelDir` | 精排与融合 | string / `''` | `lib/index.js:428` | 覆盖 `DSH_RERANK_CJK_MODEL_DIR`；离线/自建模型时唯一入口 |
-| 11 | `consolidate` | 反思与合并 | `'suggest' \| 'off'` / `'suggest'` | `lib/index.js:622` | 把同一主题多条记忆并成一条，只给建议不动手；影响记忆增长速度 |
-| 12 | `autoSupersede` | 反思与合并 | `'suggest' \| 'off'` / `'suggest'` | `lib/index.js:623` | 新条目与旧条目冲突时标旧条为 stale；影响「旧账会不会一直挂着」 |
+| 位置 | 现状 | 改法 |
+| --- | --- | --- |
+| `2021` | `var CSS_ID2 = "meow-memory-settings-css";` | 不改 id；新增 `CSS_ID3 = "meow-memory-settings-css-macos"` 便于灰度与回滚 |
+| `2022-2xxx` | `var CSS2 = \`…\`` 约 2,973 字符、34 个 `.meowmm_set_*` 选择器 | 整段替换为原型 `<style>` 的 macOS 版，选择器前缀保持 `.meowmm_set_` 不动（模板字符串，注意反引号与 `${}` 转义） |
+| `2546` | `function injectSettingsCss()` | 保持函数签名；内部改为 `tag.textContent = CSS3`，并给 `<style>` 加 `data-mm-theme` |
+| `2548` | `document.querySelector('style[data-plugin-css="${CSS_ID2}"]')` | 同步换成 `CSS_ID3`；老 id 的 style 要移除，避免两套规则叠加 |
+| `2552` | `tag.dataset.pluginCss = CSS_ID2;` | 同上 |
+| `2555` | `tag.textContent = CSS2;` | 换成新常量 |
+| `2562` | `injectSettingsCss();`（`applySettingsPage` 内） | 不改；确保主题变化时也调一次 |
+| `2574` | `name: "settings.section"` 注册 | 不改槽位名 |
+| `2589` | `ctx.slots.inject("settings.section", …)` | 不改挂载方式；渲染函数里补 `titlebar` 与 `notes` 两块 DOM |
 
-**不暴露的 4 个键**（写进 §7）：`toolWaitMs`、`flushThrottleMs`、`salienceHint`、`evidenceCount`——在 `lib/` 内 grep 只有「默认值 / 白名单 / schema」三处声明，没有任何读取点。暴露它们 = 造 4 个假开关，与 DESIGN.md「不支持写入是一种谎」同一立场。
+**token 挂哪个选择器**（关键决策）：不要挂 `:root`——插件注入进宿主页面，`:root` 会污染整个 DSH 界面。挂 **`.meowmm_set_page`**：
 
-**分组调整**：新增 `精排与融合` 组（`rerank*` 6 项，父开关 `rerank` 折叠/置灰其余 5 项）；`基础` 组从 1 项扩到 3 项；`反思与合并` 从 2 项扩到 4 项；`回复与目录` 从 1 项扩到 2 项。总数 34 + 12 = **46**。
-
-**联动规则**（原型已实现，落地照抄）：
-
-- `enabled=false` → 整页除「基础」外全部置灰（`aria-disabled`，不隐藏，避免布局跳动）。
-- `rerank=false` → `rerankWeight/rerankPool/rerankCjk*` 五行置灰。
-- `dream.enabled=false` → 空闲整理其余 6 项置灰。
-- `neighborInject=false` → 邻域 5 项置灰。
-
----
-
-## 5. 实现步骤
-
-每步都能独立验收、独立回滚。**S0 是硬前置**。
-
-### S1 备份（动手前）
-
-```powershell
-$ts = Get-Date -Format 'yyyyMMdd-HHmmss'
-$dst = "D:\备份\$ts-settings-ui"
-New-Item -ItemType Directory -Force $dst | Out-Null
-$r = 'D:\document\DSH Memory Macro-Regulation System'
-Copy-Item "$r\tools\patch-settings-fields.mjs" $dst
-Copy-Item "$r\vendor\meow-memory\lib\client.js" $dst -Force
-Copy-Item "$r\lib\client.js" $dst -Force
-Copy-Item "$r\vendor\VENDOR.json" $dst -Force
-Copy-Item "$r\lib\index.js" $dst -Force
+```css
+.meowmm_set_page{
+  /* 共享尺度 */
+  --mm-s1:4px; --mm-s2:8px; --mm-s3:12px; --mm-s4:16px; --mm-s5:20px; --mm-s6:24px;
+  --mm-r-sm:8px; --mm-r-md:12px; --mm-r-xl:16px;
+  --mm-dur-1:120ms; --mm-dur-2:180ms; --mm-dur-3:220ms; --mm-dur-4:260ms;
+  --mm-ease-out:cubic-bezier(.22,.61,.36,1);
+  --mm-ease-io:cubic-bezier(.4,0,.2,1);
+  --mm-spring:cubic-bezier(.34,1.56,.64,1);
+  /* 浅色默认；宿主有 data-theme 时以下面两段覆盖 */
+  --mm-bg:#fff; --mm-panel:#fff; --mm-line:rgba(60,60,67,.10);
+  --mm-tx:var(--dsw-alias-label-primary,#1c1c1e);
+  --mm-tx-2:var(--dsw-alias-label-secondary,#3a3a3c);
+  --mm-tx-3:var(--dsw-alias-label-caption,#8e8e93);
+  --mm-accent:#007aff;
+  color:var(--mm-tx);
+  background:var(--mm-bg);
+}
+html[data-theme="dark"] .meowmm_set_page{
+  color-scheme:dark;
+  --mm-bg:#1c1c1e; --mm-panel:#2c2c2e; --mm-line:rgba(255,255,255,.09);
+  --mm-tx:#f2f2f7; --mm-tx-2:#c7c7cc; --mm-tx-3:#8e8e93;
+  --mm-accent:#0a84ff;
+}
+@media (prefers-color-scheme:dark){
+  html:not([data-theme="light"]) .meowmm_set_page{ /* 同一组深色值 */ }
+}
 ```
 
-还原：把 `$dst` 里的同名文件拷回原位，再 `npm run build`。回执里必须写明「原路径 / 备份路径 / 还原办法」三行。
+- 宿主已提供 `--dsw-alias-label-primary/secondary/caption` 与 `--dsw-alias-border-l2/l3`（仓库内实测存在），能复用就复用，其余用 hex 兜底。
+- 前缀用 `--mm-`，避免与宿主 `--bg` / `--line` / `--panel` 撞名（星图的 `style.css` 就占了这几个名字）。
+- 主题检测：优先 `document.documentElement.dataset.theme`；没有则 `matchMedia('(prefers-color-scheme: dark)')`；监听 `change` 重挂 CSS。
 
-### S2 骨架：补丁脚本加样式通道
+### 6.2 `vendor/meow-memory` 的模板结构
 
-- 在 `tools/patch-settings-fields.mjs` 增加 `SETTINGS_CSS_V2` 常量（§3.1 + §3.3 的全量 CSS）。
-- 新增两处替换并断言命中 1：`var CSS2 = ` 之后插入常量；`tag.textContent = CSS2;` → `tag.textContent = CSS2 + SETTINGS_CSS_V2;`。
-- 验收：`npm run build && node tools/probe-settings.mjs`，S0 全绿；打开设置页确认样式已生效且**旧样式未被覆盖**（两级样式表叠加，新规则靠更高特异性或后者优先）。
+新增/替换的 DOM 骨架（都在 `client.js` 的渲染函数里，`el()` 调用形态）：
 
-### S3 结构：导航 + 搜索 + 分组 blurb
+```
+.meowmm_set_page
+├ .mm_titlebar（38px，三颗交通灯 span + 居中标题，纯装饰 aria-hidden）
+├ .mm_shell
+│  ├ aside.mm_side（236px，搜索框 + 12 个 nav 按钮）
+│  └ main.mm_main（页头 sticky + 分组卡 + 设计说明折叠）
+└ .mm_savebar（role=status aria-live=polite）
+```
 
-- 替换 `MemorySettingsSection` 的渲染返回块：`div.meowmm_set_page` → `div.mm2_shell`（`nav.mm2_side` + `div.mm2_main`）。
-- 导航项由 `GROUPS` 动态生成，滚动时用 `IntersectionObserver` 同步高亮（不要监听 `scroll` 事件算位置，34 行会抖）。
-- 搜索：本地过滤 `FIELDS`，匹配 label / key / hint 三处；命中为空时渲染空状态。
-- 每个分组卡片标题下加一句 blurb（文案见原型）。
-- 验收：导航点击跳转正确、`aria-current` 只在一个项上、搜索 `注入` 命中的行数 = 原型同值。
+对应 34 个旧类：`.meowmm_set_row` → `.mm_row`、`.meowmm_set_ctrl` → `.mm_ctrl`、`.meowmm_set_sw` 复用为 `.mm_sw`；**类名保留 `.meowmm_set_` 前缀也可以**，但两套前缀不要混用，否则 §6.1 的 CSS 会出现半新半旧。
 
-### S4 控件升级
+### 6.3 `vendor/dsh-memory-nebula/lib/web/app.js`（星图视图，只做一致性）
 
-- 数字：`onInput` 校验 + `onBlur` 提交；错误状态 `aria-invalid`；非法值**不进草稿、不清草稿**（P5）。
-- 时间段：抽 `parseWindows` / `serializeWindows`，保留 `HH:MM-HH:MM` 逗号分隔的存储格式（兼容存量数据），UI 层拆胶囊；逐段错误（P6）。
-- 库根目录：修 `onChange` 空函数（P7），点 radio 即聚焦输入框。
-- 徽标：默认不渲染，`overridden` 才渲染（P4）。
-- 验收：`probe-settings` S1/S2/S3 全绿；手工验 6 条：超上限、非数字、空串、时段重叠、时段倒序、自定义路径。
+- 星图**没有** `settings.section` 注册（全仓库 `grep settings\.section` 只命中 meow-memory）。它的可改点只有三处：
+  - `app.js:571` 的 `function section(title, chips, reset)`：分组标题的排版跟设置页统一（13px/600，`--tx-2`）。
+  - `app.js:364 / 382 / 412 / 429` 的 chips 行：hover 加 120ms 背景过渡、按下 `scale(.97)`——与设置页同一套 `--mm-dur-1` / `--mm-spring`。
+  - `app.js:352 / 371 / 401 / 418` 的 `sw.style.background` 色块：保持语义色，不加过渡（切筛选时同时闪 7 个色块会花）。
+- `lib/web/style.css:6-15` 已占用 `--bg` / `--bg-2` / `--panel` / `--line` / `--text` / `--accent`（`#6ce0ff` 青色）。**不要**在 nebula 作用域里套用设置页的 macOS 蓝 token；星图是暗色太空主题，强行统一会毁掉它的星空底。
 
-### S5 反馈层
+### 6.4 构建期补丁 `tools/patch-settings-fields.mjs`
 
-- sticky 页头：保存态 pill + 「N 项已改动」+ 「全部恢复默认」+ 「设计说明」折叠。
-- 保存态用 `flashSaved` 现有 4s 窗口，改成「保存中 → 已保存（常驻）」，并给刚写入的行加 1.2s 微光。
-- 危险区独立卡片 + 命令式确认弹窗（`Esc` 关闭、焦点锁）。
-- 验收：滚到底改开关，页头状态仍可见；点「全部恢复默认」必须二次确认，取消后计数不变。
-
-### S6 扩容 12 键
-
-- `lib/index.js`：这 12 个键**已在** `MACRO_DEFAULTS` / `MACRO_KEYS` / `Config` 里，**不需要改 schema**（已核对 §4 行号）。
-- `tools/patch-settings-fields.mjs`：按现有写法把 12 项追加进 `NEW_FIELDS`（含 `group` 与新组 `rerank`）、`DEFAULTS_BLOCK`（12 个出厂值）、`FIELDS_BLOCK`、`GROUP_BLOCK`（`rerank` 组插在 `reflect` 之前）、`TEXT`（三语 12 组 label + hint）。
-- 顺序要求：`neighbor` 组必须在 `reflect` 之前（S1 断言守着）；新增 `rerank` 组插在 `neighbor` 与 `reflect` 之间。
-- 验收：`node tools/probe-settings.mjs` 全绿；逐项改一次值，确认 `scope.getSnapshot().user` 立即出现该键，且引擎侧读到新值（S6 已有同类断言，照抄 4 条）。
-
-### S7 主题三档
-
-- `data-theme` 落在 `html`；`auto` 时监听 `matchMedia('(prefers-color-scheme: dark)')` 的 `change`。
-- 首帧防闪：样式表在 `<head>` 后由 `injectSettingsCss` 注入，主题值从 `localStorage` 读，读不到按 `auto` 解析。
-- 验收：三档各截一张图，切到白色后**所有原生控件**（select 箭头、checkbox、滚动条）也跟着变（靠 `color-scheme`）。
-
-### S8 收尾
-
-- 跑 `node tools/probe-settings.mjs`、`node tools/check-client-bundle.mjs`、`node tools/probe-toolsize.mjs`（后者只确认没被顺手改动）。
-- 备份里删掉 `lib/client.js`（可重建），保留补丁脚本与 `lib/index.js`。
-- **不重启 DSH**：产物生效需要重启由用户决定（见 D11）。
-
-**禁止清单**（红线）：不跑 `tools/check-all.mjs`、`tools/sync-trees.mjs`；不 `git commit` / `git push` / `npm publish` / `bump-version`；不结束 DSH 进程。
+- `NEW_FIELDS`（29-52 行）追加 12 个键的字段描述（label / hint / unit / min / max / step / 默认值），字段顺序按 §5.1 分组排。
+- 补丁是**锚点唯一**的字符串替换：`var CSS2 = ` 1 处、`tag.textContent = CSS2;` 1 处、`meowmm_set_page` 4 处（不可整段替换）、`injectSettingsCss` 2 处、`CSS_ID2` 3 处、`settings.section` 3 处、`function placeholderOf` 1 处。
+- 改完必须跑 `tools/check-client-bundle.mjs` 的 11 条断言（含「CSS 里不得出现 `@import`」「不得出现外链」）。
 
 ---
 
-## 6. 判据验收
+## 7. 实现步骤
 
-### 6.1 机器判据（必须全绿）
-
-| 脚本 | 断言 | 通过标准 |
+| 步骤 | 内容 | 产出 / 验证 |
 | --- | --- | --- |
-| `tools/probe-settings.mjs` | S0 产物完整性与 vendor 未手改；S1 字段/S2 出厂值/S3 三语文案/S4 UI 键/S5 融合层 schema 与白名单/S6 写入透传 | 现有断言 0 失败 + 本轮新增断言 0 失败 |
-| `tools/check-client-bundle.mjs` | 11 条产物契约 | 11/11 |
-| 新增（建议放 `probe-settings.mjs` 内） | S7：`SETTINGS_CSS_V2` 已在产物中且出现 1 次；S8：12 个新键都在 `FIELDS_BLOCK` 且类型正确（`rerank` bool，其余按 §4）；S9：主题三档字符串存在、`color-scheme` 两档都在 | 全绿 |
+| S1 | 冻结原型：`docs/proto/settings-preview.html` 定稿（本文件 §4/§8 的读数） | 33 项断言全绿、零外链 |
+| S2 | 在 `patch-settings-fields.mjs` 追加 12 个字段描述，先在原型里确认文案与默认值 | `node tools/patch-settings-fields.mjs --dry-run` 输出 diff |
+| S3 | 用原型 CSS 替换 `CSS2`，类名统一前缀，token 挂 `.meowmm_set_page` | 本地 `dsh web` 打开设置页，深/白各截一张 |
+| S4 | 渲染函数补 titlebar / 侧栏 / 搜索 / 计数徽标 / 折叠说明 | 46 项全渲染，导航 12 项 |
+| S5 | 交互：开关、分段、行 hover、按钮回弹、折叠、滚动遮罩、保存条 | §4 表逐条手测 |
+| S6 | 校验：数字越界、时段四类错误、非法值保留、错误 `role=alert` | 用 `25:00-26:00`、`12:00-09:00`、`09:00-12:00,11:00-13:00` 各测一次 |
+| S7 | 主题：`data-theme` 监听 + `prefers-color-scheme` 兜底 + `localStorage` | 三档切换后刷新仍保持 |
+| S8 | 回归：`check-client-bundle.mjs` 11 条 + 真机深/白截图 + `reduce` 模拟 | 全绿后交评审 |
 
-### 6.2 人工验收（12 条，逐条打勾）
+---
 
-1. 左导航 10 组 + 「运行状态（只读）」+ 「危险操作」，点击跳转定位准确。
-2. 搜索「注入」→ 命中数与导航计数一致；搜索「zzz」→ 空状态 + 清空按钮可用。
-3. `/` 聚焦搜索，`Esc` 清空并失焦。
-4. 改任一数字 → 行徽标变「已改动」、页头计数 +1、对应导航项出现计数点。
-5. 输入 `999` 到「每轮命中条数」→ 红字「不能大于 10」，输入**仍在**，未保存。
-6. 时间段输入 `25:00-26:00` → 红字「第 1 段时间超出 00:00-23:59」；输入 `14:00-09:00` → 倒序报错。
-7. 关掉「星图邻域注入」→ 其下 5 项置灰且不可聚焦。
-8. 点库根目录「自定义」→ 输入框立刻聚焦。
-9. 「全部恢复默认」→ 弹窗列出将恢复的项数；取消后计数不变；确认后计数归零。
-10. 滚到页面底部改开关 → 页头保存态仍可见且变为「已保存」。
-11. 三档主题各切一次，白色档下卡片有边无影、强调色为深板岩蓝、正文对比度足够。
-12. 仅键盘走完：Tab 到开关 → 空格切换 → Tab 到「恢复默认」→ 回车生效。
+## 8. 验收判据
 
-### 6.3 截图验收
-
-| 图 | 内容 | 判定 |
+| # | 判据 | 测法 |
 | --- | --- | --- |
-| 深色全页 | 1310×4300 | 导航高亮、卡片分节、徽标、开关、危险区都在 |
-| 白色全页 | 同上 | 发丝线可见、无投影、强调色不刺眼 |
-| 白色下半部 | 1300×1600 | 目录与迁移四预设、只读行、危险卡片、页脚 |
+| 1 | 单文件、零外链 | `grep -c 'https\?://\|@import\|<link\|fetch(\|XMLHttpRequest\|src='` = 0 |
+| 2 | `<style>` 1 个、`<script>` 1 个、无 `<details>` | 正则计数 |
+| 3 | JS 语法 | 抽出 `<script>` 写临时 `.js`，`node --check` 退出码 0（读取必须 `[IO.File]::ReadAllText(path,[Text.UTF8Encoding]::new($false))`，`Get-Content -Raw` 会按 GBK 读成乱码伪造语法错误） |
+| 4 | 46 可编辑 + 4 只读 = 50 行 | 渲染后 `.row` 计数 |
+| 5 | 12 个导航项、计数徽标只统计改动 | 渲染后 `.nav-b` 计数 |
+| 6 | 三档主题 | `?theme=light` 后 `data-theme=light`；`auto` 跟随系统 |
+| 7 | 十类动效可触发 | §4 表逐条断言（本次 33/33） |
+| 8 | `reduce` 下无位移 | DevTools 模拟 `prefers-reduced-motion: reduce`，检查 `animation:none`、`transform:none`、`mask-image:none` |
+| 9 | 对比度 | 深/白各抽 6 组前景/背景，正文 ≥ 7:1、hint ≥ 4.5:1 |
+| 10 | 危险操作二次确认 | 清空/迁移都必须勾选确认才可提交 |
+| 11 | 时区下拉 | 10 项（跟随宿主 + 9 个常用区），真实实现用 `Intl.supportedValuesOf("timeZone")` 全量 |
+| 12 | 补丁不破坏产物 | `check-client-bundle.mjs` 11 条断言 + `git status` 不出现 `lib/client.js` 以外的意外改动 |
 
-截图命令注意两点：`--screenshot` 必须配 `-RedirectStandardOutput` 才出图；**注入 `*{transition:none!important}`**，否则主题切换的过渡帧会被冻结成错误的深色控件（本次已踩过，属截图伪影，不是样式 bug）。
+### 8.1 本次自证读数（2026-12-04）
+
+| 项 | 读数 |
+| --- | --- |
+| 原型文件 | 93,702 B / 1,809 行 |
+| CSS | 29,079 字符（`<style>` 1 个） |
+| JS | 47,183 字符（`<script>` 1 个），`node --check` 退出码 0 |
+| 外链扫描 | 0 |
+| 渲染行数 | 50（46 可编辑 + 4 只读） |
+| 导航项 | 12 |
+| 键名胶囊 | 51（50 字段 + 1 示例） |
+| 开关 | 9 个 `role="switch"` |
+| 交互断言 | 33/33 PASS |
+| `prefers-reduced-motion` | CSS 1 个媒体查询块覆盖 7 条规则（时长压平、组切换、折叠、chip、遮罩、按钮位移、滚动），JS 1 处 `matchMedia` 决定 `scrollIntoView` 的 behavior |
+| 演示改动 | 2 项（`inject.injectBodyMax=320`、`dream.suppressWindows='09:00-12:00, 14:00-18:00'`） |
+| PLAN 文件 | 约 32 KB / 451 行 |
 
 ---
 
-## 7. 不做什么 + 决策记录
+## 9. 不做什么
 
-### 7.1 不做
+1. 不改 `lib/client.js` 产物，只改构建期补丁与 `tools/`。
+2. 不动 `vendor/` 其余插件；nebula 只做一致性微调，不套用 macOS 蓝。
+3. 不做多列卡片瀑布：46 项仍是一列，扫读优先。
+4. 不加彩色图标、渐变、发光、玻璃拟态堆叠。
+5. 不做「自动保存」开关：DSH 设置层本身就是即时生效，多一个开关只会制造歧义。
+6. 不引入框架与构建链：原型是单 HTML，真实实现仍用 `el()` 手写 DOM。
+7. 不给「运行状态」做可编辑：那是只读快照，编辑没有落点。
+8. 不做移动端原生手势；≤720px 只保证可读可用。
+9. 不把 token 挂 `:root`，避免污染宿主。
+10. 不用 `display:none` 做折叠（高度过渡会断）。
+11. 不省略 `prefers-reduced-motion`。
+12. 不删除旧 CSS 变量名，先并存一个版本再清理（回滚成本）。
 
-1. **不暴露 4 个无读取点键**（`toolWaitMs` / `flushThrottleMs` / `salienceHint` / `evidenceCount`）。假开关比没开关更坏。
-2. **不改 `vendor/**`**，不手改 `lib/client.js`。唯一合法入口是 `tools/patch-settings-fields.mjs`。
-3. **不做设置项预设方案**（「省 token / 高召回」一键切换）。当前没有可靠的方案注册机制，先做会变成硬编码数组。
-4. **不做导入导出 JSON**。写入通道已有镜像模式与落盘校验，绕过它的入口要另设一套校验，风险大于收益。
-5. **不做跨标签页同步**。`settings.section` 是单页槽位，同页多实例的场景不存在。
-6. **不动 `probe-toolsize.mjs` 的预算**。工具 schema 与设置页无关。
-7. **不重启 DSH 验证产物**。构建完把「需重启生效」写进回执，由用户决定。
+---
 
-### 7.2 决策记录
+## 附录 A · 46 项逐组对照（34 出厂 + 12 新增）
 
-| # | 决策 | 理由 | 备选与为什么否掉 |
+键名一律写面板里的 `data-key`（组前缀已补全），与原型 `<script>` 顶部 `FIELDS` 常量逐字一致。
+
+| 组 | 出厂项（34） | 新增项（12） | 小计 |
 | --- | --- | --- | --- |
-| D1 | 所有 UI 改动走 `tools/patch-settings-fields.mjs` | vendor 有哈希校验（`VENDOR.json`），`lib/client.js` 是产物；补丁脚本是唯一带断言的可维护入口 | 直接改 vendor：下次升级合并冲突；直接改产物：构建即丢 |
-| D2 | 采用「左导航 + 右单列」而非 tabs | 46 项分 10 组，tabs 会隐藏 90% 内容且丢失「全局扫一眼」的能力；单列 + 导航保留滚动连续性 | tabs：切组后无法确认「另一组改没改」；折叠面板：默认全展开等于没折叠 |
-| D3 | 主题默认**跟随**，偏好存 `localStorage`，不新增配置键 | 面板主题是「看」的偏好，不是「行为」配置；进 schema 意味着要处理迁移、镜像只读、落盘校验三条链路，成本远大于收益 | 默认深色：白色宿主下首次打开刺眼；新增 `theme` 配置键：要动 `MACRO_DEFAULTS`/`MACRO_KEYS`/`Config` 三处且镜像模式下不可写 |
-| D4 | 白色档**不做纯白**，用 `#f6f6f4` + 纯白卡片 | 纯白底 + 纯白卡片必须靠投影分层，页面会显「浮」；近白底 + 发丝线更安静，也更像「高级」 | 纯白 + 重投影：长表单里 10 张卡叠投影很脏 |
-| D5 | 扩容只收有读取点的 12 键 | 「改了有效果」是可验证的承诺；无读取点的键无法被 S6 类断言覆盖 | 全 16 键都放：4 个假开关会污染整个面板的可信度 |
-| D6 | 数字非法输入**保留**并报错，不静默清空 | 原实现 `:2375-2383` 静默 `clearDraft` 等于「假装保存成功」；与 DESIGN.md §89 立场冲突 | 保留静默：用户以为生效，实际丢弃 |
-| D7 | 时间段用胶囊分段，但**存储格式不变** | 存量数据是 `"09:00-12:00, 14:00-18:00"`，换格式要迁移；胶囊只改 UI 层 | 改存数组：要写迁移 + 兼容读，收益只是少一次 parse |
-| D8 | 徽标默认不渲染 | 34 个「Default」是纯噪声（P4），噪声会让真正的「已改动」失效 | 保留但调淡：仍是 34 个色块 |
-| D9 | 保存态放 sticky 页头，保留行级微光 | 原 saved 在顶部（`:2481`），滚到底看不见；sticky 是唯一不打断滚动的位置 | 右下 toast：会遮住危险区按钮 |
-| D10 | 危险操作独立卡片 + 命令式确认 | 迁移/清空是磁盘级动作，必须与表单视觉分离 | 与普通行同列：误触代价 = 数据丢失 |
-| D11 | 不在本次重启 DSH 验证 | 重启会打断其他会话（主人明确要求） | 自行重启：影响面不可控 |
-| D12 | 原型 46 项 = 出厂 34 + 本轮 12，逐项对照写死在 §4 与附录 A | 评审时最容易对不上的就是「原型比实现多几项」 | 不写对照：评审必然追问 |
+| 基础 `g-base` | `base.enabled` | `base.compatAliases`、`base.topicPages` | 3 |
+| 检索与注入 `g-inject` | `inject.hitTopK`、`inject.titleMax`、`inject.injectMaxChars`、`inject.injectFloor`、`inject.injectQuestionFloor`、`inject.injectBodyMax`、`inject.injectSessionBudget`、`inject.injectRepeatSim`、`inject.injectMarginRatio`、`inject.injectReinjectTurns`、`inject.injectTurnMaxChars` | `inject.multiQuery` | 12 |
+| 星图邻域 `g-neighbor` | `neighbor.neighborInject`、`neighbor.neighborMax`、`neighbor.neighborChars`、`neighbor.neighborMinScore`、`neighbor.neighborSuspectTurns`、`neighbor.neighborSoloEdge` | — | 6 |
+| 精排与融合 `g-rerank` | — | `rerank.rerank`、`rerank.rerankWeight`、`rerank.rerankPool`、`rerank.rerankCjkWeight`、`rerank.rerankCjkPool`、`rerank.rerankCjkModelDir` | 6 |
+| 反思与合并 `g-reflect` | `reflect.reflect`、`reflect.reflectTurns` | `reflect.consolidate`、`reflect.autoSupersede` | 4 |
+| 合并任务模型 `g-delegate` | `delegate.model`、`delegate.effort` | — | 2 |
+| 空闲整理 `g-dream` | `dream.enabled`、`dream.idleMinutes`、`dream.suppressWindows`、`dream.suppressLeadMinutes`、`dream.checkMinutes`、`dream.timeZone`、`dream.rulesReviewDays` | — | 7 |
+| 回复与目录 `g-reply` | `reply.projectMaxChars` | `reply.guideMaxChars` | 2 |
+| 语言 `g-language` | `language.promptLang` | — | 1 |
+| 目录与迁移 `g-storage` | `storage.projectDir`、`storage.homeDir`、`storage.autoMigrate` | — | 3 |
+| 运行状态 `g-runtime` | `rt.version`、`rt.tools`、`rt.db`、`rt.ns`（只读，无输入控件） | — | 4 行 |
+| 危险操作 `g-danger` | 迁移 / 清空本库两个按钮（各带二次确认） | — | 0 字段 |
 
----
+合计：出厂 34（1+11+6+0+2+2+7+1+1+3）+ 新增 12（2+1+6+2+1）= 46 个可编辑字段，再加 4 个只读行 = 渲染 50 行。`isNew` 恰好 12 处，与上表新增列一一对应；新增项全部是宿主已读、但面板此前没暴露的键（读取行号见 §5.2）。
 
-## 附录 A：原型字段 vs 出厂字段对照
+> 口径说明：出厂 34 = vendor 19 + 构建期补丁 15（`tools/patch-settings-fields.mjs:29-52`，8 inject + 6 neighbor + 1 reply）。精排与融合整组 6 项都是新增，所以该组没有出厂项；空闲整理 7 项全在补丁里，因此没有新增项。
 
-**46 个可编辑项 = 出厂 34 项 + 本轮新增 12 项。** 4 个只读项（`rt.version` / `rt.tools` / `rt.db` / `rt.ns`）不属于配置，只做展示。
+## 附录 B · 33 项交互自测（本次全过）
 
-| 组 | 出厂 | 本轮新增 | 小计 |
-| --- | --- | --- | --- |
-| 基础 | `enabled` | `compatAliases` `topicPages` | 3 |
-| 检索与注入 | 11 | `multiQuery` | 12 |
-| 星图邻域 | 6 | — | 6 |
-| 精排与融合 | — | `rerank` `rerankWeight` `rerankPool` `rerankCjkWeight` `rerankCjkPool` `rerankCjkModelDir` | 6 |
-| 反思与合并 | 2 | `consolidate` `autoSupersede` | 4 |
-| 合并任务模型 | 2 | — | 2 |
-| 空闲整理 | 7 | — | 7 |
-| 回复与目录 | 1 | `guideMaxChars` | 2 |
-| 语言 | 1 | — | 1 |
-| 目录与迁移 | 3 | — | 3 |
-| **合计** | **34** | **12** | **46** |
+1. 标题栏三颗交通灯；2. 标题文案「宏记忆 · 设置」；3. 分段胶囊有宽度（42px）；4. 默认选中深色；5. 切白色生效；6. 胶囊 `translateX(1px→43px)`；7. 白色按钮 `aria-pressed`；8. `themeNote` 更新；9. 面板初始收起；10. 收起高度 0；11. 点击展开；12. 展开后有高度；13. `aria-controls` 指向正文；14. 工具条按钮能收起；15. 初始 `at-top`；16. 滚 400px 后取消 `at-top`；17. `--head-h=81px`；18. 保存后底部提示条出现；19. 提示条文案「已保存」；20. 字段出现「已改动」徽标；21. 点导航目标卡带 `.enter`；22. 240ms 后自动移除；23. 导航 `aria-current` 跟随；24. 超上限报错「不能大于 10」；25. 非法值不被吞（仍是 `99`）；26. 搜索收窄到 5 行；27. 二次确认弹窗打开；28. Esc 关闭；29. 点键名有 toast 反馈；30. `prefers-reduced-motion` 媒体查询存在；31. 弹簧曲线存在；32. 毛玻璃存在；33. 无 console 报错。
 
-## 附录 B：原型交互点清单（落地时逐条对齐）
+## 附录 C · 文件清单
 
-导航跳转 / 导航计数 / 搜索过滤 / 空搜索态 / `/` 聚焦 / `Esc` 清空 / 开关切换 / 数字 blur 提交 / 数字越界报错 / 数字非法保留 / 时段胶囊渲染 / 时段增删 / 时段四类报错 / 下拉选择 / 路径四预设 / 自定义聚焦 / 键名点击复制 / 单行恢复默认 / 全部恢复默认 / 二次确认弹窗 / 弹窗取消 / 弹窗 Esc / 主题三档 / 保存态切换 / 敏感项置灰 / 设计说明折叠 / 只读行不可编辑。
+| 文件 | 作用 |
+| --- | --- |
+| `docs/proto/settings-preview.html` | 单文件原型（深/白、十类动效、46+4 字段、localStorage 主题） |
+| `docs/PLAN-SETTINGS.md` | 本文件：设计依据、token、动效表、真实代码落点、验收读数 |
+| `tools/patch-settings-fields.mjs` | 构建期补丁（字段扩容的唯一合法入口） |
+| `vendor/meow-memory/lib/client.js` | 设置页 CSS（`CSS2`）与渲染函数（真实实现目标） |
+| `vendor/dsh-memory-nebula/lib/web/{app.js,style.css}` | 星图视图，只做交互一致性 |
 
-共 **27 个交互点**。
-
----
-
-## 附录 C：进度
-
-- [x] 现状勘探（构建链、组件、字段、样式、配置面、判据）
-- [x] 交互原型（`docs/proto/settings-preview.html`，双主题、46 项、27 个交互点）
-- [x] 27 项交互自测脚本全绿
-- [ ] S2 样式通道（补丁脚本）
-- [ ] S3 结构（导航 / 搜索 / blurb）
-- [ ] S4 控件升级
-- [ ] S5 反馈层
-- [ ] S6 扩容 12 键
-- [ ] S7 主题三档
+**打开方式**：直接双击原型，或 `?theme=light` / `?theme=dark` / `?theme=auto` 强制主题；`/` 聚焦搜索、`Esc` 关闭弹窗、点键名复制。
