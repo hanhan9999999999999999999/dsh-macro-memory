@@ -16594,6 +16594,20 @@ async function searchHybrid(query, docs, opts = {}) {
   // [0.22.6 · P0-1] MEOW_DENSE=0 单独认出来：denseRank 内部也会判这一条并交 null，行为逐位相同，
   // 但那样记下来的 arm 会是 not-ready——把「用户主动关掉」说成「装不上」，正是假话的一种。
   if (denseDisabled()) { mark('off-env'); return answer(); }
+  // [2026-12-05 · 0.40.1] CE 在场时稠密不并票。0.40.0 把语言门整个撤掉（英文也进稠密），
+  // 当时的读数取自 **没有重排通道** 的 bench 默认路径（hit@1 0.4840 → 0.4912）。但产品默认带
+  // cross-encoder（`ms-marco-minilm-l12-v2`），同一批 1,531 题的**生产口径**复测：0.5265 →
+  // 0.5140（hit@1 −1.24pp，hit@3 −3.07pp，MRR −0.0187），单跳 +19/−52（p<0.0001）——
+  // 两路语义信号争同一条榜首，CE 更准，多一路投票只会把它的排序打散。中文同理（0.4886 → 0.4579）。
+  // 所以判据改成「谁更强」而不是「什么语种」：有 provider 就让位，没有才并票。
+  // `denseAll` 仍是「我就要全量并票」，`denseWithRerank` 是这条新规矩的显式放行口。
+  // 判据用「这次调用是不是 CE 流水线的一环」，三种迹象任一成立即让位：产品里 provider 已注册；
+  // bench / 工具层的两遍式把 `rerankScores` 带回来；调用方显式声明 `rerank:true`（它知道后面要重排）。
+  const ceInPlay = RERANK_PROVIDER !== null || opts.rerankScores !== void 0 || opts.rerank === true;
+  if (ceInPlay && opts.denseAll !== true && opts.denseWithRerank !== true) {
+    mark('ce');
+    return answer();
+  }
   let denseRes = null;
   try { denseRes = await denseRank(query, docs, opts); } catch { denseRes = null; }
   if (denseRes === null || denseRes.ranked.length === 0) { mark('not-ready'); return answer(); }

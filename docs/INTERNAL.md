@@ -19879,3 +19879,18 @@ C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 
 **五、可以带走的。** 一条「保险」放久了会长成「布」：它挡住的不是错误输入，而是整条能力。判断方法很土——**把开关打开，看读数有没有变**。逐位相同就是布；变了才是保险。
 
+
+
+## 十三、0.40.0 的判据挑错了轴：不是「什么语种」，是「后面还有没有更准的一路」（0.40.1）
+
+**事怎么起的。** 0.40.0 把英文语言门撤了，证据链看着很硬：`vendor/meow-memory/lib/index.js:16606` 那句 `if (!opts.denseAll && !mostlyCjk(query)) { mark('gate-en'); return answer() }` 意味着英文问句一次都没进过稠密，而向量早就算好了（5,884 条），等于算而不用。撤掉之后在 bench 默认路径上读到 hit@1 0.4840 → 0.4912，涨了，于是发了版。
+
+**错在哪。** bench 默认路径**没有重排**，而产品默认有：`lib/index.js:476` 注册 `RERANK_PROVIDER`，引擎在 `rankScoped`（`vendor/meow-memory/lib/index.js:10762`）拿完排序之后，才在 :10786 那段用 CE 对前 `RERANK_POOL` 条重打分。也就是说稠密是**先**把榜搅一遍、CE **再**收一遍。两条语义路争同一条榜首，CE 更准，多一路投票只会把它的排序打散。
+
+**怎么发现的。** 复刻生产口径（`--rank-all=on --rerank-pool=40 --rerank=on --rerank-weight=0.8`）跑全量 1,531 题：dense 关 0.5265 / dense 开 0.5140，hit@1 −1.24pp、hit@3 −3.07pp、MRR −0.0187；逐题翻转 +49/−68（p=0.0957），单跳 +19/−52（p<0.0001），多跳反而 +2.85pp。**同一个开关在不同底座上一正一负**，这就是「判据挑错轴」的典型形状：它量的不是「稠密好不好」，而是「稠密和谁一起跑」。
+
+**修法。** 判据换成「这次调用是不是 CE 流水线的一环」，三种迹象任一成立就不并票：`RERANK_PROVIDER !== null`（产品）、`opts.rerankScores !== undefined`（两遍式）、`opts.rerank === true`（调用方自己知道后面要重排）。命中记新 arm `ce`，连向量都不算；`denseAll` 与新增的 `denseWithRerank` 是显式放行口。
+
+**bench 也得跟着改，否则永远看不见这一层。** bench 的两遍法是「第一遍取序 → provider 打分 → 带 `rerankScores` 重跑」，第一遍若不带信号，引擎按「后面没有 CE」处理，测出来的永远是「稠密先搅、CE 后收」。所以开着重排时第一遍也传 `rerank:true`——让 bench 与产品走同一个分支。顺带补 `rr.preload()`：`@huggingface/transformers` 内嵌 `onnxruntime-node@1.30.0`（API 30），顶层 1.31.1（API 31），稠密先加载定版 30、重排侧再加载抛 `The requested API version [31] is not available`；产品路径早在 `lib/index.js:470` 先 preload 拆雷，只有 bench 没调。
+
+**教训。** 「A 比 B 好」这个判断，必须写清 A 和 B 各自的完整底座。这一版真正的收获不是 +1.25pp，而是把「有没有更准的一路」写成了一条可判据的规矩——下一个语义通道（reranker、LLM 精排）接进来时，稠密会自动让位，不用再改一次。

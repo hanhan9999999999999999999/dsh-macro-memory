@@ -14,7 +14,7 @@
  *   D7  阈值放宽到 0.9 → 覆盖 0.3 的题并票
  *   D8  cover 不是有限数 → 不猜（return false）
  *   D9  searchHybrid 在稠密不可用时逐字返回词法结果
- *   D10 searchHybrid 非 CJK 查询不动（语言门）
+ *   D10 非 CJK 查询不再被语言门直接放行（0.40.0）；CE 在场时中英都让位（0.40.1，见 D48–D50）
  *   D11 rescue 默认不再触发（回执上没有 rescueAdded / rescueTrimmed）
  *   D12 返回答疑里没有 trimmed 折尾标记
  *   D28–D31 [0.22.9] query 指令：中文默认加、英文不加、能关、能换
@@ -71,10 +71,14 @@ if (st.state === 'ready') {
   ok('D9 稠密不可用 → 逐字等于词法', ids(hybrid) === ids(lexOnly), `state=${st.state}`)
 }
 
-// D10：非 CJK 查询，语言门直接放行词法，dense 不论是否就绪都不介入
+// D10：[0.40.0] 语言门撤掉后，英文与中文走同一道覆盖度闸门；[0.40.1] 再多一道
+// 「CE 在场就让位」。这里没有 provider，所以英文该落在「参与过」的那几种里。
 const en = await Meow.searchHybrid('where is the backup', docs, baseOpts)
 const enLex = Meow.search('where is the backup', docs, baseOpts)
-ok('D10 非 CJK 查询不动', ids(en) === ids(enLex))
+const enArm0 = Meow.denseCallInfo()
+ok('D10 非 CJK 查询不再被语言门直接放行（arm 落在参与过的几种，或稠密不可用）',
+  ['not-ready', 'off-env', 'confident', 'fuse', 'rescue', 'ce'].includes(enArm0.arm),
+  `arm=${enArm0.arm} same=${ids(en) === ids(enLex)}`)
 
 // D11/D12：默认不再走 rescue，回执上不该出现 rescueAdded / trimmed
 const probe = await Meow.searchHybrid('备份', docs, baseOpts)
@@ -285,5 +289,30 @@ ok('D47 状态里报得出预热进度（batch/busy/ticks/embedded 都在，用�
     return !!w && Number.isFinite(w.batch) && typeof w.busy === 'boolean' &&
       Number.isFinite(w.ticks) && Number.isFinite(w.embedded)
   })(), JSON.stringify(Meow.denseStatus().warm))
+// [0.40.1 · CE 在场就让位] 为什么单列三条：0.40.0 的判据错在「按语种切」，而真正的分界是
+// 「这一路还有没有更强的语义信号」。产品默认带 cross-encoder，两路同时投票实测 hit@1 −1.24pp、
+// 单跳 +19/−52（p<0.0001）——所以 provider 在场时稠密必须让位，且要有两个显式放行口。
+console.log('\n── CE 在场时的让位规矩（0.40.1）──')
+const ceArm = async (q, o) => {
+  Meow.setRerankProvider(async () => ({ scores: [] }))
+  try {
+    const got = await Meow.searchHybrid(q, docs, { ...baseOpts, ...o })
+    return { arm: Meow.denseCallInfo().arm, ids: ids(got) }
+  } finally {
+    Meow.setRerankProvider(null)
+  }
+}
+const ceEn = await ceArm('where is the backup')
+const ceZh = await ceArm('备份放在哪')
+const dhEn = await ceArm('where is the backup', { denseWithRerank: true })
+const daEn = await ceArm('where is the backup', { denseAll: true })
+ok('D48 provider 在场时英文让位（arm=ce，且结果逐字等于词法）',
+  ceEn.arm === 'ce' && ceEn.ids === ids(enLex), `arm=${ceEn.arm} same=${ceEn.ids === ids(enLex)}`)
+ok('D49 provider 在场时中文也让位（判据不再按语种切）',
+  ceZh.arm === 'ce' && ceZh.ids === ids(Meow.search('备份放在哪', docs, baseOpts)),
+  `arm=${ceZh.arm}`)
+ok('D50 两个显式放行口还在：denseWithRerank / denseAll 都能强行并票',
+  dhEn.arm !== 'ce' && daEn.arm !== 'ce', `with=${dhEn.arm} all=${daEn.arm}`)
+
 console.log(`\n${pass} 通过 / ${fail} 失败`)
 process.exit(fail === 0 ? 0 : 1)

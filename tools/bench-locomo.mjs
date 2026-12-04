@@ -148,6 +148,12 @@ if (RERANK) {
     warn: (m) => console.warn(m),
   })
   rerankProvider = rr.provider
+  // [2026-12-05] 同一进程里重排（onnxruntime-node 1.31 / API 31）与稠密
+  // （@huggingface/transformers 内嵌 onnxruntime-node 1.30 / API 30）各带一份 ORT，
+  // 谁先进场谁定 API 版本：稠密先加载会让重排直接崩「API version [31] is not available」。
+  // 产品路径在 lib/index.js:470 先跑 `rerank.preload()` 把这颗雷拆了，bench 这边补上同一句，
+  // 否则 `--dense=on --rerank=on` 这两条臂根本跑不起来（0.40.0 复测时踩到）。
+  if (typeof rr.preload === 'function') await rr.preload()
   console.log(`[rerank] ${RERANK_MODEL || rr.modelDir} weight=${rr.status().weight} pool=${RERANK_POOL} cfgPool=${Number.isFinite(RERANK_CFG_POOL) ? RERANK_CFG_POOL : '默认'}`)
 }
 // [macro-memory 0.17.0 · W3] 两个回滚面的量化开关。计划 §1.4 明令「两档各跑一次、差值同框记进
@@ -549,7 +555,7 @@ if (DENSE_MODE) {
   ...TUNES,
 }
     const __t0 = performance.now()
-    const FIRST_OPTS = RANK_ALL ? { ...SEARCH_OPTS, k: docs.length } : SEARCH_OPTS
+    const FIRST_OPTS = { ...(RANK_ALL ? { ...SEARCH_OPTS, k: docs.length } : SEARCH_OPTS), ...(RERANK ? { rerank: true } : {}) }
     // [0.29.0 · R2] RM3：反馈用第一遍的前 RM3_DOCS 条，拼词后重取（只改问句，不改引擎）。
     let queryText = qtext(q)
     if (RM3 > 0 && rm3Df) {
