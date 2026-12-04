@@ -1,0 +1,1333 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>nebula · 找记忆（原型）</title>
+<style>
+/* ============ 设计 token：深色（现状收敛） ============ */
+:root{
+  --bg:#04060c; --bg-2:#070b14;
+  --panel:rgba(12,17,28,.78); --panel-solid:#0b1019;
+  --surface-1:rgba(255,255,255,.03); --surface-2:rgba(255,255,255,.06);
+  --text:#dbe6f5; --text-dim:#8194ad; --text-faint:#6b7f96;
+  --line:rgba(140,170,210,.14); --line-strong:rgba(150,190,235,.28); --divider:rgba(140,170,210,.10);
+  --accent:#6ce0ff; --accent-soft:rgba(108,224,255,.14); --accent-2:#b48cff;
+  --warm:#ffcf7a; --ok:#78e6b0; --danger:#ff7a8a;
+  --shadow-1:0 1px 2px rgba(0,0,0,.4); --shadow-2:0 18px 48px rgba(0,0,0,.55);
+  --radius:12px; --radius-sm:8px; --radius-pill:999px;
+  --fs-xs:11.5px; --fs-sm:13px; --fs-md:15px; --fs-lg:20px;
+  --node:#9fd6ff; --node-halo:rgba(108,224,255,.28); --edge:rgba(120,170,230,.14);
+  --edge-hot:rgba(108,224,255,.85); --label-bg:rgba(4,6,12,.55); --label-fg:#cfe2f5;
+  --lv-soul:#b48cff; --lv-user:#6ce0ff; --lv-rules:#ffcf7a; --lv-fact:#78e6b0;
+  --lv-lesson:#ff9f7a; --lv-topic:#8fb8ff; --lv-project:#c9a3ff;
+  --mark-bg:rgba(108,224,255,.22); --mark-fg:#eaf7ff;
+}
+/* ============ 白色高级风：独立一套 token，不是反色 ============ */
+:root[data-theme="light"]{
+  --bg:#F7F6F3; --bg-2:#FFFFFF;
+  --panel:rgba(255,255,255,.86); --panel-solid:#FFFFFF;
+  --surface-1:#FBFAF7; --surface-2:#F1EFEA;
+  --text:#17191C; --text-dim:#5B6068; --text-faint:#8C9199;
+  --line:#E7E4DD; --line-strong:#D5D1C7; --divider:#EFEDE7;
+  --accent:#2F5D8A; --accent-soft:rgba(47,93,138,.10); --accent-2:#6B5B95;
+  --warm:#A8722A; --ok:#3C7A5B; --danger:#A83B45;
+  --shadow-1:0 1px 2px rgba(23,25,28,.06); --shadow-2:0 12px 32px rgba(23,25,28,.10);
+  --node:#3A4B5E; --node-halo:rgba(47,93,138,.14); --edge:rgba(40,55,75,.12);
+  --edge-hot:rgba(47,93,138,.80); --label-bg:rgba(255,255,255,.88); --label-fg:#2A2E33;
+  --lv-soul:#6B5B95; --lv-user:#2F5D8A; --lv-rules:#A8722A; --lv-fact:#3C7A5B;
+  --lv-lesson:#A85B35; --lv-topic:#3F628C; --lv-project:#7A5E9E;
+  --mark-bg:rgba(47,93,138,.14); --mark-fg:#14243a;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0; background:var(--bg); color:var(--text); overflow:hidden;
+  font:var(--fs-sm)/1.55 "Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+  display:grid; grid-template-rows:56px 34px minmax(0,1fr) 96px;
+  transition:background .18s ease,color .18s ease;
+}
+button,input,select{font:inherit;color:inherit}
+button{background:none;border:0;cursor:pointer}
+kbd{font:var(--fs-xs)/1 ui-monospace,Consolas,monospace;border:1px solid var(--line);
+  border-radius:4px;padding:2px 4px;color:var(--text-faint);background:var(--surface-1)}
+
+/* ---------- 顶栏 ---------- */
+.top{display:flex;align-items:center;gap:12px;padding:0 16px;border-bottom:1px solid var(--divider);background:var(--bg-2)}
+.brand{font-weight:600;letter-spacing:.02em;font-size:var(--fs-md);display:flex;align-items:center;gap:8px}
+.brand i{width:8px;height:8px;border-radius:50%;background:var(--accent);box-shadow:0 0 12px var(--accent)}
+.brand span{font-size:var(--fs-xs);color:var(--text-faint);font-weight:400;border:1px solid var(--line);border-radius:var(--radius-pill);padding:1px 7px}
+.search{flex:1;max-width:620px;display:flex;align-items:center;gap:8px;height:36px;padding:0 10px;
+  background:var(--surface-1);border:1px solid var(--line);border-radius:var(--radius-sm);transition:border-color .15s,box-shadow .15s}
+.search:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.search svg{flex:0 0 14px;opacity:.55}
+.search input{flex:1;background:none;border:0;outline:0;min-width:0;font-size:var(--fs-sm)}
+.search input::placeholder{color:var(--text-faint)}
+.seg{display:flex;border:1px solid var(--line);border-radius:var(--radius-sm);overflow:hidden;background:var(--surface-1)}
+.seg button{padding:6px 12px;color:var(--text-dim);font-size:var(--fs-xs)}
+.seg button.on{background:var(--accent-soft);color:var(--accent)}
+.btn{height:32px;padding:0 12px;border:1px solid var(--line);border-radius:var(--radius-sm);color:var(--text-dim);font-size:var(--fs-xs);background:var(--surface-1)}
+.btn:hover{border-color:var(--line-strong);color:var(--text)}
+.btn.on{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+
+/* ---------- 面包屑 ---------- */
+.crumb{display:flex;align-items:center;gap:8px;padding:0 16px;border-bottom:1px solid var(--divider);
+  font-size:var(--fs-xs);color:var(--text-faint);overflow:hidden;white-space:nowrap;background:var(--bg-2)}
+.crumb b{color:var(--text);font-weight:600}
+.fchip{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:var(--radius-pill);
+  background:var(--accent-soft);color:var(--accent);border:1px solid transparent}
+.fchip button{color:inherit;opacity:.6;font-size:12px;line-height:1}
+.fchip button:hover{opacity:1}
+.crumb .grow{flex:1}
+
+/* ---------- 主区 ---------- */
+main{display:grid;grid-template-columns:400px minmax(0,1fr) 304px;min-height:0;background:var(--bg)}
+main.listmode{grid-template-columns:minmax(0,1fr) 0 304px}
+main.listmode #stage{display:none}
+
+/* 结果面板 */
+#results{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--divider);background:var(--bg-2)}
+.rhead{padding:10px 14px 8px;border-bottom:1px solid var(--divider)}
+.rhead-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.rhead h2{margin:0;font-size:var(--fs-sm);font-weight:600;letter-spacing:.01em}
+.rhead .cnt{font-size:var(--fs-xs);color:var(--text-faint);font-variant-numeric:tabular-nums}
+.filters{display:flex;gap:6px;margin-top:8px;overflow-x:auto;scrollbar-width:none}
+.filters::-webkit-scrollbar{display:none}
+.pchip{flex:0 0 auto;padding:3px 9px;border-radius:var(--radius-pill);border:1px solid var(--line);
+  color:var(--text-dim);font-size:var(--fs-xs);background:transparent}
+.pchip.on{background:var(--accent-soft);border-color:transparent;color:var(--accent)}
+#lvl{margin-top:8px;width:100%;height:28px;background:var(--surface-1);border:1px solid var(--line);
+  border-radius:var(--radius-sm);padding:0 6px;color:var(--text-dim);font-size:var(--fs-xs);outline:0}
+.list{flex:1;overflow-y:auto;overflow-x:hidden;padding:6px;scrollbar-width:thin}
+.list::-webkit-scrollbar{width:8px}
+.list::-webkit-scrollbar-thumb{background:var(--line-strong);border-radius:8px}
+.item{position:relative;display:block;width:100%;text-align:left;padding:10px 12px;border-radius:var(--radius-sm);
+  border:1px solid transparent;min-height:64px;cursor:pointer}
+.item:hover{background:var(--surface-1);border-color:var(--divider)}
+.item.sel{background:var(--surface-2);border-color:var(--line)}
+.item.sel::before{content:"";position:absolute;left:0;top:10px;bottom:10px;width:2px;border-radius:2px;background:var(--accent)}
+.it-title{font-size:var(--fs-sm);font-weight:600;color:var(--text);display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
+.it-sum{color:var(--text-dim);font-size:var(--fs-xs);margin-top:2px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.it-meta{display:flex;align-items:center;gap:7px;margin-top:6px;font-size:var(--fs-xs);color:var(--text-faint)}
+.lv{display:inline-flex;align-items:center;gap:4px;color:var(--text-dim)}
+.lv::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--c,var(--accent))}
+.it-score{margin-left:auto;font-variant-numeric:tabular-nums;color:var(--text-dim)}
+.it-why{margin-top:5px;font-size:var(--fs-xs);color:var(--text-faint);display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
+mark{background:var(--mark-bg);color:var(--mark-fg);border-radius:3px;padding:0 1px}
+.empty{padding:22px 16px;color:var(--text-dim);font-size:var(--fs-sm)}
+.empty h3{margin:0 0 6px;font-size:var(--fs-sm);color:var(--text)}
+.rescue{display:flex;flex-direction:column;gap:6px;margin-top:12px}
+.rescue button{text-align:left;padding:8px 10px;border:1px solid var(--line);border-radius:var(--radius-sm);color:var(--text-dim);font-size:var(--fs-xs)}
+.rescue button:hover{border-color:var(--accent);color:var(--text)}
+.kw{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.kw button{padding:3px 8px;border-radius:var(--radius-pill);background:var(--surface-1);border:1px solid var(--line);color:var(--text-dim);font-size:var(--fs-xs)}
+
+/* 画布 */
+#stage{position:relative;min-width:0;background:var(--bg);overflow:hidden}
+#cv{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab}
+#cv.picking{cursor:crosshair}
+#cv.dragging{cursor:grabbing}
+.hud{position:absolute;top:12px;left:14px;font-size:var(--fs-xs);color:var(--text-faint);pointer-events:none;
+  font-variant-numeric:tabular-nums;letter-spacing:.02em}
+.hint{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);padding:6px 12px;border-radius:var(--radius-pill);
+  background:var(--panel);border:1px solid var(--line);font-size:var(--fs-xs);color:var(--text-dim);
+  backdrop-filter:blur(12px);white-space:nowrap;display:none}
+.hint.show{display:block}
+.tip{position:absolute;pointer-events:none;padding:6px 9px;border-radius:var(--radius-sm);background:var(--panel-solid);
+  border:1px solid var(--line);box-shadow:var(--shadow-1);font-size:var(--fs-xs);max-width:260px;display:none;z-index:5}
+.tip.show{display:block}
+.tip b{display:block;font-size:var(--fs-xs);margin-bottom:2px}
+.tip span{color:var(--text-faint)}
+#pathbar{position:absolute;left:12px;right:12px;bottom:12px;display:none;gap:8px;align-items:center;
+  padding:8px 10px;border-radius:var(--radius);background:var(--panel);border:1px solid var(--line);
+  backdrop-filter:blur(14px);box-shadow:var(--shadow-1);flex-wrap:wrap}
+#pathbar.show{display:flex}
+#pathbar .plabel{font-size:var(--fs-xs);color:var(--text-faint)}
+#pathbar .pnode{font-size:var(--fs-xs);padding:2px 8px;border-radius:var(--radius-pill);background:var(--surface-2);color:var(--text)}
+#pathbar .pnode:hover{outline:1px solid var(--accent)}
+#pathbar .arrow{color:var(--text-faint);font-size:var(--fs-xs)}
+#pathbar .btn{height:26px;padding:0 9px}
+#pathbar .grow{flex:1}
+
+/* 详情 */
+#detail{border-left:1px solid var(--divider);background:var(--bg-2);overflow-y:auto;padding:16px;scrollbar-width:thin}
+#detail::-webkit-scrollbar{width:8px}
+#detail::-webkit-scrollbar-thumb{background:var(--line-strong);border-radius:8px}
+.d-empty{color:var(--text-faint);font-size:var(--fs-xs);line-height:1.8;margin-top:8px}
+.d-title{font-size:var(--fs-md);font-weight:600;line-height:1.4;margin:0 0 8px}
+.d-chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.chip{font-size:var(--fs-xs);padding:2px 8px;border-radius:var(--radius-pill);background:var(--surface-1);border:1px solid var(--line);color:var(--text-dim)}
+.chip.lv::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--c);display:inline-block;margin-right:5px;vertical-align:1px}
+.d-sum{font-size:var(--fs-sm);color:var(--text-dim);margin:0 0 12px}
+.d-sec{font-size:var(--fs-xs);color:var(--text-faint);text-transform:uppercase;letter-spacing:.06em;margin:14px 0 6px}
+.d-kw{display:flex;flex-wrap:wrap;gap:5px}
+.d-kw span{font-size:var(--fs-xs);padding:2px 7px;border-radius:var(--radius-sm);background:var(--surface-1);color:var(--text-dim)}
+.d-nb{display:flex;flex-direction:column;gap:2px}
+.d-nb button{text-align:left;font-size:var(--fs-xs);color:var(--text-dim);padding:5px 6px;border-radius:6px;display:flex;gap:6px;align-items:center}
+.d-nb button:hover{background:var(--surface-1);color:var(--text)}
+.d-nb i{width:5px;height:5px;border-radius:50%;background:var(--c);flex:0 0 auto}
+.d-why{font-size:var(--fs-xs);color:var(--text-dim);background:var(--surface-1);border-left:2px solid var(--accent);
+  padding:6px 8px;border-radius:0 var(--radius-sm) var(--radius-sm) 0;margin-bottom:10px}
+.d-actions{display:flex;gap:6px;margin-top:14px}
+.d-actions .btn{flex:1;text-align:center}
+
+/* 时间轴 */
+.timeline{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:center;padding:10px 16px 12px;
+  border-top:1px solid var(--divider);background:var(--bg-2)}
+.tl-label{font-size:var(--fs-xs);color:var(--text-faint);white-space:nowrap}
+.bars{display:flex;align-items:flex-end;gap:3px;height:56px;min-width:0}
+.bar{position:relative;flex:1;min-width:0;height:100%;display:flex;align-items:flex-end;cursor:pointer;border-radius:3px 3px 0 0}
+.bar i{display:block;width:100%;background:var(--surface-2);border-radius:3px 3px 0 0;transition:background .15s}
+.bar:hover i{background:var(--line-strong)}
+.bar.on i{background:var(--accent)}
+.bar em{position:absolute;bottom:-15px;left:50%;transform:translateX(-50%);font-style:normal;
+  font-size:9px;color:var(--text-faint);white-space:nowrap;opacity:0;transition:opacity .15s}
+.bar:hover em,.bar.on em{opacity:1}
+.tl-actions{display:flex;gap:6px}
+.tl-actions .btn{height:26px;padding:0 9px}
+
+/* 设计说明 */
+details.notes{position:fixed;left:16px;bottom:16px;width:420px;max-width:calc(100vw - 32px);z-index:40;
+  background:var(--panel-solid);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow-2);
+  font-size:var(--fs-xs);max-height:64vh;overflow:auto}
+details.notes>summary{cursor:pointer;padding:10px 14px;color:var(--text);font-size:var(--fs-sm);font-weight:600;list-style:none}
+details.notes>summary::-webkit-details-marker{display:none}
+details.notes>summary::before{content:"▸";display:inline-block;margin-right:8px;color:var(--accent);transition:transform .15s}
+details.notes[open]>summary::before{transform:rotate(90deg)}
+.nbody{padding:0 14px 14px;color:var(--text-dim);line-height:1.7}
+.nbody h4{margin:12px 0 4px;font-size:var(--fs-xs);color:var(--text);letter-spacing:.04em}
+.nbody p{margin:0 0 6px}
+.nbody code{font-size:10.5px;background:var(--surface-1);padding:1px 4px;border-radius:4px}
+.nbody table{width:100%;border-collapse:collapse;margin:6px 0 4px}
+.nbody td,.nbody th{border-bottom:1px solid var(--divider);padding:4px 3px;text-align:left;vertical-align:top;font-size:10.5px}
+.nbody th{color:var(--text);font-weight:600}
+
+@media (max-width:1180px){
+  main{grid-template-columns:340px minmax(0,1fr) 260px}
+  .timeline{grid-template-columns:1fr;gap:6px}
+  .tl-actions{justify-content:flex-end}
+}
+@media (max-width:860px){
+  main{grid-template-columns:minmax(0,1fr) 0 0}
+  #results{border-right:0}
+  #detail{display:none}
+  .brand span,.crumb .hidesm{display:none}
+}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="brand"><i></i>nebula <span>原型</span></div>
+  <label class="search">
+    <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="4.4" stroke="currentColor" stroke-width="1.4"/><path d="M10.4 10.4L14 14" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+    <input id="q" type="search" autocomplete="off" spellcheck="false"
+           placeholder="描述你记得的那条记忆：关键词、项目、层级…（/ 聚焦）" aria-label="搜索记忆">
+    <kbd>/</kbd>
+  </label>
+  <div class="seg" id="viewseg" role="group" aria-label="视图">
+    <button data-view="graph" class="on">图 + 列表</button>
+    <button data-view="list">只看列表</button>
+  </div>
+  <button class="btn" id="btnPath" title="选两个节点看关联路径">⇄ 路径</button>
+  <button class="btn" id="btnTheme" title="切换深色 / 白色高级风">◐ 白色</button>
+</header>
+
+<div class="crumb" id="crumb">
+  <span id="crumbMain">全库 · 84 条记忆</span>
+  <span class="grow"></span>
+  <span class="hidesm">↑↓ 选择 · Enter 读 · ⌘Enter 定位 · Esc 清空 · Shift 点两点看路径</span>
+</div>
+
+<main id="main">
+  <section id="results" aria-label="搜索结果">
+    <div class="rhead">
+      <div class="rhead-top">
+        <h2 id="rTitle">最近 · 全部</h2>
+        <span class="cnt" id="rCount">84</span>
+      </div>
+      <div class="filters" id="projChips"></div>
+      <select id="lvl" aria-label="按层级过滤">
+        <option value="">全部层级</option>
+      </select>
+    </div>
+    <div class="list" id="list" role="listbox" aria-label="记忆条目" tabindex="0"></div>
+  </section>
+
+  <section id="stage" aria-label="星图画布">
+    <canvas id="cv"></canvas>
+    <div class="hud" id="hud">—</div>
+    <div class="tip" id="tip"></div>
+    <div class="hint" id="hint"></div>
+    <div id="pathbar" aria-live="polite"></div>
+  </section>
+
+  <aside id="detail" aria-label="记忆详情">
+    <div class="d-empty">
+      选中一条记忆看详情。<br>
+      点画布上的点，或点左侧列表，两边会同步。
+    </div>
+  </aside>
+</main>
+
+<div class="timeline" aria-label="时间轴">
+  <span class="tl-label">时间轴 · 按写入时间收窄</span>
+  <div class="bars" id="bars"></div>
+  <div class="tl-actions">
+    <button class="btn" data-win="30">近 30 天</button>
+    <button class="btn" data-win="90">近 90 天</button>
+    <button class="btn" data-win="0">全部</button>
+  </div>
+</div>
+
+<details class="notes" id="notes">
+  <summary>设计说明 · 每个交互为什么这么设计</summary>
+  <div class="nbody">
+    <p>这份原型只演示「找记忆」主线，数据是 84 个假节点、约 360 条边，不连真库。4,600 节点的真机策略见方案 §4「4,600 节点真机上怎么办」。</p>
+
+    <h4>1. 为什么首屏是「最近 + 搜索框」，不是全览</h4>
+    <p>Obsidian 官方论坛有用户带 5,000 条笔记请求「跳到某节点」，因为全图里根本定位不到（方案 §3 第 1 行）。所以全览退成背景层：空查询时列表给「最近」与高频，画布仍在，但不再要求你先读懂它。→ 方案 §4 P0-1</p>
+
+    <h4>2. 为什么结果条要 3 行、要显示摘要</h4>
+    <p>现在面板每条只有「工作区 / 层级 / 强度」（<code>app.js:1975</code>），用户只能靠标题猜。mem0 控制台与 Raycast 都是「一条结果带足够判断的信息」。本原型每条给标题、两行摘要、项目、层级、时间、强度。→ 方案 §2 X-3、§4 P0-1</p>
+
+    <h4>3. 为什么命中点要描边、其余分三级淡出</h4>
+    <p>现状是二值：<code>dim = hset &amp; !nearHl</code>（<code>render.js:1123</code>），4,600 点时淡出组仍有 0.62 亮度，等于没筛。这里按 Furnas 的 degree-of-interest 改成 1.0 / 0.45 / 0.14。→ 方案 §3 DOI 行、§4 P0-2</p>
+
+    <h4>4. 为什么点列表要平移画布</h4>
+    <p>列表负责「找到」，图负责「它在哪、和谁连着」。两边共享选中态，才不会一个在左一个在右各看各的。→ 方案 §3 IEEE 行、§4 P0-2</p>
+
+    <h4>5. 为什么路径要有按钮 + 面包屑</h4>
+    <p>真实现里路径只能 Shift 点两个点触发（<code>render.js:1836</code>），等于藏起来。Increment 那类渐进查询界面会把「路径 p / 过滤 F / 可达集 R」同时摆在屏幕上，这里照这个做。→ 方案 §4 P1-2</p>
+
+    <h4>6. 为什么白色模式是另一套 token</h4>
+    <table>
+      <tr><th>决策</th><th>理由</th></tr>
+      <tr><td>画布 #F7F6F3 / 卡片 #FFF</td><td>纯白画布会让卡片只能靠阴影分层，浅色大阴影必发灰</td></tr>
+      <tr><td>1px 分割线代替阴影</td><td>白底多层 alpha 叠出脏边；只有浮层留 shadow-2</td></tr>
+      <tr><td>只留一个墨蓝 #2F5D8A</td><td>强调色克制，饱和 &lt;35%，语义色全部降饱和</td></tr>
+      <tr><td>圆角 12 / 8 / 999</td><td>现状 8/10/12/14 混杂，收敛成三档</td></tr>
+      <tr><td>字号 11.5 / 13 / 15 / 20</td><td>四档够用，靠字号与颜色分层而不是加粗</td></tr>
+    </table>
+    <p>画布也要换语言：深色靠光晕，白色改「实心点 + 1px 描边 + 极浅外环」，否则白底上像脏点。→ 方案 §5</p>
+
+    <h4>7. 时间轴为什么在底部而不是弹窗</h4>
+    <p>「上个月那条」是最常见的记忆线索之一；Windows Recall 把时间线当第二索引。这里点月份桶即收窄，柱高是命中分布，能直接看出「我要的那批在哪个时间段」。→ 方案 §4 P0-3、P1-4</p>
+
+    <h4>8. 交互与快捷键</h4>
+    <table>
+      <tr><th>操作</th><th>行为</th></tr>
+      <tr><td><code>/</code> 或 <code>⌘K</code></td><td>聚焦搜索框</td></tr>
+      <tr><td><code>↑</code> <code>↓</code></td><td>在结果里移动，画布同步高亮</td></tr>
+      <tr><td><code>Enter</code></td><td>打开详情并定位</td></tr>
+      <tr><td><code>Esc</code></td><td>先清路径，再清查询</td></tr>
+      <tr><td>点两个节点 / Shift 点两个</td><td>高亮最短关联路径</td></tr>
+      <tr><td>滚轮 / 拖拽 / 双击</td><td>缩放（以指针为中心）/ 平移 / 复位</td></tr>
+    </table>
+    <p>4,600 节点在真机上走三层：簇视图（≥1,200 自动）、焦点邻域绘制、每帧 40 个标签预算。原型只演示 84 节点。→ 方案 §4 P1-3</p>
+  </div>
+</details>
+
+<script>
+"use strict";
+/* =========================================================
+   nebula 找记忆原型
+   - 84 个假节点 / 约 360 条边，确定性生成（不连真库）
+   - 搜索 → 结果列表 → 画布 focus+context → 路径 → 时间轴
+   - 深色 / 白色高级风：整套 token 切换，画布读 CSS 变量
+   ========================================================= */
+
+/* ---------- 1. 假数据 ---------- */
+/* [标题, 项目, 层级, 多少天前, 摘要, 关键词] */
+const RAW = [
+["星图默认页应停在我上次看的地方","宏记忆","rules",2,"打开面板先给最近打开与搜索框，全览退成背景层，别让人一进来就面对 4,600 个点。","星图|默认视图|最近|首屏|全览"],
+["搜索结果的摘要必须显示而不是只剩标题","检索体验","user",4,"列表条目要给两行摘要、项目、层级和时间，让人不点开就能判断。","搜索结果|摘要|列表|信息密度"],
+["命中节点要有描边，不然根本看不见","记忆星图","lesson",7,"深底与白底都要 1.5px 描边加外环，命中才立得住。","高亮|描边|命中|可见性"],
+["4,600 个点全画出来等于没有图","记忆星图","lesson",9,"超过 1,200 节点默认簇视图，双击钻取，别硬画。","大图|簇|LOD|性能"],
+["Obsidian 用户 5,000 条笔记也在找「跳到节点」","检索体验","fact",12,"官方论坛请求 Cmd+J 跳节点，社区插件已经实现 Focus→zoom on node。","Obsidian|跳转|节点|论坛"],
+["路径入口藏在 Shift 点击里没人发现","记忆星图","lesson",15,"路径要有工具栏按钮和常驻面包屑，不能只靠隐藏快捷键。","路径|入口|发现性"],
+["列表与图要共享同一个选中态","记忆星图","rules",18,"点列表即定位画布，点画布即滚到列表，两边不能各看各的。","联动|选中|列表|画布"],
+["时间轴只在螺旋视图活着","检索体验","fact",20,"2D 星云里整条 timebar 被隐藏，等于没有时间收窄。","timebar|螺旋|时间|隐藏"],
+["Raycast 的排序优先级可以照抄","检索体验","fact",22,"alias 精确 > 前缀 > 标题模糊 > 关键词 > frecency，规则要写死。","Raycast|排序|frecency|键盘"],
+["深色里 dim 组还有 0.62 亮度","记忆星图","fact",25,"二值 dim 在高密度下等于没淡化，要改三级衰减。","dim|alpha|衰减|对比"],
+["白色模式不是把深色反过来","记忆星图","rules",28,"近白画布 + 白卡 + 细分隔线，独立 token 表。","白色模式|token|反色|对比度"],
+["标签底色写死在 render.js 里","记忆星图","fact",30,"rgba(4,6,12,.55) 在白色下是脏块，必须读变量。","标签|硬编码|主题|token"],
+["结果面板宽度 320 太窄","检索体验","fact",33,"长标题 12 字就截断，扫读效率低，至少 420 并可拖。","面板|宽度|截断|布局"],
+["空结果要有救援动作","检索体验","user",36,"给放宽跳数、同项目、近似词三张卡，别只写一句没有。","空结果|救援|降级|提示"],
+["frecency 比纯相关度更接近人的记忆","检索体验","lesson",40,"昨天看过的应该浮上来，权重 0.4 左右。","frecency|排序|访问|最近"],
+["两跳邻域已经够解释大多数关联","记忆星图","fact",44,"recall 默认 MAX_HOPS 2，再远噪声大于信息。","邻域|跳数|关联|噪声"],
+["边束只在可见边超过 1,500 时开","记忆星图","rules",48,"否则曲线反而更难读，阈值触发。","边束|复杂度|阈值|可读性"],
+["探针钉住了 clipLabel 17 字","宏记忆","fact",52,"改截断长度会让 probe-nebula 变红，要先改判据。","探针|clipLabel|回归|约束"],
+["语义缩放的三层：簇、点、标签","记忆星图","topic",60,"0.35 以下画簇，中距画点，近距画标签。","语义缩放|LOD|层级|缩放"],
+["搜索防抖 240ms 对中文输入太长","检索体验","lesson",66,"压到 80ms 并加 composition 保护，输入法别被打断。","防抖|输入法|中文|延迟"],
+["大改动前先备份到 D:\\备份","备份策略","rules",1,"目录名 <YYYYMMDD-HHMMSS>-<任务名>，回执里写还原办法。","备份|目录|时间戳|还原"],
+["批量删除必须先停下来问","备份策略","rules",3,"列出路径、条数、体积再确认，不许先删完再报告。","删除|批量|确认|红线"],
+["DSH 数据已经搬到 D:\\dsh-home","DSH NEXT","fact",5,"profiles / plugins-data / logs 都在 D 盘，别去 C 盘翻。","DSH|dsh-home|迁移|路径"],
+["C 盘 .dsh 只剩 12MB 旧残留","DSH NEXT","fact",7,"不是活跃数据源，不要从那里备份或还原。","C盘|残留|旧数据|清理"],
+["不许擅自重启 DSH 进程","DSH NEXT","rules",8,"改完告诉主人，由主人自己重启，也不许结束别的会话。","进程|重启|红线|会话"],
+["别的会话的锁和日志不能碰","DSH NEXT","rules",11,"不结束、不清锁、不写它正在用的目录。","会话|锁|日志|隔离"],
+["系统目录与系统文件是红线","沙箱","rules",14,"C:\\Windows、Program Files 一律不动。","红线|系统|目录|禁止"],
+["装插件允许，改写现有文件要先备份","插件市场","rules",17,"升级与打补丁按大改动处理，先备份再动手。","插件|安装|备份|升级"],
+["沙箱 workspace-write 下 pwsh 是 FullLanguage","沙箱","fact",21,"read-only 时退回 ConstrainedLanguage，.NET 静态调用会失败。","沙箱|权限|PowerShell|模式"],
+["审批被自动拒绝时不要重试","沙箱","lesson",24,"说明限制交给上层，换路而不是原地撞。","审批|拒绝|限制|升级"],
+["备份验收通过后可以删","备份策略","fact",27,"出问题先还原再排查，不许带着坏状态继续。","备份|清理|验收|还原"],
+["git commit 不许自己跑","DSH NEXT","rules",31,"除非主人明确要求，否则不提交不推送。","git|提交|禁止|授权"],
+["探针不能悄悄改红","宏记忆","rules",34,"改行为要在同一提交说明里列出来。","探针|回归|提交|说明"],
+["写范围只有指定文件","沙箱","rules",38,"一个字节都不许动范围外的文件。","写范围|约束|文件|纪律"],
+["回滚优先于继续排查","备份策略","lesson",42,"先还原备份，再定位原因。","回滚|还原|排查|顺序"],
+["下载与安装都要显式许可","沙箱","rules",45,"不登录、不装包、不拉外链。","安装|登录|许可|离线"],
+["导出子图比全库快照更适合定位问题","宏记忆","fact",50,"exportSubgraph 只带选中邻域，贴进工单刚好。","导出|子图|诊断|快照"],
+["诊断文本要能贴进工单","宏记忆","fact",54,"diagnosticsText 汇总渲染器与规模。","诊断|文本|工单|信息"],
+["备份目录放在 D 盘而不是仓库里","备份策略","fact",58,"避免污染 git 工作区。","备份|仓库|git|位置"],
+["还原要写清原路径与还原办法","备份策略","rules",62,"回执里必须写明。","还原|回执|路径|说明"],
+["soul 层只放 AI 自身的事","宏记忆","soul",10,"不放项目事实。","soul|层级|边界|归类"],
+["rules 层是红线与准则","宏记忆","fact",13,"importance 4 的条目优先落这里。","rules|层级|红线|重要度"],
+["project 层分六个子类","宏记忆","project",16,"overview / structure / decisions / quotes / ops / todo。","project|子类|结构|组织"],
+["同题折叠会带出 alsoIds","宏记忆","fact",19,"标题键相同的条目折成一条。","折叠|alsoIds|同题|去重"],
+["镜像对是跨工作区的同一 uid","宏记忆","fact",23,"mirrorPairs 与真重复分开统计。","镜像|uid|工作区|去重"],
+["contentKeyOf 不含 createdAt","宏记忆","fact",26,"否则每轮都判有变化。","contentKey|指纹|时间|误判"],
+["关键词 df 超过 22% 就不建边","宏记忆","fact",29,"高频词当噪声处理。","关键词|df|边|噪声"],
+["每节点最多 16 条边","宏记忆","fact",32,"超出按权重截断。","边|上限|截断|权重"],
+["大图每点只留 8 条边","宏记忆","fact",35,"n>20000 时降级。","大图|边|降级|阈值"],
+["召回会区分直接命中与扩散","宏记忆","fact",39,"why 字段写清路径。","召回|直接|扩散|解释"],
+["chain 记录从哪条连过来的","宏记忆","fact",43,"fromId / fromLabel / type / weight。","chain|路径|关系|证据"],
+["强度分低于 0.3 基本是噪声","检索体验","lesson",47,"列表里应该灰掉而不是隐藏。","分数|噪声|阈值|排序"],
+["12 条上限是拍脑袋定的","检索体验","fact",51,"应该按屏幕高度算。","上限|条数|布局|自适应"],
+["记忆正文只截 220 字进 hits","宏记忆","fact",55,"够两行摘要，再多要单独取。","摘要|截断|220|详情"],
+["hits 不带时间戳让排序很吃亏","宏记忆","lesson",59,"createdAt 在节点上但没透出。","时间|字段|排序|缺口"],
+["文本面板的摘要比 UI 还全","宏记忆","lesson",63,"formatHits 打 150 字摘要，UI 一行没有。","文本|摘要|不一致|formatHits"],
+["为什么命中要能点开看链路","检索体验","user",67,"why 只是一行字符串，chain 从没画出来。","why|解释|链路|交互"],
+["工作区标签在结果里要显示","宏记忆","fact",71,"跨 workspace 的记忆容易混。","工作区|标签|结果|区分"],
+["状态 stale 的条目要弱化","宏记忆","fact",75,"不能用同一种颜色。","状态|stale|弱化|视觉"],
+["重要度只影响半径不影响排序","记忆星图","fact",79,"importance 进 nodeRadius。","重要度|半径|排序|视觉"],
+["热度是访问次数的时间衰减","宏记忆","fact",83,"heat 参与半径。","热度|衰减|访问|半径"],
+["实体层不进 nodes/edges","宏记忆","fact",87,"entityLayer 单独返回。","实体|层|数据|结构"],
+["键盘要能完成搜选读定位","检索体验","user",6,"斜杠聚焦、上下选、回车读，全流程不碰鼠标。","键盘|快捷键|流程|效率"],
+["Esc 先清路径再清查询","检索体验","rules",9,"两级退出符合预期。","Esc|退出|层级|交互"],
+["结果条目最小高度 64","记忆星图","rules",12,"保证两行摘要加元信息。","结果|高度|留白|排版"],
+["圆角只保留 12 与 8 两档","记忆星图","rules",15,"不再混 10/14/16。","圆角|token|一致性|设计"],
+["字号四档就够","记忆星图","rules",22,"11.5 / 13 / 15 / 20。","字号|层级|排版|克制"],
+["白色下阴影会发灰","记忆星图","lesson",26,"用 1px 分割线代替。","阴影|分割线|白色|层次"],
+["墨蓝比亮蓝更适合白底","记忆星图","lesson",30,"饱和度压到 35% 以下。","强调色|饱和度|白色|克制"],
+["画布光晕在白色下像脏点","记忆星图","lesson",34,"改成实心加描边。","光晕|描边|白色|画布"],
+["对比度要过 4.5:1","记忆星图","rules",37,"正文与背景逐一算。","对比度|可达性|WCAG|文字"],
+["主题切换只改属性不注入样式","记忆星图","fact",41,"避免首帧闪烁。","主题|切换|闪烁|属性"],
+["prefers-color-scheme 只做首次默认","记忆星图","fact",45,"之后听用户选择。","系统主题|默认|偏好|记忆"],
+["hover 预览能省一次点击","检索体验","fact",49,"Raycast 的结果项都挂动作面板。","hover|预览|动作|效率"],
+["面包屑要显示生效的过滤","检索体验","rules",53,"查询 / 过滤 / 路径三态。","面包屑|过滤|状态|可见"],
+["空查询的推荐位要有三组","检索体验","rules",57,"最近打开、最近写入、高频。","推荐|空查询|最近|高频"],
+["列表排序要能切换","检索体验","user",61,"相关度、时间、强度、层级。","排序|切换|列表|维度"],
+["详情抽屉不该遮住画布","记忆星图","fact",65,"钉住或半透明。","详情|抽屉|遮挡|布局"],
+["路径要高亮整条而不是两端","记忆星图","fact",69,"setPath 画 ids 与 edges。","路径|高亮|整条|视觉"],
+["双击空白回到全览","记忆星图","fact",73,"相机复位。","双击|复位|相机|交互"],
+["滚轮缩放要以指针为中心","记忆星图","fact",77,"不然会晕。","缩放|指针|相机|交互"],
+["4,600 节点下标签最多 40 个","记忆星图","rules",81,"命中优先于高度数。","标签|预算|性能|优先级"],
+["原型不连真库","记忆星图","rules",85,"假数据 84 节点足够演示。","原型|假数据|离线|演示"],
+["方案要能让没看过对话的人开工","宏记忆","rules",89,"行号、判据、回滚都要写。","文档|可执行|行号|回滚"]
+];
+
+const PROJECTS = ["宏记忆","DSH NEXT","备份策略","记忆星图","检索体验","插件市场","沙箱"];
+const LEVELS = ["soul","user","rules","fact","lesson","topic","project"];
+
+/* 确定性随机 */
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+
+const DAY = 864e5;
+/* 时间摊开：让 84 条假记忆覆盖约 18 个月，最近 7 天保持原样 */
+function spreadDays(d){
+  if(d<=7) return d;
+  return Math.round(7 + Math.pow((d-7)/82, 0.82) * 533);
+}
+const nodes = RAW.map((r,i)=>{
+  const [title,project,level,rawDays,summary,kw] = r;
+  const days = spreadDays(rawDays);
+  return {
+    id:"n"+i, idx:i, title, project, level,
+    days, ts:Date.now()-days*DAY,
+    summary, keywords:kw.split("|"),
+    deg:0, x:0, y:0
+  };
+});
+
+/* ---------- 2. 建边（确定性，同项目/关键词重叠优先） ---------- */
+const edges = [];
+(function buildEdges(){
+  const rnd = mulberry32(20261204);
+  const seen = new Set();
+  const kwIndex = new Map();
+  nodes.forEach(n=>n.keywords.forEach(k=>{
+    if(!kwIndex.has(k)) kwIndex.set(k,[]);
+    kwIndex.get(k).push(n.idx);
+  }));
+  const byProject = new Map();
+  nodes.forEach(n=>{
+    if(!byProject.has(n.project)) byProject.set(n.project,[]);
+    byProject.get(n.project).push(n.idx);
+  });
+
+  nodes.forEach(n=>{
+    const cand = new Map();
+    const bump = (j,w)=>{ if(j===n.idx) return; cand.set(j,(cand.get(j)||0)+w); };
+    // 同项目
+    (byProject.get(n.project)||[]).forEach(j=>bump(j,0.55));
+    // 关键词重叠
+    n.keywords.forEach(k=>(kwIndex.get(k)||[]).forEach(j=>bump(j,0.9)));
+    // 跨项目少量弱边（模拟 recall 的扩散）
+    const others = byProject.get(PROJECTS[(PROJECTS.indexOf(n.project)+1)%PROJECTS.length])||[];
+    for(let t=0;t<2 && others.length;t++) bump(others[Math.floor(rnd()*others.length)],0.25);
+
+    const picked = [...cand.entries()].sort((a,b)=>b[1]-a[1]).slice(0,6);
+    picked.forEach(([j,w])=>{
+      const a = Math.min(n.idx,j), b = Math.max(n.idx,j);
+      const key = a+"-"+b;
+      if(seen.has(key)) return;
+      seen.add(key);
+      edges.push({s:a,t:b,w:Math.min(0.98,Math.max(0.12,w*0.8+rnd()*0.2))});
+    });
+  });
+  edges.forEach(e=>{ nodes[e.s].deg++; nodes[e.t].deg++; });
+})();
+
+const adj = new Map(nodes.map(n=>[n.id,[]]));
+edges.forEach(e=>{
+  adj.get(nodes[e.s].id).push({id:nodes[e.t].id,w:e.w,ei:edges.indexOf(e)});
+  adj.get(nodes[e.t].id).push({id:nodes[e.s].id,w:e.w,ei:edges.indexOf(e)});
+});
+
+/* ---------- 3. 布局：项目分簇 + 弹簧松弛（一次性） ---------- */
+(function layout(){
+  const rnd = mulberry32(777);
+  const cen = new Map();
+  PROJECTS.forEach((p,i)=>{
+    const a = (i/PROJECTS.length)*Math.PI*2 - Math.PI/2;
+    cen.set(p,{x:Math.cos(a)*330,y:Math.sin(a)*300});
+  });
+  nodes.forEach(n=>{
+    const c = cen.get(n.project);
+    n.x = c.x + (rnd()-0.5)*190;
+    n.y = c.y + (rnd()-0.5)*190;
+  });
+  const K = 96, REP = 5200;
+  for(let it=0; it<220; it++){
+    const cool = 1 - it/220;
+    // 斥力
+    for(let i=0;i<nodes.length;i++){
+      const a = nodes[i];
+      for(let j=i+1;j<nodes.length;j++){
+        const b = nodes[j];
+        let dx = a.x-b.x, dy = a.y-b.y;
+        let d2 = dx*dx+dy*dy;
+        if(d2 < 1){ dx = (rnd()-0.5); dy = (rnd()-0.5); d2 = 1; }
+        if(d2 > 90000) continue;
+        const f = (REP/d2)*0.02;
+        const d = Math.sqrt(d2);
+        a.x += dx/d*f; a.y += dy/d*f;
+        b.x -= dx/d*f; b.y -= dy/d*f;
+      }
+    }
+    // 弹簧
+    edges.forEach(e=>{
+      const a = nodes[e.s], b = nodes[e.t];
+      const dx = b.x-a.x, dy = b.y-a.y;
+      const d = Math.max(1,Math.hypot(dx,dy));
+      const f = (d-K)/d*0.035*(0.4+e.w);
+      a.x += dx*f; a.y += dy*f;
+      b.x -= dx*f; b.y -= dy*f;
+    });
+    // 轻微回簇
+    nodes.forEach(n=>{
+      const c = cen.get(n.project);
+      n.x += (c.x-n.x)*0.004*cool;
+      n.y += (c.y-n.y)*0.004*cool;
+    });
+  }
+})();
+
+/* ---------- 4. 状态 ---------- */
+const state = {
+  q:"", hits:[], hitIds:new Set(), nearIds:new Set(),
+  selected:null, hover:null, focusIdx:-1,
+  pathOn:false, pathFrom:null, pathIds:[], pathEdgeIdx:new Set(),
+  project:"", level:"", win:0, bucketSel:null,
+  view:"graph", theme:"dark",
+  accessed:new Map() // 伪造的 frecency
+};
+nodes.forEach(n=>state.accessed.set(n.id, Math.max(0, 3 - n.days/90)));
+
+/* ---------- 5. DOM ---------- */
+const $ = s=>document.querySelector(s);
+const cv = $("#cv"), ctx = cv.getContext("2d");
+const listEl = $("#list"), detailEl = $("#detail"), crumbMain = $("#crumbMain"),
+      rTitle = $("#rTitle"), rCount = $("#rCount"), hud = $("#hud"), hint = $("#hint"),
+      tip = $("#tip"), pathbar = $("#pathbar"), barsEl = $("#bars"),
+      qEl = $("#q"), projChips = $("#projChips"), lvlSel = $("#lvl");
+
+/* token 读取（画布用） */
+let T = {};
+function readTokens(){
+  const cs = getComputedStyle(document.documentElement);
+  const g = k=>cs.getPropertyValue(k).trim();
+  T = {
+    bg:g("--bg"), node:g("--node"), halo:g("--node-halo"), edge:g("--edge"),
+    edgeHot:g("--edge-hot"), labelBg:g("--label-bg"), labelFg:g("--label-fg"),
+    accent:g("--accent"), accent2:g("--accent-2"), line:g("--line"), lineStrong:g("--line-strong"),
+    text:g("--text"), textDim:g("--text-dim"), textFaint:g("--text-faint"), surface2:g("--surface-2"),
+    lv:{soul:g("--lv-soul"),user:g("--lv-user"),rules:g("--lv-rules"),fact:g("--lv-fact"),
+        lesson:g("--lv-lesson"),topic:g("--lv-topic"),project:g("--lv-project")}
+  };
+}
+
+/* ---------- 6. 搜索与过滤 ---------- */
+function terms(q){
+  return q.toLowerCase().split(/[\s,，、。;；]+/).filter(t=>t.length>0);
+}
+function recency(days){ return Math.max(0, 1 - days/540); }
+function frecency(n){
+  const a = state.accessed.get(n.id)||0;
+  return 0.6*recency(n.days) + 0.4*Math.log(1+a)/Math.log(4);
+}
+function scoreNode(n, ts){
+  if(!ts.length) return 0;
+  let s = 0;
+  for(const t of ts){
+    const inT = n.title.toLowerCase().includes(t);
+    const kw = n.keywords.filter(k=>k.includes(t)).length;
+    const inS = n.summary.toLowerCase().includes(t);
+    const inP = n.project.toLowerCase().includes(t);
+    const inL = n.level.includes(t);
+    if(!(inT||kw||inS||inP||inL)) return 0; // 多词 AND
+    s += (inT?6:0) + kw*3 + (inS?2:0) + (inP?1.5:0) + (inL?1:0);
+  }
+  return s * (1 + 0.28*frecency(n));
+}
+function bucketIndex(n){
+  const span = 540, B = 18;
+  return Math.min(B-1, Math.max(0, Math.floor(n.days/span*B)));
+}
+function passFilter(n){
+  if(state.project && n.project!==state.project) return false;
+  if(state.level && n.level!==state.level) return false;
+  if(state.win>0 && n.days>state.win) return false;
+  if(state.bucketSel){
+    const [a,b] = state.bucketSel;
+    const bi = bucketIndex(n);
+    if(bi<Math.min(a,b) || bi>Math.max(a,b)) return false;
+  }
+  return true;
+}
+function runSearch(){
+  const ts = terms(state.q);
+  let hits = [];
+  if(ts.length){
+    hits = nodes.filter(passFilter)
+      .map(n=>({n, score:scoreNode(n,ts), raw:scoreNode(n,ts)}))
+      .filter(h=>h.score>0)
+      .sort((a,b)=> (b.score-a.score) || (a.n.days-b.n.days));
+  } else {
+    hits = nodes.filter(passFilter)
+      .map(n=>({n, score:Math.max(0.1, 4*frecency(n)), raw:0}))
+      .sort((a,b)=> b.score-a.score || a.n.days-b.n.days);
+  }
+  state.hits = hits;
+  state.hitIds = new Set(hits.map(h=>h.n.id));
+  state.nearIds = new Set();
+  hits.forEach(h=>adj.get(h.n.id).forEach(x=>{ if(!state.hitIds.has(x.id)) state.nearIds.add(x.id); }));
+  if(state.focusIdx >= hits.length) state.focusIdx = hits.length-1;
+  if(state.focusIdx < -1) state.focusIdx = -1;
+  renderList();
+  renderCrumb();
+  renderBars();
+  updateHud();
+  draw();
+}
+
+/* ---------- 7. 列表渲染 ---------- */
+function esc(s){ return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function mark(text, ts){
+  let out = esc(text);
+  ts.forEach(t=>{
+    if(!t) return;
+    const re = new RegExp("("+t.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+")","gi");
+    out = out.replace(re, "<mark>$1</mark>");
+  });
+  return out;
+}
+function rel(days){
+  if(days<=0) return "今天";
+  if(days<30) return days+" 天前";
+  if(days<365) return Math.round(days/30)+" 个月前";
+  return (days/365).toFixed(1)+" 年前";
+}
+function dateStr(ts){
+  const d = new Date(ts);
+  return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+}
+function renderList(){
+  const ts = terms(state.q);
+  const hits = state.hits;
+  rCount.textContent = hits.length + " 条";
+  rTitle.textContent = ts.length ? "搜索结果 · 按相关度" : (state.project||state.level||state.win||state.bucketSel ? "筛选结果" : "最近 · 全部");
+
+  if(!hits.length){
+    const sug = ["星图","搜索","备份","探针","白色模式","路径"];
+    listEl.innerHTML = `
+      <div class="empty">
+        <h3>没有找到「${esc(state.q)}」</h3>
+        <p>这是正常的：4,600 条记忆里，字面不重合很常见。你可以先放宽一条条件。</p>
+        <div class="rescue">
+          <button data-rescue="relax">放宽到 2 跳关联 → 找和它有关的条目</button>
+          <button data-rescue="project">只在「${esc(state.project||"宏记忆")}」里再找一次</button>
+          <button data-rescue="clear">清掉时间与层级条件</button>
+        </div>
+        <div class="kw">${sug.map(s=>`<button data-kw="${s}">${s}</button>`).join("")}</div>
+      </div>`;
+    return;
+  }
+
+  const LIMIT = 60;
+  const frag = document.createDocumentFragment();
+  hits.slice(0,LIMIT).forEach((h,i)=>{
+    const n = h.n;
+    const el = document.createElement("button");
+    el.className = "item" + (state.selected===n.id ? " sel":"");
+    el.dataset.id = n.id;
+    el.setAttribute("role","option");
+    el.setAttribute("aria-selected", state.selected===n.id ? "true":"false");
+    el.innerHTML = `
+      <div class="it-title">${mark(n.title, ts)}</div>
+      <div class="it-sum">${mark(n.summary, ts)}</div>
+      <div class="it-meta">
+        <span class="lv" style="--c:var(--lv-${n.level})">${n.level}</span>
+        <span>${esc(n.project)}</span>
+        <span>${dateStr(n.ts)} · ${rel(n.days)}</span>
+        <span class="it-score">${ts.length ? h.score.toFixed(1) : "·"}</span>
+      </div>
+      ${ts.length ? `<div class="it-why">${whyText(n,ts)}</div>` : ""}`;
+    frag.appendChild(el);
+  });
+  listEl.innerHTML = "";
+  listEl.appendChild(frag);
+  if(state.focusIdx>=0 && listEl.children[state.focusIdx]){
+    listEl.children[state.focusIdx].scrollIntoView({block:"nearest"});
+  }
+}
+function whyText(n, ts){
+  const hitT = ts.filter(t=>n.title.toLowerCase().includes(t));
+  const hitK = ts.filter(t=>n.keywords.some(k=>k.includes(t)));
+  const hitS = ts.filter(t=>n.summary.toLowerCase().includes(t));
+  const bits = [];
+  if(hitT.length) bits.push("标题命中「"+hitT.join("、")+"」");
+  if(hitK.length) bits.push("关键词命中「"+hitK.join("、")+"」");
+  if(hitS.length && !hitT.length) bits.push("摘要命中");
+  return bits.length ? "为什么： "+bits.join("；") : "为什么： 关联扩散";
+}
+
+/* ---------- 8. 面包屑 / HUD ---------- */
+function renderCrumb(){
+  const ts = terms(state.q);
+  const parts = [];
+  parts.push(`<b>${ts.length ? "查询「"+esc(state.q)+"」" : "全库"}</b>`);
+  parts.push(`<span>${state.hits.length} 条</span>`);
+  const chips = [];
+  if(state.project) chips.push(["project",state.project]);
+  if(state.level) chips.push(["level",state.level]);
+  if(state.win) chips.push(["win","近 "+state.win+" 天"]);
+  if(state.bucketSel){
+    const [a,b] = state.bucketSel;
+    const lo = Math.min(a,b), hi = Math.max(a,b);
+    chips.push(["bucket", bucketLabel(lo)+" – "+bucketLabel(hi)]);
+  }
+  const html = chips.map(([k,v])=>
+    `<span class="fchip">${esc(v)}<button data-clear="${k}" aria-label="移除条件">×</button></span>`).join("");
+  crumbMain.innerHTML = parts.join(" ")+" "+html;
+}
+function updateHud(){
+  const q = terms(state.q).length ? "命中 "+state.hits.length+" · " : "";
+  hud.textContent = `${q}${nodes.length} 节点 · ${edges.length} 边 · ${state.nearIds.size} 邻域 · 缩放 ${cam.k.toFixed(2)}×`;
+}
+
+/* ---------- 9. 时间轴 ---------- */
+function bucketLabel(i){ // i: 0 = 今天附近, 17 = 最老
+  const mid = (i+0.5)/18*540;
+  const d = new Date(Date.now()-mid*DAY);
+  return (d.getMonth()+1)+"月";
+}
+function renderBars(){
+  const B = 18;
+  const counts = new Array(B).fill(0);
+  const hitCounts = new Array(B).fill(0);
+  const hitIds = new Set(state.hits.map(h=>h.n.id));
+  nodes.forEach(n=>{
+    if(!passFilter(n)) return;
+    const b = bucketIndex(n);
+    counts[b]++;
+    if(hitIds.has(n.id)) hitCounts[b]++;
+  });
+  const max = Math.max(1,...counts);
+  const ts = terms(state.q).length;
+  barsEl.innerHTML = "";
+  for(let i=B-1;i>=0;i--){ // 左旧右新
+    const b = B-1-i;
+    const c = ts ? hitCounts[b] : counts[b];
+    const pct = Math.max(4, c/Math.max(1, ts?Math.max(1,...hitCounts):max)*100);
+    const el = document.createElement("button");
+    el.className = "bar" + (state.bucketSel && b>=Math.min(...state.bucketSel) && b<=Math.max(...state.bucketSel) ? " on":"");
+    el.dataset.b = b;
+    el.title = bucketLabel(b)+" · "+(ts?hitCounts[b]+" 条命中":counts[b]+" 条");
+    el.innerHTML = `<i style="height:${pct}%"></i><em>${bucketLabel(b)}</em>`;
+    barsEl.appendChild(el);
+  }
+}
+
+/* ---------- 10. 画布 ---------- */
+const cam = {x:0,y:0,k:0.9,tx:0,ty:0,tk:0.9};
+let dpr = Math.min(2, window.devicePixelRatio||1);
+let W=0,H=0;
+
+function resize(){
+  const r = cv.getBoundingClientRect();
+  W = Math.max(1, Math.round(r.width)); H = Math.max(1, Math.round(r.height));
+  cv.width = Math.round(W*dpr); cv.height = Math.round(H*dpr);
+  draw();
+}
+new ResizeObserver(resize).observe(cv);
+
+function toScreen(x,y){ return [ (x-cam.x)*cam.k + W/2, (y-cam.y)*cam.k + H/2 ]; }
+function toWorld(sx,sy){ return [ (sx-W/2)/cam.k + cam.x, (sy-H/2)/cam.k + cam.y ]; }
+
+function nodeAlpha(n){
+  if(state.pathIds.length) return state.pathIds.includes(n.id) ? 1 : 0.10;
+  if(!state.hitIds.size) return 0.95;
+  if(state.hitIds.has(n.id)) return 1;
+  if(state.nearIds.has(n.id)) return 0.45;
+  return 0.14;
+}
+function radius(n){ return 3 + Math.min(11,n.deg)*0.34 + (n.level==="soul"||n.level==="rules"?0.8:0); }
+
+function draw(){
+  if(!ctx) return;
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.clearRect(0,0,W,H);
+  ctx.fillStyle = T.bg; ctx.fillRect(0,0,W,H);
+
+  const hit = state.hitIds, near = state.nearIds;
+  const hasQ = hit.size>0 && terms(state.q).length>0;
+  const pathSet = new Set(state.pathIds);
+
+  // 边
+  ctx.lineWidth = 1;
+  for(let i=0;i<edges.length;i++){
+    const e = edges[i];
+    const a = nodes[e.s], b = nodes[e.t];
+    const [x1,y1] = toScreen(a.x,a.y), [x2,y2] = toScreen(b.x,b.y);
+    if((x1<-40&&x2<-40)||(x1>W+40&&x2>W+40)||(y1<-40&&y2<-40)||(y1>H+40&&y2>H+40)) continue;
+    const inPath = state.pathEdgeIdx.has(i);
+    let alpha, color, lw;
+    if(state.pathIds.length){
+      alpha = inPath ? 0.9 : 0.05;
+      color = inPath ? T.edgeHot : T.edge;
+      lw = inPath ? 2 : 1;
+    } else if(hasQ){
+      const both = hit.has(a.id)&&hit.has(b.id);
+      const one = hit.has(a.id)||hit.has(b.id)||near.has(a.id)||near.has(b.id);
+      alpha = both ? 0.5 : one ? 0.20 : 0.05;
+      color = both ? T.edgeHot : T.edge;
+      lw = both ? 1.4 : 1;
+    } else {
+      alpha = 0.9; color = T.edge; lw = 1;
+    }
+    ctx.globalAlpha = alpha; ctx.strokeStyle = color; ctx.lineWidth = lw;
+    ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+
+  // 节点
+  const labelCand = [];
+  for(let i=0;i<nodes.length;i++){
+    const n = nodes[i];
+    const [x,y] = toScreen(n.x,n.y);
+    if(x<-60||x>W+60||y<-60||y>H+60) continue;
+    const r = radius(n);
+    const alpha = nodeAlpha(n);
+    const isHit = hasQ && hit.has(n.id);
+    const isSel = state.selected===n.id;
+    const isHover = state.hover===n.id;
+    const onPath = pathSet.has(n.id);
+
+    // 外环（命中/选中/路径）
+    if((isHit && hasQ) || isSel || onPath){
+      ctx.globalAlpha = isHit?0.55:0.4;
+      ctx.strokeStyle = onPath ? T.accent2 : T.accent;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(x,y,r+4.5,0,Math.PI*2); ctx.stroke();
+    }
+    ctx.globalAlpha = Math.max(alpha, isSel||isHover?1:alpha);
+    ctx.fillStyle = T.lv[n.level] || T.node;
+    ctx.beginPath(); ctx.arc(x,y, isSel?r+2:r, 0, Math.PI*2); ctx.fill();
+
+    if(isSel || isHover){
+      ctx.globalAlpha = 0.9; ctx.strokeStyle = T.bg; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(x,y,isSel?r+2:r,0,Math.PI*2); ctx.stroke();
+    }
+    if((isHit && hasQ) || isSel || isHover || onPath) labelCand.push({n,x,y,r,pri: isSel?0 : isHover?1 : onPath?2 : 3});
+  }
+  ctx.globalAlpha = 1;
+
+  // 无查询时给高度数节点少量标签
+  if(!hasQ && !state.pathIds.length){
+    nodes.slice().sort((a,b)=>b.deg-a.deg).slice(0,10).forEach(n=>{
+      const [x,y] = toScreen(n.x,n.y);
+      if(x>0&&x<W&&y>0&&y<H) labelCand.push({n,x,y,r:radius(n),pri:9});
+    });
+  }
+
+  // 标签：最多 28 个
+  labelCand.sort((a,b)=>a.pri-b.pri || b.n.deg-a.n.deg);
+  const placed = [];
+  ctx.textBaseline = "middle";
+  ctx.font = `500 11.5px "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif`;
+  for(const c of labelCand){
+    if(placed.length>=28) break;
+    const text = c.n.title.length>16 ? c.n.title.slice(0,16)+"…" : c.n.title;
+    const w = ctx.measureText(text).width;
+    const lx = c.x + c.r + 7, ly = c.y;
+    if(lx+w > W-8 || ly < 12 || ly > H-12) continue;
+    let ok = true;
+    for(const p of placed){ if(lx < p.x+p.w+6 && lx+w+6 > p.x && Math.abs(ly-p.y) < 16){ ok=false; break; } }
+    if(!ok) continue;
+    ctx.globalAlpha = 0.92;
+    const pad = 4, hh = 17;
+    roundRect(ctx, lx-pad, ly-hh/2, w+pad*2, hh, 4);
+    ctx.fillStyle = T.labelBg; ctx.fill();
+    ctx.globalAlpha = 0.5; ctx.strokeStyle = T.line; ctx.lineWidth = 1; ctx.stroke();
+    ctx.globalAlpha = 1; ctx.fillStyle = T.labelFg;
+    ctx.fillText(text, lx, ly);
+    placed.push({x:lx,w,y:ly});
+  }
+  updateHud();
+}
+function roundRect(c,x,y,w,h,r){
+  c.beginPath();
+  c.moveTo(x+r,y); c.arcTo(x+w,y,x+w,y+h,r); c.arcTo(x+w,y+h,x,y+h,r);
+  c.arcTo(x,y+h,x,y,r); c.arcTo(x,y,x+w,y,r); c.closePath();
+}
+
+/* 相机动画 */
+let anim = null;
+function animateTo(x,y,k,dur=520){
+  const from = {...cam};
+  const t0 = performance.now();
+  if(anim) cancelAnimationFrame(anim);
+  (function step(t){
+    const p = Math.min(1,(t-t0)/dur);
+    const e = 1-Math.pow(1-p,3);
+    cam.x = from.x+(x-from.x)*e; cam.y = from.y+(y-from.y)*e; cam.k = from.k+(k-from.k)*e;
+    draw();
+    if(p<1) anim = requestAnimationFrame(step); else anim=null;
+  })(t0);
+}
+function focusNode(id, k=1.9){
+  const n = nodes.find(x=>x.id===id); if(!n) return;
+  const targetK = Math.max(k, cam.k);
+  animateTo(n.x, n.y, targetK);
+  // 线性缓动结束后再拍一次（保证居中）
+  setTimeout(()=>{ cam.x=n.x; cam.y=n.y; cam.k=targetK; draw(); }, 540);
+}
+
+/* 命中检测 */
+function pickNode(sx,sy){
+  let best = null, bd = 14;
+  for(const n of nodes){
+    const [x,y] = toScreen(n.x,n.y);
+    const d = Math.hypot(x-sx,y-sy);
+    if(d < Math.max(12, radius(n)+6) && d < bd){ bd = d; best = n; }
+  }
+  return best;
+}
+
+/* ---------- 11. 选中 / 详情 ---------- */
+function selectNode(id, focus=false){
+  state.selected = id;
+  const n = nodes.find(x=>x.id===id);
+  if(!n) return;
+  state.accessed.set(id, (state.accessed.get(id)||0)+1);
+  renderDetail(n);
+  renderList();
+  if(focus) focusNode(id, 1.9);
+  draw();
+}
+function renderDetail(n){
+  const ts = terms(state.q);
+  const why = ts.length ? whyText(n,ts) : "";
+  const nb = adj.get(n.id).slice().sort((a,b)=>b.w-a.w).slice(0,7)
+    .map(x=>{
+      const m = nodes.find(q=>q.id===x.id);
+      return `<button data-nb="${m.id}"><i style="--c:var(--lv-${m.level})"></i>${esc(m.title)}</button>`;
+    }).join("");
+  detailEl.innerHTML = `
+    <div class="d-chips">
+      <span class="chip lv" style="--c:var(--lv-${n.level})">${n.level}</span>
+      <span class="chip">${esc(n.project)}</span>
+      <span class="chip">${dateStr(n.ts)}</span>
+      <span class="chip">${rel(n.days)}</span>
+    </div>
+    <h2 class="d-title">${esc(n.title)}</h2>
+    ${why?`<div class="d-why">${esc(why)}</div>`:""}
+    <p class="d-sum">${esc(n.summary)}</p>
+    <div class="d-sec">关键词</div>
+    <div class="d-kw">${n.keywords.map(k=>`<span>${esc(k)}</span>`).join("")}</div>
+    <div class="d-sec">关联 · ${adj.get(n.id).length} 条</div>
+    <div class="d-nb">${nb}</div>
+    <div class="d-actions">
+      <button class="btn" data-act="focus">在图中聚焦</button>
+      <button class="btn" data-act="path">设为路径起点</button>
+    </div>`;
+}
+
+/* ---------- 12. 路径（Dijkstra，代价 -log(w)，最多 6 跳） ---------- */
+function shortestPath(fromId,toId,maxHops=6){
+  const dist = new Map(), prev = new Map(), hops = new Map();
+  nodes.forEach(n=>dist.set(n.id, Infinity));
+  dist.set(fromId,0); hops.set(fromId,0);
+  const pq = [[0,fromId]];
+  while(pq.length){
+    pq.sort((a,b)=>a[0]-b[0]);
+    const [d,u] = pq.shift();
+    if(d>dist.get(u)) continue;
+    if(u===toId) break;
+    const hu = hops.get(u)||0;
+    if(hu>=maxHops) continue;
+    for(const e of adj.get(u)){
+      const nd = d - Math.log(Math.max(0.05,e.w));
+      if(nd < dist.get(e.id)-1e-9){
+        dist.set(e.id,nd); prev.set(e.id,{id:u,ei:e.ei}); hops.set(e.id,hu+1);
+        pq.push([nd,e.id]);
+      }
+    }
+  }
+  if(!isFinite(dist.get(toId))) return null;
+  const ids=[], eis=[];
+  let cur = toId;
+  while(cur!==fromId){
+    ids.unshift(cur);
+    const p = prev.get(cur); eis.unshift(p.ei); cur = p.id;
+  }
+  ids.unshift(fromId);
+  return {ids, eis, hops:ids.length-1, cost:dist.get(toId)};
+}
+function showPath(fromId,toId){
+  const p = shortestPath(fromId,toId);
+  if(!p){
+    hint.textContent = "这两条记忆在 6 跳内没有通路";
+    hint.classList.add("show");
+    setTimeout(()=>hint.classList.remove("show"),2200);
+    return;
+  }
+  state.pathIds = p.ids;
+  state.pathEdgeIdx = new Set(p.eis);
+  const names = p.ids.map(id=>nodes.find(n=>n.id===id));
+  pathbar.innerHTML = `
+    <span class="plabel">关联路径 · ${p.hops} 跳</span>
+    ${names.map((n,i)=>`<button class="pnode" data-nb="${n.id}" title="${esc(n.title)}">${esc(n.title.length>12?n.title.slice(0,12)+"…":n.title)}</button>${i<names.length-1?'<span class="arrow">→</span>':""}`).join("")}
+    <span class="grow"></span>
+    <button class="btn" data-path-clear="1">清除</button>`;
+  pathbar.classList.add("show");
+  const midX = names.reduce((s,n)=>s+n.x,0)/names.length;
+  const midY = names.reduce((s,n)=>s+n.y,0)/names.length;
+  animateTo(midX,midY,Math.min(cam.k,1.6));
+  draw();
+}
+function clearPath(){
+  state.pathIds=[]; state.pathEdgeIdx=new Set(); state.pathFrom=null;
+  pathbar.classList.remove("show"); pathbar.innerHTML="";
+  draw();
+}
+
+/* ---------- 13. 事件 ---------- */
+let drag = null;
+cv.addEventListener("pointerdown", e=>{
+  const r = cv.getBoundingClientRect();
+  drag = {x:e.clientX-r.left, y:e.clientY-r.top, cx:cam.x, cy:cam.y, moved:false};
+  cv.classList.add("dragging");
+  cv.setPointerCapture(e.pointerId);
+});
+cv.addEventListener("pointermove", e=>{
+  const r = cv.getBoundingClientRect();
+  const sx = e.clientX-r.left, sy = e.clientY-r.top;
+  if(drag){
+    const dx = sx-drag.x, dy = sy-drag.y;
+    if(Math.abs(dx)+Math.abs(dy) > 3) drag.moved = true;
+    if(drag.moved){ cam.x = drag.cx - dx/cam.k; cam.y = drag.cy - dy/cam.k; draw(); }
+    return;
+  }
+  const n = pickNode(sx,sy);
+  if((n&&n.id)!==state.hover){
+    state.hover = n?n.id:null;
+    if(n){
+      tip.innerHTML = `<b>${esc(n.title)}</b><span>${esc(n.project)} · ${n.level} · ${rel(n.days)}</span>`;
+      tip.style.left = Math.min(W-280, sx+14)+"px";
+      tip.style.top = Math.max(8, sy-46)+"px";
+      tip.classList.add("show");
+    } else tip.classList.remove("show");
+    draw();
+  } else if(n){
+    tip.style.left = Math.min(W-280, sx+14)+"px";
+    tip.style.top = Math.max(8, sy-46)+"px";
+  }
+});
+cv.addEventListener("pointerup", e=>{
+  cv.classList.remove("dragging");
+  const d = drag; drag = null;
+  if(!d || d.moved) return;
+  const r = cv.getBoundingClientRect();
+  const n = pickNode(e.clientX-r.left, e.clientY-r.top);
+  if(!n){ if(!state.pathOn) clearPath(); return; }
+  if(state.pathOn || e.shiftKey){
+    if(!state.pathFrom || state.pathFrom===n.id){
+      state.pathFrom = n.id;
+      hint.textContent = "起点：「"+n.title.slice(0,14)+"」→ 再点一个节点";
+      hint.classList.add("show");
+      selectNode(n.id,false);
+    } else {
+      showPath(state.pathFrom, n.id);
+      state.pathFrom = null;
+      hint.classList.remove("show");
+    }
+    return;
+  }
+  selectNode(n.id, false);
+});
+cv.addEventListener("pointerleave", ()=>{ tip.classList.remove("show"); });
+cv.addEventListener("wheel", e=>{
+  e.preventDefault();
+  const r = cv.getBoundingClientRect();
+  const sx = e.clientX-r.left, sy = e.clientY-r.top;
+  const [wx,wy] = toWorld(sx,sy);
+  const nk = Math.min(4, Math.max(0.35, cam.k * (e.deltaY>0?0.9:1.1)));
+  cam.k = nk;
+  cam.x = wx - (sx-W/2)/nk;
+  cam.y = wy - (sy-H/2)/nk;
+  draw();
+},{passive:false});
+cv.addEventListener("dblclick", ()=>{
+  clearPath(); state.selected=null;
+  const c = nodes.reduce((a,n)=>({x:a.x+n.x/nodes.length,y:a.y+n.y/nodes.length}),{x:0,y:0});
+  animateTo(c.x,c.y,0.9);
+  detailEl.innerHTML = `<div class="d-empty">选中一条记忆看详情。<br>点画布上的点，或点左侧列表，两边会同步。</div>`;
+  renderList(); draw();
+});
+
+/* 列表事件（委托） */
+listEl.addEventListener("click", e=>{
+  const item = e.target.closest(".item");
+  if(item){ selectNode(item.dataset.id, true); return; }
+  const rescue = e.target.closest("[data-rescue]");
+  if(rescue){
+    const kind = rescue.dataset.rescue;
+    if(kind==="relax"){
+      // 用关键词部分匹配做一次「2 跳放宽」
+      const ts = terms(state.q);
+      const nearHit = nodes.filter(n=>!state.hitIds.has(n.id) &&
+        adj.get(n.id).some(x=>state.hitIds.has(x.id)) &&
+        n.keywords.some(k=>ts.some(t=>k.includes(t)||t.includes(k))));
+      if(nearHit.length){
+        state.hits = nearHit.map(n=>({n,score:1.2,raw:0}));
+        state.hitIds = new Set(nearHit.map(n=>n.id));
+        state.nearIds = new Set();
+        nearHit.forEach(n=>adj.get(n.id).forEach(x=>state.nearIds.add(x.id)));
+        renderList(); renderCrumb(); renderBars(); updateHud(); draw();
+      } else {
+        hint.textContent="放宽后仍然没有，试试换关键词"; hint.classList.add("show");
+        setTimeout(()=>hint.classList.remove("show"),2000);
+      }
+    } else if(kind==="project"){
+      state.project = state.project || "宏记忆";
+      state.level=""; state.win=0; state.bucketSel=null;
+      syncChips(); runSearch();
+    } else {
+      state.level=""; state.win=0; state.bucketSel=null; syncChips(); runSearch();
+    }
+    return;
+  }
+  const kw = e.target.closest("[data-kw]");
+  if(kw){ qEl.value = kw.dataset.kw; state.q = kw.dataset.kw; runSearch(); }
+});
+listEl.addEventListener("keydown", e=>{
+  if(!state.hits.length) return;
+  if(e.key==="ArrowDown" || e.key==="ArrowUp"){
+    e.preventDefault();
+    const dir = e.key==="ArrowDown"?1:-1;
+    state.focusIdx = Math.min(state.hits.length-1, Math.max(0, state.focusIdx+dir));
+    renderList();
+    const h = state.hits[state.focusIdx];
+    if(h){ selectNode(h.n.id,false); }
+  } else if(e.key==="Enter"){
+    const h = state.hits[Math.max(0,state.focusIdx)];
+    if(h) selectNode(h.n.id,true);
+  }
+});
+
+/* 详情事件 */
+detailEl.addEventListener("click", e=>{
+  const nb = e.target.closest("[data-nb]");
+  if(nb){ selectNode(nb.dataset.nb, true); return; }
+  const act = e.target.closest("[data-act]");
+  if(!act) return;
+  if(act.dataset.act==="focus") focusNode(state.selected, 2.1);
+  if(act.dataset.act==="path"){
+    state.pathOn = true; $("#btnPath").classList.add("on");
+    cv.classList.add("picking");
+    state.pathFrom = state.selected;
+    hint.textContent = "已设起点，点第二个节点";
+    hint.classList.add("show");
+  }
+});
+
+/* 路径条事件 */
+pathbar.addEventListener("click", e=>{
+  const nb = e.target.closest("[data-nb]");
+  if(nb){ selectNode(nb.dataset.nb, true); return; }
+  if(e.target.closest("[data-path-clear]")){ clearPath(); }
+});
+
+/* 搜索 */
+let debounce = null;
+qEl.addEventListener("input", ()=>{
+  state.q = qEl.value.trim();
+  state.focusIdx = -1;
+  clearTimeout(debounce);
+  debounce = setTimeout(runSearch, 80);
+});
+qEl.addEventListener("compositionstart", ()=>clearTimeout(debounce));
+qEl.addEventListener("keydown", e=>{
+  if(e.key==="Escape"){ qEl.value=""; state.q=""; runSearch(); qEl.blur(); }
+  if(e.key==="ArrowDown"){ e.preventDefault(); listEl.focus(); listEl.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowDown",bubbles:true})); }
+});
+
+/* 项目 chips / 层级 / 时间 */
+function syncChips(){
+  [...projChips.children].forEach(b=>{
+    b.classList.toggle("on", (b.dataset.p||"")===state.project);
+  });
+  lvlSel.value = state.level;
+  [...document.querySelectorAll(".tl-actions .btn")].forEach(b=>{
+    b.classList.toggle("on", Number(b.dataset.win)===state.win);
+  });
+}
+PROJECTS.forEach(p=>{
+  const b = document.createElement("button");
+  b.className="pchip"; b.dataset.p = p; b.textContent = p;
+  b.onclick = ()=>{ state.project = state.project===p ? "" : p; syncChips(); runSearch(); };
+  projChips.appendChild(b);
+});
+const allChip = document.createElement("button");
+allChip.className="pchip on"; allChip.dataset.p=""; allChip.textContent="全部";
+allChip.onclick = ()=>{ state.project=""; syncChips(); runSearch(); };
+projChips.insertBefore(allChip, projChips.firstChild);
+
+LEVELS.forEach(l=>{
+  const o = document.createElement("option");
+  o.value=l; o.textContent = l;
+  lvlSel.appendChild(o);
+});
+lvlSel.onchange = ()=>{ state.level = lvlSel.value; runSearch(); };
+
+document.querySelectorAll(".tl-actions .btn").forEach(b=>{
+  b.onclick = ()=>{
+    state.win = Number(b.dataset.win);
+    state.bucketSel = null;
+    syncChips(); runSearch();
+  };
+});
+barsEl.addEventListener("click", e=>{
+  const b = e.target.closest(".bar"); if(!b) return;
+  const i = Number(b.dataset.b);
+  if(!state.bucketSel) state.bucketSel = [i,i];
+  else {
+    const [a] = state.bucketSel;
+    if(a===i) state.bucketSel = null;
+    else state.bucketSel = [Math.min(a,i), Math.max(a,i)];
+  }
+  state.win = 0;
+  syncChips(); runSearch();
+});
+
+/* 面包屑清除 */
+$("#crumb").addEventListener("click", e=>{
+  const b = e.target.closest("[data-clear]"); if(!b) return;
+  const k = b.dataset.clear;
+  if(k==="project") state.project="";
+  if(k==="level") state.level="";
+  if(k==="win") state.win=0;
+  if(k==="bucket") state.bucketSel=null;
+  syncChips(); runSearch();
+});
+
+/* 视图切换 */
+$("#viewseg").addEventListener("click", e=>{
+  const b = e.target.closest("button[data-view]"); if(!b) return;
+  state.view = b.dataset.view;
+  [...e.currentTarget.children].forEach(x=>x.classList.toggle("on", x===b));
+  $("#main").classList.toggle("listmode", state.view==="list");
+  if(state.view==="graph"){ requestAnimationFrame(()=>{ resize(); }); }
+});
+
+/* 路径按钮 */
+$("#btnPath").addEventListener("click", ()=>{
+  state.pathOn = !state.pathOn;
+  $("#btnPath").classList.toggle("on", state.pathOn);
+  cv.classList.toggle("picking", state.pathOn);
+  if(state.pathOn){
+    hint.textContent = "点两个节点，看它们怎么连起来（也可以 Shift 点）";
+    hint.classList.add("show");
+  } else {
+    hint.classList.remove("show");
+    state.pathFrom = null;
+  }
+});
+
+/* 主题 */
+function applyTheme(t){
+  state.theme = t;
+  document.documentElement.dataset.theme = t;
+  $("#btnTheme").textContent = t==="dark" ? "◐ 白色" : "◑ 深色";
+  try{ localStorage.setItem("nebula.theme", t); }catch(_){}
+  readTokens();
+  draw();
+}
+$("#btnTheme").addEventListener("click", ()=>applyTheme(state.theme==="dark"?"light":"dark"));
+
+/* 全局快捷键 */
+window.addEventListener("keydown", e=>{
+  if((e.key==="/" || (e.metaKey||e.ctrlKey) && e.key.toLowerCase()==="k") && document.activeElement!==qEl){
+    e.preventDefault(); qEl.focus(); qEl.select(); return;
+  }
+  if(e.key==="Escape"){
+    if(state.pathIds.length){ clearPath(); return; }
+    if(document.activeElement===qEl && state.q){ qEl.value=""; state.q=""; runSearch(); }
+  }
+});
+
+/* ---------- 14. 启动 ---------- */
+(function init(){
+  try{
+    const saved = localStorage.getItem("nebula.theme");
+    if(saved==="light"||saved==="dark") state.theme = saved;
+  }catch(_){}
+  document.documentElement.dataset.theme = state.theme;
+  $("#btnTheme").textContent = state.theme==="dark" ? "◐ 白色" : "◑ 深色";
+  readTokens();
+
+  const c = nodes.reduce((a,n)=>({x:a.x+n.x/nodes.length,y:a.y+n.y/nodes.length}),{x:0,y:0});
+  cam.x=c.x; cam.y=c.y;
+
+  resize();
+  runSearch();
+  renderBars();
+  syncChips();
+  draw();
+  hud.textContent = `${nodes.length} 节点 · ${edges.length} 边`;
+})();
+</script>
+</body>
+</html>
