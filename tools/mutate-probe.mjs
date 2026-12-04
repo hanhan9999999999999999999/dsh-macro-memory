@@ -67,6 +67,9 @@ const TARGETS = [
   { file: 'lib/core/daemon.js', probe: 'tools/probe-mac.mjs' },
   { file: 'tools/build-sea.mjs', probe: 'tools/probe-mac.mjs' },
   { file: 'tools/sea-entry.cjs', probe: 'tools/probe-mac.mjs' },
+  // 第十支守卫：中文疑问框架（0.36.2）。这一支要抓的错法是「回执说剥了、实际没剥」——
+  // 两张表各写各的，读数只差 0.1pp，只有把「说与做是否一致」写成判据才看得见。
+  { file: 'vendor/meow-memory/lib/index.js', probe: 'tools/probe-question-strip.mjs' },
 ]
 
 /**
@@ -189,6 +192,25 @@ const MUTANTS = [
     why: 'recall 回到「命中一条就记 1/|gold|」——命中条数不进分子，多金标题的 recall 比 hitAny 还低，读不出含义（0.36.1 修掉的那个 bug）',
     find: '    const recVal = gold.length > 0 ? hitsInK / gold.length : 0',
     repl: '    const recVal = best >= 0 && gold.length > 0 ? 1 / gold.length : 0',
+  },
+  {
+    id: 'M60',
+    file: 'vendor/meow-memory/lib/index.js',
+    // 引擎这一个文件登记了十几条探针，TARGETS 只会 find 到第一条；条目自己写 probe 才跑得对。
+    probe: 'tools/probe-question-strip.mjs',
+    why: '疑问框架回到两张表：matched 用宽表（回执报剥了什么）、QUESTION_FRAME 用窄表（真正执行剥离），于是「什么时间 / 多长时间 / 怎么样 / 要不要 / 可不可以 / 需不需要 / 哪一 / 什么叫 / 什么是」一律报而不剥（0.36.2 修掉的那个 bug）',
+    find: `var QUESTION_FRAME = /什么时候|什么时间|多长时间|多久|怎么办|怎么样|怎么|为什么|为啥|要不要|是不是|能不能|会不会|有没有|可不可以|需不需要|该不该|哪些|哪个|哪一|多少|是否|如何|什么叫|什么是|是什么/g;
+var QUESTION_FRAME_MIN = 4;
+function stripQuestionFrame(text) {
+  const raw = String(text ?? "");
+  if (raw.length === 0) return { text: raw, stripped: [] };
+  const matched = raw.match(QUESTION_FRAME) ?? [];`,
+    repl: `var QUESTION_FRAME = /什么时候|多久|怎么办|怎么|为什么|为啥|是不是|能不能|会不会|有没有|该不该|哪些|哪个|多少|是否|如何|是什么/g;
+var QUESTION_FRAME_MIN = 4;
+function stripQuestionFrame(text) {
+  const raw = String(text ?? "");
+  if (raw.length === 0) return { text: raw, stripped: [] };
+  const matched = raw.match(/什么时候|什么时间|多长时间|多久|怎么办|怎么样|怎么|为什么|为啥|要不要|是不是|能不能|会不会|有没有|可不可以|需不需要|该不该|哪些|哪个|哪一|多少|是否|如何|什么叫|什么是|是什么/g) ?? [];`,
   },
   {
     id: 'M8',

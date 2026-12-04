@@ -68,6 +68,10 @@ check('C1 语料三档都成形（40 条真样张 / 复制到 400 / 1200）',
 // 而这支拿分数当「答案有没有被顺手改掉」的指纹——留着它们，一道「为什么」问句就能让 C5 四条快照
 // 全部换代，量到的就不再是开销。所以快照路径统一关掉这两道只动分数的先验；要量它们的效果，
 // 走 probe-local-bench L10/L11 与 probe-why 那一侧。
+// [0.36.2] 疑问框架剥离（`要不要` / `哪一` / `什么时间` …）**不**进这张隔离阀：它虽然也只改分数，
+// 但剥完的文本才是进打分的东西，属于解析侧口径。关掉它，快照就退化成「一个字都不剥」的史前口径，
+// 以后剥离表再改 C5 也不会红——等于把这道护栏自己摘了。换代的正解是重冻四份快照，
+// 再用 C5f 证明「变的那部分只来自新增的 9 个框架词」。
 const NB = { negation: false, relTime: false, causal: false, versionRef: false }
 
 // ── 耗时：先热身一遍，再逐问计时 ────────────────────────────────────────────
@@ -222,6 +226,29 @@ if (existsSync(handPath)) {
   }
 }
 
+// ── C5f 换代归因（0.36.2 疑问框架）：换代只许发生在含新增框架词的问句上 ──────
+// 0.36.2 把 `stripQuestionFrame` 里「报而不剥」的两张正则表合并成一张（宽表多 9 个模式），
+// 于是剥掉的文本变多、分数跟着变——四份快照必须换代一次。但换代得有账：
+// 只有问句里真的含这 9 个新增词之一，答案才允许变；任何别的问句换代，就是顺手改了打分。
+// 旧快照留在 `cost-snap-0361.json`（重冻前手工另存），这条判据拿它跟当前快照逐问对照。
+const prevSnapPath = join(root, 'tools', 'fixtures', 'cost-snap-0361.json')
+const NEW_FRAME_WORDS = ['什么时间', '多长时间', '怎么样', '要不要', '可不可以', '需不需要', '哪一', '什么叫', '什么是']
+if (existsSync(prevSnapPath)) {
+  const prev = JSON.parse(readFileSync(prevSnapPath, 'utf8'))
+  const pairSame1 = (a, b) => a.length === b.length && a.every((row, i) => row.length === b[i].length && row.every((x, j) => x === b[i][j]))
+  let bad = ''
+  let movedPrev = 0
+  for (let i = 0; i < nowSnap.m['40'].length; i++) {
+    if (prev.m['40'][i] && pairSame1([prev.m['40'][i]], [nowSnap.m['40'][i]])) continue
+    movedPrev++
+    if (!NEW_FRAME_WORDS.some((w) => qs[i].includes(w))) {
+      bad = `第 ${i + 1} 问「${qs[i]}」不含任何新增框架词却换代了 旧 ${(prev.m['40'][i] ?? []).join(',')} → 新 ${nowSnap.m['40'][i].join(',')}`
+      break
+    }
+  }
+  check('C5f 换代归因（0.36.2 疑问框架）：换代只发生在含新增 9 个框架词的问句上（顺手改打分会在这里露馅）',
+    !bad, bad || `换代 ${movedPrev} 问，全部含新增框架词`)
+}
 // ── C6 缓存不许答旧库：等长改写（同一秒、字数一模一样）跑不掉 ───────────────
 // 指纹原来只看 content.length：改一个词但字数不变、updated_at 又落在同一秒，
 // 旧表就会被当成新库用，用户看到的答案是他改之前的。这条专守这个缝——

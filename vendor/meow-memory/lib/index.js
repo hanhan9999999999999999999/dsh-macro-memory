@@ -2762,12 +2762,17 @@ function funcTermsOf(qTerms) {
 // 平均回执 4.23 → 4.15 条；自找池（问句=关键词拼接，天然不含疑问词）525/554 · 首位 509 · 2.65 条 一位不动。
 // 三条护栏：①剥完不到 4 个字符就整句回退（宁可带噪声，不许凭空空手）；②只作用于问句，不动索引；
 // ③`questionStrip:false` 一键回到旧口径。
-var QUESTION_FRAME = /什么时候|多久|怎么办|怎么|为什么|为啥|是不是|能不能|会不会|有没有|该不该|哪些|哪个|多少|是否|如何|是什么/g;
+// [0.36.2] 两处正则必须同一张表：0.2.170 起 `matched`（回执里报「剥掉了什么」）用的是加长版，
+// 比真正执行剥离的 `QUESTION_FRAME` 多 9 个模式——问句里出现「要不要 / 可不可以 / 需不需要 /
+// 什么时间 / 多长时间 / 哪一 / 什么叫 / 什么是」时，回执报剥掉了，实际一个字都没剥。
+// 「哪一」尤其要紧：中文 LoCoMo 的时间题几乎都用「哪一天 / 哪一个」，短版只挡「哪个 / 哪些」，于是
+// 「哪一」这个 bigram 照样进打分。合并成一张表，`match` 与 `replace` 共用它（窄版是宽版子集，只多剥不误剥）。
+var QUESTION_FRAME = /什么时候|什么时间|多长时间|多久|怎么办|怎么样|怎么|为什么|为啥|要不要|是不是|能不能|会不会|有没有|可不可以|需不需要|该不该|哪些|哪个|哪一|多少|是否|如何|什么叫|什么是|是什么/g;
 var QUESTION_FRAME_MIN = 4;
 function stripQuestionFrame(text) {
   const raw = String(text ?? "");
   if (raw.length === 0) return { text: raw, stripped: [] };
-  const matched = raw.match(/什么时候|什么时间|多长时间|多久|怎么办|怎么样|怎么|为什么|为啥|要不要|是不是|能不能|会不会|有没有|可不可以|需不需要|该不该|哪些|哪个|哪一|多少|是否|如何|什么叫|什么是|是什么/g) ?? [];
+  const matched = raw.match(QUESTION_FRAME) ?? [];
   if (matched.length === 0) return { text: raw, stripped: [] };
   const out = raw.replace(QUESTION_FRAME, " ").replace(/\s+/g, " ").trim();
   if (out.length < QUESTION_FRAME_MIN) return { text: raw, stripped: [] };

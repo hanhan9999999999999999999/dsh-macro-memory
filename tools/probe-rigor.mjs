@@ -113,11 +113,17 @@ check(
 )
 
 // ── R3 问句顺序互换 ────────────────────────────────────────────────────────
-const qReversed = scoreAll(questions.slice().reverse(), docs).agg
+// [0.36.2] 这里改比**逐题名次串**，不比聚合浮点：`mrr` 是 `rows.reduce((a, r) => a + 1/r, 0) / n`，
+// 加法顺序本来就影响末位，而 `fmt` 只印 4 位——0.36.2 的疑问框架剥离让 rank 分布变杂之后，
+// R3 就出现「显示一样、`sameAgg` 严格相等却红」的假红（旧引擎恰好每档 rank 相同，顺序无关）。
+// 逐题名次串全等是更强的断言（聚合相同推不出名次相同，反过来一定成立），且不含浮点。
+const qFwd = scoreAll(questions, docs)
+const qReversed = scoreAll(questions.slice().reverse(), docs)
+const sigOf = (rs) => rs.map(rowSig).sort().join('\u0002')
 check(
   'R3 问句顺序倒过来读数逐位相同（不靠预热顺序占便宜）',
-  sameAgg(baseAgg, qReversed),
-  `${fmt(baseAgg)} → ${fmt(qReversed)}`,
+  sigOf(qFwd.rows) === sigOf(qReversed.rows),
+  `${fmt(qFwd.agg)} → ${fmt(qReversed.agg)}（${qFwd.rows.length} 题名次与返回 id 串全等）`,
 )
 
 // ── R4 独立 scorer 交叉验 ──────────────────────────────────────────────────
