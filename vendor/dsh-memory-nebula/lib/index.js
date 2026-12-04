@@ -111,9 +111,11 @@ export function formatHits(res, note = '') {
     lines.push(`   id: ${h.id}`)
     if (h.why) lines.push(`   为什么：${h.why}`)
     // [0.34.0] 被折掉的副本不是删掉了：id 全在这里，要看全文照 id 读。
+    // `also` 有 8 条上限，折得更多时要说清「只列了前几条」，否则读者会以为少掉的那几条丢了。
     if (Array.isArray(h.also) && h.also.length > 0) {
       const n = Math.max(h.also.length, Math.trunc(Number(h.alsoCount) || 0))
-      lines.push(`   同题还有 ${n} 条：${h.also.join('、')}（同一句话的不同版本，只占这一个名额）`)
+      const more = n > h.also.length ? `（这里只列前 ${h.also.length} 条 id，其余同题的按标题搜同名就能看到）` : ''
+      lines.push(`   同题还有 ${n} 条${more}：${h.also.join('、')}（同一句话的不同版本，只占这一个名额）`)
     }
     if (h.preview) lines.push(`   摘要：${clip(h.preview, 150)}`)
   })

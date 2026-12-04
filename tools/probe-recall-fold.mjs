@@ -120,6 +120,15 @@ ok('R2 计数对得上：folded 恰好等于被折掉的条数（多的那两条
   ok('R7 文本渲染：抬头说折了几条、每条底下列出被折的 id；没有折叠时这两句一个字都不出现',
     headOK && lineOK && quietOK,
     `抬头${headOK ? '有' : '缺'} · 明细${lineOK ? '有' : '缺'} · 无折叠时${quietOK ? '安静' : '仍在印'}`)
+
+  // R8：also 有 8 条上限，折得更多时必须说清「只列了前几条」，否则读者以为少掉的丢了。
+  const capped = formatHits({
+    query: Q, scanned: 5, folded: 11,
+    hits: [{ ...hit, also: ['a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7', 'a8'], alsoCount: 11 }],
+  })
+  ok('R8 超上限说清楚：折了 11 条只列得出 8 个 id 时，正文写「同题还有 11 条（这里只列前 8 条 id，其余…）」',
+    capped.includes('同题还有 11 条') && capped.includes('只列前 8 条'),
+    capped.includes('同题还有 11 条') && capped.includes('只列前 8 条') ? '说得清' : '数字对不上或没说清')
 }
 
 console.log(fail === 0 ? `\nALL PASS  probe-recall-fold：${pass}/${pass}` : `\nFAIL ${fail} / PASS ${pass}`)
