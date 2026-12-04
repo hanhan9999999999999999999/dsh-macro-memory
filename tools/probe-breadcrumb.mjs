@@ -309,7 +309,9 @@ const sandboxHome = join(tmp, 'sandbox-home')
     /const coreParts = \[\]/.test(neb) &&
       /coreParts\.push\(`\$\{store\.id\}:\$\{store\.adapter \|\| ''\}`\)/.test(neb) &&
       !/coreParts\.push\([^\n]*store\.size/.test(neb) &&
-      /this\.coreSignature = coreParts\.join\('\|'\) \+ tail/.test(neb) &&
+      /const coreStores = coreParts\.join\('\|'\)/.test(neb) &&
+      /this\.coreSignature = coreStores \+ tail/.test(neb) &&
+      /this\.coreSegments = \{ stores: coreStores, links: linkSig, inv: invSig \}/.test(neb) &&
       !/sessionParts/.test(neb),
   )
   ok(
@@ -391,6 +393,21 @@ const sandboxHome = join(tmp, 'sandbox-home')
   ok(
     'B35 跳过与建完都要清掉攒拍计时（否则下一次库变化会被上一轮的旧时间戳提前放行）',
     /state\.dataPendingSince = 0\s*\n\s*return/.test(neb) && /^\s*state\.dataPendingSince = 0$/m.test(neb),
+  )
+  ok(
+    'B42 清单要在算签名之前读：先记 coreSeen 再读清单，会让「新库 + 旧清单」的指纹永远差一段，下一拍又判 core 白建一次',
+    /this\.inventory = this\.demo \? DEMO_INVENTORY : readInventory\(\)\s*\n\s*const signature = this\.computeSignature\(\)/.test(neb) &&
+      /this\.coreSeenSegments = \{ \.\.\.this\.coreSegments \}/.test(neb) &&
+      // 建图分支与缓存分支都不许再读一遍：那正是错位的来源
+      !/\n      this\.inventory = this\.demo \? DEMO_INVENTORY : readInventory\(\)\n      this\.nodes = nodes/.test(neb) &&
+      !/\n          this\.inventory = readInventory\(\)\n          this\.graph\.inventory = this\.inventory/.test(neb),
+  )
+  ok(
+    'B43 core 签名按段归因：面包屑的 why=core 要能说清是来源集合、人工边还是清单变了（0.32.2 只能靠人反推）',
+    /export function coreSegmentDiff\(now, seen\)/.test(neb) &&
+      /for \(const key of \['stores', 'links', 'inv'\]\)/.test(neb) &&
+      /this\.coreSegments = \{ stores: coreStores, links: linkSig, inv: invSig \}/.test(neb) &&
+      (neb.match(/seg: coreSegmentDiff\(this\.coreSegments, this\.coreSeenSegments\)/g) || []).length === 2,
   )
 }
 

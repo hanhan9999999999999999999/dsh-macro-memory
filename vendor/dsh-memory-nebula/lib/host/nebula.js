@@ -230,6 +230,28 @@ export function ledgerCoalesceVerdict({ changed, coreChanged, now, pendingSince,
   return now - pendingSince >= ms ? 'build' : 'defer'
 }
 
+/**
+ * [macro-fusion 0.32.3] 这一轮 core 到底是哪一段变了（纯逻辑，探针直接钉它）。
+ *
+ * 为什么需要它：core 指的是「真会改图结构的输入」，里面塞了三样来源完全不同的东西——
+ * 来源集合（工作区/库的增删）、人工边（用户在星图里连的那几条）、清单（插件/技能/MCP）。
+ * 0.32.2 把它们拼成一个字符串，于是面包屑里只能写 `why=core`：到底是新开了工作区、
+ * 用户连了一条边，还是清单抖了一下，全靠人去翻代码猜。12-04 的 81 条 why=core 就是这么
+ * 耗掉半天的——分开记，答案就在日志里。
+ *
+ * @param {{stores?:string, links?:string, inv?:string}} now 这一拍算出来的三段
+ * @param {{stores?:string, links?:string, inv?:string}} seen 上一轮 refresh 处理过的三段
+ * @returns {'none'|'stores'|'links'|'inv'|string} 单段变化给段名，多段用 + 连起来
+ */
+export function coreSegmentDiff(now, seen) {
+  const changed = []
+  for (const key of ['stores', 'links', 'inv']) {
+    if (String(now?.[key] ?? '') !== String(seen?.[key] ?? '')) changed.push(key)
+  }
+  if (changed.length === 0) return 'none'
+  return changed.join('+')
+}
+
 export class Nebula extends EventEmitter {
   constructor(options = {}) {
     super()
@@ -257,6 +279,11 @@ export class Nebula extends EventEmitter {
     this.coreSeen = ''
     this.dataSignature = ''
     this.dataSeen = ''
+    // [macro-fusion 0.32.3] core 签名按段留一份：出了问题要能一眼看出是来源集合、人工边
+    // 还是清单（插件/技能/MCP）变了。0.32.2 只知道「core 变了」，12-04 面包屑里 81 条
+    // why=core 只能靠人反推；而 idle 退避把「每拍都变」拖成 48 秒一次，更像周期抖动。
+    this.coreSegments = { stores: '', links: '', inv: '' }
+    this.coreSeenSegments = { stores: '', links: '', inv: '' }
     this.lastFreshCheck = 0
     /** 上一轮建图时用到的会话账本内容指纹；空串表示「还不知道」，下一拍照旧重建。 */
     this.ledgerSig = ''
@@ -414,7 +441,9 @@ export class Nebula extends EventEmitter {
     }
     const invSig = `${this.inventory?.skills?.length || 0}:${this.inventory?.plugins?.length || 0}:${this.inventory?.mcp?.length || 0}`
     const tail = '|' + linkSig + '|' + invSig
-    this.coreSignature = coreParts.join('|') + tail
+    const coreStores = coreParts.join('|')
+    this.coreSignature = coreStores + tail
+    this.coreSegments = { stores: coreStores, links: linkSig, inv: invSig }
     this.dataSignature = dataParts.join('|')
     return parts.join('|') + tail
   }
@@ -548,10 +577,16 @@ export class Nebula extends EventEmitter {
         if (process.env.NEBULA_REFRESH_PROFILE) console.error('[refresh] ' + label + ' +' + (Date.now() - rt0) + 'ms')
       }
       rtick('modules')
+      // [macro-fusion 0.32.3] 清单（插件/技能/MCP）必须在算签名**之前**读。
+      // 以前它拖到建图那一步才读（this.inventory = readInventory()），于是 coreSeen 记下的
+      // 是「新库 + 旧清单」的指纹：清单变了的那一轮，下一拍必然又判一次 core，白白多一次
+      // 整图重建（首装插件、加一个技能、每次热载之后都会来这么一次）。
+      this.inventory = this.demo ? DEMO_INVENTORY : readInventory()
       const signature = this.computeSignature()
       // [macro-fusion 0.32.0] 进了 refresh 就算这一轮的签名被处理过了：tick 只拿 coreSeen
       // 判断「库有没有真的变」，不用等建图结束。
       this.coreSeen = this.coreSignature
+      this.coreSeenSegments = { ...this.coreSegments }
       this.dataSeen = this.dataSignature
       // 来源集合指纹：宽松读盘（下面 loadNewestGraphCache）靠它分辨「这份图是不是这一批库长出来的」。
       const srcKey = sourceSetKey((this.stores || []).map((st) => st.id))
@@ -580,7 +615,7 @@ export class Nebula extends EventEmitter {
           if (!Array.isArray(this.graph.clusters)) this.graph.clusters = []
           // 缓存里不带 sources / inventory：一个来自注册表、一个来自人写的清单，都很便宜，
           // 而且它们要是变了，签名本来就会变（签名里含来源文件的 mtime 与清单内容）。
-          this.inventory = readInventory()
+          // 清单在 refresh 开头已经读过（0.32.3），这里不再重复读那二十来个文件。
           this.graph.inventory = this.inventory
           // 「哪个库读不动」这句诊断要跟着缓存一起回来：只按当前来源反过来拼的话，
           // error 全是空，重启之后坏来源就既不进图、也不告示（1.11.33 修）。
@@ -708,7 +743,7 @@ export class Nebula extends EventEmitter {
         this.lastError = `${this.storeErrors.length} 个来源读取失败：` + this.storeErrors.map((e) => e.store).join(' / ')
       }
 
-      this.inventory = this.demo ? DEMO_INVENTORY : readInventory()
+      // 清单在 refresh 开头已经读过（0.32.3）：再读一遍既慢，又会和 coreSeen 里记的那一份错位。
       this.nodes = nodes
       this.ledgers = ledgers
 
@@ -1008,6 +1043,8 @@ export class Nebula extends EventEmitter {
           }
           crumb('nebula.tick', 'build', {
             why: coreChanged ? 'core' : ledgerChanged ? 'ledger' : 'data',
+            // [macro-fusion 0.32.3] 结构重建必须说清是哪一段变了（stores / links / inv）。
+            ...(coreChanged ? { seg: coreSegmentDiff(this.coreSegments, this.coreSeenSegments) } : {}),
             idle,
             waitedMs: state.pendingSince ? Date.now() - state.pendingSince : 0,
           })
@@ -1022,7 +1059,7 @@ export class Nebula extends EventEmitter {
           return
         }
         // [macro-fusion 0.28.1] 为什么这一轮会重建：签名变了（库/WAL/会话目录有写入）或攒到上限。
-        crumb('nebula.tick', 'build', { why: coreChanged ? 'core' : ledgerChanged ? 'ledger' : changed ? 'data' : 'settled', waitedMs: state.pendingSince ? Date.now() - state.pendingSince : 0 })
+        crumb('nebula.tick', 'build', { why: coreChanged ? 'core' : ledgerChanged ? 'ledger' : changed ? 'data' : 'settled', ...(coreChanged ? { seg: coreSegmentDiff(this.coreSegments, this.coreSeenSegments) } : {}), waitedMs: state.pendingSince ? Date.now() - state.pendingSince : 0 })
         await this.refresh({ force: true })
         state.pendingSince = 0
         state.quietTicks = 0

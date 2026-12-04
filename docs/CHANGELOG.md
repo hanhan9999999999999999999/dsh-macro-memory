@@ -3,6 +3,18 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.32.3 里程碑** · 清单段不再错位：整图重建终于只在结构真变时发生
+>
+> **一、问题。** 0.32.2 上线当天，面包屑里 `why=core` 一小时仍有 **41 次**：60 分钟窗口里 build 42 次（`core` 41、`ledger` 1），`buildMs` p50 **1 013 ms**、合计 44.8 秒，而 `nodes` 只从 4 634 涨到 4 640——绝大多数重建什么都没长出来；RSS 峰值 1 934.8 MB。时间分布更像周期抖动：07:29–08:38 的 `why=core` 相邻间隔几乎全是 **48 秒**，`idle` 32→76 每拍加一、`waitedMs≈36 000`，`data-coalesce` 一次都没轮到。
+>
+> **二、根因。** `refresh()` 里有一道接缝：它先 `computeSignature()`、紧接着记下 `coreSeen = coreSignature`，而清单（插件/技能/MCP）要到建图那一步才 `this.inventory = readInventory()`。于是 `coreSeen` 记的是**上一轮的清单**（进程首次是构造函数里的空清单 `0:0:0`），磁盘上却是 `16:23:4`。每一轮 refresh 收尾，`coreSeen` 与下一拍算出的 core 都差清单这一段 → `coreChanged` 恒真 → `signatureVerdict` 永远返回 build、`dataOnly` 分支永远进不去；`data-coalesce` 失效，只剩 `idle` 退避把「每拍一次」拖到 36 秒后，看上去才像 48 秒的周期。
+>
+> **三、做法。** ①**清单前移**：`refresh()` 在算签名之前就 `this.inventory = this.demo ? DEMO_INVENTORY : readInventory()`；缓存分支与重建分支那两处重复读删掉——它们既慢，又正是错位的来源。②`refresh()` 记 `this.coreSeenSegments = { ...this.coreSegments }`，与 `coreSeen` 同进同出。③`computeSignature()` 另存 `this.coreSegments = { stores, links, inv }`，并新增纯函数 `coreSegmentDiff(now, seen)`：build 面包屑的 `why=core` 现在带 **`seg=stores / links / inv / stores+links`**——以后再出现结构重建，日志直接说清是谁变的，不必再靠人反推。
+>
+> **四、读数。** 接缝测试（真库 4 641 条）：修复前首次 `refresh()` 结束，`coreSeen` 尾段是 `l708:-745060288|0:0:0`，磁盘清单是 `16:23:4`，下一拍必判 core；修复后尾段直接是 `l708:-745060288|16:23:4`，且「重建完再算一次签名」完全相等（17 条断言全绿）。实机：`08:38:41` 之后 `why=core` **归零**，每拍只剩 `data-coalesce` 与 idle 退避，`waitedMs` 重新从 0 计时。自检 `tools/probe-breadcrumb.mjs` **88 → 90 条**（B42 钉清单先于签名、两处重复读必须消失；B43 钉三段归因与两条 build 面包屑都带 `seg`），B25 跟进分段写法，全库合计 **112 支 / 5 796 条**。
+>
+> **五、边界。** 清单仍在每次 refresh 开头读一次（1 个 profile package.json + 16 个 SKILL.md），次数与原来相同，只是提前了；`readInventory()` 抛错时返回空清单，与旧行为一致。`seg` 只在 `why=core` 时出现，`ledger` / `data` / `settled` 的 build 不带这个字段，读日志的人不必先过滤。
+
 > **0.32.2 里程碑** · 库在长也不再整图重画：结构性变化与数据变化分家
 >
 > **一、问题。** 0.32.1 上线后第二天，`D:\dsh-home\macro-memory\breadcrumbs.log` 里 pid=13948 仍然**每 12 秒一条** `op=nebula.tick phase=build why=core`，后面跟着 `op=nebula.refresh phase=enter … force=1` → `exit … nodes=4633 edges=28557 buildMs=1109 ms=1152`；下一拍 `nodes` 变 4634、再下一拍 4634，`buildMs` 969 / 1013 / 1124，RSS 一路到 **1.89 GB**。攒拍（defer）只在 `idle=2` 的退避里出现过，**一次都没轮到数据变化**。
