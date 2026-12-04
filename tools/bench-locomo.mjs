@@ -107,6 +107,10 @@ const RERANK_POOL = Number(flag('rerank-pool', 100))
 // [0.22.7 · P2-1] 批内归一的口径：`minmax`（默认） / `rank` / `rank-centered`。
 // 量的是「同一批 CE 分数换个归一方式，排序能差多少」——引擎里三条都在，默认仍是 minmax。
 const RERANK_NORM = String(flag('rerank-norm', 'minmax'))
+// [2026-12-05 · 0.41.0] 打分池并集：`--union=dense` 时把稠密 top-N 里「词法池之外」的条目也递给 CE。
+// 量的是纯召回缺口——CE 的排序能力不在这条实验里动。`--union-k` 是稠密那一路的深度。
+const UNION = String(flag('union', 'off')).toLowerCase()
+const UNION_K = Number(flag('union-k', 40))
 const TITLE_ON = flag('title', 'off') === 'on'
 // [0.22.8] 稠密并票的候选深度（引擎 DENSE_TOP_DOCS=30）。第二证据常常排在 30 名之后，
 // 这一档就是量「并票只看前 30 条」到底漏掉多少。
@@ -491,6 +495,13 @@ if (DENSE_MODE) {
   DENSE_STATE = st.state
   console.log(`[dense] warm state=${warm.state} embedded=${warm.embedded} cached=${warm.cached} model=${st.model} dim=${st.dim}`)
 }
+// [2026-12-05 · 0.41.0] 并集实验也要向量：`--union=dense` 只有词法模式时不走上面那段，向量一条都没编过，
+// `denseRank` 会安静地返回 null（余弦算不出来），实验就变成一个假绿的「并集无害」。
+if (!DENSE_MODE && UNION === 'dense') {
+  const warm = await Meow.denseWarm(docs, {})
+  const st = Meow.denseStatus()
+  console.log(`[union] dense warm state=${warm.state} embedded=${warm.embedded} cached=${warm.cached} model=${st.model} dim=${st.dim}`)
+}
 // 所以 keywords 只影响召回、不影响精排 —— 不需要额外开关去「让精排只看轮」。
 
   agg.docs += docs.length
@@ -568,9 +579,23 @@ if (DENSE_MODE) {
     // 带着分数重跑一次（引擎在尾部 crossRerank 里按批内 min-max 加 `w·top`）。
     if (RERANK && hits.length > 1) {
       const pool = hits.slice(0, Math.max(2, Number.isFinite(RPOOL) ? RPOOL : RERANK_POOL))
-      const got = await rerankProvider({ query: queryText, docs, hits: pool })
+      // [2026-12-05 · 0.41.0] 并集候选：稠密那一路的 top-N 里，池子里还没有的条目。
+      // 交给 provider 一起打分（provider 侧还会按 cfgPool 裁一次，实验时记得把
+      // `--rerank-cfg-pool` 开到 `pool + union` 之上，否则并集刚加进来就被裁掉）。
+      let unionIds = []
+      if (UNION === 'dense') {
+        try {
+          const dr = await Meow.denseRank(queryText, docs, { denseTop: Math.max(UNION_K, pool.length) })
+          if (dr && Array.isArray(dr.ranked)) {
+            const have = new Set(pool.map((h) => String(h.id)))
+            unionIds = dr.ranked.filter((x) => !have.has(String(x.id))).map((x) => String(x.id)).slice(0, Math.max(0, UNION_K))
+          }
+        } catch { unionIds = [] }
+      }
+      const scoring = unionIds.length > 0 ? pool.concat(unionIds.map((id) => ({ id }))) : pool
+      const got = await rerankProvider({ query: queryText, docs, hits: scoring })
       if (got && got.scores && got.scores.size > 0) {
-        const second = { ...SEARCH_OPTS, k: RANK_ALL ? docs.length : WIDE_FINAL ? FIRST_K : Number.isFinite(RPOOL) ? K : FIRST_K, rerank: true, rerankWeight: got.weight, rerankScores: got.scores, rerankNorm: RERANK_NORM }
+        const second = { ...SEARCH_OPTS, k: RANK_ALL ? docs.length : WIDE_FINAL ? FIRST_K : Number.isFinite(RPOOL) ? K : FIRST_K, rerank: true, rerankWeight: got.weight, rerankScores: got.scores, rerankNorm: RERANK_NORM, ...(unionIds.length > 0 ? { rerankExtraHits: unionIds } : {}) }
         hits = DENSE_MODE ? await Meow.searchHybrid(queryText, docs, second) : Meow.search(queryText, docs, second)
         if (RANK_ALL && hits.length > K) hits = hits.slice(0, K)
       }

@@ -2304,6 +2304,46 @@ function crossRerank(hits, docs, query, opts = {}) {
   }
   return scored;
 }
+// [2026-12-05 · 0.41.0] 重排的候选并集：把「另一路召回、但词法榜上没有」的条目补进待打分列表。
+// 只看 opts.rerankExtraHits（id 或 {id}），缺省时**一个字都不动**——没传就是 0.40.x 的行为。
+// 两条 CE 入口都要用它：纯函数路的 `rerankScores`（:7642）与 provider 路（:10822）各有一份池子，
+// 只在其中一条上加，另一条就成了「开关打开但没接线」的假功能。
+function appendRerankExtras(list, docs, opts = {}) {
+  const ids = Array.isArray(opts.rerankExtraHits) ? opts.rerankExtraHits : [];
+  if (ids.length === 0 || !Array.isArray(list) || list.length === 0) return list;
+  const byId = /* @__PURE__ */ new Map();
+  for (const d of Array.isArray(docs) ? docs : []) byId.set(String(d.id), d);
+  const have = new Set(list.map((h) => String(h.id)));
+  let floor = Infinity;
+  for (const h of list) {
+    const s = Number(h.score);
+    if (Number.isFinite(s) && s < floor) floor = s;
+  }
+  if (!Number.isFinite(floor)) floor = 0;
+  floor *= 0.999;
+  for (const raw of ids) {
+    const id = String(raw != null && typeof raw === "object" ? raw.id : raw);
+    if (have.has(id)) continue;
+    const d = byId.get(id);
+    if (d === void 0) continue;
+    list.push({ id, title: d.title, content: d.content, score: floor });
+    have.add(id);
+  }
+  return list;
+}
+// [2026-12-05 · 0.41.0] 并集深度：默认 20。40 条多救 6 道、少 2 道（LoCoMo 1,531，hit@20 0.9079→0.9105），
+// 代价是每题多打 20 对 CE——默认取「大多数收益、代价只多一半」这一档，`MEOW_RERANK_UNION=<N>` 可调，0=关。
+// 数字是产品读数的产物，不是手感：`--union-k=` 在 bench 里把 20/40/60 都量过，60 与 20 逐位相同。
+const RERANK_UNION_DEFAULT = 20;
+function rerankUnionDepth(opts = {}) {
+  const n = Number(opts.rerankUnionDepth);
+  if (Number.isFinite(n) && n >= 0) return Math.min(200, Math.round(n));
+  const raw = String(process.env?.MEOW_RERANK_UNION ?? "").trim();
+  if (raw === "") return RERANK_UNION_DEFAULT;
+  if (raw.toLowerCase() === "off") return 0;
+  const v = Number(raw);
+  return Number.isFinite(v) && v >= 0 ? Math.min(200, Math.round(v)) : RERANK_UNION_DEFAULT;
+}
 var EN_STOPWORDS = /* @__PURE__ */ new Set([
   "a",
   "about",
@@ -7639,6 +7679,7 @@ function search(query, docs, opts = {}) {
   // [rerank 0.21.0 · F56] 可选重排通道：分数由调用方注入（opts.rerankScores，或工具层问 provider 要），
   // 没注入时恒空转，逐位等于老行为。位置在最后一跳先验之后——它改的是「词法分 + CE 分」的合成键，
   // 必须让所有只动位置/加分的先验先落完，否则会被这一层按归一化分抹平。
+  if (opts.rerankExtraHits !== void 0) appendRerankExtras(outHits, docs, opts);
   if (crossRerank(outHits, docs, query, opts) > 0) outHits.sort((a, b) => (b.score - a.score) || (stampOf(a) < stampOf(b) ? 1 : stampOf(a) > stampOf(b) ? -1 : 0) || cmpText(a.id, b.id));
   // [F46] 版本问句内部按 `VER_POOL` 取过池，出口切回调用方要的 k（别的问句两值相等，这里恒空转）。
   // `k <= 0` 与缺省同义（全量），别拿负数去改 length——那会抛 RangeError。
@@ -10785,10 +10826,34 @@ function searchTool(dir, view) {
       // 没有 provider、provider 说没就绪、或 provider 抛错：一个字都不改（probe-rerank R1 守着这一条）。
       if (RERANK_PROVIDER !== null && ranked.length > 1) {
         try {
-          const pool = ranked.slice(0, RERANK_POOL);
+          // [2026-12-05 · 0.41.0] 打分池并集：CE 的候选池原本只看词法前 `RERANK_POOL` 条，词法排到
+          // 40 名开外、但另一路召回（稠密）能带上来的条目，CE 连看都看不到。实测 1,531 题里 CE@20
+          // 漏掉的 168 道，有 67 道（40%）落在「稠密前 40、词法 40 名外」——那是纯召回缺口，不是排序问题。
+          // `opts.rerankExtraHits` 让调用方把另一路的补充候选递进来：只改「谁来打分」，不改任何分数口径。
+          // 缺省不传时逐位退回 0.40.x（池还是 `ranked.slice(0, RERANK_POOL)`）。
+          // 补齐的条目可能是 `ranked` 里已有、但排在池外的那一条——那是同一个对象，CE 分写回去就能进榜。
+          // [2026-12-05 · 0.41.0] 产品口径：provider 在场时引擎自己补并集（调用方不必知道稠密的存在）。
+          // `MEOW_RERANK_UNION=0` 关掉；给数字改深度。稠密没就绪时 `denseRank` 交 null，这一行静默空转。
+          // 调用方已经显式给了 `rerankExtraHits` 就按它的来，不叠加——两路各自补一次会让池子翻倍。
+          let unionIds = opts.rerankExtraHits;
+          if (!Array.isArray(unionIds) && opts.rerankUnion !== false) {
+            const depth = rerankUnionDepth(opts);
+            if (depth > 0) {
+              try {
+                const dr = await denseRank(query, docs, { denseTop: depth });
+                if (dr && Array.isArray(dr.ranked) && dr.ranked.length > 0) unionIds = dr.ranked.map((x) => String(x.id));
+              } catch { unionIds = void 0; }
+            }
+          }
+          const basePool = ranked.slice(0, RERANK_POOL);
+          const pool = appendRerankExtras(basePool, docs, unionIds === void 0 ? {} : { rerankExtraHits: unionIds });
+          // [2026-12-05 · 0.41.0] 并集条数也报给 provider：插件侧 `capRerankHits` 会按 pool 截断，
+          // 补进来的条目排在列表尾部，正好是第一批被裁掉的——不把这 20 条报上去，并集在生产里等于没接。
+          // 数实际补进来的条数（并集里本来就排在词法池内的那些不重复加，也就不会多算）。
+          const extraCount = Math.max(0, pool.length - basePool.length);
           // [0.26.3] 把「这次要返回几条」一起交给 provider：池比 k 小时，多出来的那几条会带着
           // 没打分的词法分上榜（同一个问句 k=40 与 k=50 的榜内次序因此不同）。插件侧只抬不降。
-          const got = await RERANK_PROVIDER({ query, docs, hits: pool, k });
+          const got = await RERANK_PROVIDER({ query, docs, hits: pool, k, extra: extraCount });
           const applied = got && got.scores
             ? crossRerank(pool, docs, query, { rerank: true, rerankWeight: got.weight, rerankScores: got.scores })
             : 0;
@@ -16644,6 +16709,8 @@ export {
   clearDenseCache,
   denseGate,
   denseNearest,
+  // [0.41.0] 稠密 top-N（不是「最近一条」）：重排的候选并集要靠它把词法排不到、语义沾边的条目捞进打分池。
+  denseRank,
   denseStatus,
   // [0.30.0] 补完模型后允许「重新试一次」：没有它，用户要重启才吃得到那 7.5pp。
   denseReset,

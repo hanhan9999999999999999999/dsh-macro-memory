@@ -417,8 +417,21 @@ check(
     enZero: capRerankHits(many, 'en', 0, 24).length,
   }),
 )
-// [0.26.3] 池只许限制「不返回的候选」：这次要返回 k 条时，池至少盖到 k（硬顶仍是 100）。
-// 反方向钉住：k 比池小、或池本来就更大时，逐位等于老行为（只抬不降）。
+// [2026-12-05 · 0.41.0] 并集补充条目（引擎尾部追加的那 20 条）必须能被打分：截断只在 cap 之上再加，
+// 用户把 `rerankPool` 写死 20 时也一样——否则并集刚补进来就被裁掉，生产里等于没接。
+check(
+  'R54 并集条数不受用户配置池的裁剪：cap=20 + extra=20 → 前 40 条都打分，尾部就是并集那 20 条',
+  capRerankHits(many, 'en', 20, 24, 0, false, 20).length === 40 &&
+    capRerankHits(many, 'en', 20, 24, 0, false, 20)[39].id === 39 &&
+    capRerankHits(many, 'en', 20, 24, 0, false, 0).length === 20 &&
+    capRerankHits(many, 'en', 0, 24, 0, true, 20).length === 100,
+  JSON.stringify({
+    withExtra: capRerankHits(many, 'en', 20, 24, 0, false, 20).length,
+    noExtra: capRerankHits(many, 'en', 20, 24, 0, false, 0).length,
+    uncapped: capRerankHits(many, 'en', 0, 24, 0, true, 20).length,
+  }),
+)
+
 // [0.26.4] 池不只「盖住 k」，还要按 4k 取深池：LoCoMo 英文 600 题上 k=20 时
 // 池 40→80 的 hit@20 是 0.8900→0.9050，而 k=10 的 hit@10 三段一样（深度只在 k>10 时值钱）。
 // 反方向钉住：k=10 仍然只打到配置的 40 条，默认路径逐位不变。
@@ -476,6 +489,70 @@ check(
     preloadThrew === null &&
     preloadValue === null,
   JSON.stringify({ hasPreload: typeof offRr.preload, threw: preloadThrew, value: preloadValue }),
+)
+
+// [2026-12-05 · 0.41.0] 候选并集 `rerankExtraHits`：这个字段只改「谁进打分池」，不改任何打分口径。
+// 三条判据：不传时逐位不变；传一条池外条目、CE 给高分 → 它能进榜；CE 给低分 → 榜首不动。
+// 池是 40 条起步，所以语料要够长（60 条），否则被测条目本来就在第一遍榜内，测不到「补进来」。
+const padDocs = Array.from({ length: 60 }, (_, i) => ({
+  id: `pad${String(i).padStart(2, '0')}`,
+  title: `pad${i}`,
+  content: `alpha filler line ${i} with a few extra words`,
+}))
+const padPlain = Meow.search('alpha filler', padDocs, { k: 5, bandKeep: false })
+const padIds = padPlain.map((h) => h.id).join(',')
+const padMap = (last) => {
+  const m = new Map(Meow.search('alpha filler', padDocs, { k: 60 }).map((h) => [h.id, 1]))
+  m.set('pad59', last)
+  return m
+}
+const padRr = (extra, last) => Meow.search('alpha filler', padDocs, {
+  k: 5,
+  rerank: true,
+  rerankWeight: 0.8,
+  rerankScores: padMap(last),
+  ...(extra ? { rerankExtraHits: ['pad59'] } : {}),
+})
+const noExtra = padRr(false, 9).map((h) => h.id).join(',')
+const highExtra = padRr(true, 9).map((h) => h.id).join(',')
+const lowExtra = padRr(true, -9).map((h) => h.id).join(',')
+check(
+  'R50 rerankExtraHits 缺省时逐位不变：不传就没有池外条目被补进来',
+  !noExtra.includes('pad59') && noExtra.startsWith(padIds.split(',').slice(0, 2).join(',')),
+  JSON.stringify({ padIds, noExtra }),
+)
+check(
+  'R51 池外条目 CE 给高分就能进榜（并集是「召回补口」，不是第二套打分口径）',
+  highExtra.split(',')[0] === 'pad59' && highExtra.includes('pad00'),
+  JSON.stringify({ highExtra }),
+)
+check(
+  'R52 池外条目 CE 给低分就沉底：榜首与不传 extras 时一致',
+  lowExtra.split(',')[0] === noExtra.split(',')[0] && !lowExtra.split(',')[0].includes('pad59'),
+  JSON.stringify({ lowExtra, noExtra }),
+)
+
+// [2026-12-05 · 0.41.0] 并集默认开（depth 20），但只在**稠密就绪**时才有条目可补。
+// 这台机器没有模型目录，所以两条路的输出必须逐位相同——这一条守的是「没装模型就安静退回」，
+// 而不是「并集没接线」：接线由 R50–R52 用显式 extras 钉住。
+const providerCalls = []
+Meow.setRerankProvider(async ({ query, docs: ds, hits }) => {
+  providerCalls.push(hits.length)
+  const m = new Map()
+  for (const h of hits) m.set(h.id, String(h.content ?? '').includes('filler') ? 3 : 0)
+  return { scores: m, weight: 0.8 }
+})
+const withUnion = Meow.search('alpha filler', padDocs, { k: 5, rerank: true, rerankWeight: 0.8 })
+const prevUnionEnv = process.env.MEOW_RERANK_UNION
+process.env.MEOW_RERANK_UNION = '0'
+const withoutUnion = Meow.search('alpha filler', padDocs, { k: 5, rerank: true, rerankWeight: 0.8 })
+if (prevUnionEnv === undefined) delete process.env.MEOW_RERANK_UNION
+else process.env.MEOW_RERANK_UNION = prevUnionEnv
+Meow.setRerankProvider(null)
+check(
+  'R53 裸 search 不碰 provider、也不碰并集：MEOW_RERANK_UNION 改不动它的输出（provider 只在工具路径上）',
+  withUnion.map((h) => h.id).join(',') === withoutUnion.map((h) => h.id).join(',') && providerCalls.length === 0,
+  JSON.stringify({ withUnion: withUnion.map((h) => h.id).join(','), withoutUnion: withoutUnion.map((h) => h.id).join(','), providerCalls }),
 )
 
 console.log(`\n${fail === 0 ? 'ALL PASS' : 'FAILED'}  probe-rerank：${pass}/${pass + fail}`)
