@@ -19844,3 +19844,15 @@ C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 **三、vendor 那两条写路为什么不接。** `versionSplitUpdate` 只有一个调用方 `updateTool`，而 `memory_update` 已经在回执里说过一句；`insertMany` 只有一个调用方 `migrateLegacy`，搬的是本机既有的 `PROJECT.md`（内容本来就在盘上明文躺着），不构成新增外泄面。更关键的是不能在那里另抄一张规则表：vendor 是热载副本，跨包相对路径会 404（星图那侧踩过），两份名单必然漂。所以改法不是「多挂两个钩子」，而是把「只有这两处」钉成判据：R43 数 `versionSplitUpdate(` / `insertMany(` 各恰好 2 次，多一个调用方就红——**判据替你做决定，比注释提醒可靠。**
 
 **四、接法与读数。** `importSecretNote` 放在 `lib/macro/secret.js`（3,737 → 5,326 B / 122 行），`importJsonl` 在事务提交之后用「真写进去的那批」调它（`portability.js` 745 行），CLI 印在「库：」下一行。R41 端到端（回执汇总 + sidecar 记 id + 库里正文逐字相同 + 两处都不含密钥原文）、R42 干净导入不说话也不建文件、R43 五条路在册；`probe-redact` 44 → 47，账本 6,016 → 6,019。
+
+## 十、可选能力缺席：等一次就够，别每问一次重付一遍（0.39.0）
+
+**一、症状长得像性能问题。** 没有星图的环境里，`memory_search` 用默认参数跑一句问句要 **30,072ms**，同一句 `expand:false` 只要 4–8ms。用户看到的是「这插件慢」，不会想到「星图没装」。而这不是一次性开销：问十句就是五分钟。它也不只影响 `withNebula:false` 的自测，Codex / Claude Code / Cursor 这些走 MCP 的宿主根本没有星图，装了就撞。
+
+**二、病根是「等待」被写成了「每次都要等」。** `lib/macro/bridge.js` 的 `awaitTool(name, timeoutMs = DEFAULT_TOOL_WAIT_MS)` 会在工具没挂上时轮询，`DEFAULT_TOOL_WAIT_MS = 30000`。meow 的工具在 `apply` 里同步就挂上了；星图的工具要等它自己把图建好，没装时永远挂不上。启动期那句 `Math.min(waitMs, 1500)` 只把**第一问**缩短到 1.5s，之后每一问都重新付 30s。
+
+**三、为什么不能直接调小上限。** 调成 1s 看着立竿见影，代价是把「星图晚几百毫秒挂上」的正常情形误判成缺席——那才是真正的回归，而且只在慢机器上出现，最难查。所以改的是**记忆**而不是**耐心**：等满一次就把名字记进 `missing`，此后 `awaitTool` 立刻返回 `undefined`；`captureTool` 注册同名工具时 `missing.delete(def.name)`，有人挂上来记忆就作废。三个动作连起来，语义才是「这次没有」而不是「以后都没有」。
+
+**四、判据与读数。** 新增 `tools/probe-wait.mjs` 5 条，其中三条在修之前是红的：第二次 `awaitTool` 仍要 30s、端到端检索 30,072ms、第二次依然 30,072ms；另两条守「别过度修」——默认上限必须还是 30,000ms（有人把它改成 500 当成修好了，W1 会红），以及注册同名工具后必须立刻拿得到（记忆不许变成永久拉黑）。读数：**30,072ms → 7ms**，`expand:false` 的 4–8ms 一位没动（说明打分路径没被碰过）。
+
+**五、同一类错误还有一处没修。** `lib/macro/defs/search.js:512,639` 把 `'星图检索'` 这个 label 传进了 `tryCall(tool, payload, exec, timeoutMs, label)` 的 `timeoutMs` 槽位；`Number.isFinite('星图检索')` 为假，那几处号称「在等星图」，实际一次都没等。留着是因为改了要重新决定那几路各自的等待策略——但先写在这里：**参数槽位错位不会报错，只会静默地不生效。**
