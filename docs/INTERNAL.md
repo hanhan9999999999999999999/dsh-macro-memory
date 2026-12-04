@@ -19680,3 +19680,42 @@ M60 踩了一个坑值得记：`TARGETS` 里 `vendor/meow-memory/lib/index.js` �
 
 **边界。** 只动 `tools/probe-db-index.mjs` 的 D10/D11 实现与文件头三行注释；引擎、索引定义、D11 的体积阈值（< 60%）、其余 9 条判据一个字节没动。`verify.mjs` ALL PASS（7.3s）、`probe-monotone` 9/9。
 
+## 0.36.5 · 一支从不进 CI 的探针：13 条判据里 11 条是假的
+
+**时间线。** 0.36.4 发完之后顺手跑了几支平时不跑的手动探针，`node tools/probe-semantic.mjs` 给出 `FAILED 11/14`。三条红的：`S4 注入向量后按余弦改序（α=1.4，榜首 = 语义最高那条）D1:1,D1:3`、`S14 默认 α=1.0：每条分数 = 原分 + 1.0·top·cos（公式精确）D1:1:13.165/14.481 D1:3:0.504/13.537`、`S12 默认 α = 1.0`。第一反应是「这支探针烂了，修一下」，第二反应才是对的：**先去读它在验什么**。
+
+**红的三条是假红，绿的 11 条是假绿。** 这支探针（7,750 B / 117 行）用 `createRequire` 直接 require `vendor/meow-memory/lib/index.js`（`:13-14`），全部 13 条判据都围绕同一个 API 形态：`Meow.search(query, docs, { queryVector, vectorOf, semanticAlpha })`。而全仓 grep 的结果是：
+
+- `SEMANTIC_ALPHA` 在 `vendor/meow-memory/lib/index.js` **零命中**；
+- `semanticAlpha` 零命中；
+- `semanticRerank`、`semantic` 也零命中。
+
+也就是说这四个名字在引擎里**一个都不存在**。那 11 条 PASS 验的是什么？——验的是「往 opts 里塞未知字段，引擎不报错、结果与原样一致」。这是 JavaScript 的默认行为，跟语义检索毫无关系。`S14` 那条最有说服力：它断言「分数 = 原分 + 1.0·top·cos」，实测 `13.165/14.481` 对不上，因为引擎根本没算过这一项——它的期望值是从那份 2020 年代早期实现里抄来的公式。**一支探针可以绿得很彻底，同时什么都没验。**
+
+**真正的语义融合现在长什么样。** `vendor/meow-memory/lib/index.js:16318` 起是 `function fuseDenseHits(lexHits, denseRes, docs, opts = {})`：`:16319` `const K = Number.isFinite(opts.denseK) ? opts.denseK : DENSE_RRF_K`（`DENSE_RRF_K = 60`，`:15669`）、`:16320` `const w = Number.isFinite(opts.denseWeight) ? opts.denseWeight : DENSE_WEIGHT_DEFAULT`（`DENSE_WEIGHT_DEFAULT = 0.25`，`:15673`）、`:16326` 词法侧 `fuse.set(id, 1 / (K + r))`、`:16327` 稠密侧 `(fuse.get(d.id) ?? 0) + w / (K + i + 1)`。后面还有一层配额融合（`:16341-16357`，`MEOW_FUSE_QUOTA` 可覆盖，默认 `DENSE_QUOTA_HEAD = 12`，head 原封不动、rest 前面插 `qn` 个词法没见过的稠密候选，插值 `hi - ((hi-lo)*(i+1))/(extra.length+1)`）和分数归一（`:16365-16372`，`score = maxRrf > 0 ? scale * (s / maxRrf) : 0`，`scale = topLex`）。它是模块内私有函数，唯一调用点 `:16632`。**这就是 0.25 那一版把向量注入换成 RRF 的地方**——探针没跟着改，从那天起它就在验一份不存在的 API。
+
+**同一批死代码里还有 22KB。** `lib/semantic/{download,provider,runtime,tokenizer}.js`：`createSemantic` 全仓只有定义（`lib/semantic/provider.js:38 export function createSemantic(opts = {})`）、**零调用点**。`download.js` 2,672 B、`provider.js` 7,340 B、`runtime.js` 6,443 B、`tokenizer.js` 5,637 B。它们被 `NOT_SHIPPED` 排除、不打包，但一直在仓库里——`tokenizer.js:8` 甚至写着「与 Python 侧逐字对齐由 `tools/probe-semantic-align.mjs` 守着」，而那个文件**根本不存在**。最刺眼的是 `docs/INTERNAL.md:16909` 那句：「**顺带清掉的两处死重**：`lib/semantic/{download,provider,runtime,tokenizer}.js` 与 `tools/probe-semantic.mjs` 自 0.21.0 起被 `createRerank` 取代、全仓零调用点」。也就是说 0.22.x 那一轮**已经决定删了、已经把这句话写进日志了，实际只把名字加进白名单，一个字节都没删**。一句话说了五个版本，没人复核它。
+
+**施工清单（六个文件 + 两棵安装树）。**
+
+1. 删 `tools/probe-semantic.mjs`（单文件删除，非递归）。
+2. 删 `lib/semantic/` 四个文件与空目录。
+3. `tools/doctor.mjs`：`NOT_SHIPPED` 从 `[/^lib\/semantic\//, /^vendor\/meow-memory\/lib\/index_head_chk\.mjs$/]` 减到只剩后者；上方注释块从「有几样东西」改写成一条，并把这次的两条删项与「四年的假绿」记进 `[0.36.5]` 六行。
+4. `tools/manual-tools.mjs`：删掉整块 `{ file: 'tools/probe-semantic.mjs', smoke: false, why: … }` 及其上方 `[0.22.5]` 注释，`MANUAL_TOOLS` 20 → 19。
+5. `tools/probe-rerank.mjs:7`：那句「与 probe-semantic 的差别」改成「与 probe-dense 的差别：那边守检索侧的稠密臂（语言门、闸门、RRF 配额、arm 记号），这边守重排侧的分数注入 + 批内归一」。
+6. `lib/dense/provision.js:10`：原来写「规则（与 `lib/semantic/download.js` 同一套，别写出第二套语义）」，改成「规则（[0.36.5] 起这是仓库里唯一一套模型下载实现——`lib/semantic/download.js` 那条死分支已删，别按旧注释去找第二套）」。这条注释是唯一一处**代码**指向 `lib/semantic/` 的地方，不改就等于留了个死指针。
+7. 两棵安装树（`D:\dsh-home\vendor\dsh-macro-memory`、`D:\dsh-home\profiles\desktop\node_modules\dsh-macro-memory`）里那 5 个多余文件（4 + 1）同步删除，否则 `doctor` 报「5 个多余」。
+
+**踩的坑：白名单是「不打包」的理由，不是「不跑」的理由。** `NOT_SHIPPED` 这个数组有两个用途：`treeSync` 用它判断「装机树里没有它是正常的」，`check-all` 的 `STEPS` 里也就没有它。两件事被同一个数组决定了四年。正确的分层是两条独立声明——「这个东西不该进 profile」和「这个东西要不要进 CI」——其中第二条几乎永远应该是「要」。顺便：`tools/probe-tools.mjs` 的两个硬判据（`:70` 账本里登记的脚本必须真实存在、`:10` `tools/` 下每个脚本必须三选一）正好把删文件的连带影响框住了，删探针不删登记就会红——这次是它先响了，我才去改 `manual-tools.mjs`。
+
+**`doctor` 的「内部日志提到的脚本都存在」也得跟着改。** `:1133-1136` 扫 `docs/INTERNAL.md` 里所有 `tools/([A-Za-z0-9._-]+\.mjs)` 提及并要求文件存在。可历史日志里本来就写着「已清掉 `tools/probe-semantic.mjs`」——判据要么逼着把死文件加回去，要么得认「历史陈述」这个语义。做法是加一份 `GHOST_OK = new Set(['probe-semantic.mjs'])`，注释里写明来龙去脉，并配一条**反向硬度**：`staleOk = [...GHOST_OK].filter((n) => existsSync(join(root,'tools',n)))` 若有内容就 WARN——豁免名单里又有文件了，说明它被恢复却没人清名单。**豁免必须有反向判据，否则它就是下一个逃逸口。**
+
+**读数。** `tools/probe-tools.mjs`：`归类：147 个脚本 = check-all 115 + 手动账本 19 + 仅被 import 13`、`ALL PASS`（含「冒烟：标了 smoke 的只读脚本都能真跑起来 9/9 个退出码 0」）。`tools/probe-dense.mjs` **48 通过 / 0 失败**、`tools/probe-rerank.mjs` **ALL PASS 52/52**、`tools/doctor.mjs` **结果：ALL PASS**、`内部日志提到的脚本都存在 148 个（另 1 个已删，历史有据）`、`脚本都有文档出处 145 个`。断言账本 **5,961 条不变**——这支探针从不在 `STEPS` 里，删它一条真判据都不会少。
+
+**稠密那条路本来就没失守。** 值得说清的是：`tools/probe-dense.mjs`（18,898 B，48 条）早就把语义臂该守的东西守全了——`denseFuseWanted` 阈值（`:41-52`）、D9「稠密不可用时逐字返回词法」、D10「非 CJK 查询不动」、D14/D15/D18「not-ready 有话说 / 无 err 也不哑 / query 对不上就沉默」、D20「`dense:false → arm=off`」、D21「英文问句 → `arm=gate-en`」、D22「中文 arm ∈ `['not-ready','confident','rescue','fuse']`」、`denseFuseDepth()` 的 100/30/0 三档。这次实测的 `arm` 走法（中文 `not-ready` + `cover 0.636`、英文 `gate-en`、关掉 `off`）在它那里都有对应判据。**所以正确做法是删幽灵探针，不是修它**——修等于把一套已被更全覆盖的判据重写一遍。
+
+**教训三问（下次遇到「这支探针红了」先问）。** ①**它验的符号在引擎里还在吗**——`grep -c 'semanticAlpha' lib/index.js` 是 0 秒成本，我第一轮却去读探针逻辑而不是先查符号；②**它凭什么绿**——13 条里 11 条绿、3 条红，红的是公式精确匹配、绿的是「不报错」，这个分布本身就说明它在验错东西；③**这段代码是谁说它已经删了**——`docs/INTERNAL.md:16909` 明写着「顺带清掉」，日志与磁盘的差额永远是审计的第一现场。
+
+**边界。** 引擎（`vendor/meow-memory/lib/index.js`）、`lib/rerank/`、`lib/dense/` 的**逻辑**一个字节没动（只改了 `provision.js` 的一行注释）；检索、重排、稠密的运行行为零变化；断言账本 5,961 不变；`MANUAL_TOOLS` 20 → 19 是唯一一处「覆盖面变小」的地方，而它覆盖的那支探针本身没在验任何东西。
+
+

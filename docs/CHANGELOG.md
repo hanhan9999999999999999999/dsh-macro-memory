@@ -3,6 +3,18 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.36.5 修复** · 清理一支从不进 CI 的探针：13 条判据里 11 条是假的，假绿比红更贵
+>
+> **一、问题。** `tools/probe-semantic.mjs`（117 行）在 `tools/doctor.mjs` 的 `NOT_SHIPPED` 白名单里，因此**从来不进 check-all**——它红了四年也没人看见。这一轮真跑了一次：`11/14 通过`，三条红（`S4 注入向量后按余弦改序`、`S14 默认 α=1.0 公式精确`、`S12 默认 α = 1.0`）。
+>
+> **二、根因。** 顺着红的三条查下去，发现红的那 3 条是假红、绿的 11 条是**假绿**：它守的四个符号 `queryVector` / `vectorOf` / `semanticAlpha` / `SEMANTIC_ALPHA` 在 `vendor/meow-memory/lib/index.js` 里**零命中**（0.25 起被 `fuseDenseHits` 的 RRF 融合取代，`DENSE_RRF_K = 60`、`DENSE_WEIGHT_DEFAULT = 0.25`）。所以那 11 条 PASS 实际在验的是「传入的未知字段被引擎静默丢弃」——它证明了一件与语义检索无关的事。同一批死代码还有 `lib/semantic/{download,provider,runtime,tokenizer}.js` 四个文件共 22KB，`createSemantic` 全仓只有定义（`lib/semantic/provider.js:38`）、零调用点；而 `docs/INTERNAL.md:16909` 早在 0.22.x 就写着「顺带清掉的两处死重：`lib/semantic/…` 与 `tools/probe-semantic.mjs`，全仓零调用点」——当时只把它们加进白名单，**一个字节都没删**，那句话一直是假的。
+>
+> **三、做法。** ①删 `tools/probe-semantic.mjs`；②删 `lib/semantic/` 四个文件与空目录；③`NOT_SHIPPED` 从三条减到一条（只剩 `vendor/meow-memory/lib/index_head_chk.mjs`）；④删 `tools/manual-tools.mjs` 里那条登记（`MANUAL_TOOLS` 20 → 19）；⑤`tools/doctor.mjs` 的「内部日志提到的脚本都存在」加 `GHOST_OK` 豁免——历史日志**明确写过「已清掉」**的脚本允许磁盘上不存在，并配一条反向硬度：豁免名单里若又有文件了立刻 WARN，防止名单变成逃逸口；⑥`lib/dense/provision.js:10` 那句「与 `lib/semantic/download.js` 同一套」改成「这是仓库里唯一一套」。
+>
+> **四、读数。** `tools/probe-tools.mjs`：**147 个脚本 = check-all 115（`tools/` 下；另加根目录 `verify.mjs`，整批共 **116 支** / 5,961 条）+ 手动账本 19 + 仅被 import 13**，`ALL PASS`；`tools/probe-dense.mjs` **48/48**、`tools/probe-rerank.mjs` **52/52**；`tools/doctor.mjs` **结果：ALL PASS**（「内部日志提到的脚本都存在 148 个（另 1 个已删，历史有据）」）。两棵安装树里那 5 个多余文件同步删除，`doctor` 的漂移归零。断言账本 **5,961 条不变**——那支探针从来不计入，删它不减少任何一条真判据。
+>
+> **五、边界。** 引擎、检索行为、稠密与重排一个字节没动：稠密那条路的守护在 `tools/probe-dense.mjs`（48 条，含 `denseFuseWanted` 阈值、`arm` 的十种走法 `off`/`off-env`/`gate-en`/`not-ready`/`rescue`/`confident`/`fuse`/`fuse-off`、not-ready 必须带 err、`denseFuseDepth` 的 100/30/0 三档），比这支死探针覆盖得更全。真正的教训是那句写进 `doctor.mjs` 注释的话：**`NOT_SHIPPED` 说的是「不打包进 profile」，不是「不用跑」——两件不相干的事曾共用一个数组，代价是四年假绿。**
+
 > **0.36.4 修复** · 一条计时判据在 mac runner 上随机红：D10 的 1.5× 上界撑不住噪声
 >
 > **一、问题。** `26609ee`（0.36.2 的 formula 提交）的 CI 在 `macos-latest / node 24` 上红了一支：`probe-db-index` 的 D10「2,000 条批量写的写放大 < 1.5×」实测 31.5ms → 64.3ms（**2.04×**）。同一份 `probe-db-index.mjs` 在 `7a5876b`（0.36.3）的 CI 上是绿的，在本地 Windows 上一直是 1.2–1.35× —— 所以它不是回归，是**判据本身不可靠**。

@@ -83,18 +83,19 @@ const FILES_AT_ROOT = [
 // 立刻成了旧值，下一轮 doctor 必红，而且红得没道理（源码一个字没动）。
 // 真正必须对齐的是三样：版本、每支脚本的断言数、耗时预算。实测耗时本来就该各自不同。
 const GEN_MEASURED = 'tools/baselines.json'
-// [0.22.5] 有六样东西只住在开发树、本来就不该装进 profile，逐条列明白免得下次误判成「同步漏了」：
-//   lib/semantic/{download,provider,runtime,tokenizer}.js —— 0.21.0 起 createSemantic 已无调用点，
-//       整支被 createRerank 取代，是死代码；装机树里没有它，dense/rerank 照样跑。
-//   tools/probe-semantic.mjs —— 同一批死代码的探针。
+// [0.22.5] 有一样东西只住在开发树、本来就不该装进 profile，列明白免得下次误判成「同步漏了」：
 //   vendor/meow-memory/lib/index_head_chk.mjs —— 802KB 一次性临时脚本，已在 .gitignore 里。
+// [0.36.5] 白名单从三条减到一条，删掉的两条都是已死的代码：
+//   - `tools/probe-semantic.mjs`：它守的 `queryVector` / `vectorOf` / `semanticAlpha` / `SEMANTIC_ALPHA`
+//     在引擎里全部零命中（0.25 起被 `fuseDenseHits` 的 RRF 取代），13 条判据里 11 条 PASS 只是
+//     「引擎忽略未知字段」造成的假绿——而且还被白名单排除在 check-all 之外，红了也没人看见。
+//   - `lib/semantic/{download,provider,runtime,tokenizer}.js`：`createSemantic` 全仓只有定义
+//     （`lib/semantic/provider.js:38`）没有调用点，22KB 死代码陪着白名单一起住了五个版本。
+//   稠密那条路的守护在 `tools/probe-dense.mjs`（denseFuseWanted 阈值 / arm 十种走法 / not-ready 有话 /
+//   denseFuseDepth），比这支死探针覆盖得更全。
 // 处理方式是**列白名单**而不是「硬拷过去」：拷过去等于把死代码与临时大文件装进用户机器，
 // 而且下次 pnpm 从 vendor 重装又会消失，漂移照样再红一次。白名单是「本来就不该同步」的显式记录。
-const NOT_SHIPPED = [
-  /^lib\/semantic\//,
-  /^tools\/probe-semantic\.mjs$/,
-  /^vendor\/meow-memory\/lib\/index_head_chk\.mjs$/,
-]
+const NOT_SHIPPED = [/^vendor\/meow-memory\/lib\/index_head_chk\.mjs$/]
 const shippable = (rel) => !NOT_SHIPPED.some((re) => re.test(rel))
 function canonicalMeasuredText(text) {
   try {
@@ -1129,9 +1130,24 @@ if (!existsSync(internalPath)) warn('找不到 docs/INTERNAL.md')
 else {
   const md = readFileSync(internalPath, 'utf8')
   // 6.1 内部日志提到的 tools/<x>.mjs 都得真的存在
+  //
+  // [0.36.5] 例外：历史日志里**明确写过「已清掉」**的脚本，允许它在磁盘上不存在。
+  //   `docs/INTERNAL.md:16909` 早在 0.22.x 就写了「顺带清掉的两处死重：lib/semantic/… 与
+  //   tools/probe-semantic.mjs，全仓零调用点」——但当时只把文件加进 NOT_SHIPPED 白名单，
+  //   一个都没删，于是那句话一直是假的。0.36.5 真删了，历史陈述反而变成真话；
+  //   判据得认这件事，不能反过来要求把死文件加回去。
+  //   下面 6.1b 反向盯着：豁免名单里若又有文件了，说明它被恢复却没人清名单。
+  //
+  //   `probe-semantic-align.mjs` 是另一种情形：它**从来没有存在过**。`lib/rerank/tokenizer.js`
+  //   的文件头写着「与 Python 侧逐字对齐由它守着（余弦 ≥0.999）」，`docs/INTERNAL.md:19697`
+  //   又把这句当证据引用了一遍——一个不存在的脚本被引用了两个版本。0.36.5 把活代码那句改成
+  //   实话（自动化只到形状层，逐字对齐无守卫），日志里的历史陈述按原样保留，故豁免。
+  const GHOST_OK = new Set(['probe-semantic.mjs', 'probe-semantic-align.mjs'])
   const mentioned = [...new Set([...md.matchAll(/tools\/([A-Za-z0-9._-]+\.mjs)/g)].map((m) => m[1]))]
-  const ghost = mentioned.filter((n) => !existsSync(join(root, 'tools', n)))
-  if (ghost.length === 0) pass('内部日志提到的脚本都存在', `${mentioned.length} 个`)
+  const ghost = mentioned.filter((n) => !existsSync(join(root, 'tools', n)) && !GHOST_OK.has(n))
+  const staleOk = [...GHOST_OK].filter((n) => existsSync(join(root, 'tools', n)))
+  if (staleOk.length > 0) warn('豁免名单过期（这些脚本又存在了，删掉 GHOST_OK 里的名字）', staleOk.join(','))
+  if (ghost.length === 0) pass('内部日志提到的脚本都存在', `${mentioned.length} 个（另 ${GHOST_OK.size} 个已删，历史有据）`)
   else fail('内部日志提到的脚本不存在', ghost.join(','))
   // 6.2 反向：tools/ 下每个脚本都要在内部日志里露过面（临时脚本以 _ 开头不算）
   const onDisk = readdirSync(join(root, 'tools')).filter((n) => n.endsWith('.mjs') && !n.startsWith('_'))

@@ -109,14 +109,6 @@ export const MANUAL_TOOLS = [
     why: '要联网从 HF 镜像下 24MB 的 bge-small-zh 量化模型，断网或镜像抽风都会失败，不是代码问题',
   },
   {
-    // [0.22.5] 这个位置原本是 probe-dense.mjs——旧的同名脚本要真下 24MB 模型、验「中文换说法被兜底命中」，
-    // 所以只能手动跑。0.22.5 把它重写成纯判据探针（只测 denseFuseWanted 的阈值与三条走法，不起推理），
-    // 已经进 check-all 的 STEPS 常跑；manual-tools 这边换成同一批死代码的探针 probe-semantic。
-    file: 'tools/probe-semantic.mjs',
-    smoke: false,
-    why: '验的是 lib/semantic/（0.21.0 起被 createRerank 取代的死分支）的模型下载与分词；装机树里根本没有这个目录，跑它只在开发树有意义',
-  },
-  {
     file: 'tools/analyze-miss.mjs',
     smoke: false,
     why: '吃 --rows 的逐题 JSON 做四维分桶，没有 rows 文件就空转；输出是人读报表，没有可断言的判决',

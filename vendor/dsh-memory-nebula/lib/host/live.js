@@ -183,6 +183,22 @@ export function liveFacade(live) {
         const inst = live.sync()
         if (!inst) {
           if (prop === 'refresh' || prop === 'ensure') return () => live.ensure()
+          // [0.36.5] 引擎没就绪时，`ensureFresh` 也得有个能调的东西。
+          //
+          // 它是 0.32.2 才加的方法（`host/nebula.js` 的「读之前先自检」），而这张兜底名单
+          // 只写了 refresh / ensure——于是首建图那几秒里，所有读工具（recall / stats /
+          // inspect / path / hygiene 都在入口调它）会拿到 undefined，调用即抛
+          // `nebula.ensureFresh is not a function`。那句错会把人引向「版本不对」，方向全错；
+          // probe-delete 的 D2 就是这么红的（连线降级文案把内部错误原样吐给了用户）。
+          // 语义要与真方法对齐：返回 Promise<boolean>（这次有没有真重建）。先等引擎起来，
+          // 起来了就交给真方法判断（那里才有签名比对与 800ms 冷却），没起来就当没重建。
+          if (prop === 'ensureFresh') {
+            return async (opts = {}) => {
+              const now = await live.ensure()
+              if (now && typeof now.ensureFresh === 'function') return now.ensureFresh(opts)
+              return false
+            }
+          }
           return undefined
         }
         const value = inst[prop]
