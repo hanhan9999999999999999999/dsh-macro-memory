@@ -226,28 +226,46 @@ if (existsSync(handPath)) {
   }
 }
 
-// ── C5f 换代归因（0.36.2 疑问框架）：换代只许发生在含新增框架词的问句上 ──────
-// 0.36.2 把 `stripQuestionFrame` 里「报而不剥」的两张正则表合并成一张（宽表多 9 个模式），
-// 于是剥掉的文本变多、分数跟着变——四份快照必须换代一次。但换代得有账：
-// 只有问句里真的含这 9 个新增词之一，答案才允许变；任何别的问句换代，就是顺手改了打分。
-// 旧快照留在 `cost-snap-0361.json`（重冻前手工另存），这条判据拿它跟当前快照逐问对照。
-const prevSnapPath = join(root, 'tools', 'fixtures', 'cost-snap-0361.json')
-const NEW_FRAME_WORDS = ['什么时间', '多长时间', '怎么样', '要不要', '可不可以', '需不需要', '哪一', '什么叫', '什么是']
-if (existsSync(prevSnapPath)) {
-  const prev = JSON.parse(readFileSync(prevSnapPath, 'utf8'))
-  const pairSame1 = (a, b) => a.length === b.length && a.every((row, i) => row.length === b[i].length && row.every((x, j) => x === b[i][j]))
+// ── C5f 换代登记表：每次合法的「答案换代」都要在这里留一行 ──────────────────
+// C5/C5b/C5d/C5e 都是「同一代之内一位都不许动」的锁，它们不回答「换代本身合不合法」。
+// 这条补的就是另一半：换代必须登记，且登记时说清**允许的换代范围**——
+//   words —— 解析侧改动：只有问句含这些词时才允许换（0.36.2 的疑问框架 9 词）；
+//   all   —— 打分侧改动：常数 / 先验强度改了，全部问句都会换（0.36.3 的 PRIOR_WEAK_W 减半）。
+// 两种都不占却换了代 = 既不是解析也不是打分，必然是顺手改了别的东西 → 红。
+// 每条自带 from / to 两份快照：历史项比历史（永远可复核），当前项 to=null 表示「与当前快照比」。
+// 换代流程：旧快照另存 cost-snap-<ver>.json → 表尾加一行 → `--write-snap` 重冻。
+const COST_SWITCHES = [
+  {
+    ver: '0.36.2',
+    from: 'cost-snap-0361.json',
+    to: 'cost-snap-0362.json',
+    words: ['什么时间', '多长时间', '怎么样', '要不要', '可不可以', '需不需要', '哪一', '什么叫', '什么是'],
+  },
+  { ver: '0.36.3', from: 'cost-snap-0362.json', to: null, all: true },
+]
+for (const sw of COST_SWITCHES) {
+  const fromPath = join(root, 'tools', 'fixtures', sw.from)
+  if (!existsSync(fromPath)) continue
+  const from = JSON.parse(readFileSync(fromPath, 'utf8'))
+  const to = sw.to === null ? nowSnap : JSON.parse(readFileSync(join(root, 'tools', 'fixtures', sw.to), 'utf8'))
+  const pairSame2 = (a, b) => a.length === b.length && a.every((row, i) => row.length === b[i].length && row.every((x, j) => x === b[i][j]))
   let bad = ''
-  let movedPrev = 0
-  for (let i = 0; i < nowSnap.m['40'].length; i++) {
-    if (prev.m['40'][i] && pairSame1([prev.m['40'][i]], [nowSnap.m['40'][i]])) continue
-    movedPrev++
-    if (!NEW_FRAME_WORDS.some((w) => qs[i].includes(w))) {
-      bad = `第 ${i + 1} 问「${qs[i]}」不含任何新增框架词却换代了 旧 ${(prev.m['40'][i] ?? []).join(',')} → 新 ${nowSnap.m['40'][i].join(',')}`
+  let moved = 0
+  for (let i = 0; i < to.m['40'].length; i++) {
+    if (from.m['40'][i] && pairSame2([from.m['40'][i]], [to.m['40'][i]])) continue
+    moved++
+    const allowed = sw.all === true || sw.words.some((w) => qs[i].includes(w))
+    if (!allowed) {
+      bad = `第 ${i + 1} 问「${qs[i]}」不在 ${sw.ver} 登记的换代范围内却换代了 旧 ${(from.m['40'][i] ?? []).join(',')} → 新 ${to.m['40'][i].join(',')}`
       break
     }
   }
-  check('C5f 换代归因（0.36.2 疑问框架）：换代只发生在含新增 9 个框架词的问句上（顺手改打分会在这里露馅）',
-    !bad, bad || `换代 ${movedPrev} 问，全部含新增框架词`)
+  const scope = sw.all === true ? '全部问句（打分侧改动）' : `含 ${sw.words.length} 个登记词的问句（解析侧改动）`
+  // 历史项（to 指向具体文件）必须真的换过代：两份快照逐位相同 = 快照拷错了，或引擎被回退，
+  // 两种都会让这条登记变成「登记了但什么也没发生」的假护栏。
+  if (!bad && sw.to !== null && moved === 0) bad = `${sw.ver} 登记了换代，但 ${sw.from} 与 ${sw.to} 逐位相同——快照拷错或引擎回退`
+  check(`C5f 换代登记（${sw.ver}）：换代只发生在登记范围内——${scope}（顺手改打分会在这里露馅）`,
+    !bad, bad || `换代 ${moved} 问，全部在登记范围内`)
 }
 // ── C6 缓存不许答旧库：等长改写（同一秒、字数一模一样）跑不掉 ───────────────
 // 指纹原来只看 content.length：改一个词但字数不变、updated_at 又落在同一秒，

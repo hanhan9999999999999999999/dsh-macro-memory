@@ -164,6 +164,28 @@ const ONOFF = (name, dflt) => {
   console.error(`--${name} 只认 on / off，收到：${JSON.stringify(v)}`)
   process.exit(2)
 }
+// [0.36.3] 通用权重覆盖：`--tune=contextW:0.75`（可重复）。给「先验常数的折间稳定性」用——
+// 逐常数取几档、每档跑一遍，看每一折的最优档是不是同一个；各折最优分散就说明那个常数在拟合噪声。
+// 只认下面这张白名单：打错字当场 exit 2，免得跑完十几轮才发现量的是幻觉。
+// 与上面那些 `--xxx=on|off` 的分工：那些是「能退回去」的证据（关掉与不装同解），这个只扫数值，
+// 不带 `--tune` 时逐位等于旧行为。
+const TUNE_ALLOW = ['contextW', 'statementW', 'proxRareW', 'proxAdjW', 'orderW', 'enumW', 'relW', 'causalW', 'verW', 'answerTypeW', 'hop2W', 'dateAnchorW', 'contextWindow']
+const TUNES = {}
+for (const raw of process.argv.filter((a) => a.startsWith('--tune=')).map((a) => a.slice('--tune='.length))) {
+  const cut = raw.lastIndexOf(':')
+  const name = cut > 0 ? raw.slice(0, cut) : ''
+  const val = cut > 0 ? Number(raw.slice(cut + 1)) : NaN
+  if (!TUNE_ALLOW.includes(name)) {
+    console.error(`--tune 不认这个键：${JSON.stringify(name)}（可用：${TUNE_ALLOW.join(' / ')}）`)
+    process.exit(2)
+  }
+  if (!Number.isFinite(val)) {
+    console.error(`--tune 的值必须是数字：${JSON.stringify(raw)}`)
+    process.exit(2)
+  }
+  TUNES[name] = val
+}
+if (Object.keys(TUNES).length) console.log(`[tune] ${Object.entries(TUNES).map(([k, v]) => `${k}=${v}`).join(' ')}`)
 const EXPOSE = ONOFF('expose', 'on')
 const GUARD = ONOFF('guard', 'off')
 // [macro-fusion 0.19.0 · F48] 第二跳发起器的回滚面：`--hop2=on|off`（默认 on）。关掉时 `Meow.search`
@@ -523,6 +545,8 @@ if (DENSE_MODE) {
   ...(Number.isFinite(DENSE_TOP) ? { denseTop: DENSE_TOP } : {}),
   ...(Number.isFinite(DENSE_W) ? { denseWeight: DENSE_W } : {}),
   ...(DENSE_QPREFIX !== '' ? { denseQueryPrefix: DENSE_QPREFIX } : {}),
+  // [0.36.3] 放最后：`--tune` 是「显式点名要覆盖」的意思，同名键以它为准。
+  ...TUNES,
 }
     const __t0 = performance.now()
     const FIRST_OPTS = RANK_ALL ? { ...SEARCH_OPTS, k: docs.length } : SEARCH_OPTS

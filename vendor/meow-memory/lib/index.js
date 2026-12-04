@@ -5258,13 +5258,17 @@ function hitBufDone() {
 // 纪律：底榜空就是空（`base.length === 0` 直接返回），不许靠宽榜把「本来没有的事」凑出回执；
 // 小库（< CONTEXT_MIN_DOCS）整段跳过，逐位退回单段路。
 // [macro-fusion 0.19.0 · F52] 先验权重的有效自由度只有两档，不是六个槽位：
-// CONTEXT_W / REL_W / CAUSAL_W / VER_W 全是 0.5，ANSWER_TYPE_W / ENUM_W 全是 0.25。
+// CONTEXT_W / REL_W / CAUSAL_W / VER_W 全是 0.5，ANSWER_TYPE_W / ENUM_W 全是弱档。
 // 六个位置各写一个数字，等于给「只把 causalPrior 从 0.5 调到 0.6」这种定向拟合留了门——
 // 上一轮就是这么围绕同一批题一圈一圈扫过来的（见 docs/REJECTED.md R5）。
 // 绑成两个常量后读数逐位不变（同一批数），但搜索空间 6 维 → 2 维：
 // 要动强度只能两档一起动，动不了单个先验。这是最便宜的正则化：**参数绑定**。
 const PRIOR_STRONG_W = 0.5;
-const PRIOR_WEAK_W = 0.25;
+// [0.36.3] 弱档 0.25 → 0.125。Round 53 把五个有刻度的先验常数各取五档做折间审计（fold = s % 5）：
+// 0.25 在英文（answerTypeW 五档）和中文（answerTypeW+enumW 同降）上都是「各折最优档分散、方向互斥」的噪声级。
+// 收缩到 0.125 后两侧都判非劣（英文 hit5 +0.19pp 4/5 折、中文 hit5 +0.13pp 4/5 折；hit1 各 −0.19/−0.14pp，p>0.6 不显著）。
+// 收益不是分数，是自由度：弱档从「0.25 这种看着精确、实际不可辨的中间值」变成「0.125 或 0」两格。
+const PRIOR_WEAK_W = 0.125;
 const CONTEXT_W = PRIOR_STRONG_W;
 // [macro-fusion 0.19.0 · F45] 出厂窗宽 2 → 4：LoCoMo 1,531 问三档同量（`--context-window=`）实测
 // k=5/10/20 一律 hit@1 0.4762→0.4801、MRR 0.5769/0.5863/0.5893→0.5786/0.5891/0.5925、

@@ -84,7 +84,7 @@ const metricOf = (row, k) => {
 const keyOf = (row) => `${row.s}|${row.q}`
 
 /** 核心：两组逐题行 → 配对统计。不打印、不退出，便于独立探针复用。 */
-export function compareRows(rowsA, rowsB, { folds = 5, k = 20, primary = 'hit5', pAlpha = 0.01, holdout = null } = {}) {
+export function compareRows(rowsA, rowsB, { folds = 5, k = 20, primary = 'hit5', pAlpha = 0.01, holdout = null, mode = 'superiority', margin = 0.005 } = {}) {
   const mapB = new Map(rowsB.map((r) => [keyOf(r), r]))
   const all = []
   for (const a of rowsA) {
@@ -145,20 +145,38 @@ export function compareRows(rowsA, rowsB, { folds = 5, k = 20, primary = 'hit5',
   const positive = foldStats.filter((x) => x.delta > 0).length
   const negative = foldStats.filter((x) => x.delta < 0).length
 
-  // 护栏用 hit@1 / hit@20（`hitK`，K 由 --k 定）/ recall / MRR；任一显著负向即拒
+  // 护栏用 hit@1 / hit@20（`hitK`，K 由 --k 定）/ recall / MRR；任一显著负向即拒。
+  // [0.36.3] 非劣模式下护栏也跟着放宽到 `margin`：连续量看 **CI 下界**（不是「CI 是否含 0」），
+  // 否则「MRR 赢 83 / 输 165、CI 下界 −0.0097」这种有方向的退步会被 p 值糊过去。
+  const nonInf = mode === 'noninferiority'
   const guard = ['hit1', 'hitK', 'mrr', 'rec']
   const guardBad = guard.filter((g) => {
-    if (metrics[g].delta >= 0) return false
-    if (metrics[g].p !== undefined) return metrics[g].p < pAlpha
-    return metrics[g].ci95[1] < 0
+    const m = metrics[g]
+    if (m.delta >= 0) return false
+    if (m.ci95 !== undefined) return nonInf ? m.ci95[0] <= -margin : m.ci95[1] < 0
+    return m.p !== undefined ? m.p < pAlpha : false
   })
   const pm = metrics[primary]
-  const checks = [
-    { id: '① 主指标显著为正', ok: pm.delta > 0 && pm.p < pAlpha, detail: `${primary} Δ${pm.delta >= 0 ? '+' : ''}${pm.delta} p=${pm.p}` },
-    { id: '② 护栏无显著变差', ok: guardBad.length === 0, detail: guardBad.length ? `变差：${guardBad.join('/')}` : 'hit@1 / hit@20 / recall / MRR 均无显著负向' },
-    { id: '③ 折间同号 ≥ 4/5', ok: positive >= folds - 1, detail: `${positive}/${folds} 折为正（负 ${negative}）` },
-    { id: '④ 单档非负', ok: pm.delta >= 0, detail: `${primary} Δ${pm.delta}` },
-  ]
+  // [0.36.3] 两把尺子。`superiority`（默认，旧行为逐位不变）只认「显著为正」；
+  // `noninferiority` 认「没有实质变差」——收缩手调常数、砍参数、换成等价实现这类改动本来就不指望涨分，
+  // 拿优效尺子量它们必然一条条判成拒收，等于把「正则化」整条路线封死在工具层。
+  // `margin` = 可接受的最大退步（默认 0.5pp：1,531 题上约 8 题）。
+  const posNotWorse = foldStats.filter((x) => x.delta > -margin).length
+  const badFolds = foldStats.filter((x) => x.delta <= -margin).length
+  const sigWorse = pm.p !== undefined ? pm.p < pAlpha && pm.delta < 0 : pm.ci95[0] <= -margin
+  const checks = nonInf
+    ? [
+        { id: `① 主指标不劣于 ${-margin}`, ok: pm.delta > -margin, detail: `${primary} Δ${pm.delta >= 0 ? '+' : ''}${pm.delta}（门槛 ${-margin}）` },
+        { id: '② 护栏无显著变差', ok: guardBad.length === 0, detail: guardBad.length ? `变差：${guardBad.join('/')}` : 'hit@1 / hit@20 / recall / MRR 均无显著负向' },
+        { id: `③ 折间 ≥ ${folds - 1}/${folds} 不劣于 ${-margin}`, ok: posNotWorse >= folds - 1, detail: `${posNotWorse}/${folds} 折不劣（超门槛 ${badFolds}）` },
+        { id: '④ 主指标无显著变差', ok: !sigWorse, detail: pm.p !== undefined ? `p=${pm.p} Δ${pm.delta}` : `CI 下界 ${pm.ci95[0]}（门槛 ${-margin}）` },
+      ]
+    : [
+        { id: '① 主指标显著为正', ok: pm.delta > 0 && pm.p < pAlpha, detail: `${primary} Δ${pm.delta >= 0 ? '+' : ''}${pm.delta} p=${pm.p}` },
+        { id: '② 护栏无显著变差', ok: guardBad.length === 0, detail: guardBad.length ? `变差：${guardBad.join('/')}` : 'hit@1 / hit@20 / recall / MRR 均无显著负向' },
+        { id: '③ 折间同号 ≥ 4/5', ok: positive >= folds - 1, detail: `${positive}/${folds} 折为正（负 ${negative}）` },
+        { id: '④ 单档非负', ok: pm.delta >= 0, detail: `${primary} Δ${pm.delta}` },
+      ]
   // 留出段读数：只报告、不参与决策（不进 checks，也不影响 adopt）
   const holdoutStat = holdSet
     ? {
@@ -182,7 +200,7 @@ export function compareRows(rowsA, rowsB, { folds = 5, k = 20, primary = 'hit5',
         ),
       }
     : null
-  return { n, folds: foldStats, metrics, checks, adopt: checks.every((c) => c.ok), primary, holdout: holdoutStat }
+  return { n, folds: foldStats, metrics, checks, adopt: checks.every((c) => c.ok), primary, mode, margin, holdout: holdoutStat }
 }
 
 // ── CLI（被 import 时不跑）──────────────────────────────────────────────
@@ -211,11 +229,13 @@ if (isMain) {
     primary: String(flag('primary', 'hit5')),
     pAlpha: PALPHA,
     holdout: flag('holdout', null),
+    mode: String(flag('mode', 'superiority')),
+    margin: Number(flag('margin', 0.005)),
   })
   if (flag('json', false) === true) {
     console.log(JSON.stringify(res, null, 2))
   } else {
-    console.log(`配对检验：${res.n} 题（A=${A.split(/[\\/]/).pop()} vs B=${B.split(/[\\/]/).pop()}，主指标 ${res.primary}，α=${PALPHA}）`)
+    console.log(`配对检验：${res.n} 题（A=${A.split(/[\\/]/).pop()} vs B=${B.split(/[\\/]/).pop()}，主指标 ${res.primary}，α=${PALPHA}${res.mode === 'noninferiority' ? `，非劣门槛 ${-res.margin}` : ''}）`)
     for (const [name, m] of Object.entries(res.metrics)) {
       const ci = m.ci95 ? ` [${m.ci95[0]}, ${m.ci95[1]}]` : ''
       const p = m.p === undefined ? '' : ` p=${m.p}`
@@ -232,7 +252,7 @@ if (isMain) {
         console.log(`    ${name.padEnd(5)} A=${m.a} B=${m.b} Δ=${m.delta >= 0 ? '+' : ''}${m.delta}${wl}${p}`)
       }
     }
-    console.log(`  判定：${res.adopt ? '采纳' : '拒收'}`)
+    console.log(`  判定：${res.adopt ? (res.mode === 'noninferiority' ? '采纳（非劣）' : '采纳') : '拒收'}`)
   }
   process.exit(res.adopt ? 0 : 1)
 }

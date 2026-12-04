@@ -213,8 +213,8 @@ const whenOff = Meow.search(WHENS, shapeDocs(), { prox: false, k: 10, answerType
 const whenOn = Meow.search(WHENS, shapeDocs(), { prox: false, k: 10, statementW: 1, contextText: 'blob' })
 const maxWhenOff = Math.max(...whenOff.map((h) => Number(h.score)), 0)
 const DATE_IN = /\b(19\d{2}|20\d{2})\b|\b(january|february|march|april|may|june|july|august|september|october|november|december)\b/i
-const expectOf = (h) => Number(h.score) + (DATE_IN.test(String(h.content)) ? 0.25 * maxWhenOff : 0)
-ok('C25 when 型问句：正文带日期的加 0.25 × 榜首分，其余一分不动',
+const expectOf = (h) => Number(h.score) + (DATE_IN.test(String(h.content)) ? 0.125 * maxWhenOff : 0)
+ok('C25 when 型问句：正文带日期的加 0.125 × 榜首分，其余一分不动',
   whenOn.length === whenOff.length && whenOn.every((h) => {
     const was = whenOff.find((x) => x.id === h.id)
     return was !== void 0 && Math.abs(Number(h.score) - expectOf(was)) < 1e-6
@@ -230,9 +230,9 @@ ok('C27 非形态问句两档逐位相同（对普通问句是空操作）',
   same(idsOf(shapePlainOn), idsOf(shapePlainOff)) && shapePlainOn.every((h, i) => Math.abs(Number(h.score) - Number(shapePlainOff[i].score)) < 1e-9),
   idsOf(shapePlainOn).slice(0, 3).join(','))
 // C28 系数与四个问句形态各只有一处，且是实测值
-ok('C28 系数 0.25 与四种问句形态各只有一处',
+ok('C28 系数 0.125 与四种问句形态各只有一处',
   (engineSrc.match(/const ANSWER_TYPE_W = PRIOR_WEAK_W;/g) ?? []).length === 1 &&
-  /const PRIOR_WEAK_W = 0\.25;/.test(engineSrc) &&
+  /const PRIOR_WEAK_W = 0\.125;/.test(engineSrc) &&
   ['ANSWER_TYPE_WHEN_Q', 'ANSWER_TYPE_DUR_Q', 'ANSWER_TYPE_NUM_Q', 'ANSWER_TYPE_WHERE_Q']
     .every((n) => (engineSrc.match(new RegExp(`const ${n} = `, 'g')) ?? []).length === 1))
 
@@ -408,10 +408,10 @@ ok('R1 枚举强度是排版事实：两个反引号 = 2；四个 = 4；一句�
   `${Meow.enumStrength({ content: '`a` 与 `b` 两件事' })} / ${Meow.enumStrength({ content: '`a`、`b`、`c`、`d` 四件' })} / ${Meow.enumStrength({ content: '只讲一件事，没有列表。' })}`)
 const enumHits = enumMake()
 const enumN = Meow.enumPrior(enumHits, [], '读数和断言分别用哪些脚本', {})
-ok('R2 精确倍数：强度 4 的 += 0.25×榜首分，强度 0 的一分不动',
+ok('R2 精确倍数：强度 4 的 += 0.125×榜首分，强度 0 的一分不动',
   enumN === 1 &&
   Math.abs(enumHits[0].score - 10) < 1e-9 &&
-  Math.abs(enumHits[1].score - 12.5) < 1e-9,
+  Math.abs(enumHits[1].score - 11.25) < 1e-9,
   `one ${enumHits[0].score} / many ${enumHits[1].score}`)
 const enumHits2 = [
   { id: 'nz', content: '只讲 `verify.mjs` 的数字。', score: 10 },
@@ -434,7 +434,7 @@ ok('R6 阴性对照 + 不造条目：正文没枚举就一分不动，hits 长�
   (() => { const hs = enumMake(); const before = hs.map((h) => h.id).join(','); Meow.enumPrior(hs, [], '哪些脚本', {}); return hs.length === 2 && hs.map((h) => h.id).join(',') === before })())
 ok('R7 系数只有一处，且绑到共用弱档 PRIOR_WEAK_W；两处调用（上下文段 + 纯函数路）都在；四个符号在导出表',
   (engineSrc.match(/var ENUM_W = PRIOR_WEAK_W;/g) ?? []).length === 1 &&
-  /const PRIOR_WEAK_W = 0\.25;/.test(engineSrc) &&
+  /const PRIOR_WEAK_W = 0\.125;/.test(engineSrc) &&
   /opts\.enum === false/.test(engineSrc) &&
   (engineSrc.match(/enumPrior\(boosted, docs, query, opts\)/g) ?? []).length === 1 &&
   (engineSrc.match(/enumPrior\(outHits, docs, query, opts\)/g) ?? []).length === 1 &&
@@ -454,10 +454,10 @@ ok('R7 系数只有一处，且绑到共用弱档 PRIOR_WEAK_W；两处调用（
     'var ENUM_W = PRIOR_WEAK_W;',
   ]
   const once = (lit) => (engineSrc.match(new RegExp(lit.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')) ?? []).length === 1
-  ok('F52 六个先验强度槽位全部绑到两档，0.5 与 0.25 各只写一处（单点定向拟合被结构挡住）',
+  ok('F52 六个先验强度槽位全部绑到两档，0.5 与 0.125 各只写一处（单点定向拟合被结构挡住）',
     bound.every(once) &&
     (engineSrc.match(/const PRIOR_STRONG_W = 0\.5;/g) ?? []).length === 1 &&
-    (engineSrc.match(/const PRIOR_WEAK_W = 0\.25;/g) ?? []).length === 1,
+    (engineSrc.match(/const PRIOR_WEAK_W = 0\.125;/g) ?? []).length === 1,
     `绑 ${bound.filter(once).length}/6`)
   // 硬关：八道先验一个都不能少。缺一道，LOO 审计就没法量它的边际贡献。
   const offs = ['statement', 'prox', 'order', 'enum', 'relTime', 'causal', 'versionRef', 'hop2']
