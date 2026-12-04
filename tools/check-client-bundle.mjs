@@ -35,7 +35,9 @@ const checks = [
 
 let failed = 0
 for (const [label, ok] of checks) {
-  console.log(`  ${ok ? 'PASS' : 'FAIL'}  ${label}`)
+  // 行首不许有缩进（0.35.0）：`check-all.mjs` 的 countPass 只数行首 `PASS|WARN`，
+  // 这里以前缩进两个空格，于是 11 条断言在账本里一直是 0 条——删掉也无人报红。
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}`)
   if (!ok) failed += 1
 }
 

@@ -103,7 +103,7 @@ const STEPS = [
   ['tools/probe-cold.mjs', '冷建账：建索引不再把同一批字段切两遍（切词拆成分段 + 成词两段、字段各分段一遍单趟填 plainToks·bodyLen·titleSets、每条不再配 seen Set、分段与成词都与整串口径逐 token 相同、五张表与老表达式逐条相同）'],
   ['tools/check-client-bundle.mjs', '组合产物 11 项'],
   ['tools/probe-inject.mjs', 'nebula 常驻注入只剩稳定 RULE'],
-  ['tools/check-yaml.mjs', 'profile patch 与 bundles 体检'],
+  ['tools/check-yaml.mjs', 'profile patch 与 bundles 体检（不记账：条数随本机 profile 变；有 profile 时装配不全就红）'],
   ['tools/check-market.mjs', '市场索引：宿主校验器真读一遍 + commit 是真提交'],
   ['tools/probe-load.mjs', 'DSH 自己的加载器判据说能不能加载（含装配后的条目）'],
   ['tools/probe-nebula.mjs', '星图面板层：引力换算、局部图 N 跳、标签淡出与面板接线'],
@@ -157,7 +157,8 @@ const STEPS = [
   ['tools/probe-diskindex.mjs', '索引落盘（0.23.0 冷启动 · W2-3）：真库首次检索 163.9s，进程一换就得重切一遍。8 条判据——读盘表与现建表命中逐位相同（id 与分数都不许飘）、盘上真落了文件、坏文件当没命中（重建 + 覆盖，绝不参与排序）、代码指纹不符就作废（改过建表逻辑的旧表不许答新问题）、库变了换键（新条目查得到）、`diskCache:false` 一张不写、内存命中不再碰盘、默认不落盘（`MEOW_INDEX_DISK=on` 才开、`=off` 硬关——0.24.0 建库压到 0.4s 后落盘默认退休）'],
   ['tools/probe-tx.mjs', '写入事务（0.22.4 · W2-2）：批量写不进事务就是 N 趟 fsync。9 条判据：2,000 条 `insertMany` 在预算内（实测 29ms，逐条 67,260ms）/ 中途抛错整批回滚 0 条 / 嵌套事务内层不重复 BEGIN（`__txDepth` = 2）/ 空数组不开事务 / `integrity_check=ok` / 单条 `remember` 不包事务（多两趟往返不值得）/ 500 条批量 6ms vs 逐条 392ms'],
   ['tools/probe-degrade.mjs', '降级面（0.22.x）：每一条可选能力消失时都得安静退回词法，而不是抛。25 条判据覆盖稠密 / 重排 / 星图 / 主题页 / 日期锚 / 无上下文 / 坏库 / 无模型 / 无 node_modules 等失件路径，要求「关掉与不装同解」「返回结构与正常时同形」「不写盘、不抛、不留半截状态」'],
-['tools/doctor.mjs', '体检：两棵树同步 + 加载面 + 注入长度 + 队列 + 备份'],
+  ['tools/probe-count-account.mjs', '断言账本普查（0.35.0）：账本自己也会漏账——`countPass` 只数行首 `PASS|WARN`，而 `check-client-bundle` 打印时缩进两格（11 条断言记成 0）、`probe-empty-guard` 只在结尾打一行汇总（100 条记成 0），两支的断言删掉一半都不会有人报红。21 条判据：口径只有一条正则且只此一处 / 两支漏过账的脚本现在数得出真数且等于 `tools/baselines.json` / `check-yaml` 仍是 0 条但源码写明「不计入断言账本」且装配不全时真的 exit 1 / 凡是 counts 记 0 的 STEP 描述必须写「不记账」（否则下一个 0 又会被当成正常）/ 四种阴性阳性对照（行首缩进数不到、只有汇总行数不到、裸 ALL PASS 数不到、行首 PASS/WARN 数得到而 FAIL 不算判定）'],
+  ['tools/doctor.mjs', '体检：两棵树同步 + 加载面 + 注入长度 + 队列 + 备份'],
 ]
 
 const argv = process.argv.slice(2)

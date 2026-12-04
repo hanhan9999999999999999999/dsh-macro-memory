@@ -1140,7 +1140,7 @@ else {
   else warn('脚本缺文档出处', `${undocumented.length}/${onDisk.length} 未记录：${undocumented.join(',')}`)
   // 6.3 版本号
   if (md.includes(pkg.version)) pass('内部日志提到当前版本号', pkg.version)
-  else warn('内部日志未提当前版本号', pkg.version)
+  else fail('内部日志未提当前版本号', pkg.version)
 }
 
 // 6.4 对外门面：这一份会被市场详情页与 GitHub 首页直接展示，缺一句话就是对外缺一句话。
@@ -1150,7 +1150,7 @@ else {
   const face = readFileSync(publicPath, 'utf8')
   pass('公开 README 存在', `${readFileSync(publicPath).length} B`)
   if (face.includes(pkg.version)) pass('公开 README 提到当前版本号', pkg.version)
-  else warn('公开 README 未提当前版本号', pkg.version)
+  else fail('公开 README 未提当前版本号', pkg.version)
   // 产物数字：门面上写的是「这个包现在长什么样」，过时就是假话。
   if (existsSync(clientFile)) {
     const bytes = readFileSync(clientFile).length

@@ -19447,3 +19447,20 @@ FAIL  G3 星图里真的多了一条边  宏记忆 · 星图：2 条记忆 / 0 �
 - **调试打印不能按行删。** 第一版插的是多行 `if (process.env.NEBULA_FRESH_DEBUG) { console.error(…) }`，按行过滤只删了首行，留下孤立的 `console.error` 和一个游离的 `}`，下一次加载直接 `SyntaxError: Private field '#syncEdgeStats' must be declared in an enclosing class`。要么插单行，要么删的时候按整块匹配。
 - **复制沙箱要改 `storages/workspace.json` 里的绝对路径。** 那份文件存的是原沙箱的工作区路径，不改的话 nebula 去读原库（`-wal` 一直是 786 952 字节），签名永远不变、图永远不更新——这个假象骗了两轮诊断。复制后必须把每个 `tables.workspaces[k].path` 重指到新 home 下。
 - **`trusted-workspaces/` 要清空。** 复制过来的库带「非本机创建」标记，写入会被 #64 的信任闸拒掉，报错是 `此工作区自带未信任的外部记忆库…请让用户执行 /meow-trust 恢复。` 诊断脚本里直接清掉该目录即可，不要为此去改信任逻辑。
+
+## 0.35.0 · 断言账本自己也会漏账
+
+三支脚本在 `tools/baselines.json` 里一直记着 0 条断言，其中两支各有 11 / 100 条真断言——删掉一半也不会红。这一版把它们归位，并把「0 条」变成必须明写的特例。
+
+- **口径只有一条。** `tools/check-all.mjs` 的 `countPass` 数行首 `PASS|WARN`；`tools/check-client-bundle.mjs` 打印时缩进两格、`tools/probe-empty-guard.mjs` 只在结尾打一行汇总，于是两支都数出 0。前者去掉缩进（11 条入账），后者把 `ok()` 改成逐条打 `PASS`（100 条入账）。
+- **`tools/check-yaml.mjs` 故意不记账。** 它验的是本机 profile 装配，条数随「本机有没有 profile」变，记进基线会让换台机器就报回退。但它原来只会打印、从不 exit 1：现在装配不全 / id 重复 / yaml 坏了都 exit 1，没有 profile 时说明后 exit 0；判据也从旧的三件套布局改成融合布局（`vendor` 下 `meow-memory` 与 `dsh-memory-nebula` 两套引擎都得在）。
+- **`tools/probe-count-account.mjs`（新，21 条）。** 钉四件事：口径只有一处正则；两支漏过账的脚本数出的真数必须等于基线；counts 记 0 的 STEP 描述必须写「不记账」；四种阴性阳性对照（行首缩进数不到、只有汇总行数不到、裸 `ALL PASS` 数不到、行首 `PASS|WARN` 数得到而 `FAIL` 不算判定）。
+- **README 的版本号。** 查出对外门面还写着「当前版本 **0.32.4**」（0.33.0 / 0.34.0 / 0.34.1 三次发版都漏改），`tools/doctor.mjs` 的两条版本号判据从 WARN 升为 FAIL。
+- **`tools/probe-recall-fold.mjs`。** 从 0.34.0 起就没写进这份日志，这次随「脚本缺文档出处」那条 WARN 一起补上。
+
+读数：账本 **113 支 / 5,810 条 → 114 支 / 5,942 条**；`probe-count-account` 21/21、`probe-monotone` 9/9、`probe-tools` 145 个脚本全归位。
+
+踩坑：
+
+- **0 是 falsy，不是 undefined。** `tools/check-all.mjs:327` 取 `bl.counts?.[file]` 之后，`:352` 的三元把 0 当成「已登记」而不是「未报告」，`:550` 的合计又直接累加 `base`——一个 0 能安安静静待三十几个版本。
+- **判据过期比没判据更危险。** `check-yaml.mjs` 一直按「三件套各自装配」验，可 0.3x 起两套引擎早融合进 `dsh-macro-memory` 的 vendor；它还不 exit 1，所以布局变了也只会打印一行「缺 memory-nebula」然后照样 exit 0。

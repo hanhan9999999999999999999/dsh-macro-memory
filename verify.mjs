@@ -640,7 +640,15 @@ function makeHostCtx() {
     const listed = [...checkAll.matchAll(/^\s*\['([^']+\.mjs)'/gm)].map((m) => m[1])
     const missing = listed.filter((f) => counts[f] === undefined)
     check('基线: 覆盖 check-all 的每一支', listed.length > 0 && missing.length === 0, missing.join(','))
-    check('基线: 只读脚本也要记账（0 条也算）', counts['tools/check-client-bundle.mjs'] === 0 && counts['tools/check-yaml.mjs'] === 0)
+    // 0.35.0：这条原来把「两支脚本记 0」当成通过条件，等于把漏账固化成判据。
+    // 新的口径：整份账本里只许 check-yaml 一个是 0（它的条数随本机 profile 变），
+    // 而且它的 STEP 描述必须写明「不记账」——下一个 0 再出现就会当场红。
+    const zeroKeys = Object.entries(counts).filter(([, n]) => n === 0).map(([f]) => f)
+    check(
+      '基线: 记 0 的只许 check-yaml 一个，且它的 STEP 描述写明「不记账」（0.35.0）',
+      zeroKeys.length === 1 && zeroKeys[0] === 'tools/check-yaml.mjs' && checkAll.includes('不记账'),
+      zeroKeys.join(',') || '没有 0',
+    )
     check('基线: 条数都是非负整数', Object.values(counts).every((n) => Number.isInteger(n) && n >= 0))
   }
   check('基线: doctor 有「自检基线」段', doctorSrc.includes('== 自检基线 =='))

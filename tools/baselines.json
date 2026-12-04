@@ -1,7 +1,7 @@
 {
   "note": "断言数与耗时基线：counts=每支自检脚本的 PASS 条数，ms=上次实测耗时，budgetMs=超时就杀的上限（约 4×ms，最低 30s），实际耗时超过 ms 的 1.5 倍只提醒不判红。故意增减断言、或确认某支本来就该这么慢之后，跑 node tools/check-all.mjs --update-baselines 重记。",
   "generatedBy": "tools/check-all.mjs --update-baselines",
-  "version": "0.34.1",
+  "version": "0.35.0",
   "counts": {
     "verify.mjs": 2030,
     "tools/probe-fusion.mjs": 794,
@@ -10,7 +10,7 @@
     "tools/probe-client-ui.mjs": 22,
     "tools/coverage-audit.mjs": 7,
     "tools/param-audit.mjs": 15,
-    "tools/check-client-bundle.mjs": 0,
+    "tools/check-client-bundle.mjs": 11,
     "tools/probe-inject.mjs": 17,
     "tools/check-yaml.mjs": 0,
     "tools/doctor.mjs": 170,
@@ -92,7 +92,7 @@
     "tools/probe-topic-pages.mjs": 36,
     "tools/probe-snapshot-cli.mjs": 30,
     "tools/probe-band-switch.mjs": 32,
-    "tools/probe-empty-guard.mjs": 0,
+    "tools/probe-empty-guard.mjs": 100,
     "tools/probe-delete.mjs": 15,
     "tools/probe-export.mjs": 31,
     "tools/probe-hitwords.mjs": 18,
@@ -115,7 +115,8 @@
     "tools/probe-sessions.mjs": 18,
     "tools/probe-breadcrumb.mjs": 93,
     "tools/probe-dense-provision.mjs": 15,
-    "tools/probe-recall-fold.mjs": 8
+    "tools/probe-recall-fold.mjs": 8,
+    "tools/probe-count-account.mjs": 21
   },
   "ms": {
     "verify.mjs": 7439,
@@ -230,7 +231,8 @@
     "tools/probe-sessions.mjs": 537,
     "tools/probe-breadcrumb.mjs": 20000,
     "tools/probe-dense-provision.mjs": 203,
-    "tools/probe-recall-fold.mjs": 1500
+    "tools/probe-recall-fold.mjs": 1500,
+    "tools/probe-count-account.mjs": 2000
   },
   "budgetMs": {
     "verify.mjs": 30000,
@@ -345,6 +347,7 @@
     "tools/probe-sessions.mjs": 30000,
     "tools/probe-breadcrumb.mjs": 70000,
     "tools/probe-dense-provision.mjs": 30000,
-    "tools/probe-recall-fold.mjs": 30000
+    "tools/probe-recall-fold.mjs": 30000,
+    "tools/probe-count-account.mjs": 30000
   }
 }

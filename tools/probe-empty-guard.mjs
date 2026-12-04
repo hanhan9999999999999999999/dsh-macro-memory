@@ -32,10 +32,13 @@ const ENGINE = join(ROOT, 'vendor', 'meow-memory', 'lib', 'index.js')
 let pass = 0
 let fail = 0
 const bad = []
+// 逐条打 `PASS`/`FAIL`（0.35.0）：`check-all.mjs` 的 countPass 只数行首 `PASS|WARN`，
+// 以前这里只在结尾打一行「N 通过 / M 失败」，于是 100 条断言在账本里一直是 0 条。
 const ok = (cond, msg, extra) => {
-  if (cond) { pass++; return }
+  if (cond) { pass++; console.log('PASS ' + msg); return }
   fail++
   bad.push(msg + (extra ? '  → ' + extra : ''))
+  console.log('FAIL ' + msg + (extra ? '  → ' + extra : ''))
 }
 const eq = (a, b, msg) => ok(a === b, msg, `实际 ${JSON.stringify(a)} / 期望 ${JSON.stringify(b)}`)
 

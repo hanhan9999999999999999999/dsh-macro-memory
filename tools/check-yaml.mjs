@@ -1,36 +1,85 @@
-import { readFileSync } from 'node:fs'
+/**
+ * 本机 profile 装配体检 —— 只念给人看，**不进 check-all 的断言账本**（0.35.0 起写成明文）。
+ *
+ * 为什么不记账：这一支的条数随「本机有没有 profile」变化。记进基线之后，换一台机器
+ * （或 CI）就会报「断言数回退」，正是 `countPass` 注释里医生脚本踩过的那个坑——
+ * 账本只能反映代码，不能反映运行时状态。
+ *
+ * 代价是它必须自己会红：**有 profile 时**装配不全、id 重复、yaml 解析不了，一律 exit 1；
+ * **没有 profile 时**（CI / 新装机器）打一行说明后 exit 0，不算失败。
+ *
+ * 0.35.0 修的两处：① 它以前只打印、从不 exit 1，装配坏了也没人知道；
+ * ② 判据停在「三件套各自装配」的旧布局——0.3x 起 meow-memory 与 dsh-memory-nebula
+ * 已融合进 dsh-macro-memory 的 vendor，profile 里只有一条 patch 与一个 bundle。
+ * 现在验的是**融合装配真的完整**：vendor 下两套引擎都得在。
+ */
+import { readFileSync, existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
-
-const appRequire = createRequire('D:/DSH/DSH NEXT/resources/app/package.json')
-const yaml = appRequire('js-yaml')
 
 const profileDir = 'D:/dsh-home/profiles/desktop'
 const patchPath = profileDir + '/cordis.patch.yml'
-const doc = yaml.load(readFileSync(patchPath, 'utf8'))
+const pkgPath = profileDir + '/package.json'
+
+if (!existsSync(patchPath) || !existsSync(pkgPath)) {
+  console.log(`本机没有 profile（${profileDir}），跳过装配体检（这一支不计入断言账本）`)
+  process.exit(0)
+}
+
+const bad = []
+const appRequire = createRequire('D:/DSH/DSH NEXT/resources/app/package.json')
+
+let doc
+try {
+  const yaml = appRequire('js-yaml')
+  doc = yaml.load(readFileSync(patchPath, 'utf8'))
+} catch (e) {
+  console.log('yaml 解析失败：' + (e?.message || e))
+  process.exit(1)
+}
 
 console.log('parsed OK, top-level type =', Array.isArray(doc) ? 'array' : typeof doc)
+if (!Array.isArray(doc)) {
+  bad.push('cordis.patch.yml 顶层不是数组')
+  doc = []
+}
 console.log('entries =', doc.length)
+if (doc.length === 0) bad.push('cordis.patch.yml 没有任何条目')
 
 const ids = doc.map((e) => e && e.id).filter(Boolean)
 const dup = ids.filter((id, i) => ids.indexOf(id) !== i)
 console.log('duplicate ids =', dup.length ? dup : 'none')
+if (dup.length) bad.push(`patch id 重复：${[...new Set(dup)].join('、')}`)
 
-for (const want of ['memory-nebula', 'meow-memory', 'macro-memory']) {
+// 融合布局：profile 只需要一条 macro-memory；meow-memory / dsh-memory-nebula 不再是独立 bundle。
+for (const want of ['macro-memory']) {
   const hits = doc.filter((e) => e && e.id === want)
   console.log(`  ${want}: ${hits.length}`)
+  if (hits.length === 0) bad.push(`patch 里缺 ${want}`)
   for (const h of hits) console.log('    ' + JSON.stringify(h))
 }
 
 // bundles（宿主重写 manifest 时可能带 UTF-8 BOM，见 doctor.mjs 的同款注释）
-const pkg = JSON.parse(readFileSync(profileDir + '/package.json', 'utf8').replace(/^\uFEFF/, ''))
-const bundles = pkg?.dsh?.profile?.bundles ?? []
+let bundles = []
+try {
+  const pkg = JSON.parse(readFileSync(pkgPath, 'utf8').replace(/^\uFEFF/, ''))
+  bundles = pkg?.dsh?.profile?.bundles ?? []
+} catch (e) {
+  bad.push('profile package.json 读不了：' + (e?.message || e))
+}
 console.log('bundles =', bundles.length)
-console.log('  has dsh-macro-memory:', bundles.includes('dsh-macro-memory'))
-console.log('  has meow-memory:', bundles.includes('meow-memory'))
-console.log('  has dsh-memory-nebula:', bundles.includes('dsh-memory-nebula'))
+for (const want of ['dsh-macro-memory']) {
+  const has = bundles.includes(want)
+  console.log(`  has ${want}:`, has)
+  if (!has) bad.push(`bundles 里缺 ${want}`)
+}
 
-// every patch id must exist in some bundle layer patch or be a known root entry
-import { existsSync } from 'node:fs'
+// 融合装配的里子：两套引擎必须都在 macro-memory 的 vendor 下，缺一个就等于只有半个插件。
+const fused = 'D:/dsh-home/vendor/dsh-macro-memory/vendor'
+for (const [label, rel] of [['meow-memory', 'meow-memory/package.json'], ['dsh-memory-nebula', 'dsh-memory-nebula/package.json']]) {
+  const has = existsSync(`${fused}/${rel}`)
+  console.log(`  vendor 里 has ${label}:`, has)
+  if (!has) bad.push(`vendor 里缺 ${label}（融合装配只剩一半）`)
+}
 
 // DSH 自带的基础包由 app 的 resources/app/node_modules 提供，不在 profile 里，
 // 所以它们「不在 profile」是正常的；这里只报真正该由 profile 装的东西缺失。
@@ -47,3 +96,11 @@ for (const b of bundles) {
   console.log('  MISSING package:', b)
 }
 console.log(missing === 0 ? '  bundle 依赖齐全' : `  bundle 缺 ${missing} 个包`)
+if (missing > 0) bad.push(`bundle 依赖缺 ${missing} 个包`)
+
+if (bad.length) {
+  console.log('\n装配体检不通过：')
+  for (const b of bad) console.log('  · ' + b)
+  process.exit(1)
+}
+console.log('\n装配体检通过：macro-memory 在 patch，融合装配的两套引擎都在 vendor 里，依赖无缺')
