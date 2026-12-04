@@ -454,7 +454,52 @@ export function recall(graph, query, opts = {}) {
     }
   }
 
-  const hits = picked.map(({ i, total, direct, spread, across }) => {
+  // [0.34.0] 同题折叠：库里同一句话常以多个副本存在（写入合并只在显式 overwrite 时生效，
+  // 调用方很少点），一次检索里它们会连着占掉好几个名额。实测真库 4,654 节点 / 60 条取样：
+  // 48% 的查询至少有一条名额被同题副本占着，平均每查 1.40 条，最极端的一条 12 条里 9 条同题。
+  // 名额是有限资源，所以折叠成「首条 + also（同题还有哪几条）」，不足的位置从候选里补，
+  // 条数不减、其它条目的排序与分数一个字节不动。
+  let foldedCount = 0
+  if (opts.foldSameTitle !== false) {
+    const titleKeyOf = (p) => {
+      const node = nodes[p.i]
+      const title = String(node.title || '').trim()
+      // 太短的标题（「好的」「收到」）不构成同题证据，宁可留着重复也不许把不相干的折一起。
+      // 只按标题判、不带 level/ws：同一句话常常既存成 fact 又存成 topic、或两个工作区各记一条，
+      // 用户要的是「这句话在这」，不是「这句话在这个层这个区」——别的副本用 also 列出来。
+      return title.length < 8 ? '' : title
+    }
+    const keep = []
+    const atByKey = new Map()
+    const absorbed = new Set(picked.map((p) => p.i))
+    let inPickPhase = true
+    const absorb = (p) => {
+      const k = titleKeyOf(p)
+      if (k !== '' && atByKey.has(k)) {
+        const host = keep[atByKey.get(k)]
+        if (!Array.isArray(host.alsoIds)) host.alsoIds = []
+        if (host.alsoIds.length < 8) host.alsoIds.push(nodes[p.i].id)
+        if (inPickPhase) foldedCount += 1
+        return false
+      }
+      if (k !== '') atByKey.set(k, keep.length)
+      keep.push(p)
+      return true
+    }
+    for (const p of picked) absorb(p)
+    inPickPhase = false
+    if (keep.length < limit) {
+      for (const cand of scored) {
+        if (keep.length >= limit) break
+        if (absorbed.has(cand.i)) continue
+        if (absorb(cand)) absorbed.add(cand.i)
+      }
+    }
+    picked.length = 0
+    for (const p of keep) picked.push(p)
+  }
+
+  const hits = picked.map(({ i, total, direct, spread, across, alsoIds }) => {
     const node = nodes[i]
     const link = via[i]
     const chain = []
@@ -494,6 +539,8 @@ export function recall(graph, query, opts = {}) {
             : '关联扩散',
       across,
       chain,
+      // 同题折叠：这几条和本条是同一句话的不同版本，折在这里而不是另占名额。
+      ...(Array.isArray(alsoIds) && alsoIds.length > 0 ? { also: alsoIds, alsoCount: alsoIds.length } : {}),
     }
   })
 
@@ -503,6 +550,8 @@ export function recall(graph, query, opts = {}) {
     unknown: unknownTerms,
     hits,
     scanned: scored.length,
+    // 这次折叠掉了几条同题副本（0 = 没有重复，或调用方显式 foldSameTitle:false）。
+    folded: foldedCount,
     // [macro-fusion 0.4.0 · P4] 三个数一起报：命中集、平均跳数、被砍掉的串味邻居。
     // 只看「省了预算」不算数——跳数下降如果伴随命中集下降，那是变笨不是变省。
     hops: { asked: hops, used: hopsUsed, stoppedAt: hopsStopped || null, skippedNeighbors: skipped, dynamic: dynamicHops },

@@ -82,7 +82,7 @@ function numParam(name, raw, { min, max, def }) {
  * @param {{hits:any[], query:string, scanned?:number}} res
  * @param {string} [note]
  */
-function formatHits(res, note = '') {
+export function formatHits(res, note = '') {
   const hits = res?.hits || []
   if (hits.length === 0) {
     // [macro-fusion 0.2.39] 空结果有两种：图里真没有，和图还没建完（空图 / 重建中）。
@@ -99,13 +99,22 @@ function formatHits(res, note = '') {
     return [head, note, tail].filter(Boolean).join('\n')
   }
   const lines = []
-  lines.push(`nebula_recall「${res.query || ''}」→ ${hits.length} 条（扫描 ${res.scanned || 0} 条候选${note ? '；' + note : ''}）`)
+  // [0.34.0] 同题折叠：名额是有限资源（真库实测平均每查 1.40 条被同一句话的副本占着），
+  // 折了就要在抬头说清折掉几条，否则用户会以为库里真的只有这一条。
+  const folded = Math.max(0, Math.trunc(Number(res.folded) || 0))
+  const foldNote = folded > 0 ? `；同题的另外 ${folded} 条已折进首条` : ''
+  lines.push(`nebula_recall「${res.query || ''}」→ ${hits.length} 条（扫描 ${res.scanned || 0} 条候选${note ? '；' + note : ''}${foldNote}）`)
   hits.forEach((h, i) => {
     lines.push(
       `${i + 1}. [${h.level}] ${pad(h.ws, 12)} 强度 ${String(h.score).padEnd(5)} ${clip(h.label || h.title || h.id, 46)}`,
     )
     lines.push(`   id: ${h.id}`)
     if (h.why) lines.push(`   为什么：${h.why}`)
+    // [0.34.0] 被折掉的副本不是删掉了：id 全在这里，要看全文照 id 读。
+    if (Array.isArray(h.also) && h.also.length > 0) {
+      const n = Math.max(h.also.length, Math.trunc(Number(h.alsoCount) || 0))
+      lines.push(`   同题还有 ${n} 条：${h.also.join('、')}（同一句话的不同版本，只占这一个名额）`)
+    }
     if (h.preview) lines.push(`   摘要：${clip(h.preview, 150)}`)
   })
   return lines.join('\n')

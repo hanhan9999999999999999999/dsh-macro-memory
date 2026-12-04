@@ -14,10 +14,10 @@
     {
       "dir": "vendor/dsh-memory-nebula",
       "name": "dsh-memory-nebula",
-      "version": "1.11.77",
+      "version": "1.11.78",
       "files": 53,
-      "bytes": 1092269,
-      "sha256": "eb4cc1cc32faf4417d5b5c1b35e5d1efed1d0c553f4a3ba69bb2e3c0614b0b3e"
+      "bytes": 1095493,
+      "sha256": "6503519cffc4a338e44d6d64fbdc302668419ed2ca7ac5b110aee6a10cb44d9a"
     },
     {
       "dir": "vendor/schemastery",
