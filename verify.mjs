@@ -1007,6 +1007,9 @@ function makeHostCtx() {
   // [0.30.0] 同一类写法：`../lib/dense/provision.js` 与 `../vendor/meow-memory/lib/index.js` 都是相对 import，
   // 落盘目录用 `mkdtemp` 建在系统 temp，脚本里一个仓内路径都不拼。
   'tools/probe-dense-provision.mjs': '只经相对 import 取 provision 与引擎（0.30.0），临时目录在系统 temp',
+  // [0.39.0] 同一类：`../lib/macro/bridge.js` 与 `../lib/core/engine.js` 都是相对 import，
+  // 临时家目录用 `mkdtemp` 建在系统 temp，脚本里一个仓内路径都不拼。
+  'tools/probe-wait.mjs': '只经相对 import 取 bridge 与引擎（0.39.0），临时家目录在系统 temp',
   }
   const needRoot = steps.filter((f) => !(f in NO_ROOT))
   const notImported = needRoot.filter((f) => !/from '[^']*_root\.mjs'/.test(read(f)))
