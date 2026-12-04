@@ -18,8 +18,9 @@
  * 断言口径与附录 A 对齐：TP 12 / FN 0 / FP 0 / TN 8。
  */
 import { root } from './_root.mjs'
-import { readFileSync } from 'node:fs'
+import { readFileSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
+import { tmpdir } from 'node:os'
 
 // 样本按片段拼出来：源码里不出现完整密钥形态，免得仓库推送时被 GitHub 的
 // push protection 当成真密钥拦下（本文件测的正是「像密钥的字符串」）。
@@ -51,7 +52,7 @@ try {
   process.exit(1)
 }
 
-const { redactText, maybeRedact, REDACT_TOOLS, REDACT_MODES, REDACT_RULE_COUNT } = R
+const { redactText, maybeRedact, scanSecrets, REDACT_TOOLS, REDACT_MODES, REDACT_RULE_COUNT } = R
 
 // ── 附录 A 的 12 条含密样本：kind 必须对，原文核心不许残留 ───────────────
 const SECRETS = [
@@ -241,6 +242,118 @@ for (const [id, text] of CLEAN) {
     chars > 100_000 && hits === 0,
     `${chars} 字符 / hits=${hits}${where.length ? ' / ' + where.join(',') : ''}`,
   )
+}
+
+// ── R36–R39 入库检测（L0）：认得出、不泄密、不改正文、两侧都接上 ──────────
+{
+  const S = await import(pathToFileURL(join(root, 'lib', 'macro', 'secret.js')).href)
+  const { secretNote, recordSecretHits } = S
+
+  // R36a：12 条含密样本必须逐类认出，行号不许是 0；命中结果里不许出现原文。
+  let found = 0
+  const wrong = []
+  for (const [id, core, kind, text] of SECRETS) {
+    const r = scanSecrets(text)
+    const hit = r.hits.find((h) => h.kind === kind)
+    if (hit && hit.line >= 1 && !JSON.stringify(r.hits).includes(core)) found++
+    else wrong.push(`${id}:${r.kinds.join('|') || '空'}`)
+  }
+  ok(
+    'R36a 12 条含密样本逐类认出（kind 对、行号 ≥1、结果不带原文）',
+    found === SECRETS.length,
+    `${found}/${SECRETS.length}${wrong.length ? ' 错=' + wrong.join(',') : ''}`,
+  )
+
+  // R36b：8 条「像但不算」的对照必须零命中——宁可漏，不可误伤。
+  const CLEAN = [
+    '占位符：sk-（后面跟 20 位以上的才是密钥）',
+    'sha256 6b39f16b40ad4879e9753704326fa5e7f58965f51e518fe38a2faab40dd84a51',
+    '电话 13800138000，办公室分机 8021',
+    'AKIA1234',
+    'Authorization: Bearer short',
+    'postgres://appuser@db.internal:5432/appdb（没有口令）',
+    'password=abc（这不是连接串）',
+    '密钥管理：不要把 sk- 前缀的字符串贴进共享会话',
+  ]
+  const dirty = CLEAN.filter((t) => scanSecrets(t).hits.length > 0)
+  ok('R36b 8 条对照零误报（裸前缀 / 裸哈希 / 电话 / 无口令连接串）', dirty.length === 0, `误报=${dirty.length}`)
+
+  // R37a：回执只说行号与类型，绝不复述命中的原文；R37b：关掉开关就一句话都不说。
+  const withSecret = `第一条正常\nkey: ${SECRETS[0][1]}\n第三条也正常`
+  const note = secretNote({ content: withSecret })
+  ok(
+    'R37a 回执带行号与类型，且不含任何密钥原文',
+    note.includes('第 2 行') && note.includes('OpenAI') && !note.includes(SECRETS[0][1]),
+    `note=${JSON.stringify(note.slice(0, 60))}`,
+  )
+  const prevOff = process.env.MACRO_SECRET_SCAN
+  process.env.MACRO_SECRET_SCAN = 'off'
+  const silenced = secretNote({ content: withSecret })
+  if (prevOff === undefined) delete process.env.MACRO_SECRET_SCAN
+  else process.env.MACRO_SECRET_SCAN = prevOff
+  ok('R37b MACRO_SECRET_SCAN=off 时不说话', silenced === '', `len=${silenced.length}`)
+
+  // R38：sidecar 只记 {ts,id,kinds,lines}，不记正文；没有 memory.db 时不新建任何文件。
+  const tmp = mkdtempSync(join(tmpdir(), 'probe-secret-'))
+  try {
+    recordSecretHits({ workspace: tmp, dir: '.dsh-meow', id: 'x1', hits: [{ kind: 'openai', line: 2 }], kinds: ['openai'] })
+    ok('R38a 没有 memory.db 时不写 sidecar', !existsSync(join(tmp, '.dsh-meow', 'secret-hits.jsonl')))
+
+    mkdirSync(join(tmp, '.dsh-meow'), { recursive: true })
+    writeFileSync(join(tmp, '.dsh-meow', 'memory.db'), '')
+    const n2 = secretNote({ content: withSecret, id: 'mem-9', workspace: tmp, dir: '.dsh-meow' })
+    const file = join(tmp, '.dsh-meow', 'secret-hits.jsonl')
+    const raw = existsSync(file) ? readFileSync(file, 'utf8') : ''
+    const row = raw.trim().split('\n').filter(Boolean).pop()
+    const parsed = row ? JSON.parse(row) : {}
+    ok(
+      'R38b sidecar 记 id/kinds/lines 且不含正文',
+      n2.length > 0 && parsed.id === 'mem-9' && parsed.kinds?.includes('openai') && parsed.lines?.includes(2) && !raw.includes(SECRETS[0][1]),
+      `row=${row ? row.slice(0, 80) : '空'}`,
+    )
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
+
+  // R39：两条写路都接上了——只挂一处等于没挂。
+  const rememberSrc = readFileSync(join(root, 'lib', 'macro', 'defs', 'remember.js'), 'utf8')
+  const updateSrc = readFileSync(join(root, 'lib', 'macro', 'defs', 'update.js'), 'utf8')
+  const wired = (src) => src.includes("from '../secret.js'") && src.includes('secretNote(')
+  ok('R39 remember 与 update 两条写路都接了入库检测', wired(rememberSrc) && wired(updateSrc),
+    `remember=${wired(rememberSrc)} update=${wired(updateSrc)}`)
+
+  // R40：端到端——memory_remember 的回执里真的出现了这句话，而落库的正文一个字没变。
+  const { createRemember } = await import(pathToFileURL(join(root, 'lib', 'macro', 'defs', 'remember.js')).href)
+  const seen = []
+  const fakeFlow = {
+    async call(name, payload) {
+      seen.push({ name, payload })
+      return { text: '✅ 已写入', value: { id: '0endtoend01' } }
+    },
+    async tryCall() {
+      return { text: '', value: null }
+    },
+    async applyLinks() {
+      return ''
+    },
+  }
+  const tmpCwd = mkdtempSync(join(tmpdir(), 'probe-secret-e2e-'))
+  try {
+    const body = `第一条正常\napi_key: ${SECRETS[0][1]}\n第三条也正常`
+    const tool = createRemember({ flow: fakeFlow, config: { autoSupersede: 'off', consolidate: 'off' } })
+    const out = await tool.execute(
+      { content: body, project: '入库检测', keywords: ['a', 'b'], importance: 1, level: 'fact' },
+      { agent: { session: { header: { cwd: tmpCwd } } } },
+    )
+    const sent = seen.find((one) => one.name === 'memory_remember')?.payload
+    ok(
+      'R40 端到端：回执有入库检测那句，而发出去的正文与原文逐字节相同',
+      out.includes('入库检测') && out.includes('第 2 行') && sent?.content === body && !out.includes(SECRETS[0][1]),
+      `正文一致=${sent?.content === body} 回执长度=${out.length}`,
+    )
+  } finally {
+    rmSync(tmpCwd, { recursive: true, force: true })
+  }
 }
 
 console.log('')

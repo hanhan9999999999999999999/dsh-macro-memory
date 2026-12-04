@@ -10287,7 +10287,8 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   )
   check('FD 源码: 读也要带链，而且并进正文（预算按含链的长度算）', readSrc.includes("const extras = [consolidatedNote(main.value?.content), prov, chain, slot].filter(Boolean).join('\\n')") && readSrc.includes('said = `${said}\\n\\n${extras}`') && readSrc.indexOf('said = `${said}') < readSrc.indexOf('const bodyEst = estTokens(said)'))
   // [0.2.157] 回执从三条变四条：留底那句插在正文说明之后、链接与链之前。
-  check('FD 源码: 回执四条一起出（正文说明 / 留底 / 星图链接 / 链），不许只留一条', updSrc.includes("return [said, revNote, linked, chain].filter((one) => typeof one === 'string' && one.length > 0).join('\\n\\n')"))
+  // [0.38.0] 第五条：入库检测那句（secretLine）——它必须和另外四条一起出，不能吞掉任何一条。
+  check('FD 源码: 回执五条一起出（正文说明 / 留底 / 星图链接 / 链 / 入库检测），不许只留一条', updSrc.includes("return [said, revNote, linked, chain, secretLine].filter((one) => typeof one === 'string' && one.length > 0).join('\\n\\n')"))
   check('FD 源码: meowDir 真的从装配处传下来（不是写死 .dsh-meow）', toolsSrc.includes('createUpdate({ flow, meowDir })') && toolsSrc.includes('createRead({ flow, meowDir })'))
   check(
     'FD 源码: 链是读出来的，不是维护出来的（不建表、不加列、不建索引）',

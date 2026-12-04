@@ -19816,3 +19816,17 @@ C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 三个用法对应三种场合：默认全查（发完版跑一次）；`--offline` 只查本地（tag 在不在、formula 自洽），所以它登记进手动账本时 `args: ['--offline']`，`probe-tools` 冒烟跑它不碰网络；`--version 0.36.5` 复查历史版本——这时「formula 版本」「SHA256SUMS 对齐」「npm latest」三条会 SKIP 而不是 FAIL，因为 formula 与 latest 只记当前版本，拿它们去判历史版本只会得到误导性的红。
 
 实测三档：0.37.0 全绿（12/12）、0.36.5 历史全绿（8 PASS + 4 SKIP）、不存在的 0.36.6 得到 3 条 FAIL 并按预期 `exitCode=1`。顺带记两个 Windows 上的小坑：判失败要用 `process.exitCode = 1`，硬调 `process.exit(1)` 在还有未收 socket 时会触发 `Assertion failed: !(handle->flags & UV_HANDLE_CLOSING)`；`npm` 在 pwsh 里会被 `npm.ps1` 执行策略拦住，要写 `npm.cmd`。
+
+## 八、入库检测：密钥进来的时候说一句，别等它躺在库里等着被搜出来（0.38.0）
+
+**一、这一条为什么排在最前面。** 0.37.0 的出口脱敏只管**回执**，写库一路原样——也就是说，用户把一段带 `sk-proj-…` 的日志粘进 `memory_remember`，密钥就真进了库，之后每一次检索都可能把它原样带出来。`docs/PLAN-SECURITY.md` 的 4.1 把这事叫 L0，是整份方案里唯一还没做的写侧防护，也是唯一一条「做了以后，用户当场就知道」的。
+
+**二、三种做法里选最不伤人的那种。** 自动打码会改正文：`probe-verbatim` 立刻红，用户以后再也搜不到自己写下的原句；拒收等于替用户决定丢什么，粘一段配置就整条记忆失效。所以选「原样存 + 回执说一句 + 账本留一行」。这个选择的代价写在明处：库里仍然有那个密钥，检测不是拦截，是提示与留痕。
+
+**三、检测器不许自己变成泄露源。** `scanSecrets` 放在 `lib/macro/redact.js`，**复用同一张 RULES 表**——另立一份名单，两次改动之间必然漂移。返回 `{ hits: [{kind, line}], kinds }`，不含任何命中原文；`group` 规则按捕获组起点算位置，行号按换行数算；零宽匹配时手动 `lastIndex + 1`，否则死循环。回执那句话也只说「第 2 行像 OpenAI 密钥」，不复述内容。
+
+**四、落点是两条写路，不是一处。** `lib/macro/secret.js`（78 行）提供 `secretNote()` 与 `recordSecretHits()`；`remember.js:432` 在拿到新 id 之后、取代处理之前插一句，`update.js:158` 在最终 `join('\n\n')` 前插一句。为什么不塞进 `bridge.call`：那是**回执出口**，写侧需要的 id 与工作区在那里还没定，而且 `bridge` 只管显示，不该知道库在哪。账本用 `.dsh-meow/secret-hits.jsonl`，一行 `{ts,id,kinds,lines}`，256 KB 轮转 `.1`，没有 `memory.db` 就一个文件都不建。
+
+**五、判据里最贵的那条是 R40。** 只验「回执里出现了入库检测」很容易，也很容易在下次重构里悄悄变成「帮用户打码了」——那才是真破坏。R40 用假 flow 跑完整 `execute`，同时断言两件事：发给宿主 `memory_remember` 的 `content` 与用户原文**逐字节相同**，回执里出现「第 2 行」。R39 则读源码确认两条写路都真接上了（只挂一处等于没挂）。`probe-redact` 因此从 36 条涨到 44 条，断言账本 6,008 → 6,016。
+
+**六、还没做的三条路。** `vendor` 的 `versionSplitUpdate`、`insertMany`，以及 `portability.js` 的 `importJsonl`——导出一份带密钥的旧库再导回，这一版不会报。识别也只看形态：自然语言口令、base64 套娃、被截断的私钥照旧漏；库里已有的旧密钥这一版管不到。**一条会漏的规则写在文档里，比假装它在代码里便宜。**

@@ -203,6 +203,7 @@
 
 **为什么不把标记落进表里**：七层表结构（`vendor/meow-memory/lib/index.js:452-465`）没有 `flags` 列，加列要迁移 2,417 条 + 改 `COMMON_COLS` + 改所有 SELECT——为一个「提示」付这个代价不值。写 sidecar jsonl 就够。
 
+**0.38.0 已落地**：`memory_remember` 与 `memory_update` 两条主路接上（`lib/macro/secret.js` + `scanSecrets`，正文原样、回执一句、账本一行），探针 R36–R40 守线。落点比原计划多一条路（update），`vendor` 的版本分裂、`insertMany` 与 `importJsonl` 三条**尚未接**——导出一份旧库再导回，命中的密钥不会报。账本落在**工作区**的 `.dsh-meow/secret-hits.jsonl`（与 `memory.db` 同处，没有库就不建文件），不是本节原先写的 `macroHome()`：账要跟着数据走，否则一个工作区的命中会被另一个工作区的体检当成自己的。
 **验证**：S1（20 条样本）+ 真库回归（`bin/macro-memory.mjs stats` 前后条数不变）。
 **挡不住**：agent 明知故犯地写；直接 INSERT；以及**已经存在的**历史条目。
 **工时**：只做回执提示 3h；打标落库 10h；脱敏存储 6h + 改 3 处 probe/claim。
