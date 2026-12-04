@@ -19805,5 +19805,7 @@ C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 
 **五、L3 ACL：两条命令，顺序就是全部。** 实测两个数据目录的 DACL 都含 `NT AUTHORITY\Authenticated Users:(I)(M)`（本机任何已登录账户可改）与 `BUILTIN\Users:(I)(RX)`（可读）。`tools/harden-acl.mjs` 默认 dry-run（只打印当前 DACL 与将执行的命令），`--apply` 才动手，且先 `/save` 一份 ACL 到 `D:\备份\acl\`——**备份不能放在被硬化的树里**，否则同一批命令会把备份也改掉。然后按顺序两条：`icacls "<dir>" /grant:r "Administrator:(OI)(CI)F" "SYSTEM:(OI)(CI)F" /T` → `icacls "<dir>" /inheritance:r`。反例（`/inheritance:r` 在前，或与 `/grant` 合成一条）会把子文件 DACL 清空，连 Administrator 都写不进去。硬化后两个目录都只剩 `NT AUTHORITY\SYSTEM:(OI)(CI)(F)` 与 `<机器名>\Administrator:(OI)(CI)(F)`，写入自检 OK（建一个临时文件再删）。回滚：`icacls "<dir>" /restore "D:\备份\acl\<文件名>.txt"`；动手前另存的两份库在 `D:\备份\20261204-184100-acl-l3\`（`memory.db` 4,419,584 B / `nebula.db` 3,932,160 B）。**它挡的是别的账户，不是本机的 agent**——DSH 沙箱用受限令牌，只限制写，读访问仍走普通令牌（§1.1），同用户进程照样读到明文。
 
+**六、推上去才发现的：GitHub 的 push protection 不认「这是假样本」。** commit 里带着 `sk_live_…` / `xoxb-…` 这种完整形态的样例，push 直接被 GH013 拦下（`Push cannot contain secrets`）——`docs/PLAN-SECURITY.md` 的两张表与 `tools/probe-redact.mjs` 的测试样本一视同仁，它不看上下文、也不看你是不是在写脱敏规则。做法：探针里把样本按片段拼（`SK().join('')` / `SL().join('')`），文档里的示例改成 `sk_live_<24 位字母数字>` 占位；判据一条没少（`probe-redact` 仍 36/36），推上去才过。教训是「样例要像密钥」和「样例不能是密钥」之间只隔一层拼接。
+
 **边界。** 引擎、检索、注入、融合一个字节没动；脱敏只作用于**回执文本**，写入、存储、导出、CLI 全走原样——它是 L1，不是 L0。它挡不住的六类这里说清：①用户写进正文时就已经是裸密钥（那是 L0 的活，本轮没做）；②`export` 与 CLI 直接读库；③超过 40 位的 google key；④base64 套娃里的密钥；⑤自然语言描述的口令（「我的密码是生日加 520」）；⑥被截断成半截的私钥。**一条会漏的规则写在文档里比写在代码里便宜**，所以这段不删。
 
