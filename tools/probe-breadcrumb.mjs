@@ -409,6 +409,30 @@ const sandboxHome = join(tmp, 'sandbox-home')
       /this\.coreSegments = \{ stores: coreStores, links: linkSig, inv: invSig \}/.test(neb) &&
       (neb.match(/seg: coreSegmentDiff\(this\.coreSegments, this\.coreSeenSegments\)/g) || []).length === 2,
   )
+  const graphSrc = read('vendor/dsh-memory-nebula/lib/host/graph.js')
+  ok(
+    'B44 库动了但内容没变时不重画图：宿主那边的 WAL 每几十秒就抖一次 mtime，条数一条没长，不该整图重算（1,257ms → 153ms）',
+    /async #rescanOnly\(signature\)/.test(neb) &&
+      /this\.coreSignature === this\.coreSeen &&/.test(neb) &&
+      /this\.dataSignature !== this\.dataSeen/.test(neb) &&
+      /why: 'touch-only'/.test(neb) &&
+      // 快通道处理完也要摘掉从缓存带出来的 stale 标记，否则下一拍又白跑一次全量
+      /this\.staleGraph = false/.test(neb),
+  )
+  ok(
+    'B45 比指纹只比真记忆：上一轮节点里还混着按清单合成的 src:* 来源节点，扫描器根本读不到它们',
+    /const isInventoryNode = \(p\) => p\.kind === 'source' \|\| String\(p\.id\)\.startsWith\('src:'\)/.test(neb) &&
+      /realPrev\.length !== nodes\.length/.test(neb) &&
+      /this\._scanResult \|\| \(await scanAllAsync\(this\.stores\)\)/.test(neb),
+  )
+  ok(
+    'B46 内容指纹只此一份：关键词统一小写（建图内部存的就是小写）、createdAt 不算内容（ingest 拿扫描时刻顶上）',
+    /export function contentKeyOf\(n\)/.test(graphSrc) &&
+      /\[\.\.\.\(n\.keywords \|\| \[\]\)\]\.map\(\(x\) => String\(x\)\.toLowerCase\(\)\)\.join\('\\u0001'\)/.test(graphSrc) &&
+      /createdAt 不进指纹/.test(graphSrc) &&
+      // 建图内部不许再留一份自己的 contentKeyOf：判据分两份迟早分叉
+      !/const contentKeyOf = \(n\) =>/.test(graphSrc),
+  )
 }
 
 // ══ C 接线 ═════════════════════════════════════════════════════════════════

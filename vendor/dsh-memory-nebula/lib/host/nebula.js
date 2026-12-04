@@ -16,7 +16,7 @@ import { crumb, crumbSpan } from './crumb.js'
 import { cacheDir, cacheEnabled, implFingerprint, loadGraphCache, loadNewestGraphCache, saveGraphCache, sourceSetKey } from './graphcache.js'
 import { discoverSources, scanAllAsync, probeAll, adapterCatalog } from './adapters/index.js'
 import { appendIngest, describeSkips } from './adapters/ingest.js'
-import { buildGraphAsync, findNode, auditHygiene, auditHygieneAsync } from './graph.js'
+import { buildGraphAsync, findNode, auditHygiene, auditHygieneAsync, contentKeyOf, heatOf } from './graph.js'
 import { readSessionLedgers as meowSessionLedgers } from './adapters/meow.js'
 import { recall, recallAsync, resolveIds, ensureTokenCacheAsync } from './recall.js'
 import { bridge as bridgeFn } from './bridge.js'
@@ -552,6 +552,70 @@ export class Nebula extends EventEmitter {
    * 重建星图。返回是否真的重建了。
    * @param {{force?:boolean}} [opts]
    */
+  /**
+   * [0.33.0] 库动了、图纸可能没动：扫一遍，逐条比内容指纹。
+   * 全同 → 只把 hits/heat 搬到旧节点上，返回 true（调用方直接收工，图一个字不动）。
+   * 有一条不同 → 把这次扫描结果留给后面的全量重建（省一次重扫），返回 false。
+   * @param {string} signature 本轮刚算出来的签名
+   * @returns {Promise<boolean>}
+   */
+  async #rescanOnly(signature) {
+    const t0 = Date.now()
+    let scanned
+    try {
+      scanned = await scanAllAsync(this.stores)
+    } catch {
+      // 扫描本身炸了（库被锁、文件被删）：交给全量重建那条路去暴露错误，
+      // 这里不能把错误吞掉，也不能假装「没变」。
+      return false
+    }
+    const nodes = scanned.nodes || []
+    const ledgers = scanned.ledgers || []
+    const prev = this._prepared || []
+    // 上一轮的节点里还混着建图时按清单合成的来源节点（`src:<kind>:<name>`，扫描器读不到它们），
+    // 所以不能拿总条数跟扫描结果比——只比「真记忆」那部分。
+    const isInventoryNode = (p) => p.kind === 'source' || String(p.id).startsWith('src:')
+    const realPrev = prev.filter((p) => !isInventoryNode(p))
+    if (realPrev.length !== nodes.length) {
+      this._scanResult = scanned
+      return false
+    }
+    const byId = new Map(prev.map((p) => [p.id, p]))
+    for (const n of nodes) {
+      const old = byId.get(n.id)
+      if (!old || old.contentKey !== contentKeyOf(n)) {
+        this._scanResult = scanned
+        return false
+      }
+    }
+    // 内容一条没变：换掉扫描结果、刷新热度，图保持原样。
+    const now = Date.now()
+    const outById = new Map(this.graph.nodes.map((g) => [g.id, g]))
+    for (const n of nodes) {
+      const p = byId.get(n.id)
+      const hit = Number(n.hits) || 0
+      if (p.hits !== hit) p.hits = hit
+      if (p.accessedAt !== n.accessedAt) p.accessedAt = n.accessedAt
+      const out = outById.get(n.id)
+      if (out) {
+        out.hits = p.hits
+        out.accessedAt = p.accessedAt
+        out.heat = heatOf(p, now)
+      }
+    }
+    this.nodes = nodes
+    this.ledgers = ledgers
+    this.signature = signature
+    this.dataSeen = this.dataSignature
+    // 图的内容已经跟库对齐了：从缓存宽松读出来的「可能过期」标记要摘掉，
+    // 否则下一拍还会因为这个标记再走一次全量重建。
+    this.staleGraph = false
+    this.cacheAgeMs = 0
+    this.lastRefresh = { rebuilt: false, why: 'touch-only', ms: Date.now() - t0, at: t0 }
+    this.idleBuilds = (this.idleBuilds || 0) + 1
+    return true
+  }
+
   async refresh(opts = {}) {
     if (this.building) {
       // 等这一轮建完再返回：以前并发请求直接拿到 false + 一张空图，首屏偶尔一片黑。
@@ -583,6 +647,20 @@ export class Nebula extends EventEmitter {
       // 整图重建（首装插件、加一个技能、每次热载之后都会来这么一次）。
       this.inventory = this.demo ? DEMO_INVENTORY : readInventory()
       const signature = this.computeSignature()
+      // [0.33.0] 只重扫、不重画：data 段动了（库或 WAL 的 size/mtime 变了），但结构段没动、
+      // 上一轮的节点也还在。这时先扫一遍库、逐条比内容指纹：要是一条都没变，说明只是访问
+      // 计数或时间戳在抖（宿主那边的 WAL 每几十秒就会动一次），图根本不用重画，
+      // 把新的 hits/heat 搬过去就行。代价从一次约 990ms 的全图重建降到一次扫描。
+      if (
+        !this.demo &&
+        this._prepared?.length &&
+        this.graph.nodes.length > 0 &&
+        this.coreSignature === this.coreSeen &&
+        this.dataSignature !== this.dataSeen
+      ) {
+        const touched = await this.#rescanOnly(signature)
+        if (touched) return false
+      }
       // [macro-fusion 0.32.0] 进了 refresh 就算这一轮的签名被处理过了：tick 只拿 coreSeen
       // 判断「库有没有真的变」，不用等建图结束。
       this.coreSeen = this.coreSignature
@@ -723,7 +801,9 @@ export class Nebula extends EventEmitter {
       setStage('scan')
       const scanned = this.demo
       ? { nodes: DEMO_MEMORIES, ledgers: DEMO_LEDGERS, errors: [], warnings: [] }
-      : await scanAllAsync(this.stores)
+      : // [0.33.0] 快通道刚扫过一遍又发现内容真变了，这份结果直接接着用，不再重扫。
+        this._scanResult || (await scanAllAsync(this.stores))
+      this._scanResult = null
       rtick('scan')
       const nodes = scanned.nodes
       const ledgers = scanned.ledgers || []

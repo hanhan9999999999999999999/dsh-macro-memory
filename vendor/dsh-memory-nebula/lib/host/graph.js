@@ -84,7 +84,7 @@ function combine(parts) {
  * @param {object} node
  * @param {number} now
  */
-function heatOf(node, now) {
+export function heatOf(node, now) {
   const imp = Math.max(0, Math.min(4, node.importance || 0)) / 4
   const hits = Math.min(1, Math.log2(1 + (node.hits || 0)) / 4)
   const stamp = node.accessedAt || node.updatedAt || node.createdAt || 0
@@ -131,6 +131,31 @@ function pruneEntities(entities) {
  * @returns {{nodes:object[],edges:object[],clusters:object[],stats:object,builtAt:number}}
  */
 /** 同步建图：一口气跑完（测试、脚本、小库直接用它，行为与 1.11.3 一致）。 */
+/**
+ * [0.33.0] 内容指纹：只覆盖「会改变建图结果」的字段。
+ * hits / accessedAt / updatedAt 不在里面——它们只影响热度，不算内容变化。
+ * 判据只能有一份：refresh 的「只重扫不重画」快通道与这里必须逐字相同。
+ * @param {any} n
+ * @returns {string}
+ */
+export function contentKeyOf(n) {
+  return [
+    n.title || '',
+    n.content || '',
+    n.project || '',
+    n.goal || '',
+    // 关键词在建图时会被归一成小写（内部存的是 Set<string>，元素全部 toLowerCase），
+    // 这里必须用同一套归一：否则「库里写 Obsidian、图里存 obsidian」会被判成内容变了，
+    // 快通道对 3,490 条记忆全部误判成「有变化」。
+    [...(n.keywords || [])].map((x) => String(x).toLowerCase()).join('\u0001'),
+    n.level || '',
+    n.importance ?? '',
+    // createdAt 不进指纹：库里的记忆大多没有这个字段，几个 ingest 适配器会拿「扫描那一刻的
+    // 时间」顶上，于是每次扫描都不相同。它只影响界面上的时间显示与热度（热度每轮照常重算），
+    // 不影响分词、实体和边——放进来的话，快通道会被这十几条永远挡住。
+  ].join('\u0002')
+}
+
 export function buildGraph(input) {
   const it = buildGraphSteps(input)
   let step = it.next()
@@ -219,17 +244,7 @@ export function* buildGraphSteps(input) {
     for (const old of prev) if (old && old.id) map.set(old.id, old)
     return map
   })()
-  const contentKeyOf = (n) =>
-    [
-      n.title || '',
-      n.content || '',
-      n.project || '',
-      n.goal || '',
-      (n.keywords || []).join('\u0001'),
-      n.level || '',
-      n.importance ?? '',
-      n.createdAt ?? '',
-    ].join('\u0002')
+  // [0.33.0] contentKeyOf 已提到模块级并导出：refresh 的快通道要用同一套判据。
 
   /** @type {Map<string,number>} nodeId -> index */
   const index = new Map()
