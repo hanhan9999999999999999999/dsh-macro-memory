@@ -13,7 +13,7 @@
     "tools/check-client-bundle.mjs": 11,
     "tools/probe-inject.mjs": 17,
     "tools/check-yaml.mjs": 0,
-    "tools/doctor.mjs": 170,
+    "tools/doctor.mjs": 171,
     "tools/probe-load.mjs": 14,
     "tools/check-market.mjs": 51,
     "tools/probe-toolsize.mjs": 5,

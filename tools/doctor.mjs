@@ -1157,6 +1157,24 @@ else {
   // 6.3 版本号
   if (md.includes(pkg.version)) pass('内部日志提到当前版本号', pkg.version)
   else fail('内部日志未提当前版本号', pkg.version)
+  // 6.3b 星图界面自报的版本号必须与它自己的 package.json 一致
+  //
+  // [0.36.5] 来历：`vendor/dsh-memory-nebula/lib/web/app.js` 第 4 行原写着
+  //   `const APP_VERSION = '1.11.74'  // 和 package.json 同步（release-check 会核对）`
+  //   ——两句话都是假的：那个 `release-check` 在仓库里根本不存在（tools/、lib/、CI 配置
+  //   全无引用），于是这个值一路停在 1.11.74 而 package.json 已经 1.11.79，用户在星图
+  //   页面上看到的版本号差了五个小版本。注释拦不住任何东西，判据才拦得住，所以这里真比一次。
+  const nebulaPkgPath = join(root, 'vendor', 'dsh-memory-nebula', 'package.json')
+  const nebulaAppPath = join(root, 'vendor', 'dsh-memory-nebula', 'lib', 'web', 'app.js')
+  if (!existsSync(nebulaPkgPath) || !existsSync(nebulaAppPath)) {
+    warn('找不到 nebula 的 package.json 或 app.js', nebulaAppPath)
+  } else {
+    const nebulaVer = JSON.parse(readFileSync(nebulaPkgPath, 'utf8')).version
+    const appVer = /APP_VERSION\s*=\s*'([^']+)'/.exec(readFileSync(nebulaAppPath, 'utf8'))
+    if (!appVer) fail('星图 app.js 里找不到 APP_VERSION', nebulaAppPath)
+    else if (appVer[1] === nebulaVer) pass('星图自报版本号与 package.json 一致', nebulaVer)
+    else fail('星图自报版本号与 package.json 不一致', `app.js 写 ${appVer[1]}，package.json 写 ${nebulaVer}`)
+  }
 }
 
 // 6.4 对外门面：这一份会被市场详情页与 GitHub 首页直接展示，缺一句话就是对外缺一句话。

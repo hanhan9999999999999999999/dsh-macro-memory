@@ -1,7 +1,11 @@
 /* 宏记忆 · 星图 —— 界面逻辑
    数据：/api/memory-nebula/*（同源）。渲染交给 render.js。 */
 ;(function () {
-  const APP_VERSION = '1.11.74'  // 和 package.json 同步（release-check 会核对）
+  // 0.36.5 前这里写着「和 package.json 同步（release-check 会核对）」——两处都是假话：
+  // 没有任何脚本核对过它，于是它一路落在 1.11.74 而 package.json 已经 1.11.79，
+  // 用户打开星图看到的版本号差了五个小版本。现在由 tools/doctor.mjs 的 6.2 段真核对，
+  // 改 package.json 的 version 就要连这里一起改，否则 doctor 红。
+  const APP_VERSION = '1.11.79'
   'use strict'
   /** 中文即源文：英文模式查 i18n.js 的表，查不到就原样返回中文。 */
   const T = (zh, vars) => (window.NebulaI18n ? window.NebulaI18n.t(zh, vars) : zh)
