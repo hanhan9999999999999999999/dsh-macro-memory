@@ -101,6 +101,7 @@ const STEPS = [
   ['tools/probe-terms.mjs', '术语对照桥：库里的「口语＝术语」条目既当同义词源又当降权对象（五域五条全判出、18 对全挖到、真库零误伤、问事情时对照表不许抢第一、问术语时免降权、明确声明优先于统计共现、关桥换说法 hit@1 塌一半、同词池一处不动、冷域换说法 hit@1 ≥65% 钉基线）'],
   ['tools/probe-lex.mjs', '词法账：分类不再逐字符跑两条 Unicode 正则（BMP 表由那两条正则自己扫出、惰性建一次、单码点快路 + 星外退路、全 1,112,064 码点与旧正则相同、切段与语料逐串相同）'],
   ['tools/probe-cold.mjs', '冷建账：建索引不再把同一批字段切两遍（切词拆成分段 + 成词两段、字段各分段一遍单趟填 plainToks·bodyLen·titleSets、每条不再配 seen Set、分段与成词都与整串口径逐 token 相同、五张表与老表达式逐条相同）'],
+  ['tools/probe-db-index.mjs', '排序索引（0.36.0 · R48–R51）：七张 level 表以前连一把索引都没有，`list()` 发的 `WHERE status=? [AND project=?] ORDER BY created_at DESC` 只能 `SCAN` + `USE TEMP B-TREE`。11 条判据：七表 `(status, created_at DESC)` 与五表 `(status, project, created_at DESC)` 都在位（soul/user 没有 project 列，不许有）/ dream_log(run_at DESC) 与 memory_revisions(memory_id, id DESC) 在位且旧的单列索引已退场 / 10,000 条下三种真查询的 `EXPLAIN QUERY PLAN` 都出现 `USING INDEX idx_…` 且不再有 `TEMP B-TREE` / 老库把索引全删掉再 open 一次就补齐、数据不丢、计划重新走索引 / 有索引与无索引的 `list()` 返回同一串 id（逐字相同）/ 代价有上界：2,000 条写放大 < 1.5×、库体积增幅 < 60%（PLAN 原估 15% 太乐观，实测 10,000 条 +44%，两把复合索引的键约占行体积四成）'],
   ['tools/check-client-bundle.mjs', '组合产物 11 项'],
   ['tools/probe-inject.mjs', 'nebula 常驻注入只剩稳定 RULE'],
   ['tools/check-yaml.mjs', 'profile patch 与 bundles 体检（不记账：条数随本机 profile 变；有 profile 时装配不全就红）'],

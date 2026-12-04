@@ -569,7 +569,19 @@ var MemoryDb = class {
     mkdirSync3(dirname3(path), { recursive: true });
     this.db = new DatabaseSync(path);
     this.__pragmas();
-    for (const level of LEVELS) this.db.exec(SCHEMAS[level]);
+    // [0.36.0 · R48/R49] 建表之后补两把索引。此前七张表除主键外没有任何索引，
+    // `list()` 发的 `WHERE status=? [AND project=?] ORDER BY created_at DESC` 一路
+    // SCAN + USE TEMP B-TREE（10,000 条读数见 docs/CHANGELOG 0.36.0）。
+    // DESC 显式写在索引里，规划器才能把「排序」也一起省掉；
+    // 每次 open 只多几回 IF NOT EXISTS 的元数据查找，老库自动补齐，不需要迁移脚本。
+    const PROJECT_AWARE = new Set(["project", "fact", "lesson", "topic", "rules"]);
+    for (const level of LEVELS) {
+      this.db.exec(SCHEMAS[level]);
+      this.db.exec(`CREATE INDEX IF NOT EXISTS idx_${level}_status_created ON ${level}(status, created_at DESC)`);
+      if (PROJECT_AWARE.has(level)) {
+        this.db.exec(`CREATE INDEX IF NOT EXISTS idx_${level}_status_project ON ${level}(status, project, created_at DESC)`);
+      }
+    }
     this.db.exec(`CREATE TABLE IF NOT EXISTS dream_log (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       run_at INTEGER NOT NULL,
@@ -577,6 +589,8 @@ var MemoryDb = class {
       changes TEXT,
       note TEXT
     )`);
+    // [0.36.0 · R49] dream_log 的两处 `ORDER BY run_at DESC [LIMIT n]` 以前每次全表扫 + 临时 B 树排序。
+    this.db.exec(`CREATE INDEX IF NOT EXISTS idx_dream_log_run_at ON dream_log(run_at DESC)`);
     this.db.exec(`CREATE TABLE IF NOT EXISTS windows (
       session_id TEXT PRIMARY KEY,
       workspace TEXT,
@@ -600,6 +614,10 @@ var MemoryDb = class {
       skip_write INTEGER NOT NULL DEFAULT 0
     )`);
     this.upgrade();
+    // [0.36.0 · R49] revision 表原本懒建（第一次留底才建）。索引也想同一次 open 就位，
+    // 否则「老库打开一次就迁完」只对 level 表成立、revisions 要等下一次 update。
+    // 幂等且空库上只是两次建表语句，代价可忽略。
+    ensureRevisionTable(this);
   }
   /** 幂等升级：缺列补列；旧 UUID id 按 created_at 重排为时间前缀 id；
    *  v0.7.0：dream_at 列并入 updated_at（记忆时间戳=最后更新时间）后删除。 */
@@ -10023,7 +10041,11 @@ function ensureRevisionTable(db) {
   reason TEXT,
   saved_at INTEGER NOT NULL
 )`).run();
-  db.p(`CREATE INDEX IF NOT EXISTS ${REVISION_TABLE}_memory_id ON ${REVISION_TABLE}(memory_id)`).run();
+  // [0.36.0 · R49] 三处读取都是 `WHERE memory_id=? ORDER BY id DESC [LIMIT n]`。
+  // 单列 (memory_id) 索引能定位，但排序还得进临时 B 树；复合 (memory_id, id DESC) 直接顺着索引取。
+  // 先建新的再删旧的：任何时刻至少有一把可用，老库开一次就完成迁移。
+  db.p(`CREATE INDEX IF NOT EXISTS ${REVISION_TABLE}_memory_id_id ON ${REVISION_TABLE}(memory_id, id DESC)`).run();
+  db.p(`DROP INDEX IF EXISTS ${REVISION_TABLE}_memory_id`).run();
 }
 function saveRevisionRow(db, row) {
   const want = String(row?.id ?? "").trim();

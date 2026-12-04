@@ -3,6 +3,18 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.36.0 里程碑** · 七张表连一把索引都没有：10,000 条时排序查询多花 27 倍的时间在扫全表
+>
+> **一、问题。** `list()` 发的是 `SELECT * FROM <level> WHERE status=? [AND project=?] ORDER BY created_at DESC`。真库 2,635 条时 p95 0.5ms，感觉不到；把数据灌到 10,000 条，同一条查询就变成 p50 4.42ms / p95 14.71ms——行数涨 4 倍，时间涨 30 倍。
+>
+> **二、根因。** `EXPLAIN QUERY PLAN` 一直是 `SCAN fact | USE TEMP B-TREE FOR ORDER BY`：引擎从 0.3x 到 0.35.x，只在 `memory_revisions` 上建过一把单列 `(memory_id)` 索引，七张 level 表与 `dream_log` 全是裸表。于是每次取一页都要把整表读一遍、再把结果丢进临时 B 树排一遍——没有 LIMIT 时更贵，回表 + `fromRow` 一步不少。
+>
+> **三、做法。** 七张表各建 `(status, created_at DESC)`；五张带 `project` 列的表（project / fact / lesson / topic / rules）再建 `(status, project, created_at DESC)`——soul 与 user 没有这一列，不许建。`dream_log` 建 `(run_at DESC)`；`memory_revisions` 的单列 `(memory_id)` 换成 `(memory_id, id DESC)`，先建新的再删旧的，任何时刻至少有一把可用。`DESC` 必须显式写进索引，规划器才会把「排序」一起省掉。revision 表原本懒建（第一次留底才建），现在构造时主动 `ensureRevisionTable(this)`，让老库打开一次就把索引迁完，不需要迁移脚本。引擎版本 0.32.8 → 0.33.0。
+>
+> **四、读数。** 10,000 条 fact：计划从 `SCAN fact + USE TEMP B-TREE` 变成 `SEARCH fact USING INDEX idx_fact_status_project (status=? AND project=?)`；`ORDER BY created_at DESC LIMIT 10` 的 p95 **0.50ms → 0.018ms（27.5×）**，带 project 的那种 p95 0.016ms。代价如实记：2,000 条批量写 23.5ms → 24.3ms（1.03×），40,000 条时 1.34×；库体积 2,000 条 +41%、10,000 条 +44%、40,000 条 +52%。**PLAN 原估的「体积增幅 < 15%」是错的**——两把复合索引的键（status + created_at + project + rowid）约等于行体积的四成，这个量级改不掉，只能认账。新探针 `tools/probe-db-index.mjs` 11/11，全仓断言 114 支 / 5,942 条 → **115 支 / 5,953 条**。
+>
+> **五、边界。** 只加索引：表结构、查询语句、返回顺序一个字没改，`list()` 有索引与无索引返回的 id 串逐字相同（D9 钉住）。`updated_at` 排序在代码里根本不存在（全库十处 `ORDER BY` 逐条查过），所以按 `updated_at` 排序仍会进临时 B 树——那是没有查询走的路径，不为它建第三把索引。`windows` 表按 `last_event_time` 排序也没建索引：那张表的行数等于会话数（真库 2 行）。延迟判据只作读数、不设比值——0.35.1 刚为计时判据假红付过账。
+
 > **0.35.1 修复** · 计时判据第三次假红之后：S6 改用机制量，顺手查出 churn 一直抬在没人读的行上
 
 **问题。** `node tools/check-all.mjs` 整批跑里 `tools/probe-sigseal.mjs` 的 S6 红了：`0.6.35 0.6759ms vs 0.6.36 0.5487ms（1.23×）`，判据要 `≥ 1.25×`；同一份代码单跑是 1.47×。这是计时判据第二次在整批里假红——0.6.74 用「三对取最好」补过一次，当时已经写下病根：同一条判据在机器闲时和忙时能差 15%，挪阈值只是把红点往后推。

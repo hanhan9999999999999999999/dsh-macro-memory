@@ -1,7 +1,7 @@
 {
   "note": "断言数与耗时基线：counts=每支自检脚本的 PASS 条数，ms=上次实测耗时，budgetMs=超时就杀的上限（约 4×ms，最低 30s），实际耗时超过 ms 的 1.5 倍只提醒不判红。故意增减断言、或确认某支本来就该这么慢之后，跑 node tools/check-all.mjs --update-baselines 重记。",
   "generatedBy": "tools/check-all.mjs --update-baselines",
-  "version": "0.35.1",
+  "version": "0.36.0",
   "counts": {
     "verify.mjs": 2030,
     "tools/probe-fusion.mjs": 794,
@@ -55,6 +55,7 @@
     "tools/probe-sigrow.mjs": 6,
     "tools/probe-lex.mjs": 7,
     "tools/probe-cold.mjs": 10,
+    "tools/probe-db-index.mjs": 11,
     "tools/probe-docid.mjs": 8,
     "tools/probe-sigseal.mjs": 7,
     "tools/probe-terms.mjs": 22,
@@ -171,6 +172,7 @@
     "tools/probe-sigrow.mjs": 129,
     "tools/probe-lex.mjs": 330,
     "tools/probe-cold.mjs": 136,
+    "tools/probe-db-index.mjs": 6050,
     "tools/probe-docid.mjs": 2857,
     "tools/probe-sigseal.mjs": 1025,
     "tools/probe-terms.mjs": 207,
@@ -287,6 +289,7 @@
     "tools/probe-sigrow.mjs": 30000,
     "tools/probe-lex.mjs": 30000,
     "tools/probe-cold.mjs": 30000,
+    "tools/probe-db-index.mjs": 30000,
     "tools/probe-docid.mjs": 30000,
     "tools/probe-sigseal.mjs": 30000,
     "tools/probe-terms.mjs": 30000,

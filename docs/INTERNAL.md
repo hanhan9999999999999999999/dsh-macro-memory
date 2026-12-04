@@ -19475,3 +19475,20 @@ FAIL  G3 星图里真的多了一条边  宏记忆 · 星图：2 条记忆 / 0 �
 
 读数：`tools/probe-sigseal.mjs` **7/7**；断言总数不变（**114 支 / 5,942 条**），本版只动探针。
 - **把「版本号七处」写死成一支脚本。** 0.33.0 / 0.34.0 / 0.34.1 三次发版，README 门面上的「当前版本」一次都没改——0.35.0 把 doctor 的版本号判据从 WARN 升成 FAIL 之后才暴露。新增 `tools/bump-version.mjs`（手动账本登记、`smoke: true` 跑 `--check`）：七处必改点（`package.json`、`lib/index.js`、`tools/baselines.json`、`packaging/homebrew/macro-memory.rb`、README 首段、README 表格版本行、`docs/EVAL-CLAIMS.md` 健康基线行尾格）任一处对不上就整批不写盘，并校验 CHANGELOG 已有该版本段（标题必须含「里程碑」或「修复」，否则读侧抽不出来）。`--check` 只读，可随时跑。
+
+## 0.36.0 · 七张表连一把索引都没有
+
+`list()` 发的是 `SELECT * FROM <level> WHERE status=? [AND project=?] ORDER BY created_at DESC`。真库 2,635 条时 p95 0.5ms，10,000 条时 p50 4.42ms / p95 14.71ms。`EXPLAIN QUERY PLAN` 一直写着 `SCAN fact | USE TEMP B-TREE FOR ORDER BY`——**引擎从 0.3x 到 0.35.x 只在 `memory_revisions` 上建过一把单列 `(memory_id)` 索引，七张 level 表与 `dream_log` 全是裸表**。
+
+- **索引清单（`vendor/meow-memory/lib/index.js` 构造函数 `:572` 起）。** 七表各 `CREATE INDEX IF NOT EXISTS idx_<level>_status_created ON <level>(status, created_at DESC)`；`PROJECT_AWARE = new Set(["project","fact","lesson","topic","rules"])` 里的五张再加 `idx_<level>_status_project (status, project, created_at DESC)`——`soul` / `user` 没有 `project` 列，不许建。`dream_log` 建 `idx_dream_log_run_at (run_at DESC)`。`memory_revisions` 在 `ensureRevisionTable()` 里先建 `memory_revisions_memory_id_id (memory_id, id DESC)` 再 `DROP INDEX IF EXISTS memory_revisions_memory_id`，任何时刻至少有一把可用。
+- **`DESC` 必须显式写进索引。** 只写 `(status, created_at)` 规划器仍会走临时 B 树排序；写成 `(status, created_at DESC)` 才能把「排序」这一步一起省掉。
+- **revision 表原本懒建**（`saveRevisionRow()` 第一次调用时才 `ensureRevisionTable()`）。索引要跟 level 表同一次 open 就位，所以在构造函数 `this.upgrade()` 之后补 `ensureRevisionTable(this)`。踩坑：第一版写成 `ensureRevisionTable(this.db)`，函数内部用的是 `db.p(...)`（MemoryDb 原型方法）→ `TypeError: db.p is not a function`，必须传 `this`。
+- **PLAN 的「体积增幅 < 15%」估错了。** 实测（`E:\Temp\size-scale.mjs`）：2,000 条 0.44MB → 0.62MB（+42%）· 10,000 条 1.75MB → 2.51MB（+44%）· 40,000 条 6.89MB → 10.49MB（+52%）。两把复合索引的键（status + created_at + project + rowid）约等于行体积的四成，这个量级改不掉。探针 D11 的上界因此设成 60%（防再翻倍），标签里写明估算错在哪。
+- **写放大。** 2,000 条 20ms → 24ms（1.24×）· 10,000 条 97ms → 119ms（1.23×）· 40,000 条 1,420ms → 1,897ms（1.34×）。探针 D10 上界 1.5×（2,000 条口径实测 1.03×）。
+- **全库 `ORDER BY` 逐条查过（十处），没有任何一处按 `updated_at` 排序。** 所以按 `updated_at` 排序仍会进临时 B 树——没有查询走这条路，不为它建第三把索引。`windows` 表按 `last_event_time` 排序也没建索引：行数等于会话数（真库 2 行）。
+- **老库迁移。** D8 钉住：把 500 条库的索引全删掉 → `close()` → 重新 `open()`，索引全部回来、数据不丢、计划重新走索引。`CREATE INDEX IF NOT EXISTS` 每次 open 多几回元数据查找，不需要迁移脚本。
+- **新探针 `tools/probe-db-index.mjs` 11 条**（D1–D11）：索引在位（含「soul/user 不许有 project 索引」）/ 10,000 条下三种真查询的 `EXPLAIN QUERY PLAN` 都出现 `USING INDEX` 且没有 `TEMP B-TREE` / 老库开一次就迁完 / 有索引与无索引 `list()` 返回同一串 id（逐字相同）/ 代价上界（写放大 < 1.5×、体积 < 60%）。
+- **`tools/bump-version.mjs` 的一条正则原来只认「行尾版本」**：`docs/EVAL-CLAIMS.md:49` 的健康基线行末尾是 `` `node tools/check-all.mjs` | ``，版本号在倒数第二格，旧正则 `/^\| 健康基线 \|.*\| \d+\.\d+\.\d+ \|$/m` 永远不命中，`--apply 0.36.0` 就整批不写盘（表现是「找不到要改的那一处」）。改成按末尾两格匹配再替换。
+- **引擎版本 0.32.8 → 0.33.0**（`vendor/meow-memory/package.json`），`node tools/make-vendor-manifest.mjs` 重算 VENDOR.json（44 文件 / 2,450,499 B / sha `6446e59c…`）。
+
+读数：`tools/probe-db-index.mjs` **11/11**；10,000 条 `ORDER BY created_at DESC LIMIT 10` 的 p95 **0.50ms → 0.018ms（27.5×）**；断言总数 **114 支 / 5,942 条 → 115 支 / 5,953 条**。

@@ -65,10 +65,11 @@ const RULES = [
   },
   {
     file: 'docs/EVAL-CLAIMS.md',
-    label: 'EVAL-CLAIMS 健康基线行的版本列（行尾那一格）',
-    re: /^\| 健康基线 \|.*\| \d+\.\d+\.\d+ \|$/m,
-    // 这一行里还印着支数、断言数与日期，只有行尾那格是版本号——从后往前换，别碰前面的数字。
-    apply: (m, v) => `${m.slice(0, -2).replace(/\d+\.\d+\.\d+$/, v)} |`,
+    label: 'EVAL-CLAIMS 健康基线行的版本列（倒数第二格，后面永远跟着复现命令）',
+    // 这一行长这样：`| 健康基线 | 114 支 suite / **5,942 断言** / … | 2026-12-04 | 0.35.1 | `node tools/check-all.mjs` |`
+    // 版本不一定是行尾，所以按列号改：倒数第二格。末尾那格是命令，别碰。
+    re: /^\| 健康基线 \|.*\| \d+\.\d+\.\d+ \| `node tools\/check-all\.mjs` \|$/m,
+    apply: (m, v) => m.replace(/ \| \d+\.\d+\.\d+ \| `node tools\/check-all\.mjs` \|$/, ` | ${v} | \`node tools/check-all.mjs\` |`),
   },
 ]
 
