@@ -19710,12 +19710,20 @@ M60 踩了一个坑值得记：`TARGETS` 里 `vendor/meow-memory/lib/index.js` �
 
 **`doctor` 的「内部日志提到的脚本都存在」也得跟着改。** `:1133-1136` 扫 `docs/INTERNAL.md` 里所有 `tools/([A-Za-z0-9._-]+\.mjs)` 提及并要求文件存在。可历史日志里本来就写着「已清掉 `tools/probe-semantic.mjs`」——判据要么逼着把死文件加回去，要么得认「历史陈述」这个语义。做法是加一份 `GHOST_OK = new Set(['probe-semantic.mjs'])`，注释里写明来龙去脉，并配一条**反向硬度**：`staleOk = [...GHOST_OK].filter((n) => existsSync(join(root,'tools',n)))` 若有内容就 WARN——豁免名单里又有文件了，说明它被恢复却没人清名单。**豁免必须有反向判据，否则它就是下一个逃逸口。**
 
-**读数。** `tools/probe-tools.mjs`：`归类：147 个脚本 = check-all 115 + 手动账本 19 + 仅被 import 13`、`ALL PASS`（含「冒烟：标了 smoke 的只读脚本都能真跑起来 9/9 个退出码 0」）。`tools/probe-dense.mjs` **48 通过 / 0 失败**、`tools/probe-rerank.mjs` **ALL PASS 52/52**、`tools/doctor.mjs` **结果：ALL PASS**、`内部日志提到的脚本都存在 148 个（另 1 个已删，历史有据）`、`脚本都有文档出处 145 个`。断言账本 **5,961 条不变**——这支探针从不在 `STEPS` 里，删它一条真判据都不会少。
+**读数。** `tools/probe-tools.mjs`：`归类：147 个脚本 = check-all 115 + 手动账本 19 + 仅被 import 13`、`ALL PASS`（含「冒烟：标了 smoke 的只读脚本都能真跑起来 9/9 个退出码 0」）。`tools/probe-dense.mjs` **48 通过 / 0 失败**、`tools/probe-rerank.mjs` **ALL PASS 52/52**、`tools/doctor.mjs` **结果：ALL PASS**、`内部日志提到的脚本都存在 148 个（另 1 个已删，历史有据）`、`脚本都有文档出处 145 个`。断言账本 5,961 → **5,962 条**——这支探针从不在 `STEPS` 里，删它一条真判据都不会少；多出来的一条是下面 6.3b 那条新判据。
 
 **稠密那条路本来就没失守。** 值得说清的是：`tools/probe-dense.mjs`（18,898 B，48 条）早就把语义臂该守的东西守全了——`denseFuseWanted` 阈值（`:41-52`）、D9「稠密不可用时逐字返回词法」、D10「非 CJK 查询不动」、D14/D15/D18「not-ready 有话说 / 无 err 也不哑 / query 对不上就沉默」、D20「`dense:false → arm=off`」、D21「英文问句 → `arm=gate-en`」、D22「中文 arm ∈ `['not-ready','confident','rescue','fuse']`」、`denseFuseDepth()` 的 100/30/0 三档。这次实测的 `arm` 走法（中文 `not-ready` + `cover 0.636`、英文 `gate-en`、关掉 `off`）在它那里都有对应判据。**所以正确做法是删幽灵探针，不是修它**——修等于把一套已被更全覆盖的判据重写一遍。
 
 **教训三问（下次遇到「这支探针红了」先问）。** ①**它验的符号在引擎里还在吗**——`grep -c 'semanticAlpha' lib/index.js` 是 0 秒成本，我第一轮却去读探针逻辑而不是先查符号；②**它凭什么绿**——13 条里 11 条绿、3 条红，红的是公式精确匹配、绿的是「不报错」，这个分布本身就说明它在验错东西；③**这段代码是谁说它已经删了**——`docs/INTERNAL.md:16909` 明写着「顺带清掉」，日志与磁盘的差额永远是审计的第一现场。
 
-**边界。** 引擎（`vendor/meow-memory/lib/index.js`）、`lib/rerank/`、`lib/dense/` 的**逻辑**一个字节没动（只改了 `provision.js` 的一行注释）；检索、重排、稠密的运行行为零变化；断言账本 5,961 不变；`MANUAL_TOOLS` 20 → 19 是唯一一处「覆盖面变小」的地方，而它覆盖的那支探针本身没在验任何东西。
+**边界。** 引擎（`vendor/meow-memory/lib/index.js`）、`lib/rerank/`、`lib/dense/` 的**逻辑**一个字节没动（只改了 `provision.js` 的一行注释）；检索、重排、稠密的运行行为零变化；断言账本 5,961 → 5,962（新增的正是下面 6.3b）；`MANUAL_TOOLS` 20 → 19 是唯一一处「覆盖面变小」的地方，而它覆盖的那支探针本身没在验任何东西。
+
+**顺手揪出的另一句假话：星图自报的版本号落后了五个小版本。**
+
+`vendor/dsh-memory-nebula/lib/web/app.js:4` 原本写着 `const APP_VERSION = '1.11.74'  // 和 package.json 同步（release-check 会核对）`。两句都是假的：`release-check` 这个名字在 `tools/`、`lib/`、CI 配置里**零命中**，它只存在于这句注释里；也从来没有任何判据比对过这个值，于是它一路停在 1.11.74，而 `vendor/dsh-memory-nebula/package.json` 已经 1.11.79。时间线对得上：`package.json` 最后一次改是 `9655b99`（0.34.1），`app.js` 最后一次改是 `0d24f76`（0.26.2）——从那以后版本号只涨了 package.json 那一侧。而这个数字不是内部变量：`APP_VERSION` 会出现在星图界面上，用户打开就能看见。
+
+做法四步：①值改成 `1.11.79`，注释改成实话（写明「现在由 tools/doctor.mjs 的 6.3b 真核对」）；②`tools/doctor.mjs` 新增 6.3b，读 `vendor/dsh-memory-nebula/package.json` 的 `version` 与 `app.js` 的 `APP_VERSION` 正则比一次，不一致就红；③`vendor/VENDOR.json` 重算（nebula `53 文件 / 1096960 B / e397a03ec535895e` → `1097321 B / 5e9019ec7a4b52b6`）；④`tools/baselines.json` 的 doctor counts `170 → 171`，账本 5,961 → 5,962。
+
+这一条与上面那条同源：**注释替代码担保，判据才替代码担保。** `release-check 会核对` 这种句子在仓库里应该被当成红旗——凡写「别的地方会检查」，要么给出那个检查的路径，要么就别写。顺带记下当时的发现路径：`grep -r 'APP_VERSION' tools/ lib/ .github/` 全空，`grep -r 'release-check' .` 也全空——两个 0 秒成本的搜索就能戳破一句持续了五个版本的话。
 
 
