@@ -16,6 +16,8 @@
 > **五、读数。** `lib/macro/secret.js` 3,737 → **5,326 B / 122 行**；`lib/macro/portability.js` 737 → 745 行；`tools/probe-redact.mjs` **47/47**；断言账本 6,016 → **6,019 条**（117 支探针不变）。
 >
 > **六、还是挡不住。** 历史条目（0.38.0 之前就躺在库里的）、直接 INSERT、以及自然语言口令与被截断的私钥。要清已有的，走 `export` 体检那一条路。
+>
+> **七、顺手修掉的一处工具缺陷。** 发版体检 `tools/check-release.mjs` 的 L6 要读 npm 的 `latest`，原来是拉 `https://registry.npmjs.org/<name>` 整份 packument 再取 `dist-tags.latest`——本包过 0.38 后整份响应接近 1 MB，而这里只需要一个字段。2026-12-04 这次发版实测撞上 `ECONNRESET`（`syscall: 'read'`），体检红在与发版无关的地方。改成轻端点 `/-/package/<name>/dist-tags`（几十字节），tarball 哈希也只取单版本文档 `/<name>/<version>`。同一趟复核 `check-release --tgz` **12/12 ALL PASS**。
 
 > **0.38.0 里程碑** · 入库检测：密钥进来的时候说一句，别等它躺在库里等着被搜出来
 >

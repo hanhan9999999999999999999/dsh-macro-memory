@@ -119,8 +119,12 @@ else if (historical) skip('npm latest 指到这一版', '查的是历史版本�
 else {
   for (const name of NPM_PKGS) {
     try {
-      const doc = await (await fetch(`https://registry.npmjs.org/${name}`, { headers: { 'User-Agent': 'macro-memory-check-release' } })).json();
-      const latest = doc['dist-tags']?.latest;
+      // 只问 dist-tags，不拉整份 packument：`/${name}` 会把这个包**历史上所有**版本的
+      // 元数据一次读完（本包已过 0.38，整份响应接近 1 MB），而这里只需要一个 latest。
+      // 2026-12-04 实测：拉整份时偶发 `ECONNRESET`（`syscall: 'read'`），一次发版体检因此红在
+      // 与发版无关的地方；`/-/package/<name>/dist-tags` 是同一台 registry 上的轻端点，几十字节。
+      const tags = await (await fetch(`https://registry.npmjs.org/-/package/${name}/dist-tags`, { headers: { 'User-Agent': 'macro-memory-check-release' } })).json();
+      const latest = tags?.latest;
       if (latest === version) {
         ok(`npm ${name} latest`, latest);
         if (tgzDir) {
@@ -128,7 +132,9 @@ else {
           if (!existsSync(tgz)) skip(`npm ${name} tarball 哈希`, `本地没有 ${tgz}`);
           else {
             const sha1 = createHash('sha1').update(readFileSync(tgz)).digest('hex');
-            const dist = doc.versions?.[version]?.dist?.shasum;
+            // 同理：哈希只在这一版上，取 `/<name>/<version>` 单版本文档即可。
+            const vdoc = await (await fetch(`https://registry.npmjs.org/${name}/${version}`, { headers: { 'User-Agent': 'macro-memory-check-release' } })).json();
+            const dist = vdoc?.dist?.shasum;
             if (sha1 === dist) ok(`npm ${name} tarball 哈希`, sha1.slice(0, 12));
             else bad(`npm ${name} tarball 哈希`, `本地 ${sha1.slice(0, 12)} vs registry ${String(dist).slice(0, 12)}`);
           }
