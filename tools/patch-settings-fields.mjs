@@ -49,6 +49,21 @@ export const NEW_FIELDS = [
   { key: 'neighborSoloEdge', type: 'num', group: 'neighbor' },
   // 0.6.63：项目全景的目录上限——memory_project 一次能吐多少字。
   { key: 'projectMaxChars', type: 'num', group: 'reply' },
+  // 0.6.74：检索/精排/记忆整理的新旋钮（PLAN-SETTINGS §5.2）——类型照引擎真实取值。
+  { key: 'compatAliases', type: 'bool', group: 'base' },
+  { key: 'topicPages', type: 'select', group: 'base' },
+  { key: 'multiQuery', type: 'select', group: 'inject' },
+  { key: 'rerank', type: 'bool', group: 'rerank' },
+  { key: 'rerankWeight', type: 'num', group: 'rerank' },
+  { key: 'rerankPool', type: 'num', group: 'rerank' },
+  { key: 'rerankCjkWeight', type: 'str', group: 'rerank' },
+  { key: 'rerankCjkPool', type: 'num', group: 'rerank' },
+  { key: 'rerankCjkModelDir', type: 'str', group: 'rerank' },
+  { key: 'consolidate', type: 'select', group: 'reflect' },
+  { key: 'autoSupersede', type: 'select', group: 'reflect' },
+  { key: 'guideMaxChars', type: 'num', group: 'reply' },
+  // 0.37.0（PLAN-SECURITY §4.2 / L1）：读取出口脱敏三档。默认 off，开了才动回执里的密钥形态。
+  { key: 'redactMode', type: 'select', group: 'base' },
 ]
 
 /** 三份词典要插的 13 条文案。zh 的写法在插进去时转成 \uXXXX（与包内既有风格一致）。 */
@@ -279,6 +294,187 @@ const TEXT = {
   ],
 }
 
+/**
+ * 0.6.74 的文案：12 个新字段 + macOS 设置页要用的壳层文案（导航、搜索、保存条、只读运行时）。
+ * 结构与 TEXT 完全一致，插进去时同样走 escZh。
+ */
+const TEXT_MACOS = {
+  en: [
+    ['settings.field.compatAliases.label', 'Legacy tool aliases'],
+    ['settings.field.compatAliases.hint', 'Also exposes the old names (memory_remember, nebula_link…) so other prompts keep working. Off keeps only the unified tools and costs fewer schema tokens.'],
+    ['settings.field.topicPages.label', 'Topic page index'],
+    ['settings.field.topicPages.hint', 'Builds one index page per project so retrieval hits the page first, then the entries. Off by default.'],
+    ['settings.field.multiQuery.label', 'Multi-query expansion'],
+    ['settings.field.multiQuery.hint', 'conservative adds one synonym pass; off restores single-query behaviour bit for bit.'],
+    ['settings.field.rerank.label', 'Cross-encoder rerank'],
+    ['settings.field.rerank.hint', 'Re-scores every candidate before ordering. Off saves one model call, but long-tail recall drops.'],
+    ['settings.field.rerankWeight.label', 'Rerank fusion weight'],
+    ['settings.field.rerankWeight.hint', 'How much the rerank score counts against the vector score. Higher trusts the reranker more.'],
+    ['settings.field.rerankPool.label', 'Rerank candidate pool'],
+    ['settings.field.rerankPool.hint', 'How many candidates enter the reranker; 0 follows the built-in default.'],
+    ['settings.field.rerankCjkWeight.label', 'CJK fusion weight'],
+    ['settings.field.rerankCjkWeight.hint', 'Weight for Chinese queries. Empty follows the general weight above; invalid values fall back too.'],
+    ['settings.field.rerankCjkPool.label', 'CJK candidate pool'],
+    ['settings.field.rerankCjkPool.hint', 'Candidate pool size used for Chinese queries.'],
+    ['settings.field.rerankCjkModelDir.label', 'CJK rerank model dir'],
+    ['settings.field.rerankCjkModelDir.hint', 'Empty reads DSH_RERANK_CJK_MODEL_DIR. A value here takes precedence.'],
+    ['settings.field.consolidate.label', 'Consolidate mode'],
+    ['settings.field.consolidate.hint', 'Merges several entries on one topic. suggest only lists candidates and touches nothing.'],
+    ['settings.field.autoSupersede.label', 'Auto-supersede'],
+    ['settings.field.autoSupersede.hint', 'When a new entry conflicts with an old one, marks the old one stale. Nothing is deleted.'],
+    ['settings.field.guideMaxChars.label', 'Guide text budget'],
+    ['settings.field.redactMode.label', 'Read-path redaction'],
+    ['settings.field.redactMode.hint', 'Replace recognised API keys and tokens in memory read replies with [redacted:kind]. Writing, export and CLI never pass through here.'],
+    ['settings.opt.mark', 'mark (keep prefix)'],
+    ['settings.opt.mask', 'mask (hide prefix)'],
+    ['settings.field.guideMaxChars.hint', 'Characters for the first-turn guide injection. Over the budget it is cut on paragraph boundaries.'],
+    ['settings.group.rerank', 'Reranking'],
+    ['settings.group.runtime', 'Runtime'],
+    ['settings.group.base.blurb', 'The master switch and the retrieval dialect this project speaks.'],
+    ['settings.group.inject.blurb', 'What gets pushed into the prompt, how much of it, and how often.'],
+    ['settings.group.neighbor.blurb', 'One hop out along the star map, for context a single hit cannot carry.'],
+    ['settings.group.rerank.blurb', 'A second pass that reorders candidates before they reach the prompt.'],
+    ['settings.group.reflect.blurb', 'Turning finished turns into durable memories.'],
+    ['settings.group.delegate.blurb', 'Which model the background workers run on.'],
+    ['settings.group.dream.blurb', 'The nightly sweep that merges, dedupes and retires entries.'],
+    ['settings.group.reply.blurb', 'How much text tool replies are allowed to return.'],
+    ['settings.group.language.blurb', 'Which language the injected prompts are written in.'],
+    ['settings.group.storage.blurb', 'Where the library lives on disk.'],
+    ['settings.group.runtime.blurb', 'Read-only facts about this running process.'],
+    ['settings.search.placeholder', 'Search settings'],
+    ['settings.notes.title', 'Notes'],
+    ['settings.notes.body', 'Every change is written the moment you leave a field; nothing is staged.'],
+    ['settings.runtime.ns', 'Namespace'],
+    ['settings.runtime.mode', 'Scope mode'],
+    ['settings.runtime.writable', 'Writable'],
+    ['settings.runtime.status', 'Scope status'],
+    ['settings.dirty', '{n} changed'],
+    ['settings.livehint', 'Changes apply immediately'],
+    ['settings.noMatch', 'No setting matches'],
+    ['settings.opt.off', 'Off'],
+    ['settings.opt.on', 'On'],
+    ['settings.opt.auto', 'Auto'],
+    ['settings.opt.suggest', 'Suggest only'],
+    ['settings.opt.conservative', 'Conservative'],
+  ],
+  zh: [
+    ['settings.field.compatAliases.label', '兼容旧工具名'],
+    ['settings.field.compatAliases.hint', '额外暴露 memory_remember、nebula_link 等旧名给别的提示词用；关闭时只留统一工具，schema 更省 token。'],
+    ['settings.field.topicPages.label', '主题页面索引'],
+    ['settings.field.topicPages.hint', '为每个项目生成一页主题索引，检索先命中页面再取条目。默认关闭。'],
+    ['settings.field.multiQuery.label', '多查询扩展'],
+    ['settings.field.multiQuery.hint', 'conservative 只补一路同义检索；off 逐位回到单查询旧行为。'],
+    ['settings.field.rerank.label', '启用交叉精排'],
+    ['settings.field.rerank.hint', '对候选池逐条打分再排序。关闭省一次模型调用，但长尾召回会掉。'],
+    ['settings.field.rerankWeight.label', '精排融合权重'],
+    ['settings.field.rerankWeight.hint', '精排分数与向量分数的融合权重，越高越信精排。'],
+    ['settings.field.rerankPool.label', '精排候选池'],
+    ['settings.field.rerankPool.hint', '送进精排的候选条数；0 = 跟随内置默认。'],
+    ['settings.field.rerankCjkWeight.label', '中文融合权重'],
+    ['settings.field.rerankCjkWeight.hint', '中文问句专用权重；留空 = 跟随上面的通用权重（非法值也按跟随处理）。'],
+    ['settings.field.rerankCjkPool.label', '中文候选池'],
+    ['settings.field.rerankCjkPool.hint', '中文问句的候选池大小。'],
+    ['settings.field.rerankCjkModelDir.label', '中文精排模型目录'],
+    ['settings.field.rerankCjkModelDir.hint', '留空则读环境变量 DSH_RERANK_CJK_MODEL_DIR；填了就以这里为准。'],
+    ['settings.field.consolidate.label', '合并任务模型'],
+    ['settings.field.consolidate.hint', '把同一主题的多条记忆并成一条；suggest 只列候选不动手。'],
+    ['settings.field.autoSupersede.label', '冲突自动取代'],
+    ['settings.field.autoSupersede.hint', '新条目与旧条目冲突时是否自动把旧的标成 stale；旧条目不会被删除。'],
+    ['settings.field.guideMaxChars.label', '指南文本预算'],
+    ['settings.field.redactMode.label', '读取出口脱敏'],
+    ['settings.field.redactMode.hint', '把读取回执里认得出的密钥换成 [redacted:类型]。写库、导出、CLI 都不经这里，也挡不住被截断的 key。'],
+    ['settings.opt.mark', '打码·留前缀'],
+    ['settings.opt.mask', '打码·全遮'],
+    ['settings.field.guideMaxChars.hint', '首轮注入的指南文本预算，超过按段落截断。'],
+    ['settings.group.rerank', '精排'],
+    ['settings.group.runtime', '运行时'],
+    ['settings.group.base.blurb', '总开关，以及这个项目说的那套检索口径。'],
+    ['settings.group.inject.blurb', '往提示词里推什么、推多少、多久推一次。'],
+    ['settings.group.neighbor.blurb', '沿星图往外走一跳，补上单条命中带不动的上下文。'],
+    ['settings.group.rerank.blurb', '进提示词之前再过一遍，把候选重新排队。'],
+    ['settings.group.reflect.blurb', '把跑完的回合沉淀成能长期用的记忆。'],
+    ['settings.group.delegate.blurb', '后台那些活儿交给哪个模型跑。'],
+    ['settings.group.dream.blurb', '夜里的整理：合并、去重、退休旧账。'],
+    ['settings.group.reply.blurb', '工具回执一次能吐多少字。'],
+    ['settings.group.language.blurb', '注入的提示词用哪种语言写。'],
+    ['settings.group.storage.blurb', '记忆库在硬盘上的位置。'],
+    ['settings.group.runtime.blurb', '这个进程的只读事实。'],
+    ['settings.search.placeholder', '搜索设置项'],
+    ['settings.notes.title', '说明'],
+    ['settings.notes.body', '离开输入框即写盘，没有暂存这一步。'],
+    ['settings.runtime.ns', '命名空间'],
+    ['settings.runtime.mode', '作用域模式'],
+    ['settings.runtime.writable', '可写'],
+    ['settings.runtime.status', '作用域状态'],
+    ['settings.dirty', '已改 {n} 项'],
+    ['settings.livehint', '改动即时生效'],
+    ['settings.noMatch', '没有匹配的设置项'],
+    ['settings.opt.off', '关闭'],
+    ['settings.opt.on', '开启'],
+    ['settings.opt.auto', '自动'],
+    ['settings.opt.suggest', '只给建议'],
+    ['settings.opt.conservative', '保守'],
+  ],
+  'pt-br': [
+    ['settings.field.compatAliases.label', 'Aliases antigos'],
+    ['settings.field.compatAliases.hint', 'Também expõe os nomes antigos (memory_remember, nebula_link…) para outros prompts continuarem funcionando. Desligado, só ficam as ferramentas unificadas e o schema gasta menos token.'],
+    ['settings.field.topicPages.label', 'Índice de páginas'],
+    ['settings.field.topicPages.hint', 'Gera uma página de índice por projeto: a busca acerta a página primeiro e depois as entradas. Desligado por padrão.'],
+    ['settings.field.multiQuery.label', 'Expansão multi-consulta'],
+    ['settings.field.multiQuery.hint', 'conservative acrescenta uma passada por sinônimos; off volta bit a bit ao comportamento de consulta única.'],
+    ['settings.field.rerank.label', 'Reordenação cruzada'],
+    ['settings.field.rerank.hint', 'Reavalia cada candidato antes de ordenar. Desligado economiza uma chamada de modelo, mas a cauda longa piora.'],
+    ['settings.field.rerankWeight.label', 'Peso da reordenação'],
+    ['settings.field.rerankWeight.hint', 'Quanto a nota da reordenação pesa contra a do vetor. Mais alto confia mais no reranker.'],
+    ['settings.field.rerankPool.label', 'Pool da reordenação'],
+    ['settings.field.rerankPool.hint', 'Quantos candidatos entram no reranker; 0 segue o padrão interno.'],
+    ['settings.field.rerankCjkWeight.label', 'Peso para chinês'],
+    ['settings.field.rerankCjkWeight.hint', 'Peso para perguntas em chinês. Vazio segue o peso geral acima; valor inválido também volta ao geral.'],
+    ['settings.field.rerankCjkPool.label', 'Pool para chinês'],
+    ['settings.field.rerankCjkPool.hint', 'Tamanho do pool usado em perguntas chinesas.'],
+    ['settings.field.rerankCjkModelDir.label', 'Pasta do modelo CJK'],
+    ['settings.field.rerankCjkModelDir.hint', 'Vazio lê DSH_RERANK_CJK_MODEL_DIR. Um valor aqui tem precedência.'],
+    ['settings.field.consolidate.label', 'Modo de consolidação'],
+    ['settings.field.consolidate.hint', 'Junta várias entradas de um mesmo tema. suggest só lista candidatos e não toca em nada.'],
+    ['settings.field.autoSupersede.label', 'Substituição automática'],
+    ['settings.field.autoSupersede.hint', 'Quando uma entrada nova conflita com uma antiga, marca a antiga como stale. Nada é apagado.'],
+    ['settings.field.guideMaxChars.label', 'Orçamento do guia'],
+    ['settings.field.redactMode.label', 'Mascaramento na leitura'],
+    ['settings.field.redactMode.hint', 'Troca chaves e tokens reconhecidos nas respostas de leitura por [redacted:tipo]. Gravação, exportação e CLI não passam por aqui.'],
+    ['settings.opt.mark', 'mascarar (mantém prefixo)'],
+    ['settings.opt.mask', 'mascarar (tudo)'],
+    ['settings.field.guideMaxChars.hint', 'Caracteres da injeção do guia no primeiro turno. Acima do orçamento, corta por parágrafo.'],
+    ['settings.group.rerank', 'Reordenação'],
+    ['settings.group.runtime', 'Execução'],
+    ['settings.group.base.blurb', 'O interruptor geral e o dialeto de busca deste projeto.'],
+    ['settings.group.inject.blurb', 'O que entra no prompt, quanto entra e com que frequência.'],
+    ['settings.group.neighbor.blurb', 'Um salto pelo mapa estelar, para o contexto que um acerto sozinho não carrega.'],
+    ['settings.group.rerank.blurb', 'Uma segunda passada que reordena os candidatos antes do prompt.'],
+    ['settings.group.reflect.blurb', 'Transformar turnos concluídos em memória durável.'],
+    ['settings.group.delegate.blurb', 'Em qual modelo os trabalhos de fundo rodam.'],
+    ['settings.group.dream.blurb', 'A varredura noturna que junta, deduplica e aposenta entradas.'],
+    ['settings.group.reply.blurb', 'Quanto texto as respostas de ferramenta podem devolver.'],
+    ['settings.group.language.blurb', 'Em que idioma os prompts injetados são escritos.'],
+    ['settings.group.storage.blurb', 'Onde a biblioteca vive no disco.'],
+    ['settings.group.runtime.blurb', 'Fatos somente leitura deste processo.'],
+    ['settings.search.placeholder', 'Buscar ajustes'],
+    ['settings.notes.title', 'Notas'],
+    ['settings.notes.body', 'Cada mudança é gravada ao sair do campo; nada fica em espera.'],
+    ['settings.runtime.ns', 'Namespace'],
+    ['settings.runtime.mode', 'Modo do escopo'],
+    ['settings.runtime.writable', 'Gravável'],
+    ['settings.runtime.status', 'Estado do escopo'],
+    ['settings.dirty', '{n} alterados'],
+    ['settings.livehint', 'As mudanças valem na hora'],
+    ['settings.noMatch', 'Nenhum ajuste corresponde'],
+    ['settings.opt.off', 'Desligado'],
+    ['settings.opt.on', 'Ligado'],
+    ['settings.opt.auto', 'Automático'],
+    ['settings.opt.suggest', 'Só sugerir'],
+    ['settings.opt.conservative', 'Conservador'],
+  ],
+}
+
 /** 出厂值：必须与引擎 / 融合层的默认值逐个相等（探针盯着）。 */
 const DEFAULTS_BLOCK = `  /** 0.6.42：两个注入闸门的出厂值＝引擎默认（0.35 / 240 字），「恢复默认」写回它们（0.6.45 把闸门从 0.45 降到 0.35）。 */
   injectFloor: 0.35,
@@ -304,7 +500,23 @@ const DEFAULTS_BLOCK = `  /** 0.6.42：两个注入闸门的出厂值＝引擎�
   /** 0.6.62：边缘单条隔轮带（＝融合层默认 NEIGHBOR_SOLO_EDGE_SCORE；0＝关）。 */
   neighborSoloEdge: 0.55,
   /** 0.6.63：项目全景目录上限（＝defs/project.js 的 PROJECT_MAX_CHARS，0＝不限）。 */
-  projectMaxChars: 3000,`
+  projectMaxChars: 3000,
+  /** 0.6.74：检索/精排/整理的新旋钮，默认值逐个照 lib/index.js 的 MACRO_DEFAULTS。 */
+  compatAliases: false,
+  topicPages: 'off',
+  multiQuery: 'conservative',
+  rerank: true,
+  rerankWeight: 0.8,
+  rerankPool: 40,
+  rerankCjkWeight: '1.3',
+  rerankCjkPool: 40,
+  rerankCjkModelDir: '',
+  consolidate: 'suggest',
+  autoSupersede: 'suggest',
+  /** guideMaxChars 的默认值＝lib/macro/prompt.js 的 GUIDE_MAX_CHARS。 */
+  guideMaxChars: 1400,
+  /** 0.37.0：「读取出口脱敏」出厂关——它会改用户原文在回执里的样子，不替所有人决定。 */
+  redactMode: 'off',`
 
 const FIELDS_BLOCK = `,
       { key: "injectFloor", label: "settings.field.injectFloor.label", type: "num", hint: "settings.field.injectFloor.hint" },
@@ -314,7 +526,33 @@ const FIELDS_BLOCK = `,
       { key: "injectRepeatSim", label: "settings.field.injectRepeatSim.label", type: "num", hint: "settings.field.injectRepeatSim.hint" },
       { key: "injectMarginRatio", label: "settings.field.injectMarginRatio.label", type: "num", hint: "settings.field.injectMarginRatio.hint" },
       { key: "injectReinjectTurns", label: "settings.field.injectReinjectTurns.label", type: "num", hint: "settings.field.injectReinjectTurns.hint" },
-      { key: "injectTurnMaxChars", label: "settings.field.injectTurnMaxChars.label", type: "num", hint: "settings.field.injectTurnMaxChars.hint" }`
+      { key: "injectTurnMaxChars", label: "settings.field.injectTurnMaxChars.label", type: "num", hint: "settings.field.injectTurnMaxChars.hint" },
+      { key: "multiQuery", label: "settings.field.multiQuery.label", type: "select", hint: "settings.field.multiQuery.hint", options: [["conservative", "settings.opt.conservative"], ["off", "settings.opt.off"]] }`
+
+/** 0.6.74：base 组补两行（总开关之后）。0.37.0 再补一行：读取出口脱敏三档。 */
+const BASE_BLOCK = `,
+      { key: "compatAliases", label: "settings.field.compatAliases.label", type: "bool", hint: "settings.field.compatAliases.hint" },
+      { key: "topicPages", label: "settings.field.topicPages.label", type: "select", hint: "settings.field.topicPages.hint", options: [["off", "settings.opt.off"], ["on", "settings.opt.on"]] },
+      { key: "redactMode", label: "settings.field.redactMode.label", type: "select", hint: "settings.field.redactMode.hint", options: [["off", "settings.opt.off"], ["mark", "settings.opt.mark"], ["mask", "settings.opt.mask"]] }`
+
+/** 0.6.74：反思组补两行（旧账收口：合并与冲突取代）。 */
+const REFLECT_BLOCK = `,
+      { key: "consolidate", label: "settings.field.consolidate.label", type: "select", hint: "settings.field.consolidate.hint", options: [["suggest", "settings.opt.suggest"], ["auto", "settings.opt.auto"], ["off", "settings.opt.off"]] },
+      { key: "autoSupersede", label: "settings.field.autoSupersede.label", type: "select", hint: "settings.field.autoSupersede.hint", options: [["suggest", "settings.opt.suggest"], ["auto", "settings.opt.auto"], ["off", "settings.opt.off"]] }`
+
+/** 0.6.74：新开「精排」一组，插在邻域之后、反思之前。 */
+const RERANK_GROUP_BLOCK = `  {
+    title: "settings.group.rerank",
+    fields: [
+      { key: "rerank", label: "settings.field.rerank.label", type: "bool", hint: "settings.field.rerank.hint" },
+      { key: "rerankWeight", label: "settings.field.rerankWeight.label", type: "num", hint: "settings.field.rerankWeight.hint", min: 0, max: 4, step: 0.05 },
+      { key: "rerankPool", label: "settings.field.rerankPool.label", type: "num", hint: "settings.field.rerankPool.hint", min: 0, max: 100, step: 1 },
+      { key: "rerankCjkWeight", label: "settings.field.rerankCjkWeight.label", type: "str", hint: "settings.field.rerankCjkWeight.hint" },
+      { key: "rerankCjkPool", label: "settings.field.rerankCjkPool.label", type: "num", hint: "settings.field.rerankCjkPool.hint", min: 0, max: 100, step: 1 },
+      { key: "rerankCjkModelDir", label: "settings.field.rerankCjkModelDir.label", type: "str", hint: "settings.field.rerankCjkModelDir.hint" }
+    ]
+  },
+`
 
 const GROUP_BLOCK = `  {
     title: "settings.group.neighbor",
@@ -333,10 +571,651 @@ const GROUP_BLOCK = `  {
 const REPLY_GROUP_BLOCK = `  {
     title: "settings.group.reply",
     fields: [
-      { key: "projectMaxChars", label: "settings.field.projectMaxChars.label", type: "num", hint: "settings.field.projectMaxChars.hint" }
+      { key: "projectMaxChars", label: "settings.field.projectMaxChars.label", type: "num", hint: "settings.field.projectMaxChars.hint" },
+      { key: "guideMaxChars", label: "settings.field.guideMaxChars.label", type: "num", hint: "settings.field.guideMaxChars.hint", min: 0, step: 100 }
     ]
   },
 `
+
+/**
+ * 0.6.74：macOS 版设置页的整段 CSS。token 全部挂 `.meowmm_set_page`（注入宿主页面，挂 :root 会污染整个 DSH），
+ * 变量前缀 --mm-，避开宿主与星图已占用的 --bg/--panel/--line。深色两触发都覆盖。
+ */
+const MACOS_CSS = `
+.meowmm_set_page{
+  --mm-s1:4px;--mm-s2:8px;--mm-s3:12px;--mm-s4:16px;--mm-s5:20px;--mm-s6:24px;--mm-s7:32px;--mm-s8:40px;
+  --mm-r-sm:8px;--mm-r-md:12px;--mm-r-lg:12px;--mm-r-xl:16px;--mm-r-pill:999px;
+  --mm-fs-11:11px;--mm-fs-12:12px;--mm-fs-13:13px;--mm-fs-15:15px;--mm-fs-20:20px;--mm-lh:1.55;
+  --mm-dur-1:120ms;--mm-dur-2:180ms;--mm-dur-3:220ms;--mm-dur-4:260ms;
+  --mm-ease-out:cubic-bezier(.22,.61,.36,1);--mm-ease-io:cubic-bezier(.4,0,.2,1);--mm-spring:cubic-bezier(.34,1.56,.64,1);
+  --mm-side-w:236px;--mm-max-w:820px;--mm-bar-h:38px;
+  --mm-font:-apple-system,BlinkMacSystemFont,"SF Pro Text","San Francisco","Helvetica Neue","Segoe UI","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
+  --mm-mono:ui-monospace,SFMono-Regular,"SF Mono","Cascadia Mono",Consolas,"Liberation Mono",monospace;
+  --mm-bg:#ffffff;--mm-bg-2:#f2f2f7;--mm-side-bg:rgba(242,242,247,.78);--mm-head-bg:rgba(255,255,255,.78);--mm-titlebar:rgba(246,246,248,.9);
+  --mm-panel:#ffffff;--mm-panel-2:#f7f7fa;--mm-panel-3:#e5e5ea;--mm-control-bg:#ffffff;
+  --mm-line:rgba(60,60,67,.1);--mm-line-2:rgba(60,60,67,.18);
+  --mm-tx:#1c1c1e;--mm-tx-2:#3a3a3c;--mm-tx-3:#8e8e93;
+  --mm-accent:#007aff;--mm-accent-2:#0063ce;--mm-accent-weak:rgba(0,122,255,.1);--mm-accent-line:rgba(0,122,255,.35);--mm-on-accent:#ffffff;
+  --mm-warn:#b45309;--mm-warn-weak:rgba(255,149,0,.12);--mm-warn-line:rgba(255,149,0,.32);
+  --mm-danger:#d70015;--mm-danger-weak:rgba(255,59,48,.08);--mm-danger-line:rgba(255,59,48,.26);
+  --mm-ok:#248a3d;--mm-ok-weak:rgba(52,199,89,.12);--mm-ring:rgba(0,122,255,.28);
+  --mm-shadow-1:0 1px 2px rgba(0,0,0,.05);--mm-shadow-2:0 18px 40px -18px rgba(0,0,0,.28);
+  --mm-knob:#ffffff;--mm-seg-bg:rgba(120,120,128,.12);--mm-seg-thumb:#ffffff;--mm-row-hover:rgba(0,0,0,.025);
+  --mm-window-line:rgba(0,0,0,.1);--mm-tl-close:#ff5f57;--mm-tl-min:#febc2e;--mm-tl-max:#28c840;
+  background:var(--mm-bg);border:1px solid var(--mm-window-line);border-radius:var(--mm-r-xl);
+  color:var(--mm-tx);color-scheme:light;display:flex;flex-direction:column;
+  font-family:var(--mm-font);font-size:var(--mm-fs-13);line-height:var(--mm-lh);
+  max-width:100%;overflow:hidden;position:relative;-webkit-font-smoothing:antialiased;
+}
+html[data-theme="dark"] .meowmm_set_page{
+  color-scheme:dark;
+  --mm-bg:#1c1c1e;--mm-bg-2:#2c2c2e;--mm-side-bg:rgba(44,44,46,.72);--mm-head-bg:rgba(28,28,30,.72);--mm-titlebar:rgba(44,44,46,.86);
+  --mm-panel:#2c2c2e;--mm-panel-2:#3a3a3c;--mm-panel-3:#48484a;--mm-control-bg:rgba(255,255,255,.06);
+  --mm-line:rgba(255,255,255,.09);--mm-line-2:rgba(255,255,255,.18);
+  --mm-tx:#f2f2f7;--mm-tx-2:#c7c7cc;--mm-tx-3:#8e8e93;
+  --mm-accent:#0a84ff;--mm-accent-2:#409cff;--mm-accent-weak:rgba(10,132,255,.16);--mm-accent-line:rgba(10,132,255,.45);
+  --mm-warn:#ff9f0a;--mm-warn-weak:rgba(255,159,10,.15);--mm-warn-line:rgba(255,159,10,.34);
+  --mm-danger:#ff453a;--mm-danger-weak:rgba(255,69,58,.14);--mm-danger-line:rgba(255,69,58,.34);
+  --mm-ok:#30d158;--mm-ok-weak:rgba(48,209,88,.15);--mm-ring:rgba(10,132,255,.35);
+  --mm-shadow-1:0 1px 2px rgba(0,0,0,.35);--mm-shadow-2:0 18px 44px -16px rgba(0,0,0,.72);
+  --mm-knob:#ffffff;--mm-seg-bg:rgba(255,255,255,.08);--mm-seg-thumb:#636366;--mm-row-hover:rgba(255,255,255,.035);
+  --mm-window-line:rgba(255,255,255,.1);
+}
+@media (prefers-color-scheme:dark){
+  html:not([data-theme="light"]) .meowmm_set_page{
+    color-scheme:dark;
+    --mm-bg:#1c1c1e;--mm-bg-2:#2c2c2e;--mm-side-bg:rgba(44,44,46,.72);--mm-head-bg:rgba(28,28,30,.72);--mm-titlebar:rgba(44,44,46,.86);
+    --mm-panel:#2c2c2e;--mm-panel-2:#3a3a3c;--mm-panel-3:#48484a;--mm-control-bg:rgba(255,255,255,.06);
+    --mm-line:rgba(255,255,255,.09);--mm-line-2:rgba(255,255,255,.18);
+    --mm-tx:#f2f2f7;--mm-tx-2:#c7c7cc;--mm-tx-3:#8e8e93;
+    --mm-accent:#0a84ff;--mm-accent-2:#409cff;--mm-accent-weak:rgba(10,132,255,.16);--mm-accent-line:rgba(10,132,255,.45);
+    --mm-warn:#ff9f0a;--mm-warn-weak:rgba(255,159,10,.15);--mm-warn-line:rgba(255,159,10,.34);
+    --mm-danger:#ff453a;--mm-danger-weak:rgba(255,69,58,.14);--mm-danger-line:rgba(255,69,58,.34);
+    --mm-ok:#30d158;--mm-ok-weak:rgba(48,209,88,.15);--mm-ring:rgba(10,132,255,.35);
+    --mm-shadow-1:0 1px 2px rgba(0,0,0,.35);--mm-shadow-2:0 18px 44px -16px rgba(0,0,0,.72);
+    --mm-knob:#ffffff;--mm-seg-bg:rgba(255,255,255,.08);--mm-seg-thumb:#636366;--mm-row-hover:rgba(255,255,255,.035);
+    --mm-window-line:rgba(255,255,255,.1);
+  }
+}
+.mm_titlebar{align-items:center;background:var(--mm-titlebar);border-bottom:1px solid var(--mm-line);display:flex;flex:none;gap:8px;height:var(--mm-bar-h);padding:0 14px;position:relative;user-select:none;-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px)}
+.mm_lights{display:flex;flex:none;gap:8px}
+.mm_tl{border-radius:50%;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.16);display:block;flex:none;height:12px;width:12px}
+.mm_tl_c{background:var(--mm-tl-close)}
+.mm_tl_m{background:var(--mm-tl-min)}
+.mm_tl_x{background:var(--mm-tl-max)}
+.mm_tb_title{color:var(--mm-tx-2);font-size:var(--mm-fs-12);font-weight:600;left:50%;letter-spacing:-.01em;position:absolute;transform:translateX(-50%)}
+.mm_tb_meta{color:var(--mm-tx-3);font-family:var(--mm-mono);font-size:var(--mm-fs-11);margin-left:auto}
+.mm_body{display:grid;grid-template-columns:var(--mm-side-w) minmax(0,1fr);height:min(72vh,700px);min-height:420px}
+.mm_side{background:var(--mm-side-bg);border-right:1px solid var(--mm-line);display:flex;flex-direction:column;gap:var(--mm-s3);min-height:0;padding:var(--mm-s4) var(--mm-s3) var(--mm-s3);position:relative;-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px)}
+.mm_side_head{display:flex;align-items:center;padding:0 var(--mm-s2) var(--mm-s2)}
+.mm_search{display:flex;padding:0 var(--mm-s2);position:relative;width:100%}
+.mm_search_in{background:var(--mm-control-bg);border:1px solid var(--mm-line);border-radius:7px;color:var(--mm-tx);font-family:inherit;font-size:var(--mm-fs-12);height:26px;padding:0 8px;transition:border-color var(--mm-dur-1) var(--mm-ease-out),box-shadow var(--mm-dur-1) var(--mm-ease-out),background var(--mm-dur-1) var(--mm-ease-out);width:100%}
+.mm_search_in::placeholder{color:var(--mm-tx-3)}
+.mm_search_in:hover{border-color:var(--mm-line-2)}
+.mm_search_in:focus{background:var(--mm-bg);border-color:var(--mm-accent-line);box-shadow:0 0 0 3px var(--mm-ring);outline:none}
+.mm_nav{display:flex;flex:1;flex-direction:column;gap:1px;min-height:0;overflow:auto;padding:0 var(--mm-s2) var(--mm-s2)}
+.mm_nav::-webkit-scrollbar,.mm_main::-webkit-scrollbar{height:11px;width:11px}
+.mm_nav::-webkit-scrollbar-thumb,.mm_main::-webkit-scrollbar-thumb{background:var(--mm-line-2);background-clip:content-box;border:3px solid transparent;border-radius:6px}
+.mm_nav::-webkit-scrollbar-track,.mm_main::-webkit-scrollbar-track{background:transparent}
+.mm_nav_b{align-items:center;background:none;border:0;border-radius:7px;color:var(--mm-tx-2);cursor:pointer;display:flex;flex:none;font-family:inherit;font-size:var(--mm-fs-12);gap:8px;height:28px;padding:0 8px;text-align:left;transition:background var(--mm-dur-1) var(--mm-ease-out),color var(--mm-dur-1) var(--mm-ease-out);width:100%}
+.mm_nav_b:hover{background:var(--mm-panel-2);color:var(--mm-tx)}
+.mm_nav_b[aria-current="true"]{background:var(--mm-accent);color:var(--mm-on-accent);font-weight:500}
+.mm_nav_b[aria-current="true"] .mm_nav_ico{opacity:1}
+.mm_nav_b[aria-current="true"] .mm_nav_n{background:rgba(255,255,255,.22);color:#fff}
+.mm_nav_ico{flex:none;height:14px;opacity:.7;transition:transform var(--mm-dur-2) var(--mm-ease-out);width:14px}
+.mm_nav_b:hover .mm_nav_ico{transform:translateY(-1px)}
+.mm_nav_t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mm_nav_n{background:var(--mm-warn-weak);border-radius:var(--mm-r-pill);color:var(--mm-warn);flex:none;font-family:var(--mm-mono);font-size:10px;line-height:14px;margin-left:auto;padding:1px 6px}
+.mm_side_foot{border-top:1px solid var(--mm-line);color:var(--mm-tx-3);font-size:10px;padding:var(--mm-s2)}
+.mm_main{height:100%;min-width:0;overflow:auto;padding:0 var(--mm-s6) var(--mm-s7);position:relative;scroll-behavior:smooth;-webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 14px,#000 calc(100% - 16px),transparent 100%);mask-image:linear-gradient(to bottom,transparent 0,#000 14px,#000 calc(100% - 16px),transparent 100%)}
+.mm_main > *{margin-inline:auto;max-width:var(--mm-max-w)}
+.mm_head{background:var(--mm-head-bg);display:flex;gap:var(--mm-s5);justify-content:space-between;margin:0 calc(var(--mm-s6) * -1);padding:var(--mm-s5) var(--mm-s6) var(--mm-s3);position:sticky;top:0;z-index:30;-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px)}
+.mm_head::after{background:var(--mm-line);bottom:0;content:"";height:1px;left:0;position:absolute;right:0}
+.mm_head_l{max-width:600px}
+.mm_h{font-size:var(--mm-fs-20);font-weight:600;letter-spacing:-.02em;margin:0}
+.mm_sub{color:var(--mm-tx-2);font-size:var(--mm-fs-12);margin-top:4px}
+.mm_head_r{align-items:center;display:flex;flex:none;gap:var(--mm-s3);padding-top:2px}
+.mm_dirty{border:1px solid var(--mm-warn-line);border-radius:var(--mm-r-pill);color:var(--mm-warn);font-size:var(--mm-fs-11);padding:4px 9px;white-space:nowrap}
+.mm_mirror{background:var(--mm-warn-weak);border:1px solid var(--mm-warn-line);border-radius:var(--mm-r-sm);color:var(--mm-tx-2);font-size:var(--mm-fs-12);line-height:1.6;margin:var(--mm-s3) 0;padding:8px 12px}
+.mm_muted{color:var(--mm-tx-3);font-size:var(--mm-fs-12);display:block;margin-top:var(--mm-s2)}
+.mm_err{color:var(--mm-danger);font-size:var(--mm-fs-12);line-height:1.5;margin:var(--mm-s2) 0 0}
+.mm_group{background:var(--mm-panel);border:1px solid var(--mm-line);border-radius:var(--mm-r-md);margin-top:var(--mm-s4);overflow:hidden;scroll-margin-top:96px}
+.mm_group_flash{animation:mm_group_in var(--mm-dur-2) var(--mm-ease-out) both}
+.mm_group_head{display:flex;gap:10px;padding:var(--mm-s3) var(--mm-s4) var(--mm-s2)}
+.mm_gico{background:var(--mm-panel-2);border-radius:6px;color:var(--mm-tx-2);display:grid;flex:none;height:24px;place-items:center;width:24px}
+.mm_gico svg{height:14px;width:14px}
+.mm_gt{flex:1;min-width:0}
+.mm_gtitle{align-items:center;display:flex;font-size:var(--mm-fs-13);font-weight:600;gap:7px;letter-spacing:-.01em}
+.mm_gblurb{color:var(--mm-tx-3);font-size:var(--mm-fs-12);margin-top:1px}
+.mm_gcount{background:var(--mm-warn-weak);border-radius:var(--mm-r-pill);color:var(--mm-warn);flex:none;font-family:var(--mm-mono);font-size:10px;padding:1px 6px}
+.mm_rows{display:flex;flex-direction:column}
+.mm_row{display:grid;gap:var(--mm-s4);grid-template-columns:minmax(0,1fr) auto;padding:10px var(--mm-s4);position:relative;transition:background var(--mm-dur-1) linear}
+.mm_row + .mm_row::before{background:var(--mm-line);content:"";height:1px;left:var(--mm-s4);position:absolute;right:var(--mm-s4);top:0;transition:opacity var(--mm-dur-2) var(--mm-ease-out)}
+.mm_row:hover{background:var(--mm-row-hover)}
+.mm_row:hover + .mm_row::before,.mm_row:hover::before{opacity:.5}
+.mm_row_wide{display:flex;flex-direction:column;gap:var(--mm-s3)}
+.mm_rowtext{display:flex;flex-direction:column;gap:2px;min-width:0}
+.mm_lbl{align-items:center;display:flex;font-size:var(--mm-fs-13);font-weight:500;gap:8px}
+.mm_hint{color:var(--mm-tx-3);font-size:var(--mm-fs-12);line-height:1.5}
+.mm_ctrl{align-items:center;display:flex;flex:none;gap:8px;padding-top:1px}
+.mm_inp{background:var(--mm-control-bg);border:1px solid var(--mm-line-2);border-radius:7px;color:var(--mm-tx);font-family:inherit;font-size:var(--mm-fs-12);height:26px;padding:0 8px;transition:border-color var(--mm-dur-1) var(--mm-ease-out),box-shadow var(--mm-dur-1) var(--mm-ease-out),background var(--mm-dur-1) var(--mm-ease-out)}
+.mm_inp:hover:not([disabled]){border-color:var(--mm-tx-3)}
+.mm_inp:focus{background:var(--mm-bg);border-color:var(--mm-accent);box-shadow:0 0 0 3px var(--mm-ring);outline:none}
+.mm_inp[disabled]{background:transparent;cursor:not-allowed;opacity:.55}
+.mm_inp_num{font-family:var(--mm-mono);font-variant-numeric:tabular-nums;text-align:right;width:86px}
+.mm_inp_txt{width:220px}
+.mm_inp_time{font-family:var(--mm-mono);width:230px}
+.mm_inp_err{border-color:var(--mm-danger);background:var(--mm-danger-weak)}
+.mm_inp_err:focus{box-shadow:0 0 0 3px var(--mm-danger-weak)}
+.mm_sel{appearance:none;background:var(--mm-control-bg);border:1px solid var(--mm-line-2);border-radius:7px;color:var(--mm-tx);font-family:inherit;font-size:var(--mm-fs-12);height:26px;min-width:132px;padding:0 24px 0 8px;transition:border-color var(--mm-dur-1) var(--mm-ease-out),box-shadow var(--mm-dur-1) var(--mm-ease-out)}
+.mm_sel:hover:not([disabled]){border-color:var(--mm-tx-3)}
+.mm_sel:focus{border-color:var(--mm-accent);box-shadow:0 0 0 3px var(--mm-ring);outline:none}
+.mm_sel[disabled]{cursor:not-allowed;opacity:.55}
+.mm_selwrap{display:inline-flex;position:relative}
+.mm_selwrap::after{border-bottom:1.5px solid var(--mm-tx-3);border-right:1.5px solid var(--mm-tx-3);content:"";height:5px;pointer-events:none;position:absolute;right:9px;top:9px;transform:rotate(45deg);width:5px}
+.mm_switch{cursor:pointer;display:inline-flex;position:relative}
+.mm_switch_in{height:1px;margin:0;opacity:0;pointer-events:none;position:absolute;width:1px}
+.mm_sw_track{background:var(--mm-panel-3);border:1px solid var(--mm-line-2);border-radius:var(--mm-r-pill);display:block;height:21px;position:relative;transition:background var(--mm-dur-3) var(--mm-ease-io),border-color var(--mm-dur-3) var(--mm-ease-io);width:34px}
+.mm_sw_knob{background:var(--mm-knob);border-radius:50%;box-shadow:var(--mm-shadow-1);height:17px;left:2px;position:absolute;top:1px;transition:transform var(--mm-dur-3) var(--mm-spring);width:17px}
+.mm_switch_in:checked + .mm_sw_track{background:var(--mm-accent);border-color:var(--mm-accent)}
+.mm_switch_in:checked + .mm_sw_track .mm_sw_knob{transform:translateX(13px)}
+.mm_switch_in:focus-visible + .mm_sw_track{box-shadow:0 0 0 3px var(--mm-ring)}
+.mm_switch_in:disabled + .mm_sw_track{cursor:not-allowed;opacity:.5}
+.mm_badge{border-radius:var(--mm-r-pill);flex:none;font-size:10px;font-weight:500;line-height:15px;padding:0 6px;white-space:nowrap}
+.mm_badge_chg{background:var(--mm-warn-weak);color:var(--mm-warn)}
+.mm_badge_ro{background:var(--mm-panel-2);color:var(--mm-tx-3)}
+.mm_reset{background:transparent;border:1px solid var(--mm-line-2);border-radius:var(--mm-r-sm);color:var(--mm-tx-2);cursor:pointer;font-family:inherit;font-size:var(--mm-fs-11);height:22px;padding:0 8px;transition:background var(--mm-dur-1) var(--mm-ease-out),color var(--mm-dur-1) var(--mm-ease-out),transform var(--mm-dur-3) var(--mm-spring)}
+.mm_reset:hover{background:var(--mm-panel-2);color:var(--mm-tx)}
+.mm_reset:active{transform:scale(.97)}
+.mm_hd{display:flex;flex-direction:column;gap:var(--mm-s2);min-width:0}
+.mm_hd_opt{cursor:pointer;display:flex;flex-direction:column;gap:3px;padding-left:2px}
+.mm_hd_row{align-items:center;display:flex;gap:8px}
+.mm_hd_name{color:var(--mm-tx-2);font-size:var(--mm-fs-13)}
+.mm_hd_on .mm_hd_name{color:var(--mm-tx);font-weight:500}
+.mm_hd_path{color:var(--mm-tx-3);font-family:var(--mm-mono);font-size:var(--mm-fs-11);padding-left:27px;word-break:break-all}
+.mm_hd_inp{margin-left:27px;width:320px}
+.mm_notes{margin-top:var(--mm-s4)}
+.mm_notes_sum{align-items:center;border:1px solid var(--mm-line);border-radius:var(--mm-r-md);color:var(--mm-tx-2);cursor:pointer;display:flex;font-size:var(--mm-fs-12);gap:8px;list-style:none;padding:9px var(--mm-s4);transition:background var(--mm-dur-1) linear}
+.mm_notes_sum::-webkit-details-marker{display:none}
+.mm_notes_sum:hover{background:var(--mm-row-hover)}
+.mm_notes_sum::before{border-bottom:1.5px solid var(--mm-tx-3);border-right:1.5px solid var(--mm-tx-3);content:"";flex:none;height:5px;transform:rotate(-45deg);transition:transform var(--mm-dur-3) var(--mm-spring);width:5px}
+.mm_notes[open] .mm_notes_sum::before{transform:rotate(45deg)}
+.mm_notes[open] .mm_notes_sum{border-bottom-left-radius:0;border-bottom-right-radius:0}
+.mm_notes_body{background:var(--mm-panel-2);border:1px solid var(--mm-line);border-top:0;border-radius:0 0 var(--mm-r-md) var(--mm-r-md);color:var(--mm-tx-2);font-size:var(--mm-fs-12);line-height:1.7;padding:var(--mm-s3) var(--mm-s4)}
+.mm_notes_body p{margin:0 0 6px}
+.mm_notes_body p:last-child{margin-bottom:0}
+.mm_savebar{align-items:center;background:var(--mm-panel);border:1px solid var(--mm-window-line);border-radius:var(--mm-r-pill);bottom:18px;box-shadow:var(--mm-shadow-2);color:var(--mm-tx);display:flex;font-size:var(--mm-fs-12);gap:7px;left:50%;max-width:calc(100% - 40px);opacity:0;padding:7px 13px;pointer-events:none;position:absolute;transform:translate(-50%,10px) scale(.98);transition:opacity var(--mm-dur-2) var(--mm-ease-out),transform var(--mm-dur-3) var(--mm-spring);z-index:120}
+.mm_savebar_on{opacity:1;transform:translate(-50%,0) scale(1)}
+.mm_dot{background:var(--mm-ok);border-radius:50%;box-shadow:0 0 0 3px var(--mm-ok-weak);flex:none;height:6px;width:6px}
+.mm_savebar_warn .mm_dot{background:var(--mm-warn);box-shadow:0 0 0 3px var(--mm-warn-weak)}
+.mm_savebar_err .mm_dot{background:var(--mm-danger);box-shadow:0 0 0 3px var(--mm-danger-weak)}
+.mm_empty{color:var(--mm-tx-3);font-size:var(--mm-fs-12);padding:var(--mm-s6) var(--mm-s4);text-align:center}
+@keyframes mm_group_in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@media (max-width:760px){
+  .mm_body{grid-template-columns:1fr;height:auto;min-height:0}
+  .mm_side{border-bottom:1px solid var(--mm-line);border-right:0;flex-direction:row;gap:var(--mm-s2);overflow-x:auto;padding:6px var(--mm-s2)}
+  .mm_side_head,.mm_side_foot{display:none}
+  .mm_nav{flex-direction:row;overflow-x:auto;padding:0;gap:1px}
+  .mm_nav_b{flex:none;width:auto}
+  .mm_main{height:auto;max-height:none;overflow:visible;padding-bottom:var(--mm-s6);-webkit-mask-image:none;mask-image:none}
+  .mm_head{margin-inline:0;padding-inline:0;position:static}
+  .mm_hd_inp{width:100%}
+}
+@media (prefers-reduced-motion:reduce){
+  .meowmm_set_page *,.meowmm_set_page *::before,.meowmm_set_page *::after{animation:none!important;transition:none!important}
+  .mm_sw_knob{transition:background var(--mm-dur-3) linear!important}
+  .mm_main{-webkit-mask-image:none;mask-image:none}
+}
+`
+
+/** 组件新增的四个 hook（必须落在其它 hook 之前，React 的调用顺序才稳定）。 */
+const MACOS_HOOKS = `  const [query, setQuery] = React.useState("");
+  const [activeNav, setActiveNav] = React.useState("");
+  const [flashNav, setFlashNav] = React.useState("");
+  const mainRef = React.useRef(null);
+`
+
+/** 导航图标：16×16 线性 SVG，颜色跟 currentColor。 */
+const MACOS_ICONS = `var MM_ICONS = {
+  "settings.group.base": '<path d="M2.5 8 8 2.5 13.5 8 8 13.5Z"/><circle cx="8" cy="8" r="1.6" fill="currentColor" stroke="none"/>',
+  "settings.group.inject": '<path d="M8 1.8 9.5 6.1 13.8 7.6 9.5 9.1 8 13.4 6.5 9.1 2.2 7.6 6.5 6.1Z"/>',
+  "settings.group.neighbor": '<circle cx="8" cy="8" r="2"/><circle cx="3.2" cy="3.8" r="1.2"/><circle cx="12.8" cy="3.8" r="1.2"/><circle cx="8" cy="13.2" r="1.2"/><path d="M4.2 4.6 6.2 6.4M11.8 4.6 9.8 6.4M8 10v1.9"/>',
+  "settings.group.rerank": '<path d="M3 4.4h6.4M3 8h9.4M3 11.6h5.2"/><path d="M11 2.6l2.2 1.8L11 6.2"/>',
+  "settings.group.reflect": '<path d="M8 2.2a5.8 5.8 0 1 1-5.6 7.3"/><path d="M2.2 3.2v3.4h3.4"/>',
+  "settings.group.delegate": '<circle cx="8" cy="3.6" r="1.8"/><circle cx="3.4" cy="12" r="1.8"/><circle cx="12.6" cy="12" r="1.8"/><path d="M8 5.4v2.2M8 7.6 4.5 10.4M8 7.6l3.5 2.8"/>',
+  "settings.group.dream": '<path d="M12.6 9.4a5.2 5.2 0 0 1-6-6 5.6 5.6 0 1 0 6 6Z"/>',
+  "settings.group.reply": '<path d="M13 7.8c0 2.6-2.2 4.6-5 4.6-.7 0-1.4-.1-2-.4L3 13.4l1-2.6A4.4 4.4 0 0 1 3 7.8C3 5.2 5.2 3.2 8 3.2s5 2 5 4.6Z"/>',
+  "settings.group.language": '<circle cx="8" cy="8" r="6"/><path d="M2.4 8h11.2M8 2.1c1.8 1.7 2.7 3.7 2.7 5.9S9.8 12.2 8 13.9M8 2.1C6.2 3.8 5.3 5.8 5.3 8s.9 4.2 2.7 5.9"/>',
+  "settings.group.storage": '<path d="M2.6 5.2c0-1 2.4-1.8 5.4-1.8s5.4.8 5.4 1.8v5.6c0 1-2.4 1.8-5.4 1.8s-5.4-.8-5.4-1.8Z"/><path d="M2.6 5.2c0 1 2.4 1.8 5.4 1.8s5.4-.8 5.4-1.8"/>',
+  "settings.group.runtime": '<path d="M3 12.6V8.4M6.4 12.6V4.2M9.8 12.6V6.8M13.2 12.6V2.8"/>',
+};
+function mmIco(title) {
+  const path = MM_ICONS[title] ?? MM_ICONS["settings.group.base"];
+  return el(
+    "svg",
+    {
+      viewBox: "0 0 16 16",
+      width: "14",
+      height: "14",
+      fill: "none",
+      stroke: "currentColor",
+      strokeWidth: "1.3",
+      strokeLinecap: "round",
+      strokeLinejoin: "round",
+      "aria-hidden": "true",
+      dangerouslySetInnerHTML: { __html: path },
+    },
+  );
+}
+`
+
+/** 渲染段全文：把原来的 renderField + 返回树换成 mm_ 版的壳层（标题栏 / 侧栏 / 分组卡 / 保存条）。 */
+const MACOS_RENDER = `  if (snap.status === "loading") {
+    return el("div", { className: "meowmm_set_page" }, el("span", { className: "mm_muted" }, t("settings.loading")));
+  }
+  if (snap.status === "unavailable") {
+    return el("div", { className: "meowmm_set_page" }, el("span", { className: "mm_muted" }, t("settings.unavailable")));
+  }
+  const isChanged = (spec) => {
+    if (snap.value === void 0) return false;
+    const raw0 = fieldValue(snap.value, spec);
+    const def0 = factoryDefaultOf(spec);
+    return def0 === void 0 ? inUserLayer(snap.user, spec) : !jsonEqual(raw0, def0);
+  };
+  const renderField = (spec) => {
+    const raw = fieldValue(snap.value, spec);
+    const def = factoryDefaultOf(spec);
+    const overridden = isChanged(spec);
+    const isSuppress = spec.sub === "dream" && spec.key === "suppressWindows";
+    const editingSuppress = isSuppress && suppressText !== null;
+    const mirrorText = typeof raw === "string" ? raw : spec.type === "num" && typeof raw === "number" ? String(raw) : "";
+    const draft = drafts[draftKey(spec)];
+    let control = null;
+    if (spec.type === "homeDir") {
+      const presets = snap.base?.homeDirPresets;
+      const saved = typeof raw === "string" && raw !== "" ? raw : "default";
+      const isCustomSaved = saved !== "default" && saved !== "dsh-storage" && saved !== "plugin-root";
+      const draftText = typeof draft === "string" ? draft : void 0;
+      const radio = (value, labelKey, realPath) => el(
+        "label",
+        { key: value, className: "mm_hd_opt" + (!isCustomSaved && saved === value ? " mm_hd_on" : "") },
+        el(
+          "span",
+          { className: "mm_hd_row" },
+          el("input", {
+            type: "radio",
+            name: draftKey(spec),
+            checked: !isCustomSaved && saved === value,
+            disabled: !snap.writable,
+            onChange: () => {
+              void apply2(spec, value);
+            }
+          }),
+          el("span", { className: "mm_hd_name" }, t(labelKey))
+        ),
+        realPath !== void 0 ? el("span", { className: "mm_hd_path" }, realPath) : null
+      );
+      control = el(
+        "div",
+        { className: "mm_hd" },
+        radio("default", "settings.field.homeDir.preset.default", presets?.default),
+        radio("dsh-storage", "settings.field.homeDir.preset.dshStorage", presets?.["dsh-storage"]),
+        radio("plugin-root", "settings.field.homeDir.preset.pluginRoot", presets?.["plugin-root"]),
+        el(
+          "div",
+          { key: "custom", className: "mm_hd_opt" + (isCustomSaved ? " mm_hd_on" : "") },
+          el(
+            "span",
+            { className: "mm_hd_row" },
+            el("input", {
+              type: "radio",
+              name: draftKey(spec),
+              checked: isCustomSaved,
+              disabled: !snap.writable,
+              onChange: () => {
+              }
+            }),
+            el("span", { className: "mm_hd_name" }, t("settings.field.homeDir.preset.custom"))
+          ),
+          el("input", {
+            key: "custom-path",
+            className: "mm_inp mm_hd_inp",
+            type: "text",
+            value: draftText !== void 0 ? draftText : isCustomSaved ? saved : "",
+            placeholder: placeholderOf(spec),
+            disabled: !snap.writable,
+            onClick: (e) => e.stopPropagation(),
+            onChange: (e) => setDrafts((prev) => ({ ...prev, [draftKey(spec)]: e.target.value })),
+            onBlur: (e) => {
+              const next = e.target.value.trim();
+              if (next === saved || next === "") {
+                clearDraft(spec);
+                return;
+              }
+              void apply2(spec, next);
+            }
+          })
+        )
+      );
+    } else if (spec.type === "bool") {
+      const checked = typeof draft === "boolean" ? draft : raw === true;
+      control = el(
+        "label",
+        { className: "mm_switch" },
+        el("input", {
+          className: "mm_switch_in",
+          type: "checkbox",
+          role: "switch",
+          checked,
+          disabled: !snap.writable,
+          onChange: (e) => {
+            const next = e.target.checked;
+            void apply2(spec, next);
+          }
+        }),
+        el("span", { className: "mm_sw_track" }, el("span", { className: "mm_sw_knob" }))
+      );
+    } else if (spec.type === "select") {
+      const current = typeof raw === "string" ? raw : "";
+      control = el(
+        "span",
+        { className: "mm_selwrap" },
+        el(
+          "select",
+          {
+            className: "mm_sel",
+            value: current,
+            disabled: !snap.writable,
+            onChange: (e) => {
+              void apply2(spec, e.target.value);
+            }
+          },
+          (spec.options ?? []).map((opt) => el("option", { key: opt[0], value: opt[0] }, t(opt[1])))
+        )
+      );
+    } else if (spec.type === "num") {
+      const text = typeof draft === "string" ? draft : mirrorText;
+      control = el("input", {
+        className: "mm_inp mm_inp_num",
+        type: "number",
+        value: text,
+        min: spec.min,
+        max: spec.max,
+        step: spec.step,
+        disabled: !snap.writable,
+        onChange: (e) => setDrafts((prev) => ({ ...prev, [draftKey(spec)]: e.target.value })),
+        onBlur: (e) => {
+          const v = e.target.value;
+          const num = Number(v);
+          if (v.trim() === "" || !Number.isFinite(num) || num === raw) {
+            clearDraft(spec);
+            return;
+          }
+          void apply2(spec, num);
+        }
+      });
+    } else if (isSuppress) {
+      const text = editingSuppress ? suppressText : serializeSuppressWindows(raw);
+      const parsed = parseSuppressWindows(text);
+      control = el("input", {
+        className: "mm_inp mm_inp_time" + (editingSuppress && parsed.error ? " mm_inp_err" : ""),
+        value: text,
+        disabled: !snap.writable,
+        placeholder: "09:00-12:00, 14:00-18:00",
+        onChange: (e) => setSuppressText(e.target.value),
+        onBlur: () => {
+          if (!editingSuppress) return;
+          const res = parseSuppressWindows(suppressText);
+          setSuppressText(null);
+          if (res.error !== void 0 || res.value === void 0) return;
+          void apply2(spec, res.value);
+        }
+      });
+    } else {
+      const text = typeof draft === "string" ? draft : mirrorText;
+      control = el("input", {
+        className: "mm_inp mm_inp_txt",
+        type: "text",
+        value: text,
+        placeholder: placeholderOf(spec),
+        disabled: !snap.writable,
+        onChange: (e) => setDrafts((prev) => ({ ...prev, [draftKey(spec)]: e.target.value })),
+        onBlur: (e) => {
+          const next = e.target.value;
+          if (next === mirrorText) {
+            clearDraft(spec);
+            return;
+          }
+          void apply2(spec, next);
+        }
+      });
+    }
+    const badge = el("span", { className: "mm_badge " + (overridden ? "mm_badge_chg" : "mm_badge_ro") }, t(overridden ? "settings.badge.override" : "settings.badge.default"));
+    const resetBtn = overridden && snap.writable ? el("button", {
+      className: "mm_reset",
+      type: "button",
+      onClick: () => {
+        clearDraft(spec);
+        setSuppressText(null);
+        void reset(spec);
+      }
+    }, t("settings.reset")) : null;
+    const hint = spec.hint !== void 0 ? el("span", { className: "mm_hint" }, t(spec.hint)) : null;
+    if (spec.type === "homeDir") {
+      return el(
+        "div",
+        { key: draftKey(spec), className: "mm_row mm_row_wide" },
+        el(
+          "div",
+          { className: "mm_rowtext" },
+          el("span", { className: "mm_lbl" }, t(spec.label), badge, resetBtn),
+          hint
+        ),
+        control
+      );
+    }
+    return el(
+      "div",
+      { key: draftKey(spec), className: "mm_row" },
+      el(
+        "div",
+        { className: "mm_rowtext" },
+        el("span", { className: "mm_lbl" }, t(spec.label)),
+        hint,
+        editingSuppress && parseSuppressWindows(suppressText).error !== void 0 ? el("span", { className: "mm_err" }, parseSuppressWindows(suppressText).error) : null
+      ),
+      el("div", { className: "mm_ctrl" }, control, badge, resetBtn)
+    );
+  };
+  const q = query.trim().toLowerCase();
+  const has = (s) => q === "" || String(s).toLowerCase().includes(q);
+  const blurbOf = (title) => {
+    const key = title + ".blurb";
+    const text = t(key);
+    return text === key ? null : text;
+  };
+  const groups = FIELDS.map((group) => {
+    const title = t(group.title);
+    const titleHit = has(title);
+    const shown = group.fields.filter((spec) => titleHit || has(t(spec.label)) || has(spec.hint === void 0 ? "" : t(spec.hint)));
+    return { group, title, shown, changed: group.fields.filter(isChanged).length };
+  });
+  const visible = groups.filter((row) => row.shown.length > 0);
+  const totalChanged = groups.reduce((n, row) => n + row.changed, 0);
+  const runtimeRows = [
+    { key: "settings.runtime.ns", value: SETTINGS_NS },
+    { key: "settings.runtime.mode", value: snap.mode === void 0 ? "\\u2014" : String(snap.mode) },
+    { key: "settings.runtime.writable", value: String(snap.writable) },
+    { key: "settings.runtime.status", value: snap.status === void 0 ? "\\u2014" : String(snap.status) }
+  ];
+  const runtimeHit = has(t("settings.group.runtime"));
+  const navItems = visible.map((row) => ({ id: row.group.title, title: row.title, changed: row.changed }));
+  const activeId = activeNav !== "" && navItems.some((it) => it.id === activeNav) ? activeNav : (navItems[0]?.id ?? "");
+  const goto = (id) => {
+    setActiveNav(id);
+    setFlashNav(id);
+    const box = mainRef.current;
+    if (box !== null) {
+      const node = box.querySelector('[data-mm="' + id + '"]');
+      if (node !== null) box.scrollTop = Math.max(0, node.offsetTop - 8);
+    }
+    window.setTimeout(() => setFlashNav((cur) => cur === id ? "" : cur), 260);
+  };
+  const saveState = error !== null ? "mm_savebar_on mm_savebar_err" : savedAt > 0 ? "mm_savebar_on" : totalChanged > 0 ? "mm_savebar_on mm_savebar_warn" : "";
+  const saveText = error !== null ? error : savedAt > 0 ? t("settings.saved") : totalChanged > 0 ? t("settings.dirty", { n: totalChanged }) : t("settings.livehint");
+  return el(
+    "div",
+    { className: "meowmm_set_page" },
+    el(
+      "div",
+      { className: "mm_titlebar" },
+      el(
+        "span",
+        { className: "mm_lights", "aria-hidden": "true" },
+        el("span", { className: "mm_tl mm_tl_c" }),
+        el("span", { className: "mm_tl mm_tl_m" }),
+        el("span", { className: "mm_tl mm_tl_x" })
+      ),
+      el("span", { className: "mm_tb_title" }, t("settings.title")),
+      el("span", { className: "mm_tb_meta" }, totalChanged > 0 ? t("settings.dirty", { n: totalChanged }) : "")
+    ),
+    el(
+      "div",
+      { className: "mm_body" },
+      el(
+        "aside",
+        { className: "mm_side" },
+        el(
+          "div",
+          { className: "mm_side_head" },
+          el(
+            "span",
+            { className: "mm_search" },
+            el("input", {
+              className: "mm_search_in",
+              type: "search",
+              value: query,
+              placeholder: t("settings.search.placeholder"),
+              onChange: (e) => setQuery(e.target.value)
+            })
+          )
+        ),
+        el(
+          "nav",
+          { className: "mm_nav", "aria-label": t("settings.title") },
+          navItems.map((it) => el(
+            "button",
+            {
+              key: it.id,
+              type: "button",
+              className: "mm_nav_b",
+              "aria-current": it.id === activeId ? "true" : "false",
+              onClick: () => goto(it.id)
+            },
+            el("span", { className: "mm_nav_ico" }, mmIco(it.id)),
+            el("span", { className: "mm_nav_t" }, it.title),
+            it.changed > 0 ? el("span", { className: "mm_nav_n" }, String(it.changed)) : null
+          )),
+          runtimeHit ? el(
+            "button",
+            {
+              key: "settings.group.runtime",
+              type: "button",
+              className: "mm_nav_b",
+              "aria-current": activeNav === "settings.group.runtime" ? "true" : "false",
+              onClick: () => goto("settings.group.runtime")
+            },
+            el("span", { className: "mm_nav_ico" }, mmIco("settings.group.runtime")),
+            el("span", { className: "mm_nav_t" }, t("settings.group.runtime"))
+          ) : null
+        ),
+        el("div", { className: "mm_side_foot" }, SETTINGS_NS)
+      ),
+      el(
+        "main",
+        { className: "mm_main", ref: mainRef },
+        el(
+          "div",
+          { className: "mm_head" },
+          el(
+            "div",
+            { className: "mm_head_l" },
+            el("h2", { className: "mm_h" }, t("settings.title")),
+            el("p", { className: "mm_sub" }, t("settings.summary"))
+          ),
+          el(
+            "div",
+            { className: "mm_head_r" },
+            totalChanged > 0 ? el("span", { className: "mm_dirty" }, t("settings.dirty", { n: totalChanged })) : null,
+            !snap.writable ? el("span", { className: "mm_muted" }, t("settings.readonly")) : null
+          )
+        ),
+        snap.mode === "memory" ? el("div", { className: "mm_mirror" }, t("settings.mirrorReadonly")) : null,
+        error !== null ? el("div", { className: "mm_err" }, error) : null,
+        visible.length === 0 && !runtimeHit ? el("div", { className: "mm_empty" }, t("settings.noMatch")) : null,
+        visible.map((row) => el(
+          "section",
+          {
+            key: row.group.title,
+            className: "mm_group" + (flashNav === row.group.title ? " mm_group_flash" : ""),
+            "data-mm": row.group.title,
+            "aria-label": row.title
+          },
+          el(
+            "div",
+            { className: "mm_group_head" },
+            el("span", { className: "mm_gico" }, mmIco(row.group.title)),
+            el(
+              "div",
+              { className: "mm_gt" },
+              el(
+                "div",
+                { className: "mm_gtitle" },
+                row.title,
+                row.changed > 0 ? el("span", { className: "mm_gcount" }, String(row.changed)) : null
+              ),
+              blurbOf(row.group.title) === null ? null : el("div", { className: "mm_gblurb" }, blurbOf(row.group.title))
+            )
+          ),
+          el("div", { className: "mm_rows" }, row.shown.map(renderField))
+        )),
+        runtimeHit ? el(
+          "section",
+          { className: "mm_group" + (flashNav === "settings.group.runtime" ? " mm_group_flash" : ""), "data-mm": "settings.group.runtime", "aria-label": t("settings.group.runtime") },
+          el(
+            "div",
+            { className: "mm_group_head" },
+            el("span", { className: "mm_gico" }, mmIco("settings.group.runtime")),
+            el("div", { className: "mm_gt" }, el("div", { className: "mm_gtitle" }, t("settings.group.runtime")))
+          ),
+          el("div", { className: "mm_rows" }, runtimeRows.map((item) => el(
+            "div",
+            { key: item.key, className: "mm_row" },
+            el("div", { className: "mm_rowtext" }, el("span", { className: "mm_lbl" }, t(item.key))),
+            el("div", { className: "mm_ctrl" }, el("span", { className: "mm_badge mm_badge_ro" }, item.value))
+          )))
+        ) : null,
+        el(
+          "details",
+          { className: "mm_notes" },
+          el("summary", { className: "mm_notes_sum" }, t("settings.notes.title")),
+          el(
+            "div",
+            { className: "mm_notes_body" },
+            el("p", null, t("settings.notes.body")),
+            el("p", null, t("settings.summary"))
+          )
+        )
+      )
+    ),
+    el(
+      "div",
+      { className: "mm_savebar " + saveState, role: "status", "aria-live": "polite" },
+      el("span", { className: "mm_dot" }),
+      el("span", null, saveText)
+    )
+  );
+}`
 
 /** 把一段中文转成包内既有的 \uXXXX 转义写法（ASCII 原样保留）。 */
 export function escZh(text) {
@@ -378,7 +1257,7 @@ function patchDicts(text) {
     const lang = ['en', 'zh', 'pt-br'][seen]
     seen += 1
     if (lang === undefined) throw new Error('build: 词典锚点超过三处')
-    const body = TEXT[lang]
+    const body = [...TEXT[lang], ...TEXT_MACOS[lang]]
       .map(([key, value]) =>
         // zh 走 \uXXXX 转义时**不能**再过一遍 JSON.stringify：那会把反斜杠自己转义成
         // `\\u661F`，浏览器拿到的是六个字符而不是一个字。所以这里手拼引号。
@@ -417,13 +1296,30 @@ export function applySettingsFields(text) {
   expect(out, fieldAnchor, 1)
   out = out.replace(fieldAnchor, fieldAnchor + FIELDS_BLOCK)
 
+  // 3b) base 组补两行（总开关之后）。
+  const baseAnchor =
+    '      { key: "enabled", label: "settings.field.enabled.label", type: "bool", hint: "settings.field.enabled.hint" }'
+  expect(out, baseAnchor, 1)
+  out = out.replace(baseAnchor, baseAnchor + BASE_BLOCK)
+
+  // 3c) 反思组补两行（reflectTurns 之后）。
+  const reflectAnchor =
+    '      { key: "reflectTurns", label: "settings.field.reflectTurns.label", type: "num", hint: "settings.field.reflectTurns.hint" }'
+  expect(out, reflectAnchor, 1)
+  out = out.replace(reflectAnchor, reflectAnchor + REFLECT_BLOCK)
+
   // 4) 新开「星图邻域」一组，插在「反思」组**前面**（顺序：注入 → 邻域 → 反思）。
   //    锚点必须带上前一行那个 `{`：只锚 `title:` 会把新组插进旧组的对象体里，
   //    产出一段语法错误的 bundle（0.6.42 首跑就这么炸过一次，check-client-bundle 没抓到，
   //    probe-client-ui 一执行 bundle 就报 Unexpected token '{'）。
   const groupAnchor = '  {\n    title: "settings.group.reflect",'
   expect(out, groupAnchor, 1)
-  out = out.replace(groupAnchor, GROUP_BLOCK + REPLY_GROUP_BLOCK + groupAnchor)
+  out = out.replace(groupAnchor, GROUP_BLOCK + RERANK_GROUP_BLOCK + groupAnchor)
+
+  // 4b) 「工具回执」组挪到「语言」组前面（顺序：反思 → 整理 → 回执 → 语言）。
+  const replyAnchor = '  {\n    title: "settings.group.language",'
+  expect(out, replyAnchor, 1)
+  out = out.replace(replyAnchor, REPLY_GROUP_BLOCK + replyAnchor)
 
   // 5) 面板文案键清单。
   const keyAnchor = '  "settings.field.injectMaxChars.hint",'
@@ -432,12 +1328,78 @@ export function applySettingsFields(text) {
     ...new Set([
       'settings.group.neighbor',
       'settings.group.reply',
+      // 0.6.74：新分组与 macOS 壳层文案。
+      'settings.group.rerank',
+      'settings.group.runtime',
+      'settings.search.placeholder',
+      'settings.notes.title',
+      'settings.notes.body',
+      'settings.runtime.ns',
+      'settings.runtime.mode',
+      'settings.runtime.writable',
+      'settings.runtime.status',
+      'settings.dirty',
+      'settings.livehint',
+      'settings.noMatch',
+      'settings.opt.off',
+      'settings.opt.on',
+      'settings.opt.auto',
+      'settings.opt.suggest',
+      'settings.opt.conservative',
+      // 0.37.0：脱敏档位的两个新选项文案。
+      'settings.opt.mark',
+      'settings.opt.mask',
+      ...['base', 'inject', 'neighbor', 'rerank', 'reflect', 'delegate', 'dream', 'reply', 'language', 'storage', 'runtime'].map(
+        (g) => `settings.group.${g}.blurb`,
+      ),
       ...NEW_FIELDS.flatMap((f) => [`settings.field.${f.key}.label`, `settings.field.${f.key}.hint`]),
     ]),
   ]
     .map((k) => `  ${JSON.stringify(k)},`)
     .join('\n')
   out = out.replace(keyAnchor, keyAnchor + '\n' + keys)
+
+
+  // 6) 0.6.74：整页 CSS 换成 macOS 版。token 挂 .meowmm_set_page，绝不碰 :root。
+  const cssIdAnchor = 'var CSS_ID2 = "meow-memory-settings-css";'
+  expect(out, cssIdAnchor, 1)
+  out = out.replace(cssIdAnchor, cssIdAnchor + '\nvar CSS_ID3 = "meow-memory-settings-css-macos";')
+
+  expect(out, 'var CSS2 = `', 1)
+  const cssStart = out.indexOf('var CSS2 = `')
+  const cssEnd = out.indexOf('\n`;', cssStart)
+  if (cssEnd < 0) throw new Error('build: 找不到 CSS2 的结尾')
+  out = out.slice(0, cssStart) + 'var CSS3 = `\n' + MACOS_CSS + '\n`;' + out.slice(cssEnd + 4)
+
+  // 7) 注入函数：先摘掉旧 id 的 style 节点，再挂 CSS3（两套规则不叠加）。
+  const injectAnchor = '  let tag = document.querySelector(`style[data-plugin-css="${CSS_ID2}"]`);'
+  expect(out, injectAnchor, 1)
+  out = out.replace(
+    injectAnchor,
+    '  const stale = document.querySelectorAll(`style[data-plugin-css="${CSS_ID2}"]`);\n' +
+      '  for (let i = 0; i < stale.length; i += 1) stale[i].remove();\n' +
+      '  let tag = document.querySelector(`style[data-plugin-css="${CSS_ID3}"]`);',
+  )
+  expect(out, 'tag.dataset.pluginCss = CSS_ID2;', 1)
+  out = out.replace('tag.dataset.pluginCss = CSS_ID2;', 'tag.dataset.pluginCss = CSS_ID3;\n    tag.dataset.mmTheme = "macos";')
+  expect(out, 'tag.textContent = CSS2;', 1)
+  out = out.replace('tag.textContent = CSS2;', 'tag.textContent = CSS3;')
+
+  // 8) 组件：补四个 hook + 图标表，再把整段渲染换成 macOS 版 DOM。
+  const hookAnchor = '  const [savedAt, setSavedAt] = React.useState(0);\n'
+  expect(out, hookAnchor, 1)
+  out = out.replace(hookAnchor, hookAnchor + MACOS_HOOKS)
+
+  const fnAnchor = 'function MemorySettingsSection(props) {'
+  expect(out, fnAnchor, 1)
+  out = out.replace(fnAnchor, MACOS_ICONS + fnAnchor)
+
+  const renderAnchor = '  if (snap.status === "loading") {'
+  expect(out, renderAnchor, 1)
+  const rStart = out.indexOf(renderAnchor)
+  const rEnd = out.indexOf('\nfunction ', rStart)
+  if (rEnd < 0) throw new Error('build: 找不到渲染段结尾')
+  out = out.slice(0, rStart) + MACOS_RENDER + out.slice(rEnd)
 
   return out
 }

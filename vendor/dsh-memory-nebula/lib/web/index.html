@@ -1,10 +1,23 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
 <head>
 <meta charset="utf-8" />
+<!-- 首帧定主题：这段必须排在样式表之前同步执行，否则浅色档会先闪一帧深色。
+     它只做一件事——把 data-theme 落到 <html> 上；存储值不认识就当没存过，
+     让下面的默认值（dark）接管。try 是为了无痕模式下 localStorage 直接抛异常。 -->
+<script>
+(function () {
+  try {
+    var v = localStorage.getItem('nebula.theme')
+    if (v === 'light' || v === 'dark') document.documentElement.setAttribute('data-theme', v)
+    else if (v === 'auto') document.documentElement.setAttribute('data-theme',
+      window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
+  } catch (_) { /* 存不了就不记，主题退回默认 */ }
+})()
+</script>
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>宏记忆 · 星图</title>
-<meta name="theme-color" content="#04060c" />
+<meta name="theme-color" content="#080A0F" />
 <meta name="description" content="把散落在各个工作区的记忆抽出来，算成一张带证据的关联星云：看得见、走得通、能带走。" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23070b14'/%3E%3Cg fill='%236ce0ff'%3E%3Ccircle cx='16' cy='15' r='3.2'/%3E%3Ccircle cx='9' cy='11' r='1.6' opacity='.8'/%3E%3Ccircle cx='23' cy='10' r='1.4' opacity='.7'/%3E%3Ccircle cx='21' cy='21' r='1.8' opacity='.75'/%3E%3Ccircle cx='11' cy='22' r='1.3' opacity='.6'/%3E%3C/g%3E%3Cg stroke='%236ce0ff' stroke-opacity='.45' stroke-width='.9'%3E%3Cpath d='M9 11 16 15M23 10 16 15M21 21 16 15M11 22 16 15'/%3E%3C/g%3E%3C/svg%3E" />
 <link rel="stylesheet" href="style.css" />
@@ -53,6 +66,9 @@
     <button class="btn ghost" id="btn-fit" data-zh="聚焦" data-zh-title="回到全图">聚焦</button>
     <button class="btn ghost" id="btn-keys" data-zh-title="快捷键一览（?）" data-zh-aria="快捷键一览" title="快捷键一览（?）" aria-label="快捷键一览">?</button>
     <button class="btn ghost" id="btn-lang" data-zh-title="切换中文 / English" title="切换中文 / English"><span data-lang-label>EN</span></button>
+    <button class="btn ghost btn-theme" id="btn-theme" data-mode="dark" data-zh-title="主题：深色（点击切换）" title="主题：深色（点击切换）" aria-label="切换主题">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 0 0 17z" fill="currentColor" stroke="none"/></svg>
+    </button>
     <div class="menu-wrap">
       <button class="btn ghost" id="btn-export" data-zh-title="导出：当前视图 PNG / 可见子图 JSON" title="导出：当前视图 PNG / 可见子图 JSON">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 21h16"/></svg>

@@ -3,23 +3,121 @@
    让「光点」和「连线」成为画面里唯一亮的东西。 */
 
 :root {
-  --bg: #04060c;
-  --bg-2: #070b14;
-  --panel: rgba(12, 17, 28, 0.78);
-  --panel-solid: #0b1019;
-  --line: rgba(140, 170, 210, 0.14);
-  --line-strong: rgba(150, 190, 235, 0.28);
-  --text: #dbe6f5;
-  --text-dim: #8194ad;
-  --text-faint: #6b7f96;   /* 10px 小字也要过 WCAG AA（对面板底 4.63:1），原来的 #526278 只有 3.06 */
+  /* ── 表面三层 ────────────────────────────────────────────────────────
+     规矩：画布永远不透明、面板永远实心、只有浮在内容上的 chrome 才允许透。
+     原版每块面板都开 backdrop-filter，但左栏背后是画布——模糊画布只会得到
+     一团脏的深色噪点，还每帧重算一次，与节点绘制同帧竞争。 */
+  --canvas: #080a0f;
+  --panel-solid: #12181f;
+  --overlay: #161c25;
+  --chrome: rgba(21, 27, 36, 0.88);
+  --chrome-blur: saturate(180%) blur(20px);
+
+  /* ── 文字四级 ────────────────────────────────────────────────────────
+     fg3 只准出现在面板上（对 #0f1319 是 5.53:1）；画布上的字一律用
+     --g-label（白档 9.28:1），因为 fg3 在浅画布上只有 4.24:1。 */
+  --fg1: #e9eef6;
+  --fg2: #a9b5c6;
+  --fg3: #818d9e;
+  --fg4: #5a6472;
+
+  /* ── 两级线 ───────────────────────────────────────────────────────── */
+  --line1: rgba(148, 170, 200, 0.17);
+  --line2: rgba(166, 196, 232, 0.30);
+
+  /* ── 交互底 ───────────────────────────────────────────────────────── */
+  --hover: rgba(255, 255, 255, 0.055);
+  --press: rgba(255, 255, 255, 0.10);
+
+  /* ── 命中词 ───────────────────────────────────────────────────────── */
+  --mark-bg: rgba(79, 216, 255, 0.22);
+  --mark-fg: #b6eeff;
+
+  /* ── 语义五档：全部降饱和。冲突交给形状与位置，不交给颜色 ────────── */
   --accent: #6ce0ff;
   --accent-2: #b48cff;
-  --warm: #ffcf7a;
-  --danger: #ff7a8a;
-  --ok: #78e6b0;
+  --ok: #5fd8a4;
+  --warm: #f0c070;
+  --danger: #ff808c;
+
+  /* ── 圆角只有三档（原版声明一档、实际用了 16 种字面量 + 8 处 50%） ── */
+  --r1: 8px;
+  --r2: 12px;
+  --r3: 999px;
+
+  /* ── 间距：8pt 主格，4 是半格 ─────────────────────────────────────── */
+  --s1: 4px;  --s2: 8px;  --s3: 12px; --s4: 16px;
+  --s5: 24px; --s6: 32px; --s7: 48px;
+
+  /* ── 字号五级：11 meta / 12 次要 / 13 正文 / 15 标题 / 20 抽屉标题 ── */
+  --fs1: 11px; --fs2: 12px; --fs3: 13px; --fs4: 15px; --fs5: 20px;
+
+  /* ── 阴影两级：sh1 给「浮起 1px」的控件，sh2 只给浮层与抽屉 ───────── */
+  --sh1: 0 1px 2px rgba(0, 0, 0, 0.55);
+  --sh2: 0 16px 40px rgba(0, 0, 0, 0.62);
+
+  /* ── 画布专用（canvas 里的颜色在 render.js，这里是 CSS 侧同源的一份） ── */
+  --g-label: #dbe6f5;
+  --g-frame: rgba(148, 170, 200, 0.30);
+  --g-edge: rgba(150, 190, 235, 0.90);
+  --g-edge-hot: var(--accent);
+  --res-w: 420px;
+
+  /* ── 旧名保留 ────────────────────────────────────────────────────────
+     全文一千余处仍在用这些名字。能链到新 token 的就链（白档会跟着走），
+     不能链的（--panel 带 alpha）留字面量并在白档块里单独覆盖。 */
+  --bg: var(--canvas);
+  --bg-2: #0b0e14;
+  --panel: rgba(15, 19, 25, 0.86);
+  --line: var(--line1);
+  --line-strong: var(--line2);
+  --text: var(--fg1);
+  --text-dim: var(--fg2);
+  --text-faint: var(--fg3);
   --radius: 14px;
-  --shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+  --shadow: var(--sh2);
   --mono: 'JetBrains Mono', 'Cascadia Code', ui-monospace, 'SF Mono', Consolas, monospace;
+}
+
+/* ── 白色档：重新设计，不是反色 ──────────────────────────────────────
+   近白不纯白（纸感 #f4f1ea）、分割线代替阴影、墨蓝单强调、发光改描边。
+   --bg / --line / --text / --shadow 这些旧名是 var() 链上去的，不必重写。 */
+html[data-theme='light'] {
+  --canvas: #f4f1ea;
+  --panel-solid: #ffffff;
+  --overlay: #ffffff;
+  --chrome: rgba(255, 255, 255, 0.92);
+
+  --fg1: #191c21;
+  --fg2: #4e555f;
+  --fg3: #6c737d;
+  --fg4: #9aa1aa;
+
+  --line1: #e6e1d7;
+  --line2: #d2cbbe;
+  --hover: rgba(25, 28, 33, 0.045);
+  --press: rgba(25, 28, 33, 0.08);
+
+  --mark-bg: rgba(31, 95, 168, 0.14);
+  --mark-fg: #17457a;
+
+  --accent: #2f5d8a;
+  --accent-2: #6b5b95;
+  --ok: #2f7355;
+  --warm: #8a5f1e;
+  --danger: #a33b45;
+
+  --sh1: 0 1px 2px rgba(25, 28, 33, 0.06);
+  --sh2: 0 12px 32px rgba(25, 28, 33, 0.10);
+
+  --bg-2: #efece4;
+  --panel: rgba(255, 255, 255, 0.92);
+
+  /* 白底上不用发光：glow 会变成一圈脏灰，改用描边与线宽 */
+  --g-label: #2a3038;
+  --g-frame: rgba(90, 100, 115, 0.35);
+  --g-edge: rgba(70, 85, 105, 0.90);
+  --g-edge-hot: #2f5d8a;
 }
 
 * { box-sizing: border-box; }
@@ -70,7 +168,7 @@ html, body {
   padding: 8px 16px;
   border-radius: 999px;
   background: var(--accent);
-  color: #04202a;
+  color: var(--canvas);
   font: 600 13px/1.2 var(--mono);
   text-decoration: none;
   transform: translate(-50%, -180%);
@@ -80,7 +178,7 @@ html, body {
 .skip-link:focus,
 .skip-link:focus-visible {
   transform: translate(-50%, 0);
-  outline: 2px solid #04202a;
+  outline: 2px solid var(--canvas);
   outline-offset: 2px;
 }
 
@@ -94,14 +192,48 @@ html, body {
   border-radius: 10px;
 }
 
-/* 背景：径向柔光 + 极淡噪点，避免大片死黑 */
+/* 背景：单层径向柔光。原版叠三层 radial 再 mix-blend-mode:screen——
+   4,600 节点时这是一次全屏合成，收益却是几乎不可见的压暗。 */
 #vignette {
   position: absolute; inset: 0; pointer-events: none;
-  background:
-    radial-gradient(1200px 700px at 28% 18%, rgba(72, 120, 190, 0.12), transparent 65%),
-    radial-gradient(900px 620px at 78% 76%, rgba(150, 100, 220, 0.10), transparent 68%),
-    radial-gradient(700px 500px at 60% 40%, rgba(40, 90, 130, 0.07), transparent 70%);
-  mix-blend-mode: screen;
+  background: radial-gradient(1200px 700px at 28% 18%, rgba(72, 120, 190, 0.10), transparent 65%);
+  opacity: 0.55;
+}
+html[data-theme='light'] #vignette { display: none; }
+
+/* 白档补丁：这里只写「浅底上会直接消失」的那几处，别在这里重做设计。
+   渐变标题是最典型的——深档靠一串亮色起层次，白档里同一串亮色正好落在白底上，
+   字就没了。改法是把它退回实心主文字色，不换字体不换字号。 */
+html[data-theme='light'] .brand b {
+  background: none;
+  color: var(--fg1);
+  -webkit-text-fill-color: var(--fg1);
+}
+/* .chip.on 的底色写死在深档的青上（rgba(108,224,255,.13)），白档换成本档的强调底 */
+html[data-theme='light'] .chip.on {
+  background: var(--mark-bg);
+  border-color: var(--line2);
+}
+/* 启动态/错误卡自带深底，是为了压在亮星云上不被糊掉；白档里它就是浅色界面中的一块黑。
+   底色换白、正文换本档主文字色，橙色标题换成同义的 danger。 */
+html[data-theme='light'] #boot {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: var(--line2);
+  box-shadow: var(--sh2);
+}
+html[data-theme='light'] #boot.err .bt { color: var(--danger); }
+html[data-theme='light'] #boot.err .bs b { color: var(--fg1); }
+/* 重试/复制诊断是深底浅字写死的一对：白档里深蓝底配深色字会直接糊成一团 */
+html[data-theme='light'] #boot .bretry,
+html[data-theme='light'] #boot .bdiag {
+  color: var(--fg1);
+  background: var(--panel-solid);
+  border-color: var(--line2);
+}
+html[data-theme='light'] #boot .bretry:hover,
+html[data-theme='light'] #boot .bdiag:hover {
+  background: var(--mark-bg);
+  border-color: var(--accent);
 }
 
 .hud { position: absolute; pointer-events: none; }
@@ -110,9 +242,13 @@ html, body {
 /* ============ 顶栏 ============ */
 #topbar {
   top: 0; left: 0; right: 0;
-  display: flex; align-items: center; gap: 14px;
-  padding: 14px 18px;
-  background: linear-gradient(180deg, rgba(4, 6, 12, 0.92), rgba(4, 6, 12, 0));
+  display: flex; align-items: center; gap: var(--s3);
+  padding: var(--s3) var(--s4);
+  /* 原版是「深色渐变到全透明」：渐隐区下半段完全透明，图上的节点与标签从下面
+     穿过去，.stat 那排数字就压在半透明标签上。改成真材质 + 一条发丝线收边。 */
+  background: var(--chrome);
+  backdrop-filter: var(--chrome-blur);
+  border-bottom: 1px solid var(--line1);
 }
 
 .brand { display: flex; align-items: baseline; gap: 10px; user-select: none; white-space: nowrap; }
@@ -128,47 +264,53 @@ html, body {
 
 .stat-row { display: flex; gap: 16px; margin-left: 6px; }
 .stat { display: flex; flex-direction: column; line-height: 1.15; }
-.stat b { font-family: var(--mono); font-size: 14px; font-weight: 600; color: #eaf3ff; }
+.stat b { font-family: var(--mono); font-size: 14px; font-weight: 600; color: var(--fg1); }
 .stat span { font-size: 10px; color: var(--text-faint); letter-spacing: 0.08em; white-space: nowrap; }
 
 .spacer { flex: 1; }
 
 .btn {
   display: inline-flex; align-items: center; gap: 6px;
-  height: 30px; padding: 0 12px;
-  border-radius: 9px;
-  border: 1px solid var(--line);
-  /* 稍微压实一点：底下的节点标签不许透过按钮显形（否则顶栏读起来很脏） */
-  background: rgba(16, 22, 34, 0.88);
-  backdrop-filter: blur(8px);
-  color: var(--text-dim);
-  font-size: 12px; cursor: pointer;
-  transition: 0.16s ease;
+  height: 30px; padding: 0 var(--s3);
+  border-radius: var(--r1);
+  border: 1px solid var(--line1);
+  /* 顶栏现在是不透明材质，按钮不必再各开一次 blur —— 原来是「11 个按钮 = 11 层模糊」。 */
+  background: var(--overlay);
+  color: var(--fg2);
+  font-size: var(--fs2); cursor: pointer;
+  transition: background-color 90ms linear, border-color 90ms linear, color 90ms linear;
   white-space: nowrap;
 }
-.btn:hover { color: #eaf6ff; border-color: var(--line-strong); background: rgba(30, 42, 62, 0.85); }
-.btn.on { color: #041018; background: linear-gradient(180deg, #9fe9ff, #62cdf0); border-color: transparent; font-weight: 600; }
-.btn.ghost { background: rgba(16, 22, 34, 0.55); backdrop-filter: blur(8px); }
+.btn:hover { color: var(--fg1); border-color: var(--line2); background: var(--hover); }
+.btn.on { color: var(--canvas); background: var(--accent); border-color: transparent; font-weight: 600; }
+.btn.ghost { background: transparent; }
 /* ghost 按钮被点亮时不能套用 .btn.on 的深色字（它的底色是玻璃，不是亮青） */
-.btn.ghost.on { color: #9fe9ff; background: rgba(108, 200, 255, 0.16); border-color: rgba(108, 200, 255, 0.38); }
+.btn.ghost.on { color: var(--accent); background: var(--mark-bg); border-color: var(--accent); }
 
 /* ============ 搜索 ============ */
 #searchwrap {
-  position: absolute; top: 58px; left: 18px;
+  position: absolute;
+  /* 顶栏实际行高 = 上下 padding + 30px 按钮高。原来写死 58 是拿 14+30+14 手算的，
+     按钮或 padding 改 1px 就错位；现在跟着 token 走。 */
+  top: calc(var(--s3) * 2 + 30px);
+  left: var(--s4);
   width: 320px;
-  display: flex; flex-direction: column; gap: 8px;
+  display: flex; flex-direction: column; gap: var(--s2);
   z-index: 30;
 }
 .searchbox {
-  display: flex; align-items: center; gap: 8px;
-  height: 38px; padding: 0 12px;
-  border-radius: 11px;
-  background: rgba(8, 12, 20, 0.86);
-  border: 1px solid var(--line);
-  box-shadow: var(--shadow);
-  backdrop-filter: blur(14px);
+  display: flex; align-items: center; gap: var(--s2);
+  height: 40px; padding: 0 var(--s3);
+  border-radius: var(--r2);
+  background: var(--overlay);
+  border: 1px solid var(--line2);
+  box-shadow: var(--sh2);
+  backdrop-filter: var(--chrome-blur);
 }
-.searchbox:focus-within { border-color: rgba(108, 224, 255, 0.45); box-shadow: 0 0 0 3px rgba(108, 224, 255, 0.08), var(--shadow); }
+.searchbox:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--mark-bg), var(--sh2);
+}
 .searchbox svg { flex: none; opacity: 0.55; }
 #q {
   flex: 1; min-width: 0; height: 100%;
@@ -182,12 +324,14 @@ html, body {
 }
 
 #hits {
-  max-height: min(46vh, 420px); overflow: auto;
-  border-radius: 11px;
-  background: rgba(8, 12, 20, 0.94);
-  border: 1px solid var(--line);
-  box-shadow: var(--shadow);
-  backdrop-filter: blur(14px);
+  /* 46vh 在 900px 高窗口是 414、在 1,400px 高窗口是 644 却被 420 截断——
+     窗口越高、结果区占比越小，与直觉相反。 */
+  max-height: min(60vh, 520px); overflow: auto;
+  border-radius: var(--r2);
+  background: var(--overlay);
+  border: 1px solid var(--line1);
+  box-shadow: var(--sh2);
+  backdrop-filter: var(--chrome-blur);
   display: none;
 }
 #hits.show { display: block; }
@@ -219,28 +363,39 @@ html, body {
   display: flex; align-items: baseline; gap: 10px;
   padding: 8px 12px 7px; border-bottom: 1px solid rgba(120, 150, 190, 0.1);
   position: sticky; top: 0; z-index: 1;
-  background: rgba(8, 12, 20, 0.97);
-  backdrop-filter: blur(8px);
+  background: var(--overlay);
 }
-.hit-head .hh-q { font-size: 11.5px; color: #cfe4f5; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hit-head .hh-m { margin-left: auto; flex: none; font-size: 10px; color: var(--text-faint); font-family: var(--mono); }
-.hit-unknown { padding: 0 12px 7px; font-size: 10.5px; color: #c9a978; }
-.hit-empty { padding: 12px 12px 14px; }
-.hit-empty .t { font-size: 12.5px; color: #dceaf8; }
-.hit-empty .m { font-size: 10.5px; color: var(--text-faint); margin-top: 4px; line-height: 1.5; }
-.hit .hm { color: #9fe9ff; background: rgba(108, 200, 255, 0.12); border-radius: 3px; padding: 0 1px; font-weight: 600; }
+.hit-head .hh-q { font-size: var(--fs2); color: var(--fg1); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hit-head .hh-m { margin-left: auto; flex: none; font-size: var(--fs1); color: var(--fg3); font-family: var(--mono); }
+.hit-unknown { padding: 0 var(--s3) 7px; font-size: var(--fs1); color: var(--warm); }
+.hit-empty { padding: var(--s3) var(--s3) 14px; }
+.hit-empty .t { font-size: var(--fs3); color: var(--fg1); }
+.hit-empty .m { font-size: var(--fs1); color: var(--fg3); margin-top: var(--s1); line-height: 1.5; }
+/* 命中词：原来 #9fe9ff on rgba(108,200,255,.12) 只有约 4.1:1，而它是标题里最重要的信息。
+   现在把「荧光笔」压成「下划线加粗」——底色更淡、字更亮、底部一条同色内阴影。 */
+.hit .hm, .hit mark {
+  color: var(--mark-fg); background: var(--mark-bg);
+  border-radius: 3px; padding: 0 2px; font-weight: 500;
+  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--mark-fg) 45%, transparent);
+}
 
 .hit {
-  padding: 9px 12px; cursor: pointer; border-bottom: 1px solid rgba(120, 150, 190, 0.07);
-  display: flex; gap: 9px; align-items: flex-start;
+  padding: var(--s2) var(--s3); cursor: pointer;
+  border-bottom: 1px solid var(--line1);
+  display: flex; gap: var(--s2); align-items: flex-start;
+  transition: background-color 90ms linear;
 }
 .hit:last-child { border-bottom: none; }
-.hit:hover, .hit.active { background: rgba(70, 130, 190, 0.14); }
+.hit:hover { background: var(--hover); }
+/* 选中不再只靠底色：左侧一条 2px 强调边，扫读时不需要比对两行背景的深浅 */
+.hit.active { background: var(--mark-bg); box-shadow: inset 2px 0 0 var(--accent); }
 .hit .dot { width: 6px; height: 6px; border-radius: 50%; margin-top: 6px; flex: none; }
-.hit .body { min-width: 0; }
-.hit .t { font-size: 12.5px; color: #dceaf8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hit .m { font-size: 10.5px; color: var(--text-faint); margin-top: 3px; font-family: var(--mono); }
-.hit .why { font-size: 10.5px; color: #7fb9d8; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hit .body { min-width: 0; flex: 1; }
+.hit .t { font-size: var(--fs3); line-height: 20px; color: var(--fg1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 摘要独立一行：原来标题与摘要同权重（12.5/10.5），扫读时无法跳读 */
+.hit .x { font-size: var(--fs2); line-height: 18px; color: var(--fg2); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hit .m { font-size: var(--fs1); line-height: 16px; color: var(--fg3); margin-top: 2px; font-variant-numeric: tabular-nums; }
+.hit .why { font-size: var(--fs1); line-height: 16px; color: var(--fg2); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ============ 左列（来源 + 筛选） ============ */
 #leftcol {
@@ -253,22 +408,22 @@ html, body {
 #filters {
   position: static;
   width: 100%; flex: 1 1 auto; min-height: 0;
-  overflow: auto; padding: 14px;
-  border-radius: var(--radius);
-  background: var(--panel);
-  border: 1px solid var(--line);
-  box-shadow: var(--shadow);
-  backdrop-filter: blur(16px);
+  overflow: auto; padding: var(--s3);
+  border-radius: var(--r2);
+  /* 常驻面板不开 blur：背后是画布，模糊画布只会得到一团脏的深色噪点，
+     还每帧与节点绘制抢同一帧的预算。 */
+  background: var(--panel-solid);
+  border: 1px solid var(--line1);
+  box-shadow: var(--sh1);
 }
 
 /* 记忆来源（谁在写记忆） */
 #sources {
   flex: none; padding: 11px 13px;
-  border-radius: var(--radius);
-  background: var(--panel);
-  border: 1px solid var(--line);
-  box-shadow: var(--shadow);
-  backdrop-filter: blur(16px);
+  border-radius: var(--r2);
+  background: var(--panel-solid);
+  border: 1px solid var(--line1);
+  box-shadow: var(--sh1);
   max-height: 34%;
   overflow: auto;
 }
@@ -283,7 +438,7 @@ html, body {
 }
 #sources .src b { color: var(--text); font-weight: 500; }
 #sources .src .n { margin-left: auto; font-family: var(--mono); font-size: 9.5px; color: var(--text-faint); }
-#sources .src.on { color: #d6f6ff; }
+#sources .src.on { color: var(--accent); }
 /* 读不动的来源：红字标出来，悬停看原文错误。安静地显示 0 条最容易被误会成「记忆没了」。 */
 #sources .src-bad { color: #ff9f9f; }
 #sources .src-bad .n { color: #ffb4b4; }
@@ -345,7 +500,7 @@ button.kill:hover { background: rgba(255,120,120,0.22); color: #ffb3b3; }
   white-space: nowrap;
 }
 .chip:hover { border-color: var(--line-strong); color: var(--text); }
-.chip.on { background: rgba(108, 224, 255, 0.13); border-color: rgba(108, 224, 255, 0.4); color: #d6f6ff; }
+.chip.on { background: rgba(108, 224, 255, 0.13); border-color: rgba(108, 224, 255, 0.4); color: var(--accent); }
 .chip .n { font-family: var(--mono); font-size: 9.5px; opacity: 0.6; }
 .chip .sw { width: 7px; height: 7px; border-radius: 50%; }
 
@@ -395,7 +550,7 @@ input[type='range']::-webkit-slider-thumb {
 .d-content {
   font-size: 12.5px; line-height: 1.72; color: #c3d3e6; white-space: pre-wrap; word-break: break-word;
 }
-.d-content mark { background: rgba(108, 224, 255, 0.18); color: #d6f6ff; border-radius: 3px; padding: 0 2px; }
+.d-content mark { background: var(--mark-bg); color: var(--mark-fg); border-radius: 3px; padding: 0 2px; }
 .d-kw { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 14px; }
 .d-kw span {
   font-size: 10.5px; padding: 2px 7px; border-radius: 5px; font-family: var(--mono);
@@ -443,13 +598,15 @@ input[type='range']::-webkit-slider-thumb {
 
 /* ============ 底部图例 ============ */
 #legend {
-  position: absolute; right: 18px; bottom: 18px;
-  display: flex; gap: 14px; align-items: center;
-  padding: 9px 14px; border-radius: 11px;
-  background: rgba(8, 12, 20, 0.7);
-  border: 1px solid var(--line);
-  backdrop-filter: blur(12px);
-  font-size: 10.5px; color: var(--text-faint);
+  position: absolute; right: var(--s4); bottom: var(--s4);
+  display: flex; gap: var(--s3); align-items: center;
+  padding: var(--s2) var(--s3); border-radius: var(--r2);
+  /* 图例与时间条原来 bottom 差 2px、圆角差 2px，并排时肉眼读成「没对齐」。
+     现在两者共用 --s4 与 --r2，差的那 2px 从规则上消失。 */
+  background: var(--chrome);
+  border: 1px solid var(--line1);
+  backdrop-filter: var(--chrome-blur);
+  font-size: var(--fs1); color: var(--fg3);
   transition: opacity 0.3s;
 }
 #legend .lg { display: flex; align-items: center; gap: 5px; }
@@ -477,7 +634,7 @@ body.has-detail #legend { opacity: 0; pointer-events: none; }
   background: none; border: 0; color: var(--text-faint); font-size: 16px; cursor: pointer;
   line-height: 1; padding: 0 2px;
 }
-#pb-close:hover { color: #ffd88a; }
+#pb-close:hover { color: var(--warm); }
 #pb-body { display: flex; flex-direction: column; gap: 6px; max-height: 30vh; overflow: auto; }
 .pb-step {
   display: grid; grid-template-columns: 18px 1fr; gap: 8px; align-items: start;
@@ -662,7 +819,7 @@ body.has-detail #legend { opacity: 0; pointer-events: none; }
 #keys .keys-k {
   flex: none;
   min-width: 118px;
-  color: #ffd88a;
+  color: var(--warm);
   font-family: ui-monospace, Menlo, Consolas, monospace;
   font-size: 11.5px;
 }
@@ -695,7 +852,7 @@ body.has-detail #legend { opacity: 0; pointer-events: none; }
 #boards .cards-head { display: flex; align-items: center; gap: 12px; padding: 12px 14px 10px; border-bottom: 1px solid rgba(120, 150, 190, 0.18); }
 #boards .cards-head > span { font-size: 12px; letter-spacing: 0.14em; color: rgba(180, 205, 232, 0.9); }
 #boards #boards-close { margin-left: auto; background: none; border: 0; color: rgba(150, 180, 210, 0.7); font-size: 18px; cursor: pointer; line-height: 1; }
-#boards #boards-close:hover { color: #ffd88a; }
+#boards #boards-close:hover { color: var(--warm); }
 .board-tabs { display: flex; gap: 6px; }
 .board-tabs .btab {
   background: rgba(120, 160, 210, 0.09);
@@ -767,7 +924,7 @@ body.has-detail #legend { opacity: 0; pointer-events: none; }
 #lb-body .tl-day:first-child { margin-top: 0; }
 #lb-body .tl.here { background: rgba(108, 200, 255, 0.1); box-shadow: inset 2px 0 0 rgba(108, 200, 255, 0.55); }
 #lb-body .tl.here .d { color: #dff2ff; }
-#lb-body .tl.here .s { color: #9fe9ff; }
+#lb-body .tl.here .s { color: var(--accent); }
 
 #cards {
   position: absolute;
@@ -809,7 +966,7 @@ body.has-detail #legend { opacity: 0; pointer-events: none; }
   line-height: 1;
   cursor: pointer;
 }
-#cards #cards-close:hover { color: #ffd88a; }
+#cards #cards-close:hover { color: var(--warm); }
 #cards-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
@@ -834,7 +991,7 @@ body.has-detail #legend { opacity: 0; pointer-events: none; }
   cursor: pointer;
   border-bottom: 1px dotted transparent;
 }
-.pcard .pc-title:hover { border-bottom-color: rgba(255, 216, 138, 0.7); color: #ffd88a; }
+.pcard .pc-title:hover { border-bottom-color: rgba(255, 216, 138, 0.7); color: var(--warm); }
 .pcard .pc-n { margin-left: auto; font-size: 11px; color: rgba(150, 180, 210, 0.8); font-family: ui-monospace, Menlo, Consolas, monospace; }
 .pcard .pc-meta { display: flex; flex-wrap: wrap; gap: 5px; }
 .pcard .pc-tag {
@@ -913,7 +1070,7 @@ body.has-detail #legend { opacity: 0; pointer-events: none; }
   font-size: 12px; cursor: pointer;
   transition: 0.14s ease;
 }
-.menu-item:hover { background: rgba(108, 224, 255, 0.1); color: #d6f6ff; }
+.menu-item:hover { background: rgba(108, 224, 255, 0.1); color: var(--accent); }
 .menu-check {
   display: flex; align-items: center; gap: 7px;
   margin-top: 3px; padding: 7px 10px 5px;
@@ -922,7 +1079,7 @@ body.has-detail #legend { opacity: 0; pointer-events: none; }
   user-select: none;
 }
 .menu-check input { accent-color: #6ce0ff; margin: 0; }
-.menu-check:hover { color: #d6f6ff; }
+.menu-check:hover { color: var(--accent); }
 
 /* ============ 可折叠分组（左栏） ============ */
 .sect > h4 { position: relative; }
@@ -948,14 +1105,15 @@ body.has-detail #legend { opacity: 0; pointer-events: none; }
 
 /* ============ 时间回放（螺旋视图专用） ============ */
 #timebar {
-  position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%);
+  position: absolute; left: 50%; bottom: var(--s4); transform: translateX(-50%);
   width: min(660px, 56vw);
-  display: flex; align-items: center; gap: 12px;
-  padding: 9px 16px;
-  border-radius: 13px;
-  border: 1px solid var(--line);
-  background: var(--panel);
-  backdrop-filter: blur(14px);
+  display: flex; align-items: center; gap: var(--s3);
+  padding: var(--s2) var(--s4);
+  border-radius: var(--r2);
+  border: 1px solid var(--line1);
+  background: var(--chrome);
+  backdrop-filter: var(--chrome-blur);
+  box-shadow: var(--sh2);
   z-index: 26;
 }
 #timebar[hidden] { display: none; }

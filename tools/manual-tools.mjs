@@ -18,6 +18,11 @@
 
 export const MANUAL_TOOLS = [
   {
+    file: 'tools/harden-acl.mjs',
+    smoke: true,
+    why: 'L3 ACL 硬化（PLAN-SECURITY §4.3）：默认 dry-run，只打印当前 DACL 与将要执行的两条顺序敏感命令；--apply 才动手（先 /save 备份 ACL，两条命令顺序不可交换）',
+  },
+  {
     file: 'tools/bump-version.mjs',
     smoke: true,
     args: ['--check'],

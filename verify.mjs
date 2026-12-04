@@ -927,7 +927,8 @@ function makeHostCtx() {
 
   // 3) 拆完之后每个文件都还能一眼读完（不许把 292 行搬成两个 146 行）
   const lines = (s) => s.split('\n').length
-  check('拆: 三个文件都在百来行以内', lines(bridgeSrc) <= 160 && lines(facadeSrc) <= 140 && lines(renderSrc) <= 60, `${lines(bridgeSrc)}/${lines(facadeSrc)}/${lines(renderSrc)}`)
+  // 160 → 162：0.37.0 的 L1 出口（脱敏唯一收口）长在 bridge 里，占 import 与一行调用两个位置
+  check('拆: 三个文件都在百来行以内', lines(bridgeSrc) <= 162 && lines(facadeSrc) <= 140 && lines(renderSrc) <= 60, `${lines(bridgeSrc)}/${lines(facadeSrc)}/${lines(renderSrc)}`)
 
   // 4) 行为不变要有实测，不是靠读代码
   const probe = read(join('tools', 'probe-fusion.mjs'))
@@ -16160,6 +16161,43 @@ const Veng37 = await import(new URL('./vendor/meow-memory/lib/index.js', import.
   const vS37 = (readFileSync(new URL('./lib/index.js', import.meta.url), 'utf8').match(/export const version = '(\d+)\.(\d+)\.(\d+)'/) ?? []).slice(1).map(Number)
   const vNumS37 = vS37.length === 3 ? vS37[0] * 10000 + vS37[1] * 100 + vS37[2] : 0
   check('OR097 版本号不低于 0.6.37（后续补丁不必回头改这一条）', vNumS37 >= 637, vS37.join('.'))
+}
+
+// 0.37.0：出口脱敏（PLAN-SECURITY §4.2 L1）。正则准不准交给 tools/probe-redact.mjs 的 35 条，
+// 这里守的是「代码、配置、文档、账本四处说的是不是同一件事」——脱敏是加法，漏接一声不响。
+
+{
+  const redactSrc = readFileSync(new URL('./lib/macro/redact.js', import.meta.url), 'utf8')
+  const bridgeSrc = readFileSync(new URL('./lib/macro/bridge.js', import.meta.url), 'utf8')
+  const idxSrc = readFileSync(new URL('./lib/index.js', import.meta.url), 'utf8')
+  const mod = await import('./lib/macro/redact.js')
+  check(
+    'SC01 脱敏模块三档齐全且规则计数自洽（14 条 / REDACT_MODES 三值）',
+    Array.isArray(mod.REDACT_MODES) && mod.REDACT_MODES.join(',') === 'off,mark,mask' &&
+      mod.REDACT_RULE_COUNT === 14 && (redactSrc.match(/^\s*\{\s*kind:/gm) ?? []).length === 14,
+    `modes ${(mod.REDACT_MODES ?? []).join('|')} / count ${mod.REDACT_RULE_COUNT}`,
+  )
+  const wire = ["from './redact.js'", 'maybeRedact(', 'options.redactMode']
+  const missWire = wire.filter((t) => !bridgeSrc.includes(t))
+  check('SC02 bridge 的 call() 出口真接了脱敏（三处字样缺一即红）', missWire.length === 0, missWire.length ? `缺 ${missWire.join(',')}` : '三处都在')
+  const contentTools = new Set((bridgeSrc.match(/CONTENT_TOOLS = new Set\(\[([\s\S]*?)\]\)/) ?? ['', ''])[1].match(/'[a-z_]+'/g)?.map((s) => s.slice(1, -1)) ?? [])
+  const notCovered = [...contentTools].filter((t) => !mod.REDACT_TOOLS.has(t))
+  check(
+    'SC03 每个内容工具都在脱敏名单里（新增的忘了登记 = 出口静默绕过）',
+    contentTools.size >= 8 && notCovered.length === 0,
+    `${contentTools.size} 支，未覆盖 ${notCovered.length ? notCovered.join(',') : '0'}`,
+  )
+  check('SC04 默认档是 off，且 MACRO_KEYS 里登记了 redactMode（漏登记会被宿主 strip 剃掉）',
+    /redactMode: 'off'/.test(idxSrc) && /'redactMode'/.test(idxSrc) && /redactMode: z\.string\(\)/.test(idxSrc), 'MACRO_DEFAULTS / MACRO_KEYS / Config')
+  check('SC05 设置页补丁带 redactMode 的字段与三语四条选项文案',
+    ['redactMode', 'settings.field.redactMode.label', 'settings.field.redactMode.hint', 'settings.opt.mark'].every((t) => readFileSync(new URL('./tools/patch-settings-fields.mjs', import.meta.url), 'utf8').includes(t)), '补丁四处')
+  const evClaims = readFileSync(new URL('./docs/EVAL-CLAIMS.md', import.meta.url), 'utf8')
+  check('SC06 文档在位：CHANGELOG 有 0.37.0 脱敏篇、INTERNAL 记了探针、README 提了开关',
+    /0\.37\.0 里程碑\*\* · 星图第一次有白档/.test(readFileSync(new URL('./docs/CHANGELOG.md', import.meta.url), 'utf8')) &&
+      readFileSync(new URL('./docs/INTERNAL.md', import.meta.url), 'utf8').includes('tools/probe-redact.mjs') &&
+      /redactMode/.test(readFileSync(new URL('./README.md', import.meta.url), 'utf8')) && evClaims.length > 0)
+  check('SC07 探针登记进全量账本（不进 STEPS 的探针等于不跑）',
+    /probe-redact\.mjs/.test(readFileSync(new URL('./tools/check-all.mjs', import.meta.url), 'utf8')), 'check-all STEPS')
 }
 
 // 0.6.8：文档「现在」的断言总数由事实拼出来（环的最后一块，见上面 MT068 的注释）

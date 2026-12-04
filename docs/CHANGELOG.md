@@ -3,6 +3,20 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.37.0 里程碑** · 星图第一次有白档；记忆回执第一次在出口过一遍脱敏
+>
+> **一、白档（星图界面）。** `:root` 重写成三层表面（`--canvas` 不透明 / `--panel-solid` 实心 / `--chrome` 唯一可透层）+ 四级文字 + 两级线 + 语义五档，旧变量名全部用 `var()` 链上去，1,500 行既有 CSS 一行没改就跟着换档；`html[data-theme='light']` 覆盖 21 个 token；顶栏加三态按钮 `dark → light → auto`（`nebula.theme`），`auto` 跟系统；`<head>` 里同步脚本先落 `data-theme`，防刷新闪白。改完截图一看**画布是黑的**——`render.js:859-861` 清屏写死 `#04060c`，canvas 整块盖住 `body`，CSS 变浅也没用；改成按 `data-theme` 取 `#f4f1ea` / `#04060c`，星点与边也随档换色。第二个更隐蔽：`app.js` 的 `themeRead()` 兜底硬编码 `'dark'`，会把 HTML 上已落的 `light` 当场推翻——**两处都决定默认值，等于没有默认值**，改成读现有属性。
+>
+> **二、出口脱敏（安全方案 L1）。** 11 支宏/星图工具的回执全部从 `lib/macro/bridge.js` 的 `call()` 出去，这是唯一收口点。新增 `lib/macro/redact.js`：14 条规则（openai / anthropic / aws / aws-secret / github / stripe / slack / google / hf / jwt / dburl / bearer / azure / private-key / 赋值式），三档 `off`（默认）/ `mark`（留前 3 位 + `[redacted:openai:6789]`）/ `mask`，`group` 类只换内嵌段（不抹 `Authorization: Bearer` 这个小标题），`tail: false` 类连尾一起吞（私钥块）。顺序是判据：jwt 必须排在 bearer 之前，否则 `Bearer eyJ…` 先被吃掉，jwt 规则再也看不见。两条长度也是实测改出来的：google `{35}` → `{35,40}`（样本 36 位，原写法 `hits = 0`）、jwt 签名段 `{10,}` → `{4,}`（样本只有 6 位；头两段 `eyJ` + base64url 已足够独特）。配置三处（`MACRO_DEFAULTS` / `MACRO_KEYS` / `Config`）漏一处就静默失效——`MACRO_KEYS` 漏了会被宿主 strip 剃掉，值永远停在默认；设置页为它加一个 `select` 与三语各四条。
+>
+> **三、判据守的是「谁忘了接线」。** `tools/probe-redact.mjs` **36/36**：R1–R13 规则命中（12 条附录 A 密文 + 8 条对照）、R14–R16 三档、R17 幂等、R18–R31 阴性对照、R32–R33b 用**源码正则**要求 `bridge.js` 里出现 `from './redact.js'` / `maybeRedact(` / `options.redactMode` 三处、且收口只有一处调用，并确认名单判断落在 `redact.js`（`REDACT_TOOLS.has(name)`），R34 拿本仓 `lib/macro` 十个文件当语料（150,500 字符）`hits = 0`，R35 从 `CONTENT_TOOLS` 抓成员断言**全在** `REDACT_TOOLS` 里——新增一支内容工具而忘了登记，出口会静默绕过脱敏，而这种漏一声不响（脱敏是加法，不加也照常工作）。`redact.js` 不能反向 import `bridge.js`（成环），所以这条只能读源码。
+>
+> **四、读数。** `lib/client.js` 232,862 → **234,497 B**，sha256 `89F045D9FC476672F869AB11BC469B21426067DCF9134C9EA47407D565CC4E4B`；`style.css` 60,150 → **68,243 B**（超 66 KB 软预算 659 B，接受）；`app.js` 172,684 → **174,704 B**；`render.js` 77,356 → **79,263 B**；`index.html` 12,340 → **13,577 B**；`tools/patch-settings-fields.mjs` 87,816 B。`probe-settings` **34/34**、`probe-nebula` **51/51**、`probe-client-ui` / `check-client-bundle` ALL PASS、`doctor` PASS、两棵安装树 8 个文件同步后漂移归零。
+>
+> **附加：L3 目录 ACL。** 	ools/harden-acl.mjs（默认 dry-run）把两个数据目录的 DACL 从「Authenticated Users 可改」收成只剩 SYSTEM 与 <机器>\Administrator，顺序不可交换（/grant:r … /T 必须在 /inheritance:r 之前，反例会把子文件 DACL 清空），动手前 /save 备份到树外的 D:\备份\acl\，写入自检不通就自动还原。它挡别的账户、不挡同用户进程。
+>
+> **五、边界。** 引擎、检索、注入、融合一个字节没动；脱敏只作用于**回执文本**，写入、存储、导出、CLI 全走原样——它是 L1，不是 L0。它挡不住的六类照实写进文档：正文里就已落库的裸密钥、`export` 与 CLI、超过 40 位的 google key、base64 套娃、自然语言口令、被截断的私钥。**一条会漏的规则写在文档里比写在代码里便宜。**
+
 > **0.36.5 修复** · 清理一支从不进 CI 的探针：13 条判据里 11 条是假的，假绿比红更贵
 >
 > **一、问题。** `tools/probe-semantic.mjs`（117 行）在 `tools/doctor.mjs` 的 `NOT_SHIPPED` 白名单里，因此**从来不进 check-all**——它红了四年也没人看见。这一轮真跑了一次：`11/14 通过`，三条红（`S4 注入向量后按余弦改序`、`S14 默认 α=1.0 公式精确`、`S12 默认 α = 1.0`）。

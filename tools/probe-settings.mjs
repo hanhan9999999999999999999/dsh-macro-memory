@@ -219,6 +219,18 @@ const defaults = configDefaultsOf(client)
       MAC.resolveConfig({ macro: { neighborMax: 3 }, neighborMax: 1 }).macro.neighborMax === 1)
 }
 
+// ── S7 读取出口脱敏的配置读口（0.37.0 · PLAN-SECURITY §4.2） ─────────────
+// 这条判据只验「配置读得到」；脱敏规则本身由 probe-redact 的 R1–R35 盯着。
+{
+  const MAC = await import(pathToFileURL(join(root, 'lib', 'index.js')).href)
+  const d = MAC.resolveConfig({}).macro.redactMode
+  ok('S7 redactMode 默认 off（装了但没开等于没装）', d === 'off', String(d))
+  const m = MAC.resolveConfig({ redactMode: 'mask' }).macro.redactMode
+  ok('S7 根键写了 mask 就真是 mask（不是写了个没人读的字段）', m === 'mask', String(m))
+  const n = MAC.resolveConfig({ macro: { redactMode: 'mark' } }).macro.redactMode
+  ok('S7 旧嵌套 macro: 段也认（铺底、根键覆盖）', n === 'mark', String(n))
+}
+
 console.log('')
 if (fail > 0) {
   console.log(`FAILED  passed ${pass} / failed ${fail}`)

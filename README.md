@@ -8,7 +8,7 @@
 
 ![version](https://img.shields.io/npm/v/macro-memory?color=3BAEF0) ![license](https://img.shields.io/npm/l/macro-memory?color=2BD9C3) ![node](https://img.shields.io/badge/node-%E2%89%A524-0B1B2B) ![mcp](https://img.shields.io/badge/MCP-2025--06--18-3BAEF0) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2BD9C3)
 
-当前版本 **0.36.5**。每一版的改动、读数与回滚记在 [CHANGELOG](docs/CHANGELOG.md)。
+当前版本 **0.37.0**。每一版的改动、读数与回滚记在 [CHANGELOG](docs/CHANGELOG.md)。
 
 ![宏记忆](docs/images/hero.png)
 
@@ -170,7 +170,7 @@ npx -y macro-memory trust "/你的/项目目录"
 | 检索延迟 | **2.9 ms**（p50） | 1,200 条库，Windows 11 本机 |
 | 冷启动首问 | **3.2 s** | 真库 2,660 条，含建表 0.4 s |
 | 批量写入 | **29 ms / 2,000 条** | 事务包裹（逐条写入为 64 s） |
-| 自检规模 | **116 支 / 5,962 条断言** | `node tools/check-all.mjs` |
+| 自检规模 | **117 支 / 6,008 条断言** | `node tools/check-all.mjs` |
 
 LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分）：
 
@@ -201,7 +201,8 @@ LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分
 - **账本口径**：只有真走到「要不要带」那一步的轮次才算一次尝试——没有消息的回合不记行、不进分母、不进明细，面板另起一行单列（0.28.0 起）。
 - **降级**：模型缺失、依赖缺失、图损坏、库损坏都退回词法并说明原因，不抛错、不留半截状态。
 - **隐私**：其他 agent 的 `private` 条目不会进入检索候选池，`memory_read` 也读不到，回执会说明这是他人的 private 记忆。
-- **自证**：116 支探针、5,962 条可执行断言；每条判据都验证过「能被打红」，断言数下降即判红。
+- **出口脱敏**：记忆回执里「确认形态」的密钥（`sk-…` / `AKIA…` / `AIza…` / `ghp_…` / JWT / `Bearer …` / 连接串口令 / 私钥整块，共 14 类）在三档 `redactMode` 下打码，默认 `off`；`mark` 留前三位与 `[redacted:kind:tail4]` 指纹，`mask` 只留标签。只作用于**回执文本**——写库、导出、CLI 走原样，正文里已经落库的密钥它管不到。
+- **自证**：117 支探针、6,008 条可执行断言；每条判据都验证过「能被打红」，断言数下降即判红。
 
 ## 边界与口径
 
@@ -235,8 +236,8 @@ LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分
 
 | 项 | 当前 |
 | --- | --- |
-| 版本 | 0.36.5 |
-| 自证规模 | **116 支自检 / 5,962 条可执行断言** |
+| 版本 | 0.37.0 |
+| 自证规模 | **117 支自检 / 6,008 条可执行断言** |
 | 手册 | 1,280 字符 |
 | 工具 schema | 8 个，合计 15,662 B |
 | 检索 | 2.9 ms（p50，1,200 条库） |
@@ -244,14 +245,14 @@ LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分
 | 冷启动 | 3.2 s（真库 2,660 条）；建表 0.4 s；落盘索引默认关（`MEOW_INDEX_DISK=on` 开启） |
 | 每轮固定开销 | 约 0.4K token |
 | 对外检索口径 | 中文 hit@1 0.5069（纯词法）/ 0.5696（含语义召回），全量 1,531 题；英文 0.6500（200 题抽样，含重排） |
-| lib/client.js | 190,368 B，sha256 `CBDE145F…` |
+| lib/client.js | 234,497 B，sha256 `89F045D9…` |
 | 存储 | 本地 SQLite（每工作区一份）+ 可重建星图索引 + 自动快照 |
 | 许可 | MIT |
 
 ## 参与开发
 
 ```bash
-node tools/check-all.mjs      # 116 支自检，全绿才算改完
+node tools/check-all.mjs      # 117 支自检，全绿才算改完
 node tools/doctor.mjs         # 交付物体检：版本、字节数、图、市场索引
 node tools/check-market.mjs   # 市场索引能否被宿主接受
 ```

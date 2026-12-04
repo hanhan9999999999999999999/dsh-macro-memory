@@ -2793,6 +2793,43 @@
 
   $('#btn-lang')?.addEventListener('click', () => window.NebulaI18n?.toggle())
 
+  /* 主题三档：深 → 浅 → 跟随系统。
+     键名与取值集合必须和 index.html 头部那段首帧脚本一致（它先跑，负责不闪屏；
+     这里负责真正的切换与持久化）。跟随时不写死：系统偏好变了要跟着变，
+     所以挂一个 mq 监听，只在当前档是 auto 时重新落一次 data-theme。 */
+  const THEME_KEY = 'nebula.theme'
+  const THEME_LABEL = { dark: '深色', light: '浅色', auto: '跟随系统' }
+  const THEME_NEXT = { dark: 'light', light: 'auto', auto: 'dark' }
+  const themeMq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null
+  function themeRead() {
+    try {
+      const v = localStorage.getItem(THEME_KEY)
+      if (v === 'light' || v === 'dark' || v === 'auto') return v
+    } catch (_) { /* 无痕模式下读也会抛，退回默认 */ }
+    // 没存过值就以 HTML 上已有的 data-theme 为准：head 里的首帧脚本可能已经
+    // 按系统偏好落了 light，这里再硬写 dark 会把它当场推翻。
+    return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'
+  }
+  function themeApply(mode, remember) {
+    const light = mode === 'light' || (mode === 'auto' && !!(themeMq && themeMq.matches))
+    document.documentElement.setAttribute('data-theme', light ? 'light' : 'dark')
+    const btn = $('#btn-theme')
+    if (btn) {
+      const tip = '主题：' + THEME_LABEL[mode] + '（点击切换）'
+      btn.title = tip
+      btn.setAttribute('aria-label', tip)
+      btn.dataset.mode = mode
+    }
+    if (remember) {
+      try { localStorage.setItem(THEME_KEY, mode) } catch (_) { /* 存不了只影响下次打开 */ }
+    }
+  }
+  themeApply(themeRead(), false)
+  if (themeMq && themeMq.addEventListener) {
+    themeMq.addEventListener('change', () => { if (themeRead() === 'auto') themeApply('auto', false) })
+  }
+  $('#btn-theme')?.addEventListener('click', () => themeApply(THEME_NEXT[themeRead()] || 'light', true))
+
   // ---------------- 启动 ----------------
   /** 让星图避开左侧筛选面板与顶栏（窗口变了要重算）。 */
   function applyPadding() {

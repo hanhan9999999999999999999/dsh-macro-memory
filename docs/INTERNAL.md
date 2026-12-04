@@ -19736,4 +19736,74 @@ M60 踩了一个坑值得记：`TARGETS` 里 `vendor/meow-memory/lib/index.js` �
 
 **为什么这三条写在这里而不是 CHANGELOG。** 三条都不是「这一版修了什么」，是「每次发版都可能再踩一次」的流程坑；CHANGELOG 记录版本内容，INTERNAL 记录施工经验。前者是给用户看的，后者是给下一个动手的人看的。
 
+## 0.37.0 · 主题做完了 CSS，画布还在画自己的天
+
+**做了什么。** 星图界面第一次有白档：`:root` 整块重写成三层表面（`--canvas` 不透明 / `--panel-solid` 实心 / `--chrome` 唯一可透层）+ 四级文字 + 两级线 + 语义五档，旧变量名（`--bg` / `--line` / `--text` / `--text-faint` / `--shadow`）全部用 `var()` 链上去，所以 1,500 行既有 CSS 一行没改就跟着换了档；`html[data-theme='light']` 覆盖 21 个 token；顶栏加一个三态按钮 `dark → light → auto`（存储键 `nebula.theme`），`auto` 跟 `prefers-color-scheme`；`index.html` 的 `<head>` 里塞了一段同步脚本，在样式表之前把 `data-theme` 落好，防刷新闪白。`render.js` 改了四处取值：四档 alpha 的节点、衰减到 0.028 的边、白档 ×4 的边、以及两处随档切换的颜色。
+
+**然后截图一看，画布是黑的。**
+
+白档下顶栏确实变成了纸白、标题从渐变亮色退成墨黑、按钮也换成了深字浅底——CSS 那半边全对。可中间那块星图，一整块 `#04060c` 铺满，纹丝不动。
+
+根因在 `vendor/dsh-memory-nebula/lib/web/render.js:859-861`：
+
+```js
+ctx.clearRect(0, 0, state.w, state.h)
+ctx.fillStyle = '#04060c'
+ctx.fillRect(0, 0, state.w, state.h)
+```
+
+`#sky` 这个 canvas 是 `position: fixed; inset: 0`，它自己每帧铺一张不透明底。`body { background: var(--bg) }` 在它下面，改多少都看不见。
+
+**这不是漏改一处，是主题系统的一个结构性盲区**：主题变量只管 DOM，管不到 canvas 里那套自己画的坐标系。凡是「画布自绘背景」的界面——星图、看板、时间轴——都会碰见同一个坑，而它不报错、不变形、不崩，只是安静地不听主题的话。修法三行，但发现它需要一张截图。
+
+**同期第二个 bug 更隐蔽。** `app.js` 的 `themeRead()` 兜底是硬编码的 `return 'dark'`，而 `<head>` 的首帧脚本只在**有存储值**时才改 `data-theme`。于是「HTML 默认写 light、用户没存过偏好」这条路上，head 脚本把 `light` 落好，`app.js` 启动时 `themeApply(themeRead(), false)` 又把它当场推翻成 `dark`。**两处都决定默认值，等于没有默认值。** 改成兜底读现有属性：
+
+```js
+return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'
+```
+
+**第三个是配色盲区，不修就是「有白档但看不见」。** 星点是 `rgba(190,215,245, a)`——浅蓝点在 `#f4f1ea` 纸底上等于没有；白档换成 `rgba(92, 106, 124, a * 0.55)`，像纸纤维。`#boot` 错误卡自带 `rgba(4,7,13,.66)` 深底（本意是压在亮星云上不糊），白档里它就是浅色界面正中的一块黑，连同里面深底浅字的「重试 / 复制诊断」一起，六条覆盖规则收掉。
+
+**读数。** `style.css` 60,150 → **68,243 B**（新 token 34 个 + 白档 21 个 + 六条补丁；超出方案 §8.2 的 66 KB 软预算 659 B，已决定接受——预算是我自己定的整洁线，不是判据）；`app.js` 172,684 → **174,704 B**；`render.js` 77,356 → **79,263 B**；`index.html` 12,340 → **13,577 B**。验证：`probe-nebula` **51/51**、`probe-client-ui` **ALL PASS**、`doctor` **ALL PASS**、全量 `check-all` **116/116 通过（5,962 条断言与基线一致，309.3s）**。
+
+**教训：判据全绿只能证明「代码里有这些东西」，证明不了「人看得见」。** `probe-nebula` 那 51 条把纯函数、字面量、接线位置都钉死了，没有一条能发现「画布是黑的」——它们查的是 `space3d.js` 的导出与 `app.js` 的字符串，而画布颜色根本不在任何一条判据的射程里。headless 截图三分钟就发现了。**能截图的界面，改完就该截图**，这比再加十条断言便宜。
+
+**顺手记下截图方法（本机实测可用，下次别再摸）。**
+
+```
+C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
+  --headless=new --disable-gpu --no-sandbox
+  --user-data-dir=E:\Temp\edge-shot-prof-<每次换新的>
+  --hide-scrollbars --window-size=1600,1000
+  --virtual-time-budget=5000 --screenshot=<out.png> file:///<path>
+```
+
+三个坑：①**`--user-data-dir` 必须每次新建**，复用旧 profile 会静默不出图（exit 0、无报错、无文件）；②URL 里的空格要写成 `%20`；③Edge 的 headless 打印完 `N bytes written` 之后**不会自己退出**，前台跑会一直挂着——用 `execFileSync` 带 `timeout`，或者干脆后台跑完再 kill。本机**没有** `chrome.exe`。
+
+白档要截出来，得让 `data-theme="light"` 先落到 HTML 上：把 `index.html` 复制成同目录的 `_shot-light.html`、把默认 `dark` 替换成 `light`、截完在 `finally` 里删掉副本。**别直接改仓库文件截图**——临时文件留在 `vendor/` 里会被 `make-vendor-manifest.mjs` 记进账本。
+
+**边界。** 引擎、检索、注入、融合一个字节没动；`space3d.js` 一行没动（`probe-nebula` 的沙箱边界与 `NS.*` 导出原样）；12 条中文界面字面量（`单条正文基准上限` 那一串）与四条标签（`宏记忆` / `宏记忆 · 星图`）全部在位；`vendor/meow-memory/lib/client.js` 零改动，设置页新增的 12 个字段全部走 `tools/patch-settings-fields.mjs` 的构建期补丁（这样上游 meow-memory 升级时不会把字段带走）。
+## 0.37.0（二）· 出口脱敏：14 条正则好写，难的是「谁忘了接线」
+
+**问题不在正则，在出口的独占性。** 八支宏工具 + 星图三支工具的回执全部从 `lib/macro/bridge.js` 的 `call()` 这一个函数出去——这是仓库里唯一的收口点，也是唯一能保证「每条回执都被过一遍」的位置。方案 `docs/PLAN-SECURITY.md` §4.2 早就把 L1 画在这儿，一直没落。这一轮落地，配 36 条判据。
+
+**一、规则表：14 条，按「误报代价」而不是「覆盖广度」挑。** `lib/macro/redact.js` 导出 `REDACT_MODES = ['off', 'mark', 'mask']`、`REDACT_TOOLS`、`REDACT_RULE_COUNT = 14`、`redactText(input, { mode })`、`maybeRedact(name, text, mode)`。覆盖 openai（`sk-…`）、anthropic（`sk-ant-…`）、aws（`AKIA…` / `aws_secret_access_key=`）、github（`ghp_/gho_/ghu_/ghs_/ghr_`）、stripe（`sk_live_/rk_live_`）、slack（`xox[baprs]-`）、google（`AIza…`）、hf（`hf_…`）、jwt（`eyJ.a.b`）、dburl（`scheme://user:pass@host`）、bearer（`Authorization: Bearer …`）、azure（`AccountKey=…`）、private-key（整块 `-----BEGIN … PRIVATE KEY-----`）、通用 `password=` 式赋值。
+
+**两条规则的长度判据是被实测改出来的**，不是拍的：google 原来写 `{35}`（真 key 长度），但样本是 36 位，`hits = 0`——`AIza` 这个前缀本身已经足够独特，放宽成 `{35,40}` 不增加误报，收紧反而漏；jwt 第三段原写 `{10,}`，样本签名段只有 6 位，改成 `{4,}`——头两段 `eyJ` + base64url 的形态已经足够独特，签名段长度不是判据。
+
+**顺序也是判据。** jwt(9) 必须排在 bearer(11) 之前：`Authorization: Bearer eyJ…` 先被 bearer 吃掉就只剩一个 `[redacted:bearer]`，jwt 规则再也看不见它。先跑的都是「更具体的形态」，后跑的才是「更宽的外壳」。同理 `group` 类规则（dburl / bearer / azure / aws-secret）只换内嵌那一段——把整串吃掉会把 `Authorization: Bearer` 这个小标题也抹了，回执读起来像缺字；`tail: false` 的规则则连尾部一起吞（私钥块、`aws_secret_access_key=` 之后的值），因为那种形态没有「可留的壳」。
+
+**打码形态是给人和给模型看的两件事。** `mark` 留前 3 位 + `[redacted:openai:6789]`（规则名 + 原串指纹后四位），`mask` 全去只留标签。留指纹是因为用户会问「这条是不是我上个月那把 key」——全抹掉就答不上；不留原串是因为留了就等于没脱敏。
+
+**二、真正的判据是「谁忘了接线」，不是「正则准不准」。** `tools/probe-redact.mjs` 36 条：R1–R13 规则命中（含 12 条附录 A 密文与 8 条对照），R14–R16 三档行为，R17 幂等，R18–R31 语料的阴性对照，R32–R33b 是**源码正则**——要求 `bridge.js` 里同时出现 `from './redact.js'`、`maybeRedact(`、`options.redactMode` 三个字样，且 `maybeRedact(` 只许出现一次（收口只有一处）；「哪些工具脱敏」的判断落在 `redact.js` 的 `REDACT_TOOLS.has(name)` 里，bridge 不再自带名单（自带就等于两份名单，迟早漂移）。R34 拿本仓 `lib/macro` 十个文件当语料（150,500 字符）跑一遍，`hits = 0`。R35 从 `bridge.js` 正则抓出 `CONTENT_TOOLS = new Set([...])` 的成员，断言**每一个都在 `REDACT_TOOLS` 里**——新增一支内容工具而忘了登记，出口就会静默绕过脱敏，而这种漏在运行时一声不响（脱敏是加法，不加也「照常工作」）。这条不能反过来让 `redact.js` import `bridge.js`，会成环，所以只能读源码。
+
+接线本身三行：`const raw = decorate(rendered)`，`const text = REDACT_TOOLS.has(name) ? maybeRedact(name, raw, redactMode).text : raw`。`redactMode` 从 `createBridge(options)` 传进来，默认 `off`——**默认关不是保守，是因为它会改用户原文在回执里的样子**，而绝大多数本地记忆库的正文里没有密钥。
+
+**三、配置三处，漏一处就静默失效。** `lib/index.js` 的 `MACRO_DEFAULTS` 加 `redactMode: 'off'`，`MACRO_KEYS` 加 `'redactMode'`（漏了会被宿主 strip 剃掉，值永远是默认），`Config` 加 `redactMode: z.string().default(… )`（用 `string` 不用 `enum`，理由同 `multiQuery`：老配置里写了怪值不许把插件启不起来）。设置页四处：`NEW_FIELDS` 加一个 `select`，三语词典各 +4 条（label / hint / `settings.opt.mark` / `settings.opt.mask`），`DEFAULTS_BLOCK` 与 `BASE_BLOCK` 各补一行。`tools/probe-settings.mjs` 加 S7 三条（默认 `off` / 根键 `mask` 生效 / 旧嵌套 `macro: { redactMode }` 生效）→ **34/34**。
+
+**四、读数。** `lib/macro/redact.js` 新建；`lib/macro/bridge.js` 加一行 import 与一行出口（收口只有一处调用）；`lib/index.js` 三处配置 + `createBridge` 传 `redactMode: () => macroCfg.redactMode`（读时求值——bridge 只建一次，改设置不该要求重挂子插件）；`tools/patch-settings-fields.mjs` 四处；`lib/client.js` 232,862 → **234,497 B**，sha256 `89F045D9FC476672F869AB11BC469B21426067DCF9134C9EA47407D565CC4E4B`；`README.md` 的读数行同步；`tools/probe-redact.mjs` **36/36**、`probe-settings` **34/34**、`check-client-bundle` ALL PASS、`probe-client-ui` ALL PASS。两棵安装树同步 8 个文件（`sync-security.cjs`，备份在 `D:\备份\20261204-182700-sync-security\`），`doctor` 结果 PASS。
+
+**五、L3 ACL：两条命令，顺序就是全部。** 实测两个数据目录的 DACL 都含 `NT AUTHORITY\Authenticated Users:(I)(M)`（本机任何已登录账户可改）与 `BUILTIN\Users:(I)(RX)`（可读）。`tools/harden-acl.mjs` 默认 dry-run（只打印当前 DACL 与将执行的命令），`--apply` 才动手，且先 `/save` 一份 ACL 到 `D:\备份\acl\`——**备份不能放在被硬化的树里**，否则同一批命令会把备份也改掉。然后按顺序两条：`icacls "<dir>" /grant:r "Administrator:(OI)(CI)F" "SYSTEM:(OI)(CI)F" /T` → `icacls "<dir>" /inheritance:r`。反例（`/inheritance:r` 在前，或与 `/grant` 合成一条）会把子文件 DACL 清空，连 Administrator 都写不进去。硬化后两个目录都只剩 `NT AUTHORITY\SYSTEM:(OI)(CI)(F)` 与 `<机器名>\Administrator:(OI)(CI)(F)`，写入自检 OK（建一个临时文件再删）。回滚：`icacls "<dir>" /restore "D:\备份\acl\<文件名>.txt"`；动手前另存的两份库在 `D:\备份\20261204-184100-acl-l3\`（`memory.db` 4,419,584 B / `nebula.db` 3,932,160 B）。**它挡的是别的账户，不是本机的 agent**——DSH 沙箱用受限令牌，只限制写，读访问仍走普通令牌（§1.1），同用户进程照样读到明文。
+
+**边界。** 引擎、检索、注入、融合一个字节没动；脱敏只作用于**回执文本**，写入、存储、导出、CLI 全走原样——它是 L1，不是 L0。它挡不住的六类这里说清：①用户写进正文时就已经是裸密钥（那是 L0 的活，本轮没做）；②`export` 与 CLI 直接读库；③超过 40 位的 google key；④base64 套娃里的密钥；⑤自然语言描述的口令（「我的密码是生日加 520」）；⑥被截断成半截的私钥。**一条会漏的规则写在文档里比写在代码里便宜**，所以这段不删。
 

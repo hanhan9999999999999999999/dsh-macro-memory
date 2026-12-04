@@ -800,11 +800,15 @@
     // ---------------- 绘制 ----------------
     function drawStars() {
       const t = performance.now() / 1000
+      // 浅底上的浅蓝点等于没有，换成一层压得很淡的墨点，像纸上的纤维
+      const lightStars = document.documentElement.dataset.theme === 'light'
       for (const s of state.stars) {
         const px = (s.x + state.cam.x * -0.012 * s.p) % state.w
         const py = (s.y + state.cam.y * -0.012 * s.p) % state.h
         const a = s.a * (0.72 + 0.28 * Math.sin(t * 0.7 + s.tw))
-        ctx.fillStyle = `rgba(190,215,245,${a})`
+        ctx.fillStyle = lightStars
+          ? `rgba(92, 106, 124, ${a * 0.55})`
+          : `rgba(190,215,245,${a})`
         ctx.beginPath()
         ctx.arc(px < 0 ? px + state.w : px, py < 0 ? py + state.h : py, s.r, 0, 6.2832)
         ctx.fill()
@@ -857,7 +861,9 @@
     function drawInner() {
       const k = state.cam.k
       ctx.clearRect(0, 0, state.w, state.h)
-      ctx.fillStyle = '#04060c'
+      // 画布自己铺底，把 body 的背景整个盖住 —— 白档必须在这里一起换，
+      // 否则浅色界面里会嵌一块黑，比不做白档还难看。
+      ctx.fillStyle = document.documentElement.dataset.theme === 'light' ? '#f4f1ea' : '#04060c'
       ctx.fillRect(0, 0, state.w, state.h)
 
       drawStars()
@@ -1012,6 +1018,9 @@
         const cand = state.drag && state.drag.type === 'node' ? null : visibleEdgeIndices(viewRect(220))
         const candN = cand ? cand.length : state.edges.length
         state.cull = { edges: state.edges.length, considered: candN, mode: 'edges', full: !cand }
+        // 浅色画布上，同一条 rgba 边的对比度只有深底的四分之一左右——不放大，
+        // 白档打开就是「有节点、没结构」。每帧读一次 dataset，别塞进几万次的循环里。
+        const lightEdges = document.documentElement.dataset.theme === 'light'
         for (let ci = 0; ci < candN; ci++) {
           const e = cand ? state.edges[cand[ci]] : state.edges[ci]
           if (!visibleEdge(e)) continue
@@ -1031,13 +1040,16 @@
           if (ax < -200 || ay < -200 || bx < -200 || by < -200) continue
           if (ax > state.w + 200 || bx > state.w + 200) continue
           let alpha = 0.1 + 0.32 * (e.w || 0.4)
-          if (hset) alpha = hset.has(e.a) && hset.has(e.b) ? 0.12 + 0.5 * (e.w || 0.4) : 0.28
+          // 有命中集时，边分两类：两端都命中的留下（按强度再亮一档），其余几乎掐掉。
+          // 原来是 0.28——比常态边还亮，等于「压暗」压了个寂寞，焦点反而被无关连接糊住。
+          if (hset) alpha = hset.has(e.a) && hset.has(e.b) ? 0.12 + 0.5 * (e.w || 0.4) : 0.028
           if (e.dim) alpha *= 0.4
           // 万条图的边是主要亮度来源：几万条半透明线叠在一起会变成一整片白。
           if (state.nodes.length > 3000) alpha *= 0.16
           alpha *= Math.min(1, (rMin - 0.85) / 0.15)
+          if (lightEdges) alpha = Math.min(0.85, alpha * 4)
           const col = TYPE_COLOR[e.t] || '#8fb8d8'
-          const q = Math.round(Math.min(0.72, alpha) * 50) / 50
+          const q = Math.round(Math.min(lightEdges ? 0.9 : 0.72, alpha) * 50) / 50
           edgePath(col + '|' + q, ax, ay, bx, by)
         }
         state.edgeCache = { key: edgeKey, buckets: edgeBuckets }
@@ -1073,7 +1085,9 @@
           ctx.fillStyle = rgba(a.color, 0.95)
           ctx.fillText(String(a.n), a.cx, a.cy + fs * 0.36)
           ctx.font = `500 ${Math.round(fs * 0.82)}px system-ui, "Noto Sans SC", sans-serif`
-          ctx.fillStyle = 'rgba(214, 232, 248, 0.82)'
+          ctx.fillStyle = document.documentElement.dataset.theme === 'light'
+            ? 'rgba(58, 70, 86, 0.9)'   // 浅底上的浅青等于隐形，换成能读的深灰
+            : 'rgba(214, 232, 248, 0.82)'
           ctx.fillText(String(a.title || '').slice(0, 18), a.cx, a.cy + a.rad * 0.62 + fs + 4)
           ctx.textAlign = 'left'
         }
@@ -1130,7 +1144,10 @@
         // 万条图：一万个光点叠在一起会把整片烧成白色。按密度压低单点亮度，
         // 让「一团」看起来是颗粒，而不是一块发光的墙。
         const dense = state.nodes.length > 3000 ? 0.085 : 1
-        const intensity = (dim ? 0.62 : isSel || isHl ? 1 : nearHl ? 0.9 : 0.82) * rev * (0.72 + 0.28 * Math.min(1, k)) * dense
+        // 四档不透明度：命中 1.0 / 一跳 0.45 / 其余 0.14；没有命中集时普通点仍是 0.82。
+        // 原来这里是 0.62（压暗）/ 1 / 0.9（一跳）/ 0.82（常态）——「压暗」和「一跳」之间
+        // 只差 0.28，四千个点时看不出焦点在哪。三级衰减要一眼能分出来，中间必须留大空档。
+        const intensity = (dim ? 0.14 : isSel || isHl ? 1 : nearHl ? 0.45 : 0.82) * rev * (0.72 + 0.28 * Math.min(1, k)) * dense
         // 光晕别随 k 无限放大：拉远时一堆光晕叠起来会把整片烧成白的
         const glow = r * (1.35 + 1.65 * Math.min(1, k)) * (isSel || isHl ? 1.5 : nearHl ? 1.25 : 1) * (state.nodes.length > 3000 ? 0.62 : 1)
         // 光点贴图缓存：同一层级色的发光小球只画一次，之后全是 drawImage
