@@ -43,7 +43,7 @@ jobs:
           - os: macos-15-intel
             target: mac-x64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -71,7 +71,7 @@ jobs:
     name: 发版（两个 npm 包 + 所有平台的二进制）
     needs: [test, binaries]
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     environment: npm
     steps:
       - uses: actions/checkout@v4

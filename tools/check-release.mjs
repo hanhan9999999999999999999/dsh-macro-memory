@@ -9,6 +9,11 @@
  *   node tools/check-release.mjs                # 本地 + 网络，八条全查
  *   node tools/check-release.mjs --offline      # 只查本地能查的（tag 在不在、formula 自洽）
  *   node tools/check-release.mjs --tgz <目录>    # 额外比对本地 tgz 的 SHA1 与 registry dist.shasum
+ *   node tools/check-release.mjs --skip-tag      # 跳过 tag 两条（CI 的 checkout 不带 tag）
+ *
+ * --skip-tag 存在的理由：probe-tools 的烟雾测试会在 CI 里跑这支，而 actions/checkout
+ * 默认不取 tag，两条 tag 判据在那里必然红——红得没有信息量，还会把真问题埋掉。
+ * 它只跳过 tag，不动别的判据；工程机上仍然默认全查。
  *
  * 判据只读不写：它不改 tag、不改 formula、不发包。
  */
@@ -20,6 +25,7 @@ import { root } from './_root.mjs';
 
 const argv = process.argv.slice(2);
 const offline = argv.includes('--offline');
+const skipTag = argv.includes('--skip-tag');
 const tgzDir = argv.includes('--tgz') ? argv[argv.indexOf('--tgz') + 1] : null;
 
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
@@ -49,11 +55,13 @@ else bad('package.json 与 lib/index.js 版本一致', `${version} vs ${libVersi
 const historical = version !== pkg.version;
 const tag = `v${version}`;
 const localTag = git('tag -l ' + tag);
-if (localTag === tag) ok('本地有 tag', tag);
+if (skipTag) skip('本地有 tag', '--skip-tag（CI 的 checkout 不带 tag）');
+else if (localTag === tag) ok('本地有 tag', tag);
 else bad('本地有 tag', `缺 ${tag}（git tag -a ${tag} -m "…"）`);
 
 // L3 远端 tag：本地有、远端没有是最容易漏的一步
-if (offline) skip('远端有 tag', '--offline');
+if (skipTag) skip('远端有 tag', '--skip-tag（CI 的 checkout 不带 tag）');
+else if (offline) skip('远端有 tag', '--offline');
 else {
   const remote = git(`ls-remote --tags origin refs/tags/${tag}`);
   if (remote.includes(`refs/tags/${tag}`)) ok('远端有 tag', tag);

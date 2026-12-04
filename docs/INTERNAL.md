@@ -19830,3 +19830,7 @@ C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 **五、判据里最贵的那条是 R40。** 只验「回执里出现了入库检测」很容易，也很容易在下次重构里悄悄变成「帮用户打码了」——那才是真破坏。R40 用假 flow 跑完整 `execute`，同时断言两件事：发给宿主 `memory_remember` 的 `content` 与用户原文**逐字节相同**，回执里出现「第 2 行」。R39 则读源码确认两条写路都真接上了（只挂一处等于没挂）。`probe-redact` 因此从 36 条涨到 44 条，断言账本 6,008 → 6,016。
 
 **六、还没做的三条路。** `vendor` 的 `versionSplitUpdate`、`insertMany`，以及 `portability.js` 的 `importJsonl`——导出一份带密钥的旧库再导回，这一版不会报。识别也只看形态：自然语言口令、base64 套娃、被截断的私钥照旧漏；库里已有的旧密钥这一版管不到。**一条会漏的规则写在文档里，比假装它在代码里便宜。**
+
+**七、一支能自己红在 CI 里的体检，等于没有体检。** 0.38.0 的 tag 推上去之后，CI 三平台全红在 `不需要宿主的那批自检`——根因不在代码，在 `probe-tools` 的烟雾测试：它会跑 `tools/check-release.mjs --offline`，而这支的 L2 判据要求「本地有 `v<version>` tag」，`actions/checkout` 默认不取 tag，于是三平台各红一次，信息量为零，还把 mac-arm64 那台真问题埋在后面。修法是给体检加 `--skip-tag`（只跳过 tag 两条，其余照查，跳过原因写在输出里），烟雾测试改用它；工程机上仍然默认全查。**判据要分清「环境没有」与「东西是坏的」——分不清就会训练所有人忽略红灯。**
+
+**八、二进制 job 的 30 分钟不够。** `release.yml` 的 `binaries` 与 `publish` 两个 job 原来都是 `timeout-minutes: 30`；0.38.0 的 mac-arm64 在「打本平台的单文件二进制」这一步被取消，`publish` 直接 skipped，Release 一个资产都没产。现在两处都是 45。这类超时**不是失败是取消**，日志里看不到红叉，只有 `completed / cancelled`——发版后必须看 `publish` 是不是真的跑了，而不是看整条 run 的结论。
