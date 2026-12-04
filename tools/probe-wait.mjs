@@ -82,6 +82,37 @@ ok('W3 注册同名工具后立刻拿得到', () => {
   must(got && got.vendor === 'nebula', 'bridge 里应有刚注册的 nebula_recall')
 })
 
+// ── W6 · 第四槽给字符串 = 说法，不是毫秒 ─────────────────────────────────
+// 实测语义：defs 里 24 处都写成 `flow.tryCall(tool, payload, exec, '星图检索')`。
+// 老 bridge 把 '星图检索' 当毫秒：Number.isFinite 判否 → 等满默认 30s，label 也丢了。
+const w6 = await (async () => {
+  bridge.captureTool('nebula', {
+    name: 'nebula_bridge',
+    execute: () => {
+      throw new Error('boom')
+    },
+  })
+  const t = now()
+  const r = await bridge.tryCall('nebula_bridge', {}, undefined, '星图补充')
+  return { r, spent: now() - t }
+})()
+ok('W6 第四槽的字符串当说法用，不拖成长等待', () => {
+  must(w6.spent < 1000, `不该等（实测 ${w6.spent}ms，老写法会等满 30s）`)
+  must(/星图补充未完成/.test(w6.r.text), `报错该用调用方给的说法：${JSON.stringify(w6.r.text)}`)
+  must(!/nebula_bridge未完成/.test(w6.r.text), '不该退回工具内部名')
+})
+
+// ── W7 · 第四槽给数字仍是毫秒 ───────────────────────────────────────────
+const w7 = await (async () => {
+  const t = now()
+  const r = await bridge.tryCall('nebula_stats', { ids: [] }, undefined, 150)
+  return { r, spent: now() - t }
+})()
+ok('W7 第四槽的数字仍按毫秒等', () => {
+  must(w7.spent >= 120, `应等过 150ms（实测 ${w7.spent}ms）`)
+  must(/nebula_stats未完成/.test(w7.r.text), `没给说法时退回工具名：${JSON.stringify(w7.r.text)}`)
+})
+
 // ── W4 / W5 · 端到端：没有星图的引擎，检索不许等 30 秒 ───────────────────
 const home = mkdtempSync(join(tmpdir(), 'macro-wait-home-'))
 const store = join(home, 'storages')
