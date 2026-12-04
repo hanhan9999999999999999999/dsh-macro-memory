@@ -19726,4 +19726,14 @@ M60 踩了一个坑值得记：`TARGETS` 里 `vendor/meow-memory/lib/index.js` �
 
 这一条与上面那条同源：**注释替代码担保，判据才替代码担保。** `release-check 会核对` 这种句子在仓库里应该被当成红旗——凡写「别的地方会检查」，要么给出那个检查的路径，要么就别写。顺带记下当时的发现路径：`grep -r 'APP_VERSION' tools/ lib/ .github/` 全空，`grep -r 'release-check' .` 也全空——两个 0 秒成本的搜索就能戳破一句持续了五个版本的话。
 
+**发版时踩到的三件事（下次发版前重读这一节）。**
+
+1. **`bump-version` 不动 formula 的 sha256。** `node tools/bump-version.mjs 0.36.5 --apply` 只改 `packaging/homebrew/macro-memory.rb:17` 的 `version "0.36.5"`，四个 `sha256` 原地不动——于是 formula 变成「版本号 0.36.5、哈希 0.36.4」。`tools/probe-homebrew.mjs` 全绿：H2 只查「四个平台块都有 url 与 sha256」，H3 只查「version 等于根 package.json」，没有一条查得出哈希属于哪一版（离线也查不出）。此时 `brew install` 会下 0.36.5 的包、校验 0.36.4 的哈希、必然失败。**正确顺序**：bump → push tag → 等 Release 四支二进制 → 下载 Release 的 `SHA256SUMS.txt` → `node tools/gen-formula.mjs --apply --sums <dir>` → 提交。0.36.5 就是漏了这一步、事后补的（`6efb798`）。自证办法：本地四个 sha 与 Release 的 `SHA256SUMS.txt` 逐字比。
+
+2. **npm 的 staged 窗口让「发布成功」看起来像成功。** `npm publish <tgz>` 返回 exit=0、打印 `+ macro-memory@0.36.5`，但 `https://registry.npmjs.org/macro-memory/0.36.5` 仍是 **404**，持续约四分钟；这期间重发报 `E409 Conflict · Cannot publish over previously staged version "0.36.5"`。这是 npm 11 的 staged publishing，`npm stage` 子命令要 11.15.0 才有（本机 11.13.0，只能用 `npx npm@11.15.0 stage list` 看，而它此时返回 `No staged packages found`——staged 记录与 `stage list` 的口径并不一致）。窗口过后自动转正，**不需要人工批**，也不需要 2FA。**判据**：不能只看 publish 的退出码，要回查精确版本 URL 的 HTTP 码。0.36.5 两个包最终都是 `HTTP=200 / latest=0.36.5`。
+
+3. **`release.yml` 的 publish 步骤会静默跳过。** `.github/workflows/release.yml:101-111`：`NPM_TOKEN` 为空时打印「没有 NPM_TOKEN：这次不发 npm，只出二进制。」然后 `exit 0`——job 照样 `success`。所以「release job 全绿」不等于「包发了」。另有盲点：`actions/jobs/{id}/logs` 要 admin 权限才读得到（本机 token 是 `gho_`，返回 `403 Must have admin rights to Repository`），从外部根本看不出那一步走的是真发布还是跳过。**可靠做法**是发完之后直接查 registry 的精确版本，别信 job 结论。0.36.5 的两个包是本地用 `~/.npmrc` 的 token 发的。
+
+**为什么这三条写在这里而不是 CHANGELOG。** 三条都不是「这一版修了什么」，是「每次发版都可能再踩一次」的流程坑；CHANGELOG 记录版本内容，INTERNAL 记录施工经验。前者是给用户看的，后者是给下一个动手的人看的。
+
 
