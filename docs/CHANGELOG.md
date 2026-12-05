@@ -3,6 +3,18 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.48.0 修复** · 常驻注入与整理账也不再带出别人的 private
+>
+> **一、0.47.0 还剩两条不经过工具入口的读路径。** `preStepInject` 拿到的是宿主给的 `agent`，不是工具调用的 `exec`，所以 `exec.visibility` 在这里根本不存在；首轮快照、每轮命中注入、压缩后的项目段/本会话写入段三条路都直接读库拼文本。`memory_dream` 另一头读的是 `dream_log`：行里没有 owner/scope，只有摘要、备注和 `changes` JSON，配对明细里还存着两条记忆的短 id。0.47.0 的 hidden 闸装在工具出口，这两条路一条都没经过它——别人的 private 正文可以从常驻注入整段搬进当前 agent 的上下文，也可以用短 id 出现在整理面板里。
+>
+> **二、做法：在引擎里留一个「按 agent 算 hidden」的注入口，三条注入路径共用。** `vendor/meow-memory/lib/index.js` 新增 `setInjectionHiddenProvider(fn)` / `injectionHiddenOf(agent)`；`preStepInject` 每次先 `registerLiveAgent(agent)`，再按当前 agent 算一次 hidden，重放、首轮快照、命中注入都带着同一份账走。`buildInjectionBody` 对 `soul` / `user` / 全局 `rules` 逐条过滤，项目名也改成从可见条目重新聚合（有 hidden 时不再走 `listProjectNames()`）；`buildHitInjection` 在候选阶段就剔掉 private，不让它占 topK 或 `seen`；`buildWrittenSection` 跳过 hidden id。`lib/index.js` 在 `mountEngine` 前注册 provider：`visibilityFor({ agent }, meowDirReader)?.visibility?.hidden ?? null`——认不出 agent 或库读不出来时返回 `null`，注入按旧行为放行；可见性只做减法，不能因为一次读库失败把记忆变成全看不见。
+>
+> **三、dream 账本按行过滤，读口口径一起对齐。** `dreamHiddenSql()` 用 `instr(summary, ?)` / `instr(note, ?)` 加 `json_tree` 扫 `changes` 里的短 id，`dreamRowHidden()` 给单行做同样的前缀判断。`recentDreamsPage` / `dreamCountOf` / `dreamProjects` / `dreamRankOf` 都多一个 `hidden` 参数：分页、总数、项目分布、第几近全部按可见行算，不会出现「列表少了但总数没少」或「编号跳号」。模块级 `readDreamLedger` / `readDreamProjects` / `readDreamRecord` / `readDreamRecordByRef` / `readDreamRecords` 逐层透传；按引用撞上 private 行时返回 `missing: "hidden"`，面板直说「这条是别人的 private，不展开」，不伪装成「账本里没有」。`lib/macro/dreamledger.js` 的 `readDreamPanel` 把 hidden 传给所有分支，项目分布、配对块、第几近/引用两条展开路和 `allTotal` 用同一把尺子；`memory_admin({action:"dream"})` 从 `exec.visibility.hidden` 取账。
+>
+> **四、判据。** `tools/probe-share.mjs` 新增 S30–S35 六条：首轮快照（private 人格条不出现、自己仍看得到）、命中注入（private 不进候选、可见条照常）、压缩重放（项目段和本会话写入段都不带 private）、dream 列表/分页/两种展开（引用 private 行明确 `hidden`）、`memory_admin dream` 的真实入口、以及 provider 的源码接线。修改前 S30–S35 全红（首跑 42 PASS / 6 FAIL），夹具改为 `db.insert` 显式 id 后逐条转绿，最终 **48 PASS / 0 FAIL**。`verify.mjs` 里 18 条按旧签名写的 dream 源码断言同步到含 `hidden` 的新签名；全量 **119 支 / 6,078 条断言 ALL PASS**。`tools/probe-core.mjs` 30/30、`tools/probe-fusion.mjs` ALL PASS。
+>
+> **五、边界。** 这仍不是权限系统：hidden 来自宿主/工作区的归属账本，认不出 agent 时注入按旧行为放行；`nebula_stats` 的全图节点/连接/工作区/会话总数仍是整图口径（含 private），回执已写明。过滤只保证「不主动带出」，不承诺防住能直接读 SQLite 文件的进程。
+
 > **0.47.0 修复** · DSH 桌面端第一次真正接上 private 归属
 >
 > **一、问题不是又一个出口，是整条链路在桌面端不存在。** 0.45.0 和 0.46.0 把 `memory_project`、`why`、星图七个出口都装上了 hidden 闸，但它们都假设 `exec.visibility` 已经由 core 的 `makeExec` 算好。DSH 插件入口 `lib/index.js` 是直接 `ctx.tools.register`，从来不经过 `lib/core/engine.js`；桌面端每次工具调用的第二个参数里根本没有 `exec.visibility`。于是 0.45/0.46 的过滤在 DSH 里一次都没生效。更底层的一半是写入：DSH 的 `memory_remember` 也没有走 core 的 `recordOwnership`，`mem_owner` 表里没有新条目的 owner/scope。实测本机库的 `mem_owner` 是空的，`scope: "private"` 在桌面端等于没写。

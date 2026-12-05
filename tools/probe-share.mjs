@@ -369,6 +369,115 @@ check(
   )
 }
 
+// ── S30–S35 注入 / dream 也不能绕过 private ───────────────────
+// 0.47 只把工具读侧接上了 hidden；常驻注入和 dream 账本是引擎自己查库、自己拼文本，
+// 不经过 withVisibility。这里用同一份临时库和真实归属账把两条侧门钉死。
+{
+  const { visibilityFor } = await mod('lib/macro/visibility.js')
+  const execB = { agent: { id: 'claude', session: { header: { cwd: ws } } } }
+  const execA = { agent: { id: 'codex', session: { header: { cwd: ws } } } }
+
+  // 走 db.insert 而不是裸 INSERT：id 必须用引擎真正落库的那个（0.48 首版夹具
+  // 固定 id 没落库，hidden 集合和真实行对不上，private 就漏出来了）。
+  const idPrivInj = `0mprvinj-${'a'.repeat(26)}`
+  const idVisInj = `0mvisinj-${'b'.repeat(26)}`
+  const idVisWritten = `0mwrvinj-${'c'.repeat(26)}`
+  const privInj = db.insert({
+    id: idPrivInj,
+    level: 'fact',
+    content: '注入私有炮台词：只有 codex 自己该看见。',
+    importance: 3,
+    keywords: ['注入私有炮台词'],
+    project: 'share',
+    source_session: 'sess-reinj-b',
+  })
+  const visInj = db.insert({
+    id: idVisInj,
+    level: 'fact',
+    content: '注入可见炮台词：所有 agent 都该看见。',
+    importance: 3,
+    keywords: ['注入可见炮台词'],
+    project: 'share',
+  })
+  const visWritten = db.insert({
+    id: idVisWritten,
+    level: 'fact',
+    content: '重放可见炮台词：这个会话自己写的那条。',
+    importance: 3,
+    keywords: ['重放可见炮台词'],
+    project: 'share',
+    source_session: 'sess-reinj-b',
+  })
+  store.record(idPrivInj, { owner: 'codex', scope: 'private', level: 'fact' })
+  store.record(idVisInj, { owner: 'codex', scope: 'workspace', level: 'fact' })
+  store.record(idVisWritten, { owner: 'codex', scope: 'workspace', level: 'fact' })
+  // hidden 必须在写归属之后再算：0.48 首版把这两行放在夹具前面，集合里根本没有新 id。
+  const hiddenB = visibilityFor(execB, () => '.dsh-meow')?.visibility?.hidden ?? null
+  const hiddenA = visibilityFor(execA, () => '.dsh-meow')?.visibility?.hidden ?? null
+
+  const injB = Meow.buildInjection(db, ws, 'sess-inj-b', '注入私有炮台词', { hidden: hiddenB }, '.dsh-meow')
+  const injA = Meow.buildInjection(db, ws, 'sess-inj-a', '注入私有炮台词', { hidden: hiddenA }, '.dsh-meow')
+  check(
+    'S30 首轮快照按 hidden 过滤：别人的 private 人格条不出现，自己仍看得到',
+    !!injB && !injB.text.includes('人格层的私事') && !injB.injectedIds.includes(idSoul) && !!injA && injA.text.includes('人格层的私事'),
+    (injB?.text ?? '').split('\n').slice(0, 2).join(' | ').slice(0, 150),
+  )
+
+  Meow.setCurrentProject(ws, 'sess-hit-b', 'share', '.dsh-meow')
+  Meow.setCurrentProject(ws, 'sess-hit-a', 'share', '.dsh-meow')
+  const hitOpts = { hitTopK: 5, injectFloor: 0, injectQuestionFloor: 0, injectSessionBudget: 0, injectMaxChars: 0 }
+  const hitB = Meow.buildHitInjection(db, ws, 'sess-hit-b', '注入私有炮台词', { ...hitOpts, hidden: hiddenB }, '.dsh-meow')
+  const hitA = Meow.buildHitInjection(db, ws, 'sess-hit-a', '注入私有炮台词', { ...hitOpts, hidden: hiddenA }, '.dsh-meow')
+  check(
+    'S31 命中注入按 hidden 过滤：private 不进候选、不占 topK，可见条目照常注入',
+    !!hitB && hitB.text.includes('注入可见炮台词') && !hitB.text.includes('注入私有炮台词') && !!hitA && hitA.text.includes('注入私有炮台词'),
+    (hitB?.text ?? '').split('\n').slice(0, 2).join(' | ').slice(0, 150) +
+      ` [priv=${hitB?.text.includes('注入私有炮台词')} vis=${hitB?.text.includes('注入可见炮台词')} hidden=${hiddenB?.size ?? 0}]`,
+  )
+
+  const reB = Meow.buildReinjection(db, ws, 'sess-reinj-b', ['share'], { hidden: hiddenB, injectMaxChars: 0 }, '.dsh-meow')
+  const reA = Meow.buildReinjection(db, ws, 'sess-reinj-b', ['share'], { hidden: hiddenA, injectMaxChars: 0 }, '.dsh-meow')
+  check(
+    'S32 压缩重放按 hidden 过滤：项目段和本会话写入段都不带 private',
+    !!reB && reB.text.includes('重放可见炮台词') && !reB.text.includes('注入私有炮台词') && !!reA && reA.text.includes('注入私有炮台词'),
+    (reB?.text ?? '').split('\n').slice(0, 2).join(' | ').slice(0, 150) +
+      ` [priv=${reB?.text.includes('注入私有炮台词')} vis=${reB?.text.includes('重放可见炮台词')}]`,
+  )
+
+  db.logDream('可见梦账炮台词：只涉及可见条目', { plan: { rounds: 3, rows: 3, pairs: [{ a: idVisInj.slice(0, 8), b: idVisWritten.slice(0, 8) }], projects: ['share'] } }, '')
+  db.logDream('私密梦账炮台词：引用 private 条目', { plan: { rounds: 7, rows: 7, pairs: [{ a: idPrivInj.slice(0, 8), b: idVisInj.slice(0, 8) }], projects: ['share'] } }, '')
+  const rawDreams = Meow.readDreamLedger(ws, '.dsh-meow', 50, 0)
+  const rawPriv = rawDreams.rows.find((r) => r.summary.includes('私密梦账炮台词'))
+  const filtered = Meow.readDreamLedger(ws, '.dsh-meow', 50, 0, '', 0, 0, hiddenB)
+  const visRank = filtered.rows.findIndex((r) => r.summary.includes('可见梦账炮台词')) + 1
+  const rec = Meow.readDreamRecord(ws, '.dsh-meow', visRank, hiddenB)
+  const byRef = Meow.readDreamRecordByRef(ws, '.dsh-meow', rawPriv?.id ?? 0, hiddenB)
+  check(
+    'S33 dream 列表/分页/按第几近展开按 hidden 过滤，引用 private 行的 ref 明确说 hidden',
+    filtered.total === filtered.rows.length &&
+      !filtered.rows.some((r) => r.summary.includes('私密梦账炮台词')) &&
+      rec.row?.summary?.includes('可见梦账炮台词') &&
+      byRef.missing === 'hidden',
+    `total=${filtered.total} rank=${visRank} refMissing=${byRef.missing}`,
+  )
+
+  const dreamB = await eng.call('memory_admin', { action: 'dream', limit: 50 }, as('claude'))
+  const dreamA = await eng.call('memory_admin', { action: 'dream', limit: 50 }, as('codex'))
+  check(
+    'S34 memory_admin dream 接上 hidden：别人的 private 账不出现，自己仍看得到',
+    !dreamB.text.includes('7 轮 / 7 条') && dreamB.text.includes('3 轮 / 3 条') && dreamA.text.includes('7 轮 / 7 条'),
+    dreamB.text.split('\n').slice(0, 2).join(' | ').slice(0, 150),
+  )
+
+  const vendorSrc = readFileSync(join(root, 'vendor', 'meow-memory', 'lib', 'index.js'), 'utf8')
+  const indexSrc = readFileSync(join(root, 'lib', 'index.js'), 'utf8')
+  check(
+    'S35 注入 provider 已接线：引擎有 setInjectionHiddenProvider，插件 apply 注册',
+    /function setInjectionHiddenProvider/.test(vendorSrc) && /setInjectionHiddenProvider\(/.test(indexSrc),
+    `vendor=${/function setInjectionHiddenProvider/.test(vendorSrc)} index=${/setInjectionHiddenProvider\(/.test(indexSrc)}`,
+  )
+}
+
 // ── S7 归属账坏了也不挡写入 ─────────────────────────────────
 db.db.exec('DROP TABLE mem_owner')
 const stillWrites = await eng.call(

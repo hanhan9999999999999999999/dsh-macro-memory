@@ -990,7 +990,7 @@ var MemoryDb = class {
    *  对外仍按「第 k 近」说话），并给同 run_at 一个稳定的次序（rowid DESC），否则翻页会漏条/重条。 */
   // [macro-fusion 0.2.105] 再收 since / until（毫秒，闭区间）：问「这几天整理得怎么样」以前只能翻页数条。
   // 时间条件也必须留在 SQL 里，理由与项目筛同款——搬出去算，「第几页」和「一共几条」就各有一套了。
-  recentDreamsPage(limit = 5, offset = 0, project = "", since = 0, until = 0) {
+  recentDreamsPage(limit = 5, offset = 0, project = "", since = 0, until = 0, hidden = null) {
     const askedLimit = Math.trunc(Number(limit));
     const n = Math.min(50, Math.max(1, Number.isFinite(askedLimit) && askedLimit > 0 ? askedLimit : 5));
     const askedOffset = Math.trunc(Number(offset));
@@ -1017,6 +1017,11 @@ var MemoryDb = class {
     if (Number.isFinite(to) && to > 0) {
       parts.push("run_at <= ?");
       args.push(Math.trunc(to));
+    }
+    const hiddenFilter = dreamHiddenSql(hidden);
+    if (hiddenFilter.sql !== "") {
+      parts.push(hiddenFilter.sql);
+      args.push(...hiddenFilter.args);
     }
     const where = parts.length === 0 ? "" : "WHERE " + parts.join(" AND ");
     const sql = "SELECT rowid AS id, run_at, summary, changes, note FROM dream_log " + where + " ORDER BY run_at DESC, rowid DESC LIMIT ? OFFSET ?";
@@ -1051,7 +1056,7 @@ var MemoryDb = class {
    *  项目名在 changes.plan.projects 里（JSON 数组），所以走 json_each；坏行先被 json_valid 挡掉，
    *  不许让一行坏账把整条查询带崩，也不许把它悄悄算成「匹配」。 */
   // [macro-fusion 0.2.105] 带 since / until 时 total 也必须是筛后的数（否则翻到第二页就空）。
-  dreamCountOf(project = "", since = 0, until = 0) {
+  dreamCountOf(project = "", since = 0, until = 0, hidden = null) {
     const name = String(project ?? "").trim();
     const from = Number(since);
     const to = Number(until);
@@ -1071,6 +1076,11 @@ var MemoryDb = class {
       parts.push("run_at <= ?");
       args.push(Math.trunc(to));
     }
+    const hiddenFilter = dreamHiddenSql(hidden, "dream_log.");
+    if (hiddenFilter.sql !== "") {
+      parts.push(hiddenFilter.sql);
+      args.push(...hiddenFilter.args);
+    }
     if (parts.length === 0) return this.dreamCount();
     const row = this.db.prepare("SELECT COUNT(*) AS n FROM dream_log WHERE " + parts.join(" AND ")).get(...args);
     return Number(row?.n) || 0;
@@ -1079,23 +1089,25 @@ var MemoryDb = class {
    *  返回 total 是「一共几个不同的项目段」——只列前几条时，别把「没列出来」读成「没有」。
    *  [macro-fusion 0.2.102] 只认文本：0.2.96～0.2.101 写出来的账里 projects 是个数字，
    *  json_each 会把它摊成一行 value=3——那不是项目名，别让它出现在分布里冒充一个项目。 */
-  dreamProjects(limit = 5) {
+  dreamProjects(limit = 5, hidden = null) {
     const asked = Math.trunc(Number(limit));
     const n = Math.min(20, Math.max(1, Number.isFinite(asked) && asked > 0 ? asked : 5));
+    const hf = dreamHiddenSql(hidden, "dream_log.");
+    const extra = hf.sql === "" ? "" : " AND " + hf.sql;
     const rows = this.db
       .prepare(
         "SELECT je.value AS project, COUNT(*) AS n FROM dream_log, " +
           "json_each(json_extract(dream_log.changes, '$.plan.projects')) AS je " +
-          "WHERE json_valid(dream_log.changes) AND je.type = 'text' GROUP BY je.value ORDER BY n DESC, je.value ASC LIMIT ?",
+          "WHERE json_valid(dream_log.changes) AND je.type = 'text'" + extra + " GROUP BY je.value ORDER BY n DESC, je.value ASC LIMIT ?",
       )
-      .all(n);
+      .all(...hf.args, n);
     const seen = this.db
       .prepare(
         "SELECT COUNT(DISTINCT je.value) AS n FROM dream_log, " +
           "json_each(json_extract(dream_log.changes, '$.plan.projects')) AS je " +
-          "WHERE json_valid(dream_log.changes) AND je.type = 'text'",
+          "WHERE json_valid(dream_log.changes) AND je.type = 'text'" + extra,
       )
-      .get();
+      .get(...hf.args);
     return {
       items: rows.map((r) => ({ project: String(r.project ?? ""), n: Number(r.n) || 0 })),
       total: Number(seen?.n) || 0,
@@ -1120,17 +1132,26 @@ var MemoryDb = class {
   }
   /** [macro-fusion 0.2.104] 这一行现在排第几近（1 = 最新）。排序与 recentDreamsPage 必须同一把尺子
    *  （run_at DESC, id DESC），否则「引用」和「第几近」会指向不同的行。没有这一行返回 0。 */
-  dreamRankOf(id) {
+  dreamRankOf(id, hidden = null) {
     const asked = Math.trunc(Number(id));
     const key = Number.isFinite(asked) && asked > 0 ? asked : 0;
     if (key === 0) return 0;
-    const row = this.db.prepare("SELECT id, run_at FROM dream_log WHERE id = ?").get(key);
-    if (!row) return 0;
-    const at = Number(row.run_at) || 0;
-    const self = Number(row.id) || 0;
+    const raw = this.db.prepare("SELECT id, run_at, summary, changes, note FROM dream_log WHERE id = ?").get(key);
+    if (!raw) return 0;
+    let changes = null;
+    try {
+      changes = JSON.parse(String(raw.changes ?? ""));
+    } catch {
+      changes = null;
+    }
+    if (dreamRowHidden({ summary: String(raw.summary ?? ""), note: String(raw.note ?? ""), changes }, hidden)) return 0;
+    const at = Number(raw.run_at) || 0;
+    const self = Number(raw.id) || 0;
+    const hf = dreamHiddenSql(hidden, "dream_log.");
+    const extra = hf.sql === "" ? "" : " AND " + hf.sql;
     const before = this.db
-      .prepare("SELECT COUNT(*) AS n FROM dream_log WHERE run_at > ? OR (run_at = ? AND id > ?)")
-      .get(at, at, self);
+      .prepare("SELECT COUNT(*) AS n FROM dream_log WHERE (run_at > ? OR (run_at = ? AND id > ?))" + extra)
+      .get(at, at, self, ...hf.args);
     return (Number(before?.n) || 0) + 1;
   }
   close() {
@@ -2250,6 +2271,23 @@ function setRerankProvider(fn) {
 }
 function rerankProviderError() {
   return RERANK_LAST_ERROR;
+}
+// [macro-memory 0.48.0] 常驻注入也要看见 hidden。引擎不知道归属表，也不想把 mem_owner
+// 硬编码进来；插件层在 apply 时注册一个「按 agent 现算 hidden」的只读 provider，和 rerank
+// 一样是可选增强——没注册时所有注入照旧放行（可见性不能把记忆变成全看不见）。
+let INJECTION_HIDDEN_PROVIDER = null;
+function setInjectionHiddenProvider(fn) {
+  INJECTION_HIDDEN_PROVIDER = typeof fn === "function" ? fn : null;
+  return INJECTION_HIDDEN_PROVIDER !== null;
+}
+function injectionHiddenOf(agent) {
+  if (INJECTION_HIDDEN_PROVIDER === null) return null;
+  try {
+    const got = INJECTION_HIDDEN_PROVIDER(agent);
+    return got && typeof got.has === "function" && got.size > 0 ? got : null;
+  } catch {
+    return null;
+  }
 }
 function crossRerank(hits, docs, query, opts = {}) {
   if (opts.rerank === false) return 0;
@@ -8453,10 +8491,22 @@ function stableDocsOf(rows) {
   }
   return a;
 }
+function visibleProjectNames(db, hidden) {
+  const names = /* @__PURE__ */ new Set();
+  for (const level of ["project", "fact", "lesson", "topic", "rules"]) {
+    for (const r of db.list(level, { status: "active" })) {
+      if (isHidden(hidden, r.id)) continue;
+      for (const n of projectList(r.project)) names.add(n);
+    }
+  }
+  return [...names].sort((a, b) => a.localeCompare(b));
+}
 function buildInjectionBody(db, o) {
   const lbl3 = (key, params) => fillTemplate(keyedValue("labels", key), params);
-  const soul = db.list("soul", { status: "active" });
-  const user = db.list("user", { status: "active" });
+  // [macro-memory 0.48.0] 快照也是「读」：别人的 private 不能从这里整段搬进上下文。
+  const visible = (rows) => rows.filter((r) => !isHidden(o.hidden, r.id));
+  const soul = visible(db.list("soul", { status: "active" }));
+  const user = visible(db.list("user", { status: "active" }));
   const lines = [lbl3("inject.title"), ""];
   const injected = [];
   const pushEntries = (label, rows) => {
@@ -8470,9 +8520,12 @@ function buildInjectionBody(db, o) {
   };
   pushEntries(lbl3("inject.aboutYou"), soul);
   pushEntries(lbl3("inject.aboutUser"), user);
-  const globalRules = db.list("rules", { status: "active" }).filter((r) => isGlobalScope(r.project) && r.importance >= 2);
+  const globalRules = visible(db.list("rules", { status: "active" })).filter((r) => isGlobalScope(r.project) && r.importance >= 2);
   pushEntries(lbl3("inject.rules"), globalRules);
-  const projectNames = db.listProjectNames();
+  // 项目名也是从条目 project 列聚合出来的：有 private 条目时不能把它的项目名单独漏出去。
+  const projectNames = o.hidden && typeof o.hidden.has === "function" && o.hidden.size > 0
+    ? visibleProjectNames(db, o.hidden)
+    : db.listProjectNames();
   if (projectNames.length > 0) {
     const max = o.titleMax;
     const shown = projectNames.map((n) => n.length > max ? n.slice(0, max) + "\u2026" : n);
@@ -8592,14 +8645,14 @@ ${render(list)}`);
 function buildProjectSectionText(db, workspace, project, dir = ".dsh-meow", opts = {}) {
   return buildProjectSection(db, workspace, project, dir, opts)?.text ?? null;
 }
-function buildWrittenSection(db, workspace, sessionId, dir, exclude) {
+function buildWrittenSection(db, workspace, sessionId, dir, exclude, hidden) {
   const ordered = [...readWritten(workspace, sessionId, dir)];
   for (const { id } of db.idsBySession(sessionId)) {
     if (!ordered.includes(id)) ordered.push(id);
   }
   const rows = [];
   for (const id of ordered) {
-    if (exclude.has(id)) continue;
+    if (exclude.has(id) || isHidden(hidden, id)) continue;
     const found = db.findById(id);
     if (!found || found.row.status !== "active") continue;
     rows.push(found.row);
@@ -8627,7 +8680,7 @@ function buildReinjection(db, workspace, sessionId, projects, opts = {}, dir = "
       for (const id of built.ids) projectIds.add(id);
     }
   }
-  const written = buildWrittenSection(db, workspace, sessionId, dir, /* @__PURE__ */ new Set([...snapshot?.injectedIds ?? [], ...projectIds]));
+  const written = buildWrittenSection(db, workspace, sessionId, dir, /* @__PURE__ */ new Set([...snapshot?.injectedIds ?? [], ...projectIds]), o.hidden);
   if (snapshot === null && projectTexts.length === 0 && written === null) return null;
   const lines = [];
   if (snapshot !== null) {
@@ -9288,8 +9341,13 @@ function hitQuery(db, workspace, sessionId, userText, o, dir) {
     ...db.list("rules", { status: "active" }),
     ...db.list("topic", { status: "active" })
   ].filter(
-    (r) => (isGlobalScope(r.project) || currentProject !== null && projectCovers(r.project, currentProject)) && r.source_session !== sessionId && !seenState.injected.includes(r.id)
+    (r) => !isHidden(o.hidden, r.id) &&
+      (isGlobalScope(r.project) || currentProject !== null && projectCovers(r.project, currentProject)) &&
+      r.source_session !== sessionId &&
+      !seenState.injected.includes(r.id)
     // 已注入先排除再截断（#67）：先 hitTopK 后过滤，
+    // [0.48.0] private 也在截断之前排除，否则它会占掉 topK、写进 seen——下一轮
+    // 就算问到了可见条目，名额也已经被一条永远不该出现的记忆吃掉了。
   );
   if (hitRows.length === 0) return [];
   const query = userText.slice(0, 500);
@@ -9782,6 +9840,37 @@ function isHidden(set, id) {
   const s = String(id);
   if (set.has(s)) return true;
   for (const h of set) if (s.startsWith(String(h))) return true;
+  return false;
+}
+// [macro-memory 0.48.0] dream_log 没有 id 列，只有 summary/note/changes 三段文本。
+// private 条目的短 id 只要在任意一段里出现，这一行就整行不展示——不展示正文，也不展示
+// 「有一对 private 条目在冲突」这种存在性。SQL 走 json_tree 扫 changes 里的所有文本值；
+// 目标行再扫一遍同样的前缀，给「按引用读」一个明确的 hidden 态。
+function dreamHiddenSql(hidden, prefix = "") {
+  const set = hidden && typeof hidden.has === "function" && hidden.size > 0 ? hidden : null;
+  if (set === null) return { sql: "", args: [] };
+  const bits = [];
+  const args = [];
+  for (const id of set) {
+    const key = String(id).slice(0, 8);
+    if (key === "") continue;
+    bits.push(
+      `(instr(${prefix}summary, ?) > 0 OR instr(${prefix}note, ?) > 0 OR EXISTS (` +
+        `SELECT 1 FROM json_tree(CASE WHEN json_valid(${prefix}changes) THEN ${prefix}changes ELSE '{}' END) AS jt ` +
+        `WHERE jt.type = 'text' AND instr(jt.value, ?) > 0))`,
+    );
+    args.push(key, key, key);
+  }
+  return bits.length > 0 ? { sql: `NOT (${bits.join(" OR ")})`, args } : { sql: "", args: [] };
+}
+function dreamRowHidden(row, hidden) {
+  const set = hidden && typeof hidden.has === "function" && hidden.size > 0 ? hidden : null;
+  if (set === null || !row) return false;
+  const text = `${row.summary ?? ""}\n${row.note ?? ""}\n${JSON.stringify(row.changes ?? null)}`;
+  for (const id of set) {
+    const key = String(id).slice(0, 8);
+    if (key !== "" && text.includes(key)) return true;
+  }
   return false;
 }
 function filterSearchable(rows, opts) {
@@ -11936,7 +12025,7 @@ function dreamLog(ws, dir, msg) {
 /** [macro-fusion 0.2.97] 读某个工作区的 dream 账本：面板要说的每一句都从这里出，别的地方不许自己猜。
  *  missing 分四种：'' 正常；'no-workspace' 会话没有 cwd；'no-db' 这个工作区还没建记忆库；
  *  'read-failed: …' 库在但读不出来（原因原样带出）——「没账本」和「读不出来」不能合成一句话。 */
-function readDreamLedger(workspace, dir = ".dsh-meow", limit = 5, offset = 0, project = "", since = 0, until = 0) {
+function readDreamLedger(workspace, dir = ".dsh-meow", limit = 5, offset = 0, project = "", since = 0, until = 0, hidden = null) {
   const empty = { rows: [], path: "", missing: "no-workspace", total: 0 };
   if (typeof workspace !== "string" || workspace.length === 0) return empty;
   const path = memoryDbPath(workspace, dir);
@@ -11948,10 +12037,10 @@ function readDreamLedger(workspace, dir = ".dsh-meow", limit = 5, offset = 0, pr
     // [macro-fusion 0.2.101] 带 project 时 total 也必须是筛后的数——两个数各算一套就会翻出空页。
     // [macro-fusion 0.2.105] since / until（毫秒，闭区间）同理：行和总数一起过同一把筛子。
     return {
-      rows: db.recentDreamsPage(limit, offset, project, since, until),
+      rows: db.recentDreamsPage(limit, offset, project, since, until, hidden),
       path,
       missing: "",
-      total: db.dreamCountOf(project, since, until),
+      total: db.dreamCountOf(project, since, until, hidden),
     };
   } catch (e) {
     return { rows: [], path, missing: `read-failed: ${e instanceof Error ? e.message : String(e)}`, total: 0 };
@@ -11975,12 +12064,12 @@ function readDreamSpan(workspace, dir = ".dsh-meow") {
 /** [macro-fusion 0.2.101] 账本里出现过哪些项目段、各出现几次。
  *  这是「按项目翻账」的入口：面板先告诉你有哪几个项目，再说每个项目能筛出几条。
  *  missing 三态与 readDreamLedger 一样分开说，理由也一样——没库和读不开是两种修法。 */
-function readDreamProjects(workspace, dir = ".dsh-meow", limit = 5) {
+function readDreamProjects(workspace, dir = ".dsh-meow", limit = 5, hidden = null) {
   if (typeof workspace !== "string" || workspace.length === 0) return { items: [], total: 0, path: "", missing: "no-workspace" };
   const path = memoryDbPath(workspace, dir);
   if (!existsSync8(path)) return { items: [], total: 0, path, missing: "no-db" };
   try {
-    const got = getDb(workspace, dir).dreamProjects(limit);
+    const got = getDb(workspace, dir).dreamProjects(limit, hidden);
     return { items: got.items, total: got.total, path, missing: "" };
   } catch (e) {
     return { items: [], total: 0, path, missing: `read-failed: ${e instanceof Error ? e.message : String(e)}` };
@@ -11991,7 +12080,7 @@ function readDreamProjects(workspace, dir = ".dsh-meow", limit = 5) {
  *  rank 是「第几近」（1 = 最新，和面板上的 #k 同一个编号），不暴露 rowid——
  *  对外的句柄只有一种口径，内部 id 只用来定位，免得同一个位置有两种叫法。
  *  missing 在 readDreamLedger 四态之外多一个 'no-row'：账本在、就是没有第 rank 条。 */
-function readDreamRecord(workspace, dir = ".dsh-meow", rank = 1) {
+function readDreamRecord(workspace, dir = ".dsh-meow", rank = 1, hidden = null) {
   if (typeof workspace !== "string" || workspace.length === 0) return { row: null, prev: null, path: "", missing: "no-workspace", total: 0 };
   const path = memoryDbPath(workspace, dir);
   if (!existsSync8(path)) return { row: null, prev: null, path, missing: "no-db", total: 0 };
@@ -11999,9 +12088,9 @@ function readDreamRecord(workspace, dir = ".dsh-meow", rank = 1) {
   const k = Number.isFinite(asked) && asked > 0 ? asked : 1;
   try {
     const db = getDb(workspace, dir);
-    const total = db.dreamCount();
+    const total = db.dreamCountOf("", 0, 0, hidden);
     if (k > total) return { row: null, prev: null, path, missing: "no-row", total };
-    const rows = db.recentDreamsPage(2, k - 1);
+    const rows = db.recentDreamsPage(2, k - 1, "", 0, 0, hidden);
     return { row: rows[0] ?? null, prev: rows[1] ?? null, path, missing: "", total };
   } catch (e) {
     return { row: null, prev: null, path, missing: `read-failed: ${e instanceof Error ? e.message : String(e)}`, total: 0 };
@@ -12011,7 +12100,7 @@ function readDreamRecord(workspace, dir = ".dsh-meow", rank = 1) {
 /** [macro-fusion 0.2.104] 按稳定引用读一条账：ref 是 r<N> 里的 N（dream_log.id）。
  *  与 readDreamRecord（按第几近）分工：那个编号会随新账往下挪，这个不会——同样一条账，
  *  引用是「它自己」，第几近是「它此刻排第几」。missing 在四态之外同样多一个 'no-row'。 */
-function readDreamRecordByRef(workspace, dir = ".dsh-meow", ref = 0) {
+function readDreamRecordByRef(workspace, dir = ".dsh-meow", ref = 0, hidden = null) {
   if (typeof workspace !== "string" || workspace.length === 0) return { row: null, prev: null, rank: 0, path: "", missing: "no-workspace", total: 0 };
   const path = memoryDbPath(workspace, dir);
   if (!existsSync8(path)) return { row: null, prev: null, rank: 0, path, missing: "no-db", total: 0 };
@@ -12019,11 +12108,13 @@ function readDreamRecordByRef(workspace, dir = ".dsh-meow", ref = 0) {
   const key = Number.isFinite(asked) && asked > 0 ? asked : 0;
   try {
     const db = getDb(workspace, dir);
-    const total = db.dreamCount();
+    const total = db.dreamCountOf("", 0, 0, hidden);
     const row = db.dreamById(key);
     if (!row) return { row: null, prev: null, rank: 0, path, missing: "no-row", total };
-    const rank = db.dreamRankOf(key);
-    const rows = rank > 0 ? db.recentDreamsPage(2, rank - 1) : [];
+    // 这一行引用了别人的 private：不是「没有这条」，是「有，但不给你看」。
+    if (dreamRowHidden(row, hidden)) return { row: null, prev: null, rank: 0, path, missing: "hidden", total };
+    const rank = db.dreamRankOf(key, hidden);
+    const rows = rank > 0 ? db.recentDreamsPage(2, rank - 1, "", 0, 0, hidden) : [];
     return { row: row ?? rows[0] ?? null, prev: rows[1] ?? null, rank, path, missing: "", total };
   } catch (e) {
     return { row: null, prev: null, rank: 0, path, missing: `read-failed: ${e instanceof Error ? e.message : String(e)}`, total: 0 };
@@ -12035,7 +12126,7 @@ function readDreamRecordByRef(workspace, dir = ".dsh-meow", ref = 0) {
  *  逐条取就是 N 次查库、还得自己拼次序；这里一次取出，次序与 recentDreamsPage 同一把尺子
  *  （run_at DESC, rowid DESC），面板上的「第 k 近」和这里的下标才说得通。
  *  missing 四态照旧，另加 'bad-arg' 只在 offset 写坏时出现（写坏就地打回，不猜）。 */
-function readDreamRecords(workspace, dir = ".dsh-meow", limit = 5, offset = 0) {
+function readDreamRecords(workspace, dir = ".dsh-meow", limit = 5, offset = 0, hidden = null) {
   if (typeof workspace !== "string" || workspace.length === 0) return { rows: [], missing: "no-workspace", total: 0, path: "" };
   const path = memoryDbPath(workspace, dir);
   if (!existsSync8(path)) return { rows: [], missing: "no-db", total: 0, path };
@@ -12045,8 +12136,8 @@ function readDreamRecords(workspace, dir = ".dsh-meow", limit = 5, offset = 0) {
   if (!Number.isFinite(askedOffset) || askedOffset < 0) return { rows: [], missing: "bad-arg", total: 0, path };
   try {
     const db = getDb(workspace, dir);
-    const total = db.dreamCount();
-    const rows = db.recentDreamsPage(n, askedOffset);
+    const total = db.dreamCountOf("", 0, 0, hidden);
+    const rows = db.recentDreamsPage(n, askedOffset, "", 0, 0, hidden);
     return { rows, missing: "", total, path };
   } catch (e) {
     return { rows: [], missing: `read-failed: ${e instanceof Error ? e.message : String(e)}`, total: 0, path };
@@ -15323,6 +15414,8 @@ ${e.stack ?? ""}` : String(e)}
     if (decision.messages.length === 0) return decision;
     if (agent.session.header.origin === "subagent") return decision;
     registerLiveAgent(agent);
+    // 0.48.0：每次 pre-step 按当前 agent 现算一次，三条注入路径共用同一份 hidden。
+    const injectionHidden = injectionHiddenOf(agent);
     const sid = sessionIdOfAgent(agent);
     const ws = workspaceOfAgent(agent);
     const userMsgs = decision.messages.filter((m) => m.source?.kind === "user");
@@ -15348,7 +15441,8 @@ ${e.stack ?? ""}` : String(e)}
       const reinj = buildReinjection(db, ws, sid, readProjectQueried(ws, sid, resolved.projectDir), {
         hitTopK: resolved.hitTopK,
         titleMax: resolved.titleMax,
-        injectMaxChars: resolved.injectMaxChars
+        injectMaxChars: resolved.injectMaxChars,
+        hidden: injectionHidden
       }, resolved.projectDir);
       clearReinjectPending(ws, sid, resolved.projectDir);
       if (reinj !== null) {
@@ -15385,7 +15479,8 @@ ${e.stack ?? ""}` : String(e)}
           const injected = buildInjection(db, ws, sid, firstText, {
             hitTopK: resolved.hitTopK,
             titleMax: resolved.titleMax,
-            injectMaxChars: resolved.injectMaxChars
+            injectMaxChars: resolved.injectMaxChars,
+            hidden: injectionHidden
           }, resolved.projectDir);
           if (injected) {
             const rewritten = [...decision.messages];
@@ -15432,6 +15527,7 @@ ${e.stack ?? ""}` : String(e)}
           hitTopK: resolved.hitTopK,
           titleMax: resolved.titleMax,
           injectMaxChars: resolved.injectMaxChars,
+          hidden: injectionHidden,
           injectFloor: resolved.injectFloor,
           injectQuestionFloor: resolved.injectQuestionFloor,
           injectBodyMax: resolved.injectBodyMax,
@@ -17155,6 +17251,7 @@ export {
   searchAdaptive,
   // [rerank 0.21.0 · F56] 重排通道的两个出口：插件层注册 provider，探针读最后一次失败原因。
   setRerankProvider,
+  setInjectionHiddenProvider,
   rerankProviderError,
   crossRerank,
   indexSignature,

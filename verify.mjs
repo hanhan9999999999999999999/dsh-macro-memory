@@ -7390,9 +7390,9 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   )
   check(
     'dream 展开: readDreamRecord 是模块级读口，多一个 no-row 态，并把「更早一条」一起带出来',
-    /function readDreamRecord\(workspace, dir = "\.dsh-meow", rank = 1\)/.test(vSrc) &&
+    /function readDreamRecord\(workspace, dir = "\.dsh-meow", rank = 1, hidden = null\)/.test(vSrc) &&
       vSrc.includes('missing: "no-row"') &&
-      vSrc.includes('const rows = db.recentDreamsPage(2, k - 1);') &&
+      vSrc.includes('const rows = db.recentDreamsPage(2, k - 1, "", 0, 0, hidden);') &&
       /^\s{2}readDreamRecord,$/m.test(vSrc),
   )
   check(
@@ -7476,29 +7476,30 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     'dream 项目筛: 筛在 SQL 里做，页面与总数共用一个筛子（不各算一套）',
     // [macro-fusion 0.2.105] 写侧改成 parts/args 拼 WHERE（项目段 + 日期共用一套筛子），
     // 签名多了 since/until，行和总数都吃同一份 parts。
-    vSrc.includes('recentDreamsPage(limit = 5, offset = 0, project = "", since = 0, until = 0)') &&
+    vSrc.includes('recentDreamsPage(limit = 5, offset = 0, project = "", since = 0, until = 0, hidden = null)') &&
       vSrc.includes('const name = String(project ?? "").trim();') &&
       vSrc.includes('const where = parts.length === 0 ? "" : "WHERE " + parts.join(" AND ");') &&
       vSrc.includes('const rows = this.db.prepare(sql).all(...args, n, skip);') &&
-      /function readDreamLedger\(workspace, dir = "\.dsh-meow", limit = 5, offset = 0, project = "", since = 0, until = 0\)/.test(vSrc) &&
-      vSrc.includes('total: db.dreamCountOf(project, since, until),'),
+      /function readDreamLedger\(workspace, dir = "\.dsh-meow", limit = 5, offset = 0, project = "", since = 0, until = 0, hidden = null\)/.test(vSrc) &&
+      vSrc.includes('total: db.dreamCountOf(project, since, until, hidden),'),
   )
   check(
     'dream 项目筛: 坏行先被 json_valid 挡掉（不许把一行坏账算成「匹配」或把查询带崩）',
-    vSrc.includes('dreamCountOf(project = "", since = 0, until = 0)') &&
+    vSrc.includes('dreamCountOf(project = "", since = 0, until = 0, hidden = null)') &&
       (vSrc.match(/json_valid\(changes\)/g) ?? []).length >= 2 &&
       (vSrc.match(/json_valid\(dream_log\.changes\)/g) ?? []).length >= 2,
   )
   check(
     'dream 项目分布: 次数降序、同数次按名字，total 是 COUNT(DISTINCT)（只列前几个也不许报成「只有这几个」）',
-    vSrc.includes('dreamProjects(limit = 5)') &&
+    vSrc.includes('dreamProjects(limit = 5, hidden = null)') &&
+      vSrc.includes("je.type = 'text'") &&
       vSrc.includes('GROUP BY je.value ORDER BY n DESC, je.value ASC LIMIT ?') &&
       vSrc.includes('SELECT COUNT(DISTINCT je.value) AS n FROM dream_log, ') &&
       vSrc.includes('const n = Math.min(20, Math.max(1, Number.isFinite(asked) && asked > 0 ? asked : 5));'),
   )
   check(
     'dream 项目分布: 模块级读口 readDreamProjects 三态分开、并已导出',
-    /function readDreamProjects\(workspace, dir = "\.dsh-meow", limit = 5\)/.test(vSrc) &&
+    /function readDreamProjects\(workspace, dir = "\.dsh-meow", limit = 5, hidden = null\)/.test(vSrc) &&
       vSrc.includes('missing: "no-workspace"') &&
       vSrc.includes('missing: "no-db"') &&
       /^\s{2}readDreamProjects,$/m.test(vSrc),
@@ -7509,7 +7510,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
       panelSrc.includes('function projectNames(row)') &&
       // [macro-fusion 0.2.105] 按日期筛时同样不给分布：那是全账本的分布，不是这段日子的。
       panelSrc.includes('if (!filtered && !ranged) {') &&
-      panelSrc.includes('const projects = projectsLine(Meow.readDreamProjects(workspace, dir, 5))') &&
+      panelSrc.includes('const projects = projectsLine(Meow.readDreamProjects(workspace, dir, 5, hidden))') &&
       panelSrc.includes('项目分布按 changes.plan.projects 数出现次数，只列前 5 个；要看某个项目的账就用 project= 筛'),
   )
   check(
@@ -7518,7 +7519,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
       panelSrc.includes('#k 是筛出来这几条里的第几近，不是全账本序号') &&
       // [macro-fusion 0.2.105] 筛子可能是「项目段」也可能是「日期」，导航行改成念 sieve，别只认项目段。
       panelSrc.includes("nav.push(sieve === '' ? `共 ${total} 条 · 每页 ${want} 条` : `共 ${total} 条（${sieve}）· 每页 ${want} 条`)") &&
-      panelSrc.includes('Meow.readDreamLedger(workspace, dir, want, (effectivePage - 1) * want, wantProject, range.since, range.until).rows'),
+      panelSrc.includes('Meow.readDreamLedger(workspace, dir, want, (effectivePage - 1) * want, wantProject, range.since, range.until, hidden).rows'),
   )
   check(
     'dream 项目筛: 筛空了不等于账本空（两句话分开说，并给出全账本条数）',
@@ -7597,8 +7598,8 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   )
   check(
     'dream 筛账: 只把文本当项目名（老账本里的数字不许冒充名字，也不许进分布）',
-    vSrc.includes("WHERE json_valid(dream_log.changes) AND je.type = 'text' GROUP BY je.value") &&
-      vSrc.includes("WHERE json_valid(dream_log.changes) AND je.type = 'text'") &&
+    vSrc.includes("WHERE json_valid(dream_log.changes) AND je.type = 'text'") &&
+      vSrc.includes("GROUP BY je.value ORDER BY n DESC, je.value ASC LIMIT ?") &&
       vSrc.includes("WHERE json_each.type = 'text' AND json_each.value = ?") &&
       (vSrc.match(/json_each\.type = 'text' AND json_each\.value = \?/g) ?? []).length === 2,
   )
@@ -7766,10 +7767,10 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   check(
     'dream 引用: 「第几近」和账本列表必须同一把尺子（run_at 相同再比 id），否则引用和编号会指向不同的行',
     (() => {
-      const seg = vSrc.slice(vSrc.indexOf('dreamRankOf(id) {'), vSrc.indexOf('close() {'))
+      const seg = vSrc.slice(vSrc.indexOf('dreamRankOf(id, hidden = null) {'), vSrc.indexOf('close() {'))
       const page = vSrc.slice(vSrc.indexOf('recentDreamsPage('), vSrc.indexOf('recentDreamsPage(') + 2400)
       return (
-        seg.includes('SELECT COUNT(*) AS n FROM dream_log WHERE run_at > ? OR (run_at = ? AND id > ?)') &&
+        seg.includes('SELECT COUNT(*) AS n FROM dream_log WHERE (run_at > ? OR (run_at = ? AND id > ?))') &&
         page.includes('ORDER BY run_at DESC, rowid DESC') &&
         seg.includes('return (Number(before?.n) || 0) + 1;')
       )
@@ -7777,7 +7778,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   )
   check(
     'dream 引用: readDreamRecordByRef 四态之外多一个 no-row，成功时把 rank 与 prev 一起带出来',
-    vSrc.includes('function readDreamRecordByRef(workspace, dir = ".dsh-meow", ref = 0)') &&
+    vSrc.includes('function readDreamRecordByRef(workspace, dir = ".dsh-meow", ref = 0, hidden = null)') &&
       vSrc.includes('if (!row) return { row: null, prev: null, rank: 0, path, missing: "no-row", total };') &&
       vSrc.includes('return { row: row ?? rows[0] ?? null, prev: rows[1] ?? null, rank, path, missing: "", total };') &&
       vSrc.includes('  readDreamRecordByRef,'),
@@ -7870,17 +7871,17 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   const fusionSrc105 = readFileSync(join(root, 'tools', 'probe-fusion.mjs'), 'utf8')
   check(
     'dream 日期筛: 写侧把日期条件放进 SQL（行和总数同一把筛子），闭区间两端都含',
-    vSrc.includes('recentDreamsPage(limit = 5, offset = 0, project = "", since = 0, until = 0) {') &&
+    vSrc.includes('recentDreamsPage(limit = 5, offset = 0, project = "", since = 0, until = 0, hidden = null) {') &&
       vSrc.includes('parts.push("run_at >= ?");') &&
       vSrc.includes('parts.push("run_at <= ?");') &&
       vSrc.includes('const where = parts.length === 0 ? "" : "WHERE " + parts.join(" AND ");') &&
-      vSrc.includes('dreamCountOf(project = "", since = 0, until = 0) {'),
+      vSrc.includes('dreamCountOf(project = "", since = 0, until = 0, hidden = null) {'),
   )
   check(
     'dream 日期筛: 三个读口都接日期（账本行 / 总数 / 覆盖范围），readDreamSpan 也导出',
-    vSrc.includes('function readDreamLedger(workspace, dir = ".dsh-meow", limit = 5, offset = 0, project = "", since = 0, until = 0) {') &&
-      vSrc.includes('rows: db.recentDreamsPage(limit, offset, project, since, until),') &&
-      vSrc.includes('total: db.dreamCountOf(project, since, until),') &&
+    vSrc.includes('function readDreamLedger(workspace, dir = ".dsh-meow", limit = 5, offset = 0, project = "", since = 0, until = 0, hidden = null) {') &&
+      vSrc.includes('rows: db.recentDreamsPage(limit, offset, project, since, until, hidden),') &&
+      vSrc.includes('total: db.dreamCountOf(project, since, until, hidden),') &&
       vSrc.includes('dreamsSpan() {') &&
       vSrc.includes('SELECT MIN(run_at) AS a, MAX(run_at) AS b FROM dream_log') &&
       vSrc.includes('function readDreamSpan(workspace, dir = ".dsh-meow")') &&
@@ -7916,8 +7917,8 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
       const firstRead = panelSrc.indexOf('Meow.readDreamLedger(')
       return bad > 0 && firstRead > bad
     })() &&
-      panelSrc.includes("const ledger = Meow.readDreamLedger(workspace, dir, want, offset, wantProject, range.since, range.until)") &&
-      panelSrc.includes('Meow.readDreamLedger(workspace, dir, want, (effectivePage - 1) * want, wantProject, range.since, range.until).rows'),
+      panelSrc.includes("const ledger = Meow.readDreamLedger(workspace, dir, want, offset, wantProject, range.since, range.until, hidden)") &&
+      panelSrc.includes('Meow.readDreamLedger(workspace, dir, want, (effectivePage - 1) * want, wantProject, range.since, range.until, hidden).rows'),
   )
   check(
     'dream 日期筛: 筛空了要说「这段里没有」+ 账本覆盖范围，不能读成「账本里没有」',
@@ -7930,7 +7931,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     'dream 日期筛: 展开一条时说清它在不在区间里，但编号/引用口径不变（和项目筛同一条分寸）',
     panelSrc.includes('function rangeNoteOf(row, range) {') &&
       panelSrc.includes('这一条不在 ${range.label} 这段时间里（它写在 ${stamp(at)}）') &&
-      panelSrc.includes('[expandPanel(rec, wantId, conflictSeenOf(workspace, dir, wantId), settledById), rangeNoteOf(rec.row, range), filterNote]') &&
+      panelSrc.includes('[expandPanel(rec, wantId, conflictSeenOf(workspace, dir, wantId, hidden), settledById), rangeNoteOf(rec.row, range), filterNote]') &&
       panelSrc.includes('日期筛选也不影响引用'),
   )
   check(
@@ -8862,8 +8863,8 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
 
   check(
     '跨轮: 写侧开一个「连着取几段账」的读口（同一把尺子，次序与第几近对得上），坏的 offset 就地打回',
-    meowSrc115.includes('function readDreamRecords(workspace, dir = ".dsh-meow", limit = 5, offset = 0)') &&
-      meowSrc115.includes('const rows = db.recentDreamsPage(n, askedOffset);') &&
+    meowSrc115.includes('function readDreamRecords(workspace, dir = ".dsh-meow", limit = 5, offset = 0, hidden = null)') &&
+      meowSrc115.includes('const rows = db.recentDreamsPage(n, askedOffset, "", 0, 0, hidden);') &&
       meowSrc115.includes('if (!Number.isFinite(askedOffset) || askedOffset < 0) return { rows: [], missing: "bad-arg", total: 0, path };') &&
       meowSrc115.includes('  readDreamRecords,'),
   )
@@ -8909,8 +8910,8 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   check(
     '跨轮: 摊开面板时把「更早那几轮的账」查一遍（按第几近与按引用两条路都传，晚一条都不许漏）',
     ledgerSrc115.includes('function expandPanel(rec, rank, seen, settled)') &&
-      ledgerSrc115.includes('conflictSeenOf(workspace, dir, rankNow)') &&
-      ledgerSrc115.includes('conflictSeenOf(workspace, dir, wantId)'),
+      ledgerSrc115.includes('conflictSeenOf(workspace, dir, rankNow, hidden)') &&
+      ledgerSrc115.includes('conflictSeenOf(workspace, dir, wantId, hidden)'),
   )
   check(
     '跨轮·探针进线：D89–D93（老账重提 / 这一轮新报 / 连报三次催处置 / 只报两次不催 / 最早一轮没有可比）',
@@ -8971,9 +8972,9 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   )
   check(
     '冲突去向: 只跟上一轮比（读 2 条取 rows[0]），第一轮没有可比的不硬编（rank > 0 才做）',
-    ledgerSrc116.includes('function conflictSettledOf(workspace, dir, rank, plan) {') &&
+    ledgerSrc116.includes('function conflictSettledOf(workspace, dir, rank, plan, hidden = null) {') &&
       ledgerSrc116.includes('if (!(rank > 0)) return undefined') &&
-      ledgerSrc116.includes('Meow.readDreamRecords(workspace, dir, 2, rank)') &&
+      ledgerSrc116.includes('Meow.readDreamRecords(workspace, dir, 2, rank, hidden)') &&
       ledgerSrc116.includes('const prev = got.rows[0]') &&
       ledgerSrc116.includes('const prevAt = Number(prev.runAt) || 0'),
   )
@@ -9007,8 +9008,8 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     ledgerSrc116.includes('function conflictsBlock(row, seen, settled) {') &&
       ledgerSrc116.includes('const settledText = settledBlock(settled)') &&
       ledgerSrc116.includes('const withTail = (text) => (settledText === \'\' ? text : `${text}\\n${settledText}`)') &&
-      ledgerSrc116.includes('conflictSettledOf(workspace, dir, rankNow, rec.row?.changes?.plan)') &&
-      ledgerSrc116.includes('conflictSettledOf(workspace, dir, wantId, rec.row?.changes?.plan)') &&
+      ledgerSrc116.includes('conflictSettledOf(workspace, dir, rankNow, rec.row?.changes?.plan, hidden)') &&
+      ledgerSrc116.includes('conflictSettledOf(workspace, dir, wantId, rec.row?.changes?.plan, hidden)') &&
       ledgerSrc116.includes('function expandPanel(rec, rank, seen, settled) {'),
   )
   check(
