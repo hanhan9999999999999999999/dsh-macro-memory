@@ -38,6 +38,15 @@
     rules: T('准则'),
     source: T('来源'),
   }
+  /** project 子类的显示名；不能把 decisions / structure 这类原值直接漏到界面上。 */
+  const SUB_LABEL = {
+    overview: T('概述'),
+    structure: T('结构'),
+    decisions: T('决策'),
+    quotes: T('原话'),
+    todo: T('待办'),
+    ops: T('运维'),
+  }
   /** 记忆来源（provider）的显示名与配色：meow 是主来源，其他插件各给一个色。 */
   const PROVIDER_LABEL = {
     'meow-memory': 'meow-memory',
@@ -948,6 +957,7 @@
     const box = $('#cards')
     const grid = $('#cards-grid')
     if (!box || !grid) return
+    retireOnboard()
     closeProject()
     box.hidden = false
     grid.innerHTML = ''
@@ -1082,6 +1092,7 @@
     if (!box || !body) return
     const project = String(name || '').trim()
     if (!project) return
+    retireOnboard()
     closeCards()
     if (typeof closeBoards === 'function') closeBoards()
     if (typeof closeDetail === 'function') closeDetail()
@@ -1152,7 +1163,7 @@
 
     const done = projectSec(body, T('已实现'))
     for (const it of d.done || []) {
-      projectRow(done, it, (LEVEL_LABEL[it.level] || it.level) + (it.subcategory ? ' · ' + it.subcategory : ''))
+      projectRow(done, it, (LEVEL_LABEL[it.level] || it.level) + (it.subcategory ? ' · ' + (SUB_LABEL[it.subcategory] || it.subcategory) : ''))
     }
     if (!(d.done || []).length) done.appendChild(el('div', 'pp-empty', T('还没有 structure / decisions 条目。')))
 
@@ -1390,6 +1401,7 @@
       $('#hits').classList.remove('show')
       return
     }
+    retireOnboard()
     state.timer = setTimeout(runSearch, 240)
   })
   qInput.addEventListener('keydown', (ev) => {
@@ -1422,6 +1434,7 @@
   async function openBoards(tab) {
     const box = $('#boards')
     if (!box) return
+    retireOnboard()
     closeProject()
     box.hidden = false
     boardTab = tab || boardTab
@@ -1847,6 +1860,7 @@
     const box = $('#cmdk')
     const input = $('#cmdk-input')
     if (!box || !input) return
+    retireOnboard()
     box.hidden = false
     input.value = ''
     cmdkIndex = 0
@@ -1929,6 +1943,7 @@
       toast(T('先选一条记忆，再看它的主线'))
       return
     }
+    retireOnboard()
     box.hidden = false
     const title = $('#lb-title')
     const body = $('#lb-body')
@@ -2347,6 +2362,13 @@
       localStorage.setItem(ONBOARD_KEY, '1')
     } catch {}
     if (card) card.remove()
+  }
+
+  /** 打开任何会盖住图的面板时，先把新手引导收掉：它是浮动提示，不该压在
+   *  项目卡片/看板/画像上，也不该在用户已经开始操作后还占着底部。 */
+  function retireOnboard() {
+    const card = $('#onboard')
+    if (card) dismissOnboard(card)
   }
 
   function showOnboard(force = false) {

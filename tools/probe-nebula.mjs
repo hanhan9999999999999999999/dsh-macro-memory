@@ -17,6 +17,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import vm from 'node:vm'
 
+import { DEMO_MEMORIES } from '../vendor/dsh-memory-nebula/lib/host/demo.js'
 import { root } from './_root.mjs'
 
 const WEB = join(root, 'vendor', 'dsh-memory-nebula', 'lib', 'web')
@@ -166,7 +167,47 @@ check('applyLocal 用 null 表示全图（不是空集合）', /state\.space3d\.
 check('两段控件都能折叠（attachFold）', /attachFold\(sectF, 'f:force'\)/.test(appSrc) && /attachFold\(sectL, 'f:local'\)/.test(appSrc))
 check('滑杆前的名字有样式（不然四个数字看不出是什么）', /\.slider \.k \{/.test(cssSrc))
 
-// ── 4. 阴性对照：判据不是纸做的 ────────────────────────────────────────────
+// ── 4. 示例数据 / 引导层级 / 窄屏顶栏 ─────────────────────────────────────
+// 这三类坏了不会抛错，只会让第一次打开的人看到「待办永远为空」「引导盖住按钮」
+// 或「右侧按钮消失」，所以放进验收里。
+const REAL_LEVELS = ['soul', 'user', 'project', 'fact', 'lesson', 'topic', 'rules', 'source']
+const badDemoLevels = DEMO_MEMORIES.filter((n) => !REAL_LEVELS.includes(n.level))
+check('示例数据只用真实库的层级', badDemoLevels.length === 0, badDemoLevels.map((n) => `${n.id}:${n.level}`).join(','))
+const demoProject = DEMO_MEMORIES.filter((n) => n.level === 'project')
+check(
+  '示例 todo / quotes / decision 都归一成 project 子类',
+  demoProject.some((n) => n.subcategory === 'todo') &&
+    demoProject.some((n) => n.subcategory === 'decisions') &&
+    !DEMO_MEMORIES.some((n) => ['todo', 'quotes', 'decision'].includes(n.level)),
+)
+
+const zOf = (selector) => {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const m = new RegExp(`(?:^|\\n)[^{}]*${escaped}(?![\\w-])[^{}]*\\{[^}]*?z-index:\\s*(\\d+)`, 'm').exec(cssSrc)
+  return m ? Number(m[1]) : null
+}
+const zOnboard = zOf('#onboard')
+const zSearch = zOf('#searchwrap')
+const zPanels = ['#cards', '#project-profile', '#boards', '#cmdk', '#linebar'].map((s) => zOf(s))
+check(
+  '新手引导低于搜索命中与所有面板（不再压住它们）',
+  zOnboard != null && zSearch != null && zPanels.every((z) => z != null) && zOnboard < zSearch && zPanels.every((z) => zOnboard < z),
+  `onboard=${zOnboard} search=${zSearch} panels=${zPanels.join('/')}`,
+)
+check(
+  '打开面板 / 输入搜索时会主动收掉引导',
+  ['openCards', 'openProject', 'openBoards', 'openCmdk', 'openLine'].every((name) =>
+    new RegExp(`(?:async\\s+)?function ${name}\\([^)]*\\)[\\s\\S]{0,700}?retireOnboard\\(\\)`).test(appSrc),
+  ) && /qInput\.addEventListener\('input'[\s\S]{0,420}retireOnboard\(\)/.test(appSrc),
+)
+check('项目画像的子类标签走翻译表，不直接漏 decisions / structure', /SUB_LABEL\[it\.subcategory\]/.test(appSrc))
+check(
+  '英文窄屏顶栏先收统计，按钮不被裁出视口',
+  /@media \(max-width: 1100px\) \{[\s\S]{0,140}html\.lang-en #stats \{ display: none; \}/.test(cssSrc) &&
+    /@media \(max-width: 900px\) \{[\s\S]{0,100}#topbar \{ gap: 8px; \}/.test(cssSrc),
+)
+
+// ── 5. 阴性对照：判据不是纸做的 ────────────────────────────────────────────
 // 在内存里把源码改一处，断言那一条判据真的会红；磁盘上的文件一个字节都不动。
 const forceJudge = (s) => {
   const fb = s.match(/const base = \(NS && NS\.FORCE_BASE\) \|\| \{([^}]*)\}/)

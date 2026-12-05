@@ -286,7 +286,7 @@ Model Context Protocol。本项目手写 stdio 实现，支持 2025-06-18 / 2025
 
 ### check-all
 
-总测试入口：固定顺序跑 121 支脚本、6,187 条断言；对 `tools/baselines.json` 对账；只读；Windows 上不用管道收子进程输出。
+总测试入口：固定顺序跑 121 支脚本、6,193 条断言；对 `tools/baselines.json` 对账；只读；Windows 上不用管道收子进程输出。
 
 ### 基线（baseline）
 

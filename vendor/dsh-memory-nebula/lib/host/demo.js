@@ -19,6 +19,12 @@ const DAY = 86400000
  * @param {[string,string]} ws [slug, 显示名]
  */
 function mem(id, ws, level, title, content, keywords, importance, days, hits, extra = {}) {
+  // 真实库没有 todo / quotes / decision 这三个层级：它们都是 project 层的子类。
+  // 示例数据用短名写起来省事，但必须在入口折回真实契约，否则项目卡片的
+  // “下一步”、项目画像的“待办”和“已实现”会按 level === 'project' 过滤而永远为空。
+  const shorthand = level === 'todo' || level === 'quotes' || level === 'decision'
+  const realLevel = shorthand ? 'project' : level
+  const realSub = level === 'decision' ? 'decisions' : level
   return {
     id,
     uid: id,
@@ -26,12 +32,12 @@ function mem(id, ws, level, title, content, keywords, importance, days, hits, ex
     adapter: 'demo',
     ws: ws[0],
     wsTitle: ws[1],
-    level,
+    level: realLevel,
     title,
     label: title,
     content,
     project: extra.project || ws[1],
-    subcategory: extra.subcategory || null,
+    subcategory: extra.subcategory || (shorthand ? realSub : null),
     goal: extra.goal || null,
     keywords,
     importance,

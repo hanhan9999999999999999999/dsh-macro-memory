@@ -1435,7 +1435,10 @@ body.has-detail #legend { opacity: 0; pointer-events: none; }
 /* ============ 新手三步 ============ */
 #onboard {
   position: fixed; left: 300px; bottom: 96px; width: 372px;
-  z-index: 48; padding: 14px 16px 12px;
+  /* 引导是浮动提示，不是模态：必须低于搜索命中（30）、证据链（41）
+     和卡片/看板/画像（42–44），否则会盖住用户正在操作的面板。
+     打开面板时 app.js 还会主动 retireOnboard()，这里再兜一层。 */
+  z-index: 28; padding: 14px 16px 12px;
   background: rgba(6, 10, 18, 0.9);
   border: 1px solid rgba(108, 224, 255, 0.22);
   border-radius: 14px;
@@ -1723,4 +1726,25 @@ html.lang-en .stat-row { gap: 12px; }
   color: #f0d8a8;
   font-size: 12px;
   line-height: 1.5;
+}
+
+/* 顶栏窄屏收口：英文标签比中文长，900px 时统计 + 十个按钮会横向溢出，
+   最右边的「? / 语言 / 主题 / 导出」被裁到视口外，既看不见也点不到。
+   按“先收统计、再收品牌、最后压间距”的顺序让按钮始终留在视口内。 */
+@media (max-width: 1100px) {
+  html.lang-en #stats { display: none; }
+}
+@media (max-width: 900px) {
+  #topbar { gap: 8px; }
+  #topbar .btn { padding: 0 8px; }
+}
+@media (max-width: 860px) {
+  #stats { display: none; }
+}
+@media (max-width: 820px) {
+  html.lang-en .brand { display: none; }
+}
+@media (max-width: 680px) {
+  #topbar { gap: 6px; padding-left: 8px; padding-right: 8px; }
+  #topbar .btn { padding: 0 6px; }
 }
