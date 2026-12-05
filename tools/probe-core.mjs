@@ -240,6 +240,7 @@ check('C5 L0 里点了 memory_remember 的名字（模型得知道有这工具�
     out = String(err.stdout ?? '')
   }
   check('C7 CLI --help 退出 0 且列出 mcp 子命令', code === 0 && out.includes('mcp') && out.includes('所有 agent'), `exit=${code}`)
+  check('C7 CLI --help 写明 project 的 * 是项目索引（0.49.2 能力不能在门面上缺席）', out.includes('project <项目名|*>'), 'project 行')
 }
 
 /**

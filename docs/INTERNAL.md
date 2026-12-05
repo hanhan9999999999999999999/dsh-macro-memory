@@ -20032,3 +20032,16 @@ C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 **边界。** 索引只读：不合并项目名、不改写旧条目、不自动创建项目、不替用户切换项目。它解决的是「不知道库里有哪些写法」，不解决「两个名字该不该合并」；后者仍需写入者用 `memory_update` 明确改。`memory_search` 的 `project` 过滤、`memory_project` 的精确语义都没有改。
 
 **教训。** 这类「查不到」的空回答最容易被模型当成事实结论；空回答可以保留原文，但必须同时给一条可行动的出口（索引 / 候选 / 正样写法）。加只读索引时要先判断库是否存在，不能让「看一眼」把空库创建出来；索引也不能为了好看替用户合并数据。
+
+
+**0.49.3 里程碑（写入口近义项目名提示）。** 0.49.2 只修了读侧：`memory_project` 查不到名字时会列候选，但 `memory_remember` 仍把 `project` 原样写进库。模型看到「查不到」后仍可能新建同义项目，项目名只会继续变多；真实库当时已有 30 个项目名，前几名里同时存在 `宏记忆`、`宏记忆插件`、`macro-memory`、`dsh-macro-memory`、`宏记忆 macro-memory`。读侧提示只能事后发现，写入口才是别名产生的地方。
+
+**做法：写入成功后提示，不改写、不合并。** `lib/macro/projects.js` 新增 `projectAliasNote(project, index, { limit: 2 })`，复用 `suggestProjects` 的归一化候选：原样已存在的项目名不提示；`全局` 不提示；归一化精确同名（score 100）必提示；前缀候选（score ≥ 80）只有库里已有至少 2 条时才提示，避免拿一条冷门记录打扰新项目。每条提示都说明「没有自动合并」，并给出把旧条目并到新名字的 `memory_update` 用法。`lib/macro/defs/remember.js` 只在真正新建条目（拿到 `newId`）且项目名里含有非 `全局` 名字时读一次索引，提示追加在 secret 检测之后、取代处置之前；索引沿用同一个 `exec.visibility.hidden`，不把别人 private 条目的项目名带出来。
+
+**门面。** CLI 的 `project` 早已支持 `*`，但顶部注释、子命令表和用法行都只写 `<项目名>`。三处统一改成 `project <项目名|*>`，并说明 `*` 只列项目索引；`probe-core` 的 CLI 自检补了这条断言。
+
+**判据与读数。** `tools/probe-project.mjs` 新增 P17 四条：用桩 `flow` 真跑 `createRemember`，断言近义名会提示、caller 传入的 `project` 不被改写、提示只给并名办法不自动合并、精确名不提示。先红后绿，probe-project 43 → **47**；`tools/probe-core.mjs` 30 → **31**。`probe-consolidate` / `probe-supersede` / `probe-salience` / `probe-redact` / `probe-share` 无回归。全量基线从 6,145 抬到 **6,150**；版本对齐后 `probe-platform` P21 读作 `0.49.3 / 0.49.3 / 0.49.3`，23/23。
+
+**边界。** 这是提示，不是迁移：不合并已有别名、不改写旧条目的 project、不阻止用户坚持新名字、不替用户决定两个名字是不是同一项目。`memory_project` 的精确匹配语义、`memory_search` 的 project 过滤都没有改；`canonicalProjectName` 只用于发现候选，不用于判定两个名字必然相同。真正的合并仍要写入者显式 `memory_update`。
+
+**教训。** 读侧给出口只能让错误可发现，不能让错误不发生；别名是在写入口产生的，提示就必须放在写入口，而且必须“只提示、不动数据”——一旦提示顺手改写 project，用户原有的项目边界就被工具替他们做了决定。归一化适合找候选，不适合当身份；把 `macro-memory` 与 `宏记忆` 直接视为同一项目，会在用户有意分项目时造成静默并库。

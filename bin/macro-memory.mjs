@@ -8,7 +8,7 @@
  *   macro-memory remember "…"        写一条记忆
  *   macro-memory search "…"          检索
  *   macro-memory read <id>           读一条
- *   macro-memory project <名字>      项目全景
+ *   macro-memory project <名字|*>    项目全景；* 只列项目索引
  *   macro-memory injection           看常驻注入文本（L0）
  *   macro-memory snapshot list       列出库快照（时间、大小、条数、与现库的差）
  *   macro-memory snapshot now        手动打一份快照
@@ -59,7 +59,7 @@ const HELP = `macro-memory —— 一套记忆，所有 agent
   remember <内容>     写一条记忆
   search <查询>       检索记忆
   read <id>           读一条记忆
-  project <项目名>    看一个项目的全景
+  project <项目名|*>  看一个项目的全景；* 只列库里所有项目名
   injection           打印常驻注入文本（L0，会被塞进系统提示的那段）
   refresh             刷新 AGENTS.md 里的 L0（升级后跑一次即可）
   uninstall           摘掉 AGENTS.md 里的 L0，原有内容逐字节还原
@@ -450,7 +450,7 @@ async function cmdRead(args) {
 async function cmdProject(args) {
   const project = args._.join(' ').trim()
   if (project.length === 0) {
-    out('用法：macro-memory project <项目名>')
+    out('用法：macro-memory project <项目名|*>（查项目传名字；查索引传 *）')
     process.exit(1)
   }
   const eng = await loadEngine(args)

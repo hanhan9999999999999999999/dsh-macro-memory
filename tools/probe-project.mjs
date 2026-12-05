@@ -21,6 +21,7 @@ const P = await import(pathToFileURL(join(root, 'lib/macro/defs/project.js')).hr
 const Projects = await import(pathToFileURL(join(root, 'lib/macro/projects.js')).href)
 const S = await import(pathToFileURL(join(root, 'lib/macro/shortid.js')).href)
 const C = await import(pathToFileURL(join(root, 'lib/macro/contract.js')).href)
+const R = await import(pathToFileURL(join(root, 'lib/macro/defs/remember.js')).href)
 const Meow = await import(pathToFileURL(join(root, 'vendor/meow-memory/lib/index.js')).href)
 
 const WS = mkdtempSync(join(tmpdir(), 'probe-project-'))
@@ -182,6 +183,53 @@ const hint = String(await tool(notFound).execute({ project: '探针' }, exec))
 ok(hint.startsWith(notFound), 'P16 近似提示不覆盖原回执')
 ok(hint.includes('最接近') && hint.includes(PROJECT) && hint.includes(`${PROJECT}旧名`), 'P16 近似提示给出候选项目名')
 ok(hint.includes('project="*"'), 'P16 近似提示给出查看全部项目的出口')
+
+// P17 写入侧：新项目名和库里已有的项目名近义时，只提示，不自动改归属，也不自动合并。
+let wroteProject = ''
+const writeFlow = {
+  async call(name, args) {
+    if (name === 'memory_remember') {
+      wroteProject = String(args.project ?? '')
+      return { text: '✅ 记忆已写入（fact）', value: { id: '0mwritealias0000000000000000000000' } }
+    }
+    return { text: '', value: {} }
+  },
+  async applyLinks() {
+    return ''
+  },
+}
+const writeTool = R.createRemember({
+  flow: writeFlow,
+  config: { autoSupersede: 'off', consolidate: 'off', salienceHint: 'off', expiry: false },
+  meowDir: () => DIR,
+})
+const aliasWrite = String(
+  await writeTool.execute(
+    {
+      content: '写入侧项目名近义提示的探针。',
+      project: 'DSH 宏记忆插件',
+      keywords: ['探针', '项目', '近义', '写入'],
+      importance: 1,
+    },
+    exec,
+  ),
+)
+ok(wroteProject === 'DSH 宏记忆插件', 'P17 写入侧提示不改 caller 给的项目名', wroteProject)
+ok(aliasWrite.includes('项目名提示') && aliasWrite.includes('「DSH 宏记忆插件」') && aliasWrite.includes('「宏记忆插件」'), 'P17 写入侧对近义项目名给出提示')
+ok(aliasWrite.includes('没有自动合并') && aliasWrite.includes('memory_update'), 'P17 写入侧提示只给出并名办法，不自动合并')
+
+const exactWrite = String(
+  await writeTool.execute(
+    {
+      content: '精确项目名不提示的探针。',
+      project: '宏记忆插件',
+      keywords: ['探针', '项目', '精确'],
+      importance: 1,
+    },
+    exec,
+  ),
+)
+ok(!exactWrite.includes('项目名提示'), 'P17 精确项目名不再提示（避免每次写入都啰嗦）')
 
 console.log(failures === 0 ? 'ALL PASS' : `FAILURES: ${failures}`)
 if (failures !== 0) process.exitCode = 1
