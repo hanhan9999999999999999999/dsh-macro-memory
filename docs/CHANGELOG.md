@@ -3,6 +3,18 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.43.0 里程碑** · 中文重排不再要求用户自己去 HF 翻目录：一条开关把 280MB 拉下来
+>
+> **一、问题不在排序，在「东西没到用户手里」。** 中文问句是这套系统里唯一没有重排覆盖的场景：英文模型对中文配对不可靠（0.21.0 起中文一律被语言门挡住），多语种 `bge-reranker-base` 才管用——zh 40 题 hit@1 **0.4000→0.4500**、MRR 0.5852→0.6161，zh-sem 更是 0.5625→0.8750（`docs/EVAL-CLAIMS.md`）。但 0.24.9 起这份模型的策略是「不自动下载，用户把目录备好就用」：等于要求每个人自己知道仓库名是 `Xenova/bge-reranker-base`、知道要的是 `onnx/model_quantized.onnx` 与 `tokenizer.json`、还得摆成运行时认的目录形状。绝大多数人不会做这件事，于是这条支路在真实使用里等于不存在。**读数早就有、能力也早就有，缺的只是最后一百米。**
+>
+> **二、做法：一条显式开关 + 一张两份文件的清单。** `lib/rerank/download.js` 新增 `CJK_REPO` / `CJK_FILES`（`onnx/model_quantized.onnx` + `tokenizer.json`，落盘按平铺文件名，`runtime.modelFilePathOf` 两处都认）；`lib/rerank/provider.js` 新增 `cjkAutoDownload`，来源只有两个：构造参数 `cjkAutoDownload:true` 或环境变量 `DSH_RERANK_CJK_AUTODOWNLOAD=1`（`on/true/yes` 同义，`0`/空/`off` 一律不算）。**默认仍然不下载**——280MB 不该替用户决定。打开后，第一次真遇到中文问句、且语言路由判明「不可用只是因为中文模型没装」时，后台调 `downloadModel({dir: cjkModelDir, repo: CJK_REPO, files: CJK_FILES})`；本次检索照旧只走词法与稠密，下完把 `cjkTried` 复位，下一次中文问句才去开运行时。下载沿用英文那份的三条纪律：不阻塞检索、先写 `.part` 再原子改名、失败只记原因不抛。
+>
+> **三、判据（`tools/probe-rerank.mjs` R56–R58，58→61 条）。** ①**R56**：没开开关时下载器一次都不被调用、中文照旧报 `cjk`、`status().cjkAutoDownload === false`；②**R57**：打开开关后只调一次、`repo` 是 `Xenova/bge-reranker-base`、`files` 与 `CJK_FILES` 逐键相同、下完 `cjkDownloadBytes=1024`、`cjkDownloaded=false`、本次仍返回 `null`（安静退回词法）；③**R58**：下载器抛错时 `provider` 不抛、原因进 `cjkDownloadReason` 与 `cjkLastError`、同进程第二次中文问句**不再拉第二次**。三条都用假下载器（`cjkDownloader` 注入口），探针不联网、不落盘 280MB。
+>
+> **四、没做的事。** 没把默认翻成「自动下」；没改任何打分口径（权重、min-max、闸门、池深全部原样）；没给中文加第二个模型或第二套缓存键（缓存键早已带语言）；没动语言路由的三分支。
+>
+> **五、怎么用。** 想开：`set DSH_RERANK_CJK_AUTODOWNLOAD=1`（PowerShell 里先设再启动 DSH），下一次中文 `memory_search` 就开始后台拉，约 280MB，下完自动生效；`status()` 里能看 `cjkAutoDownload / cjkDownloaded / cjkDownloadBytes / cjkDownloadReason`。想关：删掉这个变量即可，已下好的模型继续用。这一版只认环境变量，没有为它单开设置页字段——设置页的每一项都要三维齐（默认值/用户值/校验），为一个默认关闭的下载开关加一整行不划算。
+
 > **0.42.0 里程碑** · 「现在几点睡」问的是最新值，不是最近发生：两字补齐一条挂了一年的漏题
 >
 > **一、英文侧这轮全军覆没，所以转去量中文。** 先试了三个「查询侧/文档侧表征」的具体做法，全部判负：①把会话主题词拼进条目正文（`--union=session`, `--session-n=2 --session-cap=60`，即每条多带同会话两轮的词、封顶 60 条）：hit@1 0.5278 / hit@20 **0.9033**（0.41.0 是 0.9079），cat3 0.6067（0.6292），因为并集从 20 条涨到 80 条、CE 对数 60→120，**读数更低还更慢**；②参与者人名扩展（`--expand=names`）：cat1 0.3132（0.3200）；③按会话整段并票（`--union=session` 的另一实现）：同上，判负。三个方向同向说明：英文这 1,531 题上，词法前 40 + 稠密 top-20 + CE 已经是这套架构的天花板，再往里堆表征只是给 CE 添噪声。

@@ -8,7 +8,7 @@
 
 ![version](https://img.shields.io/npm/v/macro-memory?color=3BAEF0) ![license](https://img.shields.io/npm/l/macro-memory?color=2BD9C3) ![node](https://img.shields.io/badge/node-%E2%89%A524-0B1B2B) ![mcp](https://img.shields.io/badge/MCP-2025--06--18-3BAEF0) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2BD9C3)
 
-当前版本 **0.42.0**。每一版的改动、读数与回滚记在 [CHANGELOG](docs/CHANGELOG.md)。
+当前版本 **0.43.0**。每一版的改动、读数与回滚记在 [CHANGELOG](docs/CHANGELOG.md)。
 
 ![宏记忆](docs/images/hero.png)
 
@@ -170,7 +170,7 @@ npx -y macro-memory trust "/你的/项目目录"
 | 检索延迟 | **2.9 ms**（p50） | 1,200 条库，Windows 11 本机 |
 | 冷启动首问 | **3.2 s** | 真库 2,660 条，含建表 0.4 s |
 | 批量写入 | **29 ms / 2,000 条** | 事务包裹（逐条写入为 64 s） |
-| 自检规模 | **118 支 / 6,036 条断言** | `node tools/check-all.mjs` |
+| 自检规模 | **118 支 / 6,039 条断言** | `node tools/check-all.mjs` |
 
 LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分）：
 
@@ -181,7 +181,7 @@ LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分
 | 抽样 200 题 | 中文 | + 语义召回 + cross-encoder | 0.5600 | 0.8550 | 0.6644 |
 | 抽样 200 题 | 英文 | + cross-encoder | 0.6500 | — | 0.7393 |
 
-- 中文 cross-encoder 是**判负项**，出厂不叠：它把 hit@1 抬到 0.5600（与只用稠密持平），却把 hit@20 从 0.9300 压到 0.8550、recall@20 从 0.8323 压到 0.7514 —— 长尾金标被挤出前 20。模型放在 `memoryHome/models/bge-reranker-base` 或设 `DSH_RERANK_CJK_MODEL_DIR` 才启用，默认不开。
+- 中文 cross-encoder 是**判负项**，出厂不叠：它把 hit@1 抬到 0.5600（与只用稠密持平），却把 hit@20 从 0.9300 压到 0.8550、recall@20 从 0.8323 压到 0.7514 —— 长尾金标被挤出前 20。模型放在 `memoryHome/models/bge-reranker-base` 或设 `DSH_RERANK_CJK_MODEL_DIR` 才启用，默认不开。0.43.0 起不必自己去 HF 翻目录：设 `DSH_RERANK_CJK_AUTODOWNLOAD=1` 再启动 DSH，第一次中文 `memory_search` 就在后台拉这份 280MB 模型（`Xenova/bge-reranker-base` 的 `onnx/model_quantized.onnx` + `tokenizer.json`），下完下一次问句自动生效，`status()` 里能看 `cjkAutoDownload / cjkDownloaded / cjkDownloadBytes / cjkDownloadReason`；删除变量即不再下载，已下好的继续用。
 - 英文侧的语言门已撤（0.40.0），但 0.40.1 起真正的分界是**后面有没有更准的一路**：cross-encoder 在场时稠密不并票（`arm=ce`），因为 CE 是在稠密之后跑的，两路同时投票会把 CE 的排序打散——生产口径（`--rerank-pool=40`）同一批 1,531 题 hit@1 **0.5265（让位）vs 0.5140（并票）**，单跳逐题 +19/−52（p<0.0001）。没有 CE 的环境里英文才与中文走同一道覆盖度闸门（榜首词法覆盖 < 0.6 才并票）。无 CE 路径上英文 LoCoMo 全量 1,531 题、纯词法 → +稠密：hit@1 **0.4840 → 0.4912**、hit@20 **0.8726 → 0.8929**、MRR 0.6022 → 0.6115；multi-hop hit@1 **0.3203 → 0.3630**（逐题配对 +17/−5，p≈0.01），single-hop 0.5446 → 0.5363（+35/−42，词法已准的那档小亏）。英文的 cross-encoder 增益仍是抽样 200 题 0.6500 / MRR 0.7393；CE + 稠密同开是判负项（0.5265 → 0.5140），默认由引擎挡住。
 - 抽样两行用的是 `--limit=200` 的前 200 题，与全量行**不可直接横比**；同一批题内部的 A/B 才有效。全量读数可用 `node tools/bench-locomo.mjs --data=_bench/locomo/locomo10_zh.json --k=20 --rank-all=on --rpool=40 --pack=anchor --rerank=off --dense=on` 复算。
 
@@ -204,7 +204,7 @@ LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分
 - **隐私**：其他 agent 的 `private` 条目不会进入检索候选池，`memory_read` 也读不到，回执会说明这是他人的 private 记忆。
 - **出口脱敏**：记忆回执里「确认形态」的密钥（`sk-…` / `AKIA…` / `AIza…` / `ghp_…` / JWT / `Bearer …` / 连接串口令 / 私钥整块，共 14 类）在三档 `redactMode` 下打码，默认 `off`；`mark` 留前三位与 `[redacted:kind:tail4]` 指纹，`mask` 只留标签。只作用于**回执文本**——写库、导出、CLI 走原样，正文里已经落库的密钥它管不到。
 - **入库检测**：`memory_remember` / `memory_update` / `macro-memory import` 三条写路落库时拿同一张 14 类规则表扫一遍，命中就在回执里报「第几行像什么」，**正文一个字不改**（改了就毁了你的原话）；同时在 `.dsh-meow/secret-hits.jsonl` 留一行 `{ts,id,kinds,lines}` 当账，不记正文、不记密钥；没有 `memory.db` 的工作区不新建任何文件。整批导入只给一行汇总（这批几条命中、哪几类），逐条命中仍各记一笔账。`MACRO_SECRET_SCAN=off` 关掉。
-- **自证**：118 支探针、6,036 条可执行断言；每条判据都验证过「能被打红」，断言数下降即判红。
+- **自证**：118 支探针、6,039 条可执行断言；每条判据都验证过「能被打红」，断言数下降即判红。
 
 ## 边界与口径
 
@@ -238,8 +238,8 @@ LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分
 
 | 项 | 当前 |
 | --- | --- |
-| 版本 | 0.42.0 |
-| 自证规模 | **118 支自检 / 6,036 条可执行断言** |
+| 版本 | 0.43.0 |
+| 自证规模 | **118 支自检 / 6,039 条可执行断言** |
 | 手册 | 1,280 字符 |
 | 工具 schema | 8 个，合计 15,662 B |
 | 检索 | 2.9 ms（p50，1,200 条库） |

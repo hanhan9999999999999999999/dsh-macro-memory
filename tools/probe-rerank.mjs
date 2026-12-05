@@ -17,6 +17,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { at } from './_root.mjs'
 import { createRerank, defaultModelDir, inspectModelDir, modelCandidates, resolveModelDir, sharedModelRoot } from '../lib/rerank/provider.js'
+import { CJK_FILES, CJK_REPO } from '../lib/rerank/download.js'
 import { WordPieceTokenizer } from '../lib/rerank/tokenizer.js'
 
 const require = createRequire(import.meta.url)
@@ -471,6 +472,82 @@ check(
     Meow.rerankUnionDepth({ rerankUnionDepth: 999 }) === 200 &&
     Meow.rerankUnionDepth({ rerankUnionDepth: -3 }) === 20,
   JSON.stringify({ d: Meow.rerankUnionDepth({}), five: Meow.rerankUnionDepth({ rerankUnionDepth: 5 }), zero: Meow.rerankUnionDepth({ rerankUnionDepth: 0 }) }),
+)
+
+// [2026-12-05 · 0.43.0] 中文模型的一键准备：默认**不下**（280MB 不该替用户决定），
+// 显式打开才在第一次真遇到中文问句时后台拉，拉失败只记原因、不抛、不阻塞检索。
+// 三条判据用假下载器（`cjkDownloader`），探针不联网、不落盘 280MB。
+const zhHitsR = [{ id: 'a', score: 9 }, { id: 'b', score: 8 }]
+const zhDocsR = [
+  { id: 'a', title: '备份', content: '昨天把备份放到了 D 盘' },
+  { id: 'b', title: '天气', content: '今天海面有风' },
+]
+const dlSpy = () => {
+  const calls = []
+  const fn = async (arg) => {
+    calls.push(arg)
+    return { ok: true, bytes: 1024 }
+  }
+  fn.calls = calls
+  return fn
+}
+const dlDefault = dlSpy()
+const rrDefault = createRerank({ modelDir: 'Z:/no-such-en', cjkModelDir: 'Z:/no-such-zh', cjkDownloader: dlDefault })
+const vDefault = await rrDefault.provider({ query: '我们的备份放在哪里', docs: zhDocsR, hits: zhHitsR, k: 5 })
+const sDefault = rrDefault.status()
+check(
+  'R56 中文模型默认不下载：没开开关时一次都不调下载器、中文照旧报 `cjk`',
+  vDefault === null &&
+    dlDefault.calls.length === 0 &&
+    sDefault.cjkAutoDownload === false &&
+    sDefault.cjkDownloaded === false &&
+    sDefault.lastSkip === 'cjk' &&
+    sDefault.lastLang === 'none',
+  JSON.stringify({ calls: dlDefault.calls.length, skip: sDefault.lastSkip, auto: sDefault.cjkAutoDownload }),
+)
+
+const dlOn = dlSpy()
+const rrOn = createRerank({ modelDir: 'Z:/no-such-en', cjkModelDir: 'Z:/no-such-zh', cjkAutoDownload: true, cjkDownloader: dlOn })
+const vOn = await rrOn.provider({ query: '我们的备份放在哪里', docs: zhDocsR, hits: zhHitsR, k: 5 })
+await new Promise((r) => setTimeout(r, 0))
+const sOn = rrOn.status()
+check(
+  'R57 打开开关才下载：只调一次、清单与仓库是中文模型、下完记字节数、本次仍安静退回词法',
+  vOn === null &&
+    dlOn.calls.length === 1 &&
+    dlOn.calls[0].repo === CJK_REPO &&
+    JSON.stringify(dlOn.calls[0].files) === JSON.stringify(CJK_FILES) &&
+    sOn.cjkAutoDownload === true &&
+    sOn.cjkDownloaded === false &&
+    sOn.cjkDownloadBytes === 1024 &&
+    sOn.cjkDownloadReason === '',
+  JSON.stringify({ calls: dlOn.calls.length, repo: dlOn.calls[0] && dlOn.calls[0].repo, bytes: sOn.cjkDownloadBytes }),
+)
+
+const dlBad = () => {
+  const calls = []
+  const fn = async (arg) => {
+    calls.push(arg)
+    throw new Error('HTTP 500 model_quantized.onnx')
+  }
+  fn.calls = calls
+  return fn
+}
+const dlFail = dlBad()
+const rrFail = createRerank({ modelDir: 'Z:/no-such-en', cjkModelDir: 'Z:/no-such-zh', cjkAutoDownload: true, cjkDownloader: dlFail })
+const vFail = await rrFail.provider({ query: '我们的备份放在哪里', docs: zhDocsR, hits: zhHitsR, k: 5 })
+await rrFail.provider({ query: '备份放哪了', docs: zhDocsR, hits: zhHitsR, k: 5 })
+await new Promise((r) => setTimeout(r, 0))
+const sFail = rrFail.status()
+check(
+  'R58 下载失败不抛不重试：原因进 `cjkDownloadReason`/`cjkLastError`，同进程不再拉第二次',
+  vFail === null &&
+    dlFail.calls.length === 1 &&
+    sFail.cjkDownloadReason.includes('HTTP 500') &&
+    sFail.cjkLastError.includes('HTTP 500') &&
+    sFail.cjkDownloadBytes === 0 &&
+    sFail.cjkDownloaded === false,
+  JSON.stringify({ calls: dlFail.calls.length, reason: sFail.cjkDownloadReason, bytes: sFail.cjkDownloadBytes }),
 )
 
 followRr.configure({ pool: 20 })
