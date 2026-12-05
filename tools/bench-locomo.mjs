@@ -109,8 +109,10 @@ const RERANK_POOL = Number(flag('rerank-pool', 100))
 const RERANK_NORM = String(flag('rerank-norm', 'minmax'))
 // [2026-12-05 · 0.41.0] 打分池并集：`--union=dense` 时把稠密 top-N 里「词法池之外」的条目也递给 CE。
 // 量的是纯召回缺口——CE 的排序能力不在这条实验里动。`--union-k` 是稠密那一路的深度。
+// [0.51.5] 默认从 40 收回 20，与产品 `RERANK_UNION_DEFAULT=20` 对齐：0.41.0 实验时默认 40，
+// 但产品从没把 40 当默认，bench 不显式给 `--union-k` 就会量到另一个口径。
 const UNION = String(flag('union', 'off')).toLowerCase()
-const UNION_K = Number(flag('union-k', 40))
+const UNION_K = Number(flag('union-k', 20))
 const TITLE_ON = flag('title', 'off') === 'on'
 // [0.22.8] 稠密并票的候选深度（引擎 DENSE_TOP_DOCS=30）。第二证据常常排在 30 名之后，
 // 这一档就是量「并票只看前 30 条」到底漏掉多少。
@@ -367,6 +369,11 @@ const WIDE_FINAL = String(flag('wide-final', '')) === 'on'
 // 而 bench 默认两遍法先裁到 k=20 再打分，天然看不到「词法第 21–24 名被 CE 提上来」这条。
 // --rank-all=on 把第一遍的 k 开到 docs.length、最后再裁到 K，读数才与用户真正看到的一致。
 const RANK_ALL = String(flag('rank-all', '')) === 'on'
+// [0.51.5] 并集实验最容易踩的坑：没有 `--rank-all=on` 时第一遍只返回 k 条，词法池被 k 截断，
+// `--rpool=40` 也只是在这 k 条里切前 40，量出来的并集增益会偏小。产品是全库排序后取 40，这里直接说破。
+if (UNION === 'dense' && !RANK_ALL) {
+  console.error('[union] 没有 --rank-all=on：第一遍只取 k 条，词法池被 k 截断；要量产品口径请加 --rank-all=on --rpool=40')
+}
 const RESCUE_MAX = Number(flag('rescue-max', NaN))
 const RESCUE_COS = Number(flag('rescue-cos', NaN))
 const RESCUE_COVER = Number(flag('rescue-cover', NaN))
