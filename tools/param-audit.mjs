@@ -149,7 +149,8 @@ const EXTRA = {
   'memory_update': ['links', 'patch', 'append', 'restore', 'allowShrink', 'expires_hint'],
   // [macro-fusion 0.6.63] group / limit / budget：项目全景的目录视图是统一工具自己加的能力
   // （vendor 的 project 口只有 project 一个参数，一次吐全文，实测中位数 7,554 字、最大 27,319 字）。
-  'memory_project': ['group', 'limit', 'budget'],
+  // [0.51.0] profile：默认在顶部加确定性项目画像；false 退回纯全景。
+  'memory_project': ['group', 'limit', 'budget', 'profile'],
 }
 
 // [macro-fusion 0.4.0] WITHHELD：vendor 侧有、统一工具**故意**不暴露的参数。

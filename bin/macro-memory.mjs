@@ -107,6 +107,14 @@ search 选项：
   --dedupe            折叠逐字重复（--no-dedupe 关）
   --rrf               三段召回融合（--no-rrf 关）
   --explain           附带分项得分
+
+project 选项：
+  --group <组>        只看一组（rules/overview/structure/decisions/quotes/ops/todo）
+  --limit <条数>      每组最多几条
+  --budget <字>       回执上限；0 = 全量
+  --no-profile        不带项目画像，只看原来的分组全景
+
+其他选项：
   --file <路径>       改哪个文件（默认 AGENTS.md；可给多次或逗号分隔）
   --format <格式>     export 用：jsonl（可导回）/ md（给人读），默认 jsonl
   --to <文件>         export 写到哪；不给就打屏幕（配合 > 重定向也行）
@@ -519,8 +527,16 @@ async function cmdProject(args) {
     out('用法：macro-memory project <项目名|*>（查项目传名字；查索引传 *）')
     process.exit(1)
   }
+  const payload = { project }
+  if (typeof args.group === 'string' && args.group.trim() !== '') payload.group = args.group.trim()
+  const limit = cliNumber(args, 'limit')
+  if (limit !== undefined) payload.limit = limit
+  const budget = cliNumber(args, 'budget')
+  if (budget !== undefined) payload.budget = budget
+  const profile = cliBool(args, 'profile')
+  if (profile !== undefined) payload.profile = profile
   const eng = await loadEngine(args)
-  const res = await eng.call('memory_project', { project }, { cwd: cwdOf(args), agentId: 'cli' })
+  const res = await eng.call('memory_project', payload, { cwd: cwdOf(args), agentId: 'cli' })
   out(args.json === true ? JSON.stringify(res) : wrap(res.text))
   await eng.close()
 }

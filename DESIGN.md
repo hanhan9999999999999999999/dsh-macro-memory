@@ -10415,3 +10415,36 @@ grep 都要变慢。
 `tools/probe-gold.mjs` 的 G18b 不新增 `check()`，断言总数保持 6,154。夹具三条同内容「项目上线版本记录」：`early-old`（stale，400 天前）、`early-mid`（30 天前）、`early-new`（1 天前）；问「最早那版上线是什么」。开启时 `early-old > early-mid > early-new`，关闭时 `early-new > early-mid > early-old`；普通问句 0/53 漂移；45 池关掉后 hit@1 0.977 < 开启 1.000；所有开启命中 `statusWeight === 1`。
 
 边界：只改排序，不改正文、不改状态、不迁移 schema；「最近 / 刚才 / 上次」仍按新近优先；同档才加成，不把不相关的老条目硬翻上来。教训是方向性偏好必须同时有开关和阴性对照——只加 `early` 分支、不测关闭后的排序，容易把「变差」误读成「变好」。
+
+## 267. 项目画像：入口先给统筹，再给明细（0.51.0）
+
+### 267.1 病根
+
+`memory_project` 解决的是「这个项目记了什么」，没有解决「第一次打开时先看什么」。0.6.63 的目录视图把全文压成「分组 + 首句 + id」，回执从 11,581 字降到 1,000 字上下，但读者仍要逐组扫：`overview` 可能只有一条，`decisions` 有几十条，`ops` 里混着部署记录和发版记录，`todo` 的 active 与 stale 又要分开看。项目条目越多，入口越像账本；模型也容易只读到第一屏的几条，漏掉「最近发了什么版本、还剩什么没做」。
+
+问题不在存储，也不在检索：七层主库和 project 六子类都没有错。错在**入口没有一份按阅读顺序组织的统筹视图**。
+
+### 267.2 做法：确定性画像，不写库、不调模型
+
+新增 `lib/macro/projectprofile.js`，导出 `PROFILE_MAX_CHARS = 1200`、`PROFILE_GROUP_ORDER`、`profileHead`、`versionsIn`、`releaseVersions`、`buildProjectProfile({project, groups, maxChars})`。`buildProjectProfile` 只读 `rowsOf()` 已经取好的 active 分组，输出六段：
+
+- `定位`：最新 `overview`；没有就写「还没记 overview」，不拿别的组硬凑。
+- `最近`：优先 `ops[0]`，其次 `decisions[0]`、`structure[0]`；与定位同一条时不重复。
+- `已实现`：`structure` + `decisions` 里最近 2–3 条，去掉定位/最近已用过的。
+- `版本线`：只从 `overview / decisions / ops` 取版本号，按版本倒序，同一版本只留最近一条。`releaseVersions(row)` 只认标题里的版本、正文开头的版本，或紧跟在 `发布|发版|版本|里程碑|升级|修复|release|bump` 后的版本；这样 `§4.0.3` 章节号和「包版本仍 0.49.5，未发版」不会混进版本线。
+- `待办`：active todo 2–3 条；已完结只报数，不占正文。
+- `体检`：active 总数、分组计数、最近更新日；预算紧时只报总数和最近日期。
+
+每条正文只取首句（`profileHead`，默认 88 字），行尾带最短唯一 id；画像本身不写库、不调用模型，避免把「总结」变成第二份会漂移的记忆。
+
+### 267.3 预算与回退
+
+画像默认上限 1,200 字；`compact = cap < 1200` 时每条 40 字、实现 2 条、版本 2 个、待办 2 条、体检不摊组；宽预算 64 字、实现 3 条、版本 4 个、待办 3 条。先按预算定条数再逐行装，超 cap 才按行截断——旧逻辑先写满再截，`budget=1200` 时经常在「已实现」中间断掉，读者反而看不到版本线和体检。
+
+`defs/project.js` 的 `createProject` 先给画像留预算，剩余才给明细：`profileCap = max(120, min(1200, cap - 80))`；明细预算 `detailCap = cap - profile.length - 2 - 48`，不足 `MIN_CAP=160` 时只给画像并明说「明细被预算收掉」。`profile:false` 走旧路径（短回执逐字节原样、超 cap 用 `compactProject`、非法 `group` 提示不变）；指定 `group` 时不出画像；`budget=0` 保持无上限全量出口。
+
+### 267.4 判据与边界
+
+`tools/probe-project.mjs` 51 → **72 条**：fixture 增加 overview、ops（`0.51.0`）、decisions（`0.50.0`），active 8 → 11；P19 断言六段标题、行尾 id、版本线、待办、体检和原文保留；P20 `profile:false` 逐字节回退；P21 hidden 条目不出现在画像或明细；P22 小预算只给画像并说明明细被收掉。全量 **121 支 / 6,187 条 ALL PASS**，常驻手册 1,277 字符（余量 120），工具 schema 27,254 B 未变。
+
+边界：只读 active，不新建表、不迁移 schema、不写回主库；画像不是「第二份记忆」，不替代全文，也不该被 dream 当成新事实再封存。条目本身写错，画像会跟着错——它只负责把已有条目按阅读顺序摆好，不负责判断真假。

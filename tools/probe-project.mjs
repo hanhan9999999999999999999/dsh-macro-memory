@@ -56,6 +56,9 @@ for (let i = 1; i <= 4; i += 1) insert('project', { id: `0mprojdec${i}`, subcate
 for (let i = 1; i <= 2; i += 1) insert('project', { id: `0mprojstr${i}`, subcategory: 'structure', content: `第 ${i} 条结构说明。第二句同样不进目录。` })
 insert('project', { id: '0mprojtod1', subcategory: 'todo', content: '还没做完的一件事。细节在这里。' })
 insert('project', { id: '0mprojtod2', subcategory: 'todo', status: 'stale', content: '已经做完的一件事。细节在这里。' })
+insert('project', { id: '0mprojov1', subcategory: 'overview', content: '探针项目的定位：用来验证项目画像。' })
+insert('project', { id: '0mprojops1', subcategory: 'ops', content: '0.51.0 发布：项目画像进入 memory_project 顶部。' })
+insert('project', { id: '0mprojver1', subcategory: 'decisions', content: '0.50.0 发布：CLI search 参数面补齐。' })
 insert('rules', { id: '0mprojrul1', content: '这个项目的准则第一条。' })
 // 只读项目索引的夹具：一个近义名、一个归档项目、一个待隐藏的事实。
 insert('fact', { id: '0mprojfac1', project: `${PROJECT}旧名`, content: '旧名项目的一条事实。' })
@@ -76,14 +79,16 @@ const ok = (cond, label, detail) => {
 }
 const run = async (text, args, config) => String(await tool(text, config).execute({ project: PROJECT, ...args }, exec))
 
-// P1 不削弱：本来就短的回执逐字节原样。
+// P1 不削弱：老出口 `profile:false` 对短回执逐字节原样；默认画像另算 P1b。
 const short = '【探针项目】这个项目只有一句话。'
-ok((await run(short, {})) === short, 'P1 短回执逐字节原样（压缩只在超上限时发生）')
+ok((await run(short, { profile: false })) === short, 'P1 短回执 profile=false 逐字节原样（压缩只在超上限时发生）')
+const shortProfile = await run(short, {})
+ok(shortProfile.startsWith('【项目画像：探针项目】') && shortProfile.includes(short), 'P1b 短回执默认先给画像，原文不丢')
 
 // P2 压缩：超上限时按组列目录，每条留 id / 层 / 首句。
 const big = await run(LONG, {})
 ok(big.length <= P.PROJECT_MAX_CHARS + 120, 'P2 压缩回执不超上限', `${big.length} 字 ≤ ${P.PROJECT_MAX_CHARS}+尾巴`)
-ok(/§ 决策 4 条/.test(big) && /§ 结构 2 条/.test(big) && /§ 准则 1 条/.test(big), 'P2 分组标题带条数（决策/结构/准则）')
+ok(/§ 决策 5 条/.test(big) && /§ 结构 2 条/.test(big) && /§ 准则 1 条/.test(big), 'P2 分组标题带条数（决策/结构/准则）')
 ok(big.includes('[0mprojdec1]') && big.includes('[0mprojru]'), 'P2 每条留 id（0.6.64 最短唯一前缀，仍是 memory_read 的把手）')
 ok(!/[\[（]0mprojde[\]）]/.test(big) && !/[\[（]0mprojst[\]）]/.test(big), 'P2 会撞车的前缀必须加长到能唯一定位（8 位切法在这里指两条）')
 ok(big.includes('project ') || big.includes(' rules '), 'P2 每条留层名')
@@ -96,7 +101,7 @@ ok((await run(LONG, { budget: 0 })) === LONG, 'P3 budget=0 逐字节原样（旧
 
 // P4 group 只看一组。
 const only = await run(LONG, { group: 'decisions' })
-ok(/§ 决策 4 条/.test(only) && !/§ 结构/.test(only) && !only.includes('0mprojstr1'), 'P4 group=decisions 只列这一组')
+ok(/§ 决策 5 条/.test(only) && !/§ 结构/.test(only) && !only.includes('0mprojstr1'), 'P4 group=decisions 只列这一组')
 ok(only.length < big.length, 'P4 只看一组比全组目录更短', `${only.length} < ${big.length}`)
 
 // P5 limit 每组最多几条。
@@ -105,7 +110,7 @@ ok((lim.match(/^- \[0mprojdec\d\]/gm) ?? []).length === 1, 'P5 limit=1 每组只
 
 // P6 极小上限：不许假装是全景。
 const tiny = await run(LONG, { budget: 200 })
-ok(/连一条目录都排不下/.test(tiny) || /还有 \d+ 条没列/.test(tiny), 'P6 上限过小时明说「装不下 / 还有几条没列」')
+ok(/明细被预算收掉/.test(tiny) || /连一条目录都排不下/.test(tiny) || /还有 \d+ 条没列/.test(tiny), 'P6 上限过小时明说「明细装不下 / 还有几条没列」')
 ok(tiny.length < 500, 'P6 极小上限的回执也短', `${tiny.length} 字`)
 
 // P7 三类空回答本身不压缩；nameNotFound 会另加近似项目提示（P15）。
@@ -139,7 +144,7 @@ ok(noStop.includes('…'), 'P10 无句末标点时截断加省略号')
 ok(/§ 已完结待办 1 条/.test(big) && big.includes('0mprojtod2'), 'P11 已完结待办单独列')
 
 // P12 装不下时自报条数，不静默变短。
-const capped = await run(LONG, { budget: 400 })
+const capped = await run(LONG, { budget: 400, profile: false })
 ok(/还有 \d+ 条没列/.test(capped), 'P12 装不下时自报「还有 N 条没列」', capped.split('\n').pop().slice(0, 40))
 
 // P13 最短唯一前缀本身（0.6.64）：撞车的加长、唯一的压到 8 位、短 id 能反查回那条。
@@ -181,8 +186,8 @@ ok(!star.includes('归档项目') && !empty.includes('归档项目'), 'P15 proje
 // 否则用户看到 48 条、项目全景只有 45 条，会以为索引或全景少读了。
 const projectLine = star.split('\n').find((line) => line.startsWith(`- ${PROJECT} `)) ?? ''
 const factLine = star.split('\n').find((line) => line.startsWith(`- ${PROJECT}旧名 `)) ?? ''
-ok(byName.get(PROJECT)?.active === 8 && byName.get(PROJECT)?.stale === 1, 'P18 索引分开聚合 active / stale', `${byName.get(PROJECT)?.active} / ${byName.get(PROJECT)?.stale}`)
-ok(projectLine.includes('active 8') && projectLine.includes('stale 1'), 'P18 索引行写出 active / stale 分桶', projectLine.slice(0, 120))
+ok(byName.get(PROJECT)?.active === 11 && byName.get(PROJECT)?.stale === 1, 'P18 索引分开聚合 active / stale', `${byName.get(PROJECT)?.active} / ${byName.get(PROJECT)?.stale}`)
+ok(projectLine.includes('active 11') && projectLine.includes('stale 1'), 'P18 索引行写出 active / stale 分桶', projectLine.slice(0, 120))
 ok(factLine.includes('active 1') && !factLine.includes('stale 0'), 'P18 没有 stale 的项目不硬塞 stale 0', factLine.slice(0, 120))
 ok(star.includes('active') && star.includes('stale') && star.includes('不含 archived'), 'P18 索引抬头说明状态口径', star.split('\n')[0])
 
@@ -239,6 +244,35 @@ const exactWrite = String(
   ),
 )
 ok(!exactWrite.includes('项目名提示'), 'P17 精确项目名不再提示（避免每次写入都啰嗦）')
+
+// P19 默认画像：六段齐全、每行带 id、版本线只认发布记录。
+const profile = await run(LONG, { budget: 12000 })
+for (const heading of ['定位：', '最近：', '已实现：', '版本线：', '待办：', '体检：']) {
+  ok(profile.includes(heading), `P19 默认画像包含「${heading}」`)
+}
+ok(profile.startsWith('【项目画像：探针项目】'), 'P19 画像标题在回执最前面')
+ok(profile.includes('探针项目的定位') && profile.includes('0mprojov'), 'P19 定位取 overview 并带最短 id')
+ok(profile.includes('0mprojop') && profile.includes('0.51.0'), 'P19 最近取 ops，版本号可读')
+ok(profile.includes('0mprojdec1') && profile.includes('0mprojstr1'), 'P19 已实现从 structure/decisions 取条目')
+ok(/版本线：[\s\S]*0\.51\.0[\s\S]*0\.50\.0/.test(profile), 'P19 版本线按版本倒序给出 0.51.0 / 0.50.0')
+ok(!profile.includes('4.0.3') && !profile.includes('NaN'), 'P19 章节号与坏版本号不进版本线')
+ok(profile.includes('0mprojtod1') && profile.includes('已完结 1 条'), 'P19 待办给 active 条目并报已完结数')
+ok(profile.includes('体检：active 11 条'), 'P19 体检报 active 总数')
+ok(profile.includes('\n\n') && profile.includes(LONG), 'P19 画像后面仍保留原全景（短回执不压）')
+
+// P20 老出口：profile=false 逐字节回退。
+ok((await run(short, { profile: false })) === short, 'P20 profile=false 逐字节退回旧输出')
+
+// P21 hidden：画像和明细走同一份 rowsOf，不能从画像侧门泄漏 private。
+const hiddenExec = { agent: { session: { header: { cwd: WS } } }, visibility: { hidden: new Set(['0mprojver1']) } }
+const hiddenOut = String(await tool(LONG).execute({ project: PROJECT }, hiddenExec))
+ok(!hiddenOut.includes('0mprojver1') && !hiddenOut.includes('0.50.0'), 'P21 hidden 条目不在画像或明细里出现')
+ok(hiddenOut.includes('0.51.0'), 'P21 hidden 只挡指定条目，其他版本线仍在')
+
+// P22 小预算：先保画像六段，明细明确说被收掉。
+const small = await run(LONG, { budget: 400 })
+ok(small.startsWith('【项目画像：探针项目】') && small.includes('明细被预算收掉'), 'P22 小预算保留画像并明说明细被收掉')
+ok(small.length <= 400, 'P22 小预算不超上限', `${small.length} 字`)
 
 console.log(failures === 0 ? 'ALL PASS' : `FAILURES: ${failures}`)
 if (failures !== 0) process.exitCode = 1

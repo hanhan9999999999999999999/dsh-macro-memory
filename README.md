@@ -2,13 +2,13 @@
 
 **给 agent 用的本地记忆层。**
 
-一套引擎管住一个 agent 的全部记忆：8 个工具、常驻注入 1,280 字符、检索 2.9 毫秒。它负责记住，也负责说清为什么记、为什么没记。
+一套引擎管住一个 agent 的全部记忆：8 个工具、常驻注入 1,277 字符、检索 2.9 毫秒。它负责记住，也负责说清为什么记、为什么没记。
 
 可接 DSH、Codex、Claude Code、Cursor 以及任何支持 MCP 的宿主。库只有一份，谁接进来读的都是它。
 
 ![version](https://img.shields.io/npm/v/macro-memory?color=3BAEF0) ![license](https://img.shields.io/npm/l/macro-memory?color=2BD9C3) ![node](https://img.shields.io/badge/node-%E2%89%A524-0B1B2B) ![mcp](https://img.shields.io/badge/MCP-2025--06--18-3BAEF0) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2BD9C3)
 
-当前版本 **0.50.1**。每一版的改动、读数与回滚记在 [CHANGELOG](docs/CHANGELOG.md)。
+当前版本 **0.51.0**。每一版的改动、读数与回滚记在 [CHANGELOG](docs/CHANGELOG.md)。
 
 ![宏记忆](docs/images/hero.png)
 
@@ -34,7 +34,7 @@
 | 症状 | 处理方式 |
 | --- | --- |
 | 聊到第三轮，忘了第一轮说好的端口和路径 | 七层库按关键词 × 重要度 × 时间打分，够格的进上下文；久未命中的条目会被重新召回 |
-| 装了记忆插件，每轮先烧上万 token 讲「怎么用记忆」 | 常驻手册压到 1,280 字符；命中条目按额度挤压，长句截断后接回 |
+| 装了记忆插件，每轮先烧上万 token 讲「怎么用记忆」 | 常驻手册压到 1,277 字符；命中条目按额度挤压，长句截断后接回 |
 | 这次没提那条，不知道为什么 | 每轮落账：进了哪几条、各多少字、被哪道闸挡下、最近分数多少 |
 | 库一坏，几万条记忆变成 4 KB 空壳 | 自动快照；复原前先做只读比对，说清会丢几条、能找回几条 |
 | 装了两三个记忆插件，指令互相打架 | 8 个统一工具、一份手册；旧工具名不再进入宿主 |
@@ -70,11 +70,29 @@
 | `memory_read` | 读全文并带出邻居（`neighbors=0` 可关）；给预算时只砍邻居，正文不截断；写着到期日会附一句提醒 |
 | `memory_update` | 改内容 / 状态 / 关键词。`patch` 改一句，`append` 补一段，`restore` 退回上一版；`expires_hint` 改到期日，`none` 清除 |
 | `memory_link` | 手工连线、解释两条记忆的连接路径、静音自动连错的边 |
-| `memory_project` | 项目全景：overview / structure / decisions / quotes / ops / todo；传 `"*"` 或空串先列全部项目名与条数（active / stale 分开），名字对不上时给最接近的候选 |
+| `memory_project` | 项目全景：默认顶部先给「项目画像」（定位 / 最近 / 已实现 / 版本线 / 待办 / 体检），再附 overview / structure / decisions / quotes / ops / todo 明细；`profile=false` 退回纯全景，`group` 只看一组；传 `"*"` 或空串先列全部项目名与条数（active / stale 分开），名字对不上时给最接近的候选 |
 | `memory_dream` | 整理本窗口：把这一轮建立与提取的记忆封存为跨会话记忆 |
 | `memory_admin` | 运维面板：库位置、星图体检、记忆体检（含「同题旧账」）、来源、成本、注入账、额度、错边、快照与占地、待补连线；`why` 解释一条记忆从哪来、改过几版、有没有同题冲突 |
 
 项目名按写入时原样匹配。不确定库里有哪些写法时，先用 `memory_project({project:"*"})` 看索引，再按原名查全景；索引只读，不会替你合并同义项目。索引抬头的条数是未归档总数，行内再把 active / stale 分开；项目全景只列 active，两个数字对不上时先看 stale 条数。
+
+项目画像不是另一份库，也不是模型生成的简介：它是每次调用时从当前 active 条目现算的**只读统筹视图**，不写库、不调模型，每行都带最短 id，可直接交给 `memory_read` 看全文。定位取最新 `overview`；最近优先 `ops`、再 `decisions`；已实现取 `structure` + `decisions` 的最近几条；版本线只认标题、正文开头或「发布 / 版本 / 修复 / release」之后的版本号，不会把 `§4.0.3` 这类章节号或「包版本仍 0.49.5」这种状态句当成迭代记录；待办只列 active，并报已完结条数；体检给 active 总数、分组计数和最近更新日。没有某一类就直说「还没记」，不编一句通顺的项目简介。
+
+```js
+memory_project({ project: 'my-plugins' })
+// 【项目画像：my-plugins】
+// 定位：给 DSH 写的小插件集合。 [0m...]
+// 最近：0.4.0 发布前先清代理… [0m...]
+// 已实现：
+// - 结构 · 三个插件共用一个记忆库… [0m...]
+// 版本线：
+// - 0.4.0 · 发布：先清代理再跑 CI… [0m...]
+// 待办：补 Windows 安装脚本 [0m...]；已完结 2 条
+// 体检：active 12 条（决策 6 / 结构 2 / 运维 2 / 待办 2）· 最近 2026-12-05
+// ↑ 画像之后接原来的分组明细；不想要画像传 profile:false
+```
+
+画像默认最多 1,200 字，超出时先压每行、再压条数，不会把半条 id 或半句正文卖成结论；`budget` 很紧时优先保住画像，明细会明说「被预算收掉」。`profile:false` 逐字回到旧的全景输出；指定 `group` 时只给该组，不显示画像；`budget=0` 仍是无上限的旧全量出口。
 
 ```js
 // 记一条：层级 + 归属 + 关键词 + 重要度
@@ -178,13 +196,13 @@ npx -y macro-memory trust "/你的/项目目录"
 
 | 项 | 数值 | 说明 |
 | --- | --- | --- |
-| 常驻注入 | **1,280 字符** | 模型每轮看到的全部手册（0.2.x 为 4,085 字符） |
-| 8 个工具 schema | **27,254 B**（宿主投影后 15,998 B） | 引擎侧序列化计字节；宿主实际投影另有 15,998 B 口径（0.2.x 为 56,759 B） |
+| 常驻注入 | **1,277 字符** | 模型每轮看到的全部手册（0.2.x 为 4,085 字符） |
+| 8 个工具 schema | **27,254 B**（宿主投影后 15,996 B） | 引擎侧序列化计字节；宿主实际投影另有 15,996 B 口径（0.2.x 为 56,759 B） |
 | 每轮固定开销 | **约 0.4K token** | 按字符数折算 |
 | 检索延迟 | **2.9 ms**（p50） | 1,200 条库，Windows 11 本机 |
 | 冷启动首问 | **3.2 s** | 真库 2,660 条，含建表 0.4 s |
 | 批量写入 | **29 ms / 2,000 条** | 事务包裹（逐条写入为 64 s） |
-| 自检规模 | **121 支 / 6,166 条断言** | `node tools/check-all.mjs` |
+| 自检规模 | **121 支 / 6,187 条断言** | `node tools/check-all.mjs` |
 
 LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分）：
 
@@ -221,7 +239,7 @@ LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分
 - **隐私**：其他 agent 的 `private` 条目不会进入检索候选池，`memory_read` 也读不到，回执会说明这是他人的 private 记忆；`memory_project` 的项目全景、`memory_admin({action:"why"})` 的来源解释、星图的 `nebula_recall` / `nebula_bridge` / `nebula_inspect` / `nebula_path` / `nebula_stats` / `nebula_hygiene` 走同一道滤——正文、id、种子、邻居、路径标题、枢纽和体检名单都不带出别人的私事；`nebula_link` 也不许替别人改私事连线。CLI/MCP 由 core 在每次调用前算好 `exec.visibility`；DSH 桌面端 0.47.0 起由 `lib/macro/visibility.js` 的 `withVisibility` 包住 8 个统一工具与兼容别名，按 `exec.agent.id` 和当前工作区现算 hidden，写入时把 owner/scope 记进 `mem_owner`；`memory_update` 只改 `last_editor`，不碰边界；合并写入未传 scope 时保留原边界，也不接管原 owner。0.48.0 起 `preStepInject` 的三条注入路径（首轮快照 / 每轮命中 / 压缩重放）与 `memory_admin({action:"dream"})` 的整理账也走同一份 hidden：private 正文、项目名、配对短 id 和分页 / 总数 / 项目分布一起按可见行算。`nebula_stats` 的节点/连接/工作区/会话总数仍是整张图的口径（含 private），回执会写明；`nebula_hygiene` 在有 private 时只按可见名单报数。
 - **出口脱敏**：记忆回执里「确认形态」的密钥（`sk-…` / `AKIA…` / `AIza…` / `ghp_…` / JWT / `Bearer …` / 连接串口令 / 私钥整块，共 14 类）在三档 `redactMode` 下打码，默认 `off`；`mark` 留前三位与 `[redacted:kind:tail4]` 指纹，`mask` 只留标签。只作用于**回执文本**——写库、导出、CLI 走原样，正文里已经落库的密钥它管不到。
 - **入库检测**：`memory_remember` / `memory_update` / `macro-memory import` 三条写路落库时拿同一张 14 类规则表扫一遍，命中就在回执里报「第几行像什么」，**正文一个字不改**（改了就毁了你的原话）；同时在 `.dsh-meow/secret-hits.jsonl` 留一行 `{ts,id,kinds,lines}` 当账，不记正文、不记密钥；没有 `memory.db` 的工作区不新建任何文件。整批导入只给一行汇总（这批几条命中、哪几类），逐条命中仍各记一笔账。`MACRO_SECRET_SCAN=off` 关掉。
-- **自证**：121 支探针、6,166 条可执行断言；每条判据都验证过「能被打红」，断言数下降即判红。
+- **自证**：121 支探针、6,187 条可执行断言；每条判据都验证过「能被打红」，断言数下降即判红。
 
 ## 边界与口径
 
@@ -255,10 +273,10 @@ LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分
 
 | 项 | 当前 |
 | --- | --- |
-| 版本 | 0.50.1 |
-| 自证规模 | **121 支自检 / 6,166 条可执行断言** |
-| 手册 | 1,280 字符 |
-| 工具 schema | 8 个，引擎侧合计 27,254 B；宿主投影后 15,998 B |
+| 版本 | 0.51.0 |
+| 自证规模 | **121 支自检 / 6,187 条可执行断言** |
+| 手册 | 1,277 字符 |
+| 工具 schema | 8 个，引擎侧合计 27,254 B；宿主投影后 15,996 B |
 | 检索 | 2.9 ms（p50，1,200 条库） |
 | 排序取页 | 10,000 条 `ORDER BY created_at DESC LIMIT 10`：p95 0.02 ms（建索引前 0.50 ms，`SCAN` + 临时 B 树）；代价是库体积 +44% |
 | 冷启动 | 3.2 s（真库 2,660 条）；建表 0.4 s；落盘索引默认关（`MEOW_INDEX_DISK=on` 开启） |

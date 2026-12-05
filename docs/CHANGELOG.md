@@ -3,13 +3,25 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
-> **0.50.1 修复** · CLI 搜索与工具面同参，本地过滤不再被星图扩散绕过
+> **0.51.0 里程碑** · 项目画像：先看统筹，再看明细
+>
+> **一、问题不是「项目没有记忆」，是读者要自己拼。** `memory_project` 过去只按 overview / structure / decisions / quotes / ops / todo 铺目录或全文：条目越多，第一次打开项目越像翻账本，得自己从几十行里判断「这个项目做什么、做到哪、版本怎么走、还剩什么」。项目名、层级和子类都没有错，错在入口没有一份**先看全局**的统筹视图。
+>
+> **二、做法：顶部现算一份只读画像，不写库、不调模型。** `memory_project` 默认在分组明细前加六段：`定位` 取最新 `overview`；`最近` 优先 `ops`、再 `decisions`；`已实现` 取 `structure` + `decisions` 的最近几条；`版本线` 只认标题、正文开头或「发布 / 发版 / 版本 / 里程碑 / 升级 / 修复 / release / bump」之后的版本号，`§4.0.3` 这类章节号和「包版本仍 0.49.5」这类状态句不算；`待办` 只列 active 并报已完结数；`体检` 给 active 总数、分组计数和最近更新日。每行带最短唯一 id，可直接 `memory_read`；没有某一类就直说「还没记」，不编项目简介。画像与明细共用同一份 `rowsOf()`，`hidden` 过滤只做一次，别人的 private 不会从画像侧门漏出。
+>
+> **三、预算与回退。** 画像默认最多 **1,200 字**；预算紧时先压每行到 40 字、每类留 2 条，预算宽时留 64 字、3 条实现和 4 个版本。`memory_project` 先给画像留预算，剩下的才给明细；剩下的不足 160 字时只给画像并明说「明细被预算收掉」，不把半条 id 或半句正文卖成结论。`profile:false` 逐字回到 0.50.0 的纯全景；指定 `group` 时只给该组、不显示画像；`budget=0` 仍是无上限的旧全量出口。
+>
+> **四、判据。** `tools/probe-project.mjs` 51 → **72 条**：新增 overview / ops / 版本线 fixture，P19 画像六段与 id、P20 `profile:false` 逐字节回退、P21 hidden 不进画像或明细、P22 小预算保留画像并明说收掉明细。全量 **121 支 / 6,187 条可执行断言 ALL PASS**，`doctor` 全绿；常驻手册仍 **1,277 字符**（余量 120），工具 schema **27,254 B** 未变。本版同时包含 0.50.1 的 CLI 搜索同参与本地过滤修复。
+>
+> **五、边界。** 画像不新增存储列、不迁移 schema、不写回主库，也不替代全文：它是 `memory_project` 每次调用时的确定性视图，条目本身写错了画像也会跟着错；需要逐字引用、核对边界或看完整论证时仍用 `memory_read`。画像不是「第二份记忆」，dream 不应把它当成新事实再封存。
+
+> **0.50.1 修复（并入 0.51.0）** · CLI 搜索与工具面同参，本地过滤不再被星图扩散绕过
 >
 > **一、CLI 的 search 只认得三个参数。** `macro-memory search` 过去只透传 `query`、`budget`、`k`；`--project`、`--mode`、`--as-of` 等只能在 `memory_*` 工具里用。脚本和 CI 想按项目、按层级或按时间点查，只能自己改 JSON 调用。现在 CLI 接受 `--mode`、`--id`、`--project`、`--level`、`--status`、`--days`、`--as-of`、`--context`、`--pack`、`--limit`、`--hops`、`--expand/--no-expand`、`--min-rel`、`--content-max`、`--band-keep`、`--dedupe`、`--rrf`、`--private-boost`、`--explain`；数字参数非法直接退出 1，布尔参数支持 `--pack` / `--pack=false` / `--no-pack` 三种写法。
 >
 > **二、过滤条件被星图扩散绕过。** `memory_search` 的 `project / level / status / days` 只存在于本地库；默认 `expand` 仍调用 `nebula_recall`，而星图调用不认这些字段，融合后会把别的项目、别的层级的结果混进回执。现在只要带这四个过滤条件，就不再请求星图扩散，并在末尾说明“只在本地库有字段”；`content_max / context / explain` 不是过滤条件，不阻止扩散。显式 `expand:false` 保持原行为，不加提示。
 >
-> **三、判据。** `tools/probe-core.mjs` 新增 C14 两条：临时工作区写两个同名关键词、不同项目的条目；`search --project` 只返回目标项目且有过滤尾注；`search --mode similar --id` 能按 id 找相似。`probe-core` 31 → 33 条。全量 **121 支 / 6,166 条可执行断言 ALL PASS**，`doctor` 全绿；`probe-recall`、`probe-fusion`、`probe-band`、`probe-picks`、`probe-context` 7 支相关探针 1,087 条不回归。
+> **三、判据。** `tools/probe-core.mjs` 新增 C14 两条：临时工作区写两个同名关键词、不同项目的条目；`search --project` 只返回目标项目且有过滤尾注；`search --mode similar --id` 能按 id 找相似。`probe-core` 31 → 33 条。全量 **121 支 / 6,187 条可执行断言 ALL PASS**，`doctor` 全绿；`probe-recall`、`probe-fusion`、`probe-band`、`probe-picks`、`probe-context` 7 支相关探针 1,087 条不回归。
 >
 > **四、边界。** 只改读取路径，没有新存储列、没有 schema 迁移、没有改写入；过滤时不扩散是“少召回”而不是“错召回”，要去掉过滤再搜一次。CLI 帮助与 README 已同步；仓库同时补齐 11 份维护文档（架构、开发、测试、发版、运维、安全、贡献、接管、决策、术语）。
 
@@ -19,7 +31,7 @@
 >
 > **二、做法：读时摘要，不动存储。** 超过 400 字、且 `content_max >= 100` 的命中，在出口用 `indexOneLine` 压成 60–84 字：保留首句、与问句最相关的句子和带数字/结论的硬信息；回执标 `abstracted: true`，不再标 `truncated`。全文仍由 `memory_read` 原样给出。配置面新增 `abstract`（默认开），工具参数 `abstract: false` 可单次回到旧的按 `content_max` 截断；`memory_find_similar` 不走这条出口。没有新存储列、没有 schema 迁移、没有改写入路径。
 >
-> **三、判据与读数。** 新增 `tools/probe-abstract.mjs` 10 条：摘要长度 ≤100、`abstracted=true`、不标 `truncated`、`memory_read` 能读到 531 字全文与尾部标记、`abstract:false` 回 300 字截断、17 字短条目逐字不变、`content_max:0` 给全文。全量 **121 支 / 6,164 条可执行断言 ALL PASS**；工具 schema 引擎侧 **27,254 B**、宿主投影 **15,998 B**，仍在预算内。
+> **三、判据与读数。** 新增 `tools/probe-abstract.mjs` 10 条：摘要长度 ≤100、`abstracted=true`、不标 `truncated`、`memory_read` 能读到 531 字全文与尾部标记、`abstract:false` 回 300 字截断、17 字短条目逐字不变、`content_max:0` 给全文。全量 **121 支 / 6,164 条可执行断言 ALL PASS**；工具 schema 引擎侧 **27,254 B**、宿主投影 **15,996 B**，仍在预算内。
 >
 > **四、边界与回退。** 摘要是有损的读时视图，不替代全文；需要逐字引用、核对边界或看完整论证时用 `memory_read`。关掉 `abstract` 或传 `abstract:false`，回执逐位回到 0.49.5 的截断行为；摘要失败时也自动回退到原截断，不会让条目消失。
 

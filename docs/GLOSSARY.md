@@ -143,7 +143,7 @@ system prompt 里不随每轮变化的部分。prompt 缓存依赖它；所以�
 
 ### L0 / L1 / L2
 
-- L0：常驻注入的短手册（实测 1,280 字符，上限 1,400），只讲“何时用/不用”；
+- L0：常驻注入的短手册（实测 1,277 字符，上限 1,400），只讲“何时用/不用”；
 - L1：每个工具的描述/schema，由宿主投影；
 - L2：完整手册，`memory_admin(action="guide")` 按需取。
 
@@ -286,7 +286,7 @@ Model Context Protocol。本项目手写 stdio 实现，支持 2025-06-18 / 2025
 
 ### check-all
 
-总测试入口：固定顺序跑 121 支脚本、6,166 条断言；对 `tools/baselines.json` 对账；只读；Windows 上不用管道收子进程输出。
+总测试入口：固定顺序跑 121 支脚本、6,187 条断言；对 `tools/baselines.json` 对账；只读；Windows 上不用管道收子进程输出。
 
 ### 基线（baseline）
 
