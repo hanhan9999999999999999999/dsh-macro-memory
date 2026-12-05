@@ -3,6 +3,16 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.47.0 修复** · DSH 桌面端第一次真正接上 private 归属
+>
+> **一、问题不是又一个出口，是整条链路在桌面端不存在。** 0.45.0 和 0.46.0 把 `memory_project`、`why`、星图七个出口都装上了 hidden 闸，但它们都假设 `exec.visibility` 已经由 core 的 `makeExec` 算好。DSH 插件入口 `lib/index.js` 是直接 `ctx.tools.register`，从来不经过 `lib/core/engine.js`；桌面端每次工具调用的第二个参数里根本没有 `exec.visibility`。于是 0.45/0.46 的过滤在 DSH 里一次都没生效。更底层的一半是写入：DSH 的 `memory_remember` 也没有走 core 的 `recordOwnership`，`mem_owner` 表里没有新条目的 owner/scope。实测本机库的 `mem_owner` 是空的，`scope: "private"` 在桌面端等于没写。
+>
+> **二、做法：在 DSH 的工具入口补一层，读写两侧都补。** 新增 `lib/macro/visibility.js`：`visibilityFor(exec)` 从 `exec.agent.id` 与 `exec.agent.session.header.cwd` 认出“谁、在哪个工作区”，用 `Meow.memoryDbPath` + `Meow.getDb` 打开同一个库，`createOwnerStore` 读 `mem_owner`，`buildVisibility` 算出 `{self, hidden, scopes}`；已经有 `exec.visibility` 的 CLI/MCP 只做并集，不覆盖。`withVisibility(def)` 只换 `execute` 的第二个参数，不碰 args、返回值或渲染。`lib/macro/tools.js` 用它包住 8 个统一工具和兼容别名，`lib/index.js` 把 `meowDirReader` 传给别名。写侧在 `memory_remember` 拿到完整 id 后调 `recordOwnerFor`，把 owner、scope、visibility 落进 `mem_owner`；`memory_update` 成功后只调 `touchOwnerFor` 换 `last_editor`，不动 owner/scope。另修 `owner.store.record`：同一 id 再次写入且这次没带 `scope` / `visibility` 时保留原边界，不再把 private 静默降成 workspace；`UPDATE` 的 `owner` 也改成只在空着时补写，合并写入不接管原主人。`lib/core/engine.js` 的 `recordOwnership` 同步不再替未传的 scope 预填默认值，新建还是合并交给 `store.record` 判断。
+>
+> **三、判据。** `tools/probe-share.mjs` 新增 S24–S29 六条：S24 用真实临时库验证 claude 调 DSH 工具时拿到 codex 的 private hidden、codex 自己不被自己的 private 挡住、workspace 条目不误伤；S25 验证写侧 helper 把 owner/scope 落进 `mem_owner`；S26/S27 走真实 `memory_remember` / `memory_update` 入口，分别验证 private 落库与 last_editor 只换不改边界；S28 验证重复写入未带 scope 时保留 private；S29 走 DSH 的 `recordOwnerFor` 合并写入，验证未带 scope 时 private/visibility 不降级、owner 仍是 codex，只换 last_editor。修改前 S24 红（模块不存在），S25–S29 依次红；修改后 **42 PASS / 0 FAIL**。`probe-tools`、`probe-toolsize`、`probe-packtool` 均 ALL PASS；schema 仍是 **26,856 B**，整字面量仍在 145,500 B 粗胖线内。README 里两处 schema 读数也补齐成双口径：引擎侧 **26,856 B**（0.44.0 起就是这个数），宿主投影后 **15,969 B**；两个口径都保留，不再用一个数字盖住另一个。
+>
+> **四、没做的事。** 常驻注入与 `memory_dream` 整理账仍未过滤：前者在 pre-step 阶段拿不到 `exec.visibility`，要跨 vendor/宿主另接一条可见性来源；后者读 `dream_log` 的摘要、项目名和配对短 id，需要另画一层行级过滤。这次只把 DSH 的工具面接通，没有把它说成权限系统，也没有在检索/打分里加新规则。
+
 > **0.46.0 修复** · private 不该从星图的七个出口漏出去
 >
 > **一、问题还是同一类：读路径没接上宿主算好的 hidden。** 0.45.0 堵住了 `memory_project` 与 `why` 两条直接读库的旁路；星图又自成一套读路径——`recall` 从图里取节点、`bridge` 预渲染正文、`inspect` 返回整条正文与邻居、`link` 直接改两条记忆的连线；此外 `path` 用节点标题拼证据链、`stats` 列枢纽榜、`hygiene` 逐条打印标题与 id。七个 `execute` 都只收 `args`，不接 `exec`，因此拿不到 `exec.visibility.hidden`；别的 agent 的 private 条目可以从命中、摘要、详情、邻居、路径、枢纽或体检名单原样出现，甚至被跨私事改线。

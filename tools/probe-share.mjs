@@ -209,6 +209,166 @@ check(
   orphanSeen.text.split('\n').find((l) => l.includes(idRules))?.slice(0, 120) ?? '',
 )
 
+// S24：DSH 桌面端没有 core 引擎那层 makeExec，工具入口必须自己把 hidden 挂上。
+// 这里用真实临时库造出的 codex private 条目验证：claude 调工具时能拿到 hidden，
+// codex 自己不会被自己的 private 挡住，workspace 条目也不会被误伤。
+{
+  let withVisibility = null
+  try {
+    ({ withVisibility } = await mod('lib/macro/visibility.js'))
+  } catch {
+    /* 模块不在时下面这条判据会红，不把 import 错误抛成整支探针崩掉 */
+  }
+  const seen = []
+  if (typeof withVisibility === 'function') {
+    const spy = withVisibility(
+      {
+        async execute(_args, exec) {
+          seen.push(exec?.visibility?.hidden ?? null)
+          return 'ok'
+        },
+      },
+      () => '.dsh-meow',
+    )
+    await spy.execute({}, { agent: { id: 'claude', session: { header: { cwd: ws } } } })
+    await spy.execute({}, { agent: { id: 'codex', session: { header: { cwd: ws } } } })
+  }
+  const forB = seen[0]
+  const forA = seen[1]
+  check(
+    'S24 DSH 工具入口按 agent 挂上 hidden：别人的 private 进集合，自己的与 workspace 不进',
+    forB instanceof Set &&
+      forB.has(idPriv) &&
+      forB.has(idPrivProject) &&
+      !forB.has(idTricky) &&
+      forA instanceof Set &&
+      !forA.has(idPriv) &&
+      !forA.has(idPrivProject),
+    `module=${typeof withVisibility} claude=${forB ? forB.size : 'null'} codex=${forA ? forA.size : 'null'}`,
+  )
+}
+
+// S25：DSH 的写入路径也要落 mem_owner；否则读侧算得再对，库里没有归属可算。
+{
+  let recordOwnerFor = null
+  try {
+    ({ recordOwnerFor } = await mod('lib/macro/visibility.js'))
+  } catch {
+    /* 同 S24：模块不在时让判据红，不让整支探针崩 */
+  }
+  const newId = `0mnew000-${'e'.repeat(26)}`
+  if (typeof recordOwnerFor === 'function') {
+    await recordOwnerFor(
+      { agent: { id: 'claude', session: { header: { cwd: ws } } } },
+      () => '.dsh-meow',
+      { id: newId, level: 'fact', scope: 'private', visibility: 'private' },
+    )
+  }
+  const got = store.ownersOf([newId]).get(newId)
+  check(
+    'S25 DSH 写入路径记归属：owner=claude、scope=private 落进 mem_owner',
+    got?.owner === 'claude' && got?.scope === 'private',
+    JSON.stringify(got ?? null),
+  )
+}
+
+// S26：不只是 helper——真实 memory_remember 入口也要把 scope=private 落进 mem_owner。
+{
+  const { createRemember } = await mod('lib/macro/defs/remember.js')
+  const id = `0mnew001-${'f'.repeat(26)}`
+  const calls = []
+  const flow = {
+    async call(name, payload, exec) {
+      calls.push({ name, payload, self: exec?.agent?.id })
+      return { text: `已写入 memory_remember: id=${id}`, value: { id } }
+    },
+    async applyLinks() {
+      return ''
+    },
+  }
+  const def = createRemember({
+    flow,
+    config: { autoSupersede: 'off', consolidate: 'off', salienceHint: 'off' },
+    meowDir: () => '.dsh-meow',
+  })
+  const out = await def.execute(
+    { content: '私密写入链路', project: 't', keywords: ['a', 'b'], importance: 1, level: 'fact', scope: 'private' },
+    { agent: { id: 'claude', session: { header: { cwd: ws } } } },
+  )
+  const got = store.ownersOf([id]).get(id)
+  check(
+    'S26 memory_remember 真入口：scope=private 落库，owner=claude',
+    calls[0]?.name === 'memory_remember' && got?.owner === 'claude' && got?.scope === 'private' && /已写入/.test(out),
+    JSON.stringify({ call: calls[0]?.name, got: got ?? null }),
+  )
+}
+
+// S27：memory_update 真入口只换 last_editor，不碰 owner/scope。
+{
+  const { createUpdate } = await mod('lib/macro/defs/update.js')
+  const { recordOwnerFor } = await mod('lib/macro/visibility.js')
+  const id = idTricky
+  await recordOwnerFor(
+    { agent: { id: 'codex', session: { header: { cwd: ws } } } },
+    () => '.dsh-meow',
+    { id, level: 'fact', scope: 'workspace', visibility: 'workspace' },
+  )
+  const flow = {
+    async call() {
+      return { text: '已更新 memory_update', value: { id } }
+    },
+    async applyLinks() {
+      return ''
+    },
+  }
+  const def = createUpdate({ flow, meowDir: () => '.dsh-meow' })
+  await def.execute(
+    { id, content: '被 claude 改过的正文' },
+    { agent: { id: 'claude', session: { header: { cwd: ws } } } },
+  )
+  const got = store.ownersOf([id]).get(id)
+  check(
+    'S27 memory_update 真入口：last_editor 变 claude，owner 仍是 codex、scope 不动',
+    got?.owner === 'codex' && got?.scope === 'workspace' && got?.last_editor === 'claude',
+    JSON.stringify(got ?? null),
+  )
+}
+
+// S28：重复写入没带 scope 时不能把原来的 private 降成 workspace。
+{
+  const id = `0mnew002-${'a'.repeat(26)}`
+  store.record(id, { owner: 'codex', scope: 'private', visibility: 'private', level: 'fact' })
+  store.record(id, { owner: 'codex', level: 'fact' })
+  const got = store.ownersOf([id]).get(id)
+  check(
+    'S28 重复写入未带 scope：保留原 private，不静默降级',
+    got?.scope === 'private' && got?.visibility === 'private',
+    JSON.stringify(got ?? null),
+  )
+}
+
+// S29：合并写入走 DSH helper 时，没传 scope 不能降级，也不能把 owner 从 codex 换成 claude。
+{
+  const { recordOwnerFor } = await mod('lib/macro/visibility.js')
+  const id = `0mnew003-${'b'.repeat(26)}`
+  await recordOwnerFor(
+    { agent: { id: 'codex', session: { header: { cwd: ws } } } },
+    () => '.dsh-meow',
+    { id, level: 'fact', scope: 'private', visibility: 'private' },
+  )
+  await recordOwnerFor(
+    { agent: { id: 'claude', session: { header: { cwd: ws } } } },
+    () => '.dsh-meow',
+    { id, level: 'fact' },
+  )
+  const got = store.ownersOf([id]).get(id)
+  check(
+    'S29 DSH 合并写入未带 scope：保留 private / owner=codex，只换 last_editor',
+    got?.owner === 'codex' && got?.scope === 'private' && got?.visibility === 'private' && got?.last_editor === 'claude',
+    JSON.stringify(got ?? null),
+  )
+}
+
 // ── S7 归属账坏了也不挡写入 ─────────────────────────────────
 db.db.exec('DROP TABLE mem_owner')
 const stillWrites = await eng.call(
