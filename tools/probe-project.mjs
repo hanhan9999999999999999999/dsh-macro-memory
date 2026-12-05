@@ -171,9 +171,10 @@ const starTool = P.createProject({
   meowDir: () => DIR,
 })
 const star = String(await starTool.execute({ project: '*' }, exec))
-ok(starCalls === 0, 'P15 project="*" 不调用引擎')
-ok(star.includes('项目索引') && star.includes(PROJECT) && star.includes(`${PROJECT}旧名`), 'P15 project="*" 列出全部项目名')
-ok(!star.includes('归档项目'), 'P15 project="*" 不列 archived')
+const empty = String(await starTool.execute({ project: '' }, exec))
+ok(starCalls === 0 && empty === star, 'P15 project="*" 与空串都不调用引擎，且回执一致')
+ok(star.includes('项目索引') && star.includes(PROJECT) && star.includes(`${PROJECT}旧名`) && empty.includes('项目索引'), 'P15 project="*" / 空串列出全部项目名')
+ok(!star.includes('归档项目') && !empty.includes('归档项目'), 'P15 project="*" / 空串不列 archived')
 
 // P16 nameNotFound：原回执一字不改，只在后面追加最接近的项目名。
 const notFound = `${C.PROJECT_NAME_NOT_FOUND_MARK}：库里没有「探针」这个项目。`

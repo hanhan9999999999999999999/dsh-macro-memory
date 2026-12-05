@@ -4449,7 +4449,7 @@ try {
   )
   check(
     'AQ2 标题不留悬空冒号（参数没给时只剩前缀）',
-    !cards.some(([, c]) => /[：:]\s*$/.test(c.title)) && card('memory_read', {}) .title === '读取记忆' && card('memory_project', {}).title === '项目全景',
+    !cards.some(([, c]) => /[：:]\s*$/.test(c.title)) && card('memory_read', {}) .title === '读取记忆' && card('memory_project', {}).title === '项目索引' && card('memory_project', { project: '探针项目' }).title.startsWith('项目全景：'),
     cards.map(([, c]) => c.title).join(' | ').slice(0, 120),
   )
   check(
