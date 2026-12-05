@@ -801,6 +801,14 @@ export function registerRoutes(webServer, nebula, log = () => {}, info = {}) {
         return sendJson(req, res, 200, wantHygiene ? await src.overviewAsync() : src.overview({ hygiene: 'cached' }))
       }
 
+      if (method === 'GET' && route === '/project') {
+        const project = String(url.searchParams.get('project') || '').trim()
+        if (!project) return sendJson(req, res, 400, { error: '需要 project' })
+        // 只有内存里还没有图时才补一次；正常点开画像不该再触发全量建图。
+        if (!src.graph || src.graph.nodes.length === 0) await src.refresh()
+        return sendJson(req, res, 200, src.projectProfile(project))
+      }
+
       if (method === 'GET' && route === '/hygiene') {
         // 体检单独一条路由：它会分片算很久，但只占这一条请求，别拖住整个面板。
         // 同一份图上的并发调用共用一次计算（hygieneAsync 内部单飞），算完就进缓存。

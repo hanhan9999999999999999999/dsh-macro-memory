@@ -2388,6 +2388,80 @@ export class Nebula extends EventEmitter {
   }
 
   /**
+   * 单个项目的「可读画像」：只从 active 记忆现算，不写库、不调模型。
+   *
+   * 六段与宏记忆的 memory_project 画像同义：定位 / 最近 / 已实现 / 版本线 /
+   * 待办 / 体检。星图这边只负责「按项目把已有节点排成一张能读的卡片」，
+   * 每条都带 id，前端点一下就能回到那颗星。
+   */
+  projectProfile(name) {
+    const project = String(name || '').trim()
+    if (!project) return { project: '', total: 0, sections: [] }
+    const list = this.nodes.filter(
+      (n) => n.level !== 'source' && n.status === 'active' && String(n.project || '').trim() === project,
+    )
+    const at = (n) => Number(n.updatedAt || n.createdAt || 0)
+    const byRecent = list.slice().sort((a, b) => at(b) - at(a))
+    const row = (n) => ({
+      id: n.id,
+      label: clip(n.title || n.label || n.content || n.id, 64),
+      level: n.level,
+      subcategory: n.subcategory || '',
+      at: at(n),
+    })
+
+    const overview = byRecent.find((n) => n.level === 'project' && n.subcategory === 'overview')
+    // 没有 overview 时，最多退到最新一条 project 层记录；不要拿随便一条 fact/todo
+    // 冒充“这个项目是做什么的”——那会把一张待办卡写成项目定位。
+    const anchor = overview || byRecent.find((n) => n.level === 'project') || null
+    const position = anchor
+      ? {
+          ...row(anchor),
+          text: clip(String(anchor.content || anchor.title || '').replace(/\s+/g, ' ').trim(), 240),
+        }
+      : null
+
+    const recent = byRecent.slice(0, 4).map(row)
+    const done = byRecent
+      .filter((n) => n.level === 'project' && (n.subcategory === 'structure' || n.subcategory === 'decisions'))
+      .slice(0, 3)
+      .map(row)
+    const todos = byRecent
+      .filter((n) => n.level === 'project' && n.subcategory === 'todo')
+      .sort((a, b) => (b.importance || 0) - (a.importance || 0) || at(b) - at(a))
+      .slice(0, 4)
+      .map((n) => ({ ...row(n), importance: n.importance || 1, goal: n.goal || '' }))
+
+    // 版本只认「标题/正文开头」或紧跟在发布词后面的三段号；「§4.0.3」章节号和
+    // 「包版本仍 0.49.5」这类状态句不算一次发布。
+    const versions = []
+    const seen = new Set()
+    for (const n of byRecent) {
+      if (!['overview', 'decisions', 'ops'].includes(n.subcategory)) continue
+      const text = `${n.title || ''}\n${n.content || ''}`
+      const m = /(?:^|\n|发布|发版|版本|里程碑|升级|修复|release|bump)\s*[：:·-]?\s*(\d{1,3}\.\d{1,3}\.\d{1,3})\b/i.exec(text)
+      if (!m || seen.has(m[1])) continue
+      seen.add(m[1])
+      versions.push({ version: m[1], id: n.id, label: row(n).label, at: at(n) })
+      if (versions.length >= 4) break
+    }
+
+    const levels = {}
+    for (const n of list) levels[n.level] = (levels[n.level] || 0) + 1
+    return {
+      project,
+      total: list.length,
+      updatedAt: list.reduce((m, n) => Math.max(m, at(n)), 0),
+      position,
+      recent,
+      done,
+      versions,
+      todos,
+      health: { total: list.length, levels, groups: Object.keys(levels).length },
+    }
+  }
+
+  /**
    * 单一真源清单：把「声明过自己是权威」的记忆挑出来。
    *
    * 只看正文里明确写了「以…为准 / 单一真源 / 唯一权威 / 以此为准 / 权威版本」的，

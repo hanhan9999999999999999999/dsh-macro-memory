@@ -381,6 +381,30 @@
     }
     root.appendChild(section(T('工作区'), wsChips, () => wsChips.forEach((c) => c.classList.add('on'))) )
 
+    // 项目不是筛选维度，而是“打开画像”的入口：项目可以跨工作区，
+    // 所以这里不和 ws chip 抢同一套 on/off 语义，点一下直接开那张六段卡片。
+    const projCounts = {}
+    for (const n of graph.nodes || []) {
+      const p = String(n.project || '').trim()
+      if (!p || p === '全局') continue
+      projCounts[p] = (projCounts[p] || 0) + 1
+    }
+    const projKeys = Object.keys(projCounts).sort((a, b) => projCounts[b] - projCounts[a])
+    if (projKeys.length) {
+      const projChips = []
+      for (const p of projKeys.slice(0, 12)) {
+        const chip = el('button', 'chip')
+        chip.type = 'button'
+        chip.dataset.project = p
+        chip.title = T('打开这个项目的画像')
+        chip.appendChild(el('span', null, p))
+        chip.appendChild(el('span', 'n', String(projCounts[p])))
+        chip.onclick = () => openProject(p)
+        projChips.push(chip)
+      }
+      root.appendChild(section(T('项目画像'), projChips))
+    }
+
     // 顶部常驻的「回全视图」＋ 当前筛选代价提示：
     // 防止筛到只剩几条时以为图坏了（连接看不见 / 回不到全视图）
     const resetBar = el('div', 'sect reset-bar')
@@ -574,10 +598,13 @@
     h.appendChild(document.createTextNode(title))
     const right = el('span', 'h4-r')
     right.appendChild(attachFold(s, 'f:' + title))
-    const btn = document.createElement('button')
-    btn.textContent = T('全部')
-    btn.onclick = reset
-    right.appendChild(btn)
+    // 项目画像不是筛选维度，没有“全部”这回事；别放一个点了没反应的按钮。
+    if (reset) {
+      const btn = document.createElement('button')
+      btn.textContent = T('全部')
+      btn.onclick = reset
+      right.appendChild(btn)
+    }
     h.appendChild(right)
     s.appendChild(h)
     const box = el('div', 'chips')
@@ -921,6 +948,7 @@
     const box = $('#cards')
     const grid = $('#cards-grid')
     if (!box || !grid) return
+    closeProject()
     box.hidden = false
     grid.innerHTML = ''
     grid.appendChild(el('div', 'pc-empty', T('正在汇总…')))
@@ -963,7 +991,13 @@
         meta.appendChild(el('span', 'pc-tag', (LEVEL_LABEL[k] || k) + ' ' + lv[k]))
       }
       if (c.sessions) meta.appendChild(el('span', 'pc-tag', c.sessions + T(' 个会话')))
-      for (const p of (c.projects || []).slice(0, 3)) meta.appendChild(el('span', 'pc-tag', p))
+      for (const p of (c.projects || []).slice(0, 3)) {
+        const tag = el('button', 'pc-tag pc-project', p)
+        tag.type = 'button'
+        tag.title = T('打开这个项目的画像')
+        tag.onclick = () => openProject(p)
+        meta.appendChild(tag)
+      }
       card.appendChild(meta)
 
       const sec = (t) => card.appendChild(el('div', 'pc-sec', t))
@@ -1002,6 +1036,141 @@
       }
       grid.appendChild(card)
     }
+  }
+
+  // ---------------- 项目画像（从星图里点项目名打开） ----------------
+  // 和“项目卡片”不同：卡片按工作区汇总，这里按项目名把 active 记忆收成
+  // 定位/最近/已实现/版本线/待办/体检六段。每条都能点回原来的星。
+  function closeProject() {
+    const box = $('#project-profile')
+    if (box) box.hidden = true
+    for (const c of document.querySelectorAll('#filters .chip[data-project]')) c.classList.remove('on')
+  }
+
+  function projectGo(id) {
+    if (!id) return
+    closeProject()
+    showDetail(id)
+    if (state.stage) {
+      state.stage.focusNode(id, 2.4)
+      if (state.stage.highlight) state.stage.highlight(id, true)
+    }
+  }
+
+  function projectRow(parent, item, hint) {
+    const b = el('button', 'pp-row')
+    b.type = 'button'
+    b.appendChild(document.createTextNode(item.label || item.id))
+    if (hint) b.appendChild(el('small', null, hint))
+    b.onclick = () => projectGo(item.id)
+    parent.appendChild(b)
+    return b
+  }
+
+  function projectSec(body, title, wide) {
+    const sec = el('section', 'pp-sec' + (wide ? ' wide' : ''))
+    sec.appendChild(el('h4', null, title))
+    body.appendChild(sec)
+    return sec
+  }
+
+  async function openProject(name) {
+    const box = $('#project-profile')
+    const body = $('#pp-body')
+    const title = $('#pp-title')
+    const sub = $('#pp-sub')
+    if (!box || !body) return
+    const project = String(name || '').trim()
+    if (!project) return
+    closeCards()
+    if (typeof closeBoards === 'function') closeBoards()
+    if (typeof closeDetail === 'function') closeDetail()
+    box.hidden = false
+    title.textContent = project
+    sub.textContent = T('从 active 记忆现算 · 不写库')
+    body.innerHTML = ''
+    body.appendChild(el('div', 'pp-empty', T('正在读项目画像…')))
+    for (const c of document.querySelectorAll('#filters .chip[data-project]')) {
+      c.classList.toggle('on', c.dataset.project === project)
+    }
+
+    let d
+    try {
+      d = await API.project(project)
+    } catch (err) {
+      body.innerHTML = ''
+      body.appendChild(el('div', 'pp-empty', T('读取失败：') + ((err && err.message) || err)))
+      return
+    }
+    if (!d) {
+      body.innerHTML = ''
+      body.appendChild(el('div', 'pp-empty', T('这份离线快照没有项目画像接口；接上引擎后再点一次。')))
+      return
+    }
+    body.innerHTML = ''
+    title.textContent = d.project || project
+    sub.textContent =
+      (d.total || 0) +
+      T(' 条 active · ') +
+      (d.health && d.health.groups ? d.health.groups : 0) +
+      T(' 层 · 更新于 ') +
+      (d.updatedAt ? agoText(d.updatedAt) : T('还没记'))
+    if (!d.total) {
+      body.appendChild(el('div', 'pp-empty', T('这个项目还没有 active 记忆；先在宏记忆里写一条，再回来。')))
+      return
+    }
+
+    const pos = projectSec(body, T('定位'), true)
+    if (d.position) {
+      const text = el('div', 'pp-position')
+      text.textContent = d.position.text || d.position.label
+      text.title = T('点一下回到这条记忆')
+      text.onclick = () => projectGo(d.position.id)
+      pos.appendChild(text)
+      const src = el('div', 'pp-more', T('来自：') + d.position.label)
+      src.onclick = () => projectGo(d.position.id)
+      pos.appendChild(src)
+    } else {
+      pos.appendChild(el('div', 'pp-empty', T('还没写 overview；先记一条“这个项目是做什么的”。')))
+    }
+
+    const recent = projectSec(body, T('最近'))
+    for (const it of d.recent || []) {
+      projectRow(recent, it, agoText(it.at) + ' · ' + (LEVEL_LABEL[it.level] || it.level))
+    }
+    if (!(d.recent || []).length) recent.appendChild(el('div', 'pp-empty', T('还没有最近变更。')))
+
+    const versions = projectSec(body, T('版本线'))
+    for (const v of d.versions || []) {
+      const b = el('button', 'pp-version', 'v' + v.version)
+      b.type = 'button'
+      b.title = v.label || ''
+      b.onclick = () => projectGo(v.id)
+      versions.appendChild(b)
+    }
+    if (!(d.versions || []).length) versions.appendChild(el('div', 'pp-empty', T('还没记发布版本。')))
+
+    const done = projectSec(body, T('已实现'))
+    for (const it of d.done || []) {
+      projectRow(done, it, (LEVEL_LABEL[it.level] || it.level) + (it.subcategory ? ' · ' + it.subcategory : ''))
+    }
+    if (!(d.done || []).length) done.appendChild(el('div', 'pp-empty', T('还没有 structure / decisions 条目。')))
+
+    const todos = projectSec(body, T('待办'), true)
+    for (const it of d.todos || []) {
+      projectRow(todos, it, 'importance ' + (it.importance || 1) + (it.goal ? ' · ' + it.goal : ''))
+    }
+    if (!(d.todos || []).length) todos.appendChild(el('div', 'pp-empty', T('没有 active 的 todo；这不是“已完成”，只是没记。')))
+
+    const health = projectSec(body, T('体检'), true)
+    const hbox = el('div', 'pp-health')
+    for (const [k, v] of Object.entries((d.health && d.health.levels) || {})) {
+      hbox.appendChild(el('span', null, (LEVEL_LABEL[k] || k) + ' ' + v))
+    }
+    hbox.appendChild(el('span', null, T('active ') + (d.total || 0)))
+    health.appendChild(hbox)
+    const note = el('div', 'pp-more', T('只读：画像每次从 active 记忆现算，不改原文、不新增记忆。'))
+    health.appendChild(note)
   }
 
   /**
@@ -1253,6 +1422,7 @@
   async function openBoards(tab) {
     const box = $('#boards')
     if (!box) return
+    closeProject()
     box.hidden = false
     boardTab = tab || boardTab
     for (const b of document.querySelectorAll('#board-tabs .btab')) b.classList.toggle('on', b.dataset.tab === boardTab)
@@ -1861,6 +2031,7 @@
       $('#btn-refresh')?.click()
     } else if (ev.key === 'Escape') {
       if ($('#keys')) $('#keys').remove()
+      else if (!$('#project-profile').hidden) closeProject()
       else if (!$('#cmdk').hidden) closeCmdk()
       else if (!$('#cards').hidden) closeCards()
       else if (!$('#boards').hidden) closeBoards()
@@ -2457,7 +2628,16 @@
     meta.appendChild(tag(n.ws))
     // 这条记忆是谁给的：接多个记忆插件之后，详情里必须能一眼看出来源。
     if (n.provider && n.provider !== 'meow-memory') meta.appendChild(tag(T('来源 · ') + providerLabel(n.provider), providerColor(n.provider)))
-    if (n.project) meta.appendChild(tag(n.project))
+    if (n.project) {
+      const p = el('button', 'tag tag-btn', n.project)
+      p.type = 'button'
+      p.title = T('打开这个项目的画像')
+      p.onclick = (ev) => {
+        ev.stopPropagation()
+        openProject(n.project)
+      }
+      meta.appendChild(p)
+    }
     if (n.status && n.status !== 'active') meta.appendChild(tag(n.status, '#ff9f7a'))
     meta.appendChild(tag(T('连接 ') + (d.degree || 0)))
     if (n.hits) meta.appendChild(tag(T('命中 ') + n.hits))
@@ -4162,6 +4342,8 @@
     else closeCards()
   }
   $('#cards-close').onclick = () => closeCards()
+  const ppClose = $('#pp-close')
+  if (ppClose) ppClose.onclick = () => closeProject()
   const bBtn = $('#btn-boards')
   if (bBtn)
     bBtn.onclick = () => {

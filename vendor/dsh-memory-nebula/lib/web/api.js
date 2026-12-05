@@ -409,6 +409,8 @@
     recall: (q, opts) => (IS_SNAPSHOT ? Promise.resolve(snapRecall(q, opts)) : get('/recall', modeParams(Object.assign({ q }, opts)))),
     path: (a, b, hops) => (IS_SNAPSHOT ? Promise.resolve(snapPath(a, b, hops)) : get('/path', modeParams({ a, b, hops }))),
     overview: () => (IS_SNAPSHOT ? Promise.resolve(snapOverview()) : get('/overview', modeParams())),
+    // 单个项目的六段画像：点项目名时才取，不拖慢首屏。
+    project: (name) => (IS_SNAPSHOT ? Promise.resolve(null) : get('/project', modeParams({ project: name }))),
     // 建图进度：快照/演示里没有后台建图这件事，直接给空。
     progress: () => (IS_SNAPSHOT ? Promise.resolve(null) : get('/progress')),
     // 记忆体检：图上最贵的一步（20 万条要十几秒）。概览先回来，这一份算完再补上。

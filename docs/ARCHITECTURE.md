@@ -404,7 +404,7 @@ memory_remember → memory_update → memory_search → memory_read
 ### 10.3 面板面
 
 - 「宏记忆」：条目、搜索、项目全景、注入账、成本账。
-- 「宏记忆 · 星图」：节点、边、路径、mute/unmute。
+- 「宏记忆 · 星图」：节点、边、路径、mute/unmute；点项目名打开该项目的六段画像，每条记录可跳回原星。星图宿主新增只读 `GET /project?project=...`，从当前 active 节点现算，不写库、不调模型。
 
 面板不直连库：它探测现有 serve，或临时起一个 `publish:false` 的 serve。关闭面板后进程与端口一起消失，不留常驻。
 

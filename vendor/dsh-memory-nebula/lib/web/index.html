@@ -159,6 +159,15 @@
     </div>
     <div id="cards-grid" tabindex="0" role="region" aria-label="项目卡片内容"></div>
   </div>
+  <div id="project-profile" hidden role="dialog" aria-modal="true" aria-labelledby="pp-title">
+    <div class="pp-head">
+      <div class="pp-kicker" data-zh="项目画像">项目画像</div>
+      <div class="pp-title" id="pp-title"></div>
+      <div class="pp-sub" id="pp-sub"></div>
+      <button id="pp-close" data-zh-title="关闭（Esc）" data-zh-aria="关闭项目画像" title="关闭（Esc）" aria-label="关闭项目画像">×</button>
+    </div>
+    <div class="pp-body" id="pp-body" tabindex="0" role="region" aria-label="项目画像内容"></div>
+  </div>
   <div id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
   <div id="hint"><b data-zh="这里还没有星星">这里还没有星星</b><span data-zh="记忆库是空的，或者还没建立连接">记忆库是空的，或者还没建立连接</span></div>
   <div id="boot" role="status" aria-live="polite">
