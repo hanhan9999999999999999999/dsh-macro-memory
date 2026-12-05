@@ -16,6 +16,7 @@ import { nebulaHome } from './host/sources.js'
 import { readFileSync, existsSync, appendFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { clip, cut } from './host/text.js'
+import { hiddenOf, isHiddenId, filterRecallResult, filterBridgeResult, filterDetail } from './host/privacy.js'
 
 /** 插件自己的日志（引擎还没起来时也能写）。 */
 function appendLog(line) {
@@ -218,10 +219,13 @@ export function apply(ctx) {
         additionalProperties: false,
       },
       output: out,
-      async execute(args = {}) {
+      async execute(args = {}, exec) {
         await nebula.ensureFresh()
+        const hidden = hiddenOf(exec)
         const query = String(args.query || '').trim()
-        const ids = Array.isArray(args.memory_ids) ? args.memory_ids.filter((x) => typeof x === 'string' && x.trim()) : []
+        const ids = Array.isArray(args.memory_ids)
+          ? args.memory_ids.filter((x) => typeof x === 'string' && x.trim() && !isHiddenId(hidden, x))
+          : []
         if (!query && ids.length === 0) return 'nebula_recall 需要 query 或 memory_ids 至少一个。'
         const pLimit = numParam('limit', args.limit, { min: 1, max: 30, def: 10 })
         const pHops = numParam('hops', args.hops, { min: 0, max: 3, def: 2 })
@@ -231,13 +235,14 @@ export function apply(ctx) {
         // / NEBULA_DYNAMIC_HOPS=0（整机回滚，不用改配置也不动记忆）。
         const entityOn = args.entity !== false && String(process.env.NEBULA_ENTITY_LAYER ?? '') !== '0'
         const dynamicOn = args.dynamic_hops !== false && String(process.env.NEBULA_DYNAMIC_HOPS ?? '') !== '0'
-        const res = await nebula.recallAsync(query, {
+        const raw = await nebula.recallAsync(query, {
           limit: pLimit.value,
           hops: pHops.value,
           seedIds: ids,
           entityLayer: entityOn,
           dynamicHops: dynamicOn,
         })
+        const res = filterRecallResult(raw, hidden)
         let base = formatHits(res, ids.length ? `种子来自你给的 ${ids.length} 条记忆 id` : '')
         // 两条读数只在「这次确实发生了」时加一行：命中了实体、或扩散中途停了。
         // 常态不写，免得把每次检索的尾巴都撑长。
@@ -270,13 +275,18 @@ export function apply(ctx) {
         additionalProperties: false,
       },
       output: out,
-      async execute(args = {}) {
+      async execute(args = {}, exec) {
         // [0.32.2] 读一条记忆之前先核对磁盘：写记忆时 graphState 会拿这里的结果判
         // 「节点在不在图里」，图不刷新就会把刚写完的记忆判成「还没建到」，用户的 links 白排队。
         await nebula.ensureFresh({ force: args.fresh === true })
         const id = String(args.id || '').trim()
         if (!id) return 'nebula_inspect 需要 id。'
-        const d = nebula.detail(id)
+        const raw = nebula.detail(id)
+        const hidden = hiddenOf(exec)
+        if (raw && isHiddenId(hidden, raw.id)) {
+          return '这是另一个 agent 的 private 记忆，不给你看。private 只对写它的那个 agent 开放；要看自己的私事就用自己的 id 查。'
+        }
+        const d = filterDetail(raw, hidden)
         // [macro-fusion 0.2.42] 这一句在两种情况下都会出现，而两种情况下用户该做的事相反：
         // 图是空的（这次问等于没算）／ 图里有东西但没有这一条（可能刚写还没入图，也可能 id 不对）。
         // 前者被读成「这条记忆没了」→ 去还原备份。所以空图必须自己说清楚，并给出节点总数。
@@ -334,11 +344,15 @@ export function apply(ctx) {
         additionalProperties: false,
       },
       output: out,
-      async execute(args = {}) {
+      async execute(args = {}, exec) {
         const action = String(args.action || '').trim()
         const a = String(args.a || '').trim()
         const b = String(args.b || '').trim()
         if (!a || !b) return '需要 a 和 b 两条记忆 id。'
+        const hidden = hiddenOf(exec)
+        if (isHiddenId(hidden, a) || isHiddenId(hidden, b)) {
+          return '这是另一个 agent 的 private 记忆，不给你看，也不能替它改星图连线。'
+        }
         // [macro-fusion 0.18.0 · W4-B] 引擎刚起来时 liveFacade 还没绑上实例：
         // 这时候除了 refresh/ensure 之外读任何属性都是 undefined，直接调 nebula.link
         // 会抛「nebula.link is not a function」——一句话把使用者引到「版本不对」的错方向上。
@@ -678,9 +692,12 @@ export function apply(ctx) {
         additionalProperties: false,
       },
       output: out,
-      async execute(args = {}) {
+      async execute(args = {}, exec) {
         await nebula.ensureFresh()
-        const ids = Array.isArray(args.memory_ids) ? args.memory_ids.filter((x) => typeof x === 'string' && x.trim()) : []
+        const hidden = hiddenOf(exec)
+        const ids = Array.isArray(args.memory_ids)
+          ? args.memory_ids.filter((x) => typeof x === 'string' && x.trim() && !isHiddenId(hidden, x))
+          : []
         const query = String(args.query || '').trim()
         if (ids.length === 0 && !query) return 'nebula_bridge 需要 memory_ids 或 query 至少一个。'
         const pLim = numParam('limit', args.limit, { min: 1, max: 12, def: 4 })
@@ -688,7 +705,7 @@ export function apply(ctx) {
         const pWeight = numParam('min_weight', args.min_weight, { min: 0, max: 1, def: 0.5 })
         const pHops = numParam('hops', args.hops, { min: 0, max: 2, def: 1 })
         const notes = [pLim.note, pChars.note, pWeight.note, pHops.note].filter(Boolean)
-        const res = nebula.bridge({
+        const raw = nebula.bridge({
           ids,
           query,
           mark: true,
@@ -699,6 +716,7 @@ export function apply(ctx) {
             hops: pHops.value,
           },
         })
+        const res = filterBridgeResult(raw, hidden)
         if (!res || !res.items?.length) {
           // [macro-fusion 0.2.44] 原来这里只有一句「种子 N 条、候选 M 条都已读过或在冷却期」，
           // 也在背两意：种子 0 条根本不是「都读过」，是「一条都没在图里找到」——

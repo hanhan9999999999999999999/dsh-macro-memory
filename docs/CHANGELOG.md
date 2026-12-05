@@ -3,6 +3,16 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.46.0 修复** · private 不该从星图的四条侧门漏出去
+>
+> **一、问题还是同一类：读路径没接上宿主算好的 hidden。** 0.45.0 堵住了 `memory_project` 与 `why` 两条直接读库的旁路；星图又自成一套读路径——`nebula_recall` 从图里取节点、`nebula_bridge` 预渲染正文、`nebula_inspect` 返回整条正文与邻居、`nebula_link` 直接改两条记忆的连线。四者都只收 `args`，不接 `exec`，因此拿不到 `exec.visibility.hidden`；别的 agent 的 private 条目可以从搜索命中、桥接摘要、详情正文或邻居列表原样出现，甚至被跨私事改线。
+>
+> **二、做法：在星图出口装同一道闸。** 新增 `vendor/dsh-memory-nebula/lib/host/privacy.js`：`hiddenOf(exec)` 收账本，`isHiddenId()` 同时认完整 id 与 8 位短 id 前缀（星图节点是「短 id-32 位」）。`recall` 过滤命中、种子和同题副本，`alsoCount` 跟着减；实体行只有 label/type/members、没有成员 id，无法证明组里没有 private，所以有 hidden 账本时这一轮不显示实体提示。`bridge` 过滤条目和种子后**用 `renderLine` 重排 text**，不能删了 items 还留着旧正文；`inspect` 对本条 hidden 直接拒绝，可见条目的私有邻居也剔掉；`link` 对 a/b 任一 hidden 拒绝改写。四个 `execute` 都改为 `(args = {}, exec)`，默认不传时逐位不变。
+>
+> **三、判据。** `tools/probe-share.mjs` 新增 S16–S20 五条：短 id 前缀识别、`recall` 的命中/种子/同题副本过滤、`bridge` 删条后正文不留标题、`inspect` 的本条与邻居过滤、以及四条 `execute` 接线的源码形状。修改前 **28 PASS / 4 FAIL**，修改后 **33 PASS / 0 FAIL**；`tools/probe-nebula.mjs` **51/51** 无回归。全量仍是 119 支，断言 **6,058 → 6,063**；工具面、schema、注入字数均未变。
+>
+> **四、没做的事。** 常驻注入与 `memory_dream` 整理账仍未过滤：前者在 pre-step 阶段没有现成的 `exec.visibility`，后者读的是 `dream_log` 的摘要、项目名和配对短 id，需要另画一层过滤。README 的隐私边界继续如实写明这半截。
+
 > **0.45.0 修复** · private 不该从项目全景和 why 的侧门漏出去
 >
 > **一、问题不在检索，在两条“读”的旁路。** 多 agent 共用一个库时，`private` 的边界一直由宿主算好的 `exec.visibility.hidden` 交给 meow：检索候选池会整条剔除，`memory_read` 也会明确拒绝。但 `memory_project` 直接遍历七层表拼全景，`memory_admin(action="why")` 直接查库拼来源、版本、取代链和同题候选——这两条路都不经过 `filterSearchable`，于是别人的 private 正文会从“项目面板”和“解释来源”里原样出现。问题不是判据错了，是两条读路径没接上同一道闸。

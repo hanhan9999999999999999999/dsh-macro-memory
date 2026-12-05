@@ -18,7 +18,7 @@
  * 用法：node tools/probe-share.mjs
  */
 import { DatabaseSync } from 'node:sqlite'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -246,6 +246,118 @@ check('S7 mem_owner 表没了，记忆照旧写入成功', stillWrites.refused !
     same,
   )
 }
+
+// ── S16–S19 星图：private 不能从 recall / bridge / inspect 漏出去 ────────────
+// 星图是另一条直接读库再拼文本的路：它不经过 meow 的 filterSearchable，也不经过
+// memory_read 的直读守卫。这里用一个不启动 DSH 的纯过滤模块钉住出口行为。
+let privacy = null
+try {
+  privacy = await mod('vendor/dsh-memory-nebula/lib/host/privacy.js')
+} catch (err) {
+  console.log(`（星图 private 过滤模块尚未实现：${err?.code || err?.message || err}）`)
+}
+const hidden = new Set(['0mpriv00', '0mpriv01', '0mpriv02', '0mpriv03', '0mpriv04'])
+check(
+  'S16 星图认得 hidden 账本：短 id 前缀与完整 id 都算隐藏',
+  !!privacy &&
+    privacy.hiddenOf({ visibility: { hidden } }) === hidden &&
+    privacy.isHiddenId(hidden, '0mpriv00-aaaaaaaaaaaaaaaaaaaaaaaaaa') === true &&
+    privacy.isHiddenId(hidden, '0mvis000-bbbbbbbbbbbbbbbbbbbbbbbbbb') === false,
+  privacy ? '' : 'privacy.js 未导出 hiddenOf/isHiddenId',
+)
+
+const recallRaw = {
+  query: '测试',
+  scans: 2,
+  scanned: 9,
+  folded: 1,
+  nodes: 12,
+  seeds: [{ id: '0mpriv02-cccccccccccccccccccccccccc', label: '隐藏种子' }],
+  hits: [
+    { id: '0mpriv00-aaaaaaaaaaaaaaaaaaaaaaaaaa', uid: 'a', label: '私密甲', score: 0.9, also: [] },
+    {
+      id: '0mvis000-bbbbbbbbbbbbbbbbbbbbbbbbbb',
+      uid: 'b',
+      label: '可见乙',
+      score: 0.8,
+      also: ['0mpriv01-dddddddddddddddddddddddddd', '0mvis001-eeeeeeeeeeeeeeeeeeeeeeeeee'],
+    },
+  ],
+}
+const recallSafe = privacy ? privacy.filterRecallResult(recallRaw, hidden) : recallRaw
+check(
+  'S17 nebula_recall 的命中、种子与同题副本都过滤 private，且不误伤可见条目',
+  recallSafe.hits.length === 1 &&
+    recallSafe.hits[0].id === '0mvis000-bbbbbbbbbbbbbbbbbbbbbbbbbb' &&
+    recallSafe.hits[0].also.length === 1 &&
+    recallSafe.hits[0].also[0] === '0mvis001-eeeeeeeeeeeeeeeeeeeeeeeeee' &&
+    recallSafe.seeds.length === 0 &&
+    !JSON.stringify(recallSafe).includes('私密甲'),
+  JSON.stringify(recallSafe.hits),
+)
+
+const bridgeRaw = {
+  items: [
+    { id: '0mpriv03-ffffffffffffffffffffffffffff', uid: 'f', title: '私密丙', label: '私密丙', level: 'fact', wsTitle: '工作区', why: ['同项目'] },
+    { id: '0mvis002-11111111111111111111111111', uid: '1', title: '可见丁', label: '可见丁', level: 'fact', wsTitle: '工作区', why: ['同关键词'] },
+  ],
+  seeds: [{ id: '0mpriv03-ffffffffffffffffffffffffffff', title: '私密丙' }],
+  text: '- 【事实·工作区】私密丙 —— 同项目\n- 【事实·工作区】可见丁 —— 同关键词',
+  stats: { seedCount: 1, considered: 2, picked: 2, chars: 60, hops: 1 },
+}
+const bridgeSafe = privacy ? privacy.filterBridgeResult(bridgeRaw, hidden) : bridgeRaw
+check(
+  'S18 nebula_bridge 过滤 private 条目后重排正文，标题不从旧 text 漏出',
+  bridgeSafe.items.length === 1 &&
+    bridgeSafe.items[0].title === '可见丁' &&
+    bridgeSafe.seeds.length === 0 &&
+    bridgeSafe.stats.picked === 1 &&
+    bridgeSafe.text.includes('可见丁') &&
+    !bridgeSafe.text.includes('私密丙') &&
+    !bridgeSafe.text.includes('0mpriv03'),
+  bridgeSafe.text.slice(0, 120),
+)
+
+const detailHidden = privacy
+  ? privacy.filterDetail({ id: '0mpriv04-22222222222222222222222222', title: '私密戊', neighbors: [] }, hidden)
+  : null
+const detailVisible = privacy
+  ? privacy.filterDetail(
+      {
+        id: '0mvis003-33333333333333333333333333',
+        title: '可见己',
+        degree: 2,
+        neighbors: [
+          { id: '0mpriv04-22222222222222222222222222', label: '私密戊', type: 'same_project', weight: 0.9 },
+          { id: '0mvis004-44444444444444444444444444', label: '可见庚', type: 'same_keyword', weight: 0.8 },
+        ],
+      },
+      hidden,
+    )
+  : null
+check(
+  'S19 nebula_inspect 对 private 本条直接隐藏，可见条目的私有邻居也剔掉',
+  detailHidden === null &&
+    !!detailVisible &&
+    detailVisible.neighbors.length === 1 &&
+    detailVisible.neighbors[0].label === '可见庚' &&
+    detailVisible.degree === 1,
+  JSON.stringify(detailVisible),
+)
+
+// S20：纯函数对了，还得确认星图工具出口真的把 exec 里的账本接上——否则函数写得再对，
+// 生产里 execute 仍是 `async execute(args = {})`，hidden 永远是 null。
+const nebulaSrc = readFileSync(join(root, 'vendor', 'dsh-memory-nebula', 'lib', 'index.js'), 'utf8')
+check(
+  'S20 星图四条读/写口都接 exec，并在出口调用过滤函数',
+  (nebulaSrc.match(/async execute\(args = \{\}, exec\)/g) || []).length >= 4 &&
+    /filterRecallResult\(raw, hidden\)/.test(nebulaSrc) &&
+    /filterBridgeResult\(raw, hidden\)/.test(nebulaSrc) &&
+    /filterDetail\(raw, hidden\)/.test(nebulaSrc) &&
+    /isHiddenId\(hidden, raw\.id\)/.test(nebulaSrc) &&
+    /isHiddenId\(hidden, a\) \|\| isHiddenId\(hidden, b\)/.test(nebulaSrc),
+  `execute(args, exec) 计数 ${(nebulaSrc.match(/async execute\(args = \{\}, exec\)/g) || []).length}`,
+)
 
 console.log(`\n${pass} PASS / ${fail} FAIL`)
 await eng.close()
