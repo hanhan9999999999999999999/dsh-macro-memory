@@ -349,14 +349,91 @@ check(
 // 生产里 execute 仍是 `async execute(args = {})`，hidden 永远是 null。
 const nebulaSrc = readFileSync(join(root, 'vendor', 'dsh-memory-nebula', 'lib', 'index.js'), 'utf8')
 check(
-  'S20 星图四条读/写口都接 exec，并在出口调用过滤函数',
-  (nebulaSrc.match(/async execute\(args = \{\}, exec\)/g) || []).length >= 4 &&
+  'S20 星图七条读/写口都接 exec，并在出口调用过滤函数',
+  (nebulaSrc.match(/async execute\(args = \{\}, exec\)/g) || []).length >= 7 &&
     /filterRecallResult\(raw, hidden\)/.test(nebulaSrc) &&
     /filterBridgeResult\(raw, hidden\)/.test(nebulaSrc) &&
     /filterDetail\(raw, hidden\)/.test(nebulaSrc) &&
+    /filterPathResult\(raw, hidden\)/.test(nebulaSrc) &&
+    /filterStatsOverview\(await nebula\.overviewAsync/.test(nebulaSrc) &&
+    /filterHygieneResult\(await nebula\.hygieneAsync/.test(nebulaSrc) &&
     /isHiddenId\(hidden, raw\.id\)/.test(nebulaSrc) &&
     /isHiddenId\(hidden, a\) \|\| isHiddenId\(hidden, b\)/.test(nebulaSrc),
   `execute(args, exec) 计数 ${(nebulaSrc.match(/async execute\(args = \{\}, exec\)/g) || []).length}`,
+)
+
+// S21：路径是证据链。链上有一个 private 节点时，删掉它再拼会伪造一条 A→C 的边，
+// 所以整条不给，且要能区分「经过私事」与「没有关系」。
+const pathRaw = {
+  found: true,
+  hops: 2,
+  score: 0.42,
+  nodes: [
+    { id: '0mvis010-aaaaaaaaaaaaaaaaaaaaaaaaaa', label: '可见起点' },
+    { id: '0mpriv02-cccccccccccccccccccccccccc', label: '私密中转' },
+    { id: '0mvis011-bbbbbbbbbbbbbbbbbbbbbbbbbb', label: '可见终点' },
+  ],
+  edges: [
+    { a: '0mvis010-aaaaaaaaaaaaaaaaaaaaaaaaaa', b: '0mpriv02-cccccccccccccccccccccccccc', w: 0.7, t: 'same_keyword', why: '同词' },
+    { a: '0mpriv02-cccccccccccccccccccccccccc', b: '0mvis011-bbbbbbbbbbbbbbbbbbbbbbbbbb', w: 0.6, t: 'same_project', why: '同项目' },
+  ],
+}
+const pathSafe = privacy ? privacy.filterPathResult(pathRaw, hidden) : pathRaw
+const pathVisibleRaw = {
+  ...pathRaw,
+  nodes: [pathRaw.nodes[0], pathRaw.nodes[2]],
+  edges: [{ a: pathRaw.nodes[0].id, b: pathRaw.nodes[2].id, w: 0.5, t: 'same_keyword', why: '同词' }],
+}
+const pathVisible = privacy ? privacy.filterPathResult(pathVisibleRaw, hidden) : pathVisibleRaw
+check(
+  'S21 nebula_path 的链经过 private 就整条不给（不说成没有关系），全可见的链原样返回',
+  pathSafe.privateBlocked === true &&
+    pathSafe.found === false &&
+    pathSafe.nodes.length === 0 &&
+    !JSON.stringify(pathSafe).includes('私密中转') &&
+    pathVisible === pathVisibleRaw,
+  JSON.stringify(pathSafe),
+)
+
+// S22：统计的枢纽榜带标题。全图计数保留，但榜单不能出现 private 条目。
+const statsRaw = {
+  stats: { nodes: 9, edges: 8, workspaces: 2, sessions: 3, orphans: 1, avgDegree: 1.78 },
+  hubs: [
+    { id: '0mpriv00-aaaaaaaaaaaaaaaaaaaaaaaaaa', label: '私密枢纽', ws: '工作区', level: 'fact', degree: 9, importance: 2 },
+    { id: '0mvis012-dddddddddddddddddddddddddd', label: '可见枢纽', ws: '工作区', level: 'fact', degree: 4, importance: 2 },
+  ],
+}
+const statsSafe = privacy ? privacy.filterStatsOverview(statsRaw, hidden) : statsRaw
+check(
+  'S22 nebula_stats 的枢纽榜滤掉 private，可见枢纽与全图计数都还在',
+  statsSafe.hubs.length === 1 &&
+    statsSafe.hubs[0].label === '可见枢纽' &&
+    statsSafe.stats.nodes === 9 &&
+    !JSON.stringify(statsSafe).includes('私密枢纽'),
+  JSON.stringify(statsSafe.hubs),
+)
+
+// S23：体检条目带标题和 id。dup/contain 只要一端是 private，整条不列。
+const hygieneRaw = {
+  total: 4,
+  counts: { dup: 1, contain: 1, unread: 1, thin: 1 },
+  items: {
+    dup: [{ a: { id: '0mpriv03-eeeeeeeeeeeeeeeeeeeeeeeeee', label: '私密甲' }, b: { id: '0mvis013-ffffffffffffffffffffffffffff', label: '可见甲' }, sim: 0.9 }],
+    contain: [{ id: '0mvis014-11111111111111111111111111', label: '可见乙', other: '0mpriv04-22222222222222222222222222', otherLabel: '私密乙' }],
+    unread: [{ id: '0mpriv02-cccccccccccccccccccccccccc', label: '私密丙' }],
+    thin: [{ id: '0mvis015-33333333333333333333333333', label: '可见丙', degree: 1, avg: 0.2 }],
+  },
+}
+const hygieneSafe = privacy ? privacy.filterHygieneResult(hygieneRaw, hidden) : hygieneRaw
+check(
+  'S23 nebula_hygiene 的条目只要一端是 private 就整条不列，可见条目不动',
+  hygieneSafe.items.dup.length === 0 &&
+    hygieneSafe.items.contain.length === 0 &&
+    hygieneSafe.items.unread.length === 0 &&
+    hygieneSafe.items.thin.length === 1 &&
+    hygieneSafe.items.thin[0].label === '可见丙' &&
+    !JSON.stringify(hygieneSafe).includes('私密'),
+  JSON.stringify(hygieneSafe.items),
 )
 
 console.log(`\n${pass} PASS / ${fail} FAIL`)

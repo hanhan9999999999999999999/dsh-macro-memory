@@ -3,7 +3,8 @@
  *
  * 星图不走 meow 的 filterSearchable，也不走 memory_read 的直读守卫：它从图里
  * 取节点、自己拼文本。只要出口不过 hidden 账本，别人的 private 就会从
- * nebula_recall / nebula_bridge / nebula_inspect 这三条侧门原样漏出去。
+ * recall / bridge / inspect / path / stats / hygiene 这些侧门原样漏出去
+ * （link 则是替别人改线）。
  *
  * 本模块只做纯过滤，不启动引擎、不读库，方便被判据直接钉住。
  * hidden 账本由宿主挂在 exec.visibility.hidden 上，元素是 8 位短 id；
@@ -79,4 +80,42 @@ export function filterDetail(detail, hidden) {
   if (isHiddenId(hidden, detail.id)) return null
   const neighbors = (detail.neighbors || []).filter((n) => !isHiddenId(hidden, n?.id))
   return { ...detail, neighbors, degree: neighbors.length }
+}
+
+/**
+ * nebula_path 的出口：链上只要有一个节点是别人的 private，整条链都不给。
+ *
+ * 只删那一个节点会把「A ⇢ B ⇢ C」拼成一条假边——读者会以为 A 直接连着 C。
+ * 路径是证据链，证据缺一环就不能冒充「这两条没有关系」，所以单独标 privateBlocked，
+ * 让调用方说「经过私事，不给看」，而不是说「没有关系」。
+ */
+export function filterPathResult(res, hidden) {
+  if (!res || !hidden || !res.found) return res
+  const nodes = Array.isArray(res.nodes) ? res.nodes : []
+  if (!nodes.some((n) => isHiddenId(hidden, n?.id))) return res
+  return { ...res, found: false, privateBlocked: true, nodes: [], edges: [], hops: 0, score: 0 }
+}
+
+/** nebula_stats 的出口：枢纽榜逐条过滤；全图聚合计数保留，由调用方说明口径。 */
+export function filterStatsOverview(o, hidden) {
+  if (!o || !hidden) return o
+  const hubs = (o.hubs || []).filter((h) => !isHiddenId(hidden, h?.id))
+  return { ...o, hubs }
+}
+
+/** 体检条目只要有一端是 private 就整条不列（条目本身带标题与 id）。 */
+function hygieneItemHidden(item, hidden) {
+  if (!item || typeof item !== 'object') return false
+  if (isHiddenId(hidden, item.id) || isHiddenId(hidden, item.other)) return true
+  return isHiddenId(hidden, item.a?.id) || isHiddenId(hidden, item.b?.id)
+}
+
+/** nebula_hygiene 的出口：名单逐条过滤；全图 total/counts 原样留给调用方，有 hidden 时调用方只按可见名单报数。 */
+export function filterHygieneResult(h, hidden) {
+  if (!h || !hidden) return h
+  const items = {}
+  for (const [kind, arr] of Object.entries(h.items || {})) {
+    items[kind] = (Array.isArray(arr) ? arr : []).filter((it) => !hygieneItemHidden(it, hidden))
+  }
+  return { ...h, items }
 }

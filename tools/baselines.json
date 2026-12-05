@@ -76,7 +76,7 @@
     "tools/probe-platform.mjs": 23,
     "tools/probe-core.mjs": 30,
     "tools/probe-fence.mjs": 11,
-    "tools/probe-share.mjs": 33,
+    "tools/probe-share.mjs": 36,
     "tools/probe-rrf.mjs": 8,
     "tools/probe-serve.mjs": 17,
     "tools/probe-ui.mjs": 12,

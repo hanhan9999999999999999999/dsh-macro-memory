@@ -16,7 +16,16 @@ import { nebulaHome } from './host/sources.js'
 import { readFileSync, existsSync, appendFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { clip, cut } from './host/text.js'
-import { hiddenOf, isHiddenId, filterRecallResult, filterBridgeResult, filterDetail } from './host/privacy.js'
+import {
+  hiddenOf,
+  isHiddenId,
+  filterRecallResult,
+  filterBridgeResult,
+  filterDetail,
+  filterPathResult,
+  filterStatsOverview,
+  filterHygieneResult,
+} from './host/privacy.js'
 
 /** 插件自己的日志（引擎还没起来时也能写）。 */
 function appendLog(line) {
@@ -405,15 +414,23 @@ export function apply(ctx) {
         additionalProperties: false,
       },
       output: out,
-      async execute(args = {}) {
+      async execute(args = {}, exec) {
         const a = String(args.a || '').trim()
         const b = String(args.b || '').trim()
         if (!a || !b) return '需要 a 和 b 两个 id。'
+        const hidden = hiddenOf(exec)
+        if (isHiddenId(hidden, a) || isHiddenId(hidden, b)) {
+          return '这是另一个 agent 的 private 记忆，不给你看，也不能拿它来问星图路径。'
+        }
         // [macro-fusion 0.18.0 · W4-B] 同 nebula_link：先等建图，别让 facade 的空门面
         // 被读成「 nebula.path is not a function」。
         await nebula.ensureFresh()
         const pMh = numParam('maxHops', args.maxHops, { min: 1, max: 12, def: 6 })
-        const r = await nebula.path(a, b, { maxHops: pMh.value })
+        const raw = await nebula.path(a, b, { maxHops: pMh.value })
+        const r = filterPathResult(raw, hidden)
+        if (r?.privateBlocked) {
+          return '这两条之间确实有一条证据链，但它经过另一个 agent 的 private 记忆，不给你看。这不等于「这两条没有关系」——换一对不经过私事的 id 再问。'
+        }
         if (!r || !r.found) {
           // [macro-fusion 0.2.45] 原来这里把四种情况压成一句
           // 「这两条记忆在星图里没有连上（<原因>）。没有关系就不编关系。」
@@ -474,13 +491,20 @@ export function apply(ctx) {
         additionalProperties: false,
       },
       output: out,
-      async execute(args = {}) {
+      async execute(args = {}, exec) {
         await nebula.ensureFresh()
+        const hidden = hiddenOf(exec)
         // [macro-memory 0.19.0 · W5 F14] 点名的连接数走最早的分支：它要的是「这几条各连了几个」，
         // 与「星图整体长什么样」无关，把概况一起印出来只会让解析器多认几行。
-        const askedIds = Array.isArray(args.ids) ? args.ids.map((x) => String(x ?? '').trim()).filter((x) => x !== '').slice(0, 40) : []
+        const asked = Array.isArray(args.ids) ? args.ids.map((x) => String(x ?? '').trim()).filter((x) => x !== '').slice(0, 40) : []
+        const askedHidden = asked.filter((id) => isHiddenId(hidden, id)).length
+        const askedIds = asked.filter((id) => !isHiddenId(hidden, id))
+        if (askedHidden > 0 && askedIds.length === 0) {
+          return '这批 id 全是另一个 agent 的 private 记忆，不给你看，也不报它们的连接数。'
+        }
         if (askedIds.length > 0) {
           const lines = [`# 这批记忆的连接数（点名 ${askedIds.length} 条）`]
+          if (askedHidden > 0) lines.push(`（另有 ${askedHidden} 个 id 属于别的 agent 的 private 记忆，没有算，也不报它在不在图里。）`)
           let known = 0
           for (const id of askedIds) {
             const d = nebula.detail(id)
@@ -507,7 +531,7 @@ export function apply(ctx) {
         // [macro-fusion 0.2.75] 夹参数的一个数、正文里那句上限、schema 里那句上限原来各写一遍，
         // 现在都读 HUB_CAP，一处改、三处一起动。
         const pHubs = numParam('hubs', args.hubs, { min: 1, max: HUB_CAP, def: 10 })
-        const o = await nebula.overviewAsync({ hubs: pHubs.value })
+        const o = filterStatsOverview(await nebula.overviewAsync({ hubs: pHubs.value }), hidden)
         const s = o.stats || {}
         const top = o.hubs
         // [macro-fusion 0.2.41] 「0 条记忆」是最容易被读成「记忆丢了」的一行数字。
@@ -551,6 +575,9 @@ export function apply(ctx) {
         for (const h of top) lines.push(`- [${h.level}] ${h.label} · ${h.ws} · 连接 ${h.degree} · 重要性 ${h.importance}`)
         const hubNote = hubTail(top.length, pool, HUB_CAP)
         if (hubNote) lines.push(hubNote)
+        if (hidden) {
+          lines.push('', '说明：节点/连接/工作区/会话这些总数是整张图的口径（含别的 agent 的 private 记忆）；枢纽榜已滤掉 private 条目，只剩你能看的。')
+        }
         if (o.lastError) lines.push('', '最近一次错误：' + o.lastError)
         if (pHubs.note) lines.push('', pHubs.note)
         return lines.join('\n')
@@ -577,9 +604,10 @@ export function apply(ctx) {
         additionalProperties: false,
       },
       output: out,
-      async execute(args = {}) {
+      async execute(args = {}, exec) {
         await nebula.ensureFresh()
-        const h = await nebula.hygieneAsync()
+        const hidden = hiddenOf(exec)
+        const h = filterHygieneResult(await nebula.hygieneAsync(), hidden)
         // [macro-fusion 0.2.40] 空图时「共 0 项」会被读成「很干净」——那其实是没算。
         // 凭据只能用「图里有多少节点」：h.total 是「查出多少毛病」，两种情况下都可能是 0。
         if ((nebula.graph?.nodes?.length ?? 0) === 0) {
@@ -604,10 +632,17 @@ export function apply(ctx) {
         // 这层是给直接用 nebula_hygiene 的宿主兜底——名字取不到就把键原样打出来。
         const labelOf = (k) => NAME[k] ?? String(k)
         const counts = h.counts || {}
-        const lines = [`记忆体检：共 ${h.total} 项（只诊断，不动任何记忆）`]
+        // 有 private 时不再报全图总数/全量计数：那些数字把别人的私事也数进去了。
+        // 名单已经过滤，计数就按可见名单算；可能因引擎每类只留 40 条而少于全图，抬头会说清。
+        const visibleTotal = Object.values(items).reduce((sum, arr) => sum + (Array.isArray(arr) ? arr.length : 0), 0)
+        const lines = [
+          hidden
+            ? `记忆体检：可见 ${visibleTotal} 项（只诊断，不动任何记忆；别的 agent 的 private 条目不在名单里，计数只算可见名单）`
+            : `记忆体检：共 ${h.total} 项（只诊断，不动任何记忆）`,
+        ]
         for (const k of kinds) {
           const arr = items[k] || []
-          const n = counts[k] || arr.length
+          const n = hidden ? arr.length : counts[k] || arr.length
           if (!n) {
             lines.push('', `${labelOf(k)}（0）`)
             continue
@@ -660,6 +695,9 @@ export function apply(ctx) {
           }
           const tail = listTail(n, printed, limit)
           if (tail) lines.push(tail)
+        }
+        if (hidden) {
+          lines.push('', '（private 的标题和 id 都不列；全图总数也不报，因为那个数会把别人的私事算进去。计数只算上面这些可见条目。）')
         }
         lines.push('', '要动手就按 id 来：合并走 memory_remember 带 supersedes=[旧 id] 写一条新的（旧条自动标 stale，正文留取代句）；改写走 memory_update；这两条都动主人的记忆库，先问一声。星图这边只提供 nebula_link(action="mute") 断掉错误关联。')
         if (pLim.note) lines.push('', pLim.note)

@@ -6532,12 +6532,12 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   // 0.29.0 K1b：26,700 + 单项 9,400、粗胖线 136,700（`pack` 参数与块字段，实测 26,544 / 9,254 / 135,915）。
   // 0.41.0 CE 并集：粗胖线 136,700 → 140,000（`extra` 一路进 provider，实测 138,355）；schema 两条线不动。
   // 0.44.0 as_of：26,900 / 9,500 / 142,000（回溯参数与候选集换行，实测 26,856 / 9,459 / 141,234）。
-  // 0.46.0 星图 private 闸：粗胖线 142,000 → 143,500（四个 execute 接 exec 与过滤接线，实测 142,669）。
+  // 0.46.0 星图 private 闸：粗胖线 142,000 → 145,500（七个 execute 接 exec 与过滤接线，实测 144,918）。
   check(
-    '脚本: 体积判据量的是 schema（26,900 + 单项 9,500），整字面量另有粗胖线 143,500',
+    '脚本: 体积判据量的是 schema（26,900 + 单项 9,500），整字面量另有粗胖线 145,500',
     probeSrc.includes('const BUDGET_BYTES = 26900') &&
       probeSrc.includes('const TOOL_BUDGET = { memory_search: 9500 }') &&
-      probeSrc.includes('const LITERAL_CEIL = 143500') &&
+      probeSrc.includes('const LITERAL_CEIL = 145500') &&
       probeSrc.includes('ok(sum <= BUDGET_BYTES') &&
       probeSrc.includes("'体积：单项 schema ' + name + ' 没有膨胀'"),
   )

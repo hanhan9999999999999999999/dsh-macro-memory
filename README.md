@@ -170,7 +170,7 @@ npx -y macro-memory trust "/你的/项目目录"
 | 检索延迟 | **2.9 ms**（p50） | 1,200 条库，Windows 11 本机 |
 | 冷启动首问 | **3.2 s** | 真库 2,660 条，含建表 0.4 s |
 | 批量写入 | **29 ms / 2,000 条** | 事务包裹（逐条写入为 64 s） |
-| 自检规模 | **119 支 / 6,063 条断言** | `node tools/check-all.mjs` |
+| 自检规模 | **119 支 / 6,066 条断言** | `node tools/check-all.mjs` |
 
 LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分）：
 
@@ -202,10 +202,10 @@ LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分
 - **时间与来源**：语义字段改动才开新版本，读计数不制造版本；`memory_search({as_of})` 可回溯某一刻的正文，`memory_admin({action:"why"})` 给出首次写入、召回次数、版本沿革、取代链与同题冲突。旧库无需迁移，按 `created_at` 合成虚拟首版。
 - **账本口径**：只有真走到「要不要带」那一步的轮次才算一次尝试——没有消息的回合不记行、不进分母、不进明细，面板另起一行单列（0.28.0 起）。
 - **降级**：模型缺失、依赖缺失、图损坏、库损坏都退回词法并说明原因，不抛错、不留半截状态。可选能力「等不到」只等一次——没装星图时第一次检索就把这件事记住，之后不再每次重付等待（0.39.0 前这条路每次白等 30 秒，一次检索 30,072ms；现在 7ms）。
-- **隐私**：其他 agent 的 `private` 条目不会进入检索候选池，`memory_read` 也读不到，回执会说明这是他人的 private 记忆；`memory_project` 的项目全景、`memory_admin({action:"why"})` 的来源解释、星图的 `nebula_recall` / `nebula_bridge` / `nebula_inspect` 走同一道滤——正文、id、计数、种子、邻居和空项目提示都不带出别人的私事；`nebula_link` 也不许替别人改私事连线。
+- **隐私**：其他 agent 的 `private` 条目不会进入检索候选池，`memory_read` 也读不到，回执会说明这是他人的 private 记忆；`memory_project` 的项目全景、`memory_admin({action:"why"})` 的来源解释、星图的 `nebula_recall` / `nebula_bridge` / `nebula_inspect` / `nebula_path` / `nebula_stats` / `nebula_hygiene` 走同一道滤——正文、id、种子、邻居、路径标题、枢纽和体检名单都不带出别人的私事；`nebula_link` 也不许替别人改私事连线。`nebula_stats` 的节点/连接/工作区/会话总数仍是整张图的口径（含 private），回执会写明；`nebula_hygiene` 在有 private 时只按可见名单报数。
 - **出口脱敏**：记忆回执里「确认形态」的密钥（`sk-…` / `AKIA…` / `AIza…` / `ghp_…` / JWT / `Bearer …` / 连接串口令 / 私钥整块，共 14 类）在三档 `redactMode` 下打码，默认 `off`；`mark` 留前三位与 `[redacted:kind:tail4]` 指纹，`mask` 只留标签。只作用于**回执文本**——写库、导出、CLI 走原样，正文里已经落库的密钥它管不到。
 - **入库检测**：`memory_remember` / `memory_update` / `macro-memory import` 三条写路落库时拿同一张 14 类规则表扫一遍，命中就在回执里报「第几行像什么」，**正文一个字不改**（改了就毁了你的原话）；同时在 `.dsh-meow/secret-hits.jsonl` 留一行 `{ts,id,kinds,lines}` 当账，不记正文、不记密钥；没有 `memory.db` 的工作区不新建任何文件。整批导入只给一行汇总（这批几条命中、哪几类），逐条命中仍各记一笔账。`MACRO_SECRET_SCAN=off` 关掉。
-- **自证**：119 支探针、6,063 条可执行断言；每条判据都验证过「能被打红」，断言数下降即判红。
+- **自证**：119 支探针、6,066 条可执行断言；每条判据都验证过「能被打红」，断言数下降即判红。
 
 ## 边界与口径
 
@@ -213,7 +213,7 @@ LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分
 - **端到端判分为历史读数**：LoCoMo 1,540 题、deepseek-chat 判分的 71.95% 由 0.2.x 代码产生，与当前版本不同口径，不作并排比较。
 - **延迟为单机 p50**，非集群基准；1,200 条库不等于十万条库的承诺。
 - **换说法有边界**：桥词必须在库中出现过（`df > 0`）；从未被写下过的说法学不到。
-- **`private` 不是权限系统**：检索、直读、`memory_project`、`why` 与星图的 `recall` / `bridge` / `inspect` / `link` 已过滤；常驻注入与 `memory_dream` 整理账尚未全部过这道滤。
+- **`private` 不是权限系统**：检索、直读、`memory_project`、`why` 与星图的 `recall` / `bridge` / `inspect` / `link` / `path` / `stats` / `hygiene` 已过滤；常驻注入与 `memory_dream` 整理账尚未全部过这道滤。`stats` 的全图总数仍是整图口径，已在回执里说明。
 
 完整清单见 [EVAL-CLAIMS](docs/EVAL-CLAIMS.md)。
 
@@ -240,7 +240,7 @@ LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分
 | 项 | 当前 |
 | --- | --- |
 | 版本 | 0.46.0 |
-| 自证规模 | **119 支自检 / 6,063 条可执行断言** |
+| 自证规模 | **119 支自检 / 6,066 条可执行断言** |
 | 手册 | 1,280 字符 |
 | 工具 schema | 8 个，合计 15,969 B |
 | 检索 | 2.9 ms（p50，1,200 条库） |
