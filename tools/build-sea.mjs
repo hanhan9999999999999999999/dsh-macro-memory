@@ -217,8 +217,15 @@ function main() {
   }
 
   // 打完必须自己跑一遍：能自报版本才算产物成立。
-  const ver = spawnSync(binFile, ['--version'], { encoding: 'utf8', timeout: 120000 })
-  const verText = String(ver.stdout ?? '').trim()
+  // [0.51.4] Windows 上刚注入完的 88MB 产物偶尔会被杀毒/索引器短暂占用，
+  // 第一次 --version 可能直接非零退出；重试三次仍失败才算真坏，别把瞬时占用记成构建失败。
+  let ver = spawnSync(binFile, ['--version'], { encoding: 'utf8', timeout: 120000 })
+  let verText = String(ver.stdout ?? '').trim()
+  for (let attempt = 1; attempt <= 3 && !(ver.status === 0 && verText === pkg.version); attempt += 1) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, attempt * 250)
+    ver = spawnSync(binFile, ['--version'], { encoding: 'utf8', timeout: 120000 })
+    verText = String(ver.stdout ?? '').trim()
+  }
   note('产物能自报版本（macro-memory --version）', ver.status === 0 && verText === pkg.version, verText || String(ver.stderr ?? '').slice(-200))
 
   const sums = sha256(binFile)

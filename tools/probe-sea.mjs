@@ -55,7 +55,11 @@ try {
 } catch {
   report = null
 }
-ok(build.status === 0 && report?.ok === true, 'S2 真打一个单文件产物（记忆包 → SEA blob → 注入）', report ? `${report.target} · ${(report.bytes / 1048576).toFixed(2)} MB 包` : String(build.stderr ?? '').slice(-300))
+const failedNotes = Array.isArray(report?.notes) ? report.notes.filter((n) => !n.ok).map((n) => n.name) : []
+const buildDetail = report
+  ? `${report.target} · ${(report.bytes / 1048576).toFixed(2)} MB 包${failedNotes.length ? ` · 未过：${failedNotes.join(' / ')}` : ''}${build.status !== 0 ? ` · exit=${build.status}` : ''}`
+  : String(build.stderr ?? '').slice(-300)
+ok(build.status === 0 && report?.ok === true, 'S2 真打一个单文件产物（记忆包 → SEA blob → 注入）', buildDetail)
 
 const bundleFile = join(out, 'bundle.mmb')
 const binFile = report?.binFile ?? join(out, `macro-memory-win-x64.exe`)
