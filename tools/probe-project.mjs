@@ -177,6 +177,15 @@ ok(starCalls === 0 && empty === star, 'P15 project="*" 与空串都不调用引�
 ok(star.includes('项目索引') && star.includes(PROJECT) && star.includes(`${PROJECT}旧名`) && empty.includes('项目索引'), 'P15 project="*" / 空串列出全部项目名')
 ok(!star.includes('归档项目') && !empty.includes('归档项目'), 'P15 project="*" / 空串不列 archived')
 
+// P18 项目索引不能把 stale 混进「点进去能看到几条」：索引给 active/stale 分桶，
+// 否则用户看到 48 条、项目全景只有 45 条，会以为索引或全景少读了。
+const projectLine = star.split('\n').find((line) => line.startsWith(`- ${PROJECT} `)) ?? ''
+const factLine = star.split('\n').find((line) => line.startsWith(`- ${PROJECT}旧名 `)) ?? ''
+ok(byName.get(PROJECT)?.active === 8 && byName.get(PROJECT)?.stale === 1, 'P18 索引分开聚合 active / stale', `${byName.get(PROJECT)?.active} / ${byName.get(PROJECT)?.stale}`)
+ok(projectLine.includes('active 8') && projectLine.includes('stale 1'), 'P18 索引行写出 active / stale 分桶', projectLine.slice(0, 120))
+ok(factLine.includes('active 1') && !factLine.includes('stale 0'), 'P18 没有 stale 的项目不硬塞 stale 0', factLine.slice(0, 120))
+ok(star.includes('active') && star.includes('stale') && star.includes('不含 archived'), 'P18 索引抬头说明状态口径', star.split('\n')[0])
+
 // P16 nameNotFound：原回执一字不改，只在后面追加最接近的项目名。
 const notFound = `${C.PROJECT_NAME_NOT_FOUND_MARK}：库里没有「探针」这个项目。`
 const hint = String(await tool(notFound).execute({ project: '探针' }, exec))

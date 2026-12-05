@@ -20045,3 +20045,11 @@ C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 **边界。** 这是提示，不是迁移：不合并已有别名、不改写旧条目的 project、不阻止用户坚持新名字、不替用户决定两个名字是不是同一项目。`memory_project` 的精确匹配语义、`memory_search` 的 project 过滤都没有改；`canonicalProjectName` 只用于发现候选，不用于判定两个名字必然相同。真正的合并仍要写入者显式 `memory_update`。
 
 **教训。** 读侧给出口只能让错误可发现，不能让错误不发生；别名是在写入口产生的，提示就必须放在写入口，而且必须“只提示、不动数据”——一旦提示顺手改写 project，用户原有的项目边界就被工具替他们做了决定。归一化适合找候选，不适合当身份；把 `macro-memory` 与 `宏记忆` 直接视为同一项目，会在用户有意分项目时造成静默并库。
+
+**0.49.4 里程碑（项目索引 active / stale 分桶）。** 0.49.2 的 `projectIndex` 只跳过 `archived`，`count` 实际是 active + stale；`memory_project` 的项目全景却只展示 active。真实库里 `dsh-macro-memory` 是 999 条 active + 60 条 stale，索引写 1,059，全景只列 999；`宏记忆插件` 是 45 + 3，索引 48、全景 45。两个数字都没错，但用户会以为索引或全景少读了一层；这类「口径差」比单纯算错更难发现。
+
+**做法：总数保留，另给状态桶。** `projectIndex` 的返回项增加 `active` / `stale` / `other`，`count` 仍是未归档总数；`projectIndexText` 抬头写全库 `active X / stale Y`，行内只在确有 stale 或其它状态时才写分桶，没有 stale 的项目不硬塞 `stale 0`。`memory_project({project:"*"})` 与 CLI `project "*"` 共用这条渲染，仍然只读：不建库、不改库、不合并别名。`other` 是兜底桶，只用于未来可能出现的新状态，不把未知状态静默算进 active。
+
+**判据与读数。** `tools/probe-project.mjs` 新增 P18 四条：索引对探针项目给出 `active 8 / stale 1`、行内写出分桶、只有 active 的项目不出现 `stale 0`、抬头说明状态口径。先红后绿（4 FAIL → ALL PASS），probe-project 47 → **51**；`probe-core` 31 条无回归。全量基线从 6,150 抬到 **6,154**，仍是 120 支。真实库只读复核：30 个项目名、2,276 条归属，抬头读作 `active 2,179 / stale 97`；`dsh-macro-memory` 行读作 `1,059 条（active 999 / stale 60）`。
+
+**边界。** 这不是自动合并，也不是清理 stale：索引只把两个口径同时写出来，stale 条目仍参与原来的检索与项目全景规则，是否归档仍由用户决定。`memory_admin` 的 `PANEL_SUMMARY` 仍是 199/200，本轮没有为分桶硬塞新面板。

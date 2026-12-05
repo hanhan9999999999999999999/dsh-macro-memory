@@ -3,6 +3,16 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.49.4 修复** · 项目索引不再把已完结条目混进「条数」
+>
+> **一、同一个项目，索引 48 条、点进去 45 条。** 0.49.2 的 `projectIndex` 只跳过 `archived`，把 `stale` 也算进 `count`；`memory_project` 的项目全景只展示 `active`。真实库里 `dsh-macro-memory` 是 999 条 active + 60 条 stale，索引写 1,059，全景只列 999；`宏记忆插件` 是 45 + 3，索引 48、全景 45。两个数字都没错，但用户会以为索引或全景少读了一层。
+>
+> **二、做法：索引保留总数，另给 active / stale 分桶。** `projectIndex` 返回 `count`（未归档总数）以及 `active` / `stale` / `other`；`projectIndexText` 抬头写 `active X / stale Y`，每行只在确有 stale 或其它状态时才写分桶，没有 stale 的项目不硬塞 `stale 0`。`memory_project({project:"*"})` 与 CLI `project "*"` 共用这条渲染，读侧仍然只读：不建库、不改库、不合并别名。
+>
+> **三、判据。** `tools/probe-project.mjs` 新增 P18 四条：索引对探针项目给出 `active 8 / stale 1`、行内写出分桶、只有 active 的项目不出现 `stale 0`、抬头说明状态口径；`probe-project` 47 → 51 条。全量 **120 支 / 6,154 条可执行断言 ALL PASS**。没有 schema 变更，没有数据库迁移，没有新增写路径。
+>
+> **四、边界。** 这仍然不是「自动合并项目名」。索引只把 active 与 stale 分开报，怎么归并、要不要改某条记忆的 `project` 仍由用户用 `memory_update` 决定；`memory_admin` 的 `PANEL_SUMMARY` 仍是 199/200，没有为本轮硬塞新面板。
+>
 > **0.49.3 里程碑** · 写入口先提醒近义项目名，CLI 也能看见项目索引
 >
 > **一、0.49.2 只解决了「查不到以后怎么办」，没解决「新别名还在长出来」。** 读侧 `memory_project` 已经会列项目索引、名字对不上时给候选，但 `memory_remember` 仍然把传入的 `project` 原样落库；调用方看不到「库里已经有 45 条叫『宏记忆插件』」，转头又写了一个「DSH 宏记忆插件」，第 31 个项目名就是这么来的。
