@@ -1,6 +1,6 @@
 # 宏观记忆调控插件（dsh-macro-memory）
 
-> **历史账本（0.2.0 起）**：本文是逐轮开发记录，开头描述的仍是 0.2.0 融合态（17 工具、949 字符注入）。当前版本已是 0.51.3，工具面 8 个、L0 手册 1,277 字符，另有邻域注入、摘要命中、单写者 serve 等后加能力。本文只用于查“当时为什么这么改”，不要当现状读。
+> **历史账本（0.2.0 起）**：本文是逐轮开发记录，开头描述的仍是 0.2.0 融合态（17 工具、949 字符注入）。当前版本已是 0.51.4，工具面 8 个、L0 手册 1,277 字符，另有邻域注入、摘要命中、单写者 serve 等后加能力。本文只用于查“当时为什么这么改”，不要当现状读。
 >
 > 当前事实以 [`ARCHITECTURE.md`](ARCHITECTURE.md)、[`DEVELOPMENT.md`](DEVELOPMENT.md)、[`TESTING.md`](TESTING.md)、[`OPERATIONS.md`](OPERATIONS.md) 为准；取舍看 [`DECISIONS.md`](DECISIONS.md)。
 
@@ -20082,3 +20082,9 @@ C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 项目侧 `memory_project` 新增 `group: "docs"`：`docsOf(workspace, dir, project, hidden, cap, limit)` 扫 `project/fact/lesson/topic/rules/user/soul` 七层，只取 active、project 精确匹配、非 hidden、`doc_id` 非空的行，按 `doc_id` 聚合；输出「文档视图（N 篇 / M 条）」、每篇标题 / id / 条数 / 最近日期 / 前两条摘要，余下条数说清楚，并给 `memory_search({docScope})` 出口。`limit` 限制篇数，`budget=0` 仍看全量；项目明细的原有分组未改。
 
 判据是 `tools/probe-doc.mjs` **33 条**（D1–D10）：两列与索引、写入与合并、只给标题的提醒、按 id / 中文标题 / 英文标题大小写取整篇、`k/min_rel/band_keep/dedupe` 不裁剪、篇内排序、缺失文档、插件层透传、项目文档视图、老库补列。`tools/probe-docid.mjs` D0 的生产入口锚点补认 `stableDocsOf(scopedRows)`，因为 docScope 有意先收窄候选。全量 **122 支 / 6,235 条可执行断言 ALL PASS**，`doctor` 全绿；没有 schema 迁移脚本、没有模型调用、没有改普通检索的打分路径。备份在 `D:\备份\20261206-025309-doc-scope`。
+
+**0.51.4 修复（过滤下的星图扩散先核对节点）。** 0.50.1 为了不让别的项目混进「只看这个项目」的查询，带 `project/level/status/days` 时整条关掉星图扩散；边界守住了，项目内跨会话的关联也一起被砍。0.51.4 改成先扩散、再逐节点回本地库核对：`lib/macro/graphfilter.js` 提供 `graphFiltersOf`、`projectCoversAny`、`filterGraphNodes`、`graphFilterNote`，`search.js` 的 `readGraphRows` 按 `level + id` 回本地库取 `project / status / created_at`，查不到行计入 `missing` 并排除；项目可见性与 `projectCovers` 同口径（空归属 / 全局 / `global` 对所有项目可见，多值项目命中任一即可），`status=all` 不筛，`days` 与本地检索共用同一时间窗。
+
+降级路径写清楚：星图没接上或图是空的，只给本地结果并在尾注说明「过滤已在本地结果上生效」；库核对不了（没有工作区、SQLite 打不开）时退回只给本地结果，绝不把未过滤的星图原文贴回来；本地零命中时，过滤后的节点仍可单独成榜并写明「本地这次没有命中」。`fusedPart` 新增 `graphNodes / graphNote / allowGraphOnly`，调用方筛过的节点不再从原文重解析，避免被排除的节点借两段式回显复活。
+
+判据新增 `tools/probe-graphfilter.mjs` **9 条**（G1–G9），`probe-core` 的 C14 改为断言「星图缺席时过滤只在本地生效」。全量扩到 **123 支 / 6,244 条**；修完探针的临时 `DSH_HOME` 与旧静态断言后，`verify`、`probe-monotone`、`probe-graphfilter`、`probe-core`、`probe-load` 均已通过，装机树与真机树同步到 0.51.4。改动前的 21 个将被覆盖文件备份在 `D:\备份\20261206-042805-macro-0.51.4-trees`。没有 schema 迁移、没有新增存储列、没有改普通检索的打分路径。

@@ -246,7 +246,9 @@ check('C5 L0 里点了 memory_remember 的名字（模型得知道有这工具�
 // ── C14 CLI search：参数要真的透传，过滤不能把别的项目带回来 ─────────
 // [0.50.1] 这三条命令以前只能从工具面用：CLI 的 cmdSearch 只送 query/budget/k，
 // `--project` 被丢了；补上之后又发现默认星图扩散会把别的项目混进来。这里把两条边界
-// 一起钉住：参数要到得了引擎，带过滤时星图那一路要明确让位（而不是静默混入）。
+// 一起钉住：参数要到得了引擎，带过滤时星图缺席也不能静默混入。
+// [0.51.4] 过滤不再一刀切掉扩散：星图接上时先按本地行核对再融合（probe-graphfilter）；
+// 星图缺席（--no-nebula）时仍只给本地结果，并明确说「过滤已在本地生效」。
 {
   const runCli = (argv) => {
     let stdout = ''
@@ -277,12 +279,12 @@ check('C5 L0 里点了 memory_remember 的名字（模型得知道有这工具�
   try { filteredText = String(JSON.parse(filtered.stdout).text ?? '') } catch { /* 非 JSON 时用原文兜底 */ }
   if (filteredText === '') filteredText = filtered.stdout
   check(
-    'C14 CLI search 把 --project 送到引擎，且带过滤时不做星图扩散',
+    'C14 CLI search 把 --project 送到引擎；星图缺席时过滤只在本地生效，不混入别的项目',
     other.refused !== true && filtered.status === 0 &&
       id.length > 0 &&
       filteredText.includes('预发库只读') &&
       !filteredText.includes('另一个项目的预发库说明') &&
-      filteredText.includes('只在本地库有字段'),
+      filteredText.includes('已在本地结果上生效'),
     `status=${filtered.status} / 另一项目=${filteredText.includes('另一个项目的预发库说明')}`,
   )
 

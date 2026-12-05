@@ -444,7 +444,12 @@ function makeHostCtx() {
   check('加料: links.js 有「没接上」的判据', contractSrc0.includes("export const NOT_READY_MARK = '这项能力还没就绪'") && linksSrc.includes('export function isNotReady('))
   check('加料: 判据取的是 bridge 未注册工具时的原话', read(join('lib', 'macro', 'bridge.js')).includes('NOT_READY_MARK'))
   // local 检索是主语，扩散是加料：扩散失败只能省略或说一句，不能把 tryCall 文案拼进结果
-  check('加料: local+expand 扩散失败时不拼接失败文案', /if \(!spread\.entry\) return/.test(searchSrc) && searchSrc.includes('关联扩散没做'))
+  check(
+    '加料: local+expand 扩散失败时不拼接失败文案',
+    /if \(!spread\.entry\) \{/.test(searchSrc) &&
+      searchSrc.includes('关联扩散没做') &&
+      searchSrc.includes('已在本地结果上生效'),
+  )
   check('加料: 连线排队在「没接上」时说环境而不是内部错误', linkSrc.includes('if (isNotReady(why))') && linkSrc.includes('星图这次没接上，连线已排队'))
   const probeFusion = read(join('tools', 'probe-fusion.mjs'))
   check('加料: 探针守 G12（扩散失败不污染）', probeFusion.includes('G12 扩散失败不把内部错误塞进成功结果'))
@@ -9206,13 +9211,16 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   )
   check(
     '融合: 接在 expand 分支上，并且排在预算分支之前（融合榜是整份回执，不能先按分段花完预算再合）',
-    searchSrc118.includes('const fusedHead = await fusedPart({ localValue: main.value, graphText: spread.text, spreadLimit, budget, flags, shorten, flow, exec, config: mqConfig, expiredIds: flags.expiredIds })') &&
+    searchSrc118.includes('const fusedHead = await fusedPart({') &&
+      searchSrc118.includes('localValue: main.value') &&
+      searchSrc118.includes('graphNodes,') &&
       searchSrc118.includes('if (fusedHead !== null) return fusedHead') &&
       searchSrc118.indexOf('await fusedPart(') < searchSrc118.indexOf('const spreadFit = await fitPath(flow, exec, {'),
   )
   check(
     '融合: 合不了就退回两段式（本地零命中 / 星图解析不出 / 预算装不下都不硬凑半张榜）',
-    searchSrc118.includes('if (localHits.length === 0 || nodes.length === 0) return null') &&
+    searchSrc118.includes('if (nodes.length === 0) return null') &&
+      searchSrc118.includes('if (localHits.length === 0 && !allowGraphOnly) return null') &&
       (searchSrc118.match(/— 星图关联扩散 —/g) || []).length === 2,
   )
   check(
@@ -9941,7 +9949,12 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     `${sc133(lenFlat, 'L').toFixed(3)} vs ${sc133(lenNew, 'L').toFixed(3)}`,
   )
   check('EY 三条补丁都能单独关掉回退', meowSrc133.includes('opts.coord === false') && meowSrc133.includes('opts.fieldBoost !== false') && meowSrc133.includes('opts.lengthOnBody === false'))
-  check('EY 星图扩散: 默认就扩散，只有 expand:false 才关（as_of 回溯或本地过滤除外）', searchSrc133.includes('const wantExpand = !asOfQuery && localFilters.length === 0 && args.expand !== false') && !searchSrc133.includes('args.expand === true || (args.expand !== false && hits === 0)'))
+  check(
+    'EY 星图扩散: 默认就扩散，只有 expand:false 或 as_of 回溯才关；本地过滤交给节点核对',
+    searchSrc133.includes('const wantExpand = !asOfQuery && args.expand !== false') &&
+      searchSrc133.includes('filterGraphNodes(rawNodes, { filters, rows: loaded.rows })') &&
+      !searchSrc133.includes('args.expand === true || (args.expand !== false && hits === 0)'),
+  )
 
   check('EY 反思·闸门: 不再因为「最后一步是 memory_* 」整轮免反思', !meowSrc133.includes('if (lastToolName !== void 0 && lastToolName.startsWith("memory_")) return;') && meowSrc133.includes('if (!sawNonMemory && INC.level === 0) return;'))
   check('EY 反思·闸门: scanTurn 记下「有没有非记忆工具」和用户原话', meowSrc133.includes('let sawNonMemory = false;') && meowSrc133.includes('const userTexts = [];') && meowSrc133.includes('userText: userTexts.join("\\n").slice(-2e3)'))
