@@ -8519,7 +8519,8 @@ function fmtProjectRow(r) {
 ${r.content}`;
 }
 function buildProjectSection(db, workspace, project, dir, opts = {}) {
-  const rows = db.list("project").filter((r) => projectList(r.project).includes(project));
+  // [macro-memory 0.45.0] 项目全景也是「读」：别人的 private 不能从这里漏出去。
+  const rows = db.list("project").filter((r) => projectList(r.project).includes(project) && !isHidden(opts.hidden, r.id));
   const ids = [];
   const render = (list) => {
     for (const r of list) ids.push(r.id);
@@ -8538,7 +8539,7 @@ function buildProjectSection(db, workspace, project, dir, opts = {}) {
   }
   const sections = [];
   const projectRules = sortByUpdatedAt(
-    db.list("rules").filter((r) => projectList(r.project).includes(project) && r.status === "active")
+    db.list("rules").filter((r) => projectList(r.project).includes(project) && r.status === "active" && !isHidden(opts.hidden, r.id))
   );
   if (projectRules.length > 0) {
     sections.push(`${lbl2("inject.rules")}
@@ -8588,8 +8589,8 @@ ${render(list)}`);
   const cap = Number.isFinite(opts.injectMaxChars) ? opts.injectMaxChars : 0;
   return { text: budgetText(text, cap, project).text, ids };
 }
-function buildProjectSectionText(db, workspace, project, dir = ".dsh-meow") {
-  return buildProjectSection(db, workspace, project, dir)?.text ?? null;
+function buildProjectSectionText(db, workspace, project, dir = ".dsh-meow", opts = {}) {
+  return buildProjectSection(db, workspace, project, dir, opts)?.text ?? null;
 }
 function buildWrittenSection(db, workspace, sessionId, dir, exclude) {
   const ordered = [...readWritten(workspace, sessionId, dir)];
@@ -11781,19 +11782,25 @@ function projectTool(dir) {
       const sessionId = sessionIdOf(exec);
       if (!isGlobalProject(project) && !project.includes(",")) setCurrentProject(workspace, sessionId ?? "unknown", project, dir);
       markProjectQueried(workspace, sessionId ?? "unknown", project, dir);
-      const text = buildProjectSectionText(db, workspace, project, dir);
+      const hidden = hiddenOf(exec);
+      const text = buildProjectSectionText(db, workspace, project, dir, { hidden });
       if (text === null) {
         // [macro-fusion 0.2.47] 空全景原来只有一句「该项目暂无记忆条目」。
         // 三种情况共用它：① 名字一条都对不上（拼错 / 大小写 / 中英混写）
         // ② 名字对得上，但 project 层与 rules 层都空着，而 fact/lesson/topic 里还有一堆
         // ③ 真的七层都查过、一条都没有。只有 ③ 才是结论。
-        const known = typeof db.listProjectNames === 'function' ? db.listProjectNames() : [];
+        // [0.45.0] 有 hidden 时，连项目名和分层计数也只能按「这个人看得见的」算。
+        // 不能简单把 known 清空：那会把「名字拼错了」误报成「这个项目真没有记忆」。
+        const allKnown = typeof db.listProjectNames === 'function' ? db.listProjectNames() : [];
+        const known = hidden === null
+          ? allKnown
+          : allKnown.filter((name) => LEVELS.some((level) => (db.list(level, {}) ?? []).some((r) => projectList(r.project).includes(name) && !isHidden(hidden, r.id))));
         const lower = project.toLowerCase();
         const matched = known.some((n) => n === project || n.toLowerCase() === lower);
         const counts = [
-          ['fact', db.list('fact', { status: 'active' }).filter((r) => projectList(r.project).includes(project)).length],
-          ['lesson', db.list('lesson', { status: 'active' }).filter((r) => projectList(r.project).includes(project)).length],
-          ['topic', db.list('topic', { status: 'active' }).filter((r) => projectList(r.project).includes(project)).length]
+          ['fact', db.list('fact', { status: 'active' }).filter((r) => projectList(r.project).includes(project) && !isHidden(hidden, r.id)).length],
+          ['lesson', db.list('lesson', { status: 'active' }).filter((r) => projectList(r.project).includes(project) && !isHidden(hidden, r.id)).length],
+          ['topic', db.list('topic', { status: 'active' }).filter((r) => projectList(r.project).includes(project) && !isHidden(hidden, r.id)).length]
         ];
         const total = counts.reduce((a, [, n]) => a + n, 0);
         if (total > 0) {

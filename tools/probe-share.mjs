@@ -164,6 +164,41 @@ check(
   readBySelf.text.split('\n')[0]?.slice(0, 120) ?? '',
 )
 
+// S14：项目全景也是「读」，别人的 private 不能从这条侧门漏出去。
+const privProject = await eng.call(
+  'memory_remember',
+  { content: '归属账：项目层的私事，别人也不该在项目全景里看见（项目私有炮台词）。', level: 'project', project: 'share', subcategory: 'overview', keywords: ['项目私有炮台词'], importance: 2, scope: 'private' },
+  as('codex'),
+)
+const idPrivProject = idOf(privProject)
+check('S14 一条 project 层 private 写进去了', idPrivProject !== '', idPrivProject)
+const projectByB = await eng.call('memory_project', { project: 'share', budget: 0 }, as('claude'))
+check(
+  'S14 别人在项目全景里看不到这条 private',
+  !projectByB.text.includes(idPrivProject) && !projectByB.text.includes('项目私有炮台词'),
+  projectByB.text.split('\n').find((l) => l.includes('项目私有炮台词'))?.slice(0, 140) ?? projectByB.text.slice(0, 100),
+)
+const projectBySelf = await eng.call('memory_project', { project: 'share', budget: 0 }, as('codex'))
+check(
+  'S14 自己在项目全景里仍看得到（隔离不关自己）',
+  projectBySelf.text.includes(idPrivProject) && projectBySelf.text.includes('项目私有炮台词'),
+  projectBySelf.text.split('\n').find((l) => l.includes(idPrivProject))?.slice(0, 140) ?? projectBySelf.text.slice(0, 100),
+)
+
+// S15：why 直接查库拼来源，也要过 hidden；否则「解释来源」会变成看别人私事的后门。
+const whyByB = await eng.call('memory_admin', { action: 'why', id: idPriv }, as('claude'))
+check(
+  'S15 别人的 private 在 why 里不出现正文，且明确说不给看',
+  !whyByB.text.includes('私有炮台词') && /private|不给你看|不给看/.test(whyByB.text),
+  whyByB.text.split('\n').slice(0, 2).join(' | ').slice(0, 160),
+)
+const whyBySelf = await eng.call('memory_admin', { action: 'why', id: idPriv }, as('codex'))
+check(
+  'S15 自己的 private 在 why 里仍能解释（隔离不关自己）',
+  whyBySelf.text.includes('私有炮台词') && !/private 记忆|不给你看/.test(whyBySelf.text),
+  whyBySelf.text.split('\n')[0]?.slice(0, 120) ?? '',
+)
+
 // owner 为空的 private：0.9 之前写的老条目没有归属记录，一挡就是「整库消失」。
 db.p("INSERT OR REPLACE INTO mem_owner (id, owner, scope, visibility, level, last_editor, created_at, updated_at) VALUES (?, NULL, 'private', 'private', 'fact', NULL, ?, ?)")
   .run(idRules, Date.now(), Date.now())

@@ -19948,3 +19948,14 @@ C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 **代价与边界。** 每次语义改动多一次 `memory_validity` 写入（一次 INSERT + 一次 UPDATE，索引两列）；`why` 的冲突扫描在 120 条上限内是词面比较，不调模型，所以 35% 只是「值得看一眼」的粗筛，不是语义判重——真正的判断仍留给用户。`as_of` 与 `status=stale/archived`、`include_stale` 组合时，先按时间取行、再按状态过滤，回执里两件事都写明。没做旧库回填、冲突自动合并、星图时间维度、独立 `why` 工具。
 
 **教训。** 「保存历史」不等于「每次写入都复制一份」：复制会把读计数、格式化、同义改写全变成版本，时间线三个月后就没人看得懂。**版本要按语义边界画，读行为不进账。** 另一半是解释：检索给分数只是在说「像」，`why` 必须把「从哪来、改过几次、谁还在同时生效」摆出来，用户才有依据决定信不信。**可解释性不是再加一段自然语言，而是把已经存在的证据按时间排好。**
+
+
+**0.45.0 补记（private 的两道侧门）。** `private` 的边界一直由宿主算好的 `exec.visibility.hidden` 交给 meow：`filterSearchable()` 会把别人的 private 从候选池整条剔除，`memory_read` 也会明确拒绝。但 `memory_project` 走的是 `buildProjectSection()`，它直接遍历 project 层和 rules 层拼全景；`memory_admin(action="why")` 走的是 `lib/macro/why.js`，直接查库拼来源、版本、取代链和同题候选——两条路都没经过 `filterSearchable`。结果不是判据错了，是**同一份数据有两条读路径，闸只装在其中一条上**。
+
+**把 hidden 传到真正读库的那一层。** `buildProjectSection(db, workspace, project, dir, opts)` 先过滤 project 层 rows 与 rules 层 `projectRules` 再分组、计数、拼正文；空全景分支的 `known` 只保留「至少有一条可见行」的项目名，分层计数也过 hidden，避免从项目名或「fact 3 条」这种数字侧漏。`why` 在解析主条目、`compare` 直查、`conflictRows` 候选三处都过滤；前缀歧义只列可见项；自己的 private 照常可读。取代链扫描在 `lib/macro/chain.js` 里同样过滤 `readRowsByIds` 与七层全扫的结果，避免从「谁接手了谁」带出私事。默认参数仍是 `hidden=null`，不传时逐位不变。
+
+**判据。** `tools/probe-share.mjs` 新增 S14/S15 五条：project 层 private 能写入；别的 agent 在 `memory_project` 里看不到 id/正文/计数；自己仍看得到；别的 agent 在 `why` 里得到「private 不给你看」而不是正文；自己仍能解释。修改前 S14 真红，修改后 **28 PASS / 0 FAIL**；全量 119 支、断言 **6,053 → 6,058**。工具面、schema、注入字数均未变。
+
+**没做的事。** 星图扩散、常驻注入、`memory_dream` 整理账仍没有拿到 pre-step 的 hidden 账本：`buildInjection()` / `buildReinjection()` 只收 `hitTopK/titleMax/injectMaxChars`，`nebula_bridge` 输出标题与摘要，`dream_log` 直接查库。README 的隐私边界继续如实写明这半截，不把「检索和面板挡住了」说成「private 已经是权限系统」。
+
+**教训。** 隔离不是给主入口加一个 `if` 就完了；每多一条「绕过主入口、直接读库」的旁路，就多一扇没装闸的门。以后新增任何面板/解释/导出，先问的不是「格式对不对」，而是「它读的是过滤后的结果，还是原始行」。
