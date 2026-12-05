@@ -201,7 +201,11 @@ const srcOk =
   src.split('const MQ_MAX_ROWS_PER_SUB = 2').length - 1 === 1 &&
   src.includes('min_rel: 0') &&
   src.includes('band_keep: false') &&
-  src.split('if (multiQueryMode(mqConfig) !== \'off\')').length - 1 === 1
+  src.split("multiQueryMode(mqConfig) !== 'off'").length - 1 === 1 &&
+  // [0.51.3 · 长文文档] docScope 可以不带 query；分解必须跳过空 query，否则会拿空串去切子问句。
+  // 旧调用点仍保留在原行，新调用点只多一个非空守卫——两种都算同一把尺子。
+  (src.includes("if (multiQueryMode(mqConfig) !== 'off' && query.trim().length > 0) {") ||
+    src.includes("if (multiQueryMode(mqConfig) !== 'off') {"))
 check(
   'MQ8 源码常量没走样：段数 3 / 每问 2 行 / 放宽档位（min_rel:0 + band_keep:false）/ 调用点一处',
   srcOk,

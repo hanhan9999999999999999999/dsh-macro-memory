@@ -40,7 +40,8 @@ const ENGINE = readFileSync(join(root, 'vendor/meow-memory/lib/index.js'), 'utf8
   const has = (s) => ENGINE.includes(s)
   const ok = has('function stableDocsOf(rows) {') &&
     has('function docStepOf(r) {') &&
-    has('const docs = stableDocsOf(filtered);') &&
+    // [0.51.3 · 长文文档] docScope 有意先收窄候选，再在整篇里盖章；两条入口都接在生产路径上。
+    (has('const docs = stableDocsOf(filtered);') || has('const docs = stableDocsOf(scopedRows);')) &&
     has('seal.sigVer === seal.ver') &&
     has('  stableDocsOf,\n  docStepOf,\n  docObjCacheInfo,\n  resetDocObjCache,')
   check('S0 合并版接在 memory_search 上，章与合并版都导出', ok)

@@ -63,6 +63,7 @@ const STEPS = [
   ['tools/probe-toolsize.mjs', '工具清单与体积：17 个原工具一个不少、参数没有膨胀'],
   ['tools/probe-tools.mjs', '工具账本：每个脚本有归属、_root 导出不许白用、只读脚本真跑一遍'],
   ['tools/probe-project.mjs', '项目全景预算账：短回执原样 / 超上限给目录 / budget=0 全量 / group·limit 出口 / 空回答不压'],
+  ['tools/probe-doc.mjs', '长文文档账：docId/docTitle 写得进、同篇合并与只给标题的提醒、docScope 按 id/标题取整篇且不被 k/min_rel/band_keep/dedupe 裁剪、无 query 按写入时间、插件层透传、项目 group:"docs" 视图、老库自动补列'],
   ['tools/probe-words.mjs', '口径总账：手册、schema、常量、对外文案说的是不是同一件事'],
   ['tools/probe-recall.mjs', '召回校准：相关度优先、重要度进分数、死条目/层过滤/长句召回'],
   ['tools/probe-merge.mjs', '合并账本：关键词并集、归属不搬、变短默认不换、overwrite 才换'],

@@ -41,7 +41,7 @@ const ENGINE = readFileSync(join(root, 'vendor/meow-memory/lib/index.js'), 'utf8
   const ok = has('function stableDocFor(r) {') &&
     has('function stableDocs(list) {') &&
     has('const docFor = stableDocFor;') &&
-    (has('const docs = stableDocsOf(filtered);') || has('const docs = stableDocs(filtered.map(docFor));')) &&
+    (has('const docs = stableDocsOf(filtered);') || has('const docs = stableDocsOf(scopedRows);') || has('const docs = stableDocs(filtered.map(docFor));')) &&
     has('  stableDocFor,\n  stableDocs,') &&
     has('docObjCacheInfo,') && has('resetDocObjCache,')
   check('D0 身份层接在 memory_search 上，且四个入口都导出', ok)

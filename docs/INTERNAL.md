@@ -1,6 +1,6 @@
 # 宏观记忆调控插件（dsh-macro-memory）
 
-> **历史账本（0.2.0 起）**：本文是逐轮开发记录，开头描述的仍是 0.2.0 融合态（17 工具、949 字符注入）。当前版本已是 0.51.2，工具面 8 个、L0 手册 1,277 字符，另有邻域注入、摘要命中、单写者 serve 等后加能力。本文只用于查“当时为什么这么改”，不要当现状读。
+> **历史账本（0.2.0 起）**：本文是逐轮开发记录，开头描述的仍是 0.2.0 融合态（17 工具、949 字符注入）。当前版本已是 0.51.3，工具面 8 个、L0 手册 1,277 字符，另有邻域注入、摘要命中、单写者 serve 等后加能力。本文只用于查“当时为什么这么改”，不要当现状读。
 >
 > 当前事实以 [`ARCHITECTURE.md`](ARCHITECTURE.md)、[`DEVELOPMENT.md`](DEVELOPMENT.md)、[`TESTING.md`](TESTING.md)、[`OPERATIONS.md`](OPERATIONS.md) 为准；取舍看 [`DECISIONS.md`](DECISIONS.md)。
 
@@ -20072,3 +20072,13 @@ C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 **0.50.0 里程碑（F13 发版收口）。** F13 的读时摘要进入 0.50.0：`memory_search` 对超过 400 字、且 `content_max >= 100` 的命中给 60–84 字摘要并标 `abstracted: true`，不再标 `truncated`；全文仍由 `memory_read` 给出，`abstract: false` 回到旧截断。配置面 `abstract` 默认开，落在 `MACRO_DEFAULTS` / `MACRO_KEYS` / `Config`；引擎侧同步输入参数与输出字段。判据是 `tools/probe-abstract.mjs` 10 条与全量 **121 支 / 6,164 条 ALL PASS**；工具 schema 引擎侧 **27,254 B**、宿主投影 **15,996 B**。发版前 `bump-version --check` 七处对齐 0.50.0，`doctor` 与 `check-all` 全绿后再提交、打 tag、回填 formula 与市场索引。
 
 **0.50.1 修复（CLI 搜索参数与本地过滤收口）。** CLI `search` 从只透传 `query/budget/k` 扩到与工具面同参：`mode/id/level/project/status/days/as_of/context/pack/limit/hops/expand/min_rel/content_max/band_keep/dedupe/rrf/private_boost/explain`；数字参数非法直接退出 1，布尔参数支持 `--x`、`--x=false`、`--no-x`。`lib/macro/defs/search.js` 增加本地过滤判定：带 `level/project/status/days` 时不做星图扩散，并在回执末尾说明“只在本地库有字段”，避免 `nebula_recall` 不认这些字段、融合后把别的项目或层级混进来；`content_max/context/explain` 不是过滤条件，不阻止扩散。判据是 `tools/probe-core.mjs` 新增 C14 两条（`probe-core` 31 → 33），全量 **121 支 / 6,187 条 ALL PASS**，`doctor` 全绿。发版前七处版本锚点对齐 0.50.1，市场索引补 0.50.1 条目后再跑 `check-market` 与 `check-release`。
+
+**0.51.3 里程碑（长文按「一篇文档」读）。** 长文的问题不在容量，而在缺少稳定的「篇」边界：会议记录、论文、需求稿只能一条条写、一条条捞，问「这篇讲了什么」时回执是散条，跨条关系要读者自己拼。做法不是新增文档表，而是在七层记忆表上加两个可空列 `doc_id` / `doc_title`（`COMMON_COLS` 放在 `source_session` 后）与 `(doc_id, created_at)` 索引；`MemoryDb.upgrade()` 幂等补列，`insert` / `update` / `fromRow` 全透传，老库打开时旧正文与旧字段一个不动。
+
+写入侧 `memory_remember` 接受 `docId` / `docTitle`：`docId` 是分组键，`docTitle` 只是显示名。新条目直接带字段；逐字重复走合并 / 包含路径时，`attachDoc(id)` 用 `db.update` 把旧条目挂到这次给的文档；只给标题、不给 id 时回执明确写「单独的标题没有分组键，不生效」，不伪造归属。写入回执在有文档时印出「文档：标题（id）」，无文档时保持原句。检索侧 `memory_search` 新增 `docScope`，`query` 不再必填；`docScope` 按 `doc_id` 或 `doc_title`（大小写不敏感）解析，先以 `effectiveK = max(k, 50)` 收窄候选，再在篇内排序。无 `query` 按写入时间倒序；有 `query` 只在篇内按相关度排，篇外记忆不混入。整篇不受 `k` / `min_rel` / `band_keep` / `dedupe` 裁剪，只有 50 条硬上限；dedupe、空结果守卫、弱结果提示、band 裁剪在 docScope 下都关掉，`docNote` 说明「命中了哪篇 / 没找到哪篇 / 超过 50 条」。
+
+一个必须单独记的坑：`rankScoped` 只返回词法得分 > 0 的条目。无 query 且文档标题与正文没有词面交集（英文标题 `Alpha Doc` 配中文正文）时，整篇会被吃成 0 条；带 query 时同篇低分条目也会被丢。修法是在 `const ranked = await rankScoped(...)` 之后补榜：把 `scopedRows` 里尚未命中的行以 `{ ...r, score: 0 }` 追加到榜尾；无 query 时再按 `created_at` 重排。补榜对象必须展开整行，只给 `{id, level, score}` 会在下游 `h.content.length` 处抛 `Cannot read properties of undefined`。
+
+项目侧 `memory_project` 新增 `group: "docs"`：`docsOf(workspace, dir, project, hidden, cap, limit)` 扫 `project/fact/lesson/topic/rules/user/soul` 七层，只取 active、project 精确匹配、非 hidden、`doc_id` 非空的行，按 `doc_id` 聚合；输出「文档视图（N 篇 / M 条）」、每篇标题 / id / 条数 / 最近日期 / 前两条摘要，余下条数说清楚，并给 `memory_search({docScope})` 出口。`limit` 限制篇数，`budget=0` 仍看全量；项目明细的原有分组未改。
+
+判据是 `tools/probe-doc.mjs` **33 条**（D1–D10）：两列与索引、写入与合并、只给标题的提醒、按 id / 中文标题 / 英文标题大小写取整篇、`k/min_rel/band_keep/dedupe` 不裁剪、篇内排序、缺失文档、插件层透传、项目文档视图、老库补列。`tools/probe-docid.mjs` D0 的生产入口锚点补认 `stableDocsOf(scopedRows)`，因为 docScope 有意先收窄候选。全量 **122 支 / 6,235 条可执行断言 ALL PASS**，`doctor` 全绿；没有 schema 迁移脚本、没有模型调用、没有改普通检索的打分路径。备份在 `D:\备份\20261206-025309-doc-scope`。

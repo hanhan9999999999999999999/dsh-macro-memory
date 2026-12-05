@@ -457,6 +457,8 @@ var COMMON_COLS = `
   keywords TEXT NOT NULL DEFAULT '[]',
   status TEXT NOT NULL DEFAULT 'active',
   source_session TEXT,
+  doc_id TEXT,
+  doc_title TEXT,
   hit_count INTEGER NOT NULL DEFAULT 0,
   read_count INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
@@ -614,6 +616,11 @@ var MemoryDb = class {
       skip_write INTEGER NOT NULL DEFAULT 0
     )`);
     this.upgrade();
+    // [0.51.3 · 长文文档] 整篇文档查询走 `doc_id`：老库在 upgrade() 里补完列后再建索引，
+    // 新库直接由 COMMON_COLS 带上。索引只服务「按文档取全部条目」，不影响默认检索。
+    for (const level of LEVELS) {
+      this.db.exec(`CREATE INDEX IF NOT EXISTS idx_${level}_doc ON ${level}(doc_id, created_at DESC)`);
+    }
     // [0.36.0 · R49] revision 表原本懒建（第一次留底才建）。索引也想同一次 open 就位，
     // 否则「老库打开一次就迁完」只对 level 表成立、revisions 要等下一次 update。
     // 幂等且空库上只是两次建表语句，代价可忽略。
@@ -640,6 +647,14 @@ var MemoryDb = class {
       // 老库补列（DEFAULT 0 不会把历史读当成没读，只是从这一版起开始记）。
       if (!cols.has("read_count")) {
         this.db.exec(`ALTER TABLE ${level} ADD COLUMN read_count INTEGER NOT NULL DEFAULT 0`);
+      }
+      // [0.51.3 · 长文文档] 一篇文档的多条记忆共享 doc_id；doc_title 只做展示。
+      // 老库补列不重写任何已有行，没有 doc_id 的条目仍按普通条目检索。
+      if (!cols.has("doc_id")) {
+        this.db.exec(`ALTER TABLE ${level} ADD COLUMN doc_id TEXT`);
+      }
+      if (!cols.has("doc_title")) {
+        this.db.exec(`ALTER TABLE ${level} ADD COLUMN doc_title TEXT`);
       }
       const legacy = this.p(`SELECT id FROM ${level}`).all();
       for (const { id } of legacy) {
@@ -699,6 +714,8 @@ var MemoryDb = class {
       subcategory: row.subcategory ?? null,
       goal: row.goal ?? null,
       source_session: row.source_session ?? null,
+      doc_id: row.doc_id ?? null,
+      doc_title: row.doc_title ?? null,
       hit_count: row.hit_count ?? 0,
       created_at: row.created_at ?? now,
       updated_at: row.updated_at ?? now,
@@ -709,12 +726,12 @@ var MemoryDb = class {
     // 而 p() 会重连一次再重放。其余元数据表（windows / dream_meta / dream_log）失败可重试，
     // 暂留裸连接（见 PLAN-AUDIT B6）。
     this.p(
-      `INSERT INTO ${full.level} (id, title, content, importance, keywords, status, source_session, hit_count, created_at, updated_at, last_accessed_at
+      `INSERT INTO ${full.level} (id, title, content, importance, keywords, status, source_session, doc_id, doc_title, hit_count, created_at, updated_at, last_accessed_at
           ${full.level === "project" ? ", project, subcategory" : ""}
           ${full.level === "fact" || full.level === "lesson" || full.level === "rules" ? ", project" : ""}
           ${full.level === "lesson" ? ", corrected" : ""}
           ${full.level === "topic" ? ", goal, project" : ""}
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
           ${full.level === "project" ? ", ?, ?" : ""}
           ${full.level === "fact" || full.level === "lesson" || full.level === "rules" ? ", ?" : ""}
           ${full.level === "lesson" ? ", ?" : ""}
@@ -728,6 +745,8 @@ var MemoryDb = class {
       JSON.stringify(full.keywords),
       full.status,
       full.source_session,
+      full.doc_id,
+      full.doc_title,
       full.hit_count,
       full.created_at,
       full.updated_at,
@@ -810,6 +829,9 @@ var MemoryDb = class {
     };
     if (patch.content !== void 0) push("content", patch.content);
     if (patch.title !== void 0) push("title", patch.title);
+    // [0.51.3 · 长文文档] 允许把已有条目挂到某篇文档，或改文档标题；空串清除归属。
+    if (patch.doc_id !== void 0) push("doc_id", patch.doc_id === "" ? null : patch.doc_id);
+    if (patch.doc_title !== void 0) push("doc_title", patch.doc_title === "" ? null : patch.doc_title);
     if (patch.importance !== void 0) push("importance", patch.importance);
     if (patch.keywords !== void 0) push("keywords", JSON.stringify(patch.keywords));
     if (patch.status !== void 0) push("status", patch.status);
@@ -1371,6 +1393,9 @@ var MemoryDb = class {
       subcategory: r.subcategory == null ? null : String(r.subcategory),
       goal: r.goal == null ? null : String(r.goal),
       source_session: r.source_session == null ? null : String(r.source_session),
+      // [0.51.3 · 长文文档] 同一篇文档的多条记忆共享 doc_id；null＝独立条目。
+      doc_id: r.doc_id == null ? null : String(r.doc_id),
+      doc_title: r.doc_title == null ? null : String(r.doc_title),
       hit_count: Number(r.hit_count ?? 0),
       // [macro-fusion 0.4.0] 真被 memory_read 打开过几次。老库补列前是 undefined → 0，
       // 所以「0 次」在这里永远是「没记过」，不是「记过但没读」——体检的 unused 靠这条区分。
@@ -10540,6 +10565,14 @@ function rememberTool(dir) {
         project: { type: "string", description: T("memory_remember.param.project") },
         subcategory: { type: "string", enum: [...PROJECT_SUBCATEGORIES], description: T("memory_remember.param.subcategory") },
         goal: { type: "string", description: T("memory_remember.param.goal") },
+        docId: {
+          type: "string",
+          description: "长文文档 id：同一篇的每条记忆都传同一个值，检索时用 docScope 取整篇。不同文档请用不同 id。"
+        },
+        docTitle: {
+          type: "string",
+          description: "文档标题（可选，只用于展示；给了 docId 才生效）。"
+        },
         importance: { type: "integer", default: 1, description: T("memory_remember.param.importance") },
         corrected: { type: "boolean", default: false, description: T("memory_remember.param.corrected") },
         keywords: { type: "array", items: { type: "string" }, description: T("memory_remember.param.keywords") },
@@ -10558,6 +10591,8 @@ function rememberTool(dir) {
           merged: { type: "boolean" },
           keywords: { type: "array", items: { type: "string" }, description: T("memory_remember.out.keywords") },
           project: { type: "string", description: T("memory_remember.out.project") },
+          docId: { type: "string", description: "这条记忆所属的长文文档 id（没给就不返回）" },
+          docTitle: { type: "string", description: "长文文档标题（没给就不返回）" },
           dropped: { type: "array", items: { type: "string" } },
           note: { type: "string" }
         }
@@ -10566,14 +10601,20 @@ function rememberTool(dir) {
         const v = value;
         const kw = Array.isArray(v.keywords) && v.keywords.length > 0 ? `关键词：${v.keywords.join(" / ")}。` : "";
         const proj = typeof v.project === "string" ? `项目：${v.project}。` : "";
+        const doc = typeof v.docId === "string" && v.docId !== ""
+          ? `文档：${typeof v.docTitle === "string" && v.docTitle !== "" ? `${v.docTitle}（${v.docId}）` : v.docId}。`
+          : "";
         const head = v.merged ? "✅ 已合并到已有条目" : "✅ 记忆已写入";
         // [macro-fusion 0.9.0] 印完整 id（不是 slice(0,8)）：为什么必须完整，见 rememberTool 上方的注释。
         const base = `${head}（${String(v.level ?? "fact")}${typeof v.id === "string" ? `，id=${v.id}` : ""}）。`;
         const note = typeof v.note === "string" && v.note.trim() ? v.note.trim() : "";
+        if (note.length === 0 && doc.length > 0) {
+          return [{ type: "text", text: `${base}${doc}${proj}${kw}无需重复调用本工具。` }];
+        }
         if (note.length === 0) {
           return [{ type: "text", text: `${base}${proj}${kw}无需重复调用本工具。` }];
         }
-        return [{ type: "text", text: `${base}\n${note}\n${proj}${kw}`.trimEnd() }];
+        return [{ type: "text", text: `${base}\n${note}\n${doc}${proj}${kw}`.trimEnd() }];
       }
     },
     async execute(args, exec) {
@@ -10600,6 +10641,10 @@ function rememberTool(dir) {
       const subcategoryAsked = typeof parsed.subcategory === "string" ? parsed.subcategory.trim() : "";
       const subcategory = level === "project" && PROJECT_SUBCATEGORIES.includes(subcategoryAsked) ? subcategoryAsked : null;
       const goal = typeof parsed.goal === "string" && parsed.goal.trim() ? parsed.goal.trim() : null;
+      // [0.51.3 · 长文文档] docId 是分组键，不是层属性：七层都可挂同一篇文档。
+      const docId = typeof parsed.docId === "string" && parsed.docId.trim() ? parsed.docId.trim().slice(0, 200) : null;
+      const docTitleRaw = typeof parsed.docTitle === "string" && parsed.docTitle.trim() ? parsed.docTitle.trim().slice(0, 200) : null;
+      const docTitle = docId === null ? null : docTitleRaw;
       const corrected = coerceBoolean(parsed.corrected) ? 1 : 0;
       const overwrite = coerceBoolean(parsed.overwrite);
       const dropped = [];
@@ -10613,6 +10658,9 @@ function rememberTool(dir) {
       }
       if (goal !== null && level !== "topic") {
         dropped.push(`goal（只有 topic 层有目标句，这条是 ${level}）`);
+      }
+      if (docTitleRaw !== null && docId === null) {
+        dropped.push("docTitle（没有给 docId，单独的标题没有分组键，不生效）");
       }
       if (corrected === 1 && level !== "lesson") {
         dropped.push(`corrected（只有 lesson 层记「被纠正」，这条是 ${level}）`);
@@ -10631,6 +10679,13 @@ function rememberTool(dir) {
       if (!workspace) throw new Error("memory_remember: \u65E0\u6CD5\u786E\u5B9A\u5DE5\u4F5C\u533A\uFF08\u4F1A\u8BDD\u65E0 cwd\uFF09\u2014\u2014\u8BB0\u5FC6\u5DE5\u5177\u9700\u5728\u6709\u5DE5\u4F5C\u533A cwd \u7684\u4F1A\u8BDD\u5185\u8C03\u7528\uFF0C\u5916\u90E8/\u65E0\u4F1A\u8BDD\u8C03\u7528\u94FE\u4E0D\u53D7\u652F\u6301\uFF08#94\uFF09");
       const db = getDb(workspace, dir);
       const source_session = sessionIdOf(exec);
+      // [0.51.3 · 长文文档] 合并/包含升级走的是 update 而不是 insert，文档归属要单独补。
+      const docPatch = {};
+      if (docId !== null) docPatch.doc_id = docId;
+      if (docTitle !== null) docPatch.doc_title = docTitle;
+      const attachDoc = (id) => {
+        if (Object.keys(docPatch).length > 0) db.update(level, id, docPatch);
+      };
       if (project && !isGlobalProject(project) && !project.includes(",")) setCurrentProject(workspace, source_session ?? "unknown", project, dir);
       const existing = db.list(level, { status: "active" });
       let merged;
@@ -10647,6 +10702,7 @@ function rememberTool(dir) {
       }
       if (merged) {
         const mergeNote = applyMerge(db, level, merged, { content, project, subcategory, goal, corrected, importance, keywords, overwrite });
+        attachDoc(merged.id);
         markWritten(workspace, source_session ?? "unknown", [merged.id], dir);
         const after = db.findById(merged.id)?.row;
         return {
@@ -10656,6 +10712,8 @@ function rememberTool(dir) {
           merged: true,
           keywords: after?.keywords ?? merged.keywords,
           ...after?.project ? { project: after.project } : {},
+          ...docPatch.doc_id ? { docId: docPatch.doc_id } : {},
+          ...docPatch.doc_title ? { docTitle: docPatch.doc_title } : {},
           dropped,
           note: noteOf(mergeNote)
         };
@@ -10672,6 +10730,7 @@ function rememberTool(dir) {
           keywords,
           overwrite: contained.grow ? true : overwrite
         });
+        attachDoc(contained.row.id);
         markWritten(workspace, source_session ?? "unknown", [contained.row.id], dir);
         const afterC = db.findById(contained.row.id)?.row;
         return {
@@ -10681,6 +10740,8 @@ function rememberTool(dir) {
           merged: true,
           keywords: afterC?.keywords ?? contained.row.keywords,
           ...afterC?.project ? { project: afterC.project } : {},
+          ...docPatch.doc_id ? { docId: docPatch.doc_id } : {},
+          ...docPatch.doc_title ? { docTitle: docPatch.doc_title } : {},
           dropped,
           note: noteOf([contained.note, mergeNote].filter((s) => s.length > 0).join("\n"))
         };
@@ -10694,7 +10755,9 @@ function rememberTool(dir) {
         importance,
         corrected,
         keywords,
-        source_session
+        source_session,
+        doc_id: docId,
+        doc_title: docTitle
       });
       markWritten(workspace, source_session ?? "unknown", [row.id], dir);
       const crossNote = crossLevelNote(crossLevelDupe(db, level, content), db);
@@ -10709,6 +10772,8 @@ function rememberTool(dir) {
         merged: false,
         keywords: row.keywords,
         ...row.project ? { project: row.project } : {},
+        ...docPatch.doc_id ? { docId: docPatch.doc_id } : {},
+        ...docPatch.doc_title ? { docTitle: docPatch.doc_title } : {},
         dropped,
         note: noteOf([versionNote, crossNote, conflictNote].filter((s) => s.length > 0).join("\n"))
       };
@@ -10814,9 +10879,12 @@ function searchTool(dir, view) {
     parameters: {
       type: "object",
       additionalProperties: false,
-      required: ["query"],
       properties: {
         query: { type: "string", description: T("memory_search.param.query") },
+        docScope: {
+          type: "string",
+          description: "长文文档 id 或标题：给了就取这篇文档的全部条目（不受 k / min_rel / band_keep / dedupe 裁剪），在文档内排序；query 可留空。"
+        },
         level: { type: "string", description: T("memory_search.param.level") },
         project: { type: "string", description: T("memory_search.param.project") },
         status: { type: "string", description: T("memory_search.param.status") },
@@ -10877,6 +10945,8 @@ function searchTool(dir, view) {
                 day: { type: "string", description: T("memory_search.out.hits.day") },
                 context: { type: "object", description: T("memory_search.out.hits.context") },
                 keywords: { type: "array", items: { type: "string" }, description: T("memory_search.out.hits.keywords") },
+                doc_id: { type: "string", description: "长文文档 id（这条属于某篇文档时才有）" },
+                doc_title: { type: "string", description: "长文文档标题（写入时给了才有）" },
                 matched: { type: "array", items: { type: "string" } },
                 // [0.29.0 · K1] pack=true 时才有：这一块里的成员 id（按对话顺序）与块的几何信息。
                 ids: { type: "array", items: { type: "string" } },
@@ -10982,7 +11052,10 @@ function searchTool(dir, view) {
       const parsed = args;
       const explain = parsed.explain === true;
       const query = typeof parsed.query === "string" ? parsed.query.trim() : "";
-      if (!query) throw new Error('memory_search: query \u5FC5\u586B\u4E14\u4E0D\u80FD\u4E3A\u7A7A\uFF08\u4F8B\uFF1A{"query": "\u5173\u952E\u8BCD"}\uFF09\uFF1B\u6D4F\u89C8\u9879\u76EE\u5168\u8C8C\u8BF7\u7528 memory_project');
+      // [0.51.3 · 长文文档] docScope 自己就是查询条件：整篇取回时 query 可以留空。
+      const docScopeAsked = typeof parsed.docScope === "string" ? parsed.docScope.trim() : "";
+      const docScopeOn = docScopeAsked.length > 0;
+      if (!query && !docScopeOn) throw new Error('memory_search: query 必填且不能为空（例：{"query": "关键词"}）；浏览项目全貌请用 memory_project');
       const workspace = workspaceOf(exec);
       if (!workspace) throw new Error("memory_search: \u65E0\u6CD5\u786E\u5B9A\u5DE5\u4F5C\u533A\uFF08\u4F1A\u8BDD\u65E0 cwd\uFF09\u2014\u2014\u8BB0\u5FC6\u5DE5\u5177\u9700\u5728\u6709\u5DE5\u4F5C\u533A cwd \u7684\u4F1A\u8BDD\u5185\u8C03\u7528\uFF0C\u5916\u90E8/\u65E0\u4F1A\u8BDD\u8C03\u7528\u94FE\u4E0D\u53D7\u652F\u6301\uFF08#94\uFF09");
       const db = getDb(workspace, dir);
@@ -11024,6 +11097,8 @@ function searchTool(dir, view) {
       const kRaw = coerceNumber(parsed.k);
       const kGiven = parsed.k !== void 0 && parsed.k !== null && String(parsed.k).trim().length > 0;
       const k = kRaw !== void 0 ? Math.max(1, Math.min(50, Math.round(kRaw))) : 10;
+      // 整篇文档最多按 50 条取（与 k 的上限一致）；文档条目多于 50 时在回执里明说截断。
+      const effectiveK = docScopeOn ? Math.max(k, 50) : k;
       const kClamped = kGiven && (kRaw === void 0 || kRaw < 1 || kRaw > 50);
       const cmRaw = coerceNumber(parsed.content_max);
       const cmGiven = parsed.content_max !== void 0 && parsed.content_max !== null && String(parsed.content_max).trim().length > 0;
@@ -11101,6 +11176,8 @@ function searchTool(dir, view) {
       // as_of 下不要“历史翻捞”：我们已经按时间取到了当时那版，再从今天翻出一堆
       // 现在才过期的条目，会把两个时间点混进同一张榜。
       const askIdents = asOfOn || statusDead || statusList.length > 0 || parsed.include_stale === false ? [] : identsOf(query);
+      // [0.51.3 · 长文文档] 整篇取回不按问句做历史补录：文档视图要的是这篇的全部条目。
+      if (docScopeOn) askIdents.length = 0;
       let histAdded = 0;
       const histIds = [];
       if (askIdents.length > 0) {
@@ -11138,10 +11215,26 @@ function searchTool(dir, view) {
         now: asOfOn ? asOfMs : void 0,
         hidden: hiddenOf(exec),
       });
-      const byId = new Map(filtered.map((r) => [r.id, r]));
+      // [0.51.3 · 长文文档] docScope 在状态 / 项目 / 时间 / hidden 过滤之后取整篇：
+      // 先按 doc_id 精确匹配，再退回 doc_title（大小写不敏感）。没有命中的文档不落到普通检索——
+      // 那会把「这篇没找到」伪装成「全库零命中」，读者分不清。
+      const docKey = docScopeAsked.toLowerCase();
+      let scopedRows = filtered;
+      let docResolvedId = null;
+      let docResolvedTitle = null;
+      let docTotal = 0;
+      if (docScopeOn) {
+        const matched = filtered.filter((r) => String(r.doc_id ?? "").toLowerCase() === docKey || String(r.doc_title ?? "").toLowerCase() === docKey);
+        docTotal = matched.length;
+        docResolvedId = matched.length > 0 ? String(matched[0].doc_id ?? "") || null : null;
+        docResolvedTitle = matched.length > 0 ? String(matched[0].doc_title ?? "") || null : null;
+        scopedRows = matched;
+      }
+      const searchQuery = query || docResolvedTitle || docResolvedId || docScopeAsked;
+      const byId = new Map(scopedRows.map((r) => [r.id, r]));
       // [macro-fusion 0.6.36] 一趟做完「行 → 文档对象 → 就地换格 → 盖签名版本章」（`stableDocsOf`）：
       // 不再有 `filtered.map(docFor)` 那只中间数组，也不再让 `indexSignature` 回头逐条比字段。
-      const docs = stableDocsOf(filtered);
+      const docs = stableDocsOf(scopedRows);
       // [macro-fusion 0.2.154] 稠密能上就上：模型 / 依赖缺一个立刻退回词法，
       // 答案与 0.2.153 逐位相同（这条由 probe-cost 的 C5 快照守着）。
       // [macro-fusion 0.2.167] band_keep：默认按置信档收口（0.2.165 的刀），
@@ -11162,11 +11255,12 @@ function searchTool(dir, view) {
       // [macro-memory 0.17.0 · W3] 空手判定的行为开关（默认关）。语义只有一条：
       // **它决定「这一问要不要当场判空」，不决定「怎么描述判空」**——关着时照旧把候选全端出去，
       // 开时多一道绝对分线的闸。阈值不是拍脑袋定的，是实测出来的（见下方 EMPTY_GUARD_FLOOR 的注释）。
-      const emptyGuardOn = view?.()?.emptyGuard === true;
-      const ranked = await rankScoped(query, docs, {
-        k: docs.length,
-        explain,
-        bandKeep,
+      const emptyGuardOn = docScopeOn ? false : view?.()?.emptyGuard === true;
+      const pass = { k: docs.length, explain, bandKeep };
+      // [0.51.3 · 长文文档] 整篇取回不按置信档收口，否则同一篇的低分条目会被裁掉。
+      if (docScopeOn) pass.bandKeep = false;
+      const ranked = await rankScoped(searchQuery, docs, {
+        ...pass,
         expose,
         scopes: scopeBookOf(exec),
         boost: privateBoostOf(parsed),
@@ -11183,6 +11277,24 @@ function searchTool(dir, view) {
         // 与 `MEOW_CONTEXT=0` 同一个用法；`hop2W` 也跟着这里给，探针要量 0.15 以外的档时直接传参。
         hop2: process.env.MEOW_HOP2 !== "0"
       });
+      // [0.51.3 · 长文文档] 词法打分为 0 的同篇条目也要在榜上：`rankScoped` 只回正分命中，
+      // 英文标题配中文正文时一条都进不了榜，整篇读起来像「这篇不存在」。文档视图先把没进榜的
+      // 同篇条目按写入时间补到尾部；没有 query 时整篇都按写入时间排，标题只用来认文档、不参与排序。
+      if (docScopeOn) {
+        const have = new Set(ranked.map((h) => String(h.id)));
+        const rest = scopedRows
+          .filter((r) => !have.has(String(r.id)))
+          .sort((a, b) => Number(b.created_at ?? 0) - Number(a.created_at ?? 0) || String(a.id).localeCompare(String(b.id)))
+          .map((r) => ({ ...r, score: 0 }));
+        ranked.push(...rest);
+        if (!query) {
+          ranked.sort((a, b) => {
+            const ra = byId.get(String(a.id));
+            const rb = byId.get(String(b.id));
+            return Number(rb?.created_at ?? 0) - Number(ra?.created_at ?? 0) || String(a.id).localeCompare(String(b.id));
+          });
+        }
+      }
       // [rerank 0.21.0 · F56] 可选重排通道：先词法把候选收出来，再只对前 `RERANK_POOL` 条打一遍
       // cross-encoder 分（「问句 × 候选」逐对）。放在闸门/否定/地板之前，是因为后面那几步都读分数——
       // 重排必须先把分数定下来，否则「答得上这句问」的那条进不了地板线，标记就成了空话。
@@ -11226,7 +11338,8 @@ function searchTool(dir, view) {
         }
       }
       // [macro-fusion 0.2.155] 闸门在排序之后、裁剪之前：命中长得像，不等于问的是库里的事。
-      const gate = await denseGate(query, docs, { k: docs.length, explain });
+      // 整篇取回不是「这一问跟库沾不沾边」的判断：闸门一开就把整篇清空，读起来像文档不存在。
+      const gate = docScopeOn ? { fired: false, why: "", nearest: "" } : await denseGate(searchQuery, docs, { k: docs.length, explain });
       if (gate.fired) ranked.length = 0;
       // [macro-memory 0.19.0 · W5 F4] 否定识别：命中词前面挂着否定词的那条，分数乘 NEGATION_DAMPEN
       // 并就地重排。插在这里（分数地板 / 去重保留 / 最终顺序之前）是刻意的——只改回执字段
@@ -11239,13 +11352,20 @@ function searchTool(dir, view) {
       // 同一份逻辑两个出口，bench 量到的就是这里跑到的。
       if (negationOn && !negationDone && applyNegationDamp(ranked, query, docs, { on: true }) > 0) sortByScoreThenNew(ranked);
       const topScore = ranked.length > 0 ? ranked[0].score : 0;
+      // 文档视图要整篇：相关度地板在这里只会把同属一篇的低分条目裁掉。
       const aboveFloor = minRel > 0 && topScore > 0 ? ranked.filter((h, i) => i === 0 || h.score >= topScore * minRel) : ranked;
+      // 文档视图要整篇：相关度地板在这里只会把同属一篇的低分条目裁掉。
+      // 就地换格而不是另起 floorRows：下游的裁尾 / 提接班者仍按同一只数组走。
+      if (docScopeOn && aboveFloor !== ranked) {
+        aboveFloor.length = 0;
+        aboveFloor.push(...ranked);
+      }
       // [macro-fusion 0.2.143] 裁之前先问一句「被裁的是不是榜上某条的接手者」——是就提上来。
       const cutRows = ranked.slice(aboveFloor.length);
       const lifted = minRel > 0 ? liftSuccessors(aboveFloor, cutRows) : [];
       const floorKept = lifted.length === 0 ? aboveFloor : [...aboveFloor, ...lifted];
       const belowFloor = cutRows.length - lifted.length;
-      const dedupeOn = parsed.dedupe !== false;
+      const dedupeOn = docScopeOn ? false : parsed.dedupe !== false;
       const foldedRes = dedupeOn ? foldNearDupes(floorKept, byId) : { kept: floorKept, folded: 0, dropped: [] };
       const unique = foldedRes.kept;
       // [macro-fusion 0.2.141] 折了谁、留下的是谁，都要点名——否则「另一条更该信」这件事永远看不见。
@@ -11271,15 +11391,22 @@ function searchTool(dir, view) {
       const relNote = belowFloor > 0
         ? `另有 ${belowFloor} 条相关度不到榜首的 ${Math.round(minRel * 100)}%（最高的 ${Math.round(ranked[aboveFloor.length].score * 100) / 100} 分，榜首 ${Math.round(topScore * 100) / 100} 分）没展开：它们多半只沾到一两个词，展开会挤掉真正相关的条目、也让回执变长。要看全量就传 min_rel=0。`
         : "";
-      const blindCount = Math.min(5, k);
-      const blind = unique.slice(0, blindCount);
-      const fresh = [];
-      for (const h of unique.slice(blindCount)) {
-        if (fresh.length >= k - blindCount) break;
-        if (seen.has(h.id)) continue;
-        fresh.push(h);
+      // [0.51.3 · 长文文档] 普通检索保留「前 5 条盲给 + 其余跳过已读」；文档视图要整篇，
+      // 已读没过的不该在第二次读同一篇时消失。
+      let hits;
+      if (docScopeOn) {
+        hits = unique.slice(0, effectiveK);
+      } else {
+        const blindCount = Math.min(5, k);
+        const blind = unique.slice(0, blindCount);
+        const fresh = [];
+        for (const h of unique.slice(blindCount)) {
+          if (fresh.length >= k - blindCount) break;
+          if (seen.has(h.id)) continue;
+          fresh.push(h);
+        }
+        hits = [...blind, ...fresh];
       }
-      const hits = [...blind, ...fresh];
       // [macro-fusion 0.4.0] internal=true：插件自己的诊断查询不算「这一轮端给用户看过」。
       // 不关的话，写完一条紧接着问 memory_search({mode:"similar", id})，候选会被这批记成已看过而排空，
       // 回执变成「可比的候选一条都没有」；同时 bumpHit 会抬 hit_count，让「召回过但没人读」这类通胀指标失真。
@@ -11298,6 +11425,15 @@ function searchTool(dir, view) {
       const explicitLevels = typeof parsed.level === "string" && parsed.level.trim().length > 0;
       // [macro-fusion 0.2.51] 显式给了合法层却零命中，也是「只在某几层里查」——不说明就会被读成「库里没有」。
       const scopeNote = hits.length === 0 && levelValid.length > 0 ? `这次只在 ${levelValid.join(" / ")} 层里查了，零命中：别的层就算有同关键词也看不到——要全层查就去掉 level 参数（默认 fact / lesson / topic / rules）。` : "";
+      // [0.51.3 · 长文文档] 文档视图自己报名：取的是整篇、几条、有没有被 50 条上限截断。
+      const docLabel = docResolvedTitle !== null
+        ? `${docResolvedTitle}（${docResolvedId ?? docScopeAsked}）`
+        : docResolvedId !== null ? docResolvedId : docScopeAsked;
+      const docNote = docScopeOn
+        ? docTotal === 0
+          ? `文档视图：没有找到「${docScopeAsked}」这篇文档。确认 docId 拼写，或先用 memory_project(group:"docs") 看有哪些文档；这不是「全库没有相关记忆」。`
+          : `文档视图：${docLabel} 共 ${docTotal} 条，这次按${query ? "文档内相关度" : "写入时间"}排序列出 ${hits.length} 条${docTotal > effectiveK ? `（超过单次上限 ${effectiveK} 条，余下 ${docTotal - effectiveK} 条请缩小 docScope 或分批读）` : "（整篇，不受 k / min_rel / band_keep / dedupe 裁剪）"}。`
+        : "";
       // [macro-memory 0.9.2 · W1] 三种「不知道」：先把空手分成哪一路，再决定 plain 该说什么。
       // 只在「真的空手、也不是层名/状态值/闸门写错」时才判定——那几种错误已经各有一句，
       // 不能再叠一句「库里没有」把它们盖掉（会把「参数写错」卖成「记忆不存在」）。
@@ -11307,8 +11443,8 @@ function searchTool(dir, view) {
       // 「有命中但全是弱档」和「有候选但被收口折掉」这两种真相本来就有命中（或只有折掉的候选），
       // 那正是第三种空手。最早写成 `hits.length === 0 &&` 时，V3i 立刻抓到
       // 「正常命中时 _verdict 是 null」——判定只在空手时才算，等于第三种永远算不出来。
-      const verdictOn = !explicitLevels && !statusDead && !gate.fired && levelBad.length === 0;
-      const verdict = verdictOn ? verdictOf(docs, query, reordered, { dropped: Number(ranked.trimmed) || 0 }) : null;
+      const verdictOn = !docScopeOn && !explicitLevels && !statusDead && !gate.fired && levelBad.length === 0;
+      const verdict = verdictOn ? verdictOf(docs, searchQuery, reordered, { dropped: Number(ranked.trimmed) || 0 }) : null;
       // 三句文案各自对应一种真相，措辞里必须带上「该做什么」，否则读者拿到的还是同一句空手。
       const emptyLibNote = verdict !== null && verdict.kind === "emptyLib"
         ? "这个工作区还没有记忆（0 条）：不是这个词没找到，是库里一条都没有。写一条再查——用 memory_remember（记得给 project 与 keywords），或者先 memory_stats 看一眼别的层。"
@@ -11321,12 +11457,13 @@ function searchTool(dir, view) {
         : "";
       const plainNote = hits.length === 0 && !explicitLevels && !statusDead && !gate.fired
         ? `${BASE_NOTE}\u672C\u6B21\u96F6\u547D\u4E2D\uFF1A\u9ED8\u8BA4\u68C0\u7D22\u8303\u56F4\u662F fact/lesson/topic/rules/user\uFF0Csoul \u4E0E project \u5C42\u4E0D\u53C2\u4E0E\u5173\u952E\u8BCD\u68C0\u7D22\uFF08\u8981\u67E5\u5B83\u4EEC\u8BF7\u663E\u5F0F\u4F20 level\uFF0C\u5982 {"level":"project"}\uFF09\uFF1B\u82E5\u8BB0\u5FC6\u5E93\u521A\u542F\u7528\uFF0C\u4E5F\u53EF\u80FD\u786E\u5B9E\u8FD8\u6CA1\u6709\u53EF\u68C0\u7D22\u7684\u8BB0\u5FC6\u3002` : "";
+      const plainShown = docScopeOn ? "" : plainNote;
       // [macro-memory 0.9.2 · W1 后半段] 三种「不知道」各自顶替 plain：一次回执只说一句空手话。
       // plain 的条件行逐字保留（0.2.168 起「参数写错时该说什么」的判据锚点，verify 两条断言
       // 要求 `!gate.fired` 之后紧跟 ` ?` 与 `${BASE_NOTE}`，中间不许夹任何条件）。
       // 让位因此不写进条件，而写成一行显式的「谁顶替谁」：三句非空时 plain 让位。
       // 三种真相互斥，按判定顺序取第一个非空的：库空 > 词没出现过 > 有但没排上来。
-      const plain = emptyLibNote || noSuchWordNote || notRankedNote || plainNote;
+      const plain = emptyLibNote || noSuchWordNote || notRankedNote || plainShown;
       // [macro-fusion 0.2.140] 降权是藏在分数里的，读者看不见——那就把它说出来：
       // 有几条不是在用的、它们被降到多重、想只看在用的该加什么参数。没有这类命中时一个字符都不多花。
       const offNow = reordered.filter((h) => String(byId.get(h.id)?.status ?? "active") !== "active");
@@ -11338,6 +11475,8 @@ function searchTool(dir, view) {
       // 救援这条路径上「弱命中」「回执没给满」两句话说的都是同一件事，一律让位给它（见下）。
       const rescued = gate.fired ? 0 : Number(ranked.rescueAdded) || 0;
       const weakNote = gate.fired || rescued > 0 ? "" : weakNoteOf(ranked, { query });
+      // [0.51.3 · 长文文档] 文档视图不按「弱命中」评价整篇：整篇取回本来就不靠单一问句排序。
+      const weakShown = docScopeOn ? "" : weakNote;
       const gateNote = gate.fired
         ? `这次零命中不是「库里没有」，是这条问句跟记忆库不沾边：${gate.why}；最近的那条是 ${String(gate.nearest ?? '').slice(0, 8)}。真要硬看候选，就把这道闸关掉（环境里设 MEOW_DENSE_ABSTAIN=0），或者把门槛调低（MEOW_DENSE_ABSTAIN=0.3）。`
         : "";
@@ -11348,7 +11487,8 @@ function searchTool(dir, view) {
       // [macro-fusion 0.2.167] 只报「回执短于你要的 k」这一种情况：候选池本身有多大
       // （这次内部排序拿了 {k: docs.length} 条全量）不该印给读者——那只说明库大，不说明少看了什么。
       // 回执已经给满 k 条时，收口对读者没有任何影响，一个字符都不花。
-      const bandTrimmed = gate.fired ? 0 : Number(ranked.trimmed) || 0;
+      // 文档视图整篇取回、不按置信档收口，自然也没有「被档位折掉」这笔账。
+      const bandTrimmed = gate.fired || docScopeOn ? 0 : Number(ranked.trimmed) || 0;
       const bandShort = bandTrimmed > 0 && hits.length < k;
       // [macro-fusion 0.2.169] 补了几条、词法尾部折了几条，由补位这一条 note 一次说清：
       // 那条分数 0.55 的条目长相就是噪声，不说是补进来的，读者第一反应是删掉它——
@@ -11402,7 +11542,7 @@ function searchTool(dir, view) {
       const asOfNote = asOfOn
         ? `as_of=${new Date(asOfMs).toISOString()}：下面是这个时刻生效的版本（不是现在的库）。之后被改过、被取代的内容不会出现在这里；要看完整版本链用 memory_admin(action="why", id="…")。`
         : "";
-      const note = [plain, guardNote, gateNote, weakNote, levelNote, scopeNote, statusNote, daysNote, kNote, cmNote, relNote, rescueNote, bandNote, liftNote, histNote, relClampNote, dedupeNote, statusDownNote, stripNote, asOfNote].filter((s) => s.length > 0).join("\n");
+      const note = [plain, docNote, guardNote, gateNote, weakShown, levelNote, scopeNote, statusNote, daysNote, kNote, cmNote, relNote, rescueNote, bandNote, liftNote, histNote, relClampNote, dedupeNote, statusDownNote, stripNote, asOfNote].filter((s) => s.length > 0).join("\n");
       const resp = {
         note,
         hits: shownHits.map((h) => {
@@ -11415,11 +11555,11 @@ function searchTool(dir, view) {
           const bandRaw = h._bandOut === void 0 ? h.band : h._bandOut;
           // [macro-memory 0.19.0 · W5 F5] 命中词是渲染期现算的：同一份 write 不落库、不进排序，
           // 换一次查询就重算一次——旧条目也因此立刻能说清「凭什么被取到」，不需要迁移。
-          const matchedWords = showHitWords ? hitWordsOf(query, row) : [];
+          const matchedWords = showHitWords ? hitWordsOf(searchQuery, row) : [];
           // [0.50.0 · F13] 长条目给摘要，短条目逐字不动；摘要不冒充全文，
           // 所以同一条不同时标 truncated——两者互斥，读的人不会看到「截断的摘要」。
           const useAbstract = abstractOn && contentMax >= 100 && h.content.length > 400;
-          const abstractText = useAbstract ? indexOneLine(h.content, injectTermsOf(query)) : "";
+          const abstractText = useAbstract ? indexOneLine(h.content, injectTermsOf(searchQuery)) : "";
           const rec = {
             id: h.id,
             level: h.level,
@@ -11429,6 +11569,9 @@ function searchTool(dir, view) {
             day: dayOfKeywords(row?.keywords) || stampWhen(row?.updated_at),
             ...ctxMap !== null && ctxMap.has(String(h.id)) ? { context: ctxMap.get(String(h.id)) } : {},
             keywords: row?.keywords ?? [],
+            // [0.51.3 · 长文文档] 文档归属跟着命中走：读者能直接看到这条属于哪一篇，再决定要不要整篇读。
+            ...row?.doc_id ? { doc_id: String(row.doc_id) } : {},
+            ...row?.doc_title ? { doc_title: String(row.doc_title) } : {},
             // [macro-memory 0.19.0 · W5 F5] 一个词都没对上就整个字段不出现——宁可不给，也不许编。
             ...matchedWords.length > 0 ? { matched: matchedWords } : {},
             // [0.29.0 · K1] pack=true 且这一块真并了 ≥2 条时才出现：成员 id 与块的几何信息。

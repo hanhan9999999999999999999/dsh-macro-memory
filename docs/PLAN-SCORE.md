@@ -516,6 +516,7 @@ hit@5 −10pp、MRR −4.5pp。已在 `lib/rerank/provider.js` 的 `provider()`�
 
 | 项 | 内容 |
 |---|---|
+| **状态（0.51.3）** | 已实现：`memory_remember` 的 `docId` / `docTitle`、`memory_search` 的 `docScope`、`memory_project` 的 `group:"docs"`。整篇取回不受 `k` / `min_rel` / `band_keep` / `dedupe` 裁剪（50 条上限），无 query 按写入时间、有 query 在篇内排序；`tools/probe-doc.mjs` D1–D10 共 33 条判据。 |
 | **现状** | LoCoMo 单段 11.4K–23.5K token，8/10 塞不进 16k 上下文；插件按条检索，没有「整篇文档」的概念 |
 | **缺口** | 用户贴一篇长文（会议记录、论文）时，插件只能切成很多条，跨条推理弱 |
 | **动作** | ①`memory_remember` 支持 `docId` 字段（同一篇的多条共享一个 id）；②检索时支持 `docScope`（先按 doc 聚合，再在 doc 内排序）；③`memory_project` 增加「按 doc 看」的视图 |

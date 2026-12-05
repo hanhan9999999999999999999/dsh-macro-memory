@@ -63,7 +63,12 @@ const SAY = {
   //   ③ note 数组首位仍是裸标识符 `plain`——contract 的 vendor-search-param 钉的就是这个位置。
   const plainLet =
     ENGINE.includes('const plainNote = hits.length === 0 && !explicitLevels && !statusDead') &&
-    ENGINE.includes('const plain = emptyLibNote || noSuchWordNote || notRankedNote || plainNote;') &&
+    // [0.51.3 · 长文文档] docScope 是整篇取回，不该用「全库空手」的三句话评价它；
+    // plainShown 只在普通检索里等于 plainNote，note 数组首位仍是裸标识符 plain。
+    (ENGINE.includes('const plain = emptyLibNote || noSuchWordNote || notRankedNote || plainNote;') ||
+      ENGINE.includes('const plain = emptyLibNote || noSuchWordNote || notRankedNote || plainShown;')) &&
+    ENGINE.includes('const plainShown = docScopeOn ? "" : plainNote;') &&
+    ENGINE.includes('const weakShown = docScopeOn ? "" : weakNote;') &&
     ENGINE.includes('const note = [plain,');
   ok('V0e 原 plain 让位给三句，且仍然只在「真的空手」时说话', plainLet);
 }

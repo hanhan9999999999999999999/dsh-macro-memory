@@ -6534,11 +6534,12 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   // 0.44.0 as_of：26,900 / 9,500 / 142,000（回溯参数与候选集换行，实测 26,856 / 9,459 / 141,234）。
   // 0.46.0 星图 private 闸：粗胖线 142,000 → 145,500（七个 execute 接 exec 与过滤接线，实测 144,918）。
   // F13 读时摘要：27,400 / 9,950 / 147,500（abstract + abstracted，实测 27,254 / 9,857 / 146,580）。
+  // 0.51.3 长文文档：28,900 / 10,400 / 156,500（docId/docTitle/docScope/docs 视图，实测 28,644 / 10,298 / 154,910）。
   check(
-    '脚本: 体积判据量的是 schema（27,400 + 单项 9,950），整字面量另有粗胖线 147,500',
-    probeSrc.includes('const BUDGET_BYTES = 27400') &&
-      probeSrc.includes('const TOOL_BUDGET = { memory_search: 9950 }') &&
-      probeSrc.includes('const LITERAL_CEIL = 147500') &&
+    '脚本: 体积判据量的是 schema（28,900 + 单项 10,400），整字面量另有粗胖线 156,500',
+    probeSrc.includes('const BUDGET_BYTES = 28900') &&
+      probeSrc.includes('const TOOL_BUDGET = { memory_search: 10400 }') &&
+      probeSrc.includes('const LITERAL_CEIL = 156500') &&
       probeSrc.includes('ok(sum <= BUDGET_BYTES') &&
       probeSrc.includes("'体积：单项 schema ' + name + ' 没有膨胀'"),
   )
@@ -15928,8 +15929,11 @@ dt063: {
     eng35.includes('let DOCS_LAST = null;')
   // 0.6.36 起生产入口换成合并版 `stableDocsOf(filtered)`（一趟 map + 换格 + 盖章）：
   // 这里「新旧都认」——判的是「身份层接在 memory_search 上」，不是「必须长成 0.6.35 那一句」。
+  // 0.51.3 起 docScope 会先把候选收成 scopedRows，再走同一趟 `stableDocsOf`：
+  // 判的是「身份层接在 memory_search 上」，不是「变量必须叫 filtered」。
   const wireOk35 = eng35.includes('const docFor = stableDocFor;') &&
     (eng35.includes('const docs = stableDocsOf(filtered);') ||
+      eng35.includes('const docs = stableDocsOf(scopedRows);') ||
       eng35.includes('const docs = stableDocs(filtered.map(docFor));')) &&
     eng35.includes('if (a.length !== n) a.length = n;')
   const expOk35 = /export\s*\{[^}]*\bstableDocFor\b/.test(eng35) &&

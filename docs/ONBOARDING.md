@@ -38,7 +38,7 @@ node tools/check-all.mjs --only=probe-recall,probe-rrf,doctor
 
 - 哪些通过、哪些跳过；
 - `doctor` 报了几棵树、版本是否一致；
-- 全量基线是多少（121 支 / 6,202 条）。
+- 全量基线是多少（122 支 / 6,235 条）。
 
 然后做一次安全的读写：
 
