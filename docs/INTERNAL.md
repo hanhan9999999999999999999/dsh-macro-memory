@@ -20014,3 +20014,21 @@ C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 **0.49.1 补记（版本链对齐，无功能改动）。** 0.49.0 的代码、tag、Release 与市场条目都已完成，但 `npm publish` 在把包放进 staging 后有一段时间不可见；同一版本重试会得到 `409 Cannot publish over previously staged version "0.49.0"`，`npm stage list` 为空，`npm unpublish --force` 又因 granular token 的 2FA 限制返回 403。几分钟后 registry 自行完成处理，0.49.0 成为公开版本。为了让 Release、formula、市场索引与两个 npm 包都指向同一个 latest，0.49.1 只改版本号与发布账，不改功能代码：`lib/index.js`、`package.json`、`tools/baselines.json`、README、`docs/EVAL-CLAIMS.md` 与 formula 全部对齐 0.49.1；tag `v0.49.1` 重新构建四平台二进制，formula 用新的 `SHA256SUMS.txt` 重灌四个哈希；市场索引的 `plugins[0]` 与 `versions[0]` 指向提交 `2c6c5909a5b0ddd591ec9c8bfc328221fcd85a8c`；`macro-memory` 与 `dsh-macro-memory` 的 0.49.1 均已发布为 latest，`tools/check-release.mjs` ALL PASS。
 
 **教训。** npm 的发布传播有窗口，不能把刚发布后的 404 当成失败并在同一版本上反复重试；staging 里的版本既不能覆盖也不能撤销时，发一个同代码的补丁版本比和 registry 状态较劲更可靠。版本号必须同时覆盖运行时自报、package、基线、formula、市场索引和 npm 两个包，任何一处落后都会让 `doctor` 或 `check-release` 在发布后才报红。
+
+**0.49.2 里程碑（项目名索引，F27）。** 真实库里同一个项目有 33 种近义写法：「宏记忆」「宏记忆插件」「macro-memory」「dsh-macro-memory」「meow-memory」等。`memory_project` 只做 `projectList(r.project).includes(project)` 的精确匹配，查不到时回「这个名字在库里一条都对不上」；模型容易把这句读成「项目没有记忆」，于是再建一个同义项目，项目越拆越散。问题不在全景排版，在名字入口。
+
+**做法：只读索引 + `nameNotFound` 候选。** 新增 `lib/macro/projects.js`，不碰主库表结构：
+- `PROJECT_INDEX_LEVELS = ['project','fact','lesson','rules','topic']`，`PROJECT_INDEX_LIMIT = 60`。
+- `projectIndex({workspace, dir, hidden})` 先用 `Meow.memoryDbPath` + `fs.existsSync` 判断库是否存在，不存在直接回空，**不调用 `getDb`、不创建空库**；存在才 `Meow.getDb(workspace, dir).list(level, {})`。逐行跳过 `status === 'archived'` 与 `hidden` 里的 id，`splitProjectNames` 按英文逗号拆，聚合 `{name, count, levels, lastAt}`，按条数降序。一条记忆挂多个项目会在多个名字下各计一次，这是事实口径，不是重复计数。
+- `canonicalProjectName` 只用于**发现**，不用于写入：小写、去开头 `dsh-`、`macro`→`宏`、`memory`→`记忆`、`plugin`→`插件`、去非字母数字。`suggestProjects(query, index, limit)` 精确 100、前缀 80、包含 70、反向包含 60、公共前缀 ≥3 给 30+prefix，按分数 / 条数 / 名字长度排序。
+- `projectIndexText(index, {limit})` 输出「项目索引：共 N 个项目名、M 条归属（不列 archived）」与逐行「名字 · N 条（层名；最近 MM-DD HH:mm）」；尾部明确「项目名按写入时原样匹配、一条挂多个项目会各计一次」。`projectSuggestionText` 只在有候选时给出「最接近的是：①…②…」和 `project="*"` 出口。
+
+**入口与回执。** `lib/macro/defs/project.js` 的 `execute` 先算 `workspace` / `dir` / `hidden`；`project === '' || project === '*'` 直接返回索引，**不调用 `flow.call('memory_project')`**，因此不会触发引擎的空项目分支。其他名字仍走引擎；`projectAnswerKind(full) === 'nameNotFound'` 时只在原回执**后面追加**候选提示，原回执逐字保留；`otherLayers` / `trulyEmpty` / 无候选仍原样返回。schema 的 `project` 描述补了「按写入时原样匹配；传 `*` 或空串只列项目索引」，`presentCall` 对 `*` / 空串把标题改成「项目索引」。
+
+**没有加 admin 面板。** `PANEL_SUMMARY` 由 `ACTIONS` 的 hint 自动拼，当前正好 199 字符，`probe-words` 的上限是 200；新增 `projects` action 会把这一行推红。这轮只做 `memory_project` 入口，面板留到能同时压缩现有 hint 时再做。
+
+**判据。** `tools/probe-project.mjs` 从 29 条扩到 **43 条**：P14 用真临时库验证五层聚合、archived 过滤、hidden 过滤、中英近义名归一化与排序；P15 验证 `project="*"` 完全不调用引擎、列全项目名且不列 archived；P16 验证 `nameNotFound` 只追加候选、不覆盖原回执，并给出 `project="*"` 出口；P7 保留「别的层还有」「真没有」「名字对不上且没有相近项目」三种原样返回。全量 **120 支 / 6,145 条断言 ALL PASS**。
+
+**边界。** 索引只读：不合并项目名、不改写旧条目、不自动创建项目、不替用户切换项目。它解决的是「不知道库里有哪些写法」，不解决「两个名字该不该合并」；后者仍需写入者用 `memory_update` 明确改。`memory_search` 的 `project` 过滤、`memory_project` 的精确语义都没有改。
+
+**教训。** 这类「查不到」的空回答最容易被模型当成事实结论；空回答可以保留原文，但必须同时给一条可行动的出口（索引 / 候选 / 正样写法）。加只读索引时要先判断库是否存在，不能让「看一眼」把空库创建出来；索引也不能为了好看替用户合并数据。

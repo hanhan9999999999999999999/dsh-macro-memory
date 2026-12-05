@@ -18,6 +18,7 @@ import { pathToFileURL } from 'node:url'
 import { root } from './_root.mjs'
 
 const P = await import(pathToFileURL(join(root, 'lib/macro/defs/project.js')).href)
+const Projects = await import(pathToFileURL(join(root, 'lib/macro/projects.js')).href)
 const S = await import(pathToFileURL(join(root, 'lib/macro/shortid.js')).href)
 const C = await import(pathToFileURL(join(root, 'lib/macro/contract.js')).href)
 const Meow = await import(pathToFileURL(join(root, 'vendor/meow-memory/lib/index.js')).href)
@@ -55,6 +56,10 @@ for (let i = 1; i <= 2; i += 1) insert('project', { id: `0mprojstr${i}`, subcate
 insert('project', { id: '0mprojtod1', subcategory: 'todo', content: '还没做完的一件事。细节在这里。' })
 insert('project', { id: '0mprojtod2', subcategory: 'todo', status: 'stale', content: '已经做完的一件事。细节在这里。' })
 insert('rules', { id: '0mprojrul1', content: '这个项目的准则第一条。' })
+// 只读项目索引的夹具：一个近义名、一个归档项目、一个待隐藏的事实。
+insert('fact', { id: '0mprojfac1', project: `${PROJECT}旧名`, content: '旧名项目的一条事实。' })
+insert('project', { id: '0mprojarc1', project: '归档项目', status: 'archived', subcategory: 'overview', content: '归档项目不该出现在索引里。' })
+insert('project', { id: '0mprojen1', project: '宏记忆插件', subcategory: 'overview', content: '中英近义名的夹具。' })
 
 const exec = { agent: { session: { header: { cwd: WS } } } }
 /** 桩 flow：`memory_project` 的引擎回执由这里给（真库那份引擎渲染太短，撑不满压缩条件）。 */
@@ -102,14 +107,17 @@ const tiny = await run(LONG, { budget: 200 })
 ok(/连一条目录都排不下/.test(tiny) || /还有 \d+ 条没列/.test(tiny), 'P6 上限过小时明说「装不下 / 还有几条没列」')
 ok(tiny.length < 500, 'P6 极小上限的回执也短', `${tiny.length} 字`)
 
-// P7 三类空回答一个字都不压（它们是结论，不是目录）。
+// P7 三类空回答本身不压缩；nameNotFound 会另加近似项目提示（P15）。
 for (const [tag, mark] of [
-  ['名字对不上', C.PROJECT_NAME_NOT_FOUND_MARK],
   ['别的层还有', C.PROJECT_OTHER_LAYERS_MARK],
   ['真没有', C.PROJECT_TRULY_EMPTY_MARK],
 ]) {
   const text = `${LONG.slice(0, 4200)}\n${mark}`
   ok((await run(text, {})) === text, `P7 ${tag}：空回答不压缩`)
+}
+{
+  const text = `${LONG.slice(0, 4200)}\n${C.PROJECT_NAME_NOT_FOUND_MARK}`
+  ok((await run(text, { project: '完全不存在' })) === text, 'P7 名字对不上且没有相近项目：原样返回')
 }
 
 // P8 设置里关掉（projectMaxChars: 0）＝ 逐字节原样。
@@ -140,6 +148,39 @@ ok(S.shortenId(idx, '0mprojrul1') === '0mprojru', 'P13 唯一的 id 压到 8 位
 ok(S.shortenId(idx, '0mprojdec') === '0mprojde', 'P13 短 id 撞车时不替它挑一条（原样退回）', S.shortenId(idx, '0mprojdec'))
 ok(S.shortenId(idx, '0mprojr') === '0mprojru', 'P13 短 id 只命中一条时解析回那条再取前缀', S.shortenId(idx, '0mprojr'))
 ok(S.shortenId(null, '0mwvkk15w-7ea683b10ad5432b89ac03e91e') === '0mwvkk15', 'P13 没有索引时退回 8 位切法（行为不变）')
+
+// P14 只读项目索引：跨层聚合、逗号拆名、跳过 archived、尊重 hidden。
+const secret = '0mprojfac1'
+const index = Projects.projectIndex({ workspace: WS, dir: DIR })
+const byName = new Map(index.map((one) => [one.name, one]))
+ok(byName.get(PROJECT)?.count >= 9, 'P14 项目索引按项目名聚合多条（project 层 9 条）', `${byName.get(PROJECT)?.count}`)
+ok(byName.get(`${PROJECT}旧名`)?.count === 1 && byName.get(`${PROJECT}旧名`)?.levels.includes('fact'), 'P14 事实层也计入项目索引')
+ok(!byName.has('归档项目'), 'P14 archived 不进项目索引')
+const hiddenIndex = Projects.projectIndex({ workspace: WS, dir: DIR, hidden: new Set([secret]) })
+ok(!hiddenIndex.some((one) => one.name === `${PROJECT}旧名`), 'P14 hidden 的那条不进项目索引')
+ok(Projects.suggestProjects('探针', index, 5).some((one) => one.name === PROJECT), 'P14 近似名只按 normalize 后的包含关系命中')
+ok(Projects.suggestProjects('探针', index, 5)[0]?.name === PROJECT, 'P14 精确/更短的匹配排在前面')
+ok(Projects.canonicalProjectName('dsh-macro-memory') === Projects.canonicalProjectName('宏记忆'), 'P14 中英近义名归一化到同一段')
+ok(Projects.suggestProjects('macro-memory', index, 5).some((one) => one.name === '宏记忆插件'), 'P14 英文近义名能命中中文项目')
+
+// P15 project="*"：只读索引，不调用引擎。
+let starCalls = 0
+const starTool = P.createProject({
+  flow: { call: async () => { starCalls += 1; throw new Error('project="*" 不应调用引擎') } },
+  config: { projectMaxChars: P.PROJECT_MAX_CHARS },
+  meowDir: () => DIR,
+})
+const star = String(await starTool.execute({ project: '*' }, exec))
+ok(starCalls === 0, 'P15 project="*" 不调用引擎')
+ok(star.includes('项目索引') && star.includes(PROJECT) && star.includes(`${PROJECT}旧名`), 'P15 project="*" 列出全部项目名')
+ok(!star.includes('归档项目'), 'P15 project="*" 不列 archived')
+
+// P16 nameNotFound：原回执一字不改，只在后面追加最接近的项目名。
+const notFound = `${C.PROJECT_NAME_NOT_FOUND_MARK}：库里没有「探针」这个项目。`
+const hint = String(await tool(notFound).execute({ project: '探针' }, exec))
+ok(hint.startsWith(notFound), 'P16 近似提示不覆盖原回执')
+ok(hint.includes('最接近') && hint.includes(PROJECT) && hint.includes(`${PROJECT}旧名`), 'P16 近似提示给出候选项目名')
+ok(hint.includes('project="*"'), 'P16 近似提示给出查看全部项目的出口')
 
 console.log(failures === 0 ? 'ALL PASS' : `FAILURES: ${failures}`)
 if (failures !== 0) process.exitCode = 1
