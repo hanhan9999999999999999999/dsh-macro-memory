@@ -252,7 +252,43 @@ ok('L8 组内可答：摘掉噪声后每题金标都是 #1（声明桥组只要�
     `强 +${dStrong.toFixed(4)} 弱 +${dWeak.toFixed(4)}（满额 ${(0.5 * topBefore).toFixed(4)}，按平方该 ${(0.5 * topBefore * relWeak * relWeak).toFixed(4)}）旧 +${dOld.toFixed(4)}`)
 }
 
-// ── L11 ──
+// ── L10c ──
+// [0.42.0] 状态词也是时间意图：「现在 / 目前 / 当前」问的是同一件事的**最新值**，不是「最近发生」。
+// 病根（中文 40 题题库 cat2）：《现在几点睡？》《截的图现在存在哪？》两条一直是 -1——库里 D7 是旧版本、
+// D8 是新版本，词面两边一样像，缺的只是「谁更新」；而 `REL_RECENT_RE` 只收「最近 / 上次」，问句根本
+// 不开闸。扩词表后 40 题上 hit@1 0.4000→0.4500、cat2 hit@1 0.2857→0.5714；中文 LoCoMo 1,531 问
+// 0.7590→0.7590（@10 逐位相同、@20 少 1 题属噪声），英文零字节影响。
+// 判据三件事：① `现在` 走 recent 支路、最新那条加分、旧条不加；② 同一句去掉状态词（`当时`）一分开都不加
+// ——阴性对照，证明分差来自词表而不是时间戳衰减；③ 英文 `now` 不开闸（词表只收中文，英文语料逐位不变）。
+{
+  const DAY = 86400000
+  const now = Number.isFinite(NOW) ? NOW : Date.now()
+  const strong = '收口 备份 备份目录 脚本 收口 备份'
+  const docs = [
+    { id: 'rt-now-strong', title: '', content: strong, keywords: [], updated_at: now },
+    { id: 'rt-now-weak', title: '', content: '备份放在别处，和这件事关系不大', keywords: [], updated_at: now },
+    { id: 'rt-old-strong', title: '', content: strong, keywords: [], updated_at: now - 40 * DAY },
+    { id: 'rt-filler', title: '', content: '今天海面很平静，没什么可记的', keywords: [], updated_at: now - 3 * DAY },
+  ]
+  const delta = (q) => {
+    const on = engine.search(q, docs, { k: 4, ...SEARCH })
+    const off = engine.search(q, docs, { k: 4, ...SEARCH, relTime: false })
+    const at = (hits, id) => hits.find((h) => h.id === id)?.score ?? NaN
+    const nan2zero = (x) => (Number.isFinite(x) ? x : 0)
+    return { dStrong: nan2zero(at(on, 'rt-now-strong') - at(off, 'rt-now-strong')), dOld: nan2zero(at(on, 'rt-old-strong') - at(off, 'rt-old-strong')), dWeak: nan2zero(at(on, 'rt-now-weak') - at(off, 'rt-now-weak')), same: on.map((h) => h.id).join() === off.map((h) => h.id).join() }
+  }
+  const state = delta('现在收口备份放哪了')
+  const past = delta('当时收口备份放哪了')
+  const en = delta('where is the backup now')
+  ok('L10c 状态词（现在/目前/当前）走「最新值」支路：最新那条加分、旧条不加；去掉状态词与英文 now 都不开闸',
+    state.dStrong > 0 && state.dOld === 0 && state.dWeak > 0 && state.dWeak < state.dStrong
+      && past.dStrong === 0 && past.dWeak === 0 && past.dOld === 0
+      && en.dStrong === 0 && en.dWeak === 0 && en.dOld === 0 && en.same,
+    `现在 +${state.dStrong.toFixed(4)}/${state.dWeak.toFixed(4)} 旧 +${state.dOld.toFixed(4)}`
+    + ` | 当时 +${past.dStrong.toFixed(4)}/+${past.dWeak.toFixed(4)} | now(英文) +${en.dStrong.toFixed(4)}`)
+}
+
+
 // [0.19.0 · F40] 因果意图：`ca-rule-d` 与 `ca-why-d` 只差「因此 C 盘只剩旧残留」这半句，
 // 问「为什么备份只留 D 盘」时前者的词面（备份 / 只留 / D 盘）更贴、标题关键词也更密，
 // 先验没上来之前 20.44 压过金标 14.59。三件事一起钉：
