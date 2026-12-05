@@ -243,6 +243,60 @@ check('C5 L0 里点了 memory_remember 的名字（模型得知道有这工具�
   check('C7 CLI --help 写明 project 的 * 是项目索引（0.49.2 能力不能在门面上缺席）', out.includes('project <项目名|*>'), 'project 行')
 }
 
+// ── C14 CLI search：参数要真的透传，过滤不能把别的项目带回来 ─────────
+// [0.50.1] 这三条命令以前只能从工具面用：CLI 的 cmdSearch 只送 query/budget/k，
+// `--project` 被丢了；补上之后又发现默认星图扩散会把别的项目混进来。这里把两条边界
+// 一起钉住：参数要到得了引擎，带过滤时星图那一路要明确让位（而不是静默混入）。
+{
+  const runCli = (argv) => {
+    let stdout = ''
+    let status = 0
+    try {
+      stdout = execFileSync(process.execPath, [join(root, 'bin', 'macro-memory.mjs'), ...argv], {
+        encoding: 'utf8',
+        cwd: wsA,
+        env: { ...process.env, MACRO_MEMORY_HOME: dataDir },
+      })
+    } catch (err) {
+      status = err.status ?? 1
+      stdout = String(err.stdout ?? '')
+    }
+    return { status, stdout }
+  }
+  // 第一条 C2 已经写在「探针」项目里；这里只补一条别的项目，CLI 只跑两次搜索，
+  // 避免为了造数据多起两个子进程（每起一次都要重新装引擎）。
+  const other = await eng.call('memory_remember', {
+    content: '另一个项目的预发库说明（CLI 过滤回归）',
+    project: '别的',
+    keywords: ['预发', '只读'],
+    importance: 2,
+    level: 'fact',
+  }, exec)
+  const filtered = runCli(['search', '预发库 只读', '--cwd', wsA, '--project', '探针', '--json', '--k', '5', '--no-nebula'])
+  let filteredText = ''
+  try { filteredText = String(JSON.parse(filtered.stdout).text ?? '') } catch { /* 非 JSON 时用原文兜底 */ }
+  if (filteredText === '') filteredText = filtered.stdout
+  check(
+    'C14 CLI search 把 --project 送到引擎，且带过滤时不做星图扩散',
+    other.refused !== true && filtered.status === 0 &&
+      id.length > 0 &&
+      filteredText.includes('预发库只读') &&
+      !filteredText.includes('另一个项目的预发库说明') &&
+      filteredText.includes('只在本地库有字段'),
+    `status=${filtered.status} / 另一项目=${filteredText.includes('另一个项目的预发库说明')}`,
+  )
+
+  const similar = runCli(['search', '预发库 只读', '--cwd', wsA, '--mode', 'similar', '--id', id, '--json', '--k', '5', '--no-nebula'])
+  let similarText = ''
+  try { similarText = String(JSON.parse(similar.stdout).text ?? '') } catch { /* 同上 */ }
+  if (similarText === '') similarText = similar.stdout
+  check(
+    'C14 CLI search 把 --mode similar 与 --id 送到引擎',
+    similar.status === 0 && similarText.includes('相似'),
+    `status=${similar.status} / ${similarText.slice(0, 60)}`,
+  )
+}
+
 /**
  * C12 npx 口径——两次教训的两面，所以判据不能盯着字面。
  *

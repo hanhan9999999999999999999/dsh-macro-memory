@@ -8,7 +8,7 @@
 
 ![version](https://img.shields.io/npm/v/macro-memory?color=3BAEF0) ![license](https://img.shields.io/npm/l/macro-memory?color=2BD9C3) ![node](https://img.shields.io/badge/node-%E2%89%A524-0B1B2B) ![mcp](https://img.shields.io/badge/MCP-2025--06--18-3BAEF0) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2BD9C3)
 
-当前版本 **0.50.0**。每一版的改动、读数与回滚记在 [CHANGELOG](docs/CHANGELOG.md)。
+当前版本 **0.50.1**。每一版的改动、读数与回滚记在 [CHANGELOG](docs/CHANGELOG.md)。
 
 ![宏记忆](docs/images/hero.png)
 
@@ -134,6 +134,8 @@ memory_remember({
 | Homebrew | `brew install hanhan9999999999999999999/tap/macro-memory` | macOS / Linux，不希望记忆层依赖 Node |
 | 单文件二进制 | 从 [Releases](https://github.com/hanhan9999999999999999999/dsh-macro-memory/releases) 下载 `macro-memory-<平台>` | 无 Node、无网络的机器 |
 
+CLI 的 `search` 与 `memory_search` 同参：支持 `--mode`、`--id`、`--project`、`--level`、`--status`、`--days`、`--as-of`、`--context`、`--pack`、`--limit`、`--hops`、`--expand/--no-expand`、`--min-rel`、`--content-max`、`--band-keep`、`--dedupe`、`--rrf`、`--private-boost`、`--explain`。带 `project / level / status / days` 过滤时只查本地库，不做星图扩散，回执会说明；这是为了避免星图不认这些字段、把别的项目混进来。
+
 每条接法的降级路径见下表：
 
 | 宿主 | 8 个工具 | 常驻注入 | 面板 / 命令 | 证据 |
@@ -142,7 +144,7 @@ memory_remember({
 | DSH 走 MCP | 全部 | `instructions` | 浏览器 `macro-memory ui` | `probe-mcp` 11 |
 | Codex / Claude Code / Cursor | 全部 | 围栏写入 `AGENTS.md` / `CLAUDE.md` / `.cursorrules` | `macro-memory ui` | `probe-fence` 11 + `probe-mcp` |
 | 任意 MCP 宿主 | 全部 | `instructions` | `macro-memory ui` | `probe-mcp` 11（真起子进程发 JSON-RPC） |
-| CLI / CI | 子命令 | — | — | `probe-core` 30 |
+| CLI / CI | 子命令 | — | — | `probe-core` 33 |
 
 工具面不降级：MCP 与 DSH 走同一份 `lib/core`，schema 与四道闸只有一套实现。非 DSH 宿主的面板降级为本地 `macro-memory ui`（只听 `127.0.0.1`，一次性令牌放在 URL，不写发现文件、不构成第二个写者）。hooks 属于宿主能力：MCP 侧没有会话开始 / 结束回调，整理与快照只能手动触发（`memory_dream`）或依赖定时任务。
 
@@ -182,7 +184,7 @@ npx -y macro-memory trust "/你的/项目目录"
 | 检索延迟 | **2.9 ms**（p50） | 1,200 条库，Windows 11 本机 |
 | 冷启动首问 | **3.2 s** | 真库 2,660 条，含建表 0.4 s |
 | 批量写入 | **29 ms / 2,000 条** | 事务包裹（逐条写入为 64 s） |
-| 自检规模 | **121 支 / 6,164 条断言** | `node tools/check-all.mjs` |
+| 自检规模 | **121 支 / 6,166 条断言** | `node tools/check-all.mjs` |
 
 LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分）：
 
@@ -219,7 +221,7 @@ LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分
 - **隐私**：其他 agent 的 `private` 条目不会进入检索候选池，`memory_read` 也读不到，回执会说明这是他人的 private 记忆；`memory_project` 的项目全景、`memory_admin({action:"why"})` 的来源解释、星图的 `nebula_recall` / `nebula_bridge` / `nebula_inspect` / `nebula_path` / `nebula_stats` / `nebula_hygiene` 走同一道滤——正文、id、种子、邻居、路径标题、枢纽和体检名单都不带出别人的私事；`nebula_link` 也不许替别人改私事连线。CLI/MCP 由 core 在每次调用前算好 `exec.visibility`；DSH 桌面端 0.47.0 起由 `lib/macro/visibility.js` 的 `withVisibility` 包住 8 个统一工具与兼容别名，按 `exec.agent.id` 和当前工作区现算 hidden，写入时把 owner/scope 记进 `mem_owner`；`memory_update` 只改 `last_editor`，不碰边界；合并写入未传 scope 时保留原边界，也不接管原 owner。0.48.0 起 `preStepInject` 的三条注入路径（首轮快照 / 每轮命中 / 压缩重放）与 `memory_admin({action:"dream"})` 的整理账也走同一份 hidden：private 正文、项目名、配对短 id 和分页 / 总数 / 项目分布一起按可见行算。`nebula_stats` 的节点/连接/工作区/会话总数仍是整张图的口径（含 private），回执会写明；`nebula_hygiene` 在有 private 时只按可见名单报数。
 - **出口脱敏**：记忆回执里「确认形态」的密钥（`sk-…` / `AKIA…` / `AIza…` / `ghp_…` / JWT / `Bearer …` / 连接串口令 / 私钥整块，共 14 类）在三档 `redactMode` 下打码，默认 `off`；`mark` 留前三位与 `[redacted:kind:tail4]` 指纹，`mask` 只留标签。只作用于**回执文本**——写库、导出、CLI 走原样，正文里已经落库的密钥它管不到。
 - **入库检测**：`memory_remember` / `memory_update` / `macro-memory import` 三条写路落库时拿同一张 14 类规则表扫一遍，命中就在回执里报「第几行像什么」，**正文一个字不改**（改了就毁了你的原话）；同时在 `.dsh-meow/secret-hits.jsonl` 留一行 `{ts,id,kinds,lines}` 当账，不记正文、不记密钥；没有 `memory.db` 的工作区不新建任何文件。整批导入只给一行汇总（这批几条命中、哪几类），逐条命中仍各记一笔账。`MACRO_SECRET_SCAN=off` 关掉。
-- **自证**：121 支探针、6,164 条可执行断言；每条判据都验证过「能被打红」，断言数下降即判红。
+- **自证**：121 支探针、6,166 条可执行断言；每条判据都验证过「能被打红」，断言数下降即判红。
 
 ## 边界与口径
 
@@ -253,8 +255,8 @@ LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分
 
 | 项 | 当前 |
 | --- | --- |
-| 版本 | 0.50.0 |
-| 自证规模 | **121 支自检 / 6,164 条可执行断言** |
+| 版本 | 0.50.1 |
+| 自证规模 | **121 支自检 / 6,166 条可执行断言** |
 | 手册 | 1,280 字符 |
 | 工具 schema | 8 个，引擎侧合计 27,254 B；宿主投影后 15,998 B |
 | 检索 | 2.9 ms（p50，1,200 条库） |
@@ -282,13 +284,35 @@ node tools/check-market.mjs   # 市场索引能否被宿主接受
 
 ## 文档
 
-- [版本历史](docs/CHANGELOG.md)：每一版改了什么、读数多少、判据为何如此。
-- [评测口径](docs/EVAL-CLAIMS.md)：对外可引用的数字及其测量方法。
+完整文档在仓库的 [`docs/`](docs/README.md)。npm 包只带本 README、[MAC.md](docs/MAC.md) 与 [CHANGELOG.md](docs/CHANGELOG.md)。
+
+**第一次来**
+
+- [文档地图](docs/README.md)：先看哪份、哪些只是历史。
+- [接手](docs/ONBOARDING.md)：两天路线、十条必知、三条红线。
+- [架构](docs/ARCHITECTURE.md)：分层、一次调用的完整路径、存储与并发。
+
+**改代码 / 发版**
+
+- [开发](docs/DEVELOPMENT.md)：三棵树、编码规则、加工具、提交前检查。
+- [测试](docs/TESTING.md)：121 支探针、基线账本、怎么证明检查能红。
+- [发版](docs/RELEASE.md)：版本、tag、四平台产物、formula、市场、npm。
+- [运维](docs/OPERATIONS.md)：数据在哪、故障怎么查、快照与恢复。
+- [安全](docs/SECURITY.md)：信任门、归属、可见性、脱敏、网络面。
+- [贡献](docs/CONTRIBUTING.md)：可贡献范围、评审口径、提交清单。
+
+**查依据**
+
+- [决策记录](docs/DECISIONS.md)：为什么是现在这样，放弃了什么。
+- [术语表](docs/GLOSSARY.md)：L0、RRF、单写者、三棵树等词的确切含义。
+- [版本历史](docs/CHANGELOG.md)：每一版改了什么、读数多少。
+- [评测口径](docs/EVAL-CLAIMS.md)：对外可引用的数字及测量方法。
 - [读数档案](docs/READINGS.md)：0.22.4–0.26.0 的逐版读数原文。
-- [内部日志](docs/INTERNAL.md)：逐轮开发记录。
-- [设计](DESIGN.md)：分层、注入、星图、快照的取舍。
-- [跨平台](docs/MAC.md)：macOS / Linux 的安装、路径规则、复原办法与真机清单。
-- [0.9.0 发布介绍](docs/INTRO.md)：全 agent 适配的来龙去脉。
+- [跨平台](docs/MAC.md)：macOS / Linux 的安装、路径、复原与真机清单。
+
+**历史材料**（描述当时，不是现状）
+
+- [0.1.x 设计](DESIGN.md)、[逐轮开发日志](docs/INTERNAL.md)、[0.9.0 发布介绍](docs/INTRO.md)、[各阶段方案](docs/PLAN-COMMERCIAL.md)。
 
 ## 许可与第三方
 
@@ -296,7 +320,7 @@ node tools/check-market.mjs   # 市场索引能否被宿主接受
 
 | 组件 | 来源 | 用途 |
 | --- | --- | --- |
-| `meow-memory@0.32.8` | [Phant0Meow/dsh-meow-memory](https://github.com/Phant0Meow/dsh-meow-memory) | 检索与记忆内核 |
-| `dsh-memory-nebula@1.11.74` | 本仓库作者 | 星图内核 |
+| `meow-memory@0.33.0` | [Phant0Meow/dsh-meow-memory](https://github.com/Phant0Meow/dsh-meow-memory) | 检索与记忆内核 |
+| `dsh-memory-nebula@1.11.79` | 本仓库作者 | 星图内核 |
 
 Bundled third-party code is MIT: `meow-memory` © 2026 Phant0Meow, `dsh-memory-nebula` © 2026 主人 & 小代码酱.

@@ -1,0 +1,430 @@
+# 发版
+
+本文是一次完整发版的顺序清单。按它做，不需要凭记忆；漏一步，后面的检查会告诉你，但最好别走到那一步。
+
+先给结论：
+
+- 版本号默认落在**六份文件、七处命中**：`package.json`、`lib/index.js`、`tools/baselines.json`、Homebrew formula、`README.md`（两处）、`docs/EVAL-CLAIMS.md`。`vendor/dsh-memory-nebula/package.json` 是随包引擎版本，单独管理，不在默认清单里。
+- 发版由 tag 触发；`release.yml` 先跑 CI 子集，再打四平台二进制，最后发两个 npm 包。
+- formula 的四个 sha256 必须从当次构建的 `SHA256SUMS.txt` 灌进去，不能手抄。
+- 市场索引要把 `git` 源钉到 40 位 commit；钉错等于把用户指向不存在的代码。
+- 发完必须跑 `check-release`；它会把版本、tag、产物、formula、npm 五项一次对完。
+
+## 1. 版本号规则
+
+`X.Y.Z`：
+
+- `X`：架构或契约级变化，升级需要读迁移说明。
+- `Y`：用户可见的新能力。
+- `Z`：修复、文档、测试、内部重构。
+
+预发布版本不进市场索引，不打正式 tag。市场只认正式版本。
+
+## 2. 六份文件、七处命中
+
+`tools/bump-version.mjs` 的规则：
+
+| 文件 | 位置 | 说明 |
+| --- | --- | --- |
+| `package.json` | `version` | npm 包版本 |
+| `lib/index.js` | `export const version` | 运行时自报版本 |
+| `tools/baselines.json` | `version` | 测试基线版本 |
+| `packaging/homebrew/macro-memory.rb` | `version "..."` | Homebrew formula |
+| `README.md` | 首段「当前版本 **X.Y.Z**」 | 门面 |
+| `README.md` | 技术规格表「版本」行 | 门面表格 |
+| `docs/EVAL-CLAIMS.md` | 「健康基线」行的版本列 | 评测口径 |
+
+前七处由 `tools/bump-version.mjs` 维护；`--check` 只核对这七处。
+
+随包星图引擎不在这张表里：
+
+| 文件 | 位置 | 说明 |
+| --- | --- | --- |
+| `vendor/dsh-memory-nebula/package.json` | `version` | 跟上游引擎版本走，不跟本插件主版本；0.50.0 时为 `1.11.79` |
+
+要动它，先改版本号，再跑 `node tools/make-vendor-manifest.mjs`，然后 `node tools/sync-trees.mjs --apply`。不要用 `bump-version --nebula` 把它写成主版本号：当前实现只把该文件纳入同一批，实际仍写入主版本号，不接收独立的引擎版本。
+
+演练，不写盘：
+
+```bash
+node tools/bump-version.mjs X.Y.Z
+```
+
+真写盘：
+
+```bash
+node tools/bump-version.mjs X.Y.Z --apply
+```
+
+只校验当前是否一致：
+
+```bash
+node tools/bump-version.mjs --check
+```
+
+`bump-version` 不碰 `CHANGELOG.md` 正文。CHANGELOG 是给人读的判断，不是模板能抽出来的；但它会校验新版本段已经存在，标题必须是：
+
+```markdown
+**X.Y.Z 里程碑**
+```
+
+或：
+
+```markdown
+**X.Y.Z 修复**
+```
+
+标题格式不对，`probe-platform` 的 P21 会红。
+
+## 3. 发版前
+
+### 3.1 工作区
+
+```bash
+git status --short
+git log -1 --oneline
+```
+
+要求：
+
+- 工作区干净，或只包含本次要提交的改动。
+- 当前分支是 `main`，且与远端同步。
+- 没有未处理的合并冲突、没有 stash 里的半成品。
+
+### 3.2 CHANGELOG
+
+在 `docs/CHANGELOG.md` 顶部加新版本段。写法：
+
+```markdown
+## X.Y.Z
+
+**X.Y.Z 里程碑**
+
+- 用户能感知的变化，一条一句。
+- 修复写清楚“之前怎样、现在怎样”。
+- 内部重构只在影响行为时写；纯改名不写。
+- 迁移/破坏性变化单独一段，放最前面。
+```
+
+要求：
+
+- 不写“各种优化”“若干修复”。
+- 数字带口径，例如“检索 p50 从 4.1 ms 降到 2.9 ms（1,200 条库）”。
+- 已知问题单独列，不藏在段落里。
+
+### 3.3 文档
+
+至少确认：
+
+- `README.md` 的版本、工具表、安装命令没有过期。
+- `docs/ARCHITECTURE.md` 的分层与调用路径没有变。
+- `docs/OPERATIONS.md` 的路径、命令、故障表仍然成立。
+- 新开关/新命令已写进对应文档。
+
+### 3.4 全量验收
+
+```bash
+node tools/sync-trees.mjs
+node tools/check-all.mjs
+```
+
+判定：
+
+- 121/121 支通过；
+- 6,166 条断言（以 `tools/baselines.json` 为准）；
+- 退出码 0；
+- 耗时若明显超过基线 1.5 倍，在发版记录里说明原因。
+
+任何红，停。不要“先发再修”。
+
+## 4. 提交与 tag
+
+### 4.1 提交代码
+
+```bash
+git add -A
+git commit -m "feat: <一句话> (X.Y.Z)"
+git push origin main
+```
+
+提交信息用 `feat`/`fix`/`docs`/`test`/`chore`/`refactor`，不要混用。
+
+### 4.2 打 annotated tag
+
+```bash
+git tag -a vX.Y.Z -m "vX.Y.Z"
+git push origin vX.Y.Z
+```
+
+必须是 annotated tag，不是 lightweight tag。`check-release` 与 GitHub Release 都按 annotated tag 解析。
+
+tag 一旦推出去，不要移动、不要删除重打。发错了就发下一个补丁版本。
+
+## 5. release.yml 做什么
+
+触发条件：push `v*` tag，或手动 `workflow_dispatch`（手动只验构建，不发 npm、不建 Release）。
+
+顺序：
+
+1. `test`：复用 `.github/workflows/ci.yml`，三平台 × Node 24。
+2. `binaries`：四平台矩阵各打一份 SEA：
+   - `linux-x64`
+   - `linux-arm64`
+   - `mac-arm64`
+   - `mac-x64`
+3. `publish`：
+   - 校验 tag 与 `package.json` 版本一致；
+   - 打两个 npm 包（同一份代码，两个名字）；
+   - 有 `NPM_TOKEN` 就发布，没有就明确说“这次不发 npm”，正常退出；
+   - 下载四平台产物，重算合并的 `SHA256SUMS.txt`；
+   - `gh release create` 建 Release；已存在则 `gh release upload --clobber`。
+
+两个 npm 包：
+
+- `macro-memory`
+- `dsh-macro-memory`
+
+它们是同一份代码的两个入口名，不是两个不同实现。`build-dual` 会逐字节校验两份产物，防止“同名不同代码”。
+
+## 6. 产物与 Release
+
+### 6.1 看 workflow
+
+```bash
+gh run list --workflow=release.yml --limit 5
+gh run watch <run-id>
+```
+
+失败时先看是哪一步：
+
+- `test` 失败：代码/测试问题，不发。
+- `binaries` 失败：平台构建问题，修构建脚本，重打 tag 或手动 `workflow_dispatch` 验。
+- `publish` 失败：npm 凭证/网络/版本已存在问题；按日志处理，不要重复 publish。
+
+### 6.2 Release 说明
+
+workflow 默认写的说明只有一句：
+
+```text
+见 docs/CHANGELOG.md 同版本号那一节。
+```
+
+发完后应把它扩写成完整说明。用 release id，不要用 tag 路径：
+
+```bash
+gh api repos/<owner>/<repo>/releases/tags/vX.Y.Z --jq '.id'
+gh api -X PATCH repos/<owner>/<repo>/releases/<id> -f body="$(cat release-notes.md)"
+```
+
+注意：`PATCH /releases/tags/vX.Y.Z` 会 404；必须用 `/releases/{id}`。
+
+Release 说明至少包含：
+
+- 这版做了什么（3–6 条）；
+- 升级/迁移注意；
+- 四平台产物名；
+- 校验方式（`SHA256SUMS.txt`）；
+- 已知问题。
+
+### 6.3 校验产物
+
+下载 `SHA256SUMS.txt` 后：
+
+```bash
+sha256sum -c SHA256SUMS.txt
+```
+
+macOS：
+
+```bash
+shasum -a 256 -c SHA256SUMS.txt
+```
+
+Windows PowerShell：
+
+```powershell
+Get-FileHash .\macro-memory-windows-x64.exe -Algorithm SHA256
+```
+
+产物名以 Release 实际文件为准；不要在文档里写死一个不存在的平台。
+
+## 7. Homebrew formula
+
+### 7.1 取当次 SHA256SUMS
+
+把 Release 里的 `SHA256SUMS.txt` 下载到一个目录，例如：
+
+```text
+%TEMP%\macro-memory-sums-X.Y.Z\SHA256SUMS.txt
+```
+
+### 7.2 体检
+
+```bash
+node tools/gen-formula.mjs --sums <目录>
+```
+
+它会打印四个平台当前值与新值，不写盘。
+
+### 7.3 写入
+
+```bash
+node tools/gen-formula.mjs --apply --sums <目录>
+```
+
+规则：
+
+- 缺哪个平台的产物，就保留哪个占位符，并在报告里点名。
+- 绝不填一个猜的哈希。半份 sha 的 formula 修不了，只能等那个平台打出来。
+- 脚本永不 publish、永不 push；tap 仓库由人处理。
+
+### 7.4 校验
+
+```bash
+node tools/check-release.mjs --offline
+```
+
+离线模式仍会核对 formula 里的四个 sha 与本地 `dist/`/指定目录；没有本地产物时只核对格式与占位符。
+
+## 8. 市场索引
+
+两个文件：
+
+- `plugin-market/index.json`
+- `plugin-market/index.cn.json`
+
+每个新版本条目至少要有：
+
+- `version`：`X.Y.Z`，降序、不重复；
+- `git`：`https://github.com/<owner>/<repo>`；
+- `commit`：40 位小写 commit；
+- `publishTimestamp`：Unix 秒；
+- `sortKeys.updated`：与发布时间同源；
+- `description`：用户能看懂的变更摘要。
+
+注意：
+
+- `commit` 必须是真实存在的 40 位 commit，不能是 40 个 0。
+- 相对 `icon` 按索引文件所在位置解析；不确定就用 https。
+- 版本必须降序；插入位置错了，市场详情页会读不到最新版。
+- 中英文索引要同时更新，字段结构保持一致。
+
+校验：
+
+```bash
+node tools/check-market.mjs
+```
+
+它直接调用宿主的 `parseMarketIndex`，不是只查 JSON 语法。输出 `ALL PASS` 才算过。
+
+市场索引通常单独提交，提交信息：
+
+```text
+chore: refresh X.Y.Z market index
+```
+
+## 9. npm
+
+### 9.1 自动路径
+
+`release.yml` 的 `publish` 作业会在有 `NPM_TOKEN` 时自动发两个包。它会先查 registry：
+
+```bash
+npm view macro-memory@X.Y.Z version
+npm view dsh-macro-memory@X.Y.Z version
+```
+
+已存在就跳过，避免 E403。
+
+### 9.2 手动路径
+
+需要手动发时：
+
+```bash
+node tools/build-dual.mjs --apply --pack --out "$env:TEMP\macro-memory-dual-X.Y.Z"
+npm publish "$env:TEMP\macro-memory-dual-X.Y.Z\macro-memory-X.Y.Z.tgz" --access public
+npm publish "$env:TEMP\macro-memory-dual-X.Y.Z\dsh-macro-memory-X.Y.Z.tgz" --access public
+```
+
+注意：
+
+- 两个包都要发，不能只发一个。
+- `npm publish` 返回 `+ pkg@X.Y.Z` 与 202 只代表“已接收”，版本在 registry 可见通常要等 3–5 分钟。
+- 不要因为 `npm view` 暂时看不到就重复 publish；先等，再查。
+- 不要把 `NPM_TOKEN` 放进命令行参数或日志；用环境变量或 `.npmrc`。
+
+### 9.3 校验
+
+```bash
+npm view macro-memory version
+npm view macro-memory dist-tags --json
+npm view dsh-macro-memory version
+npm view dsh-macro-memory dist-tags --json
+```
+
+两个包的 `latest` 都必须是 `X.Y.Z`。
+
+## 10. 发版后总验收
+
+```bash
+node tools/check-release.mjs
+node bin/macro-memory.mjs doctor
+```
+
+`check-release` 检查：
+
+- `package.json` 与 `lib/index.js` 版本一致；
+- 本地 tag 存在且指向当前提交；
+- 远端 tag 与 Release 存在；
+- 四平台产物齐全；
+- formula 四个 sha 与产物一致；
+- npm 两个包的 `latest` 是当前版本。
+
+`doctor` 检查：
+
+- 两棵树/三棵树版本一致；
+- 数据目录可读；
+- 备份目录状态；
+- 没有“入口认 A 版、检索引擎认 B 版”的漂移。
+
+两项都过，发版才算完成。
+
+## 11. 发版记录
+
+在团队记录里写清楚：
+
+```text
+版本：X.Y.Z
+提交：<sha>
+tag：vX.Y.Z
+Release：<url>
+npm：macro-memory@X.Y.Z / dsh-macro-memory@X.Y.Z
+市场索引：<commit>
+验收：check-all 121/121 · 6,166 条；check-market ALL PASS；check-release ALL PASS；doctor 全绿
+已知问题：<无 / 列表>
+```
+
+不要只写“已发”。
+
+## 12. 出问题怎么办
+
+| 问题 | 处理 |
+| --- | --- |
+| tag 打错版本 | 不发；删除远端 tag 前先确认没人拉过；更稳妥是发下一个补丁版 |
+| CI 在某个平台挂 | 修构建脚本，手动 `workflow_dispatch` 验，再重打 tag |
+| npm 只发了一个包 | 补发另一个；不要改已发版本号 |
+| npm 版本已存在但内容错 | 发补丁版；不要尝试覆盖同版本 |
+| formula sha 对不上 | 重新下载当次 `SHA256SUMS.txt`，重跑 `gen-formula --apply`；不要手改 |
+| 市场索引 commit 写错 | 改成真实 commit，重跑 `check-market`，单独提交 |
+| Release 说明太短 | 用 release id PATCH，不要用 tag 路径 |
+| 发完发现严重缺陷 | 先发补丁版；必要时在 README/Release 标注；不要静默 |
+
+## 13. 红线
+
+- 不移动已发布的 tag。
+- 不覆盖已发布的 npm 版本。
+- 不手抄 sha256。
+- 不把 40 个 0 当 commit。
+- 不在 `check-all` 红的情况下发版。
+- 不在未跑 `check-release` 的情况下说“发完了”。
+- 不把 `NPM_TOKEN`、GitHub token 打进日志或命令参数。

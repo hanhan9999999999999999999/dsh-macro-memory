@@ -2,7 +2,7 @@
 
 本仓库（`dsh-macro-memory`，MIT）**内置两份第三方代码的副本**，两份都是 MIT 许可，许可原文随包保留。以下逐项说明来源、版权、以及我们对副本做的**全部**改动。
 
-本文件对应版本：**0.2.80**。
+本文件对应版本：**0.50.0**。改动清单截至 0.2.80；0.3.0 之后的变更见 `docs/CHANGELOG.md`。
 
 ---
 
@@ -11,7 +11,7 @@
 | 项 | 内容 |
 | --- | --- |
 | 组件 | `meow-memory`（包内 `vendor/meow-memory/`） |
-| 版本 | 0.32.8 |
+| 版本 | 0.33.0 |
 | 上游 | <https://github.com/Phant0Meow/dsh-meow-memory> |
 | 作者 / 版权 | Copyright (c) 2026 **Phant0Meow** |
 | 许可 | MIT，原文见 `vendor/meow-memory/LICENSE` |
@@ -62,7 +62,7 @@ MIT 只要求「保留版权声明与许可声明」。我们额外做了两件�
 | 项 | 内容 |
 | --- | --- |
 | 组件 | `dsh-memory-nebula`（包内 `vendor/dsh-memory-nebula/`） |
-| 版本 | 1.11.74 |
+| 版本 | 1.11.79 |
 | 作者 / 版权 | Copyright (c) 2026 **主人 & 小代码酱** |
 | 许可 | MIT，原文见 `vendor/dsh-memory-nebula/LICENSE` |
 | 在本项目中的角色 | **星图索引**：节点 / 边 / 权重 / 枢纽、四模式检索里的 graph 与 bridge、星图面板与离线快照 |

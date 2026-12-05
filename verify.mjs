@@ -3756,7 +3756,7 @@ const neutral = optLines.some((l) => l.includes('cwd: neutralCwd') || /cwd:\s*st
     'mq: 顺序对（预算收紧 → 分解补充 → 扩散），否则重查会把补充段冲掉',
     searchSrcMq.indexOf('const fit = await fitBudget(') > 0 &&
       searchSrcMq.indexOf('const fit = await fitBudget(') < searchSrcMq.indexOf('main = await augmentByDecompose') &&
-      searchSrcMq.indexOf('main = await augmentByDecompose') < searchSrcMq.indexOf('const wantExpand = !asOfQuery && args.expand !== false'),
+      searchSrcMq.indexOf('main = await augmentByDecompose') < searchSrcMq.indexOf('const wantExpand ='),
     'order',
   )
   check(
@@ -9940,7 +9940,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     `${sc133(lenFlat, 'L').toFixed(3)} vs ${sc133(lenNew, 'L').toFixed(3)}`,
   )
   check('EY 三条补丁都能单独关掉回退', meowSrc133.includes('opts.coord === false') && meowSrc133.includes('opts.fieldBoost !== false') && meowSrc133.includes('opts.lengthOnBody === false'))
-  check('EY 星图扩散: 默认就扩散，只有 expand:false 才关（as_of 回溯除外）', searchSrc133.includes('const wantExpand = !asOfQuery && args.expand !== false') && !searchSrc133.includes('args.expand === true || (args.expand !== false && hits === 0)'))
+  check('EY 星图扩散: 默认就扩散，只有 expand:false 才关（as_of 回溯或本地过滤除外）', searchSrc133.includes('const wantExpand = !asOfQuery && localFilters.length === 0 && args.expand !== false') && !searchSrc133.includes('args.expand === true || (args.expand !== false && hits === 0)'))
 
   check('EY 反思·闸门: 不再因为「最后一步是 memory_* 」整轮免反思', !meowSrc133.includes('if (lastToolName !== void 0 && lastToolName.startsWith("memory_")) return;') && meowSrc133.includes('if (!sawNonMemory && INC.level === 0) return;'))
   check('EY 反思·闸门: scanTurn 记下「有没有非记忆工具」和用户原话', meowSrc133.includes('let sawNonMemory = false;') && meowSrc133.includes('const userTexts = [];') && meowSrc133.includes('userText: userTexts.join("\\n").slice(-2e3)'))

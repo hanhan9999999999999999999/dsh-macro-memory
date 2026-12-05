@@ -1,5 +1,9 @@
 # dsh-macro-memory 设计方案
 
+> **历史材料（0.1.x 时期）**：本文写于 2026-11-18，记录的是“两个包并排跑、准备融合”的设计推演。文中不少判断已被后续实现取代，例如 17 个工具早已收成 8 个、注入也早已不是两段。保留原文是为了理解当时的取舍，不是现状说明。
+>
+> 当前事实以 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) 为准；为什么改成现在这样看 [`docs/DECISIONS.md`](docs/DECISIONS.md)；术语看 [`docs/GLOSSARY.md`](docs/GLOSSARY.md)。
+
 > 写于 2026-11-18 深夜，交接给下一个会话。
 > 读者设定：已经会改 DSH 插件、看得懂 cordis、不需要再解释「什么是记忆插件」。
 > 前置文档（按顺序读，别跳）：

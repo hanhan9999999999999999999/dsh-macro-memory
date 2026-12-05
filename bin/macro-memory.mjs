@@ -57,7 +57,7 @@ const HELP = `macro-memory —— 一套记忆，所有 agent
   init                写配置到数据目录，并打印各宿主的接线片段
   trust [目录]        信任一个工作区的记忆库（等价 DSH 里的 /meow-trust）
   remember <内容>     写一条记忆
-  search <查询>       检索记忆
+  search <查询>       检索记忆（可带 --mode / --project / --context / --pack / --as-of）
   read <id>           读一条记忆
   project <项目名|*>  看一个项目的全景；* 只列库里所有项目名
   injection           打印常驻注入文本（L0，会被塞进系统提示的那段）
@@ -85,6 +85,28 @@ const HELP = `macro-memory —— 一套记忆，所有 agent
   --home-dir <目录>   全局库目录（默认跟随 meow：装了 DSH 就是 DSH 的 storages）
   --json              机器可读输出
   --no-nebula         不挂星图引擎（更快、更省内存）
+
+search 选项：
+  --mode <模式>       local（默认）/ graph / bridge / similar
+  --id <记忆 id>      similar 模式的基准条目
+  --expand            追加星图扩散（默认开；--no-expand 关）
+  --k <条数>          返回条数（默认 10）
+  --limit <条数>      graph / bridge 模式的条数
+  --hops <跳数>       星图扩散跳数（默认 2）
+  --context <0-3>     每条命中带同层前后 N 条（默认 0）
+  --pack              合并同一段对话里相邻的命中
+  --as-of <时间>      回溯某一刻（YYYY-MM-DD 或 ISO 时间）
+  --min-rel <0-1>     相关度下限（默认 0.30）
+  --content-max <字>  每条正文最多多少字；0 = 全文
+  --level <层>        fact / lesson / topic / rules / project / soul / user（逗号多选）
+  --project <项目>    按项目过滤（逗号多选；* 只列项目名）
+  --status <状态>     active / stale / archived / all
+  --days <天数>       只看最近 N 天创建
+  --private-boost <数> 本 agent private 段权重（默认 1.3）
+  --band-keep         只保留与榜首同档的命中（--no-band-keep 关）
+  --dedupe            折叠逐字重复（--no-dedupe 关）
+  --rrf               三段召回融合（--no-rrf 关）
+  --explain           附带分项得分
   --file <路径>       改哪个文件（默认 AGENTS.md；可给多次或逗号分隔）
   --format <格式>     export 用：jsonl（可导回）/ md（给人读），默认 jsonl
   --to <文件>         export 写到哪；不给就打屏幕（配合 > 重定向也行）
@@ -415,18 +437,62 @@ async function cmdRemember(args) {
   process.exit(res.refused === true ? 2 : 0)
 }
 
+/** CLI 的数字参数：给了就必须是有限数，不把 `--k abc` 静默当成默认值。 */
+function cliNumber(args, name, label = name) {
+  if (args[name] === undefined) return undefined
+  const n = Number(args[name])
+  if (!Number.isFinite(n)) {
+    out(`--${label} 需要数字，收到 ${JSON.stringify(args[name])}`)
+    process.exit(1)
+  }
+  return n
+}
+
+/** CLI 的布尔参数：支持 --pack / --pack=false / --no-pack 三种写法。 */
+function cliBool(args, name) {
+  if (args[`no-${name}`] !== undefined) return false
+  if (args[name] === undefined) return undefined
+  if (args[name] === true) return true
+  const v = String(args[name]).trim().toLowerCase()
+  if (v === 'true' || v === '1' || v === 'yes' || v === 'on') return true
+  if (v === 'false' || v === '0' || v === 'no' || v === 'off') return false
+  out(`--${name} 只认 true / false（或直接用 --no-${name}）`)
+  process.exit(1)
+}
+
 async function cmdSearch(args) {
   const query = args._.join(' ').trim()
   if (query.length === 0) {
-    out('用法：macro-memory search "<查询>" [--budget 800]')
+    out('用法：macro-memory search "<查询>" [--mode local|graph|bridge|similar] [--project 名字] [--k 10] [--context 1] [--pack] [--budget 800]')
     process.exit(1)
   }
+  const payload = { query }
+  const put = (k, v) => {
+    if (v !== undefined) payload[k] = v
+  }
+  put('budget', cliNumber(args, 'budget'))
+  put('k', cliNumber(args, 'k'))
+  put('limit', cliNumber(args, 'limit'))
+  put('hops', cliNumber(args, 'hops'))
+  put('context', cliNumber(args, 'context'))
+  put('content_max', cliNumber(args, 'content-max', 'content-max'))
+  put('days', cliNumber(args, 'days'))
+  put('min_rel', cliNumber(args, 'min-rel', 'min-rel'))
+  put('private_boost', cliNumber(args, 'private-boost', 'private-boost'))
+  for (const name of ['mode', 'id', 'level', 'project', 'status', 'as-of']) {
+    const v = args[name]
+    if (v === undefined) continue
+    if (v === true) {
+      out(`--${name} 需要值`)
+      process.exit(1)
+    }
+    put(name === 'as-of' ? 'as_of' : name, String(v))
+  }
+  for (const name of ['expand', 'pack', 'band-keep', 'dedupe', 'rrf', 'explain']) {
+    put(name.replace('-', '_'), cliBool(args, name))
+  }
   const eng = await loadEngine(args)
-  const res = await eng.call('memory_search', {
-    query,
-    budget: args.budget !== undefined ? Number(args.budget) : undefined,
-    k: args.k !== undefined ? Number(args.k) : undefined,
-  }, { cwd: cwdOf(args), agentId: 'cli' })
+  const res = await eng.call('memory_search', payload, { cwd: cwdOf(args), agentId: 'cli' })
   out(args.json === true ? JSON.stringify(res) : wrap(res.text))
   await eng.close()
 }

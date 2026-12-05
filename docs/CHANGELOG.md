@@ -3,6 +3,16 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.50.1 修复** · CLI 搜索与工具面同参，本地过滤不再被星图扩散绕过
+>
+> **一、CLI 的 search 只认得三个参数。** `macro-memory search` 过去只透传 `query`、`budget`、`k`；`--project`、`--mode`、`--as-of` 等只能在 `memory_*` 工具里用。脚本和 CI 想按项目、按层级或按时间点查，只能自己改 JSON 调用。现在 CLI 接受 `--mode`、`--id`、`--project`、`--level`、`--status`、`--days`、`--as-of`、`--context`、`--pack`、`--limit`、`--hops`、`--expand/--no-expand`、`--min-rel`、`--content-max`、`--band-keep`、`--dedupe`、`--rrf`、`--private-boost`、`--explain`；数字参数非法直接退出 1，布尔参数支持 `--pack` / `--pack=false` / `--no-pack` 三种写法。
+>
+> **二、过滤条件被星图扩散绕过。** `memory_search` 的 `project / level / status / days` 只存在于本地库；默认 `expand` 仍调用 `nebula_recall`，而星图调用不认这些字段，融合后会把别的项目、别的层级的结果混进回执。现在只要带这四个过滤条件，就不再请求星图扩散，并在末尾说明“只在本地库有字段”；`content_max / context / explain` 不是过滤条件，不阻止扩散。显式 `expand:false` 保持原行为，不加提示。
+>
+> **三、判据。** `tools/probe-core.mjs` 新增 C14 两条：临时工作区写两个同名关键词、不同项目的条目；`search --project` 只返回目标项目且有过滤尾注；`search --mode similar --id` 能按 id 找相似。`probe-core` 31 → 33 条。全量 **121 支 / 6,166 条可执行断言 ALL PASS**，`doctor` 全绿；`probe-recall`、`probe-fusion`、`probe-band`、`probe-picks`、`probe-context` 7 支相关探针 1,087 条不回归。
+>
+> **四、边界。** 只改读取路径，没有新存储列、没有 schema 迁移、没有改写入；过滤时不扩散是“少召回”而不是“错召回”，要去掉过滤再搜一次。CLI 帮助与 README 已同步；仓库同时补齐 11 份维护文档（架构、开发、测试、发版、运维、安全、贡献、接管、决策、术语）。
+
 > **0.50.0 里程碑** · 长条目先给摘要，全文仍留给 memory_read
 >
 > **一、问题不是「没存下」，是读回执太贵。** `memory_search` 默认按 `content_max: 300` 截断，长条目最关键的结论句经常落在 300 字之后；模型只看到前半段，要么误判，要么再花一次 `memory_read`。但把默认值整体抬高会把每条命中都变贵，检索回执不该按全文计价。

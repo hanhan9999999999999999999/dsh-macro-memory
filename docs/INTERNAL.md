@@ -1,5 +1,9 @@
 # 宏观记忆调控插件（dsh-macro-memory）
 
+> **历史账本（0.2.0 起）**：本文是逐轮开发记录，开头描述的仍是 0.2.0 融合态（17 工具、949 字符注入）。当前版本已是 0.50.1，工具面 8 个、L0 手册 1,280 字符，另有邻域注入、摘要命中、单写者 serve 等后加能力。本文只用于查“当时为什么这么改”，不要当现状读。
+>
+> 当前事实以 [`ARCHITECTURE.md`](ARCHITECTURE.md)、[`DEVELOPMENT.md`](DEVELOPMENT.md)、[`TESTING.md`](TESTING.md)、[`OPERATIONS.md`](OPERATIONS.md) 为准；取舍看 [`DECISIONS.md`](DECISIONS.md)。
+
 **0.2.0 起是融合态**：meow-memory（0.32.8，记忆库/七层真相）与 dsh-memory-nebula（1.11.74，记忆星图/索引）
 被装进同一个 DSH 插件包，**不再各守一套工具面和注入**：
 
@@ -20066,3 +20070,5 @@ C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 
 
 **0.50.0 里程碑（F13 发版收口）。** F13 的读时摘要进入 0.50.0：`memory_search` 对超过 400 字、且 `content_max >= 100` 的命中给 60–84 字摘要并标 `abstracted: true`，不再标 `truncated`；全文仍由 `memory_read` 给出，`abstract: false` 回到旧截断。配置面 `abstract` 默认开，落在 `MACRO_DEFAULTS` / `MACRO_KEYS` / `Config`；引擎侧同步输入参数与输出字段。判据是 `tools/probe-abstract.mjs` 10 条与全量 **121 支 / 6,164 条 ALL PASS**；工具 schema 引擎侧 **27,254 B**、宿主投影 **15,998 B**。发版前 `bump-version --check` 七处对齐 0.50.0，`doctor` 与 `check-all` 全绿后再提交、打 tag、回填 formula 与市场索引。
+
+**0.50.1 修复（CLI 搜索参数与本地过滤收口）。** CLI `search` 从只透传 `query/budget/k` 扩到与工具面同参：`mode/id/level/project/status/days/as_of/context/pack/limit/hops/expand/min_rel/content_max/band_keep/dedupe/rrf/private_boost/explain`；数字参数非法直接退出 1，布尔参数支持 `--x`、`--x=false`、`--no-x`。`lib/macro/defs/search.js` 增加本地过滤判定：带 `level/project/status/days` 时不做星图扩散，并在回执末尾说明“只在本地库有字段”，避免 `nebula_recall` 不认这些字段、融合后把别的项目或层级混进来；`content_max/context/explain` 不是过滤条件，不阻止扩散。判据是 `tools/probe-core.mjs` 新增 C14 两条（`probe-core` 31 → 33），全量 **121 支 / 6,166 条 ALL PASS**，`doctor` 全绿。发版前七处版本锚点对齐 0.50.1，市场索引补 0.50.1 条目后再跑 `check-market` 与 `check-release`。
