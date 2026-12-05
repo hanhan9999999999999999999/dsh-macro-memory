@@ -8,7 +8,7 @@
 
 ![version](https://img.shields.io/npm/v/macro-memory?color=3BAEF0) ![license](https://img.shields.io/npm/l/macro-memory?color=2BD9C3) ![node](https://img.shields.io/badge/node-%E2%89%A524-0B1B2B) ![mcp](https://img.shields.io/badge/MCP-2025--06--18-3BAEF0) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2BD9C3)
 
-当前版本 **0.49.4**。每一版的改动、读数与回滚记在 [CHANGELOG](docs/CHANGELOG.md)。
+当前版本 **0.49.5**。每一版的改动、读数与回滚记在 [CHANGELOG](docs/CHANGELOG.md)。
 
 ![宏记忆](docs/images/hero.png)
 
@@ -202,6 +202,7 @@ LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分
 - 语义召回（稠密向量）随模型就位自动生效：中文向量模型默认在 `memoryHome/models/bge-small-zh-v1.5`，**不在时启动后后台自动下**（0.30.0，约 24 MB：先写 `.part` 再原子改名，断网就安静退回词法，下次启动接着补），下完当场生效、不用重启。中文问句会把稠密结果并进候选池：全量 1,531 题、只跑检索的口径下 hit@1 **0.5069 → 0.5696**（+6.3pp）、hit@10 0.8419 → 0.8622、hit@20 0.8903 → 0.9007、MRR **0.6276 → 0.6772**、win@10 0.8942 → 0.9092，代价是平均取回 80.6 → 111.8 条。英文问句 0.40.0 起也进这一路（语言门已撤），但 0.40.1 起**有 cross-encoder 就自动让位**（`arm=ce`，向量连算都不算），只有没装 CE 的环境才并票：无 CE 时全量 1,531 题 hit@1 0.4840 → 0.4912、hit@20 0.8726 → 0.8929。`DSH_MACRO_DENSE_PROVISION=0` 关自动下载，`MEOW_DENSE=0` 关整条路，`MEOW_VEC_MODEL_DIR` 指了自有模型就完全不插手；缺 `@huggingface/transformers` 时静默退回词法，回执会说是哪一环没就绪。
 - 查询分解（`multiQuery`）0.26.0 起默认 `conservative`：双焦点问句切开后各查一遍，只在原榜之后追加，20 题样本命中率 0.900 → 1.000，p50 增加 0.78 ms；`multiQuery: "off"` 可回退。
 - 对话打包（`pack`，0.29.0，默认关）：同一段对话里相邻的几轮并成一块，代表取分数最高的一条，块内按写下顺序连着排。固定预算英文 k=10 时 hit@1 **0.5400 → 0.6850**（+14.5pp），hit@10 不变；中文 win@10 **0.8200 → 0.8650**。它换的是名次不是条数——同样十条占位，金标更可能落在第一屏。真库里一个 session 往往混着几件事，所以默认关，按库的写作习惯自行开启。
+- 历史问句（0.49.5，默认开）：问句出现「最早 / 第一次 / 最初 / 当初 / 起初 / 一开始 / 之前那个 / 之前那版 / 去年 / 当年」或英文 earliest / first time / initially / originally / at first / back then / the first 时，同档候选按记忆年龄反向加权，最老的加 25%，stale 不降权；「最近 / 刚才 / 上次」不触发，仍按新近优先。只抬同档（词分 ≥ 85% 榜首），不会把弱相关的老条目硬翻上来。`earlyAnchor: false` 关闭，`explain.earlyAnchor` 可看是否触发。
 - 自建 gold 146 条（含 106 条干扰）：照抄 1.000 / 换说法 1.000 / 时间锚 0.889 / 误伤 0。
 
 历史逐版读数（0.22.4–0.26.0 的完整表格与实验记录）见 [docs/READINGS.md](docs/READINGS.md)。
@@ -251,7 +252,7 @@ LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分
 
 | 项 | 当前 |
 | --- | --- |
-| 版本 | 0.49.4 |
+| 版本 | 0.49.5 |
 | 自证规模 | **120 支自检 / 6,154 条可执行断言** |
 | 手册 | 1,280 字符 |
 | 工具 schema | 8 个，引擎侧合计 26,856 B；宿主投影后 15,877 B |

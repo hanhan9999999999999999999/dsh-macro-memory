@@ -501,6 +501,40 @@ if (denseUsable) {
   const formsOk = ['0.2.146', '2026-11-21', '2026年11月'].every((t) => V.timeAnchorOf(`什么时候 ${t}`) === true)
   const plainOk = ['评测台为什么封存', '现在主线推进到哪一版', '跑评测要不要先报预算'].every((t) => V.timeAnchorOf(t) === false)
 
+  // G18b（0.49.5）反向时间意图：同一批内容、只改创建时间，问「最早」时旧条目必须赢；
+  // 关掉开关必须回到「新的优先」；普通问句一个字节都不许动。旧条目刻意标 stale，
+  // 这样同时验证「历史问句不折状态」——问的是当初，不是现在哪条还在用。
+  const earlyNow = 1765000000000
+  const day = 864e5
+  const earlyDocs = [
+    { id: 'early-old', level: 'fact', status: 'stale', importance: 2, content: '项目上线版本记录', created_at: earlyNow - 400 * day, updated_at: earlyNow - 400 * day },
+    { id: 'early-mid', level: 'fact', status: 'active', importance: 2, content: '项目上线版本记录', created_at: earlyNow - 30 * day, updated_at: earlyNow - 30 * day },
+    { id: 'early-new', level: 'fact', status: 'active', importance: 2, content: '项目上线版本记录', created_at: earlyNow - day, updated_at: earlyNow - day },
+  ]
+  const earlyQ = '最早那版上线是什么'
+  const earlyOn = V.search(earlyQ, earlyDocs, { k: 3, now: earlyNow, explain: true })
+  const earlyOff = V.search(earlyQ, earlyDocs, { k: 3, now: earlyNow, explain: true, earlyAnchor: false })
+  const earlyKwOn = V.keywordHitScore(earlyQ, earlyDocs, { k: 3, now: earlyNow })
+  const earlyKwOff = V.keywordHitScore(earlyQ, earlyDocs, { k: 3, now: earlyNow, earlyAnchor: false })
+  const earlyFormsOk = ['最早那版', '第一次提到', '当初为什么', '去年上线', 'the earliest version']
+    .every((t) => V.earlyAnchorOf(t) === true)
+  const earlyPlainOk = ['今天天气', '最近那次', '现在主线推进到哪一版']
+    .every((t) => V.earlyAnchorOf(t) === false)
+  const earlySwitchOk = V.earlyAnchorOf(earlyQ, { earlyAnchor: false }) === false
+  const earlyNormalDrift = ['评测台为什么封存', '现在主线推进到哪一版']
+    .filter((q) => sigOf(q) !== sigOf(q, { earlyAnchor: false }))
+  const earlyNoDiscount = earlyOn.every((h) => h.explain.statusWeight === 1)
+  const earlyOldBoosted = earlyOn[0]?.id === 'early-old' && earlyOn[0].explain.recencyWeight > 1
+  const earlyOffNewFirst = earlyOff[0]?.id === 'early-new'
+  const earlyKwSame = earlyKwOn[0]?.id === 'early-old' && earlyKwOff[0]?.id === 'early-new'
+  const eng = readFileSync(join(root, 'vendor', 'meow-memory', 'lib', 'index.js'), 'utf8')
+  const earlySrcOk =
+    eng.split('var EARLY_AGE_BOOST = 0.25;').length - 1 === 1 &&
+    eng.split('const earlyQ = earlyAnchorOf(query, opts);').length - 1 === 2 &&
+    eng.split('const stW = anchored || earlyQ ? 1').length - 1 === 2 &&
+    eng.split('w = earlyAge !== null && raw[di] >= impBandMax ? 1 + EARLY_AGE_BOOST * earlyAge[di] : 1;').length - 1 === 2 &&
+    eng.includes('...(earlyQ ? { earlyAnchor: true } : {})')
+
   const wrong = []
   if (!(anchorM.hit1 >= 0.7 && anchorM.hit3 === 1)) wrong.push(`锚点组 hit@1=${anchorM.hit1.toFixed(3)} hit@3=${anchorM.hit3.toFixed(3)}`)
   if (!(offAll.hit1 < base.hit1)) wrong.push('关掉时间锚后 45 池没有变差——阴性对照失效')
@@ -510,11 +544,18 @@ if (denseUsable) {
   if (!staleFirst || !staleSecondOff) wrong.push('0.2.146 的正解没回到榜首（或关掉后也还在榜首）')
   if (!staleStayedStale) wrong.push('为了排名把 stale 洗成了 active')
   if (!formsOk || !plainOk) wrong.push('锚点形态识别不对')
+  if (!earlyFormsOk || !earlyPlainOk) wrong.push('反向时间词识别不对')
+  if (!earlySwitchOk) wrong.push('earlyAnchor:false 没关掉反向时间意图')
+  if (earlyNormalDrift.length !== 0) wrong.push(`${earlyNormalDrift.length} 条普通问句被 earlyAnchor 开关影响`)
+  if (!earlyNoDiscount) wrong.push('反向时间问句下命中仍被状态折扣')
+  if (!earlyOldBoosted || !earlyOffNewFirst) wrong.push('「最早」没让最旧条目胜出，或关掉后没回到新的优先')
+  if (!earlyKwSame) wrong.push('注入打分器与检索打分器不同向')
+  if (!earlySrcOk) wrong.push('反向时间意图源码结构不完整（两处打分器/开关/解释字段）')
   check(
-    'G18 时间锚：问句自带版本号/日期就按「那一刻」排，只免新鲜度与状态两样折扣，词分一个都不动',
+    'G18 时间锚：问句自带版本号/日期或「最早/第一次/当初/去年」就按历史坐标排，只免新鲜度与状态两样折扣，词分一个都不动',
     wrong.length === 0,
     wrong.length === 0
-      ? `锚点组 hit@1=${anchorM.hit1.toFixed(3)} hit@3=${anchorM.hit3.toFixed(3)}；关掉后 45 池 hit@1=${offAll.hit1.toFixed(3)} < 开时 ${base.hit1.toFixed(3)}；非锚问句漂移 0/${plainQs.length}；词分不变、免折 ${exempted.length} 条`
+      ? `锚点组 hit@1=${anchorM.hit1.toFixed(3)} hit@3=${anchorM.hit3.toFixed(3)}；关掉后 45 池 hit@1=${offAll.hit1.toFixed(3)} < 开时 ${base.hit1.toFixed(3)}；非锚问句漂移 0/${plainQs.length}；词分不变、免折 ${exempted.length} 条；反向时间 ${earlyOn.map((h) => h.id).join('>')} → 关掉 ${earlyOff.map((h) => h.id).join('>')}`
       : wrong.join(' / '),
   )
 }

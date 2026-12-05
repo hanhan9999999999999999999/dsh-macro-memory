@@ -10464,7 +10464,8 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
       eng.split('if (!anchored && !causeQ && now !== null').length - 1 === 1 &&
       eng.split('if (!anchored && now !== null').length - 1 === 1 &&
       // [0.6.34] 扫倒排那处摊平成 `(STATUS_WEIGHT[...] ?? 1)`，两支仍各一处、只认前缀。
-      eng.split('const stW = anchored ? 1 : ').length - 1 === 2 &&
+      // [0.49.5] 反向时间意图与时间锚一样免折状态，前缀扩成 `anchored || earlyQ ? 1 :`。
+      eng.split('const stW = anchored || earlyQ ? 1 : ').length - 1 === 2 &&
       eng.includes('!timeAnchor && now !== null') === false &&
       eng.includes('const stW = timeAnchor ? 1') === false,
   )
@@ -10485,7 +10486,9 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   )
   check(
     'GZ 可审计: explain 里点出 anchorHit——排名为什么这样，看得出是锚起了作用',
-    eng.includes('...(timeAnchor ? { timeAnchor: true } : {}), ...(anchored ? { anchorHit: true } : {})'),
+    eng.includes('...(timeAnchor ? { timeAnchor: true } : {})') &&
+      eng.includes('...(earlyQ ? { earlyAnchor: true } : {})') &&
+      eng.includes('...(anchored ? { anchorHit: true } : {})'),
   )
   check(
     'GZ 可关: 探针要靠「关掉它变差」证伪这条判据，所以开关必须真在',
@@ -12155,7 +12158,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   check('FW 纯函数：三档权重（active 1 / stale 0.6 / archived 0.35 / 缺省 1）', meowMod.statusWeight('active') === 1 && meowMod.statusWeight('stale') === 0.6 && meowMod.statusWeight('archived') === 0.35 && meowMod.statusWeight(void 0) === 1)
   // [0.6.14] 主打分器里的乘子改成 `foldOf`（每条算一次），keywordHitScore 那一路仍是内联写法：两处必须同权重。
   check('FW 源码: 两个打分器都乘同一个权重', (meowSrc.includes('score: raw[di] * w * impW * stW * foldOf') || meowSrc.includes('score: raw[di] * w * impW * stW * ruleFoldOf(di)')) || meowSrc.includes('score: raw[di] * w * impW * stW * (causeQ && String(docs[di].level ?? "") === "rules" ? causeRuleFold : 1),') && meowSrc.includes('raw[di] * coverage * w * impW * stW * (titleHit ? 1.2 : 1)'))
-  check('FW 源码: docs 把 status 带进打分器（不带就等于没降权）', meowSrc.includes('status: r.status') && /const stW = (anchored \? 1 : )?statusWeight\(docs\[di\]\.status\)/.test(meowSrc))
+  check('FW 源码: docs 把 status 带进打分器（不带就等于没降权）', meowSrc.includes('status: r.status') && /const stW = (anchored(?: \|\| earlyQ)? \? 1 : )?statusWeight\(docs\[di\]\.status\)/.test(meowSrc))
   check('FW 源码: explain 里有 statusWeight 分项', meowSrc.includes('statusWeight: Math.round(stW * 1e3) / 1e3'))
   const docsFw = [
     { id: 'a', level: 'fact', content: '同题同文，只有状态不同', keywords: [], importance: 3, updated_at: Date.now(), status: 'active' },
@@ -15791,7 +15794,7 @@ dt063: {
     !searchC34.includes('const ageDays =') &&
     !searchC34.includes('recencyWeight(now,') &&
     searchC34.includes('const impW = 1 + ((Number.isFinite(impRaw)') &&
-    searchC34.includes('const stW = anchored ? 1 : (STATUS_WEIGHT[String(dOf.status ?? "active")] ?? 1);') &&
+    searchC34.includes('const stW = anchored || earlyQ ? 1 : (STATUS_WEIGHT[String(dOf.status ?? "active")] ?? 1);') &&
     searchC34.includes('!(raw[di] >= impBandMax) && dOf.importance < 3')
   const scratchOk34 = eng34.includes('cand: null, kDen: null') &&
     eng34.includes('s.cand = new Int32Array(n);')

@@ -3,6 +3,16 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.49.5 里程碑** · 问「最早那版」时，最旧的条目不再被新近度压下去
+>
+> **一、时间锚只朝一个方向。** `timeAnchor` 认的是问句里的版本号与日期，`recencyWeight` 则固定按年龄折扣；问「最早 / 第一次 / 当初 / 去年」时，用户要的是旧条目，排序却仍把新的往前推。计划侦察里 early 档 hit@1 0.7268、late 档 0.7672，差的 4pt 就是方向反了。
+>
+> **二、做法：问句反向，候选按年龄。** 新增 `EARLY_ANCHOR_RE`，只认明确词（最早 / 第一次 / 最初 / 当初 / 起初 / 一开始 / 之前那个 / 之前那版 / 去年 / 当年，及英文 earliest / first time / initially / originally / at first / back then / the first），不猜「上次」这类歧义词。命中后 `earlyAgeFractions` 在候选池内按 `created_at ?? updated_at ?? last_accessed_at` 归一化，最老 = 1、最新 = 0；只在 `raw >= impBandMax`（同档）时给 `1 + 0.25 * age`，弱证据不奖；`stW` 与时间锚一样不折 stale。`search` 与 `keywordHitScore` 同口径，检索与注入不会各排一套。`earlyAnchor: false` 关闭，`explain.earlyAnchor` 可审计。
+>
+> **三、判据与读数。** `tools/probe-gold.mjs` 的 G18b 不新增 `check()`，断言总数保持 6,154；开关两端：开启 `early-old > early-mid > early-new`，关闭 `early-new > early-mid > early-old`；普通问句 0/53 漂移；45 池关掉后 hit@1 0.977 < 开启 1.000；所有开启命中 `statusWeight === 1`。全量 **120 支 / 6,154 条可执行断言 ALL PASS**，`doctor` ALL PASS。
+>
+> **四、边界。** 只改排序，不改正文、不改状态、不迁移 schema；「最近 / 刚才 / 上次」仍按新近优先；只有同档候选才按年龄加成，不会把不相关的老条目硬翻上来。
+>
 > **0.49.4 修复** · 项目索引不再把已完结条目混进「条数」
 >
 > **一、同一个项目，索引 48 条、点进去 45 条。** 0.49.2 的 `projectIndex` 只跳过 `archived`，把 `stale` 也算进 `count`；`memory_project` 的项目全景只展示 `active`。真实库里 `dsh-macro-memory` 是 999 条 active + 60 条 stale，索引写 1,059，全景只列 999；`宏记忆插件` 是 45 + 3，索引 48、全景 45。两个数字都没错，但用户会以为索引或全景少读了一层。

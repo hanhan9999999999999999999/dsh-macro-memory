@@ -10391,3 +10391,23 @@ grep 都要变慢。
 - **代价量过了**：英文 200 题，anchor 档 win@1/3/5/10/20 = 0.7100 / 0.8850 / 0.9150 / 0.9400 / 0.9450，与 session 档**完全相同**；
   块级 hit@1 0.7050→0.6500、平均取回 8.38→11.59 轮——门只拆掉了「本来不含金标」的那些块，用户看到的名次覆盖没变。- 探针：`probe-pack` K10–K10d（合成混话题段：session 档跨话题并、anchor 档不并、同话题照并、名次分数不动）；
   `probe-packtool` P0c/P6/P6b/P6c（真库路径默认 anchor：跨话题块为 0、同话题仍并块）。
+
+## 266. 问「最早」时，衰减的方向要反过来（0.49.5）
+
+### 266.1 病根
+
+`timeAnchorOf` 只认问句里的版本号与日期，`recencyWeight` 则固定按年龄折扣。问「最早那版上线是什么」时，用户要的是旧条目，排序仍把新的往前推；计划侦察里 early 档 hit@1 0.7268、late 档 0.7672，差的 4pt 就是方向反了。现有 `timeAnchor` 不能复用：它解决的是「问句点名了某个版本/日期」，不是「问句要求按年龄反向」。
+
+### 266.2 做法
+
+`vendor/meow-memory/lib/index.js` 新增 `EARLY_ANCHOR_RE`，只认明确词（最早 / 第一次 / 最初 / 当初 / 起初 / 一开始 / 之前那个 / 之前那版 / 去年 / 当年，及英文 earliest / first time / initially / originally / at first / back then / the first），不猜「上次」这类歧义词；`EARLY_AGE_BOOST = 0.25`。
+
+`earlyAnchorOf(q, opts)` 在 `opts.earlyAnchor === false` 时关闭；`earlyAgeFractions(docs)` 按 `created_at ?? updated_at ?? last_accessed_at` 在候选池内归一化，最老 = 1、最新 = 0，跨度不为正返回 `null`。`search` 与 `keywordHitScore` 都新增同一个 `earlyQ` / `earlyAge`；只有 `raw[di] >= impBandMax`（同档）才乘 `1 + 0.25 * earlyAge[di]`，弱证据不奖。两处 `stW` 改成 `anchored || earlyQ ? 1 : ...`，历史问句不折 stale；`explain` 增加 `earlyAnchor: true`。
+
+为什么用「同档」而不是全局反向：年龄只能决定同等相关条目之间的次序，不能把「老」当成「相关」。所以先在证据分档内选，再按年龄加成；最老 +25% 足够翻过同档的新条目，又不会把弱条目抬进榜首。
+
+### 266.3 判据与边界
+
+`tools/probe-gold.mjs` 的 G18b 不新增 `check()`，断言总数保持 6,154。夹具三条同内容「项目上线版本记录」：`early-old`（stale，400 天前）、`early-mid`（30 天前）、`early-new`（1 天前）；问「最早那版上线是什么」。开启时 `early-old > early-mid > early-new`，关闭时 `early-new > early-mid > early-old`；普通问句 0/53 漂移；45 池关掉后 hit@1 0.977 < 开启 1.000；所有开启命中 `statusWeight === 1`。
+
+边界：只改排序，不改正文、不改状态、不迁移 schema；「最近 / 刚才 / 上次」仍按新近优先；同档才加成，不把不相关的老条目硬翻上来。教训是方向性偏好必须同时有开关和阴性对照——只加 `early` 分支、不测关闭后的排序，容易把「变差」误读成「变好」。

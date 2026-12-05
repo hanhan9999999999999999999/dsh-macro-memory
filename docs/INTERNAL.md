@@ -20053,3 +20053,11 @@ C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 **判据与读数。** `tools/probe-project.mjs` 新增 P18 四条：索引对探针项目给出 `active 8 / stale 1`、行内写出分桶、只有 active 的项目不出现 `stale 0`、抬头说明状态口径。先红后绿（4 FAIL → ALL PASS），probe-project 47 → **51**；`probe-core` 31 条无回归。全量基线从 6,150 抬到 **6,154**，仍是 120 支。真实库只读复核：30 个项目名、2,276 条归属，抬头读作 `active 2,179 / stale 97`；`dsh-macro-memory` 行读作 `1,059 条（active 999 / stale 60）`。
 
 **边界。** 这不是自动合并，也不是清理 stale：索引只把两个口径同时写出来，stale 条目仍参与原来的检索与项目全景规则，是否归档仍由用户决定。`memory_admin` 的 `PANEL_SUMMARY` 仍是 199/200，本轮没有为分桶硬塞新面板。
+
+**0.49.5 里程碑（反向时间意图）。** `timeAnchorOf` 只认问句里的版本号与日期，`recencyWeight` 固定按年龄折扣；问「最早那版 / 第一次 / 当初 / 去年」时，用户要的是旧条目，排序却仍把新的往前推。计划侦察里 early 档 hit@1 0.7268、late 0.7672，差的 4pt 就是方向问题。
+
+**做法。** `vendor/meow-memory/lib/index.js` 新增 `EARLY_ANCHOR_RE`，只认明确词（最早 / 第一次 / 最初 / 当初 / 起初 / 一开始 / 之前那个 / 之前那版 / 去年 / 当年，及英文 earliest / first time / initially / originally / at first / back then / the first），不猜「上次」这类歧义词；`EARLY_AGE_BOOST = 0.25`。`earlyAnchorOf(q, opts)` 在 `opts.earlyAnchor === false` 时关闭；`earlyAgeFractions(docs)` 按 `created_at ?? updated_at ?? last_accessed_at` 在候选池内归一化，最老 = 1、最新 = 0，跨度不为正返回 `null`。`search` 与 `keywordHitScore` 都新增同一个 `earlyQ` / `earlyAge`，打分循环里只有 `raw[di] >= impBandMax`（同档）才乘 `1 + 0.25 * earlyAge[di]`，弱证据不奖；两处 `stW` 改成 `anchored || earlyQ ? 1 : ...`，历史问句不折 stale；`explain` 增加 `earlyAnchor: true`。
+
+**判据与读数。** `tools/probe-gold.mjs` 的 G18b 不新增 `check()`，断言总数保持 6,154。夹具三条同内容「项目上线版本记录」：`early-old`（stale，400 天前）、`early-mid`（30 天前）、`early-new`（1 天前）；问「最早那版上线是什么」。开启时 `early-old > early-mid > early-new`，关闭时 `early-new > early-mid > early-old`；普通问句 0/53 漂移；45 池关掉后 hit@1 0.977 < 开启 1.000；所有开启命中 `statusWeight === 1`。`verify.mjs` 的 GZ / FW / OR094 旧源码断言同步认 `anchored || earlyQ`，`node verify.mjs` 与 `doctor` 全绿，全量 **120 支 / 6,154 条 ALL PASS**。备份在 `D:\备份\20261205-195522-macro-memory-early-anchor`。
+
+**边界与教训。** 只改排序，不改正文、不改状态、不迁移 schema；同档才加成，避免「老 = 相关」的假阳性；「最近 / 刚才 / 上次」仍按新近优先，不把歧义词硬解释成历史意图。教训是**方向性偏好要写成开关与阴性对照**：只加一个 `early` 分支、不测关闭后的排序，很容易把「变差」误读成「变好」。

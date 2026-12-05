@@ -3032,6 +3032,37 @@ function timeAnchorOf(q, opts) {
   return TIME_ANCHOR_RE.test(String(q ?? ""));
 }
 
+// [macro-fusion 0.49.5] 反向时间意图：问「最早 / 第一次 / 当初 / 去年」时，问的是历史坐标，
+// 不是「现在哪条最新」。此时新鲜度折扣会把正确答案往下压；关掉折扣只做到「不罚旧」，
+// 两条同样相关的记忆仍会按 updated_at 让新的排前面。所以只在证据同档（raw ≥ 85% 榜首）里
+// 给更早创建的条目一点年龄加成：最老的 +25%，最新的 +0。词分、覆盖度、分档门槛一个不动，
+// 避免「越旧越对」压过「说的不是这件事」。开关 `earlyAnchor:false` 一键回旧口径。
+var EARLY_ANCHOR_RE = /最早|第一次|最初|当初|起初|一开始|之前那个|之前那版|去年|当年|\b(?:earliest|first time|initially|originally|at first|back then|the first)\b/i;
+var EARLY_AGE_BOOST = 0.25;
+function earlyAnchorOf(q, opts) {
+  if (opts && opts.earlyAnchor === false) return false;
+  return EARLY_ANCHOR_RE.test(String(q ?? ""));
+}
+// 年龄按 created_at（没有才退 updated_at / last_accessed_at）在本次候选里归一化：
+// 最老 = 1、最新 = 0。只有整池时间跨度大于 0 才算；同一天的一批记忆没有「更早」可言。
+function earlyAgeFractions(docs) {
+  let oldest = Infinity;
+  let newest = -Infinity;
+  for (let i = 0; i < docs.length; i++) {
+    const t = Number(docs[i].created_at ?? docs[i].updated_at ?? docs[i].last_accessed_at);
+    if (!Number.isFinite(t)) continue;
+    if (t < oldest) oldest = t;
+    if (t > newest) newest = t;
+  }
+  if (!(newest > oldest)) return null;
+  const out = new Float64Array(docs.length);
+  for (let i = 0; i < docs.length; i++) {
+    const t = Number(docs[i].created_at ?? docs[i].updated_at ?? docs[i].last_accessed_at);
+    out[i] = Number.isFinite(t) ? (newest - t) / (newest - oldest) : 0;
+  }
+  return out;
+}
+
 // [macro-fusion 0.2.160] 弱命中：榜首「只是沾到」的时候要说得出来。
 // 覆盖度不足 = 这条问句的词只命中一小块；几乎并列 = 两个候选说得一样像。
 // 两个判据都只决定「回执里多不多一句话」，不参与打分、不改排序、不动 min_rel：
@@ -7133,6 +7164,10 @@ function search(query, docs, opts = {}) {
   const timeAnchor = timeAnchorOf(query, opts);
   const anchorToks = timeAnchor ? anchorListOf(query) : [];
   const anchorCoord = timeAnchor && ANCHOR_COORD_RE.test(String(query ?? ""));
+  // [macro-fusion 0.49.5] 反向时间意图与「自带具体时刻」是两条不同的轴：前者关折扣并在同档里
+  // 奖励更早的条目，后者只免折。两者可以同时为真（「去年最早那版」），互不覆盖。
+  const earlyQ = earlyAnchorOf(query, opts);
+  const earlyAge = earlyQ ? earlyAgeFractions(docs) : null;
   // 时间状语里的标识符是坐标：不进 bandize 的 -1 特权档（_ident / _subj 两条通道都关）。
   const identHardOk = !(anchorCoord && opts.anchorIdentBand !== true);
   const anchorSel = timeAnchor ? (di) => {
@@ -7239,7 +7274,11 @@ function search(query, docs, opts = {}) {
     // [macro-fusion 0.6.34] 两个条件换个次序：`raw[di] >= impBandMax` 只用一支数值数组，
     // `dOf.importance` 是散落对象上的一次访存（这条 112.6ms 的行里八成是它）。`&&` 两边都是纯判断，
     // 换序不改真值；越过 impBandMax 的那几条不必再去翻对象。
-    if (!anchored && !causeQ && now !== null && !(raw[di] >= impBandMax) && dOf.importance < 3) {
+    if (earlyQ) {
+      // 反向时间意图：旧条目不再被折；只有证据已经进同一档（raw ≥ 85% 榜首）时，
+      // 年龄才参与排序，且最老也只多 25%。低证据的旧条目不许靠「旧」翻上来。
+      w = earlyAge !== null && raw[di] >= impBandMax ? 1 + EARLY_AGE_BOOST * earlyAge[di] : 1;
+    } else if (!anchored && !causeQ && now !== null && !(raw[di] >= impBandMax) && dOf.importance < 3) {
       // [macro-fusion 0.6.34] 这里每问要判一万条（3,000 问 = 三千万次），而 `recencyWeight` 只是
       // 一串阈值比较：调一次要付调用 + 栈帧的钱（剖面：调用那行 114.0ms、函数体里 `days` 那行 45.2ms）。
       // 摊平进循环，除式与比较顺序、九个返回常数一字不改，`Math.max` 的下限也照旧包在外面。
@@ -7261,7 +7300,7 @@ function search(query, docs, opts = {}) {
     const impW = 1 + ((Number.isFinite(impRaw) ? (impRaw < 1 ? 1 : impRaw > 4 ? 4 : impRaw) : 1) - 1) * 0.25;
     // [macro-fusion 0.6.34] 同一个理由：`statusWeight` 只是 `String(x ?? "active")` 加一次表读，
     // 摊平后值逐位不变（`?? 1` 的兜底也照旧）。
-    const stW = anchored ? 1 : (STATUS_WEIGHT[String(dOf.status ?? "active")] ?? 1);
+    const stW = anchored || earlyQ ? 1 : (STATUS_WEIGHT[String(dOf.status ?? "active")] ?? 1);
     // [macro-fusion 0.6.14] 这三样每条只算一次：`assertRatioOf` 原来在 `_tr` 与 `_raw` 里各算一遍，
     // `ruleFoldOf(di)` 原来在 `_raw`/`score`/`explain` 里各算一遍。算一次再引用，值逐位不变。
     const trOf = tipOn ? assertRatioOf(dOf.content) : 0;
@@ -7336,7 +7375,7 @@ function search(query, docs, opts = {}) {
       ...dOf.status === void 0 ? {} : { status: dOf.status },
       ...dOf.source_session === void 0 ? {} : { source_session: dOf.source_session },
       score: raw[di] * w * impW * stW * foldOf,
-      ...opts.explain === true ? { explain: { bm25: Math.round(baseRaw[di] * 1e3) / 1e3, importance: dOf.importance, importanceWeight: Math.round(impW * 1e3) / 1e3, entities: entToks.length, recencyWeight: Math.round(w * 1e3) / 1e3, statusWeight: Math.round(stW * 1e3) / 1e3, cover: Math.round(coverOf[di] * 1e3) / 1e3, ...(adapt === null ? {} : { adaptiveIdf: { lam: Math.round(adapt.lam * 1e3) / 1e3, cluster: adapt.cluster } }), ...(qStrip.stripped.length === 0 ? {} : { stripped: qStrip.stripped.slice() }), ...(noiseDropped.length === 0 ? {} : { noiseDropped: noiseDropped.slice() }), ...(funcDropped.length === 0 ? {} : { funcDropped: funcDropped.slice() }), ...(vbOf === void 0 ? {} : { verbatim: vbOf.matched.slice() }), ...(timeAnchor ? { timeAnchor: true } : {}), ...(anchored ? { anchorHit: true } : {}), score: Math.round(raw[di] * w * impW * stW * foldOf * 1e3) / 1e3 } } : {}
+      ...opts.explain === true ? { explain: { bm25: Math.round(baseRaw[di] * 1e3) / 1e3, importance: dOf.importance, importanceWeight: Math.round(impW * 1e3) / 1e3, entities: entToks.length, recencyWeight: Math.round(w * 1e3) / 1e3, statusWeight: Math.round(stW * 1e3) / 1e3, cover: Math.round(coverOf[di] * 1e3) / 1e3, ...(adapt === null ? {} : { adaptiveIdf: { lam: Math.round(adapt.lam * 1e3) / 1e3, cluster: adapt.cluster } }), ...(qStrip.stripped.length === 0 ? {} : { stripped: qStrip.stripped.slice() }), ...(noiseDropped.length === 0 ? {} : { noiseDropped: noiseDropped.slice() }), ...(funcDropped.length === 0 ? {} : { funcDropped: funcDropped.slice() }), ...(vbOf === void 0 ? {} : { verbatim: vbOf.matched.slice() }), ...(timeAnchor ? { timeAnchor: true } : {}), ...(earlyQ ? { earlyAnchor: true } : {}), ...(anchored ? { anchorHit: true } : {}), score: Math.round(raw[di] * w * impW * stW * foldOf * 1e3) / 1e3 } } : {}
     });
 
   }
@@ -7880,6 +7919,9 @@ function keywordHitScore(query, docs, opts = {}) {
   const timeAnchor = timeAnchorOf(query, opts);
   const anchorToks = timeAnchor ? anchorListOf(query) : [];
   const anchorCoord = timeAnchor && ANCHOR_COORD_RE.test(String(query ?? ""));
+  // [macro-fusion 0.49.5] 与 search() 同一口径：注入路的候选少，但排序也不许两套。
+  const earlyQ = earlyAnchorOf(query, opts);
+  const earlyAge = earlyQ ? earlyAgeFractions(docs) : null;
   const identHardOk = !(anchorCoord && opts.anchorIdentBand !== true);
   const anchorSel = timeAnchor ? (di) => {
     const hay = String(docs[di].title ?? "") + " " + String(docs[di].content ?? "") + " " + String(docs[di].project ?? "");
@@ -7951,11 +7993,13 @@ function keywordHitScore(query, docs, opts = {}) {
     let w = 1;
     // [macro-fusion 0.2.150] 近分带用同一个 85% 判据；衰减有下限，旧记忆不该被折成看不见。
     const anchored = anchorSel === null ? false : anchorSel(di);
-    if (!anchored && now !== null && docs[di].importance < 3 && !(raw[di] >= impBandMax)) {
+    if (earlyQ) {
+      w = earlyAge !== null && raw[di] >= impBandMax ? 1 + EARLY_AGE_BOOST * earlyAge[di] : 1;
+    } else if (!anchored && now !== null && docs[di].importance < 3 && !(raw[di] >= impBandMax)) {
       w = Math.max(RECENCY_FLOOR, recencyWeight(now - (docs[di].last_accessed_at ?? docs[di].updated_at)));
     }
     const impW = 1 + (docs[di].importance - 1) * 0.25;
-    const stW = anchored ? 1 : statusWeight(docs[di].status);
+    const stW = anchored || earlyQ ? 1 : statusWeight(docs[di].status);
     const titleHit = tokenize(docs[di].title ?? "").some((t) => qTf.has(t));
     out.push({
       _vb: rawVerbatim[di] === null ? void 0 : rawVerbatim[di],
@@ -17314,6 +17358,9 @@ export {
   identsOf,
   timeAnchorOf,
   TIME_ANCHOR_RE,
+  earlyAnchorOf,
+  EARLY_ANCHOR_RE,
+  EARLY_AGE_BOOST,
   weakHitOf,
   weakNoteOf,
   hintWordsOf,
