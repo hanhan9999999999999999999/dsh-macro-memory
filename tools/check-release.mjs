@@ -59,13 +59,64 @@ if (skipTag) skip('本地有 tag', '--skip-tag（CI 的 checkout 不带 tag）')
 else if (localTag === tag) ok('本地有 tag', tag);
 else bad('本地有 tag', `缺 ${tag}（git tag -a ${tag} -m "…"）`);
 
+// 网络查询统一走 api.github.com：本机到 github.com 的 HTTPS 会间歇性超时，
+// 而 `git ls-remote` 与 Release 资产下载都落在 github.com 上——一次抖动就会把
+// 「已经推了 tag / 已经发了 Release」误报成缺失。API 稳定，且 refs 与资产摘要
+// 是同一份事实；404 才是真的没有，超时则明说是查询失败。
+const apiBase = `https://api.github.com/repos/${slug}`;
+const ghHeaders = { 'User-Agent': 'macro-memory-check-release', Accept: 'application/vnd.github+json' };
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function ghJson(url, tries = 4) {
+  let last = null;
+  for (let i = 0; i < tries; i += 1) {
+    try {
+      const res = await fetch(url, { headers: ghHeaders, signal: AbortSignal.timeout(15_000) });
+      if (res.status === 404) {
+        const err = new Error('not found');
+        err.status = 404;
+        throw err;
+      }
+      if (res.ok) return await res.json();
+      last = new Error(`HTTP ${res.status}`);
+      last.status = res.status;
+    } catch (err) {
+      if (err.status === 404) throw err;
+      last = err;
+    }
+    await sleep(600 * (i + 1));
+  }
+  throw last ?? new Error('查询失败');
+}
+
+async function ghText(url, tries = 4) {
+  let last = null;
+  for (let i = 0; i < tries; i += 1) {
+    try {
+      const res = await fetch(url, {
+        headers: { ...ghHeaders, Accept: 'application/octet-stream' },
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (res.ok) return await res.text();
+      last = new Error(`HTTP ${res.status}`);
+    } catch (err) {
+      last = err;
+    }
+    await sleep(600 * (i + 1));
+  }
+  throw last ?? new Error('下载失败');
+}
+
 // L3 远端 tag：本地有、远端没有是最容易漏的一步
 if (skipTag) skip('远端有 tag', '--skip-tag（CI 的 checkout 不带 tag）');
 else if (offline) skip('远端有 tag', '--offline');
 else {
-  const remote = git(`ls-remote --tags origin refs/tags/${tag}`);
-  if (remote.includes(`refs/tags/${tag}`)) ok('远端有 tag', tag);
-  else bad('远端有 tag', `git push origin ${tag}`);
+  try {
+    await ghJson(`${apiBase}/git/ref/tags/${tag}`);
+    ok('远端有 tag', tag);
+  } catch (err) {
+    if (err.status === 404) bad('远端有 tag', `git push origin ${tag}`);
+    else bad('远端有 tag', `查询失败：${err.message}`);
+  }
 }
 
 // L4 formula：版本与四个平台哈希
@@ -80,18 +131,22 @@ if (rbSums.length === 4) ok('formula 四个平台哈希齐', '4/4');
 else bad('formula 四个平台哈希齐', `${rbSums.length}/4`);
 
 // L5 Release 与资产（网络）
-const ghHeaders = { 'User-Agent': 'macro-memory-check-release', Accept: 'application/vnd.github+json' };
 let release = null;
 if (offline) {
   skip('Release 存在且有四份二进制', '--offline');
   skip('Release 的 SHA256SUMS 与 formula 对齐', '--offline');
 } else {
   try {
-    const res = await fetch(`https://api.github.com/repos/${slug}/releases/tags/${tag}`, { headers: ghHeaders });
-    release = res.ok ? await res.json() : null;
-  } catch { release = null; }
-  if (!release) bad('Release 存在且有四份二进制', `没有 ${tag} 的 Release（推了 tag 才会产）`);
-  else {
+    release = await ghJson(`${apiBase}/releases/tags/${tag}`);
+  } catch (err) {
+    release = null;
+    if (err.status !== 404) bad('Release 存在且有四份二进制', `查询失败：${err.message}`);
+  }
+  if (!release) {
+    if (!results.some((r) => r.name === 'Release 存在且有四份二进制' && !r.ok)) {
+      bad('Release 存在且有四份二进制', `没有 ${tag} 的 Release（推了 tag 才会产）`);
+    }
+  } else {
     const names = release.assets.map((a) => a.name);
     const bins = names.filter((n) => /^macro-memory-(linux|mac)-(x64|arm64)$/.test(n));
     if (bins.length === 4 && names.includes('SHA256SUMS.txt')) ok('Release 存在且有四份二进制', `${bins.length} 份 + SHA256SUMS`);
@@ -102,9 +157,22 @@ if (offline) {
 
     if (historical) skip('Release 的 SHA256SUMS 与 formula 对齐', '查的是历史版本（formula 只记当前版本）');
     else if (bins.length === 4 && names.includes('SHA256SUMS.txt')) {
+      // 直接从 API 的资产 digest 取 sha256；不再去 github.com 下载 SHA256SUMS.txt。
+      // 老 Release 若没有 digest，才回退到资产下载（并重试）。
       const sumsAsset = release.assets.find((a) => a.name === 'SHA256SUMS.txt');
-      const text = await (await fetch(sumsAsset.browser_download_url, { headers: ghHeaders })).text();
-      const pairs = [...text.matchAll(/([0-9a-f]{64})\s+(\S+)/g)].map((m) => ({ sha: m[1], file: m[2] }));
+      let pairs = bins.map((file) => {
+        const asset = release.assets.find((a) => a.name === file);
+        const digest = String(asset?.digest ?? '');
+        return { sha: digest.startsWith('sha256:') ? digest.slice(7) : '', file };
+      });
+      if (pairs.some((p) => p.sha === '') && sumsAsset) {
+        try {
+          const text = await ghText(`${apiBase}/releases/assets/${sumsAsset.id}`);
+          pairs = [...text.matchAll(/([0-9a-f]{64})\s+(\S+)/g)].map((m) => ({ sha: m[1], file: m[2] }));
+        } catch {
+          pairs = [];
+        }
+      }
       const missing = pairs.filter((p) => !rbSums.includes(p.sha)).map((p) => p.file);
       if (pairs.length === 4 && missing.length === 0) ok('Release 的 SHA256SUMS 与 formula 对齐', '4/4');
       else bad('Release 的 SHA256SUMS 与 formula 对齐', missing.length ? `formula 里没有：${missing.join(', ')}` : `SHA256SUMS 只有 ${pairs.length} 行`);
