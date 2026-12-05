@@ -8,7 +8,7 @@
 
 ![version](https://img.shields.io/npm/v/macro-memory?color=3BAEF0) ![license](https://img.shields.io/npm/l/macro-memory?color=2BD9C3) ![node](https://img.shields.io/badge/node-%E2%89%A524-0B1B2B) ![mcp](https://img.shields.io/badge/MCP-2025--06--18-3BAEF0) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2BD9C3)
 
-当前版本 **0.43.0**。每一版的改动、读数与回滚记在 [CHANGELOG](docs/CHANGELOG.md)。
+当前版本 **0.43.1**。每一版的改动、读数与回滚记在 [CHANGELOG](docs/CHANGELOG.md)。
 
 ![宏记忆](docs/images/hero.png)
 
@@ -238,7 +238,7 @@ LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分
 
 | 项 | 当前 |
 | --- | --- |
-| 版本 | 0.43.0 |
+| 版本 | 0.43.1 |
 | 自证规模 | **118 支自检 / 6,039 条可执行断言** |
 | 手册 | 1,280 字符 |
 | 工具 schema | 8 个，合计 15,662 B |
@@ -247,7 +247,7 @@ LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分
 | 冷启动 | 3.2 s（真库 2,660 条）；建表 0.4 s；落盘索引默认关（`MEOW_INDEX_DISK=on` 开启） |
 | 每轮固定开销 | 约 0.4K token |
 | 对外检索口径 | 中文 hit@1 0.5069（纯词法）/ 0.5696（含语义召回），全量 1,531 题；英文 0.6500（200 题抽样，含重排） |
-| lib/client.js | 234,497 B，sha256 `89F045D9…` |
+| lib/client.js | 236,973 B，sha256 `9AF17883…` |
 | 存储 | 本地 SQLite（每工作区一份）+ 可重建星图索引 + 自动快照 |
 | 许可 | MIT |
 

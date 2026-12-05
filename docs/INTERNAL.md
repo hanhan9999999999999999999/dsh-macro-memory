@@ -19926,3 +19926,10 @@ C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 **下载触发点为什么放在语言路由之后。** 直觉写法是在 `ensureZhRuntime` 里补一句「模型不在就下」，但那条函数在「模型不在」时**根本不会被调用**：`pickRerankLang` 先用 `modelReady` 判断，不在就返回 `'none'`，`ensureZhRuntime` 连门都进不去。R57 第一版就是这么红的（`calls:0`）。正确的挂点是 `provider` 里语言路由判完、算 `skip` 之前那一支：`lang==='none' && cjkAutoDownload && !allowCjk && !cjkTried && mostlyCjk(prompt)`。**「能力函数里的兜底」不等于「调用路径上的兜底」——判据要打在调用路径上。**
 
 **教训。** 一条支路的可用性 = 代码 × 就绪度 × 发现成本。前两项早就绿了，第三项一直在扣分，而它从来不会出现在 bench 里：bench 里模型是手动备好的，真实用户那里没有这一步。以后每加一个「需要外部资产」的能力，先问的不是「模型准不准」，而是「用户第一次撞见它时，手上有什么」。
+
+
+**0.43.1 补记（设置页量错了宽度）。** 0.43.0 发出去当天，主人发来 DSH 设置弹窗的实拍：内容列只有约 285px，「中文融合权重」被挤成一字一行，40px 输入框孤悬在右侧，左上角三颗窗灯在深色卡片上亮得扎眼。根因不是字段样式，是**窄屏规则量错了对象**：`.mm_body` 的单列规则挂在 `@media (max-width:760px)` 上，它量的是浏览器视口（这台机器 1568px），而设置页在 DSH 里只是一个约 585px 宽的弹窗容器——媒体查询永远不触发，侧栏就永远不折叠。修法是把根节点 `.meowmm_set_page` 声明成容器（`container-name:mm;container-type:inline-size`），再补 `@container mm (max-width:720px)` 与 `(max-width:560px)` 两段：前者侧栏转顶部图标条、主区取消滚动，后者字段行改单列、标签在上、控件换行铺满；原 `@media` 保留兜底。窗灯同步收成 10px / gap 6px / 非 hover 透明度 .62，加 `--mm-tl-line` 内描边，标题栏 hover 与 focus-within 回到 1。
+
+**读数与判据。** `lib/client.js` 234,497 → **236,973 B**（sha256 `9AF17883…`），`check-client-bundle` / `probe-client-ui` ALL PASS、`probe-settings` 34/34、`node --check` 0；`sync-trees --apply` 真机树 2 处、装机树 1 处、阅读树 0，三棵树大小与时间戳逐项一致；`doctor` PASS=169 / FAIL=0 / WARN=0（README 的旧字节数与 sha 已在本版同步）。四态实拍（285/900 宽 × 浅/深）逐张目测：窄屏标签单行、输入框铺满，宽屏 236px 侧栏与两栏行未回归。
+
+**教训。** 组件嵌在别人的弹窗里时，`@media` 量的是**宿主视口**，不是组件自己的宽度；「窄屏样式写了却不生效」先怀疑查询对象，而不是选择器权重。判断方法很便宜：把窗口从 285 拖到 1600，若样式一次都不变，就是查询轴错了。**下次给任何会被嵌进宿主的界面上响应式，先用容器查询，`@media` 只当兜底。**

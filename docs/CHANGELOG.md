@@ -3,6 +3,16 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.43.1 修复** · 设置页在 DSH 的窄弹窗里把中文标签挤成一字一行
+>
+> **一、问题不在字段，在量错了宽度。** 主人实拍：DSH 设置弹窗内容列只有约 285px，`.mm_row` 的 `grid-template-columns:minmax(0,1fr) auto`（`tools/patch-settings-fields.mjs`）把「中文融合权重」压成一字一行，40px 输入框孤悬在右侧。窄屏规则本身是有的，但挂在 `@media (max-width:760px)` 上——它量的是**视口**（屏幕 1568px），不是设置页自己的宽度，所以在 DSH 弹窗里永远不触发。窗灯同时是 12px、满饱和，在深色卡片上过于扎眼。
+>
+> **二、做法：让设置页自己成为容器。** 根节点 `.meowmm_set_page` 加 `container-name:mm;container-type:inline-size`，新增两段 `@container`：`≤720px` 时侧栏转顶部横向图标条、隐藏搜索与头尾、主区取消滚动；`≤560px` 时 `.mm_row` 改单列（标签一行、控件换行铺满），数字框与下拉全部 `width:100%`、数字左对齐，导航文字收成纯图标。原 `@media` 保留兜底。窗灯 `.mm_lights` gap 8→6px、`opacity:.62`，`.mm_tl` 12→10px，加 `--mm-tl-line` 内描边（浅色 `rgba(0,0,0,.12)`、深色 `rgba(255,255,255,.06)`），标题栏 hover / focus-within 回升到 1。
+>
+> **三、读数与判据。** `lib/client.js` 234,497 → **236,973 B**，sha256 `9AF17883E7D9CDFCF108592A326577AD4E613469B409DE31C3501E0FE3E0DDC1`；`check-client-bundle` / `probe-client-ui` ALL PASS、`probe-settings` **34/34**、`node --check` 0。`sync-trees --apply` 真机树 2 处、装机树 1 处、阅读树 0，三棵树运行时库大小与时间戳逐项一致；`doctor` PASS=169 / FAIL=0 / WARN=2（两条都是 README 里 client.js 的旧字节数与 sha，本版已同步）。四态实拍（285/900 宽 × 浅/深）在 `C:\Users\Administrator\AppData\Local\Temp\settings-land\`：窄屏标签单行、控件铺满；宽屏仍是 236px 侧栏 + 两栏行。
+>
+> **四、没做的事。** 没动任何字段文案、`FIELDS` 定义、默认值、三语文案与配置读写路径；没改检索/打分；没在子代理里升版本或发版。改动只在 `tools/patch-settings-fields.mjs` 的 `MACOS_CSS` 与重建后的 `lib/client.js`（+41/−4）。
+
 > **0.43.0 里程碑** · 中文重排不再要求用户自己去 HF 翻目录：一条开关把 280MB 拉下来
 >
 > **一、问题不在排序，在「东西没到用户手里」。** 中文问句是这套系统里唯一没有重排覆盖的场景：英文模型对中文配对不可靠（0.21.0 起中文一律被语言门挡住），多语种 `bge-reranker-base` 才管用——zh 40 题 hit@1 **0.4000→0.4500**、MRR 0.5852→0.6161，zh-sem 更是 0.5625→0.8750（`docs/EVAL-CLAIMS.md`）。但 0.24.9 起这份模型的策略是「不自动下载，用户把目录备好就用」：等于要求每个人自己知道仓库名是 `Xenova/bge-reranker-base`、知道要的是 `onnx/model_quantized.onnx` 与 `tokenizer.json`、还得摆成运行时认的目录形状。绝大多数人不会做这件事，于是这条支路在真实使用里等于不存在。**读数早就有、能力也早就有，缺的只是最后一百米。**
