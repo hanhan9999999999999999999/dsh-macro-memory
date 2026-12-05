@@ -9,7 +9,7 @@
 >
 > **二、做法：在星图出口装同一道闸。** 新增 `vendor/dsh-memory-nebula/lib/host/privacy.js`：`hiddenOf(exec)` 收账本，`isHiddenId()` 同时认完整 id 与 8 位短 id 前缀（星图节点是「短 id-32 位」）。`recall` 过滤命中、种子和同题副本，`alsoCount` 跟着减；实体行只有 label/type/members、没有成员 id，无法证明组里没有 private，所以有 hidden 账本时这一轮不显示实体提示。`bridge` 过滤条目和种子后**用 `renderLine` 重排 text**，不能删了 items 还留着旧正文；`inspect` 对本条 hidden 直接拒绝，可见条目的私有邻居也剔掉；`link` 对 a/b 任一 hidden 拒绝改写。四个 `execute` 都改为 `(args = {}, exec)`，默认不传时逐位不变。
 >
-> **三、判据。** `tools/probe-share.mjs` 新增 S16–S20 五条：短 id 前缀识别、`recall` 的命中/种子/同题副本过滤、`bridge` 删条后正文不留标题、`inspect` 的本条与邻居过滤、以及四条 `execute` 接线的源码形状。修改前 **28 PASS / 4 FAIL**，修改后 **33 PASS / 0 FAIL**；`tools/probe-nebula.mjs` **51/51** 无回归。全量仍是 119 支，断言 **6,058 → 6,063**；工具面、schema、注入字数均未变。
+> **三、判据。** `tools/probe-share.mjs` 新增 S16–S20 五条：短 id 前缀识别、`recall` 的命中/种子/同题副本过滤、`bridge` 删条后正文不留标题、`inspect` 的本条与邻居过滤、以及四条 `execute` 接线的源码形状。修改前 **28 PASS / 4 FAIL**，修改后 **33 PASS / 0 FAIL**；`tools/probe-nebula.mjs` **51/51** 无回归。全量仍是 119 支，断言 **6,058 → 6,063**；整字面量 142,669 B（粗胖线 142,000 → 143,500），schema 合计、单项上界与注入字数均未变。
 >
 > **四、没做的事。** 常驻注入与 `memory_dream` 整理账仍未过滤：前者在 pre-step 阶段没有现成的 `exec.visibility`，后者读的是 `dream_log` 的摘要、项目名和配对短 id，需要另画一层过滤。README 的隐私边界继续如实写明这半截。
 
