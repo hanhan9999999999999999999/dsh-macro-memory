@@ -215,7 +215,7 @@ node bin/macro-memory.mjs doctor
 
 判定：
 
-- `check-all`：121/121、6,193 条、退出码 0；耗时明显超过 1.5 倍要说明原因。
+- `check-all`：121/121、6,202 条、退出码 0；耗时明显超过 1.5 倍要说明原因。
 - `check-market`：`ALL PASS`，最新版本与 `package.json` 一致。
 - `check-release`：版本、tag、四平台产物、formula 哈希、npm dist-tags 全过。
 - `doctor`：全绿，无“两处不一致”。

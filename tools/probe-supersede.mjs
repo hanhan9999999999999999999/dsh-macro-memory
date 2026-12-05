@@ -216,6 +216,110 @@ const searchesOf = (flow) => flow.calls.filter((c) => c.name === 'memory_search'
   check('S12 同一个文件名换了目录照报（同一主语换了地方）', path.text.includes('ffffffff') && path.text.includes('lib/probe-p3.mjs'), 'repeat=0.8')
 }
 
+// ── S21–S29：同主体/同事件闸门（0.51.2）───────────────
+// 版本号、日期、数字满库都是；只凭「两边都有同类硬事实」就判冲突，会把不同对象当成旧结论。
+// 这组用「同主体该报、不同主体不该报、一边没主体仍报」三向对照钉住闸门，宁可漏、不可误杀。
+{
+  const sameVer = await run({
+    config: {},
+    args: { content: '插件版本 0.4.1，判据全绿' },
+    hits: [hit('gggggggg-8', 'fact', '插件版本 0.4.0，判据全绿', 0.62, 0.42)],
+  })
+  check(
+    'S21 同一主体的版本漂移照报（插件 0.4.1 vs 插件 0.4.0）',
+    sameVer.text.includes('gggggggg') && sameVer.text.includes('0.4.0'),
+    'same subject',
+  )
+
+  const diffVer = await run({
+    config: {},
+    args: { content: '插件版本 0.4.1，判据全绿' },
+    hits: [hit('hhhhhhhh-9', 'fact', '宿主版本 0.3.2，判据全绿', 0.62, 0.42)],
+  })
+  check(
+    'S22 不同主体的版本号不报（插件 vs 宿主）',
+    !diffVer.text.includes('hhhhhhhh'),
+    'different subject',
+  )
+
+  const diffNum = await run({
+    config: {},
+    args: { content: 'macOS 上 27 支 suite' },
+    hits: [hit('iiiiiiii-10', 'fact', 'Linux 上 26 支 suite', 0.72, 0.9)],
+  })
+  check(
+    'S23 不同平台的同类数字不报（macOS 27 支 vs Linux 26 支）',
+    !diffNum.text.includes('iiiiiiii'),
+    'different platform',
+  )
+
+  const sameNum = await run({
+    config: {},
+    args: { content: 'macOS 上 27 支 suite' },
+    hits: [hit('jjjjjjjj-11', 'fact', 'macOS 上 26 支 suite', 0.72, 0.9)],
+  })
+  check(
+    'S24 同一平台的同类数字照报（macOS 27 支 vs macOS 26 支）',
+    sameNum.text.includes('jjjjjjjj') && sameNum.text.includes('26'),
+    'same platform',
+  )
+
+  const diffDate = await run({
+    config: {},
+    args: { content: '上线日期 2026-11-23，判据全绿' },
+    hits: [hit('kkkkkkkk-12', 'fact', '回滚日期 2026-11-22，判据全绿', 0.66, 0.42)],
+  })
+  check(
+    'S25 不同事件的日期不报（上线 vs 回滚）',
+    !diffDate.text.includes('kkkkkkkk'),
+    'different event',
+  )
+
+  const sameDate = await run({
+    config: {},
+    args: { content: '插件发布日期 2026-11-23' },
+    hits: [hit('llllllll-13', 'fact', '插件发布日期 2026-11-22', 0.66, 0.42)],
+  })
+  check(
+    'S26 同一主体、同一事件的日期漂移照报（插件发布 11-23 vs 11-22）',
+    sameDate.text.includes('llllllll') && sameDate.text.includes('2026-11-22'),
+    'same event',
+  )
+
+  const oneSide = await run({
+    config: {},
+    args: { content: '当前 0.4.1，判据全绿' },
+    hits: [hit('mmmmmmmm-14', 'fact', '插件版本 0.4.0，判据全绿', 0.62, 0.42)],
+  })
+  check(
+    'S27 一边没主体时仍照报（不知道 ≠ 不同，不能拿缺失当反证）',
+    oneSide.text.includes('mmmmmmmm') && oneSide.text.includes('0.4.0'),
+    'one side unknown',
+  )
+
+  const diffEvent = await run({
+    config: {},
+    args: { content: '插件 0.4.1 发布' },
+    hits: [hit('nnnnnnnn-15', 'fact', '插件 0.4.0 回滚', 0.62, 0.42)],
+  })
+  check(
+    'S28 同一主体的不同事件不报（发布 vs 回滚不是同一句话的更新）',
+    !diffEvent.text.includes('nnnnnnnn'),
+    'different event',
+  )
+
+  const sameEvent = await run({
+    config: {},
+    args: { content: '插件 0.4.1 发布' },
+    hits: [hit('oooooooo-16', 'fact', '插件 0.4.0 发布', 0.62, 0.42)],
+  })
+  check(
+    'S29 同一主体、同一事件的版本漂移照报（插件发布 0.4.1 vs 0.4.0）',
+    sameEvent.text.includes('oooooooo') && sameEvent.text.includes('0.4.0'),
+    'same event',
+  )
+}
+
 // ── S13：apply 的上限 ───────────────
 {
   const many = Array.from({ length: 5 }, (_, i) => hit(`many0000-${i}`, 'fact', `当前 0.4.${i}，判据全绿`, 0.9 - i * 0.05, 0.9))
