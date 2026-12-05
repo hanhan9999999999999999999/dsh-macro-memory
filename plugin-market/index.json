@@ -101,9 +101,9 @@
           "source": {
             "type": "git",
             "url": "https://github.com/hanhan9999999999999999999/dsh-macro-memory",
-            "commit": "c187c8d0f59b5d87b11cc6683053eeaedab50a1a"
+            "commit": "7db94e653adc6ca7756f6dd83cd8b8681906ee1b"
           },
-          "commit": "c187c8d0f59b5d87b11cc6683053eeaedab50a1a"
+          "commit": "7db94e653adc6ca7756f6dd83cd8b8681906ee1b"
         },
         {
           "version": "0.51.2",
