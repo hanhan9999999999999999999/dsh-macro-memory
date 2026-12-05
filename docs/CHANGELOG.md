@@ -3,11 +3,11 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
-> **0.49.1 修复** · npm 暂存版本卡住，重新发布同一份 0.49.0 代码
+> **0.49.1 修复** · 同代码补发：npm 延迟发布后的版本对齐
 >
-> **一、现象不在代码，在 registry。** 0.49.0 的 npm 发布被接进 stage 后没有公开，`npm view` 查不到，`npm stage list` 也查不到对应 stage id；再次发布同一版本报 `409 Cannot publish over previously staged version "0.49.0"`，且撤销该版本被 403 拒绝。这是 npm 当前的已知缺陷，版本号已被占用，无法原地清掉。
+> **一、0.49.0 的 npm 发布比 Release 晚到。** 首次 `npm publish` 返回 stage 处理中，短时间内 `npm view` 与 `npm stage list` 都看不到 0.49.0；同一版本重试得到 `409 Cannot publish over previously staged version "0.49.0"`。几分钟后 registry 完成处理，0.49.0 于 08:42Z 公开。问题不在代码，在发布传播的时序。
 >
-> **二、做法：只换版本号，不改功能。** 0.49.1 与 0.49.0 的源码、探针、二进制构建参数完全相同；升级七个版本锚点、重打四平台二进制与两个 npm 包，让发布链拿到一个未被占用的版本号。0.49.0 的 tag 与 Release 保留作历史，最新安装以 0.49.1 为准。
+> **二、做法：用 0.49.1 把版本链重新对齐。** 0.49.1 与 0.49.0 的源码、探针、二进制构建参数完全相同；只升级七个版本锚点、重打四平台二进制与两个 npm 包，避免 npm latest 与 tag/Release 停在两个版本上。0.49.0 的 tag/Release/npm 保留作历史，最新安装以 0.49.1 为准。
 >
 > **三、判据。** `tools/probe-expiry.mjs` 53 条与全量 **120 支 / 6,131 条**继续 ALL PASS；`bump-version --check`、`check-market`、`check-release` 在 0.49.1 产物齐备后全绿。
 

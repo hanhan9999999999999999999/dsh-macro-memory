@@ -20009,3 +20009,8 @@ C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 **判据与读数。** 新增 `tools/probe-expiry.mjs` 53 条：A1–A18 纯解析/开关、B1–B7 推断正负例、C1–C6 提示文本、D1–D6 旁表/短 id/歧义/清除、E1–E12+E11b 端到端写入→读取→检索→更新→只改 project 不抹到期、F1–F3 融合排序。首跑 10 项失败（中文后 `\b`、D4 探针顺序、E10 全局否定误判、E3/E5/E8/F2/F3 未接线），逐条转绿后 **53 PASS / 0 FAIL**。`verify.mjs` ALL PASS；全量 **120 支 / 6,131 条断言 ALL PASS**；工具 schema 宿主投影后 15,999 B，仍在 16,000 B 上限内（为容纳新参数，`memory_remember` 的公开描述同步收紧，参数语义不变）。
 
 **教训。** 一是**新能力先看存储层有没有位置**：不能为了一个提醒改 vendor 的主表，也不能拿相邻语义的 `memory_validity` 顶替；旁表是「插件自己的账」，坏了不影响主库。二是**到期判断必须区分「陈述日期」与「截止日期」**：前者是历史，后者才是未来约束；推断宁可不认，也不能把发布日期当到期日。三是**提醒与排序分开做**：只改排序会让用户不知道为什么被压后，只加尾注又会让旧承诺占着前排；两处都要说清，但都不许删除。
+
+
+**0.49.1 补记（版本链对齐，无功能改动）。** 0.49.0 的代码、tag、Release 与市场条目都已完成，但 `npm publish` 在把包放进 staging 后有一段时间不可见；同一版本重试会得到 `409 Cannot publish over previously staged version "0.49.0"`，`npm stage list` 为空，`npm unpublish --force` 又因 granular token 的 2FA 限制返回 403。几分钟后 registry 自行完成处理，0.49.0 成为公开版本。为了让 Release、formula、市场索引与两个 npm 包都指向同一个 latest，0.49.1 只改版本号与发布账，不改功能代码：`lib/index.js`、`package.json`、`tools/baselines.json`、README、`docs/EVAL-CLAIMS.md` 与 formula 全部对齐 0.49.1；tag `v0.49.1` 重新构建四平台二进制，formula 用新的 `SHA256SUMS.txt` 重灌四个哈希；市场索引的 `plugins[0]` 与 `versions[0]` 指向提交 `2c6c5909a5b0ddd591ec9c8bfc328221fcd85a8c`；`macro-memory` 与 `dsh-macro-memory` 的 0.49.1 均已发布为 latest，`tools/check-release.mjs` ALL PASS。
+
+**教训。** npm 的发布传播有窗口，不能把刚发布后的 404 当成失败并在同一版本上反复重试；staging 里的版本既不能覆盖也不能撤销时，发一个同代码的补丁版本比和 registry 状态较劲更可靠。版本号必须同时覆盖运行时自报、package、基线、formula、市场索引和 npm 两个包，任何一处落后都会让 `doctor` 或 `check-release` 在发布后才报红。
