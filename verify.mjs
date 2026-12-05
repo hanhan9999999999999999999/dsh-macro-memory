@@ -6533,11 +6533,12 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   // 0.41.0 CE 并集：粗胖线 136,700 → 140,000（`extra` 一路进 provider，实测 138,355）；schema 两条线不动。
   // 0.44.0 as_of：26,900 / 9,500 / 142,000（回溯参数与候选集换行，实测 26,856 / 9,459 / 141,234）。
   // 0.46.0 星图 private 闸：粗胖线 142,000 → 145,500（七个 execute 接 exec 与过滤接线，实测 144,918）。
+  // F13 读时摘要：27,400 / 9,950 / 147,500（abstract + abstracted，实测 27,254 / 9,857 / 146,580）。
   check(
-    '脚本: 体积判据量的是 schema（26,900 + 单项 9,500），整字面量另有粗胖线 145,500',
-    probeSrc.includes('const BUDGET_BYTES = 26900') &&
-      probeSrc.includes('const TOOL_BUDGET = { memory_search: 9500 }') &&
-      probeSrc.includes('const LITERAL_CEIL = 145500') &&
+    '脚本: 体积判据量的是 schema（27,400 + 单项 9,950），整字面量另有粗胖线 147,500',
+    probeSrc.includes('const BUDGET_BYTES = 27400') &&
+      probeSrc.includes('const TOOL_BUDGET = { memory_search: 9950 }') &&
+      probeSrc.includes('const LITERAL_CEIL = 147500') &&
       probeSrc.includes('ok(sum <= BUDGET_BYTES') &&
       probeSrc.includes("'体积：单项 schema ' + name + ' 没有膨胀'"),
   )
@@ -9276,7 +9277,8 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   check(
     '检索自答: render 把已经截好的正文印出来（不再只印「关于：关键词」）',
     meowSrc121.includes('const body = String(h.content ?? "");') &&
-      meowSrc121.includes('if (body.length > 0) lines.push(`  ${body}${h.truncated === true ?'),
+      meowSrc121.includes('const suffix = h.abstracted === true ?') &&
+      meowSrc121.includes('if (body.length > 0) lines.push(`  ${body}${suffix}`);'),
   )
   check(
     '检索自答: 截断要交代（已截断到 N 字 + 指到 memory_read），不标就等于把摘要当全文',
@@ -9291,8 +9293,9 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   check(
     '检索自答: truncated / day 两个新字段都进 schema（additionalProperties:false 下必须显式声明），且都可选',
     meowSrc121.includes('truncated: { type: "boolean"') &&
+      meowSrc121.includes('abstracted: { type: "boolean"') &&
       meowSrc121.includes('day: { type: "string"') &&
-      meowSrc121.includes('...contentMax > 0 && h.content.length > contentMax ? { truncated: true } : {}') &&
+      meowSrc121.includes('...useAbstract && abstractText.length > 0 ? { abstracted: true } : contentMax > 0 && h.content.length > contentMax ? { truncated: true } : {}') &&
       meowSrc121.includes('day: dayOfKeywords(row?.keywords) || stampWhen(row?.updated_at),'),
   )
   check(

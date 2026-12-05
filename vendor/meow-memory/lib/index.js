@@ -10827,6 +10827,11 @@ function searchTool(dir, view) {
         },
         k: { type: "integer", minimum: 1, maximum: 50, default: 10, description: T("memory_search.param.k") },
         content_max: { type: "integer", minimum: 0, maximum: 5e3, default: 300, description: T("memory_search.param.content_max") },
+        abstract: {
+          type: "boolean",
+          default: true,
+          description: "长条目给摘要（标 abstracted）；false=旧截断。"
+        },
         context: { type: "integer", minimum: 0, maximum: 3, default: 0, description: T("memory_search.param.context") },
         min_rel: { type: "number", minimum: 0, maximum: 1, default: 0.3, description: T("memory_search.param.min_rel") },
         dedupe: { type: "boolean", default: true, description: T("memory_search.param.dedupe") },
@@ -10868,6 +10873,7 @@ function searchTool(dir, view) {
                 title: { type: "string" },
                 content: { type: "string" },
                 truncated: { type: "boolean", description: T("memory_search.out.hits.truncated") },
+                abstracted: { type: "boolean", description: "本条是摘要，全文用 memory_read。" },
                 day: { type: "string", description: T("memory_search.out.hits.day") },
                 context: { type: "object", description: T("memory_search.out.hits.context") },
                 keywords: { type: "array", items: { type: "string" }, description: T("memory_search.out.hits.keywords") },
@@ -10955,7 +10961,8 @@ function searchTool(dir, view) {
             if (ln !== null) lines.push(ln);
           }
           const body = String(h.content ?? "");
-          if (body.length > 0) lines.push(`  ${body}${h.truncated === true ? `\uFF08\u5DF2\u622A\u65AD\u5230 ${cm} \u5B57\uFF0C\u5168\u6587\u7528 memory_read\uFF09` : ""}`);
+          const suffix = h.abstracted === true ? "\uFF08\u6458\u8981\uFF0C\u5168\u6587\u7528 memory_read\uFF09" : h.truncated === true ? `\uFF08\u5DF2\u622A\u65AD\u5230 ${cm} \u5B57\uFF0C\u5168\u6587\u7528 memory_read\uFF09` : "";
+          if (body.length > 0) lines.push(`  ${body}${suffix}`);
           if (ctx !== null) for (const it of ctx.after ?? []) {
             const ln = ctxLine("\u2193", it);
             if (ln !== null) lines.push(ln);
@@ -11022,6 +11029,10 @@ function searchTool(dir, view) {
       const cmGiven = parsed.content_max !== void 0 && parsed.content_max !== null && String(parsed.content_max).trim().length > 0;
       const contentMax = cmRaw !== void 0 ? Math.max(0, Math.min(5e3, Math.round(cmRaw))) : 300;
       const cmClamped = cmGiven && (cmRaw === void 0 || cmRaw < 0 || cmRaw > 5e3);
+      // [0.50.0 · F13] 长条目读时摘要：默认开；false 逐位回到旧的截断路径。
+      // 只在 content_max >= 100 且正文 > 400 字时生效——摘要本身有 60–100 字，
+      // 比它更窄的窗口不该被摘要撑破；content_max=0（全文）更不能摘要。
+      const abstractOn = parsed.abstract !== false;
       // [macro-fusion 0.2.86] 相关度下限（详见 searchTool 上方说明）：只展开分数不低于榜首这个比例的条目。
       // [macro-fusion 0.2.168] 0.35 → 0.30：0.35 是在 30 条受控语料上定的，到了真库（545 条）它在难句上
       // 会砍掉正解——13 条换说法问句里 0.35 命中 9 条、0.30 命中 10 条，而回执只多 0.31 条（4.23 → 4.54）；
@@ -11405,12 +11416,16 @@ function searchTool(dir, view) {
           // [macro-memory 0.19.0 · W5 F5] 命中词是渲染期现算的：同一份 write 不落库、不进排序，
           // 换一次查询就重算一次——旧条目也因此立刻能说清「凭什么被取到」，不需要迁移。
           const matchedWords = showHitWords ? hitWordsOf(query, row) : [];
+          // [0.50.0 · F13] 长条目给摘要，短条目逐字不动；摘要不冒充全文，
+          // 所以同一条不同时标 truncated——两者互斥，读的人不会看到「截断的摘要」。
+          const useAbstract = abstractOn && contentMax >= 100 && h.content.length > 400;
+          const abstractText = useAbstract ? indexOneLine(h.content, injectTermsOf(query)) : "";
           const rec = {
             id: h.id,
             level: h.level,
             title: h.title ?? "",
-            content: contentMax > 0 ? h.content.slice(0, contentMax) : h.content,
-            ...contentMax > 0 && h.content.length > contentMax ? { truncated: true } : {},
+            content: useAbstract && abstractText.length > 0 ? abstractText : contentMax > 0 ? h.content.slice(0, contentMax) : h.content,
+            ...useAbstract && abstractText.length > 0 ? { abstracted: true } : contentMax > 0 && h.content.length > contentMax ? { truncated: true } : {},
             day: dayOfKeywords(row?.keywords) || stampWhen(row?.updated_at),
             ...ctxMap !== null && ctxMap.has(String(h.id)) ? { context: ctxMap.get(String(h.id)) } : {},
             keywords: row?.keywords ?? [],
@@ -11467,6 +11482,11 @@ function searchTool(dir, view) {
           return rec;
         })
       };
+      // [0.50.0 · F13] 回执里出现摘要时明说一句，别让读者把 60–100 字当成全文。
+      const abstractedCount = resp.hits.filter((h) => h.abstracted === true).length;
+      if (abstractedCount > 0) {
+        resp.note = [resp.note, `其中 ${abstractedCount} 条长记忆按摘要给出，全文用 memory_read。`].filter((s) => s.length > 0).join("\n");
+      }
       // [macro-memory 0.9.2 · W1] 判定结果只给同模块的人看（探针 / render），不进 JSON 回执：
       // 它是「这一问属于哪一路空手」的记账，不是检索结果的一部分。可枚举会被序列化到
       // 调用方手里，等于给回执加了第四个顶层键——`band` 那次（M18）已经吃过这个教训。

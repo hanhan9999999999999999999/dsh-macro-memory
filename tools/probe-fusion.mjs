@@ -6146,7 +6146,7 @@ check(
   })
   check('SR0 写入一条长正文（带日期关键词）', text(wrote).includes('记忆已写入') || text(wrote).includes('已合并'), text(wrote).split('\n')[0])
 
-  const got = text(await run('memory_search', { query: '词干 归一 tokenize research', k: 3, content_max: 300 }))
+  const got = text(await run('memory_search', { query: '词干 归一 tokenize research', k: 3, content_max: 300, abstract: false }))
   check('SR1 回执带正文（不是只有「关于：关键词」）', got.includes('词干归一是检索的地基'), got.slice(0, 80))
   check('SR2 抬头带日期（keywords 里的 YYYY-MM-DD 落到抬头）', /\[[^\]]+ · 2026-03-14\]/.test(got), got.split('\n').find((l) => l.includes('2026-03-14')) ?? '没找到')
   check('SR3 截断有交代（已截断 + 指到 memory_read）', got.includes('已截断') && got.includes('memory_read'), tailSrc(got))
@@ -6172,7 +6172,7 @@ check(
   const srExec = { agent: { session: { header: { cwd: srWs, id: 'sess-sr' } } } }
   const srRun = (name, args) => T.get(name).execute(args, srExec)
   await srRun('memory_remember', { content: LONG, project: '渲染探针', keywords: ['2026-03-14', '词干'], importance: 2, level: 'lesson' })
-  const srValue = await srRun('memory_search', { query: '词干', k: 3, content_max: 300 })
+  const srValue = await srRun('memory_search', { query: '词干', k: 3, content_max: 300, abstract: false })
   const srHit = srValue.hits[0]
   check('SR5 value 里 content 已按 content_max 截断（300 字）', srHit.content.length === 300, String(srHit.content.length))
   check('SR5 value 里 truncated=true（原文更长）', srHit.truncated === true, String(srHit.truncated))
@@ -6186,8 +6186,8 @@ check(
   }
 
   // 预算旋钮不再是空的：budget 收紧要么真的把正文变短、要么明说没派上用场。
-  const loose = text(await run('memory_search', { query: '词干 归一', k: 10, content_max: 300 }))
-  const tight = text(await run('memory_search', { query: '词干 归一', k: 10, content_max: 300, budget: 260 }))
+  const loose = text(await run('memory_search', { query: '词干 归一', k: 10, content_max: 300, abstract: false }))
+  const tight = text(await run('memory_search', { query: '词干 归一', k: 10, content_max: 300, budget: 260, abstract: false }))
   check('SR6 预算收紧时回执真的变短（content_max 旋钮不再是空的）', tight.length < loose.length || tight.includes('没派上用场'), `${loose.length} → ${tight.length}`)
   check('SR6 砍了什么都写在尾注里', tight.includes('预算') && (tight.includes('content_max') || tight.includes('k ')), tailSrc(tight))
 }

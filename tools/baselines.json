@@ -1,7 +1,7 @@
 {
   "note": "断言数与耗时基线：counts=每支自检脚本的 PASS 条数，ms=上次实测耗时，budgetMs=超时就杀的上限（约 4×ms，最低 30s），实际耗时超过 ms 的 1.5 倍只提醒不判红。故意增减断言、或确认某支本来就该这么慢之后，跑 node tools/check-all.mjs --update-baselines 重记。",
   "generatedBy": "tools/check-all.mjs --update-baselines",
-  "version": "0.49.5",
+  "version": "0.50.0",
   "counts": {
     "verify.mjs": 2037,
     "tools/probe-fusion.mjs": 794,
@@ -64,6 +64,7 @@
     "tools/probe-decl.mjs": 30,
     "tools/probe-floor.mjs": 37,
     "tools/probe-digest.mjs": 36,
+    "tools/probe-abstract.mjs": 10,
     "tools/probe-settings.mjs": 34,
     "tools/probe-rhythm.mjs": 56,
     "tools/probe-injectlog.mjs": 83,
@@ -186,6 +187,7 @@
     "tools/probe-decl.mjs": 232,
     "tools/probe-floor.mjs": 191,
     "tools/probe-digest.mjs": 180,
+    "tools/probe-abstract.mjs": 200,
     "tools/probe-settings.mjs": 174,
     "tools/probe-rhythm.mjs": 191,
     "tools/probe-injectlog.mjs": 155,
@@ -308,6 +310,7 @@
     "tools/probe-decl.mjs": 30000,
     "tools/probe-floor.mjs": 30000,
     "tools/probe-digest.mjs": 30000,
+    "tools/probe-abstract.mjs": 30000,
     "tools/probe-settings.mjs": 30000,
     "tools/probe-rhythm.mjs": 30000,
     "tools/probe-injectlog.mjs": 30000,
