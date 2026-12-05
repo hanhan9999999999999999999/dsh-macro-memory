@@ -803,7 +803,7 @@ check(
   'R9 只是检索这一侧放宽：listSearchable 的口径一个字没动（过了期的不默认进候选）',
   SRC.includes('listSearchable(level)') &&
     /listSearchable\(level\) \{[^}]*status: "active"/.test(SRC) &&
-    SRC.includes('const askIdents = statusDead || statusList.length > 0 || parsed.include_stale === false ? [] : identsOf(query);'),
+    SRC.includes('const askIdents = asOfOn || statusDead || statusList.length > 0 || parsed.include_stale === false ? [] : identsOf(query);'),
   `listSearchable 定义在=${SRC.includes('listSearchable(level)')} 出口在=${SRC.includes('parsed.include_stale === false')}`,
 )
 

@@ -784,7 +784,7 @@ function makeHostCtx() {
   check('动作表: 每行都有名字（call/graph 或 local 分支）', (() => {
     const body = adminSrc.slice(adminSrc.indexOf('export const ACTIONS'), adminSrc.indexOf('function guardIngest'))
     const rows = [...body.matchAll(/^\s{2}(\w+): \{([^}]*)\}/gm)]
-    return rows.length === 13 && rows.every(([, , spec]) => /kind: '(call|graph|local)'/.test(spec))
+    return rows.length === 14 && rows.every(([, , spec]) => /kind: '(call|graph|local)'/.test(spec))
   })())
   // ingest 的运行时守卫还在（schema 收不住必填）
   check('动作表: ingest 仍守 provider/items', adminSrc.includes('action="ingest" 需要 provider') && adminSrc.includes('action="ingest" 需要 items'))
@@ -878,7 +878,7 @@ function makeHostCtx() {
   // 2) 名字只有一份：动作表的 label，八行都要有且两两不同
   const table = adminSrc.slice(adminSrc.indexOf('export const ACTIONS'), adminSrc.indexOf('export const PANEL_SUMMARY'))
   const rowLabels = [...table.matchAll(/label: '([^']+)'/g)].map((m) => m[1])
-  check('口径: 十三个面板名都在动作表里', rowLabels.length === 13 && new Set(rowLabels).size === 13, rowLabels.join('/'))
+  check('口径: 十四个面板名都在动作表里', rowLabels.length === 14 && new Set(rowLabels).size === 14, rowLabels.join('/'))
   // 3) 三种 kind 走同一个 wrap：正文原样、抬头统一
   check('口径: 三种 kind 都过同一个 wrap', /const wrap = \(spec, \{ body, note \}\) => \{[\s\S]{0,400}?return panelText\(spec\.label, body, note\)\n      \}/.test(adminSrc) && (adminSrc.match(/wrap\(spec, /g) ?? []).length === 3)
   check('口径: 手册那行明确豁免（wrap: false + 理由）', /guide: \{ kind: 'local', label: '完整手册'[^}]*wrap: false \}/.test(adminSrc) && adminSrc.includes('唯一豁免'))
@@ -890,7 +890,7 @@ function makeHostCtx() {
   check('口径: 条数默认值只写在表里', /defaultLimit: 200/.test(adminSrc) && /defaultLimit: 20/.test(adminSrc) && !/\? 200 :/.test(adminSrc) && !/\? 20 :/.test(adminSrc))
   check('口径: 默认值读取只有 limitOf 一条路径', /export function limitOf/.test(panelSrc) && /limitOf\(ACTIONS\.(cost|links), args\)/.test(adminSrc))
   // 7) 参数说明与实际读参数的落点对得上（limit 以前漏了 links）
-  check('口径: limit 的说明包含了真正会用它的面板', adminSrc.includes('action=hygiene/cost/dream/links/inject/budget/suspect 的条数'))
+  check('口径: limit 的说明包含了真正会用它的面板', adminSrc.includes('action=hygiene/cost/dream/links/inject/budget/suspect/why 的条数'))
   // 9) 抬头是契约，不是排版：剥抬头的函数只有一份，按行读数据的探针必须用它
   const graphProbe = read(join('tools', 'probe-graph.mjs'))
   check('口径: 按行读正文的探针用 stripHead 剥抬头，不靠猜行号', /export function stripHead/.test(panelSrc) && graphProbe.includes('panelMod.stripHead(') && !/text\(await run\('memory_admin', \{ action: 'stats' \}\)\)\.split/.test(graphProbe))
@@ -898,7 +898,7 @@ function makeHostCtx() {
   check('口径: 成本账本的正文没被抬头顶掉', !costSrc.includes('# macro-memory 成本账本') && costSrc.includes('合计：入参'))
   // 9) 证据 + 文档出处
   const probe = read(join('tools', 'probe-fusion.mjs'))
-  check('口径: 探针实测十二个抬头一致、手册豁免', probe.includes('L1 十二个统计面板的抬头同一个样') && probe.includes('L3 手册不加抬头') && probe.includes('L5 条数上限有口径说明'))
+  check('口径: 探针实测十三个抬头一致、手册豁免', probe.includes('L1 十三个统计面板的抬头同一个样') && probe.includes('L3 手册不加抬头') && probe.includes('L5 条数上限有口径说明'))
   check('口径: README 有出处与 0.2.25', readme.includes('panel.js') && readme.includes('0.2.25'))
   check('口径: DESIGN 记了抬头与豁免', design.includes('抬头') && design.includes('为什么手册不加抬头') && design.includes('wrap: false'))
 }
@@ -3409,7 +3409,7 @@ const neutral = optLines.some((l) => l.includes('cwd: neutralCwd') || /cwd:\s*st
   )
   check(
     'search: 状态值全不认识时一行都不查（不去库里空转一趟再报零命中）',
-    /const rows = statusDead \? \[\] : levels\.flatMap/.test(meow56),
+    /let rows = statusDead \? \[\] : levels\.flatMap/.test(meow56),
     'statusDead',
   )
   check(
@@ -3756,7 +3756,7 @@ const neutral = optLines.some((l) => l.includes('cwd: neutralCwd') || /cwd:\s*st
     'mq: 顺序对（预算收紧 → 分解补充 → 扩散），否则重查会把补充段冲掉',
     searchSrcMq.indexOf('const fit = await fitBudget(') > 0 &&
       searchSrcMq.indexOf('const fit = await fitBudget(') < searchSrcMq.indexOf('main = await augmentByDecompose') &&
-      searchSrcMq.indexOf('main = await augmentByDecompose') < searchSrcMq.indexOf('const wantExpand = args.expand !== false'),
+      searchSrcMq.indexOf('main = await augmentByDecompose') < searchSrcMq.indexOf('const wantExpand = !asOfQuery && args.expand !== false'),
     'order',
   )
   check(
@@ -6531,11 +6531,12 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   //   的 render 分支与抬头说明；schema 合计 25,156 ≤ 25,200 没动，`kind` 枚举仍十类。
   // 0.29.0 K1b：26,700 + 单项 9,400、粗胖线 136,700（`pack` 参数与块字段，实测 26,544 / 9,254 / 135,915）。
   // 0.41.0 CE 并集：粗胖线 136,700 → 140,000（`extra` 一路进 provider，实测 138,355）；schema 两条线不动。
+  // 0.44.0 as_of：26,900 / 9,500 / 142,000（回溯参数与候选集换行，实测 26,856 / 9,459 / 141,234）。
   check(
-    '脚本: 体积判据量的是 schema（26,700 + 单项 9,400），整字面量另有粗胖线 140,000',
-    probeSrc.includes('const BUDGET_BYTES = 26700') &&
-      probeSrc.includes('const TOOL_BUDGET = { memory_search: 9400 }') &&
-      probeSrc.includes('const LITERAL_CEIL = 140000') &&
+    '脚本: 体积判据量的是 schema（26,900 + 单项 9,500），整字面量另有粗胖线 142,000',
+    probeSrc.includes('const BUDGET_BYTES = 26900') &&
+      probeSrc.includes('const TOOL_BUDGET = { memory_search: 9500 }') &&
+      probeSrc.includes('const LITERAL_CEIL = 142000') &&
       probeSrc.includes('ok(sum <= BUDGET_BYTES') &&
       probeSrc.includes("'体积：单项 schema ' + name + ' 没有膨胀'"),
   )
@@ -7832,7 +7833,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
       adminSrc.includes('id 引用要从 r1 起（r0 不存在）') &&
       adminSrc.includes('只认两种写法：「3」/「#3」这种「第几近」编号') &&
       adminSrc.includes('「r128」这种账本引用（每行末尾那个号，新账来了也不挪）') &&
-      adminSrc.includes('"r128" 是账本引用（每行末尾那个号，不挪，回指某一轮用它）'),
+      adminSrc.includes('"r128" 是账本引用'),
   )
   check(
     'dream 引用: 探针进线（probe-ruler L12–L14 验写侧不挪、probe-fusion D40–D42 验面板真念）',
@@ -7937,7 +7938,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
       adminSrc.includes('const until = String(args.until ?? \'\').trim()') &&
       adminSrc.includes('        since,\n        until,') &&
       adminSrc.includes('写 "2026-11-18"') &&
-      auditSrc.includes("'page', 'since', 'until']"),
+      auditSrc.includes("'page', 'since', 'until', 'compare']"),
   )
   check(
     'dream 日期筛: 探针进线（probe-ruler L15–L17 验闭区间与覆盖范围、probe-fusion D43–D45 验面板真念）',
@@ -9934,7 +9935,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     `${sc133(lenFlat, 'L').toFixed(3)} vs ${sc133(lenNew, 'L').toFixed(3)}`,
   )
   check('EY 三条补丁都能单独关掉回退', meowSrc133.includes('opts.coord === false') && meowSrc133.includes('opts.fieldBoost !== false') && meowSrc133.includes('opts.lengthOnBody === false'))
-  check('EY 星图扩散: 默认就扩散，只有 expand:false 才关', searchSrc133.includes('const wantExpand = args.expand !== false') && !searchSrc133.includes('args.expand === true || (args.expand !== false && hits === 0)'))
+  check('EY 星图扩散: 默认就扩散，只有 expand:false 才关（as_of 回溯除外）', searchSrc133.includes('const wantExpand = !asOfQuery && args.expand !== false') && !searchSrc133.includes('args.expand === true || (args.expand !== false && hits === 0)'))
 
   check('EY 反思·闸门: 不再因为「最后一步是 memory_* 」整轮免反思', !meowSrc133.includes('if (lastToolName !== void 0 && lastToolName.startsWith("memory_")) return;') && meowSrc133.includes('if (!sawNonMemory && INC.level === 0) return;'))
   check('EY 反思·闸门: scanTurn 记下「有没有非记忆工具」和用户原话', meowSrc133.includes('let sawNonMemory = false;') && meowSrc133.includes('const userTexts = [];') && meowSrc133.includes('userText: userTexts.join("\\n").slice(-2e3)'))
@@ -11212,7 +11213,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     check(
       'HZ6 历史补录在：问句点了名、而这名字只活在过期条目里时，翻出来（有上限）',
       eng.includes('var HIST_LIFT_MAX = 3;') &&
-        eng.includes('const askIdents = statusDead || statusList.length > 0 || parsed.include_stale === false ? [] : identsOf(query);'),
+        eng.includes('const askIdents = asOfOn || statusDead || statusList.length > 0 || parsed.include_stale === false ? [] : identsOf(query);'),
       `HIST_LIFT_MAX=${eng.includes('var HIST_LIFT_MAX = 3;')} 出口=${eng.includes('parsed.include_stale === false')}`,
     )
     check(

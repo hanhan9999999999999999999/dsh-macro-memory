@@ -832,8 +832,28 @@ var MemoryDb = class {
       if (matches.length === 0) return false;
       targetId = matches[0].id;
     }
+    const priorRaw = this.p(`SELECT * FROM ${level} WHERE id = ?`).get(targetId);
+    const prior = priorRaw ? this.fromRow(level, priorRaw) : null;
     const res = this.p(`UPDATE ${level} SET ${sets.join(", ")} WHERE id = ?`).run(...args, targetId);
-    if (res.changes > 0) this.__mutRev += 1;
+    if (res.changes > 0) {
+      this.__mutRev += 1;
+      // [0.44.0 · 时间有效版本] 只记语义字段的变化：hit_count / last_accessed_at 每检索一次就动，
+      // 把它们算进去会让版本账变成访问日志，as_of 取到的“当时版本”全是噪声。
+      try {
+        if (prior) {
+          const next = { ...prior };
+          for (const key of VALIDITY_SEMANTIC) {
+            if (patch[key] !== void 0) next[key] = patch[key];
+          }
+          const changed = VALIDITY_SEMANTIC.some(
+            (key) => JSON.stringify(prior[key] ?? null) !== JSON.stringify(next[key] ?? null),
+          );
+          if (changed) saveValidityChange(this, prior, next);
+        }
+      } catch {
+        // 版本账是保险，不是写入前置条件：记不上也绝不能让这次更新失败。
+      }
+    }
     return res.changes > 0;
   }
   list(level, opts = {}) {
@@ -9768,7 +9788,10 @@ function filterSearchable(rows, opts) {
     if (opts.project && opts.project.length > 0 && !opts.project.some((p) => projectCovers(r.project, p))) return false;
     const statuses = opts.status?.filter((s) => s !== "all") ?? [];
     if (statuses.length > 0 && !statuses.includes(r.status)) return false;
-    if (opts.days && Date.now() - r.created_at > opts.days * 864e5) return false;
+    // [0.44.0 · as_of] 「最近 N 天」的参照点也要跟着回到当时；否则回溯 query 会被今天的
+    // “最近 7 天”整段砍掉，读起来成了「那时候没有这条」。
+    const now = Number.isFinite(opts.now) ? opts.now : Date.now();
+    if (opts.days && now - r.created_at > opts.days * 864e5) return false;
     // [macro-memory 0.9.0] 别人的 private：一行都不进候选池，也就不会被 top-k 占位。
     if (isHidden(opts.hidden, r.id)) return false;
     return true;
@@ -10127,6 +10150,145 @@ function saveRevisionRow(db, row) {
   const kept = db.p(`SELECT COUNT(*) AS n FROM ${REVISION_TABLE} WHERE memory_id = ?`).get(want);
   return Number(kept?.n ?? 0);
 }
+// [0.44.0 · 时间有效版本] 旁表：只记「这条记忆在某段时间里是什么样」。
+// 不挂在七层主表上、不复制所有条目：只有**语义字段真的改过**才落一行 baseline + 一行新版；
+// 没改过的条目由 validityHistory() 用当前行合成一条虚拟首版（valid_from=created_at）。
+// 这样老库不需要迁移，10,000 条的库也不会因为发一次版就翻倍；代价是「改之前」的版本
+// 只有第一次改动时才补出来，而它用的正是改动前那一行，正文不会丢。
+const VALIDITY_TABLE = "memory_validity";
+const VALIDITY_FIELDS = [
+  "id", "level", "title", "content", "keywords", "project", "subcategory", "goal",
+  "status", "importance", "corrected", "source_session", "hit_count",
+  "created_at", "updated_at", "last_accessed_at",
+];
+const VALIDITY_SEMANTIC = [
+  "content", "title", "status", "importance", "keywords", "project",
+  "subcategory", "goal", "corrected",
+];
+function validityDocOf(row) {
+  const doc = {};
+  for (const key of VALIDITY_FIELDS) {
+    if (row?.[key] !== void 0) doc[key] = row[key];
+  }
+  return JSON.stringify(doc);
+}
+function validityTableThere(db) {
+  try {
+    return Boolean(db.p(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`).get(VALIDITY_TABLE)?.name);
+  } catch {
+    return false;
+  }
+}
+function ensureValidityTable(db) {
+  if (db.__validityReady === true) return;
+  db.p(`CREATE TABLE IF NOT EXISTS ${VALIDITY_TABLE} (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  memory_id TEXT NOT NULL,
+  level TEXT,
+  valid_from INTEGER NOT NULL,
+  valid_until INTEGER,
+  doc TEXT NOT NULL,
+  reason TEXT,
+  saved_at INTEGER NOT NULL
+)`).run();
+  db.p(`CREATE INDEX IF NOT EXISTS ${VALIDITY_TABLE}_memory_from ON ${VALIDITY_TABLE}(memory_id, valid_from DESC, id DESC)`).run();
+  try {
+    Object.defineProperty(db, "__validityReady", { value: true, enumerable: false, configurable: true, writable: true });
+  } catch {
+    db.__validityReady = true;
+  }
+}
+function validityMemoryRow(db, id) {
+  const want = String(id ?? "").trim();
+  if (want === "") return null;
+  for (const level of LEVELS) {
+    const raw = db.p(`SELECT * FROM ${level} WHERE id = ?`).get(want);
+    if (raw) return { row: db.fromRow(level, raw), level };
+  }
+  return null;
+}
+function validityRowsOf(db, id, ensure = true) {
+  const want = String(id ?? "").trim();
+  if (want === "") return [];
+  if (!ensure && !validityTableThere(db)) return [];
+  if (ensure) ensureValidityTable(db);
+  const rows = db.p(`SELECT * FROM ${VALIDITY_TABLE} WHERE memory_id = ? ORDER BY valid_from ASC, id ASC`).all(want);
+  return rows.map((one) => {
+    let doc = {};
+    try {
+      doc = JSON.parse(String(one.doc ?? "{}"));
+    } catch {
+      doc = {};
+    }
+    return {
+      ...doc,
+      id: String(doc.id ?? want),
+      level: String(doc.level ?? one.level ?? ""),
+      valid_from: Number(one.valid_from) || 0,
+      valid_until: one.valid_until === null || one.valid_until === void 0 ? null : Number(one.valid_until) || 0,
+      virtual: false,
+      reason: String(one.reason ?? ""),
+    };
+  });
+}
+/** 全部版本区间（旧→新）。没有版本账的条目返回一条虚拟首版，不写库。 */
+function validityHistory(db, id, opts = {}) {
+  const ensure = opts.ensure !== false;
+  const rows = validityRowsOf(db, id, ensure);
+  if (rows.length > 0) return rows;
+  if (opts.virtual === false) return [];
+  const found = validityMemoryRow(db, id);
+  if (!found) return [];
+  const row = found.row;
+  return [{
+    ...row,
+    level: String(row.level ?? found.level),
+    valid_from: Number(row.created_at) || 0,
+    valid_until: null,
+    virtual: true,
+    reason: "created",
+  }];
+}
+/** 某一时刻生效的那一版；老库按 created_at 回答，有版本账就按区间取。 */
+function validityAt(db, id, at, opts = {}) {
+  const when = Number(at);
+  if (!Number.isFinite(when)) return null;
+  const ensure = opts.ensure !== false;
+  const rows = validityRowsOf(db, id, ensure);
+  if (rows.length > 0) {
+    const hit = [...rows].reverse().find((one) => one.valid_from <= when && (one.valid_until === null || one.valid_until > when));
+    return hit ?? null;
+  }
+  if (!ensure && !validityTableThere(db)) {
+    const found = validityMemoryRow(db, id);
+    if (!found || Number(found.row.created_at) > when) return null;
+    return { ...found.row, level: String(found.row.level ?? found.level), valid_from: Number(found.row.created_at) || 0, valid_until: null, virtual: true };
+  }
+  const found = validityMemoryRow(db, id);
+  if (!found || Number(found.row.created_at) > when) return null;
+  return { ...found.row, level: String(found.row.level ?? found.level), valid_from: Number(found.row.created_at) || 0, valid_until: null, virtual: true };
+}
+/** 一次语义改动：第一次改动补 baseline（改动前那一行），闭合旧版，再开新版。 */
+function saveValidityChange(db, prior, next, now = Date.now()) {
+  if (!prior || !next) return false;
+  const want = String(prior.id ?? "").trim();
+  if (want === "") return false;
+  ensureValidityTable(db);
+  const existing = db.p(`SELECT id FROM ${VALIDITY_TABLE} WHERE memory_id = ? LIMIT 1`).get(want);
+  if (!existing) {
+    const from = Math.min(Number(prior.created_at) || now, now);
+    db.p(
+      `INSERT INTO ${VALIDITY_TABLE} (memory_id, level, valid_from, valid_until, doc, reason, saved_at) VALUES (?,?,?,?,?,?,?)`,
+    ).run(want, String(prior.level ?? ""), from, now, validityDocOf(prior), "baseline", now);
+  } else {
+    db.p(`UPDATE ${VALIDITY_TABLE} SET valid_until = ? WHERE memory_id = ? AND valid_until IS NULL`).run(now, want);
+  }
+  db.p(
+    `INSERT INTO ${VALIDITY_TABLE} (memory_id, level, valid_from, valid_until, doc, reason, saved_at) VALUES (?,?,?,?,?,?,?)`,
+  ).run(want, String(next.level ?? prior.level ?? ""), now, null, validityDocOf(next), "update", now);
+  return true;
+}
+
 function applyMerge(db, level, merged, asked) {
   const kwOld = Array.isArray(merged.keywords) ? merged.keywords : [];
   const kwUnion = [];
@@ -10525,6 +10687,10 @@ function searchTool(dir, view) {
         project: { type: "string", description: T("memory_search.param.project") },
         status: { type: "string", description: T("memory_search.param.status") },
         days: { type: "integer", minimum: 1, maximum: 3650, description: T("memory_search.param.days") },
+        as_of: {
+          type: "string",
+          description: "回溯某一刻：只返回当时生效的版本。写 YYYY-MM-DD（本机时区整天）或 ISO 时间；不传＝现在。",
+        },
         k: { type: "integer", minimum: 1, maximum: 50, default: 10, description: T("memory_search.param.k") },
         content_max: { type: "integer", minimum: 0, maximum: 5e3, default: 300, description: T("memory_search.param.content_max") },
         context: { type: "integer", minimum: 0, maximum: 3, default: 0, description: T("memory_search.param.context") },
@@ -10696,6 +10862,24 @@ function searchTool(dir, view) {
       const daysRaw = coerceNumber(parsed.days);
       const daysGiven = parsed.days !== void 0 && parsed.days !== null && String(parsed.days).trim().length > 0;
       const days = daysRaw !== void 0 && daysRaw > 0 ? daysRaw : null;
+      // [0.44.0 · 时间有效版本] as_of：回到某一刻看「那时生效的是哪一版」。
+      // 只接受能解析成时间的字符串；纯日期按本机时区当天 23:59:59.999 收口，
+      // 这样「as_of=2026-01-01」包含 1 月 1 日当天写下的条目。
+      const asOfGiven = typeof parsed.as_of === "string" && parsed.as_of.trim().length > 0;
+      let asOfMs = null;
+      if (asOfGiven) {
+        const raw = parsed.as_of.trim();
+        const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+        if (day) {
+          asOfMs = new Date(Number(day[1]), Number(day[2]) - 1, Number(day[3]), 23, 59, 59, 999).getTime();
+        } else {
+          asOfMs = Date.parse(raw);
+        }
+        if (!Number.isFinite(asOfMs)) {
+          throw new Error(`memory_search: as_of 读不出时间「${raw}」——写 YYYY-MM-DD，或带时区的 ISO 时间（例：2026-01-01T09:30:00+08:00）。`);
+        }
+      }
+      const asOfOn = asOfMs !== null;
       const kRaw = coerceNumber(parsed.k);
       const kGiven = parsed.k !== void 0 && parsed.k !== null && String(parsed.k).trim().length > 0;
       const k = kRaw !== void 0 ? Math.max(1, Math.min(50, Math.round(kRaw))) : 10;
@@ -10735,12 +10919,30 @@ function searchTool(dir, view) {
       const kNote = kClamped ? `k 给的是「${String(parsed.k)}」，超出 1–50，这次按 ${k} 条处理。` : "";
       const cmNote = cmClamped ? `content_max 给的是「${String(parsed.content_max)}」，超出 0–5000，这次按 ${contentMax} 处理。` : "";
       const relClampNote = relClamped ? `min_rel 给的是「${String(parsed.min_rel)}」，不在 0–1 里，这次按 ${minRel} 处理。` : "";
-      const rows = statusDead ? [] : levels.flatMap((lv) => {
+      let rows = statusDead ? [] : levels.flatMap((lv) => {
+        if (asOfOn) return db.list(lv); // 历史查询不能只看“现在活着”的：当时活着、现在归档的也要能回溯。
         if (statusList.includes("all")) return db.list(lv);
         if (statusList.length === 1 && statusList[0] !== "active") return db.list(lv, { status: statusList[0] });
         if (statusList.length > 1) return db.list(lv);
         return db.listSearchable(lv);
       });
+      if (asOfOn) {
+        // 先按时间换行，再进打分：排序看到的是“当时那版”的正文与关键词，
+        // 而不是拿今天的正文算分、再在出口处换字。
+        // 默认口径与现在一致：只看当时 active 的；显式 status=all 才连当时的 archived/stale 一起看。
+        const wanted = statusList.includes("all") ? null : (status ?? ["active"]);
+        rows = rows.flatMap((r) => {
+          let old = null;
+          try {
+            old = validityAt(db, r.id, asOfMs, { ensure: false });
+          } catch {
+            old = null;
+          }
+          if (!old) return [];
+          if (wanted !== null && wanted.length > 0 && !wanted.includes(old.status)) return [];
+          return [old];
+        });
+      }
       // [macro-fusion 0.6.35] 文档对象不再是每问现造一只：内容没变就复用上一只（`stableDocFor`），
       // 整表逐引用没变就把上一只数组还回去（`stableDocs`，在下方 `filtered.map` 处包一层）。
       // 字段与顺序与老 `docFor` 一字不差——判分口径一位不动，动的只是「哪一只对象」。
@@ -10751,7 +10953,9 @@ function searchTool(dir, view) {
       // 放宽只发生在「用户点名要它」这一种问句上。
       // 挑哪几条不能再按库里的顺序取前两条（0.2.147 就是这样把正解挤到第 3）：先在过期子集里
       // 用同一套打分器排一遍，只取排在最前的 HIST_LIFT_MAX 条。
-      const askIdents = statusDead || statusList.length > 0 || parsed.include_stale === false ? [] : identsOf(query);
+      // as_of 下不要“历史翻捞”：我们已经按时间取到了当时那版，再从今天翻出一堆
+      // 现在才过期的条目，会把两个时间点混进同一张榜。
+      const askIdents = asOfOn || statusDead || statusList.length > 0 || parsed.include_stale === false ? [] : identsOf(query);
       let histAdded = 0;
       const histIds = [];
       if (askIdents.length > 0) {
@@ -10780,7 +10984,15 @@ function searchTool(dir, view) {
           }
         }
       }
-      const filtered = filterSearchable(rows, { project, status, days, hidden: hiddenOf(exec) });
+      const filtered = filterSearchable(rows, {
+        project,
+        // 历史行的 status 是“当时的状态”，已经在上面的 wanted 里筛过；这里不要再拿它跟
+        // 今天请求的 status 比一次。
+        status: asOfOn ? null : status,
+        days,
+        now: asOfOn ? asOfMs : void 0,
+        hidden: hiddenOf(exec),
+      });
       const byId = new Map(filtered.map((r) => [r.id, r]));
       // [macro-fusion 0.6.36] 一趟做完「行 → 文档对象 → 就地换格 → 盖签名版本章」（`stableDocsOf`）：
       // 不再有 `filtered.map(docFor)` 那只中间数组，也不再让 `indexSignature` 回头逐条比字段。
@@ -11042,7 +11254,10 @@ function searchTool(dir, view) {
         sessOf.set(String(r.id), r.source_session ?? null);
       }
       const shownHits = packOn ? packHits(reordered, docs, { window: CONTEXT_WIN, mode: 'anchor', keyOf: (id) => sessOf.get(id) }) : reordered;
-      const note = [plain, guardNote, gateNote, weakNote, levelNote, scopeNote, statusNote, daysNote, kNote, cmNote, relNote, rescueNote, bandNote, liftNote, histNote, relClampNote, dedupeNote, statusDownNote, stripNote].filter((s) => s.length > 0).join("\n");
+      const asOfNote = asOfOn
+        ? `as_of=${new Date(asOfMs).toISOString()}：下面是这个时刻生效的版本（不是现在的库）。之后被改过、被取代的内容不会出现在这里；要看完整版本链用 memory_admin(action="why", id="…")。`
+        : "";
+      const note = [plain, guardNote, gateNote, weakNote, levelNote, scopeNote, statusNote, daysNote, kNote, cmNote, relNote, rescueNote, bandNote, liftNote, histNote, relClampNote, dedupeNote, statusDownNote, stripNote, asOfNote].filter((s) => s.length > 0).join("\n");
       const resp = {
         note,
         hits: shownHits.map((h) => {
@@ -16767,6 +16982,11 @@ export {
   saveRevisionRow,
   REVISION_TABLE,
   REVISION_KEEP,
+  // [0.44.0 · 时间有效版本] 旁表读口对宏层 / 探针开放；写入只经 MemoryDb.update 的钩子。
+  ensureValidityTable,
+  validityHistory,
+  validityAt,
+  VALIDITY_TABLE,
   PLUGIN_SOURCE,
   PROJECT_SUBCATEGORIES,
   verdictOf,

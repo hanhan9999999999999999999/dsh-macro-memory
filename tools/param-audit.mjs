@@ -136,7 +136,9 @@ const EXTRA = {
   // （vendor 的 dream 读口原来只有 limit/offset/project），登记在这里才算「有出处」。
   // [0.27.0 · W2-6] apply：snapshot 面板的「真挪」开关——vendor 的 admin 根本没有「库外占地」
   // 这件事（sessions/ 与 snapshots/ 都在插件侧），默认 dry-run 只列清单，登记在这里才算「有出处」。
-  'memory_admin': ['action', 'target', 'limit', 'kind', 'hubs', 'verbose', 'apply', 'provider', 'items', 'page', 'since', 'until'],
+  // [0.44.0 · why] compare：来源解释里的「和谁比」——vendor 的 admin 原来没有这个动作，
+  // 同题冲突的对照对象由融合层自己挑，登记在这里才算「有出处」。
+  'memory_admin': ['action', 'target', 'limit', 'kind', 'hubs', 'verbose', 'apply', 'provider', 'items', 'page', 'since', 'until', 'compare'],
   // [macro-fusion 0.2.117] supersedes：写新的同时把被顶掉的旧条目降格并留取代句，是统一工具自己加的能力
   // （vendor 的 remember 只做重复合并，没有「取代」这个概念），登记在这里才算「有出处」。
   'memory_remember': ['links', 'supersedes'],
