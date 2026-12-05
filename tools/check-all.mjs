@@ -54,6 +54,7 @@ const STEPS = [
   ['tools/probe-hitwords.mjs', 'W5 · F5 命中词：每条回执说得清「凭什么取到它」——词都来自问句且真长在这条记忆上、最长匹配不留「署脚」这类二元组碎片、最多 6 个不重复、对不上就不印、关掉开关（hitWords:false）字段与那行一起消失且命中顺序一条不变'],
   ['tools/probe-evidence.mjs', 'W5 · F14 证据计数：命中行尾的 ` · 证据 N` 是真从星图取回来的度数——孤立印 0、连上一条两头都变 1 且与 memory_link(path) 对得上、一次检索只批量问星图一次（不问每条一发、上限 40）、关掉开关（evidenceCount:false）走热更新重建后整行消失且逐字节与名次都不变、查不到时不印而不是印 0'],
   ['tools/probe-slots.mjs', 'W5 · F1 写入端四槽位：切得出来才落库、落的是宏层自己的 memory_slots（vendor 的 fact 表没被加列）、写入回执与 memory_read 印同一行格式、短句「天是蓝的」整条进 body 一个字不加、删掉那一行就读不出（存量不迁移的实证）、同条重写是替换不是堆两行、短 id 前缀读得回而撞车不猜、neighbors=0 与给 budget 时槽位行都还在'],
+  ['tools/probe-expiry.mjs', 'W6 · F9 新鲜度过期：显式 expires_hint 与只认截止语义的推断、历史日期不误判（0.48.0 的发布日期不是到期日）、宏层旁表 memory_expiry（vendor 表没加列）、读侧只提醒不删除、检索尾部点名过期条、融合榜把过期条压后但不移出、memory_update 改到期/清除到期且只改 project 不抹到期、expiry:false 时开关可关'],
   ['tools/probe-host.mjs', '真 cordis + 真 ToolsService + 真 SystemPrompt'],
   ['tools/probe-redact.mjs', '出口脱敏 L1（PLAN-SECURITY §4.2）：14 条规则 + 三档 + 幂等 + 语料零误报 + 名单与 CONTENT_TOOLS 静态同步（R35 防「新增工具忘了登记」静默绕过）'],
   ['tools/probe-client-ui.mjs', '浏览器侧四类 UI 向 slots 注册'],

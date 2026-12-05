@@ -19996,3 +19996,16 @@ C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 **没做的事。** 这仍不是权限系统：hidden 来自宿主/工作区的归属账本，认不出 agent 时注入按旧行为放行（fail-open），不承诺防住能直接读 SQLite 文件的进程；`nebula_stats` 的全图节点/连接/工作区/会话总数仍是整图口径（含 private），回执已写明。过滤只保证「不主动带出」，不改变存储层的边界。
 
 **教训。** 一是**宿主入口不止一个**：工具调用有 `exec`，pre-step 只有 `agent`，把闸装在工具出口就等于默认另一条路不存在；跨层能力要由宿主显式注入，不能让 vendor 猜。二是**过滤分页数据时必须连计数一起改**：只过滤 `rows` 不改 `total` / `rank` / 项目分布，条数本身就变成侧信道。三是**「看不见」要分两种**：`missing: "hidden"` 和 `no-row` 对用户是两条不同的信息，前者是边界，后者是账本没有；含糊成一句「没找到」会把边界说成缺失。
+
+
+**0.49.0 补记（新鲜度过期，F9）。** 主库只有 `active` / `stale` / `archived`，没有时间维度的「这条写到什么时候为止」。「月底前交报表」过了月底仍按原权重参与检索，读的人分不清旧承诺和现状；硬删或自动归档又会把历史账一起抹掉。设计上不碰 vendor 表：`COMMON_COLS` 没有 expires/meta，`memory_validity` 是版本有效期（baseline/update 区间），不能拿来当到期时间。
+
+**做法：旁表 + 只提醒。** 新增 `lib/macro/expiry.js` 与 `memory_expiry(memory_id PK, expires_at, hint, source, saved_at)`，仿 `lib/macro/slots.js` 的 `readyDb` / `saveSlots` / `readSlots` 写法，用 `Meow.getDb(workspace, dir)` 打开同一个库，`ON CONFLICT(memory_id) DO UPDATE` 覆盖。`parseExpiryHint` 认 ISO / 中文年月日 / 今天 / 明天 / N 天后 / 下周 / 月底 / 年底 / 英文 by / in N days / end of month 等；`inferExpiry` 只有在 `DEADLINE_CUE`（截止、到期、deadline、due、前完成…）或 `RELATIVE_CUE + ACTION_CUE` 同时出现时才推断，历史陈述里的日期（「0.48.0 在 2026-12-05 发布」）不当到期日。显式 `none` 清旁表；`readExpiry` 支持短 id 前缀，多条返回 `ambiguous`，与 `not-found` / `no-db` / `read-failed` 分开。`memory_remember` / `memory_update` 的 schema 增 `expires_hint`，但 `payload` 不传给 vendor；写入成功后才落旁表。`memory_update` 只在显式给了 `expires_hint` 或正文真的改了时动旁表，只改 `status` / `project` 不抹已有到期。
+
+**读侧与检索只做减法。** `memory_read` 在 extras 末尾加 `⏳ 这条写着 YYYY-MM-DD 到期（还有 N 天，仅提醒）`，过期则说「已过期 N 天，仅提醒，未删除」；`memory_search` 在结果尾部点名最多三条过期命中，并说明「仍在结果里，只是排到后面；没有删除」。`fuseRanked` 先按 `expired` 稳定分组，再按原 RRF 名次排，`fusedText` 给命中行加 `· ⏳ 已过期`。不删除、不改 `status`、不把过期条从结果拿掉。
+
+**开关与边界。** 设置页新增 `expiry`（默认开），`MACRO_DEFAULTS` / `MACRO_KEYS` / `Config` 三处都注册；关掉后不读旁表、不写旁表、不加尾注，回执逐字退回 0.48。到期是提醒不是权限，也不是自动清理；库文件仍可被直接读取，过期条仍可 `memory_read` 到全文。
+
+**判据与读数。** 新增 `tools/probe-expiry.mjs` 53 条：A1–A18 纯解析/开关、B1–B7 推断正负例、C1–C6 提示文本、D1–D6 旁表/短 id/歧义/清除、E1–E12+E11b 端到端写入→读取→检索→更新→只改 project 不抹到期、F1–F3 融合排序。首跑 10 项失败（中文后 `\b`、D4 探针顺序、E10 全局否定误判、E3/E5/E8/F2/F3 未接线），逐条转绿后 **53 PASS / 0 FAIL**。`verify.mjs` ALL PASS；全量 **120 支 / 6,131 条断言 ALL PASS**；工具 schema 宿主投影后 15,999 B，仍在 16,000 B 上限内（为容纳新参数，`memory_remember` 的公开描述同步收紧，参数语义不变）。
+
+**教训。** 一是**新能力先看存储层有没有位置**：不能为了一个提醒改 vendor 的主表，也不能拿相邻语义的 `memory_validity` 顶替；旁表是「插件自己的账」，坏了不影响主库。二是**到期判断必须区分「陈述日期」与「截止日期」**：前者是历史，后者才是未来约束；推断宁可不认，也不能把发布日期当到期日。三是**提醒与排序分开做**：只改排序会让用户不知道为什么被压后，只加尾注又会让旧承诺占着前排；两处都要说清，但都不许删除。

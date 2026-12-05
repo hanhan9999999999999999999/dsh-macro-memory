@@ -3647,7 +3647,7 @@ const neutral = optLines.some((l) => l.includes('cwd: neutralCwd') || /cwd:\s*st
   check(
     'search: 老的「不认识就当 local」写法一行都不剩（注释里提一句可以，代码里不行）',
     !/^\s*const mode = String\(args\.mode/m.test(searchSrc) &&
-      /(?:async function runSearch\(flow, args, exec, flags = \{\}, budget = \{ value: null, note: '' \}(?:, mqConfig = \{\})?(?:, shorten = null)?(?:, topicCtx = null)?\)[\s\S]{0,400}?async function runSearchCore\(flow, args, exec, flags = \{\}, budget = \{ value: null, note: '' \}(?:, mqConfig = \{\})?(?:, shorten = null)?\))/.test(searchSrc),
+      /(?:async function runSearch\(flow, args, exec, flags = \{\}, budget = \{ value: null, note: '' \}(?:, mqConfig = \{\})?(?:, shorten = null)?(?:, topicCtx = null)?\)[\s\S]{0,400}?async function runSearchCore\(flow, args, exec, flags = \{\}, budget = \{ value: null, note: '' \}(?:, mqConfig = \{\})?(?:, shorten = null)?(?:, meowDir = null)?\))/.test(searchSrc),
     'legacy',
   )
   check(
@@ -4021,7 +4021,7 @@ const neutral = optLines.some((l) => l.includes('cwd: neutralCwd') || /cwd:\s*st
   )
   check(
     'hy: 巩固抬头排在链与出处之前（读者先要知道「这是历史材料」，再看它从哪来）',
-    /const extras = \[consolidatedNote\(main\.value\?\.content\), prov, chain, slot\]\.filter\(Boolean\)\.join\('\\n'\)/.test(readSrcHy),
+    /const extras = \[consolidatedNote\(main\.value\?\.content\), prov, chain, slot, expiry\]\.filter\(Boolean\)\.join\('\\n'\)/.test(readSrcHy),
     'banner-order',
   )
 }
@@ -9058,7 +9058,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   )
   check(
     '取代: 参数审计认这个参数（不给白名单就等于默默拒绝，调用方永远不知道它被丢了）',
-    auditSrc117.includes("'memory_remember': ['links', 'supersedes']"),
+    auditSrc117.includes("'memory_remember': ['links', 'supersedes', 'expires_hint']"),
   )
   check(
     '取代: 归一先去非字符串 / 空串 / 重复，再截 5 条，超出的原样报回（不许静默截断）',
@@ -9204,7 +9204,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   )
   check(
     '融合: 接在 expand 分支上，并且排在预算分支之前（融合榜是整份回执，不能先按分段花完预算再合）',
-    searchSrc118.includes('const fusedHead = await fusedPart({ localValue: main.value, graphText: spread.text, spreadLimit, budget, flags, shorten, flow, exec, config: mqConfig })') &&
+    searchSrc118.includes('const fusedHead = await fusedPart({ localValue: main.value, graphText: spread.text, spreadLimit, budget, flags, shorten, flow, exec, config: mqConfig, expiredIds: flags.expiredIds })') &&
       searchSrc118.includes('if (fusedHead !== null) return fusedHead') &&
       searchSrc118.indexOf('await fusedPart(') < searchSrc118.indexOf('const spreadFit = await fitPath(flow, exec, {'),
   )
@@ -10292,11 +10292,11 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     'FD 源码: 链要在改之前读（memory_update 换正文会连取代句一起换掉）',
     updSrc.indexOf('const chain = successionNote(') < updSrc.indexOf("const main = await flow.call('memory_update'"),
   )
-  check('FD 源码: 读也要带链，而且并进正文（预算按含链的长度算）', readSrc.includes("const extras = [consolidatedNote(main.value?.content), prov, chain, slot].filter(Boolean).join('\\n')") && readSrc.includes('said = `${said}\\n\\n${extras}`') && readSrc.indexOf('said = `${said}') < readSrc.indexOf('const bodyEst = estTokens(said)'))
+  check('FD 源码: 读也要带链，而且并进正文（预算按含链的长度算）', readSrc.includes("const extras = [consolidatedNote(main.value?.content), prov, chain, slot, expiry].filter(Boolean).join('\\n')") && readSrc.includes('said = `${said}\\n\\n${extras}`') && readSrc.indexOf('said = `${said}') < readSrc.indexOf('const bodyEst = estTokens(said)'))
   // [0.2.157] 回执从三条变四条：留底那句插在正文说明之后、链接与链之前。
   // [0.38.0] 第五条：入库检测那句（secretLine）——它必须和另外四条一起出，不能吞掉任何一条。
-  check('FD 源码: 回执五条一起出（正文说明 / 留底 / 星图链接 / 链 / 入库检测），不许只留一条', updSrc.includes("return [said, revNote, linked, chain, secretLine].filter((one) => typeof one === 'string' && one.length > 0).join('\\n\\n')"))
-  check('FD 源码: meowDir 真的从装配处传下来（不是写死 .dsh-meow）', toolsSrc.includes('createUpdate({ flow, meowDir })') && toolsSrc.includes('createRead({ flow, meowDir })'))
+  check('FD 源码: 回执六条一起出（正文说明 / 留底 / 星图链接 / 链 / 入库检测 / 到期），不许只留一条', updSrc.includes("return [said, revNote, linked, chain, secretLine, expiryLine].filter((one) => typeof one === 'string' && one.length > 0).join('\\n\\n')"))
+  check('FD 源码: meowDir 真的从装配处传下来（不是写死 .dsh-meow）', toolsSrc.includes('createUpdate({ flow, config, meowDir })') && toolsSrc.includes('createRead({ flow, config, meowDir })'))
   check(
     'FD 源码: 链是读出来的，不是维护出来的（不建表、不加列、不建索引）',
     !/ALTER TABLE|CREATE INDEX|CREATE TABLE/i.test(chainSrc),

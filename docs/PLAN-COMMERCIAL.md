@@ -277,6 +277,8 @@ macro-memory export --to=<file>       # 导出成 JSONL（见 §3）
 | **W2** | CLI 四门（snapshot list/now/diff/restore-dry-run）+ 启动自检四条 | **0.16.0** | ✅ **已完成**：四种假现场各自报对（`probe-snapshot-cli` 全绿） | 纯加命令，删掉即回 |
 | **W3** | 空手判定（先测后改，默认关）+ LoCoMo cat5 读数 | **0.17.0** | ✅ **已完成**：cat5 空手率达到「零字面重叠题」占比的 80% 以上、正题 **不许更差**（`probe-empty-guard` 两把回滚开关各钉一遍） | 开关 `emptyGuard` |
 | **W4** | 导出/导入 round-trip + 删除彻底性 + 敏感扫描 + claims-matrix | **0.18.0** | ✅ **已完成**：导出→回导 **差异 0 字节**（`tools/probe-export.mjs` 31/31，含 CLI 面）、删除三判据全绿（`tools/probe-delete.mjs` 15/15：三路检索零返回 / 建图跳过 / `path` 说「已归档不等于删除」）、真库 2,417 条敏感 **0 处**、`claims` 全绿（`docs/CLAIMS-MATRIX.md`）、`check-all` **90/90**（5,129 条断言） | 纯加工具，`git revert` 即回 |
+| **W5** | F1 写入端结构化 + F2 时间锚 + F3 邻居打包 + F4 否定 + F5 命中词 + F13 摘要层 + F14 证据计数 | 0.12.0 起逐项落地 | 🟡 **部分完成**：F1（`memory_slots` + `probe-slots`）、F3（`context`/`pack`）、F4（融合榜「含否定」）、F5（命中词）、F14（证据计数）已落地并有探针；F2、F13 仍未做 | 已落地的各有开关（`slotify`/`neighborPack`/`negationBoost`/`hitWords`/`evidenceCount`） |
+| **W6** | F6 `--why` + F8 冲突检测 + F9 过期 + F10 使用统计 + F11 `--project-only` + F12 留字段 + F15 预计算页 | 0.13.0 起逐项落地 | 🟡 **部分完成**：F6（`why.js`）、F8（写入端 `supersedeAdvice`）、F9（0.49.0，`memory_expiry` 旁表 + `expires_hint` + 读侧/检索提醒）、F10（`memory_admin` 账本）、F12（`mem_owner`）已落地；F11、F15 未做 | F9 开关 `expiry`；其余已落地项各有独立开关或只读命令 |
 | **W7** | **注入层索引化 + dream 精简**（F16–F19，见 §12.7）：注入层 ≤200 行 / 25 KB 的超限改索引 + dream 后「条目数不涨、字数不涨」的裁剪判据 + 二次 pass 补洞（死链改指）+ 写入端 salience 自检文案 | 0.14.0 | 注入长度硬判据（`probe-inject-index`）；dream 前后 `docs.length` 与总字数**都不涨**；死链清单从 N 降到 0 且改动可追；`probe-compat` 全绿 | 逐条开关 `injectIndexCap` / `dreamRefine` / `relinkPass` / `salienceHint` |
 | **W8** | **主题页 wiki-lite**（F20）：星图上按「同实体 + 同 project + 共现 ≥2」自动聚页，检索先页后条（页只做导航，不改排序核心） | 0.15.0 | 主题页覆盖率与「有页时 top-20 命中变化 ≤0.005」；页数与链接数的**膨胀比 ≤ 1.0**（学 Anthropic 那个 1.77 倍的反例）；`probe-compat` 全绿 | 开关 `topicPages` 默认关 |
 
@@ -397,7 +399,7 @@ macro-memory export --to=<file>       # 导出成 JSONL（见 §3）
 | **F6** | **反向验证入口** | 没有「这条为什么被取出来」的命令，用户无法调试自己的写入习惯 | `macro-memory search --why=<id>` 打单条的命中词与打分分项；比诊断包轻，天天可用 | 低 | W6 |
 | **F7** | **收束语** | 回执平铺 20 条，没有「要不要继续看」的判断 | 末尾一句「共 20 条，强档 3、弱档 12」；与 W3 空手判定同一批，但更柔和 | 低 | W3（搭车） |
 | **F8** | **冲突检测** | 同一事实两处矛盾（「项目在 D 盘」vs「项目在 C 盘」）两条都返回，用户自己判 | 写入时检测：同 project + 词汇高度重叠 + 结论词不同 → 标 `conflict` 并提示。**写入端收益大于检索端** | 中 | W6 |
-| **F9** | **新鲜度过期** | `status: active/stale/archived` 有，但**没有时间维度过期**：「今天下午要做 X」明天还同权重 | 加 `expires_hint`：**不硬删**，只在排序时往后压 | 低 | W6 |
+| **F9** | **新鲜度过期** ✅ | `status: active/stale/archived` 有，但**没有时间维度过期**：「今天下午要做 X」明天还同权重 | 加 `expires_hint`：**不硬删**，只在排序时往后压；0.49.0 已落 `memory_expiry` 旁表（vendor 不加列）、读侧与检索尾部只提醒、融合榜压后 | 低 | W6 · **0.49.0** |
 | **F10** | **使用统计闭环** | `memory_admin cost/inject/budget` 只报开销，没做「写多收少」闭环 | 出「从没被读过的条目」「从没命中过的关键词」两张清单，反哺写入端 | 低 | W6 |
 | **F11** | **跨项目硬隔离** | `project` 只是标签，检索全局；问「这项目怎么定的」可能捞出别的项目同名决策 | `--project-only` 硬隔离开关，**默认关** | 低 | W6 |
 | **F12** | **共享记忆留字段** | 没有「谁的记忆」概念；将来多人共用会迁移困难 | 现阶段**只留数据结构字段**（`owner` 可空），不做任何逻辑 | 极低 | W6 |

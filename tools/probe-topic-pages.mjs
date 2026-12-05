@@ -129,8 +129,8 @@ check('P7a search.js 引入了 topicpages', /from '\.\.\/topicpages\.js'/.test(s
 // 导航段现在接在 runSearch 那一层（薄壳的三行不许动，verify 有判据钉着），
 // 所以「先页后条」的判据要看 runSearch 壳里的拼法：nav 在前、text 在后。
 check(
-  'P7b 导航段拼在条目**之前**（先页后条）',
-  /const nav = topicNavFor\([\s\S]{0,200}?return nav === '' \? text : `\$\{nav\}\\n\\n\$\{text\}`/.test(searchSrc),
+  'P7b 导航段拼在条目**之前**（先页后条），过期尾注接在最后',
+  /const nav = topicNavFor\([\s\S]{0,200}?const head = nav === '' \? text : `\$\{nav\}\\n\\n\$\{text\}`[\s\S]{0,80}?return withExpiryFooter\(head, flags\)/.test(searchSrc),
 )
 check('P7c 聚页失败一律静默（try/catch 返空串）', /function topicNavFor[\s\S]{0,900}catch \{\s*return ''\s*\}/.test(searchSrc))
 // 判据必须是函数体里的**顺序**，不是文件里的位置：变异把两行对调，文本位置一个字节都不动。
