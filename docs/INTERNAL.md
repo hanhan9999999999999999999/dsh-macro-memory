@@ -20208,6 +20208,16 @@ C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 
 **验收。** `probe-stats-cli` 17/17；`baselines` 加 `counts 17 / ms 54000 / budgetMs 330000`；`check-all` STEPS 接进这一支；全量账本 **130 支 / 6,443 条**。文档同步：`CHANGELOG` 第十条、`ARCHITECTURE` §8 入口串与「stats 数的是库、星图另有面板」、`GLOSSARY` 子命令串、`README` CLI 段与三处断言数、`EVAL-CLAIMS` 健康基线。改动前文件备份在 `D:\备份\20261206-213108-stats-honest-cli`。
 
+## 0.53.5 补记九：读不到，不是读到了
+
+**病。** `cmdRead` 把 `memory_read` 的回执原样打印后就 `close()`，没有看 `readAnswerKind()`；`cmdProject` 同样没有看 `projectAnswerKind()`。于是 `read does-not-exist` 正文说「这个工作区里一条都没有」，退出码却是 0；`project no-such-project` 正文说「这个名字在库里一条都对不上」，也退 0。终端里人能看到字，脚本只能看到码——「id 写错」被当成「读到了」，「项目名写错」被当成「项目是空的」。0.53.1 已经把 `update` / `forget` 的零写入绑成退 2，这两条只读出口漏在合同外。
+
+**改法。** `bin/macro-memory.mjs` 从 `lib/macro/contract.js` 一并引入 `readAnswerKind` 与 `projectAnswerKind`。`cmdRead` 在 `close()` 后按 `res.refused === true || readAnswerKind(res.text) !== 'ok'` 退 2：`notFound`（一条都没有）、`ambiguous`（短 id 撞车）、`noReply`（读取没有回执）都算没读到；真正读到才退 0。`cmdProject` 只在 `res.refused === true || projectAnswerKind(res.text) === 'nameNotFound'` 时退 2；`project *`、`otherLayers`（项目层空但别层有）、`empty`（真没有）都是正常结论，仍退 0。`--json` 走同一条出口：JSON 结构不动，退出码变硬。缺 id / 缺项目名仍是用法错退 1。
+
+**为什么不是「所有空结果都退 2」。** `search` 没有命中是合法结论；`project` 的 `empty` 也是合法结论——它们回答的是「库里没有」，不是「你问错了」。只有 `nameNotFound` / `notFound` / `ambiguous` / `noReply` 这种「这次没读到」才是运行错。把正常空结果也打成 2，会让脚本把「确实没有」当成故障，反而逼用户忽略退出码。
+
+**判据。** 新增 `tools/probe-cli-exit.mjs` **13 条**，每例独立 `mkdtemp` 的 `DSH_HOME` + 工作区并在 `finally` 删。覆盖：`read` 找不到退 2 且原话还在；`read --json` 同样退 2 且仍是合法 JSON；`project` 查无此名退 2、`--json` 同样；`project *` 仍退 0；`update` / `forget` 找不到仍退 2（防只修 read 又漏掉）；`read` / `project` 缺参数仍退 1。单跑 **13/13**，实测约 2.9 s；`baselines` 加 `counts 13 / ms 3000 / budgetMs 180000`，`check-all` STEPS 接进这一支；全量账本 **134 支 / 6,544 条**。改动前文件备份在 `D:\备份\20261207-044842-cli-exit-codes`。
+
 ## 0.53.4 补记八：找命令不该先翻整页地图
 
 **病。** 未知命令原先走 `switch` 的 `default`：打一行「没有这个命令：serch」，再把 `HELP` 整页 118 行（108 行正文）倒出来。用户真正需要的最近命令（`search`）没被点名，错误行也被冲走。`search --help` 更直接：`main()` 在取命令之前就判 `args.help`，于是任何子命令带 `--help` 都打印总帮助；想查一个选项只能自己在四段选项表里找。另有三处实现早就有的开关没进帮助：`serve --install-agent/--uninstall-agent`、`ui --open`，以及 `--dry-run` 的适用范围。

@@ -34,7 +34,7 @@ import { fileURLToPath } from 'node:url'
 // 平台相关的动作（打开浏览器、mac 提醒）都从这一处问，不在命令里直接读宿主
 import { browserOpenSpec, isMac } from '../lib/macro/platform.js'
 // 回执认字与库里同一份判据：`这次没改：…` 必须退非 0，否则脚本以为改成了（0.53.1）
-import { updateAnswerKind } from '../lib/macro/contract.js'
+import { projectAnswerKind, readAnswerKind, updateAnswerKind } from '../lib/macro/contract.js'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const PKG_ROOT = path.resolve(HERE, '..')
@@ -777,6 +777,8 @@ async function cmdRead(args) {
   const res = await eng.call('memory_read', { id, neighbors, budget }, { cwd: cwdOf(args), agentId: 'cli' })
   out(args.json === true ? JSON.stringify(res) : wrap(res.text))
   await eng.close()
+  // 「一条都没有 / 短 id 撞车 / 没有回执」都是没读到：脚本不能把退出码 0 当成读到了。
+  process.exit(res.refused === true || readAnswerKind(res.text) !== 'ok' ? 2 : 0)
 }
 
 /**
@@ -905,6 +907,8 @@ async function cmdProject(args) {
   const res = await eng.call('memory_project', payload, { cwd: cwdOf(args), agentId: 'cli' })
   out(args.json === true ? JSON.stringify(res) : wrap(res.text))
   await eng.close()
+  // 名字一条都对不上是查错名字，不是「这个项目没有记忆」：退 2，让脚本能分开。
+  process.exit(res.refused === true || projectAnswerKind(res.text) === 'nameNotFound' ? 2 : 0)
 }
 
 async function cmdInjection(args) {

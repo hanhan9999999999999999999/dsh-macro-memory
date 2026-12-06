@@ -3,6 +3,18 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.53.5 里程碑** · 读不到，就不该退 0
+>
+> **一、病在「人看见了错误，脚本却看见成功」。** `macro-memory read <id>` 找不到时正文已经说「这个工作区里一条都没有」，退出码却仍是 **0**；`project <名字>` 名字一条都对不上时同样退 0。终端里人能读懂，脚本只能看退出码——于是「id 写错」被当成「读到了」，「项目名写错」被当成「项目是空的」。0.53.1 已经把 `update` / `forget` 的零写入绑成退 2，读路径的合同却漏在外面。
+>
+> **二、修法：把已有的判据接到出口。** `bin/macro-memory.mjs` 引入 `readAnswerKind()` 与 `projectAnswerKind()`：`read` 的 `notFound` / `ambiguous` / `noReply`（以及引擎 `refused`）一律退 **2**，只有真正读到才退 0；`project` 只在 `nameNotFound`（名字一条都对不上）或 `refused` 时退 **2**，`project *`、`otherLayers`、`empty` 这些正常结论仍退 0。`--json` 走同一条出口，机器读的 JSON 不变、退出码变硬。缺 id / 缺项目名仍是用法错，退 **1**，不和运行错混在一起。
+>
+> **三、判据。** 新增 `tools/probe-cli-exit.mjs` **13 条**：`read` 找不到退 2 且原话还在；`--json` 同样退 2 且仍是合法 JSON；`project` 查无此名退 2、`--json` 同样；`project *` 仍退 0；`update` / `forget` 找不到仍退 2（防只修 read 又漏掉）；`read` / `project` 缺参数仍退 1。每例独立 `mkdtemp` 的 `DSH_HOME` + 工作区，跑完即删。全量账本 **134 支 / 6,544 断言**（0.53.4 时是 133 支 / 6,531 条）。
+>
+> **四、影响面。** 只动 `read` / `project` 两条 CLI 出口的退出码与 import；引擎、检索、写入、整理、星图、JSON 结构一个字节没改，没有 schema 迁移，没有新依赖。以前靠退出码 0 把「没读到」当成功的脚本会开始收到 2——这是有意的行为变化；合法读取与项目索引不受影响。
+>
+> **五、README。** CLI 那节补一句：`read` 找不到、`project` 名字对不上都退 2；`update` / `forget` 的零写入口径不变。
+
 > **0.53.4 里程碑** · 找命令不用再翻整页帮助
 >
 > **一、病在「问错了路，却被塞回一张地图」。** 用户把 `search` 拼成 `serch`，CLI 先打一行「没有这个命令」，紧接着把 **118 行总帮助**（108 行正文）整页倒出来——真正的错误被冲走，想找的命令也没被点名。想看单个命令怎么用同样没有出路：`macro-memory search --help` 仍然打印总帮助，用户只能自己在「search 选项」「update / forget 选项」「其他选项」之间找。另有三处早就实现的开关没进帮助：`serve --install-agent` / `--uninstall-agent`、`ui --open`，以及 `--dry-run` 的适用范围。

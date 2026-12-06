@@ -455,7 +455,7 @@ mcp init trust remember update forget search read project injection ambient refr
 uninstall migrate serve attach detach share ui snapshot export import doctor stats
 ```
 
-退出码：`0` 成功，`1` 用法错，`2` 运行错——**「一个字都没写」也算运行错**（`这次没改：…`、`找不到这条记忆`、这个工作区没库可改都退 2），**不认识的参数同样退 2**（点名原参数、给最近似的写法、不执行命令），**不认识的命令退 1**（`没有这个命令：serch（是想写 search 吗？）`，不再倒整页帮助）；脚本化调用时只看退出码，不要解析自然语言输出。
+退出码：`0` 成功，`1` 用法错，`2` 运行错——**「一个字都没写」也算运行错**（`这次没改：…`、`找不到这条记忆`、这个工作区没库可改都退 2），**读不到也算运行错**（`read` 的 `notFound / ambiguous / noReply`、`project` 的 `nameNotFound` 都退 2；`project *` 与正常空项目仍退 0），**不认识的参数同样退 2**（点名原参数、给最近似的写法、不执行命令），**不认识的命令退 1**（`没有这个命令：serch（是想写 search 吗？）`，不再倒整页帮助）；脚本化调用时只看退出码，不要解析自然语言输出。
 
 命令帮助与总帮助同源：`COMMAND_NAMES` 是 24 个真命令的名单，`COMMAND_USAGE` 给每个命令一行用法，`COMMAND_SECTIONS` 指定该带哪几段选项；`helpSection()` 从 `HELP` 里按标题整段取，`commandHelp()` 拼成「用法 + 相关选项 + 通用参数 + 看全部命令」，不复制第二份选项表。`<命令> --help`（`search --help`）与 `--help <命令>` 都只给该命令，42 行而不是 118 行（108 行正文）；没有命令位才打完整 `HELP`。未知命令由 `reportUnknownCommand()` 点名，`nearestCommand()` 在名单里按两行编辑距离找最近的（差 ≤2 才建议），再指一句 `macro-memory --help`；命令拼错 + `--help` 也按未知命令退 1。
 

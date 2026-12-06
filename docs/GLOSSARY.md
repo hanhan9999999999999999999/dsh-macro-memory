@@ -274,7 +274,7 @@ Model Context Protocol。本项目手写 stdio 实现，支持 2025-06-18 / 2025
 
 ### CLI
 
-`bin/macro-memory.mjs`，子命令包括 `mcp/init/trust/remember/update/forget/search/read/project/injection/ambient/refresh/uninstall/migrate/serve/attach/detach/share/ui/snapshot/export/import/doctor/stats`。退出码 0 成功、1 用法错、2 运行错（含「这次没改」「找不到这条记忆」这类零写入，也含不认识的参数）。`update` 改一条（整段换 / `--patch "旧句=>新句"` / 追加 / 退回上一版 / 状态与归属），`forget` 只作废不删除（`--stale` 是「完结」）；`stats` 分两节给库账（三态条数 / 七层 / 项目 / 库文件大小）与星图，图空不等于库空，且只读不建库。参数手误不再静默：不存在的长参数（含 `--k=v`）与单横线参数退 2、点名并给最近似的写法，也不会吞掉后面的命令；`--` 之后以 `-` 开头的内容照旧当值。数字参数缺值、非数字、非整数、越界一律退 1 并给范围，不回落默认值；`remember` 的 `--project` 与 `--keywords` 为必填。命令本身拼错退 1，点名并给最近的命令（`serch` → `search`），不再把整页帮助倒出来；`<命令> --help` 只看该命令的用法与相关选项，`--help` 才给完整总帮助。
+`bin/macro-memory.mjs`，子命令包括 `mcp/init/trust/remember/update/forget/search/read/project/injection/ambient/refresh/uninstall/migrate/serve/attach/detach/share/ui/snapshot/export/import/doctor/stats`。退出码 0 成功、1 用法错、2 运行错（含「这次没改」「找不到这条记忆」这类零写入，`read` 的没读到 / 短 id 撞车，`project` 的查无此名，也含不认识的参数）。`update` 改一条（整段换 / `--patch "旧句=>新句"` / 追加 / 退回上一版 / 状态与归属），`forget` 只作废不删除（`--stale` 是「完结」）；`stats` 分两节给库账（三态条数 / 七层 / 项目 / 库文件大小）与星图，图空不等于库空，且只读不建库。参数手误不再静默：不存在的长参数（含 `--k=v`）与单横线参数退 2、点名并给最近似的写法，也不会吞掉后面的命令；`--` 之后以 `-` 开头的内容照旧当值。数字参数缺值、非数字、非整数、越界一律退 1 并给范围，不回落默认值；`remember` 的 `--project` 与 `--keywords` 为必填。命令本身拼错退 1，点名并给最近的命令（`serch` → `search`），不再把整页帮助倒出来；`<命令> --help` 只看该命令的用法与相关选项，`--help` 才给完整总帮助。
 
 ### 面板（UI）
 
