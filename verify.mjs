@@ -5044,7 +5044,7 @@ const neutral = optLines.some((l) => l.includes('cwd: neutralCwd') || /cwd:\s*st
     'fb: 两条退路（星图缺席 / 图是空的）都置了 flag，尾注才有依据',
     searchSrc66.split('flags.graphFellBack = true').length - 1 === 2 &&
       searchSrc66.split('flags.graphAbsentNoLocal = true').length - 1 === 2 &&
-      searchSrc66.includes("const LOCAL_ONLY_PARAMS = ['level', 'project', 'status', 'days', 'content_max', 'context', 'explain']"),
+      searchSrc66.includes("const LOCAL_ONLY_PARAMS = ['level', 'project', 'status', 'days', 'docScope', 'content_max', 'context', 'explain']"),
     'defs/search.js',
   )
   const criteria66 = await import(pathToFileURL(join(root, 'tools', 'criteria.mjs')).href)
@@ -9950,8 +9950,8 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   )
   check('EY 三条补丁都能单独关掉回退', meowSrc133.includes('opts.coord === false') && meowSrc133.includes('opts.fieldBoost !== false') && meowSrc133.includes('opts.lengthOnBody === false'))
   check(
-    'EY 星图扩散: 默认就扩散，只有 expand:false 或 as_of 回溯才关；本地过滤交给节点核对',
-    searchSrc133.includes('const wantExpand = !asOfQuery && args.expand !== false') &&
+    'EY 星图扩散: 默认就扩散，只有 expand:false、as_of 回溯或 docScope 单篇才关；本地过滤交给节点核对',
+    searchSrc133.includes('const wantExpand = !asOfQuery && !docScopeOn && args.expand !== false') &&
       searchSrc133.includes('filterGraphNodes(rawNodes, { filters, rows: loaded.rows })') &&
       !searchSrc133.includes('args.expand === true || (args.expand !== false && hits === 0)'),
   )

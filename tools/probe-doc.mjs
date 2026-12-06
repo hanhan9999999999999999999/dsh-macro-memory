@@ -175,6 +175,24 @@ ok(docB.every((r) => r.docId === 'doc-b' && r.docTitle === 'Alpha Doc'), 'D2 第
   await searchTool.execute({ docScope: 'doc-a', expand: false }, exec)
   ok(searchPayload?.docScope === 'doc-a', 'D8 createSearch 把 docScope 透传给引擎')
   ok(searchTool.parameters.properties.docScope && !(searchTool.parameters.required ?? []).includes('query'), 'D8 createSearch 声明 docScope，且 query 不再硬必填')
+  let spreadCalls = 0
+  const scopedTool = S.createSearch({
+    flow: {
+      async call(name) {
+        if (name === 'memory_search') return { text: '命中 1 条', value: { hits: [{ id: 'x', content: '文档内的海豚条目' }] } }
+        return { text: '', value: {} }
+      },
+      async tryCall(name) {
+        if (name === 'nebula_recall') spreadCalls += 1
+        return { entry: true, text: '星图节点', value: { nodes: [{ id: 'outside', content: '篇外条目' }] } }
+      },
+      async flushLinks() {},
+    },
+    config: {},
+    meowDir: () => DIR,
+  })
+  const scopedText = String(await scopedTool.execute({ docScope: 'doc-a', query: '海豚' }, exec))
+  ok(spreadCalls === 0 && scopedText.includes('docScope 只读这一篇'), 'D8 docScope 带 query 时不调用星图扩散，并说明只读这一篇')
 }
 
 // D9 项目文档视图：按 doc 聚合、带标题/条数/最近日期/整篇出口。

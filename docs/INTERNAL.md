@@ -1,6 +1,6 @@
 # 宏观记忆调控插件（dsh-macro-memory）
 
-> **历史账本（0.2.0 起）**：本文是逐轮开发记录，开头描述的仍是 0.2.0 融合态（17 工具、949 字符注入）。当前版本已是 0.51.6，工具面 8 个、L0 手册 1,277 字符，另有邻域注入、摘要命中、单写者 serve 等后加能力。本文只用于查“当时为什么这么改”，不要当现状读。
+> **历史账本（0.2.0 起）**：本文是逐轮开发记录，开头描述的仍是 0.2.0 融合态（17 工具、949 字符注入）。当前版本已是 0.51.7，工具面 8 个、L0 手册 1,277 字符，另有邻域注入、摘要命中、单写者 serve 等后加能力。本文只用于查“当时为什么这么改”，不要当现状读。
 >
 > 当前事实以 [`ARCHITECTURE.md`](ARCHITECTURE.md)、[`DEVELOPMENT.md`](DEVELOPMENT.md)、[`TESTING.md`](TESTING.md)、[`OPERATIONS.md`](OPERATIONS.md) 为准；取舍看 [`DECISIONS.md`](DECISIONS.md)。
 
@@ -20100,3 +20100,6 @@ C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 判据新增 `probe-locomo-bench` C15/C15b/C16/C17，**41 条 ALL PASS**；变异 M61（丢 `extra`）与 M62（`exit 3` 改 `exit 0`）均 RED-OK。没有改检索/重排运行时代码、没有 schema 迁移、没有新增运行时依赖；产品默认行为与 0.51.5 逐位相同。全量 **123 支 / 6,244 条**、`doctor` 全绿；装机树与真机树同步到 0.51.6。改动前的将被覆盖文件备份在 `D:\备份\20261206-1046-0.51.6-trees`。
 
 **发版收口（2026-12-06）。** tag `v0.51.6` 指向 `8691609b6b60b003bbb978a720ff8263860f017f`（tag 对象 `fe14e2d7e5abdcd9bc5723e09df1a4a41cd9e074`）；Release `470850251` 含四平台二进制与 `SHA256SUMS.txt`。Actions 的 `publish` 因 environment `npm` 没有 `NPM_TOKEN` 跳过 npm（按设计正常退出，日志会说「这次不发 npm」）；本机 npm 已登录 `wdl114514`，用 `node tools/build-dual.mjs --apply --pack --out D:\Temp\macro-memory-dual-0516` 重打同一 tag 的包，再手动 `npm publish` 两个 `.tgz`。registry 传播有几分钟延迟，期间单版本与 dist-tags 都会先报 404；用 `?cb=<时间戳>` 绕缓存确认单版本已 200，最终两个 `latest` 都是 0.51.6。formula 用 Release 的 `SHA256SUMS.txt` 经 `gen-formula --apply` 灌入四哈希后单独提交。市场索引的 0.51.6 条目钉在 `9be6c03b40bd731b693065a07bc53b0fa58ba7d1`（该 commit 的 `package.json` 就是 0.51.6）。全量 `check-all` 123/123、6,244 条、311.1s、exit 0；`check-release` ALL PASS。
+
+**0.51.7 修复（docScope 是单篇硬边界，星图扩散不再越界）。** `memory_search` 带 `docScope` 且带 query 时，本地检索已经按 `doc_id` / `doc_title` 收窄，但融合层仍会发起星图扩散，篇外节点可能被重新融进结果；`LOCAL_ONLY_PARAMS` 也漏了 `docScope`，graph/bridge 模式会把本地过滤参数误报成未参与。做法是 `lib/macro/defs/search.js` 在 `docScopeOn` 时关闭 `wantExpand`（显式 `expand:false` 与 `as_of` 仍各自关扩散），回执追加「docScope 只读这一篇：这次没做星图扩散。要看跨篇关联，去掉 docScope 再查。」；`LOCAL_ONLY_PARAMS` 加上 `docScope`，`verify.mjs` 两处旧断言同步。
+判据是 `tools/probe-doc.mjs` D8 用宏层 mock 钉住 `nebula_recall` 调用 0 次与单篇提示句，probe-doc 33 → **34**；`verify.mjs` **2,037 条 ALL PASS**，`probe-fusion` 794、`probe-toolsize` 5、`probe-monotone` 9、`probe-words` 20 均 ALL PASS。全量验收在 profile 同步前为 120/123：`probe-load` 因装机树仍是 0.51.6、`check-market` 因索引仍钉 0.51.6、`doctor` 因内部日志未提 0.51.7；两棵树已同步到 0.51.7，待重跑全量。改动前的 4 个文件备份在 `D:\备份\20261206-1139-docscope-boundary`，同步前的两棵树备份在 `D:\备份\20261206-1151-profile-sync-0.51.7`。

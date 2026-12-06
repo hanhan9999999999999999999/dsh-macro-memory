@@ -3,6 +3,16 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.51.7 修复** · `docScope` 是单篇硬边界：带 query 时不再偷偷做星图扩散
+>
+> **一、病在两条路径各守一半边界。** `memory_search({ docScope })` 的本地候选已经被收成这一篇，但星图扩散只排除了 `as_of` 与显式 `expand:false`；带 query 且默认 `expand` 时，`nebula_recall` 仍会按问句召回篇外节点，再与本地命中融合。读者拿到的是「这一篇」的结果，里面却可能混进别的文档，属于回执与边界不一致。
+>
+> **二、修法：把 `docScope` 当成和 `as_of` 同级的硬边界。** `lib/macro/defs/search.js` 的 `wantExpand` 改为 `!asOfQuery && !docScopeOn && args.expand !== false`；`docScope` 且没有显式关扩散时，尾注补一句「只读这一篇，这次没做星图扩散；要看跨篇关联，去掉 docScope 再查」。同时把 `docScope` 加进 `LOCAL_ONLY_PARAMS`，graph / bridge / similar 模式会明确说它只在本地检索生效，不再沉默丢弃。
+>
+> **三、判据。** `tools/probe-doc.mjs` D8 新增宏层 mock：带 `docScope + query` 时 `nebula_recall` 调用数必须为 0，且正文带单篇提示；`verify.mjs` 的 EY 扩散约定同步为「`expand:false`、`as_of`、`docScope` 三者任一都关扩散」；`tools/criteria.mjs` 两处参数清单同步。全量 **123 支 / 6,245 条可执行断言 ALL PASS**。
+>
+> **四、影响面。** 只改 `memory_search` 的扩散边界与尾注，没有 schema 迁移、没有改存储、没有改本地检索打分；不带 `docScope` 的查询与 0.51.6 逐位相同。
+
 > **0.51.6 修复** · 稠密没就绪时 `--union=dense` 直接失败；w=1.7 判负
 >
 > **一、病在「没就绪也算跑过」。** `--union=dense` 只做一次 `denseWarm`，状态不是 `ready` 时 `denseRank` 返回 null、并集候选为空，bench 却继续按纯 CE 出分；读的人会把这次基线当成「并集读数」。0.51.5 研究并集时就踩过一次 `state=off`，只是那次读数恰好有环境变量兜住。修法是 `UNION_STRICT` 默认开：`--union=dense` 且 `DENSE_STATE !== 'ready'` 时打印 `[union] 稠密未就绪…` 并以退出码 **3** 拒绝运行；要故意量回退行为必须显式写 `--union-strict=off`。产品路径仍按原设计静默退回纯 CE，这条只守评测工具。

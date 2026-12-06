@@ -2,21 +2,24 @@
 
 **给 agent 用的本地记忆层。**
 
-一套引擎管住一个 agent 的全部记忆：8 个工具、常驻注入 1,277 字符、检索 2.9 毫秒。它负责记住，也负责说清为什么记、为什么没记。
+一套引擎管住一个 agent 的记忆：8 个工具、常驻注入 1,277 字符、检索 2.9 ms。它记住该记的，也说明为什么记、为什么没记。
 
-可接 DSH、Codex、Claude Code、Cursor 以及任何支持 MCP 的宿主。库只有一份，谁接进来读的都是它。
+可接 DSH、Codex、Claude Code、Cursor，以及任何支持 MCP 的宿主。同一个宿主下，插件、MCP 与 CLI 读同一份本地 SQLite；DSH 用宿主库，独立 CLI / MCP 用平台数据目录，可用 `MACRO_MEMORY_HOME` 指到同一处。
 
 ![version](https://img.shields.io/npm/v/macro-memory?color=3BAEF0) ![license](https://img.shields.io/npm/l/macro-memory?color=2BD9C3) ![node](https://img.shields.io/badge/node-%E2%89%A524-0B1B2B) ![mcp](https://img.shields.io/badge/MCP-2025--06--18-3BAEF0) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2BD9C3)
 
-当前版本 **0.51.6**。每一版的改动、读数与回滚记在 [CHANGELOG](docs/CHANGELOG.md)。
+当前版本 **0.51.7**。每一版的改动、读数与回滚记在 [CHANGELOG](docs/CHANGELOG.md)。
 
 ![宏记忆](docs/images/hero.png)
 
 ## 目录
 
-- [为什么需要它](#为什么需要它)
+- [60 秒上手](#60-秒上手)
+- [它适合谁](#它适合谁)
+- [它解决的四件事](#它解决的四件事)
 - [工作方式](#工作方式)
 - [八个工具](#八个工具)
+- [项目与文档记忆](#项目与文档记忆)
 - [三张对外面](#三张对外面)
 - [接入任意 agent](#接入任意-agent)
 - [安装](#安装)
@@ -26,19 +29,60 @@
 - [常见问题](#常见问题)
 - [技术规格](#技术规格)
 - [参与开发](#参与开发)
+- [文档](#文档)
+- [许可与第三方](#许可与第三方)
 
 ---
 
-## 为什么需要它
+## 60 秒上手
 
-| 症状 | 处理方式 |
-| --- | --- |
-| 聊到第三轮，忘了第一轮说好的端口和路径 | 七层库按关键词 × 重要度 × 时间打分，够格的进上下文；久未命中的条目会被重新召回 |
-| 装了记忆插件，每轮先烧上万 token 讲「怎么用记忆」 | 常驻手册压到 1,277 字符；命中条目按额度挤压，长句截断后接回 |
-| 这次没提那条，不知道为什么 | 每轮落账：进了哪几条、各多少字、被哪道闸挡下、最近分数多少 |
-| 库一坏，几万条记忆变成 4 KB 空壳 | 自动快照；复原前先做只读比对，说清会丢几条、能找回几条 |
-| 装了两三个记忆插件，指令互相打架 | 8 个统一工具、一份手册；旧工具名不再进入宿主 |
-| 记着「月底前要交」，过了月底还当现状 | 写入时给 `expires_hint`；读到时提醒过期几天，检索只把它往后排，不删除、不归档 |
+**DSH 用户**：在市场安装 `macro-memory`（或执行 `npm i dsh-macro-memory`），重启 DSH。无需配置，插件即开始记录、检索和落账。
+
+**MCP 宿主**：
+
+```bash
+npx -y macro-memory mcp
+```
+
+第一次写入、检索和读取：
+
+```js
+memory_remember({
+  content: '发版前先清空 http_proxy，否则 git push 会十分钟零输出',
+  level: 'lesson', corrected: true, project: 'my-plugins',
+  keywords: ['git push', '代理', '假死', '发版'],
+  importance: 4,
+})
+
+memory_search({ query: 'push 卡住怎么办', budget: 800 })
+memory_read({ id: '0mww…', neighbors: 6, budget: 1200 })
+```
+
+不需要先建库，也不需要写 schema。DSH 插件直接用宿主库；独立 CLI / MCP 第一次 `memory_remember` 会在当前工作区建库。之后的检索、项目画像、星图和快照都从这一份库读。
+
+## 它适合谁
+
+**适合**
+
+- 长时间运行的 coding agent：跨会话记住项目约束、踩过的坑、发布流程和用户偏好。
+- 多项目工作区：项目过滤是硬过滤；项目之间的记忆不会因为星图扩散混在一起。
+- 需要审计的团队：每轮注入、每条落选、每次整理都有账；库坏了有快照和只读比对。
+- 本地优先的使用者：数据默认只落在本机 SQLite，不上传；只有显式开启中文重排模型自动下载时才会联网取模型。
+
+**不适合**
+
+- 需要云端同步或多人实时共享的记忆库。它是单机、单写者模型。
+- 把整个代码库或文件系统当知识库全文检索。它记的是 agent 写下的记忆条目，不是任意文件索引。
+- 希望完全自动地替用户决定“什么值得记”。写入仍由 agent 或用户发起；插件负责约束、合并、检索和解释。
+
+## 它解决的四件事
+
+| 问题 | 做法 | 结果 |
+| --- | --- | --- |
+| 上下文窗口有限，聊到后面忘了前面 | 七层库 + 本地检索 + 星图邻域；按关键词、重要度、时间打分 | 够格的条目进上下文，久未命中的条目仍可被重新召回 |
+| 记忆会过期、会冲突、会越写越脏 | 层级与项目约束；逐字重复合并；整段包含时就地换代；`expires_hint` 到期提醒；体检列同题旧账 | 旧版留底但不删除；过期只降权、不伪装成现状 |
+| 记忆是黑盒，不知道它为什么进、为什么没进 | 每轮落账：进了哪几条、各多少字、被哪道闸挡下、最近分数多少 | 用 `memory_admin` 和面板能复盘的判断过程 |
+| 多个宿主、多个记忆插件各说各话 | 8 个统一工具、一份常驻手册、MCP / CLI / DSH 同一份 core | 旧工具名不进入宿主；换宿主不换库、不换 schema |
 
 ## 工作方式
 
@@ -63,16 +107,33 @@
 
 ## 八个工具
 
-| 工具 | 用途 |
-| --- | --- |
-| `memory_remember` | 记一条：内容、层级、项目、关键词、重要度。同一篇长文拆成多条时用 `docId` 归组，`docTitle` 只负责显示；只给标题、不给 id 会明说它不生效。逐字重复自动合并；同一件事的旧版被新版整段包含时就地换代（旧正文留底），被包含则保留更全的那条；有截止时间的给 `expires_hint` |
-| `memory_search` | 检索：本地打分 + 星图扩散。`mode=graph` 只看关联，`bridge` 找强相关未读，`similar` 找相似条目；`docScope`（文档 id 或标题，大小写不敏感）只取这一篇：不带 `query` 按写入时间列整篇，带 `query` 在篇内按相关度排；整篇不受 `k` / `min_rel` / `band_keep` / `dedupe` 裁剪（上限 50 条），此时 `query` 可省略。`pack` 把同一段对话里相邻的几条并成一块（锚点相关才并，块内按写下顺序连着排）；`as_of` 回溯某一刻，只返回当时生效的版本；长条目（>400 字）默认给 60–84 字摘要并标 `abstracted`，全文用 `memory_read`，`abstract:false` 回旧截断 |
-| `memory_read` | 读全文并带出邻居（`neighbors=0` 可关）；给预算时只砍邻居，正文不截断；写着到期日会附一句提醒 |
-| `memory_update` | 改内容 / 状态 / 关键词。`patch` 改一句，`append` 补一段，`restore` 退回上一版；`expires_hint` 改到期日，`none` 清除 |
-| `memory_link` | 手工连线、解释两条记忆的连接路径、静音自动连错的边 |
-| `memory_project` | 项目全景：默认顶部先给「项目画像」（定位 / 最近 / 已实现 / 版本线 / 待办 / 体检），再附 overview / structure / decisions / quotes / ops / todo 明细；`profile=false` 退回纯全景，`group` 只看一组；`group:"docs"` 按文档聚合（标题、id、条数、最近日期、前两条摘要），每篇可从 `memory_search({docScope})` 整篇读；传 `"*"` 或空串先列全部项目名与条数（active / stale 分开），名字对不上时给最接近的候选 |
-| `memory_dream` | 整理本窗口：把这一轮建立与提取的记忆封存为跨会话记忆 |
-| `memory_admin` | 运维面板：库位置、星图体检、记忆体检（含「同题旧账」）、来源、成本、注入账、额度、错边、快照与占地、待补连线；`why` 解释一条记忆从哪来、改过几版、有没有同题冲突 |
+工具面固定为 8 个 `memory_*`。写入、检索、读取、组织、整理各有入口；参数写错不会静默变成「库里没有」，枚举不识别、数字越界、id 冲突都会当场说明。
+
+### 写入与修改
+
+**`memory_remember`** — 记一条：内容、层级、项目、关键词、重要度。同一篇长文拆成多条时用 `docId` 归组，`docTitle` 只负责显示；只给标题、不给 id 会明说它不生效。逐字重复自动合并；同一件事的旧版被新版整段包含时就地换代（旧正文留底），被包含则保留更全的那条；有截止时间的给 `expires_hint`。
+
+**`memory_update`** — 改内容、状态、关键词、项目归属或重要度。`patch` 改一句（`{find, replace}`，find 必须唯一命中），`append` 补一段，`restore` 退回上一版；`expires_hint` 改到期日，`none` 清除。改完的旧正文会留底，改短超过三成默认拦下。
+
+### 检索与阅读
+
+**`memory_search`** — 检索：本地打分 + 星图扩散。`mode=graph` 只看关联，`bridge` 找强相关未读，`similar` 找相似条目；`docScope`（文档 id 或标题，大小写不敏感）只取这一篇：不带 `query` 按写入时间列整篇，带 `query` 在篇内按相关度排；整篇不受 `k` / `min_rel` / `band_keep` / `dedupe` 裁剪（上限 50 条）。`pack` 把同一段对话里相邻的几条并成一块；`as_of` 回溯某一刻，只返回当时生效的版本；长条目（>400 字）默认给 60–84 字摘要并标 `abstracted`，全文用 `memory_read`。`project`、`level`、`status`、`days` 是硬过滤，星图扩散也只保留同项目、同层级、同状态、同时间窗的节点。
+
+**`memory_read`** — 读全文并带出邻居（`neighbors=0` 可关）；给预算时只砍邻居，正文不截断；写着到期日会附一句提醒。读到退位条目会给出该去读哪一条；读到历史材料会说清「结论已经收进哪一条」。
+
+### 组织与连接
+
+**`memory_link`** — 手工连线、解释两条记忆的连接路径、静音自动连错的边。`action=path` 给出最短证据链；`fixDebt` 扫待补队列里的死链，能改指的改指、该摘的摘。
+
+**`memory_project`** — 项目全景：默认顶部先给「项目画像」（定位 / 最近 / 已实现 / 版本线 / 待办 / 体检），再附 overview / structure / decisions / quotes / ops / todo 明细；`profile=false` 退回纯全景，`group` 只看一组；`group:"docs"` 按文档聚合（标题、id、条数、最近日期、前两条摘要）。传 `"*"` 或空串先列全部项目名与条数（active / stale 分开），名字对不上时给最接近的候选。
+
+### 整理与运维
+
+**`memory_dream`** — 整理本窗口：把这一轮建立与提取的记忆封存为跨会话记忆。
+
+**`memory_admin`** — 运维面板：`home|stats|hygiene|sources|why|ingest|cost|inject|budget|suspect|snapshot|dream|links|guide`。库位置、星图体检、记忆体检（含「同题旧账」）、来源、成本、注入账、额度、错边、快照与占地、待补连线都在这里；`why` 解释一条记忆从哪来、改过几版、有没有同题冲突。
+
+## 项目与文档记忆
 
 项目名按写入时原样匹配。不确定库里有哪些写法时，先用 `memory_project({project:"*"})` 看索引，再按原名查全景；索引只读，不会替你合并同义项目。索引抬头的条数是未归档总数，行内再把 active / stale 分开；项目全景只列 active，两个数字对不上时先看 stale 条数。
 
@@ -102,42 +163,6 @@ memory_project({ project: 'my-plugins' })
 ```
 
 画像默认最多 1,200 字，超出时先压每行、再压条数，不会把半条 id 或半句正文卖成结论；`budget` 很紧时优先保住画像，明细会明说「被预算收掉」。`profile:false` 逐字回到旧的全景输出；指定 `group` 时只给该组，不显示画像；`budget=0` 仍是无上限的旧全量出口。
-
-```js
-// 记一条：层级 + 归属 + 关键词 + 重要度
-memory_remember({
-  content: '发版前先清空 http_proxy，否则 git push 会十分钟零输出',
-  level: 'lesson', corrected: true, project: 'my-plugins',
-  keywords: ['git push', '代理', '假死', '发版'],
-  importance: 4,
-})
-
-// 问回来：默认本地打分，预算允许时沿星图扩散一层
-memory_search({ query: 'push 卡住怎么办', budget: 800 })
-
-// 顺着邻居读：预算只砍邻居
-memory_read({ id: '0mww…', neighbors: 6, budget: 1200 })
-
-// 改一句而不是重写整条
-memory_update({ id: '0mww…', patch: [{ find: '十分钟', replace: '600 秒' }] })
-
-// 记一条有截止时间的事：到期只提醒，不删除
-memory_remember({
-  content: '月底前交季度报表给财务',
-  level: 'project', subcategory: 'todo', project: 'my-plugins',
-  keywords: ['季度报表', '财务', '月底'],
-  importance: 2, expires_hint: '2026-12-31',
-})
-```
-
-参数写错不会静默变成「库里没有」：枚举不识别、数字越界、id 冲突都会当场说明。
-
-支撑它的三层结构与边界：
-
-- **七层主库是唯一真源**：`soul` / `rules` / `user` / `project` / `topic` / `fact` / `lesson`。分层决定读取顺序：先准则、再用户、最后细节。
-- **星图只是索引**：邻居、共现、实体提及都在这里；损坏可删掉重算，主库不受影响。
-- **快照是兜底**：开工前存一致副本（每小时最多一份，保留 3 份）；复原前先比对。
-- **到期只提醒**：`expires_hint` 存在旁表，不碰主库字段；读到时说「还有几天 / 已过期几天」，检索把它排到后面，但仍留在结果里。开关 `expiry` 关掉后回执逐字退回 0.48 的行为。
 
 ## 三张对外面
 
@@ -211,7 +236,7 @@ npx -y macro-memory trust "/你的/项目目录"
 | 检索延迟 | **2.9 ms**（p50） | 1,200 条库，Windows 11 本机 |
 | 冷启动首问 | **3.2 s** | 真库 2,660 条，含建表 0.4 s |
 | 批量写入 | **29 ms / 2,000 条** | 事务包裹（逐条写入为 64 s） |
-| 自检规模 | **123 支 / 6,244 条断言** | `node tools/check-all.mjs` |
+| 自检规模 | **123 支 / 6,245 条断言** | `node tools/check-all.mjs` |
 
 LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分）：
 
@@ -251,7 +276,7 @@ LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分
 - **隐私**：其他 agent 的 `private` 条目不会进入检索候选池，`memory_read` 也读不到，回执会说明这是他人的 private 记忆；`memory_project` 的项目全景、`memory_admin({action:"why"})` 的来源解释、星图的 `nebula_recall` / `nebula_bridge` / `nebula_inspect` / `nebula_path` / `nebula_stats` / `nebula_hygiene` 走同一道滤——正文、id、种子、邻居、路径标题、枢纽和体检名单都不带出别人的私事；`nebula_link` 也不许替别人改私事连线。CLI/MCP 由 core 在每次调用前算好 `exec.visibility`；DSH 桌面端 0.47.0 起由 `lib/macro/visibility.js` 的 `withVisibility` 包住 8 个统一工具与兼容别名，按 `exec.agent.id` 和当前工作区现算 hidden，写入时把 owner/scope 记进 `mem_owner`；`memory_update` 只改 `last_editor`，不碰边界；合并写入未传 scope 时保留原边界，也不接管原 owner。0.48.0 起 `preStepInject` 的三条注入路径（首轮快照 / 每轮命中 / 压缩重放）与 `memory_admin({action:"dream"})` 的整理账也走同一份 hidden：private 正文、项目名、配对短 id 和分页 / 总数 / 项目分布一起按可见行算。`nebula_stats` 的节点/连接/工作区/会话总数仍是整张图的口径（含 private），回执会写明；`nebula_hygiene` 在有 private 时只按可见名单报数。
 - **出口脱敏**：记忆回执里「确认形态」的密钥（`sk-…` / `AKIA…` / `AIza…` / `ghp_…` / JWT / `Bearer …` / 连接串口令 / 私钥整块，共 14 类）在三档 `redactMode` 下打码，默认 `off`；`mark` 留前三位与 `[redacted:kind:tail4]` 指纹，`mask` 只留标签。只作用于**回执文本**——写库、导出、CLI 走原样，正文里已经落库的密钥它管不到。
 - **入库检测**：`memory_remember` / `memory_update` / `macro-memory import` 三条写路落库时拿同一张 14 类规则表扫一遍，命中就在回执里报「第几行像什么」，**正文一个字不改**（改了就毁了你的原话）；同时在 `.dsh-meow/secret-hits.jsonl` 留一行 `{ts,id,kinds,lines}` 当账，不记正文、不记密钥；没有 `memory.db` 的工作区不新建任何文件。整批导入只给一行汇总（这批几条命中、哪几类），逐条命中仍各记一笔账。`MACRO_SECRET_SCAN=off` 关掉。
-- **自证**：123 支探针、6,244 条可执行断言；每条判据都验证过「能被打红」，断言数下降即判红。
+- **自证**：123 支探针、6,245 条可执行断言；每条判据都验证过「能被打红」，断言数下降即判红。
 
 ## 边界与口径
 
@@ -285,8 +310,8 @@ LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分
 
 | 项 | 当前 |
 | --- | --- |
-| 版本 | 0.51.6 |
-| 自证规模 | **123 支自检 / 6,244 条可执行断言** |
+| 版本 | 0.51.7 |
+| 自证规模 | **123 支自检 / 6,245 条可执行断言** |
 | 手册 | 1,277 字符 |
 | 工具 schema | 8 个，引擎侧合计 28,644 B；宿主投影后 15,976 B |
 | 检索 | 2.9 ms（p50，1,200 条库） |

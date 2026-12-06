@@ -131,7 +131,7 @@ node tools/check-all.mjs
 判定：
 
 - 123/123 支通过；
-- 6,244 条断言（以 `tools/baselines.json` 为准）；
+- 6,245 条断言（以 `tools/baselines.json` 为准）；
 - 退出码 0；
 - 耗时若明显超过基线 1.5 倍，在发版记录里说明原因。
 
@@ -402,7 +402,7 @@ tag：vX.Y.Z
 Release：<url>
 npm：macro-memory@X.Y.Z / dsh-macro-memory@X.Y.Z
 市场索引：<commit>
-验收：check-all 123/123 · 6,244 条；check-market ALL PASS；check-release ALL PASS；doctor 全绿
+验收：check-all 123/123 · 6,245 条；check-market ALL PASS；check-release ALL PASS；doctor 全绿
 已知问题：<无 / 列表>
 ```
 
