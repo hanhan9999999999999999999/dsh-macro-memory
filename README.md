@@ -8,7 +8,7 @@
 
 ![version](https://img.shields.io/npm/v/macro-memory?color=3BAEF0) ![license](https://img.shields.io/npm/l/macro-memory?color=2BD9C3) ![node](https://img.shields.io/badge/node-%E2%89%A524-0B1B2B) ![mcp](https://img.shields.io/badge/MCP-2025--06--18-3BAEF0) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2BD9C3)
 
-当前版本 **0.51.10**。每一版的改动、读数与回滚记在 [CHANGELOG](docs/CHANGELOG.md)。
+当前版本 **0.51.11**。每一版的改动、读数与回滚记在 [CHANGELOG](docs/CHANGELOG.md)。
 
 ![宏记忆](docs/images/hero.png)
 
@@ -129,7 +129,7 @@ memory_read({ id: '0mww…', neighbors: 6, budget: 1200 })
 
 ### 整理与运维
 
-**`memory_dream`** — 整理本窗口：把这一轮建立与提取的记忆封存为跨会话记忆。
+**`memory_dream`** — 整理本窗口：把这一轮建立与提取的记忆封存为跨会话记忆。配置 `relinkPass=on` 后，若待补连线队列非空，会在整理回执末尾自动跑一次死链修复（能改指的改指、该摘的摘）；默认关，队列为空不跑，修复失败不会覆盖整理结果。
 
 **`memory_admin`** — 运维面板：`home|stats|hygiene|sources|why|ingest|cost|inject|budget|suspect|snapshot|dream|links|guide`。库位置、星图体检、记忆体检（含「同题旧账」）、来源、成本、注入账、额度、错边、快照与占地、待补连线都在这里；`why` 解释一条记忆从哪来、改过几版、有没有同题冲突。
 
@@ -236,7 +236,7 @@ npx -y macro-memory trust "/你的/项目目录"
 | 检索延迟 | **2.9 ms**（p50） | 1,200 条库，Windows 11 本机 |
 | 冷启动首问 | **3.2 s** | 真库 2,660 条，含建表 0.4 s |
 | 批量写入 | **29 ms / 2,000 条** | 事务包裹（逐条写入为 64 s） |
-| 自检规模 | **124 支 / 6,278 条断言** | `node tools/check-all.mjs` |
+| 自检规模 | **125 支 / 6,298 条断言** | `node tools/check-all.mjs` |
 
 LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分）：
 
@@ -276,7 +276,7 @@ LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分
 - **隐私**：其他 agent 的 `private` 条目不会进入检索候选池，`memory_read` 也读不到，回执会说明这是他人的 private 记忆；`memory_project` 的项目全景、`memory_admin({action:"why"})` 的来源解释、星图的 `nebula_recall` / `nebula_bridge` / `nebula_inspect` / `nebula_path` / `nebula_stats` / `nebula_hygiene` 走同一道滤——正文、id、种子、邻居、路径标题、枢纽和体检名单都不带出别人的私事；`nebula_link` 也不许替别人改私事连线。CLI/MCP 由 core 在每次调用前算好 `exec.visibility`；DSH 桌面端 0.47.0 起由 `lib/macro/visibility.js` 的 `withVisibility` 包住 8 个统一工具与兼容别名，按 `exec.agent.id` 和当前工作区现算 hidden，写入时把 owner/scope 记进 `mem_owner`；`memory_update` 只改 `last_editor`，不碰边界；合并写入未传 scope 时保留原边界，也不接管原 owner。0.48.0 起 `preStepInject` 的三条注入路径（首轮快照 / 每轮命中 / 压缩重放）与 `memory_admin({action:"dream"})` 的整理账也走同一份 hidden：private 正文、项目名、配对短 id 和分页 / 总数 / 项目分布一起按可见行算。`nebula_stats` 的节点/连接/工作区/会话总数仍是整张图的口径（含 private），回执会写明；`nebula_hygiene` 在有 private 时只按可见名单报数。
 - **出口脱敏**：记忆回执里「确认形态」的密钥（`sk-…` / `AKIA…` / `AIza…` / `ghp_…` / JWT / `Bearer …` / 连接串口令 / 私钥整块，共 14 类）在三档 `redactMode` 下打码，默认 `off`；`mark` 留前三位与 `[redacted:kind:tail4]` 指纹，`mask` 只留标签。只作用于**回执文本**——写库、导出、CLI 走原样，正文里已经落库的密钥它管不到。
 - **入库检测**：`memory_remember` / `memory_update` / `macro-memory import` 三条写路落库时拿同一张 14 类规则表扫一遍，命中就在回执里报「第几行像什么」，**正文一个字不改**（改了就毁了你的原话）；同时在 `.dsh-meow/secret-hits.jsonl` 留一行 `{ts,id,kinds,lines}` 当账，不记正文、不记密钥；没有 `memory.db` 的工作区不新建任何文件。整批导入只给一行汇总（这批几条命中、哪几类），逐条命中仍各记一笔账。`MACRO_SECRET_SCAN=off` 关掉。
-- **自证**：124 支探针、6,278 条可执行断言；每条判据都验证过「能被打红」，断言数下降即判红。
+- **自证**：125 支探针、6,298 条可执行断言；每条判据都验证过「能被打红」，断言数下降即判红。
 
 ## 边界与口径
 
@@ -310,8 +310,8 @@ LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分
 
 | 项 | 当前 |
 | --- | --- |
-| 版本 | 0.51.10 |
-| 自证规模 | **124 支自检 / 6,278 条可执行断言** |
+| 版本 | 0.51.11 |
+| 自证规模 | **125 支自检 / 6,298 条可执行断言** |
 | 手册 | 1,277 字符 |
 | 工具 schema | 8 个，引擎侧合计 28,644 B；宿主投影后 15,976 B |
 | 检索 | 2.9 ms（p50，1,200 条库） |
@@ -326,7 +326,7 @@ LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分
 ## 参与开发
 
 ```bash
-node tools/check-all.mjs      # 124 支自检，全绿才算改完
+node tools/check-all.mjs      # 125 支自检，全绿才算改完
 node tools/doctor.mjs         # 交付物体检：版本、字节数、图、市场索引
 node tools/check-market.mjs   # 市场索引能否被宿主接受
 ```
@@ -350,7 +350,7 @@ node tools/check-market.mjs   # 市场索引能否被宿主接受
 **改代码 / 发版**
 
 - [开发](docs/DEVELOPMENT.md)：三棵树、编码规则、加工具、提交前检查。
-- [测试](docs/TESTING.md)：124 支探针、基线账本、怎么证明检查能红。
+- [测试](docs/TESTING.md)：125 支探针、基线账本、怎么证明检查能红。
 - [发版](docs/RELEASE.md)：版本、tag、四平台产物、formula、市场、npm。
 - [运维](docs/OPERATIONS.md)：数据在哪、故障怎么查、快照与恢复。
 - [安全](docs/SECURITY.md)：信任门、归属、可见性、脱敏、网络面。

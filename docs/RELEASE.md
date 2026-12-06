@@ -130,8 +130,8 @@ node tools/check-all.mjs
 
 判定：
 
-- 124/124 支通过；
-- 6,278 条断言（以 `tools/baselines.json` 为准）；
+- 125/125 支通过；
+- 6,298 条断言（以 `tools/baselines.json` 为准）；
 - 退出码 0；
 - 耗时若明显超过基线 1.5 倍，在发版记录里说明原因。
 

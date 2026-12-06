@@ -1,6 +1,6 @@
 # 宏观记忆调控插件（dsh-macro-memory）
 
-> **历史账本（0.2.0 起）**：本文是逐轮开发记录，开头描述的仍是 0.2.0 融合态（17 工具、949 字符注入）。当前版本已是 0.51.10，工具面 8 个、L0 手册 1,277 字符，另有邻域注入、摘要命中、单写者 serve 等后加能力。本文只用于查“当时为什么这么改”，不要当现状读。
+> **历史账本（0.2.0 起）**：本文是逐轮开发记录，开头描述的仍是 0.2.0 融合态（17 工具、949 字符注入）。当前版本已是 0.51.11，工具面 8 个、L0 手册 1,277 字符，另有邻域注入、摘要命中、单写者 serve 等后加能力。本文只用于查“当时为什么这么改”，不要当现状读。
 >
 > 当前事实以 [`ARCHITECTURE.md`](ARCHITECTURE.md)、[`DEVELOPMENT.md`](DEVELOPMENT.md)、[`TESTING.md`](TESTING.md)、[`OPERATIONS.md`](OPERATIONS.md) 为准；取舍看 [`DECISIONS.md`](DECISIONS.md)。
 
@@ -20112,3 +20112,6 @@ C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 
 **0.51.10 里程碑（查无此词时给出库里最接近的说法）。** 0.51.9 解决了「项目名写错」的候选，但普通检索还有一个更常见的空手：问句里的词库里一次都没出现过，引擎只回「换词再查——用库里实际用的说法」，却不说库里到底有哪些相近说法。用户只能凭记忆反复改写，或误以为这件事没记过。现在新增 `lib/macro/vocab.js`（只读）：扫七层 active 条目的 `keywords`、`project`、不超过 24 字的 `title`，按字面相似度排序——先判包含关系，否则用 CJK 二元组 Dice、字符集 Dice 与归一化编辑距离加权（`0.55*bg + 0.25*cg + 0.2*ed`），低相似度直接跳过编辑距离；同长 ≤4、首字相同且距离为 1 时给 `0.45` 地板（`发板 → 发版`）。`suggestTerms` 只挡「不/没/无/未/别 + 候选词」这种窄否定，避免把 `不存在 → 存在` 推回去；`termMissText` 输出「字面最接近的说法是：①「折光率」N 条」并给再查一次的出口，没有候选就回空串。
 `lib/macro/defs/search.js` 只在引擎 `_verdict.kind === 'noSuchWord'` 时读一次词表，范围跟随本次 `level` / `project` / `status`；`as_of` 历史查询不荐词。候选在 `augmentByDecompose` 之前算（spread 会丢非枚举 `_verdict`），拼在 project 候选之后。判据是 `tools/probe-vocab.mjs` **26 条 ALL PASS**：纯函数、keywords 多种形态、active/stale/archived、hidden、项目/层/状态收窄、`as_of` 不荐词、假 flow 真出口与空库。`verify.mjs` 的 `NO_ROOT` 已登记这支探针；全量 **124 支 / 6,278 条可执行断言 ALL PASS**。改动只落在 `noSuchWord` 空结果回执：不改检索、排序、过滤、存储或 schema，没有新增运行时依赖；正常命中与不带查询的路径与 0.51.9 逐位相同。改动前的文件备份在 `D:\备份\20261206-1435-vocab-suggest`，同步前两棵树也在同一备份里。
+
+**0.51.11 里程碑（dream 收尾自动修死链）。** 0.51.10 已经把「查无此词」的空结果补成可行动的候选；这一版补的是 W7/F18 剩下的最后一环：`memory_dream` 与 `memory_link(action="fixDebt")` 原本是两件事，整理完队列里的死链仍要用户记得再喊一次。现在 `lib/macro/defs/dream.js` 的 `createDream({ flow, config })` 在拿到 dream 主回执后，只有 `relinkPass === 'on'` 且 `readPending()` 非空时才调用 `link.js` 导出的 `runFixDebt`，把「改指 / 摘除 / 再等 / 没查成」附在回执末尾；队列空不跑，修图抛错只追加一行「这次没跑成，队列原样留着」，绝不覆盖整理结果。`lib/index.js` 新增 `relinkPass: 'off'`、`MACRO_KEYS` 与 `Config` 的 `z.string()` 入口；`lib/macro/tools.js` 把 `config` 传给 `createDream`。手动 `fixDebt` 的四参契约未动，只是把 `runFixDebt` 导出复用。
+判据是 `tools/probe-relink-pass.mjs` **20 条 ALL PASS**：默认关时队列有死链也不碰、连星图都不问；开启但空队列不白跑；唯一接手者改指并保留用户原话；无接手者摘除；修图抛错保留主回执与队列；空回执仍走原来的提示；只认 `on`（大小写/空格不敏感），`yes` 一律当关。既有 `probe-debt-fix` 与 `probe-dream-slim` 继续全绿；`verify.mjs` 的 `NO_ROOT` 已登记这支探针；全量 **125 支 / 6,298 条可执行断言**。默认关时 `memory_dream` 的回执与 0.51.10 逐字相同；`relinkPass` 目前走配置，设置页字段留到下一版补。改动前的 7 个文件备份在 `D:\备份\20261206-151110-relink-pass`。
