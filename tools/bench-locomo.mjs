@@ -21,6 +21,9 @@
  *   node tools/bench-locomo.mjs --data=... --curve                 # 加跑九维加层（见下）
  *   node tools/bench-locomo.mjs --data=... --title=on                # 每条对话轮补标题（`session_N <日期>`），量「CE 看不看 title」用
  *   node tools/bench-locomo.mjs --data=... --dump-hard=<out.json>  # 导出恒失败题
+ *   node tools/bench-locomo.mjs --data=... --ce-dump=<out.ndjson>  # 落每题候选词法分 + CE 分（离线比较归一化/融合；默认不写）
+ *   node tools/bench-locomo.mjs --data=... --union=dense --union-k=20  # 稠密前列补进 CE 池（生产默认 20；需能加载稠密模型）
+ *   node tools/bench-locomo.mjs --data=... --union=dense --union-strict=off  # 明确允许稠密没就绪时退回纯 CE（默认拒绝）
  *
  * 输出：一行总计 + 按 category / 按金标条数的分档；`--json` 给机器读的版本（贴进 REPORT 用）。
  *
@@ -43,11 +46,11 @@
  *   - `wasteRate` 与 `overflowRate` 分开记，不合成一个可能为负的「浪费率」。
  *   - 默认不加层 = v1 逐位相同；只有显式 `--curve` / `--depth` / `--cat5` 才改口径。
  */
-import { readFileSync, existsSync, writeFileSync } from 'node:fs'
+import { readFileSync, existsSync, writeFileSync, appendFileSync, mkdirSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { join } from 'node:path'
+import { join, dirname } from 'node:path'
 import { tmpdir } from 'node:os'
 
 const require = createRequire(import.meta.url)
@@ -242,6 +245,9 @@ const CONTEXT_WINDOW = Number(flag('context-window', 4))
 // 有了逐题行，`tools/bench-fold.mjs` 才能在**同一批题**上算配对的赢/输（McNemar），
 // 而不是拿「两次总分之差」当证据——总分把 1,531 题压成一个数，噪声约 1.1pp 就埋在里头。
 const ROWS_OUT = String(flag('rows', ''))
+// [0.51.5 研究] CE 形状诊断出口：每行记下该题交给精排的全部候选（词法分 + CE logit）。
+// 默认空 = 不写；只为离线比较不同归一化（minmax / winsor / 分位裁剪）服务，不参与排序。
+const CE_DUMP = String(flag('ce-dump', ''))
 // [macro-fusion 0.20.0 · F55] 绝对日期锚的评测面：`--date-anchor=off` 关掉（老口径），
 // `--date-anchor-w=N` 覆盖权重。LoCoMo 的对话轮本身没有时间戳，这里按 `session_N_date_time`
 // 给每轮挂上「那天中午」——同一会话同一天，正是这条先验要认的东西。
@@ -363,6 +369,10 @@ const onOff = (name) => {
 }
 const DENSE_MODE = onOff('dense')
 const DENSE_ALL = onOff('dense-all')
+// [0.51.6 研究] `--union=dense` 是显式点名要并集；稠密没就绪时静默退回纯 CE，
+// 读数会变成「并集无害/无效」的假实验（本轮就先踩了一次）。默认直接失败，
+// 要故意量回退行为得写 `--union-strict=off`。
+const UNION_STRICT = String(flag('union-strict', 'on')).trim().toLowerCase() !== 'off'
 // [0.25.2] 第二遍回执不再截到 K：让 CE 看到整池（产品路是「排全库 → 打分 → 才裁到 k」）。
 const WIDE_FINAL = String(flag('wide-final', '')) === 'on'
 // [0.25.2] 产品口径：memory_search 的真实路是「先给全库排序 → CE 只打前 POOL 条 → 排序 → 才裁到 k」，
@@ -488,6 +498,10 @@ for (const k of CURVE_KS) agg.kCurve[k] = 0
 const hardCases = []
 // F49：逐题行（默认空数组、不写文件）。`s` 是对话序号——配对检验按 `s % folds` 切折。
 const rowsOut = []
+if (CE_DUMP) {
+  mkdirSync(dirname(CE_DUMP), { recursive: true })
+  writeFileSync(CE_DUMP, '')
+}
 let sampleSeen = 0
 for (const sample of data) {
   const si = sampleSeen
@@ -507,7 +521,14 @@ if (DENSE_MODE) {
 if (!DENSE_MODE && UNION === 'dense') {
   const warm = await Meow.denseWarm(docs, {})
   const st = Meow.denseStatus()
+  DENSE_STATE = st.state
   console.log(`[union] dense warm state=${warm.state} embedded=${warm.embedded} cached=${warm.cached} model=${st.model} dim=${st.dim}`)
+}
+if (UNION === 'dense' && UNION_STRICT && DENSE_STATE !== 'ready') {
+  const dst = Meow.denseStatus()
+  console.error('[union] 稠密未就绪：--union=dense 会静默退化为纯 CE，拒绝把这次运行当成并集读数。')
+  console.error(`[union] 当前 state=${DENSE_STATE} err=${dst?.err ?? '未报告'}；修好模型/模块后重跑，或显式加 --union-strict=off 量回退。`)
+  process.exit(3)
 }
 // 所以 keywords 只影响召回、不影响精排 —— 不需要额外开关去「让精排只看轮」。
 
@@ -600,8 +621,39 @@ if (!DENSE_MODE && UNION === 'dense') {
         } catch { unionIds = [] }
       }
       const scoring = unionIds.length > 0 ? pool.concat(unionIds.map((id) => ({ id }))) : pool
-      const got = await rerankProvider({ query: queryText, docs, hits: scoring })
+      // [0.51.6 研究] 与生产路径 `vendor/meow-memory/lib/index.js:11331` 同形：`k` 让 provider 按 4k 自动加深，
+      // `extra` 保证尾部并集候选不会被池上限裁掉。注意：bench 不显式给 `--rerank-cfg-pool` 时
+      // provider 的池是 0（不截断），所以传不传这两个参数读数一致；只有实验者把 `cfgPool`
+      // 钉在 40 时，少了 `extra` 才会把并集裁掉——那时才是假实验。
+      const got = await rerankProvider({ query: queryText, docs, hits: scoring, k: K, extra: unionIds.length })
+      // [0.51.6 研究] 并集实验的假绿守卫：provider 返回后逐条核对“补进来的候选真的拿到 CE 分”。
+      // 显式钉住 `--rerank-cfg-pool` 时，漏传 `extra` 会让并集候选带着底分进候选、没进 CE，
+      // 读数却看着像“并集有效/无效”。任何一条缺失就报出来。
+      if (unionIds.length > 0 && got && got.scores) {
+        const missing = unionIds.filter((id) => !got.scores.has(String(id)))
+        if (missing.length > 0) console.warn(`[union] ${missing.length}/${unionIds.length} 条并集候选没有 CE 分（provider 截断或 id 不回写）：${missing.slice(0, 3).join(',')}`)
+      }
       if (got && got.scores && got.scores.size > 0) {
+        if (CE_DUMP) {
+          const inPool = new Set(pool.map((h) => String(h.id)))
+          appendFileSync(CE_DUMP, `${JSON.stringify({
+            s: si,
+            q: String(q.question ?? ''),
+            c: Number(q.category ?? 0),
+            gold,
+            pool: pool.length,
+            union: unionIds.length,
+            cand: scoring.map((h) => {
+              const id = String(h.id)
+              return {
+                id,
+                lex: inPool.has(id) ? Number(h.score) : null,
+                ce: Number(got.scores.get(id)),
+                extra: inPool.has(id) ? 0 : 1,
+              }
+            }).filter((x) => Number.isFinite(x.ce)),
+          })}\n`)
+        }
         const second = { ...SEARCH_OPTS, k: RANK_ALL ? docs.length : WIDE_FINAL ? FIRST_K : Number.isFinite(RPOOL) ? K : FIRST_K, rerank: true, rerankWeight: got.weight, rerankScores: got.scores, rerankNorm: RERANK_NORM, ...(unionIds.length > 0 ? { rerankExtraHits: unionIds } : {}) }
         hits = DENSE_MODE ? await Meow.searchHybrid(queryText, docs, second) : Meow.search(queryText, docs, second)
         if (RANK_ALL && hits.length > K) hits = hits.slice(0, K)

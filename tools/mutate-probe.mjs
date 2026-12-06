@@ -194,6 +194,21 @@ const MUTANTS = [
     repl: '    const recVal = best >= 0 && gold.length > 0 ? 1 / gold.length : 0',
   },
   {
+    id: 'M61',
+    file: 'tools/bench-locomo.mjs',
+    why: 'bench rerank 调用丢掉 extra（实验者显式给 --rerank-cfg-pool=40 时，尾部并集候选又被裁掉，union 读数变成假实验）',
+    find: 'const got = await rerankProvider({ query: queryText, docs, hits: scoring, k: K, extra: unionIds.length })',
+    repl: 'const got = await rerankProvider({ query: queryText, docs, hits: scoring, k: K })',
+  },
+  {
+    id: 'M62',
+    file: 'tools/bench-locomo.mjs',
+    probe: 'tools/probe-locomo-bench.mjs',
+    why: '稠密没就绪时 `--union=dense` 静默退化为纯 CE，运行照常出分，读的人会把这次基线当成并集读数',
+    find: '  process.exit(3)',
+    repl: '  process.exit(0)',
+  },
+  {
     id: 'M60',
     file: 'vendor/meow-memory/lib/index.js',
     // 引擎这一个文件登记了十几条探针，TARGETS 只会 find 到第一条；条目自己写 probe 才跑得对。

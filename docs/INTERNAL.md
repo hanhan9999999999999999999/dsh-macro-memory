@@ -1,6 +1,6 @@
 # 宏观记忆调控插件（dsh-macro-memory）
 
-> **历史账本（0.2.0 起）**：本文是逐轮开发记录，开头描述的仍是 0.2.0 融合态（17 工具、949 字符注入）。当前版本已是 0.51.5，工具面 8 个、L0 手册 1,277 字符，另有邻域注入、摘要命中、单写者 serve 等后加能力。本文只用于查“当时为什么这么改”，不要当现状读。
+> **历史账本（0.2.0 起）**：本文是逐轮开发记录，开头描述的仍是 0.2.0 融合态（17 工具、949 字符注入）。当前版本已是 0.51.6，工具面 8 个、L0 手册 1,277 字符，另有邻域注入、摘要命中、单写者 serve 等后加能力。本文只用于查“当时为什么这么改”，不要当现状读。
 >
 > 当前事实以 [`ARCHITECTURE.md`](ARCHITECTURE.md)、[`DEVELOPMENT.md`](DEVELOPMENT.md)、[`TESTING.md`](TESTING.md)、[`OPERATIONS.md`](OPERATIONS.md) 为准；取舍看 [`DECISIONS.md`](DECISIONS.md)。
 
@@ -20092,3 +20092,9 @@ C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 **0.51.5 修复（中文 CE 不是判负项）。** 旧 README 把「稠密 + CE 同开」的负收益写成「中文 CE 判负」：200 题打包样本里稠密先把候选分改乱，CE 再排，hit@20 从 0.9300 掉到 0.8550；CE **单独**在未打包全量 1,531 题上一直是正收益（纯词法 **0.3605 / 0.8204 / 0.4879** → CE **0.4886 / 0.8504 / 0.6000**，hit@1 **+12.81pp**）。0.51.5 把并集口径也补全：CE + 稠密 top-20 只当候选、不改词法分，**0.4912 / 0.8805 / 0.6089、recall@20（any-gold）0.8180**；相对同轮 CE 单独 hit@1 +0.26pp（不显著）、hit@20 **+3.01pp**、recall +3.31pp（旧口径 +2.35pp），union40 前 100 题略差，默认仍 20。`tools/bench-locomo.mjs` 的 `--union-k` 默认从 40 收回 **20**，与产品 `RERANK_UNION_DEFAULT=20` 对齐；`--union=dense` 缺 `--rank-all=on` 时打印警告，避免把被 k 截断的池当成产品口径。README 表拆成「未打包」与「pack=anchor 打包」两组，FAQ 与 `docs/EVAL-CLAIMS.md` 同步改口，并写明 `DSH_RERANK_CJK=1` 会让中文强制走英文 CE。
 
 这是口径与评测工具修复：没有改检索/重排代码、没有 schema 迁移、没有改普通检索打分路径，产品默认行为与 0.51.4 逐位相同。全量 **123 支 / 6,244 条**、`doctor` 全绿；装机树与真机树同步到 0.51.5。改动前的 8 个将被覆盖文件备份在 `D:\备份\20261206-0742-0.51.5-docs`。
+
+**0.51.6 修复（并集没就绪不许出分；w=1.7 判负）。** `--union=dense` 原先只看一次 `denseWarm`：状态不是 `ready` 时 `denseRank` 返回 null、并集候选为空，bench 继续按纯 CE 出分，读的人会把这次基线当成并集读数。0.51.5 研究并集时踩过一次 `state=off`，只是那次有环境变量兜住。现在 `UNION_STRICT` 默认开：`--union=dense` 且 `DENSE_STATE !== 'ready'` 时打印 `[union] 稠密未就绪…` 并以退出码 3 拒绝运行；要故意量回退行为必须显式写 `--union-strict=off`。产品路径仍静默退回纯 CE，这条只守评测工具。bench 的 `rerankProvider` 调用补成生产同形的 `{ query, docs, hits, k: K, extra: unionIds.length }`：不显式给 `--rerank-cfg-pool` 时池是 0（不截断），这两个参数不改读数；但把 `cfgPool` 钉在 40 时，少了 `extra` 就会裁掉尾部并集。新增 `--ce-dump=<out.ndjson>` 落每题候选的词法分与 CE 分，provider 返回后逐条核对并集候选是否拿到 CE 分，缺一条就告警。
+
+同一份中文 LoCoMo 1,531 题、同候选集合（`--union=dense --union-k=20`、`--rank-all=on --rpool=40`、hash `3e3d9aa70c59`）只改 `--rerank-weight` 做配对全量：w=1.3 **0.4912 / 0.6924 / 0.7551 / 0.8328 / 0.8805、MRR 0.6089、recall@20 0.8180**；w=1.7 **0.4905 / 0.6871 / 0.7544 / 0.8282 / 0.8766、MRR 0.6079、recall@20 0.8143**。Δ hit@1 −0.07pp、hit@5 −0.07pp、hit@20 −0.39pp、MRR −0.10pp；top1 逐题 +19/−20（精确 McNemar p=1.0000），五折 Δhit@1 +0.37/−0.43/+0.87/−1.70/+0.60pp。离线 CV 曾预测 +1pp，但它是 `lex + w*topLex*minmax(ce)` 的近似重建（w=1.3 只复现到 0.4820，实际 0.4912），偏差把最优点推高；**不采纳 1.7，默认保持 `rerankCjkWeight='1.3'`**。
+
+判据新增 `probe-locomo-bench` C15/C15b/C16/C17，**41 条 ALL PASS**；变异 M61（丢 `extra`）与 M62（`exit 3` 改 `exit 0`）均 RED-OK。没有改检索/重排运行时代码、没有 schema 迁移、没有新增运行时依赖；产品默认行为与 0.51.5 逐位相同。全量 **123 支 / 6,244 条**、`doctor` 全绿；装机树与真机树同步到 0.51.6。改动前的将被覆盖文件备份在 `D:\备份\20261206-1046-0.51.6-trees`。

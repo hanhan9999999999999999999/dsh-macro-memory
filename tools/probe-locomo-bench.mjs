@@ -507,6 +507,41 @@ try {
       g2 ? `recall=${g2[`recallAt${K}`]} hit=${g2[`hitAt${K}`]} old=${g2[`recallOldAt${K}`]}` : '没有 gold2+ 档',
     )
   }
+  {
+    // C15：bench 的 union 实验必须把 `k` / `extra` 交给 provider，与生产同形。
+    // 不显式给 `--rerank-cfg-pool` 时 provider 默认不截断，这两个参数不影响读数；
+    // 但实验者一旦把 `cfgPool` 钉在 40，少了 `extra` 就会把并集候选裁掉——
+    // 那时 `--union=dense` 会变成“并集进了候选、却没进 CE”的假实验。这条静态断言
+    // 不需要模型，专门守“未来又有人把接线改回去”。
+    const benchSrc = readFileSync(join(root, 'tools', 'bench-locomo.mjs'), 'utf8')
+    ok(
+      'C15 bench rerank 调用同时传 k 与 extra（显式 cfgPool 时并集候选仍能被 CE 打分）',
+      benchSrc.includes('k: K, extra: unionIds.length'),
+      '缺少 `k: K, extra: unionIds.length`，显式 cfgPool 下 union 读数会变成假绿',
+    )
+    ok(
+      'C15b bench 有并集缺分守卫',
+      benchSrc.includes('条并集候选没有 CE 分'),
+      '缺少 provider 返回后的并集缺分告警',
+    )
+    ok(
+      'C16 bench 的 --union=dense 在稠密未就绪时默认失败（不静默退化为纯 CE）',
+      benchSrc.includes("if (UNION === 'dense' && UNION_STRICT && DENSE_STATE !== 'ready')") && benchSrc.includes('process.exit(3)'),
+      '缺少 UNION_STRICT 早退，稠密没就绪时会安静地跑成纯 CE 并集假实验',
+    )
+    // C17：不只读源码。真的把稠密关掉跑一次，进程必须以 3 退出；
+    // 否则「注释里写了守门、运行起来照跑」这种假绿还会漏过去。
+    const strictRun = spawnSync(
+      process.execPath,
+      [join(root, 'tools/bench-locomo.mjs'), `--data=${dataPath}`, '--union=dense', '--limit=1'],
+      { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, timeout: 120_000, env: { ...process.env, MEOW_DENSE: '0' } },
+    )
+    ok(
+      'C17 稠密关闭时 --union=dense 真的以退出码 3 拒绝运行',
+      strictRun.status === 3 && `${strictRun.stderr || ''}`.includes('稠密未就绪'),
+      `退出码=${strictRun.status} stderr=${(strictRun.stderr || '').slice(0, 200)}`,
+    )
+  }
 } finally {
   try {
     rmSync(dir, { recursive: true, force: true })

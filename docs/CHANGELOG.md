@@ -3,6 +3,16 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.51.6 修复** · 稠密没就绪时 `--union=dense` 直接失败；w=1.7 判负
+>
+> **一、病在「没就绪也算跑过」。** `--union=dense` 只做一次 `denseWarm`，状态不是 `ready` 时 `denseRank` 返回 null、并集候选为空，bench 却继续按纯 CE 出分；读的人会把这次基线当成「并集读数」。0.51.5 研究并集时就踩过一次 `state=off`，只是那次读数恰好有环境变量兜住。修法是 `UNION_STRICT` 默认开：`--union=dense` 且 `DENSE_STATE !== 'ready'` 时打印 `[union] 稠密未就绪…` 并以退出码 **3** 拒绝运行；要故意量回退行为必须显式写 `--union-strict=off`。产品路径仍按原设计静默退回纯 CE，这条只守评测工具。
+>
+> **二、接线与诊断。** bench 的 `rerankProvider` 调用补成与生产 `vendor/meow-memory/lib/index.js:11331` 同形的 `{ query, docs, hits, k: K, extra: unionIds.length }`：不显式给 `--rerank-cfg-pool` 时 provider 的池是 0（不截断），这两个参数不改读数；但实验者一旦把 `cfgPool` 钉在 40，少了 `extra` 就会把尾部并集裁掉。新增 `--ce-dump=<out.ndjson>` 落每题候选的词法分与 CE 分，供离线比较归一化/融合；provider 返回后逐条核对并集候选是否真的拿到 CE 分，缺一条就告警。
+>
+> **三、w=1.7 的配对全量：判负。** 同一份中文 LoCoMo 1,531 题、同一候选集合（`--union=dense --union-k=20`、`--rank-all=on --rpool=40`、hash `3e3d9aa70c59`），只改 `--rerank-weight`：w=1.3 **0.4912 / 0.6924 / 0.7551 / 0.8328 / 0.8805、MRR 0.6089、recall@20 0.8180**；w=1.7 **0.4905 / 0.6871 / 0.7544 / 0.8282 / 0.8766、MRR 0.6079、recall@20 0.8143**。Δ hit@1 −0.07pp、hit@5 −0.07pp、hit@20 −0.39pp、MRR −0.10pp；top1 逐题 +19/−20（精确 McNemar p=1.0000），五折 Δhit@1 +0.37/−0.43/+0.87/−1.70/+0.60pp。离线 CV 曾预测 +1pp，但它是 `lex + w*topLex*minmax(ce)` 的近似重建（w=1.3 只复现到 0.4820，实际 0.4912），偏差把最优点推高；**不采纳 1.7，默认保持 `rerankCjkWeight='1.3'`**，并把这组负结果写进 `docs/BENCH-ZH.md` §8.1 与 `docs/EVAL-CLAIMS.md`，避免以后反复试。
+>
+> **四、判据。** `probe-locomo-bench` 新增 C15/C15b（调用同时含 `k`/`extra`、有缺分告警）、C16（严格守卫存在）、C17（`MEOW_DENSE=0` 时真跑一次，必须以 3 退出且 stderr 含「稠密未就绪」），**41 条 ALL PASS**；变异 `M61`（丢掉 `extra`）与 `M62`（把 `exit 3` 改成 `exit 0`）均 **RED-OK**，分别被 C15 与 C16/C17 抓住。全量 **123 支 / 6,244 条可执行断言 ALL PASS**，`check-release` 通过。没有改检索/重排运行时代码，没有 schema 迁移，没有新增运行时依赖；产品默认行为与 0.51.5 逐位相同。
+
 > **0.51.5 修复** · 中文 CE 不是判负项：判负的是「稠密 + CE 同开」
 >
 > **一、病在把两件事写成了一件。** README 从 0.25.x 起留着「中文 cross-encoder 是判负项、默认不叠」，依据是 200 题打包样本里「稠密 + CE」把 hit@20 从 0.9300 压到 0.8550。但那条曲线里 CE 是在稠密改过候选分之后才排的，两路打架；CE **单独**在中文上一直是正收益。结果是对外文档劝用户关掉一个默认开着、而且真的有效的精排层，属于口径错误，不是模型不行。
