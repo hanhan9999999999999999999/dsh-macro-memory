@@ -8,7 +8,7 @@
 
 ![version](https://img.shields.io/npm/v/macro-memory?color=3BAEF0) ![license](https://img.shields.io/npm/l/macro-memory?color=2BD9C3) ![node](https://img.shields.io/badge/node-%E2%89%A524-0B1B2B) ![mcp](https://img.shields.io/badge/MCP-2025--06--18-3BAEF0) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2BD9C3)
 
-当前版本 **0.53.3**。每一版的改动、读数与回滚记在 [CHANGELOG](docs/CHANGELOG.md)。
+当前版本 **0.53.4**。每一版的改动、读数与回滚记在 [CHANGELOG](docs/CHANGELOG.md)。
 
 ![宏记忆](docs/images/hero.png)
 
@@ -195,7 +195,7 @@ CLI 的 `search` 与 `memory_search` 同参：支持 `--mode`、`--id`、`--proj
 
 `macro-memory stats` 分两节：先数**库**（`active / stale / archived` 三态、七层分布、项目分布、库文件大小），再把**星图**单独列出来——图空只说明条目之间还没连过线，**不是记忆丢了**；库里有条目而图是空的时候，它会直接把这句话写在脸上。只读：库文件不存在就报 0 条，不会为了看一眼在工作区里建出 `.dsh-meow/`。`--json` 给脚本读，`--no-nebula` 跳过星图那次调用。
 
-参数写错不会被静默吃掉：不存在的长参数（含 `--k=v` 形式）与 `-k` 这类单横线一律退 `2`，并提示最接近的写法（`--stauts` → `--status`）；它也不会吞掉后面的命令。数字参数同样当场校验：缺值、`abc`、小数、越界（`--k 0`、`--context 4`、`--port 70000`）都退 `1` 并说清范围，不会悄悄回落到默认值。`remember` 的 `--project` 与 `--keywords` 是必填，缺了会直说缺哪项。要把以 `-` 开头的内容当值，写在 `--` 后面。
+参数写错不会被静默吃掉：不存在的长参数（含 `--k=v` 形式）与 `-k` 这类单横线一律退 `2`，并提示最接近的写法（`--stauts` → `--status`）；它也不会吞掉后面的命令。数字参数同样当场校验：缺值、`abc`、小数、越界（`--k 0`、`--context 4`、`--port 70000`）都退 `1` 并说清范围，不会悄悄回落到默认值。`remember` 的 `--project` 与 `--keywords` 是必填，缺了会直说缺哪项。要把以 `-` 开头的内容当值，写在 `--` 后面。命令本身拼错也会猜最近的写法（`serch` → `search`），不再把整页帮助倒出来；想看单个命令怎么用，跑 `macro-memory <命令> --help`（例如 `search --help`），只看这一个命令的用法与相关选项；`macro-memory help search` 是同一个入口。
 
 每条接法的降级路径见下表：
 
@@ -245,7 +245,7 @@ npx -y macro-memory trust "/你的/项目目录"
 | 检索延迟 | **2.9 ms**（p50） | 1,200 条库，Windows 11 本机 |
 | 冷启动首问 | **3.2 s** | 真库 2,660 条，含建表 0.4 s |
 | 批量写入 | **29 ms / 2,000 条** | 事务包裹（逐条写入为 64 s） |
-| 自检规模 | **132 支 / 6,501 条断言** | `node tools/check-all.mjs` |
+| 自检规模 | **133 支 / 6,531 条断言** | `node tools/check-all.mjs` |
 
 LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分）：
 
@@ -285,7 +285,7 @@ LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分
 - **隐私**：其他 agent 的 `private` 条目不会进入检索候选池，`memory_read` 也读不到，回执会说明这是他人的 private 记忆；`memory_project` 的项目全景、`memory_admin({action:"why"})` 的来源解释、星图的 `nebula_recall` / `nebula_bridge` / `nebula_inspect` / `nebula_path` / `nebula_stats` / `nebula_hygiene` 走同一道滤——正文、id、种子、邻居、路径标题、枢纽和体检名单都不带出别人的私事；`nebula_link` 也不许替别人改私事连线。CLI/MCP 由 core 在每次调用前算好 `exec.visibility`；DSH 桌面端 0.47.0 起由 `lib/macro/visibility.js` 的 `withVisibility` 包住 8 个统一工具与兼容别名，按 `exec.agent.id` 和当前工作区现算 hidden，写入时把 owner/scope 记进 `mem_owner`；`memory_update` 只改 `last_editor`，不碰边界；合并写入未传 scope 时保留原边界，也不接管原 owner。0.48.0 起 `preStepInject` 的三条注入路径（首轮快照 / 每轮命中 / 压缩重放）与 `memory_admin({action:"dream"})` 的整理账也走同一份 hidden：private 正文、项目名、配对短 id 和分页 / 总数 / 项目分布一起按可见行算。`nebula_stats` 的节点/连接/工作区/会话总数仍是整张图的口径（含 private），回执会写明；`nebula_hygiene` 在有 private 时只按可见名单报数。
 - **出口脱敏**：记忆回执里「确认形态」的密钥（`sk-…` / `AKIA…` / `AIza…` / `ghp_…` / JWT / `Bearer …` / 连接串口令 / 私钥整块，共 14 类）在三档 `redactMode` 下打码，默认 `off`；`mark` 留前三位与 `[redacted:kind:tail4]` 指纹，`mask` 只留标签。只作用于**回执文本**——写库、导出、CLI 走原样，正文里已经落库的密钥它管不到。
 - **入库检测**：`memory_remember` / `memory_update` / `macro-memory import` 三条写路落库时拿同一张 14 类规则表扫一遍，命中就在回执里报「第几行像什么」，**正文一个字不改**（改了就毁了你的原话）；同时在 `.dsh-meow/secret-hits.jsonl` 留一行 `{ts,id,kinds,lines}` 当账，不记正文、不记密钥；没有 `memory.db` 的工作区不新建任何文件。整批导入只给一行汇总（这批几条命中、哪几类），逐条命中仍各记一笔账。`MACRO_SECRET_SCAN=off` 关掉。
-- **自证**：132 支探针、6,501 条可执行断言；每条判据都验证过「能被打红」，断言数下降即判红。
+- **自证**：133 支探针、6,531 条可执行断言；每条判据都验证过「能被打红」，断言数下降即判红。
 
 ## 边界与口径
 
@@ -319,8 +319,8 @@ LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分
 
 | 项 | 当前 |
 | --- | --- |
-| 版本 | 0.53.3 |
-| 自证规模 | **132 支自检 / 6,501 条可执行断言** |
+| 版本 | 0.53.4 |
+| 自证规模 | **133 支自检 / 6,531 条可执行断言** |
 | 手册 | 1,265 字符 |
 | 工具 schema | 8 个，引擎侧合计 28,644 B；宿主投影后 15,986 B |
 | 检索 | 2.9 ms（p50，1,200 条库） |

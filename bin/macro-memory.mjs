@@ -157,7 +157,11 @@ update / forget 选项：
   --no-links          export 不带星图手工连线
   --overwrite         import 时同 id 已存在就替换（默认跳过）
   --apply=<印>        import 真写（印来自预览那一步；裸 --apply 不认）
-  --port <端口>       serve 监听端口（默认 0 = 系统挑一个，写进 serve.json）
+  --dry-run           只打印要做什么，不写盘（migrate / import / serve --install-agent）
+  --port <端口>       serve / ui 监听端口（默认 0 = 系统挑一个，serve 会写进 serve.json）
+  --install-agent     serve：装成用户级后台服务（launchd / systemd --user / 计划任务）
+  --uninstall-agent   serve：卸掉后台服务（只删服务定义，不碰记忆库）
+  --open              ui：打开系统默认浏览器
   --agent <名字>      attach 时自报的名字（同一份库靠它区分谁写的）
   --version           只打版本号就退出（脚本里判断装的是哪一版）
   -h, --help          看这个
@@ -168,6 +172,105 @@ update / forget 选项：
   npx -y macro-memory remember "预发库只读，改数据走主库" --project 运维 --keywords 预发,只读,主库
   npx -y macro-memory search "预发库"
 `
+// 命令名单独列一份：未知命令要能猜最近的那个，`<命令> --help` 也要知道
+// 这是不是一个真命令。顺序按帮助里的顺序，猜错时优先靠前的。
+const COMMAND_NAMES = [
+  'mcp', 'init', 'trust', 'remember', 'search', 'read', 'update', 'forget',
+  'project', 'injection', 'ambient', 'refresh', 'uninstall', 'migrate',
+  'serve', 'attach', 'detach', 'share', 'ui', 'doctor', 'snapshot',
+  'export', 'import', 'stats',
+]
+
+// 子命令帮助只写一行用法；其余选项从 HELP 里按标题整段取，避免两份文字漂移。
+const COMMAND_USAGE = {
+  mcp: 'macro-memory mcp',
+  init: 'macro-memory init',
+  trust: 'macro-memory trust [目录]',
+  remember: 'macro-memory remember <内容> --project <名字> --keywords <a,b,c>',
+  search: 'macro-memory search [查询] [选项]',
+  read: 'macro-memory read <id> [--neighbors N] [--budget N]',
+  update: 'macro-memory update <id> [--content|--patch|--append|--restore|…]',
+  forget: 'macro-memory forget <id> [--stale]',
+  project: 'macro-memory project <项目名|*> [选项]',
+  injection: 'macro-memory injection',
+  ambient: 'macro-memory ambient [--chars N]',
+  refresh: 'macro-memory refresh [--file 路径]',
+  uninstall: 'macro-memory uninstall [--file 路径]',
+  migrate: 'macro-memory migrate [--to 版本] [--dry-run]',
+  serve: 'macro-memory serve [--port N] [--install-agent]',
+  attach: 'macro-memory attach [--agent 名字]',
+  detach: 'macro-memory detach',
+  share: 'macro-memory share',
+  ui: 'macro-memory ui [--port N] [--open]',
+  doctor: 'macro-memory doctor',
+  snapshot: 'macro-memory snapshot <list|now|diff|restore> [参数]',
+  export: 'macro-memory export [--format jsonl|md] [--to 文件]',
+  import: 'macro-memory import <文件> [--apply=印] [--overwrite]',
+  stats: 'macro-memory stats',
+}
+
+// 每个命令该带哪几段选项。没列的只给通用参数，不硬凑。
+const COMMAND_SECTIONS = {
+  search: ['search 选项：', '通用参数：'],
+  read: ['search 选项：', '通用参数：'],
+  project: ['project 选项：', '通用参数：'],
+  ambient: ['ambient 选项：', '通用参数：'],
+  migrate: ['migrate 选项：', '通用参数：'],
+  update: ['update / forget 选项：', '通用参数：'],
+  forget: ['update / forget 选项：', '通用参数：'],
+  export: ['其他选项：', '通用参数：'],
+  import: ['其他选项：', '通用参数：'],
+  serve: ['其他选项：', '通用参数：'],
+  attach: ['其他选项：', '通用参数：'],
+  ui: ['其他选项：', '通用参数：'],
+  snapshot: ['其他选项：', '通用参数：'],
+}
+
+/** 从总帮助里取一整段（标题行到下一个空行）。标题不存在就返回空串。 */
+function helpSection(title) {
+  const marker = `\n${title}\n`
+  const at = HELP.indexOf(marker)
+  if (at < 0) return ''
+  const start = at + 1
+  const end = HELP.indexOf('\n\n', start)
+  return HELP.slice(start, end < 0 ? HELP.length : end).trimEnd()
+}
+
+/** 单个命令的帮助：自己的用法 + 相关选项 + 通用参数，不再倾泻全部命令。 */
+function commandHelp(cmd) {
+  const lines = [
+    `macro-memory ${cmd}`,
+    '',
+    '用法：',
+    `  ${COMMAND_USAGE[cmd] ?? `macro-memory ${cmd} [参数]`}`,
+    '',
+  ]
+  for (const title of COMMAND_SECTIONS[cmd] ?? ['通用参数：']) {
+    const body = helpSection(title)
+    if (body.length > 0) lines.push(body, '')
+  }
+  lines.push('看全部命令与选项：macro-memory --help')
+  return lines.join('\n')
+}
+
+/** 命令名拼错时给最近的那个；差太远就不猜（和参数提示同一套口径）。 */
+function nearestCommand(word) {
+  let best = ''
+  let bestD = 3
+  for (const cand of COMMAND_NAMES) {
+    const d = editDistance(word, cand)
+    if (d < bestD) { best = cand; bestD = d }
+  }
+  return bestD <= 2 ? best : ''
+}
+
+function reportUnknownCommand(cmd) {
+  const guess = nearestCommand(cmd)
+  process.stderr.write(`没有这个命令：${cmd}${guess.length > 0 ? `（是想写 ${guess} 吗？）` : ''}\n`)
+  process.stderr.write('看全部命令：macro-memory --help\n')
+  process.exit(1)
+}
+
 /** 极简参数解析：只认 `--k v` / `--k=v` / `--flag`，其余进位置参数。 */
 function editDistance(a, b) {
   const m = a.length
@@ -1641,9 +1744,19 @@ async function main() {
     out(readVersion())
     process.exit(0)
   }
-  if (args.help === true || args._.length === 0) {
+  if (args.help === true) {
+    const target = args._[0]
+    if (target === undefined) {
+      out(HELP)
+      process.exit(0)
+    }
+    if (!COMMAND_NAMES.includes(target)) reportUnknownCommand(target)
+    out(commandHelp(target))
+    process.exit(0)
+  }
+  if (args._.length === 0) {
     out(HELP)
-    process.exit(args.help === true ? 0 : 1)
+    process.exit(1)
   }
   const cmd = args._.shift()
   if (args.__unknown.length > 0) {
@@ -1653,6 +1766,17 @@ async function main() {
     process.stderr.write('参数表看 macro-memory --help；要把以 - 开头的内容当值，请写在 -- 后面。\n')
     process.exit(2)
   }
+  if (cmd === 'help') {
+    const target = args._[0]
+    if (target === undefined) {
+      out(HELP)
+      process.exit(0)
+    }
+    if (!COMMAND_NAMES.includes(target)) reportUnknownCommand(target)
+    out(commandHelp(target))
+    process.exit(0)
+  }
+  if (!COMMAND_NAMES.includes(cmd)) reportUnknownCommand(cmd)
   switch (cmd) {
     case 'mcp':
       return cmdMcp(args)

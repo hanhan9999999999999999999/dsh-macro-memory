@@ -3,6 +3,18 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.53.4 里程碑** · 找命令不用再翻整页帮助
+>
+> **一、病在「问错了路，却被塞回一张地图」。** 用户把 `search` 拼成 `serch`，CLI 先打一行「没有这个命令」，紧接着把 **118 行总帮助**（108 行正文）整页倒出来——真正的错误被冲走，想找的命令也没被点名。想看单个命令怎么用同样没有出路：`macro-memory search --help` 仍然打印总帮助，用户只能自己在「search 选项」「update / forget 选项」「其他选项」之间找。另有三处早就实现的开关没进帮助：`serve --install-agent` / `--uninstall-agent`、`ui --open`，以及 `--dry-run` 的适用范围。
+>
+> **二、修法：命令自己的帮助，和一张会猜的名单。** `bin/macro-memory.mjs` 新增 `COMMAND_NAMES`（24 个真命令）、`COMMAND_USAGE`（每个命令一行用法）、`COMMAND_SECTIONS`（该带哪几段选项）；`helpSection()` 从总帮助里按标题整段取，`commandHelp()` 拼成「用法 + 相关选项 + 通用参数」，**不复制第二份选项表**，避免两份文字漂移。`main()` 在 `--help` 时先看命令位：`search --help` 只给 42 行，`--help search` 同样认，`macro-memory help search` 是同一个入口；没有命令位才打完整总帮助。未知命令由 `reportUnknownCommand()` 统一处理：点名原命令，`nearestCommand()` 用编辑距离在 24 个命令里找最近的（差 ≤2 才建议，`serch` → `search`、`statsx` → `stats`），再指一句「看全部命令：macro-memory --help」，**退 1 且不再倾泻总帮助**；完全不相干的名字不硬猜。命令名拼错 + `--help` 也按未知命令处理，不会假装成功。
+>
+> **三、帮助补上三处早就实现了的开关。** `--install-agent` / `--uninstall-agent`（serve 的用户级后台服务）、`--open`（ui 打开系统浏览器）、`--dry-run`（migrate / import / serve --install-agent 只打印不写盘）写进「其他选项」；`--port` 的说明从「serve 监听端口」改成「serve / ui 监听端口」。子命令帮助从同一段文字取，所以 `serve --help` 也能直接看到 `--install-agent`。
+>
+> **四、判据。** 新增 `tools/probe-cli-help.mjs` **30 条**：`search --help` 退 0、含 `search 选项：` 与 `--content-max`、不含 `snapshot restore`、**42 行**、不真的去检索；`remember --help` 写清 `--project` / `--keywords`；`project/update/import/serve/snapshot` 各自带出自己的关键选项；`serch` 退 1、点名、建议 `search`、不再出现总帮助标题；`statsx` 建议 `stats`；`zzzzzz` 不硬猜；`serch --help` 仍退 1；无命令 `--help` / `-h` 仍是完整总帮助，`--help search` 只给 search 段。全量账本 **133 支 / 6,531 断言**（0.53.3 时是 132 支 / 6,501 条）。
+>
+> **五、影响面。** 只动 CLI 的帮助选取、未知命令分支与帮助文案；参数解析、数字校验、引擎、检索、写入、整理、星图一个字节没改，没有 schema 迁移，也没有新依赖。以前靠「未知命令会附带整页帮助」取文本的脚本会少掉那段输出——这是有意的行为变化；退出码仍是 1，合法命令不受影响。
+>
 > **0.53.3 里程碑** · 数字写错不再悄悄变成默认值
 >
 > **一、病在「说错了，它却按一个更小的数照做」。** `bin/macro-memory.mjs` 里有一半数字参数绕过 `cliNumber`，直接 `Number()`：`read --neighbors abc` 把 `NaN` 交给引擎，`ambient --chars abc` 干脆被忽略、回落到设置里的上限。更隐蔽的是**缺值**：带值参数后面没有值时，`parseArgv` 把它记成 `true`，而 `Number(true) === 1`——`search foo --k` 于是「成功」返回 1 条，用户只会以为库里只有一条。负数 `-1` 又被当成下一个开关，不消费为值，于是「范围错」被误报成「缺值」。

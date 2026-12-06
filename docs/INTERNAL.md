@@ -20208,6 +20208,18 @@ C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 
 **验收。** `probe-stats-cli` 17/17；`baselines` 加 `counts 17 / ms 54000 / budgetMs 330000`；`check-all` STEPS 接进这一支；全量账本 **130 支 / 6,443 条**。文档同步：`CHANGELOG` 第十条、`ARCHITECTURE` §8 入口串与「stats 数的是库、星图另有面板」、`GLOSSARY` 子命令串、`README` CLI 段与三处断言数、`EVAL-CLAIMS` 健康基线。改动前文件备份在 `D:\备份\20261206-213108-stats-honest-cli`。
 
+## 0.53.4 补记八：找命令不该先翻整页地图
+
+**病。** 未知命令原先走 `switch` 的 `default`：打一行「没有这个命令：serch」，再把 `HELP` 整页 118 行（108 行正文）倒出来。用户真正需要的最近命令（`search`）没被点名，错误行也被冲走。`search --help` 更直接：`main()` 在取命令之前就判 `args.help`，于是任何子命令带 `--help` 都打印总帮助；想查一个选项只能自己在四段选项表里找。另有三处实现早就有的开关没进帮助：`serve --install-agent/--uninstall-agent`、`ui --open`，以及 `--dry-run` 的适用范围。
+
+**改法。** `COMMAND_NAMES` 列 24 个真命令，`COMMAND_USAGE` 每个给一行用法，`COMMAND_SECTIONS` 指定该命令要带哪几段选项。`helpSection(title)` 用 `HELP.indexOf('\n' + title + '\n')` 找到标题、截到下一个空行；`commandHelp(cmd)` 拼「用法 + 相关选项 + 通用参数 + 看全部命令」，**选项正文只有 HELP 一份**，子命令帮助不复制第二份表。`main()` 的 `--help` 分支先看 `args._[0]`：真命令走 `commandHelp`，未知命令走 `reportUnknownCommand`，没有命令位才 `out(HELP)`。`reportUnknownCommand` 用 `nearestCommand()`（和 `nearestFlag()` 同一套两行编辑距离，≤2 才建议）点名最近命令，再指 `macro-memory --help`，退 1；命令拼错 + `--help` 也走这里，不假装成功。命令名检查放在 `args._.shift()` 之后、未知参数检查之前：命令本身不成立时先报命令，不再先报参数。
+
+**帮助补漏。** 「其他选项」补 `--dry-run`（migrate / import / serve --install-agent）、`--install-agent` / `--uninstall-agent`（serve 的用户级后台服务）、`--open`（ui 打开系统浏览器）；`--port` 改成「serve / ui 监听端口」。这些开关在 `KNOWN` 与各命令里早已存在，只是帮助没写——「发现不了的功能等于不存在」。
+
+**取舍：不做逐命令选项白名单。** `COMMAND_SECTIONS` 只决定「打印哪几段」，不拦「这个命令不许用那个参数」；参数合法性仍由全局 `KNOWN` 表与各命令自己的校验负责。否则加一个参数要同时维护两张表，正是 0.53.2 明确避开的维护面。
+
+**判据。** 新增 `tools/probe-cli-help.mjs` **30 条**，每例独立 `mkdtemp` 的 `DSH_HOME` + 工作区并在 `finally` 删。覆盖：`search --help` 退 0、含 `search 选项：`/`--content-max`/`通用参数：`、不含 `snapshot restore`、42 行、不真的检索；`remember --help` 写清两个必填；`project` 带 `--no-profile`、`update` 带 `--patch/--restore`、`import` 带 `--apply=/--overwrite`、`serve` 带 `--install-agent/--uninstall-agent`、`snapshot` 带子命令与 `--apply=`；`serch` 退 1、点名、建议 `search`、不再出现总帮助标题；`statsx` → `stats`；`zzzzzz` 不硬猜；`serch --help` 仍退 1；`--help`/`-h` 是完整总帮助，`--help search` 只给 search 段。单跑 **30/30**，实测 958 ms；`baselines` 加 `counts 30 / ms 2000 / budgetMs 120000`，`check-all` STEPS 接进这一支；全量账本 **133 支 / 6,531 条**。改动前文件备份在 `D:\备份\20261207-040221-cli-help`。
+
 ## 0.53.3 补记七：数字参数的错，不许变成默认值
 
 **病。** 0.53.2 只拦「参数名根本不存在」，但**值**这一侧仍是沉默的。`cmdRead` 把 `args.neighbors` / `args.budget` 直接 `Number()`，`cmdAmbient` 的 `chars`、`cmdRemember` 的 `importance`、`cmdMigrate` 的 `to`、`cmdServeAgent` 的 `port` 也一样：`read --neighbors abc` 把 `NaN` 送进引擎，`ambient --chars abc` 则被静默忽略、回落到设置上限。更糟的是缺值：`parseArgv` 记 `true`，`Number(true) === 1`，于是 `search foo --k` 看起来成功、只返回 1 条。负数 `-1`/`-5` 被 `next.startsWith('-')` 当成开关而不消费，报出来的是「缺值」，不是「不能小于 0」。
