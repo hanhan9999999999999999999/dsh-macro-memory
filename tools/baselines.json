@@ -1,7 +1,7 @@
 {
   "note": "断言数与耗时基线：counts=每支自检脚本的 PASS 条数，ms=上次实测耗时，budgetMs=超时就杀的上限（约 4×ms，最低 30s），实际耗时超过 ms 的 1.5 倍只提醒不判红。故意增减断言、或确认某支本来就该这么慢之后，跑 node tools/check-all.mjs --update-baselines 重记。",
   "generatedBy": "tools/check-all.mjs --update-baselines",
-  "version": "0.51.11",
+  "version": "0.51.12",
   "counts": {
     "verify.mjs": 2037,
     "tools/probe-fusion.mjs": 794,
@@ -92,6 +92,7 @@
     "tools/probe-debt-fix.mjs": 33,
     "tools/probe-salience.mjs": 26,
     "tools/probe-topic-pages.mjs": 36,
+    "tools/probe-precomputed.mjs": 20,
     "tools/probe-snapshot-cli.mjs": 30,
     "tools/probe-band-switch.mjs": 32,
     "tools/probe-empty-guard.mjs": 100,
@@ -219,6 +220,7 @@
     "tools/probe-debt-fix.mjs": 79,
     "tools/probe-salience.mjs": 402,
     "tools/probe-topic-pages.mjs": 101,
+    "tools/probe-precomputed.mjs": 650,
     "tools/probe-snapshot-cli.mjs": 2446,
     "tools/probe-band-switch.mjs": 640,
     "tools/probe-empty-guard.mjs": 1157,
@@ -346,6 +348,7 @@
     "tools/probe-debt-fix.mjs": 30000,
     "tools/probe-salience.mjs": 30000,
     "tools/probe-topic-pages.mjs": 30000,
+    "tools/probe-precomputed.mjs": 30000,
     "tools/probe-snapshot-cli.mjs": 30000,
     "tools/probe-band-switch.mjs": 30000,
     "tools/probe-empty-guard.mjs": 30000,

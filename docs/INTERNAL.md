@@ -1,6 +1,6 @@
 # 宏观记忆调控插件（dsh-macro-memory）
 
-> **历史账本（0.2.0 起）**：本文是逐轮开发记录，开头描述的仍是 0.2.0 融合态（17 工具、949 字符注入）。当前版本已是 0.51.11，工具面 8 个、L0 手册 1,277 字符，另有邻域注入、摘要命中、单写者 serve 等后加能力。本文只用于查“当时为什么这么改”，不要当现状读。
+> **历史账本（0.2.0 起）**：本文是逐轮开发记录，开头描述的仍是 0.2.0 融合态（17 工具、949 字符注入）。当前版本已是 0.51.12，工具面 8 个、L0 手册 1,277 字符，另有邻域注入、摘要命中、单写者 serve 等后加能力。本文只用于查“当时为什么这么改”，不要当现状读。
 >
 > 当前事实以 [`ARCHITECTURE.md`](ARCHITECTURE.md)、[`DEVELOPMENT.md`](DEVELOPMENT.md)、[`TESTING.md`](TESTING.md)、[`OPERATIONS.md`](OPERATIONS.md) 为准；取舍看 [`DECISIONS.md`](DECISIONS.md)。
 
@@ -20115,3 +20115,9 @@ C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 
 **0.51.11 里程碑（dream 收尾自动修死链）。** 0.51.10 已经把「查无此词」的空结果补成可行动的候选；这一版补的是 W7/F18 剩下的最后一环：`memory_dream` 与 `memory_link(action="fixDebt")` 原本是两件事，整理完队列里的死链仍要用户记得再喊一次。现在 `lib/macro/defs/dream.js` 的 `createDream({ flow, config })` 在拿到 dream 主回执后，只有 `relinkPass === 'on'` 且 `readPending()` 非空时才调用 `link.js` 导出的 `runFixDebt`，把「改指 / 摘除 / 再等 / 没查成」附在回执末尾；队列空不跑，修图抛错只追加一行「这次没跑成，队列原样留着」，绝不覆盖整理结果。`lib/index.js` 新增 `relinkPass: 'off'`、`MACRO_KEYS` 与 `Config` 的 `z.string()` 入口；`lib/macro/tools.js` 把 `config` 传给 `createDream`。手动 `fixDebt` 的四参契约未动，只是把 `runFixDebt` 导出复用。
 判据是 `tools/probe-relink-pass.mjs` **20 条 ALL PASS**：默认关时队列有死链也不碰、连星图都不问；开启但空队列不白跑；唯一接手者改指并保留用户原话；无接手者摘除；修图抛错保留主回执与队列；空回执仍走原来的提示；只认 `on`（大小写/空格不敏感），`yes` 一律当关。既有 `probe-debt-fix` 与 `probe-dream-slim` 继续全绿；`verify.mjs` 的 `NO_ROOT` 已登记这支探针；全量 **125 支 / 6,298 条可执行断言**。默认关时 `memory_dream` 的回执与 0.51.10 逐字相同；`relinkPass` 目前走配置，设置页字段留到下一版补。改动前的 7 个文件备份在 `D:\备份\20261206-151110-relink-pass`。
+
+**0.51.12 里程碑（高频问句预计算）。** W6 / F15 补的是「同一问句反复检索」这一层：本地检索问句在 30 天内问满 3 次后，把回执正文与命中 id 序列缓存下来，下一次完全相同的问句直接返回并标 `cached`，不再读库、扩散与重排。新增 `lib/macro/precomputed.js`：`precomputedMode(config)` 只认 `on`；`precomputedKey(args, workspace)` 对 `query` 与全部参数排序后连同工作区做 sha256，`mode` 非 local、带 `docScope` / `as_of` / `days`、或 `status` 不是 active 时不参与；`precomputedBump` 按 30 天滚动窗口计数；`precomputedStore(pre, exec, meowDir, body, hitIds, watermark = null, budgetNote = '')` 只存命中 id、`updated_at`、正文与预算尾注，正文上限 24,000 字；命中超过 24 条时整条不缓存，文件最多 200 条；`precomputedValid(record, exec, meowDir)` 逐条回库核对 `status === 'active'` 与 `updated_at` 全等，并比较 `dream_log` 最新 `runAt` 与工作区；`precomputedLookup` 失效时顺手删条目。写入走临时文件 + rename，Windows 占用时退原地写，失败静默。
+
+`lib/macro/defs/search.js` 在 `mode.bad` 判完之后、`runSearch` 之前查缓存：`precomputedHit(pre, exec, meowDir, flags)` 命中就返回正文并恢复 `flags.budgetNote`，出口仍只走一次 `costTail`；未命中照常检索，正文落定后 `precomputedAfterSearch` 计数，满阈值才存。`lib/index.js` 新增 `precomputed: 'off'`、`MACRO_KEYS` 与 `Config` 入口；默认关时不读不写缓存文件，检索路径与 0.51.11 逐位相同。
+
+判据是 `tools/probe-precomputed.mjs` **20 条 ALL PASS**：默认关四次都走真检索且不产生缓存文件；开启后前三次真检索、第四次带 `cached` 且不再打检索；缓存保留同一条命中序列与正文；只改 `k` 不串缓存；命中条目更新或归档后立即失效并重查；`dream` 封存一轮后失效；空命中不写缓存；命中超过 24 条时整条不缓存。`tools/mutate-probe.mjs` 新增 `M65`（不校验 `updated_at`），被 P3a 抓住，**RED-OK**；`TARGETS` 登记 `lib/macro/precomputed.js` 与 `tools/probe-precomputed.mjs`。全量 **126 支 / 6,318 条可执行断言**。改动前的文件与补丁备份在 `D:\备份\20261206-1552-precomputed`。

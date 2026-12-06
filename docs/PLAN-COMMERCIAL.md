@@ -278,7 +278,7 @@ macro-memory export --to=<file>       # 导出成 JSONL（见 §3）
 | **W3** | 空手判定（先测后改，默认关）+ LoCoMo cat5 读数 | **0.17.0** | ✅ **已完成**：cat5 空手率达到「零字面重叠题」占比的 80% 以上、正题 **不许更差**（`probe-empty-guard` 两把回滚开关各钉一遍） | 开关 `emptyGuard` |
 | **W4** | 导出/导入 round-trip + 删除彻底性 + 敏感扫描 + claims-matrix | **0.18.0** | ✅ **已完成**：导出→回导 **差异 0 字节**（`tools/probe-export.mjs` 31/31，含 CLI 面）、删除三判据全绿（`tools/probe-delete.mjs` 15/15：三路检索零返回 / 建图跳过 / `path` 说「已归档不等于删除」）、真库 2,417 条敏感 **0 处**、`claims` 全绿（`docs/CLAIMS-MATRIX.md`）、`check-all` **90/90**（5,129 条断言） | 纯加工具，`git revert` 即回 |
 | **W5** | F1 写入端结构化 + F2 时间锚 + F3 邻居打包 + F4 否定 + F5 命中词 + F13 摘要层 + F14 证据计数 | 0.12.0 起逐项落地 | ✅ **已完成**：F1（`memory_slots` + `probe-slots`）、F2（0.49.5，反向时间意图 + `probe-gold` G18b）、F3（`context`/`pack`）、F4（融合榜「含否定」）、F5（命中词）、F13（0.50.0 摘要层 + `probe-abstract`）、F14（证据计数）均已落地并有探针；0.51.10 另补「普通词空手时给库内最近词」，归入 §1.2 C 的空结果出口 | 已落地的各有开关（`slotify`/`earlyAnchor`/`neighborPack`/`negationBoost`/`hitWords`/`abstract`/`evidenceCount`） |
-| **W6** | F6 `--why` + F8 冲突检测 + F9 过期 + F10 使用统计 + F11 `--project-only` + F12 留字段 + F15 预计算页 | 0.13.0 起逐项落地 | 🟡 **部分完成**：F6（`why.js`）、F8（写入端 `supersedeAdvice`）、F9（0.49.0，`memory_expiry` 旁表 + `expires_hint` + 读侧/检索提醒）、F10（`memory_admin` 账本）、F11（0.51.8 硬过滤 + 0.51.9 项目名候选；`--project-only` 不再单做）、F12（`mem_owner`）已落地；F15 仍未做，是 W6 唯一未完成项 | F9 开关 `expiry`；其余已落地项各有独立开关或只读命令 |
+| **W6** | F6 `--why` + F8 冲突检测 + F9 过期 + F10 使用统计 + F11 `--project-only` + F12 留字段 + F15 预计算页 | 0.13.0 起逐项落地，0.51.12 收口 | ✅ **已完成**：F6（`why.js`）、F8（写入端 `supersedeAdvice`）、F9（0.49.0，`memory_expiry` 旁表 + `expires_hint` + 读侧/检索提醒）、F10（`memory_admin` 账本）、F11（0.51.8 硬过滤 + 0.51.9 项目名候选；`--project-only` 不再单做）、F12（`mem_owner`）均已落地；F15 在 0.51.12 补齐，`precomputed` 默认关，`probe-precomputed` 20 条与变异 `M65` 守住失效面 | F9 开关 `expiry`；F15 开关 `precomputed`；其余已落地项各有独立开关或只读命令 |
 | **W7** | **注入层索引化 + dream 精简**（F16–F19，见 §12.7）：注入层 ≤200 行 / 25 KB 的超限改索引 + dream 后「条目数不涨、字数不涨」的裁剪判据 + 二次 pass 补洞（死链改指）+ 写入端 salience 自检文案 | 0.14.0 起逐项落地，0.51.11 收口 | ✅ **已完成**：F16（`probe-inject-index`，200 行 / 25,600 字节双闸、条数不减）、F17（`probe-dream-slim`，`docs.length` 与总字数都不涨）、F19（`salienceHint`）均已落地；F18 的手动 `fixDebt` 早已存在，0.51.11 补上 dream 收尾自动二次 pass（`relinkPass` 默认关、队列空不跑、修图失败不覆盖主回执），`probe-relink-pass` 20 条守回滚面 | 逐条开关 `injectIndexCap` / `dreamRefine` / `relinkPass` / `salienceHint` |
 | **W8** | **主题页 wiki-lite**（F20）：星图上按「同实体 + 同 project + 共现 ≥2」自动聚页，检索先页后条（页只做导航，不改排序核心） | 0.15.0 · ✅ **已完成** | 主题页覆盖率与「有页时 top-20 命中变化 ≤0.005」；页数与链接数的**膨胀比 ≤ 1.0**（学 Anthropic 那个 1.77 倍的反例）；`probe-topic-pages` 守聚页阈值与膨胀比 | 开关 `topicPages` 默认关 |
 
@@ -405,7 +405,7 @@ macro-memory export --to=<file>       # 导出成 JSONL（见 §3）
 | **F12** | **共享记忆留字段** | 没有「谁的记忆」概念；将来多人共用会迁移困难 | 现阶段**只留数据结构字段**（`owner` 可空），不做任何逻辑 | 极低 | W6 |
 | **F13** | **超长条目摘要层** ✅ | 注入与回执都塞**整条正文**（`probe-floor` 早就在量注入长度，却从没量「值不值」）；一条 3,000 字的记忆和一个问句占一样的位置 | 0.50.0 已在引擎侧落地 `abstract` 摘要层：长条目在 `memory_read` / 注入里先读摘要，要看全文仍走 `memory_read`；判据在 `tools/probe-abstract.mjs`。不新建表，存量不迁移 | 中 | W5 · **0.50.0** |
 | **F14** | **证据计数与引文** | 分档只回答「强/中/弱」，不回答「凭什么」。星图里有边、`_ident` 里有指认，但**回执上看不见**（`memory_read` 的邻居要显式去拿） | 命中行加 `· 证据 N`（N = 该条在星图的活跃入度，`0` 也显示），`memory_read(id)` 回执末尾追加「谁指向它」的引文清单（来源条 id + 一句话）。**纯展现层，不碰排序，不改任何存储** | 低 | W5 |
-| **F15** | **高频问句预计算页** | 同一个问题每次都要现算一遍排序 | 沿用 F10 的使用统计：某问句 30 天内被问 ≥3 次 → 缓存其回执（含命中 id 序列）；下次完全相同的问句直接返回并标 `cached`。**失效条件写死**：任一命中条目被更新/归档、或 `dream` 封存一轮 → 立即失效。默认关，开关 `precomputed` | 中 | W6 |
+| **F15** | **高频问句预计算页** ✅ | 同一个问题每次都要现算一遍排序 | 0.51.12 已落地：`lib/macro/precomputed.js` 只对本地检索问句计数，30 天内问满 3 次才缓存回执正文与命中 id 序列；`precomputedLookup` 逐条核对 `updated_at`、`status` 与 `dream_log` 水位，任一命中条目更新/归档或 dream 封存一轮就立即失效；缓存键含工作区与全部参数，跨工作区不串用。默认关，开关 `precomputed` | 中 | W6 · **0.51.12** |
 
 ### 12.2 如果只做三件
 
@@ -446,7 +446,7 @@ W1 加 `band`、F5 加 `命中词`、F9 加 `expires_hint`、F12 加 `owner`—�
 | 波次 | 内容 | 版本 | 验收 | 回滚 |
 |---|---|---|---|---|
 | **W5** | F1 写入端结构化（只对新写入，不迁移存量）+ F2 时间锚 + **F3 邻居打包** + F4 否定 + F5 命中词 + **F13 摘要层** + **F14 证据计数** | 0.12.0 | 七条判据各自能红（台账见 §12.3）；**LoCoMo 正题按「不许更差」验收**（hit@20 / MRR / recall@20 各降 ≤0.005）；`probe-compat` 全绿 | 逐条开关 `neighborPack` / `timeAnchor` / `negationBoost` / `slotify` / `abstract` / `evidenceTag` |
-| **W6** | F6 `--why` + F8 冲突检测（只提示） + F9 过期 + F10 使用统计 + F11 `--project-only` + F12 留字段 + **F15 预计算页** | 0.13.0 | 同上 + `probe-compat` 全绿 | 纯加命令与字段；`precomputed` 默认关 |
+| **W6** | F6 `--why` + F8 冲突检测（只提示） + F9 过期 + F10 使用统计 + F11 `--project-only` + F12 留字段 + **F15 预计算页** | 0.13.0 起，0.51.12 收口 | 同上 + `probe-compat` 全绿；F15 同问句第四次带 `cached`、命中条目改动后不再带 | 纯加命令与字段；`precomputed` 默认关 |
 
 > F7 收束语搭 W3 的车，不单独成波——它和空手判定共用同一段回执尾巴。
 

@@ -49,6 +49,8 @@ const TARGETS = [
   // 第六支守卫：主题页 wiki-lite 的三条门槛与膨胀比在 topicpages.js，导航接线在 defs/search.js，
   // 开关三处注册在 lib/index.js（0.15.0 · W8 / F20）。
   { file: 'lib/macro/topicpages.js', probe: 'tools/probe-topic-pages.mjs' },
+  // 高频问句预计算（0.51.12 · W6 / F15）：失效校验在 precomputed.js，接线在 defs/search.js。
+  { file: 'lib/macro/precomputed.js', probe: 'tools/probe-precomputed.mjs' },
   { file: 'lib/macro/defs/search.js', probe: 'tools/probe-topic-pages.mjs' },
   // 第七支守卫：快照四门的 CLI 形态（0.16.0 · W2）。门的错法与函数的错法不一样——
   // 函数全绿、命令照样能认错快照、dry-run 照样写盘，所以单列一支、真起子进程跑。
@@ -703,6 +705,15 @@ function stripQuestionFrame(text) {
     why: '项目零命中不再列真实项目名（候选提示被静默删掉）',
     find: "  return projectSearchMissText(project, projectIndex({ workspace, dir, hidden }), 5)",
     repl: "  return ''",
+  },
+  {
+    id: 'M65',
+    file: 'lib/macro/precomputed.js',
+    probe: 'tools/probe-precomputed.mjs',
+    // 命中条目改过仍返回旧缓存：读者拿到的是改动前的命中序列与正文，且完全看不出来。
+    why: '预计算不校验条目 updated_at：条目更新后仍命中旧缓存',
+    find: '      if (Number(row.updated_at ?? 0) !== Number(hit.updated_at ?? 0)) return false',
+    repl: '      if (false) return false',
   },
 ]
 
