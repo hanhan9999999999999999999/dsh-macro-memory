@@ -210,6 +210,26 @@ const sGoodProject = await run('memory_search', { query: 'F9EXPIRY', project: '�
 check('E9d 正常命中不出现 project 零命中提示', !String(sGoodProject).includes('project 是硬过滤'), String(sGoodProject).slice(-300))
 check('E9e 错误项目名不再冒充「工作区还没有记忆」', !String(sBadProject).includes('工作区还没有记忆'), String(sBadProject).slice(-300))
 
+// [0.51.9] 光说「项目名可能写错」还不够：库里已有真实名字时要把候选说出来。
+const sTypoProject = await run('memory_search', { query: 'F9EXPIRY', project: '过期探', k: 10, expand: false })
+check(
+  'E9f project 零命中时列出最接近的真实项目名',
+  String(sTypoProject).includes('最接近的项目名是') &&
+    String(sTypoProject).includes('「过期探针」') &&
+    String(sTypoProject).includes('3 条'),
+  String(sTypoProject).slice(-400),
+)
+check(
+  'E9g 项目名精确存在时不误报「写错」',
+  !String(sGoodProject).includes('最接近的项目名是'),
+  String(sGoodProject).slice(-300),
+)
+check(
+  'E9h 没有近似项目时不硬编候选',
+  !String(sBadProject).includes('最接近的项目名是'),
+  String(sBadProject).slice(-300),
+)
+
 const u1 = await run('memory_update', { id: row1?.id ?? '', expires_hint: '2026-12-15' })
 const r4 = await run('memory_read', { id: row1?.id ?? '', neighbors: 0 })
 const tail4 = String(r4).slice(Math.max(0, String(r4).lastIndexOf('⏳')))

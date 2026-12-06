@@ -1,6 +1,6 @@
 # 宏观记忆调控插件（dsh-macro-memory）
 
-> **历史账本（0.2.0 起）**：本文是逐轮开发记录，开头描述的仍是 0.2.0 融合态（17 工具、949 字符注入）。当前版本已是 0.51.8，工具面 8 个、L0 手册 1,277 字符，另有邻域注入、摘要命中、单写者 serve 等后加能力。本文只用于查“当时为什么这么改”，不要当现状读。
+> **历史账本（0.2.0 起）**：本文是逐轮开发记录，开头描述的仍是 0.2.0 融合态（17 工具、949 字符注入）。当前版本已是 0.51.9，工具面 8 个、L0 手册 1,277 字符，另有邻域注入、摘要命中、单写者 serve 等后加能力。本文只用于查“当时为什么这么改”，不要当现状读。
 >
 > 当前事实以 [`ARCHITECTURE.md`](ARCHITECTURE.md)、[`DEVELOPMENT.md`](DEVELOPMENT.md)、[`TESTING.md`](TESTING.md)、[`OPERATIONS.md`](OPERATIONS.md) 为准；取舍看 [`DECISIONS.md`](DECISIONS.md)。
 
@@ -20106,3 +20106,6 @@ C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 
 **0.51.8 修复（过滤后零命中不再冒充空库）。** `memory_search({ project })` 的 project 是硬过滤；项目名写错或条目属于别的项目时，候选会被清空，但 `verdictOf` 只看 `docCount === 0`，直接判 `emptyLib` 并输出「这个工作区还没有记忆（0 条）」。实测库里有 3 条，换错误 project 仍报空库，用户会误以为数据丢了、再写一条重复记忆。现在 `verdictOf` 接收 `libraryCount`；`searchTool` 只在 `docs.length === 0` 时用 `LEVELS.reduce((n, lv) => n + db.count(lv), 0)` 数全库，非空结果不付这次扫描；`emptyLibNote` 在 `libraryCount > 0` 时改说「库里有 N 条记忆，但这次带了过滤条件（project / status / days 等），过滤后一条都没剩下」，并点明 project 是硬过滤、项目名可能写错，真空库仍保留原文案。
 判据是 `tools/probe-expiry.mjs` 新增 E9b–E9e（过滤说明、项目名写错提示、正常命中不提示、真空库不被误伤），53 → **57 条 ALL PASS**；`tools/mutate-probe.mjs` 新增 `M63`（把 `verdict.libraryCount > 0` 改成 `false`），**RED-OK**，被 E9b/E9c/E9e 抓住。`verify.mjs` **2,037 条 ALL PASS**，全量 **123 支 / 6,249 条**。改动只落在零命中回执与空结果时的一次计数：不改检索、排序、过滤或存储，没有 schema 迁移，没有新增运行时依赖。改动前的 `lib/macro/defs/search.js`、`tools/probe-expiry.mjs` 备份在 `D:\备份\20261206-1240-project-zero-note`；vendor 原文件可从 `HEAD` 取回。
+
+**0.51.9 修复（项目名写错时直接给真实候选）。** 0.51.8 已经能把「过滤后 0 条」和「真空库」分开，也会提醒 project 可能写错，但没说正确名字是什么；用户还得再开一次 `memory_project(project="*")` 翻索引，或者凭记忆改名，多一步就会有人直接新建同义项目。现在 `lib/macro/projects.js` 新增 `projectSearchMissText(query, index, limit)`：按逗号拆多个项目名，跳过 `全局` / `*`；精确名已经在库里时返回空串，避免把 `status` / `days` 过滤太窄误读成项目名写错；对缺失名调用已有的 `suggestProjects`，按分数、条数、名字长度、中文字典序排序，最多列 5 个。`lib/macro/defs/search.js` 新增 `projectMissTextOf`，只读引擎挂在非枚举属性上的 `_verdict`，判据是 `kind === 'emptyLib'` 且 `libraryCount > 0`；项目为空、`*` 或工作区为空时不提示。候选只算一次，拼在预算收紧与查询分解之后，避免重查覆盖正文。
+判据是 `tools/probe-expiry.mjs` 新增 E9f–E9h（零命中列出 `过期探针` 与 `3 条`、精确项目名不误报、没有近似项目时不硬编候选），57 → **60 条 ALL PASS**；`tools/mutate-probe.mjs` 新增 `M64`（把检索侧候选改成返回空串），被 E9f 抓住，**RED-OK**。`verify.mjs` **2,037 条 ALL PASS**，全量 **123 支 / 6,252 条**。改动只落在 project 过滤零命中时的回执：不改过滤条件、检索排序、存储或 schema，没有新增运行时依赖；项目名精确存在、`*` / 空、以及不带 project 的查询与 0.51.8 逐位相同。改动前的 `projects.js`、`search.js`、`probe-expiry.mjs` 备份在 `D:\备份\20261206-1330-project-suggest`。
