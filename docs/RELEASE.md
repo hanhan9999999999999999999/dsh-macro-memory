@@ -179,6 +179,8 @@ tag 一旦推出去，不要移动、不要删除重打。发错了就发下一�
    - 下载四平台产物，重算合并的 `SHA256SUMS.txt`；
    - `gh release create` 建 Release；已存在则 `gh release upload --clobber`。
 
+   如果日志显示没有 `NPM_TOKEN`，这一步会按设计正常退出，但 npm 仍是旧版；Release 与二进制不受影响。补发时在本机已登录 npm 的前提下，用同一份 tag 代码跑 `node tools/build-dual.mjs --apply --pack --out <目录>`，再对两个 `.tgz` 执行 `npm publish <tgz> --access public`，最后用 `check-release` 确认两个包的 `latest`。不要为了补发改版本号。
+
 两个 npm 包：
 
 - `macro-memory`
