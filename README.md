@@ -2,13 +2,13 @@
 
 **给 agent 用的本地记忆层。**
 
-一套引擎管住一个 agent 的记忆：8 个工具、常驻注入 1,277 字符、检索 2.9 ms。它记住该记的，也说明为什么记、为什么没记。
+一套引擎管住一个 agent 的记忆：8 个工具、常驻注入 1,265 字符、检索 2.9 ms。它记住该记的，也说明为什么记、为什么没记。
 
 可接 DSH、Codex、Claude Code、Cursor，以及任何支持 MCP 的宿主。同一个宿主下，插件、MCP 与 CLI 读同一份本地 SQLite；DSH 用宿主库，独立 CLI / MCP 用平台数据目录，可用 `MACRO_MEMORY_HOME` 指到同一处。
 
 ![version](https://img.shields.io/npm/v/macro-memory?color=3BAEF0) ![license](https://img.shields.io/npm/l/macro-memory?color=2BD9C3) ![node](https://img.shields.io/badge/node-%E2%89%A524-0B1B2B) ![mcp](https://img.shields.io/badge/MCP-2025--06--18-3BAEF0) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2BD9C3)
 
-当前版本 **0.51.12**。每一版的改动、读数与回滚记在 [CHANGELOG](docs/CHANGELOG.md)。
+当前版本 **0.52.0**。每一版的改动、读数与回滚记在 [CHANGELOG](docs/CHANGELOG.md)。
 
 ![宏记忆](docs/images/hero.png)
 
@@ -55,6 +55,7 @@ memory_remember({
 })
 
 memory_search({ query: 'push 卡住怎么办', budget: 800 })
+memory_search({ mode: 'list', project: 'my-plugins', status: 'active', sort: 'recent', k: 20 })
 memory_read({ id: '0mww…', neighbors: 6, budget: 1200 })
 ```
 
@@ -117,7 +118,7 @@ memory_read({ id: '0mww…', neighbors: 6, budget: 1200 })
 
 ### 检索与阅读
 
-**`memory_search`** — 检索：本地打分 + 星图扩散。`mode=graph` 只看关联，`bridge` 找强相关未读，`similar` 找相似条目；`docScope`（文档 id 或标题，大小写不敏感）只取这一篇：不带 `query` 按写入时间列整篇，带 `query` 在篇内按相关度排；整篇不受 `k` / `min_rel` / `band_keep` / `dedupe` 裁剪（上限 50 条）。`pack` 把同一段对话里相邻的几条并成一块；`as_of` 回溯某一刻，只返回当时生效的版本；长条目（>400 字）默认给 60–84 字摘要并标 `abstracted`，全文用 `memory_read`。`project`、`level`、`status`、`days` 是硬过滤，星图扩散也只保留同项目、同层级、同状态、同时间窗的节点。配置 `precomputed=on` 后，同一个本地问句 30 天内问满 3 次，下一次直接返回缓存并标 `cached`；任一命中条目更新/归档、或 `dream` 封存一轮就立即失效；默认关。
+**`memory_search`** — 检索：本地打分 + 星图扩散。`mode=graph` 只看关联，`bridge` 找强相关未读，`similar` 找相似条目。`mode=list` 不按关键词排序，而是按条件浏览：`project` / `level` / `status` / `days` 是硬过滤（`status` 默认 active、`level` 默认七层全要），`sort` 可选 `recent` / `created` / `importance`，`offset` + `k` 稳定翻页（默认 20、上限 50）；不收 `query`，也不碰检索、星图和预计算缓存。`docScope`（文档 id 或标题，大小写不敏感）只取这一篇：不带 `query` 按写入时间列整篇，带 `query` 在篇内按相关度排；整篇不受 `k` / `min_rel` / `band_keep` / `dedupe` 裁剪（上限 50 条）。`pack` 把同一段对话里相邻的几条并成一块；`as_of` 回溯某一刻，只返回当时生效的版本；长条目（>400 字）默认给 60–84 字摘要并标 `abstracted`，全文用 `memory_read`。`project`、`level`、`status`、`days` 是硬过滤，星图扩散也只保留同项目、同层级、同状态、同时间窗的节点。配置 `precomputed=on` 后，同一个本地问句 30 天内问满 3 次，下一次直接返回缓存并标 `cached`；任一命中条目更新/归档、或 `dream` 封存一轮就立即失效；默认关。
 
 **`memory_read`** — 读全文并带出邻居（`neighbors=0` 可关）；给预算时只砍邻居，正文不截断；写着到期日会附一句提醒。读到退位条目会给出该去读哪一条；读到历史材料会说清「结论已经收进哪一条」。
 
@@ -186,7 +187,7 @@ memory_project({ project: 'my-plugins' })
 | Homebrew | `brew install hanhan9999999999999999999/tap/macro-memory` | macOS / Linux，不希望记忆层依赖 Node |
 | 单文件二进制 | 从 [Releases](https://github.com/hanhan9999999999999999999/dsh-macro-memory/releases) 下载 `macro-memory-<平台>` | 无 Node、无网络的机器 |
 
-CLI 的 `search` 与 `memory_search` 同参：支持 `--mode`、`--id`、`--project`、`--level`、`--status`、`--days`、`--as-of`、`--context`、`--pack`、`--limit`、`--hops`、`--expand/--no-expand`、`--min-rel`、`--content-max`、`--band-keep`、`--dedupe`、`--rrf`、`--private-boost`、`--explain`。带 `project / level / status / days` 过滤时仍沿星图扩散，但每个星图节点先按 `level + id` 回本地库核对，只保留同一项目（含全局归属）、同一层级 / 状态 / 时间窗的节点；核对不了就退回只查本地库，回执会说明。这样既不会把别的项目混进来，也不会把项目内的跨会话关联一刀砍掉。
+CLI 的 `search` 与 `memory_search` 同参：支持 `--mode`、`--id`、`--project`、`--level`、`--status`、`--days`、`--as-of`、`--context`、`--pack`、`--limit`、`--hops`、`--expand/--no-expand`、`--min-rel`、`--content-max`、`--band-keep`、`--dedupe`、`--rrf`、`--private-boost`、`--explain`；`--mode list` 不用查询，另认 `--sort` 与 `--offset`。带 `project / level / status / days` 过滤时仍沿星图扩散，但每个星图节点先按 `level + id` 回本地库核对，只保留同一项目（含全局归属）、同一层级 / 状态 / 时间窗的节点；核对不了就退回只查本地库，回执会说明。这样既不会把别的项目混进来，也不会把项目内的跨会话关联一刀砍掉。
 
 每条接法的降级路径见下表：
 
@@ -230,13 +231,13 @@ npx -y macro-memory trust "/你的/项目目录"
 
 | 项 | 数值 | 说明 |
 | --- | --- | --- |
-| 常驻注入 | **1,277 字符** | 模型每轮看到的全部手册（0.2.x 为 4,085 字符） |
-| 8 个工具 schema | **28,644 B**（宿主投影后 15,976 B） | 引擎侧序列化计字节；宿主实际投影另有 15,976 B 口径（0.2.x 为 56,759 B） |
+| 常驻注入 | **1,265 字符** | 模型每轮看到的全部手册（0.2.x 为 4,085 字符） |
+| 8 个工具 schema | **28,644 B**（宿主投影后 15,986 B） | 引擎侧序列化计字节；宿主实际投影另有 15,986 B 口径（0.2.x 为 56,759 B） |
 | 每轮固定开销 | **约 0.4K token** | 按字符数折算 |
 | 检索延迟 | **2.9 ms**（p50） | 1,200 条库，Windows 11 本机 |
 | 冷启动首问 | **3.2 s** | 真库 2,660 条，含建表 0.4 s |
 | 批量写入 | **29 ms / 2,000 条** | 事务包裹（逐条写入为 64 s） |
-| 自检规模 | **126 支 / 6,318 条断言** | `node tools/check-all.mjs` |
+| 自检规模 | **127 支 / 6,348 条断言** | `node tools/check-all.mjs` |
 
 LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分）：
 
@@ -276,7 +277,7 @@ LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分
 - **隐私**：其他 agent 的 `private` 条目不会进入检索候选池，`memory_read` 也读不到，回执会说明这是他人的 private 记忆；`memory_project` 的项目全景、`memory_admin({action:"why"})` 的来源解释、星图的 `nebula_recall` / `nebula_bridge` / `nebula_inspect` / `nebula_path` / `nebula_stats` / `nebula_hygiene` 走同一道滤——正文、id、种子、邻居、路径标题、枢纽和体检名单都不带出别人的私事；`nebula_link` 也不许替别人改私事连线。CLI/MCP 由 core 在每次调用前算好 `exec.visibility`；DSH 桌面端 0.47.0 起由 `lib/macro/visibility.js` 的 `withVisibility` 包住 8 个统一工具与兼容别名，按 `exec.agent.id` 和当前工作区现算 hidden，写入时把 owner/scope 记进 `mem_owner`；`memory_update` 只改 `last_editor`，不碰边界；合并写入未传 scope 时保留原边界，也不接管原 owner。0.48.0 起 `preStepInject` 的三条注入路径（首轮快照 / 每轮命中 / 压缩重放）与 `memory_admin({action:"dream"})` 的整理账也走同一份 hidden：private 正文、项目名、配对短 id 和分页 / 总数 / 项目分布一起按可见行算。`nebula_stats` 的节点/连接/工作区/会话总数仍是整张图的口径（含 private），回执会写明；`nebula_hygiene` 在有 private 时只按可见名单报数。
 - **出口脱敏**：记忆回执里「确认形态」的密钥（`sk-…` / `AKIA…` / `AIza…` / `ghp_…` / JWT / `Bearer …` / 连接串口令 / 私钥整块，共 14 类）在三档 `redactMode` 下打码，默认 `off`；`mark` 留前三位与 `[redacted:kind:tail4]` 指纹，`mask` 只留标签。只作用于**回执文本**——写库、导出、CLI 走原样，正文里已经落库的密钥它管不到。
 - **入库检测**：`memory_remember` / `memory_update` / `macro-memory import` 三条写路落库时拿同一张 14 类规则表扫一遍，命中就在回执里报「第几行像什么」，**正文一个字不改**（改了就毁了你的原话）；同时在 `.dsh-meow/secret-hits.jsonl` 留一行 `{ts,id,kinds,lines}` 当账，不记正文、不记密钥；没有 `memory.db` 的工作区不新建任何文件。整批导入只给一行汇总（这批几条命中、哪几类），逐条命中仍各记一笔账。`MACRO_SECRET_SCAN=off` 关掉。
-- **自证**：126 支探针、6,318 条可执行断言；每条判据都验证过「能被打红」，断言数下降即判红。
+- **自证**：127 支探针、6,348 条可执行断言；每条判据都验证过「能被打红」，断言数下降即判红。
 
 ## 边界与口径
 
@@ -310,10 +311,10 @@ LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分
 
 | 项 | 当前 |
 | --- | --- |
-| 版本 | 0.51.12 |
-| 自证规模 | **126 支自检 / 6,318 条可执行断言** |
-| 手册 | 1,277 字符 |
-| 工具 schema | 8 个，引擎侧合计 28,644 B；宿主投影后 15,976 B |
+| 版本 | 0.52.0 |
+| 自证规模 | **127 支自检 / 6,348 条可执行断言** |
+| 手册 | 1,265 字符 |
+| 工具 schema | 8 个，引擎侧合计 28,644 B；宿主投影后 15,986 B |
 | 检索 | 2.9 ms（p50，1,200 条库） |
 | 排序取页 | 10,000 条 `ORDER BY created_at DESC LIMIT 10`：p95 0.02 ms（建索引前 0.50 ms，`SCAN` + 临时 B 树）；代价是库体积 +44% |
 | 冷启动 | 3.2 s（真库 2,660 条）；建表 0.4 s；落盘索引默认关（`MEOW_INDEX_DISK=on` 开启） |
@@ -326,7 +327,7 @@ LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分
 ## 参与开发
 
 ```bash
-node tools/check-all.mjs      # 126 支自检，全绿才算改完
+node tools/check-all.mjs      # 127 支自检，全绿才算改完
 node tools/doctor.mjs         # 交付物体检：版本、字节数、图、市场索引
 node tools/check-market.mjs   # 市场索引能否被宿主接受
 ```
@@ -350,7 +351,7 @@ node tools/check-market.mjs   # 市场索引能否被宿主接受
 **改代码 / 发版**
 
 - [开发](docs/DEVELOPMENT.md)：三棵树、编码规则、加工具、提交前检查。
-- [测试](docs/TESTING.md)：126 支探针、基线账本、怎么证明检查能红。
+- [测试](docs/TESTING.md)：127 支探针、基线账本、怎么证明检查能红。
 - [发版](docs/RELEASE.md)：版本、tag、四平台产物、formula、市场、npm。
 - [运维](docs/OPERATIONS.md)：数据在哪、故障怎么查、快照与恢复。
 - [安全](docs/SECURITY.md)：信任门、归属、可见性、脱敏、网络面。

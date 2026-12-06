@@ -57,7 +57,8 @@ const HELP = `macro-memory —— 一套记忆，所有 agent
   init                写配置到数据目录，并打印各宿主的接线片段
   trust [目录]        信任一个工作区的记忆库（等价 DSH 里的 /meow-trust）
   remember <内容>     写一条记忆
-  search <查询>       检索记忆（可带 --mode / --project / --context / --pack / --as-of）
+  search [查询]       检索记忆（可带 --mode / --project / --context / --pack / --as-of）
+                      --mode list 时不用查询，按 --project / --level / --status 浏览
   read <id>           读一条记忆
   project <项目名|*>  看一个项目的全景；* 只列库里所有项目名
   injection           打印常驻注入文本（L0，会被塞进系统提示的那段）
@@ -87,7 +88,9 @@ const HELP = `macro-memory —— 一套记忆，所有 agent
   --no-nebula         不挂星图引擎（更快、更省内存）
 
 search 选项：
-  --mode <模式>       local（默认）/ graph / bridge / similar
+  --mode <模式>       local（默认）/ graph / bridge / similar / list
+  --sort <排序>       list 模式：recent（默认）/ created / importance
+  --offset <条数>     list 模式：从第几条开始（默认 0）
   --id <记忆 id>      similar 模式的基准条目
   --expand            追加星图扩散（默认开；--no-expand 关）
   --k <条数>          返回条数（默认 10）
@@ -470,11 +473,18 @@ function cliBool(args, name) {
 
 async function cmdSearch(args) {
   const query = args._.join(' ').trim()
-  if (query.length === 0) {
+  const mode = typeof args.mode === 'string' ? args.mode.trim().toLowerCase() : ''
+  if (mode === 'list') {
+    if (query.length > 0) {
+      out('mode=list 是按条件浏览，不跑关键词排序；要按词查请去掉 --mode list（用法：search [查询] --mode local）。')
+      process.exit(1)
+    }
+  } else if (query.length === 0) {
     out('用法：macro-memory search "<查询>" [--mode local|graph|bridge|similar] [--project 名字] [--k 10] [--context 1] [--pack] [--budget 800]')
+    out('      按条件浏览用：macro-memory search --mode list [--project 名字] [--level fact,lesson] [--status active] [--sort recent] [--offset 0] [--k 20]')
     process.exit(1)
   }
-  const payload = { query }
+  const payload = query.length === 0 ? {} : { query }
   const put = (k, v) => {
     if (v !== undefined) payload[k] = v
   }
@@ -487,7 +497,8 @@ async function cmdSearch(args) {
   put('days', cliNumber(args, 'days'))
   put('min_rel', cliNumber(args, 'min-rel', 'min-rel'))
   put('private_boost', cliNumber(args, 'private-boost', 'private-boost'))
-  for (const name of ['mode', 'id', 'level', 'project', 'status', 'as-of']) {
+  put('offset', cliNumber(args, 'offset'))
+  for (const name of ['mode', 'id', 'level', 'project', 'status', 'as-of', 'sort']) {
     const v = args[name]
     if (v === undefined) continue
     if (v === true) {

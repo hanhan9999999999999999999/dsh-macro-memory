@@ -1,6 +1,6 @@
 # 宏观记忆调控插件（dsh-macro-memory）
 
-> **历史账本（0.2.0 起）**：本文是逐轮开发记录，开头描述的仍是 0.2.0 融合态（17 工具、949 字符注入）。当前版本已是 0.51.12，工具面 8 个、L0 手册 1,277 字符，另有邻域注入、摘要命中、单写者 serve 等后加能力。本文只用于查“当时为什么这么改”，不要当现状读。
+> **历史账本（0.2.0 起）**：本文是逐轮开发记录，开头描述的仍是 0.2.0 融合态（17 工具、949 字符注入）。当前版本已是 0.52.0，工具面 8 个、L0 手册 1,265 字符，另有邻域注入、摘要命中、单写者 serve 等后加能力。本文只用于查“当时为什么这么改”，不要当现状读。
 >
 > 当前事实以 [`ARCHITECTURE.md`](ARCHITECTURE.md)、[`DEVELOPMENT.md`](DEVELOPMENT.md)、[`TESTING.md`](TESTING.md)、[`OPERATIONS.md`](OPERATIONS.md) 为准；取舍看 [`DECISIONS.md`](DECISIONS.md)。
 
@@ -20121,3 +20121,7 @@ C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 `lib/macro/defs/search.js` 在 `mode.bad` 判完之后、`runSearch` 之前查缓存：`precomputedHit(pre, exec, meowDir, flags)` 命中就返回正文并恢复 `flags.budgetNote`，出口仍只走一次 `costTail`；未命中照常检索，正文落定后 `precomputedAfterSearch` 计数，满阈值才存。`lib/index.js` 新增 `precomputed: 'off'`、`MACRO_KEYS` 与 `Config` 入口；默认关时不读不写缓存文件，检索路径与 0.51.11 逐位相同。
 
 判据是 `tools/probe-precomputed.mjs` **20 条 ALL PASS**：默认关四次都走真检索且不产生缓存文件；开启后前三次真检索、第四次带 `cached` 且不再打检索；缓存保留同一条命中序列与正文；只改 `k` 不串缓存；命中条目更新或归档后立即失效并重查；`dream` 封存一轮后失效；空命中不写缓存；命中超过 24 条时整条不缓存。`tools/mutate-probe.mjs` 新增 `M65`（不校验 `updated_at`），被 P3a 抓住，**RED-OK**；`TARGETS` 登记 `lib/macro/precomputed.js` 与 `tools/probe-precomputed.mjs`。全量 **126 支 / 6,318 条可执行断言**。改动前的文件与补丁备份在 `D:\备份\20261206-1552-precomputed`。
+
+**0.52.0 里程碑（按条件浏览记忆）。** 前面五种检索都以问句为中心：用户知道「这个项目所有 active 的 todo」「上个月改过的 rules」「按创建时间最早的教训」，却只能挑一个词去搜，再让相关度和 `k` 截断决定谁出现。`memory_project` 只按项目分组，`memory_admin` 是运维面板，都不是条目列表。新增 `lib/macro/list.js`：`LIST_LEVELS` 是七层全集，`LIST_SORTS = ['recent','created','importance']`，`LIST_STATUSES = ['active','stale','archived','all']`，默认 active / recent / 20 条，`k` 上限 50，`offset` 上限 100000。`listPage(opts)` 只读 `Meow.getDb(workspace, dir).list(...)` 的当前快照，`project` 支持逗号多选与 `*`，`level` / `status` / `days` 都是硬过滤；过滤在 JS 里做，不改库。三种排序都以 id 字典序兜底，`recent` 是 `updated_at` 后 `created_at`，`importance` 同分再看更新时间；`shortIdsOf` 给最短唯一短 id。`renderListPage(page)` 首行标明 mode/status/sort/level/project/days/总数/当前页，每行给短 id、层级、重要度、日期、状态、项目、标题与摘要；空结果说「没有符合条件的条目」并提示放宽条件，`offset` 越界给出总数与最后一页位置，不把空页伪装成检索无命中。
+`lib/macro/defs/search.js` 在 `badMode` 之后、预计算之前拦 list：`query` / `docScope` / `as_of` 与列表语义冲突，直接报错并指回 local；`sort` 与 `offset` 进 schema，`k` 与 `level` 的说明按 list 改写；`listModeNotes` 对 expand/min_rel/dedupe/pack/band_keep/rrf/private_boost/explain/context 等检索旋钮逐项说明「这次没参与」。list 分支不调用 `runSearch`、不扩散星图、不读写预计算缓存、不写库；`budget` 只用于成本尾注，不裁剪列表。`bin/macro-memory.mjs` 的 `cmdSearch` 也支持无 query 的 `--mode list`，新增 `--sort` 与 `--offset`，并在 `list + query` 时以退出码 1 说明去路。
+判据是 `tools/probe-list.mjs` **30 条 ALL PASS**：默认 active、项目硬过滤、三种排序、level/status/days 收窄、offset 翻页不重不漏、越界解释、空结果与非法 sort/status、真工具面接 list（calls=0、卡片名、query 互斥、无 `cached`）、`k=999` 收口 50 行，以及本机 CLI 的 list 无 query、offset 透传与两条错误路径。`tools/check-all.mjs` 已把这一支接在 `probe-precomputed` 之后；全量 **127 支 / 6,348 条可执行断言**。改动前的 17 个文件备份在 `D:\备份\20261206-1648-list-mode`。默认 local 及其他四种模式的检索路径、排序与回执不变；没有 schema 迁移，没有新增运行时依赖。

@@ -600,14 +600,16 @@ export function contractChecklist({
     },
     {
       id: 'search-mode-whitelist',
-      label: '检索模式只认白名单那四个，写错就一句都不查；参数给错模式要说清没用上',
+      label: '检索模式只认白名单那五个，写错就一句都不查；参数给错模式要说清没用上',
       ok:
-        searchDefSrcS.includes("const MODE_VALUES = ['local', 'graph', 'bridge', 'similar']") &&
+        searchDefSrcS.includes("const MODE_VALUES = ['local', 'graph', 'bridge', 'similar', 'list']") &&
         /function modeOf\(args\)/.test(searchDefSrcS) &&
         /bad: !MODE_VALUES\.includes\(name\)/.test(searchDefSrcS) &&
         searchDefSrcS.includes('mode 没生效：你给的是「${mode.raw}」') &&
+        searchDefSrcS.includes('这里只认 local / graph / bridge / similar / list') &&
         searchDefSrcS.includes('这次一条都没查——这不是「记忆里没有」，是模式名没对上') &&
         searchDefSrcS.includes('沿关联扩散用 graph') &&
+        searchDefSrcS.includes('按条件浏览用 list') &&
         searchDefSrcS.includes('expand 只在 local 模式生效') &&
         searchDefSrcS.includes('k 是本地检索的条数') &&
         searchDefSrcS.includes('limit 是 graph / bridge 的条数') &&
@@ -1008,12 +1010,12 @@ export function readAnswerKind(text) { return 'ok' }`,
         'if (act.bad) return badActionText(act)',
       ].join('\n'),
       'defs/search.js': [
-        "const MODE_VALUES = ['local', 'graph', 'bridge', 'similar']",
+        "const MODE_VALUES = ['local', 'graph', 'bridge', 'similar', 'list']",
         'function modeOf(args) {',
         'return { name, bad: !MODE_VALUES.includes(name), raw: String(raw) }',
-        'mode 没生效：你给的是「${mode.raw}」，这里只认 local / graph / bridge / similar',
+        'mode 没生效：你给的是「${mode.raw}」，这里只认 local / graph / bridge / similar / list',
         '这次一条都没查——这不是「记忆里没有」，是模式名没对上。',
-        '沿关联扩散用 graph；强相关但没读过的邻居用 bridge；相似条目用 similar + id',
+        '沿关联扩散用 graph；强相关但没读过的邻居用 bridge；相似条目用 similar + id；按条件浏览用 list',
         'expand 只在 local 模式生效',
         'k 是本地检索的条数；',
         'limit 是 graph / bridge 的条数；这次没有扩散，limit 没用上（本地检索的条数用 k）。',

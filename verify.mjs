@@ -3615,7 +3615,7 @@ const neutral = optLines.some((l) => l.includes('cwd: neutralCwd') || /cwd:\s*st
   const fusionSrc58 = readFileSync(join(root, 'tools', 'probe-fusion.mjs'), 'utf8')
   check(
     'search: 模式名先归一再判白名单（空串＝没给、大小写不敏感、原值留住）',
-    searchSrc.includes("const MODE_VALUES = ['local', 'graph', 'bridge', 'similar']") &&
+    searchSrc.includes("const MODE_VALUES = ['local', 'graph', 'bridge', 'similar', 'list']") &&
       searchSrc.includes("typeof raw === 'string' ? raw.trim() : ''") &&
       searchSrc.includes("if (text.length === 0) return { name: 'local', bad: false, raw: '' }") &&
       searchSrc.includes('const name = text.toLowerCase()') &&
@@ -3624,7 +3624,7 @@ const neutral = optLines.some((l) => l.includes('cwd: neutralCwd') || /cwd:\s*st
   )
   check(
     'search: 模式名不合法时一句都不查（先挡住，再谈检索）',
-    /const mode = modeOf\(args\)[\s\S]{0,400}?if \(mode\.bad\) return badModeText\(mode\)[\s\S]{0,600}?const text = await runSearch\(flow, args, exec, flags, budget(?:, config)?(?:, shorten)?(?:, \{ config, meowDir \})?\)/.test(
+    /const mode = modeOf\(args\)[\s\S]{0,400}?if \(mode\.bad\) return badModeText\(mode\)[\s\S]{0,3200}?const text = await runSearch\(flow, args, exec, flags, budget(?:, config)?(?:, shorten)?(?:, \{ config, meowDir \})?\)/.test(
       searchSrc,
     ),
     'badMode',
@@ -3632,8 +3632,10 @@ const neutral = optLines.some((l) => l.includes('cwd: neutralCwd') || /cwd:\s*st
   check(
     'search: 不合法时说清「这次一条都没查」「不是记忆里没有」，并给出哪种意图用哪个词',
     searchSrc.includes('mode 没生效：你给的是「${mode.raw}」') &&
+      searchSrc.includes('这里只认 local / graph / bridge / similar / list') &&
       searchSrc.includes('这次一条都没查——这不是「记忆里没有」，是模式名没对上') &&
       searchSrc.includes('沿关联扩散用 graph') &&
+      searchSrc.includes('按条件浏览用 list') &&
       searchSrc.includes('相似条目用 similar + id'),
     'badModeText',
   )
@@ -4583,7 +4585,7 @@ const neutral = optLines.some((l) => l.includes('cwd: neutralCwd') || /cwd:\s*st
   )
   check(
     'card: 检索模式换成中文名，模式写错时说「模式名没对上」',
-    /const MODE_LABELS = \{ local: '本地检索', graph: '沿关联扩散', bridge: '补邻居', similar: '相似条目' \}/.test(searchSrc60) &&
+    /const MODE_LABELS = \{ local: '本地检索', graph: '沿关联扩散', bridge: '补邻居', similar: '相似条目', list: '条件列表' \}/.test(searchSrc60) &&
       searchSrc60.includes("mode.bad ? '模式名没对上'") &&
       !searchSrc60.includes('检索记忆：${'),
     'search-card',
