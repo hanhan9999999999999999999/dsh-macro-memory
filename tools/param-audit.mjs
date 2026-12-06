@@ -128,7 +128,9 @@ const EXTRA = {
   // （vendor 的 search 口只有 k / content_max，没有「按总预算自己收紧」这一层），登记在这里才算「有出处」。
   // [macro-fusion 0.9.0 · P1-3] rrf / private_boost：三段召回的两个开关，是统一工具自己加的能力
   // （vendor 的 search 口只有单池排序，没有「按 scope 分段再融合名次」这一层），登记在这里才算「有出处」。
-  'memory_search': ['mode', 'expand', 'id', 'memory_ids', 'limit', 'hops', 'chars', 'min_weight', 'budget', 'rrf', 'private_boost'],
+  // [0.52.0 · F21] sort / offset：条件列表的排序与分页，不是 vendor 检索口的参数；
+  // list 只读快照、按条件硬过滤，这两个键由融合层自己消费，登记在这里才算「有出处」。
+  'memory_search': ['mode', 'expand', 'id', 'memory_ids', 'limit', 'hops', 'chars', 'min_weight', 'budget', 'rrf', 'private_boost', 'sort', 'offset'],
   // [macro-fusion 0.2.112] budget：读这一支也吃预算——不给=不限额，给了就先砍邻居条数，正文一字不截。
   'memory_read': ['neighbors', 'budget'],
   'memory_link': ['action', 'a', 'b', 'note', 'maxHops', 'pairs'],
