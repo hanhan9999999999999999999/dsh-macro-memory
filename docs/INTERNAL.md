@@ -20191,3 +20191,19 @@ C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 **判据。** 新增 `tools/probe-update-cli.mjs` **17 条**（C1–C16 + C13b）：用法错三条、append / 单 patch / 两次 patch 一次落库 / restore 各一条、patch 找不到退 2 且正文没动、content 与 patch 混给退 2、两种作废态各一条、`--status active` 救回、未知 id 退 2 且不许出现「已作废」、`--json` 可解析、帮助含两门、空工作区退 2 且**不建** `.dsh-meow`。每例自己 `mkdtemp` 一份 `DSH_HOME` + 工作区，先 `trust` 再 `remember --project 探针 --keywords …` 取 id，跑完删目录；真起子进程，不打桩。
 
 **验收。** 探针 17/17；`tools/baselines.json` 加 `counts 17 / ms 83000 / budgetMs 330000`；文档同步 `README`（129 支 / 6,426 条、CLI 段两门与退出码）、`ARCHITECTURE` §8 入口串与退出码、`GLOSSARY` 子命令串、`CHANGELOG` 第九条、`EVAL-CLAIMS` 健康基线。
+
+---
+
+## 0.53.0 补记五：`stats` 分两本账（库规模 / 星图节点）
+
+**病。** `README` 与 `--help` 都说 `stats` 是「库规模与工具清单」，`cmdStats` 实际只有三行：`loadEngine` → `eng.call('memory_admin', { action: 'stats' })` → `out(res.text)`。而 `lib/macro/defs/admin.js:37` 把 `stats` 定义成 `{ kind: 'graph', label: '星图概况', graph: 'nebula_stats' }`——打出来的是**星图**。于是刚写完记忆跑 `stats` 看到「0 条记忆 / 0 条连接」，用户以为数据丢了；`docs/ARCHITECTURE` 里还写着「要看各层真实条数请调 `memory_admin action=stats`」，把错的口径又教给下一个人。
+
+**改法：先数库，再问星图。** 新增 `lib/macro/list.js:libraryCounts(workspace, dir)`：对七层各跑一次 `SELECT status, project, COUNT(*) AS n FROM <层> GROUP BY status, project`（`db.p` 不可用或某层没有 `project` 列时退回 `db.list`），把 `active / stale / archived`、层分布、项目分布（逗号多值拆开逐个计数）一次数清。口径与 `listPage` 一致：`total = active + stale + archived`，未知状态并入 active。**只读的第一条是「不建库」**：先 `fs.existsSync(path.join(ws, dir, 'memory.db'))`，没有就直接回零账——`Meow.getDb` 会建库建表，只为看一眼就在用户工作区留下 `.dsh-meow/`，别处的「这工作区用过宏记忆吗」就全错了（与 `census()` 同一条约束）。
+
+`cmdStats` 的输出变成两节：库概况（版本 / 工作区 / 库路径与文件大小 / 条数三态 / 七层 / 项目 top 6 / 引擎 meow·星图与收下的子工具数）+ 星图（宏记忆 · 星图，原文缩进两格）。图空而 `lib.total > 0` 时补一句「库里仍有 N 条记忆：图空只说明星图没建或没接上来源，不是记忆丢了」。`--json` 给 `{ version, workspace, dir, db:{path,bytes}, library:{total,status,levels,projects,exists,path}, engine, panel, panelNote }`。`--no-nebula`（或星图插件没装）时不再发起那次必然失败的 `memory_admin` 调用，直接写 `panelNote`，顺带消掉 stderr 里那行 `子插件能力 nebula_stats 尚未就绪`。
+
+**顺手修的解析 bug。** `parseArgv` 把所有 `--key` 都当成「后面那个 token 是值」，于是 `macro-memory --no-nebula stats` 把 `stats` 吃成 `--no-nebula` 的值，`_` 为空 → 打帮助退 1。新增 19 个布尔开关名单（`json` / `no-nebula` / `verbose` / `help` / `version` / `allow-shrink` / `stale` / `expand` / `no-expand` / `pack` / `dedupe` / `no-dedupe` / `rrf` / `no-rrf` / `explain` / `band-keep` / `no-band-keep` / `no-profile` / `no-links` / `overwrite`，实际 20 个键），命中就不再消费下一个 token。`--status` / `--project` 这类带值的开关不受影响。
+
+**判据。** 新增 `tools/probe-stats-cli.mjs` **17 条**：空工作区退 0 且**不建** `.dsh-meow`；两条样本 → `共 2 条：active 2`、`fact 2`、两个项目各 1；`forget` 后 `active 1 · archived 1` 且 total 仍 2；`forget --stale` 后 `stale 1`；`--json` 的 `library.total` 与 `db.bytes`；`--no-nebula` 的 `panelNote`；星图一节存在且图空时写「库里仍有 2 条记忆」；帮助含「库与星图概况」且不再出现「库规模与工具清单」；`--no-nebula stats` 开关在前仍能跑；`trust` 之后没有库文件时给 0 条而不崩。每例独立 `mkdtemp` 的 `DSH_HOME` + 工作区，跑完删目录。
+
+**验收。** `probe-stats-cli` 17/17；`baselines` 加 `counts 17 / ms 54000 / budgetMs 330000`；`check-all` STEPS 接进这一支；全量账本 **130 支 / 6,443 条**。文档同步：`CHANGELOG` 第十条、`ARCHITECTURE` §8 入口串与「stats 数的是库、星图另有面板」、`GLOSSARY` 子命令串、`README` CLI 段与三处断言数、`EVAL-CLAIMS` 健康基线。改动前文件备份在 `D:\备份\20261206-213108-stats-honest-cli`。

@@ -1,7 +1,7 @@
 {
   "note": "断言数与耗时基线：counts=每支自检脚本的 PASS 条数，ms=上次实测耗时，budgetMs=超时就杀的上限（约 4×ms，最低 30s），实际耗时超过 ms 的 1.5 倍只提醒不判红。故意增减断言、或确认某支本来就该这么慢之后，跑 node tools/check-all.mjs --update-baselines 重记。",
   "generatedBy": "tools/check-all.mjs --update-baselines",
-  "version": "0.53.0",
+  "version": "0.53.1",
   "counts": {
     "verify.mjs": 2037,
     "tools/probe-fusion.mjs": 794,
@@ -131,7 +131,8 @@
     "tools/probe-vocab.mjs": 26,
     "tools/probe-relink-pass.mjs": 20,
     "tools/probe-list.mjs": 30,
-    "tools/probe-update-cli.mjs": 17
+    "tools/probe-update-cli.mjs": 17,
+    "tools/probe-stats-cli.mjs": 17
   },
   "ms": {
     "verify.mjs": 8410,
@@ -262,7 +263,8 @@
     "tools/probe-vocab.mjs": 825,
     "tools/probe-relink-pass.mjs": 111,
     "tools/probe-list.mjs": 14314,
-    "tools/probe-update-cli.mjs": 83000
+    "tools/probe-update-cli.mjs": 83000,
+    "tools/probe-stats-cli.mjs": 54000
   },
   "budgetMs": {
     "verify.mjs": 34000,
@@ -393,6 +395,7 @@
     "tools/probe-vocab.mjs": 30000,
     "tools/probe-relink-pass.mjs": 30000,
     "tools/probe-list.mjs": 58000,
-    "tools/probe-update-cli.mjs": 330000
+    "tools/probe-update-cli.mjs": 330000,
+    "tools/probe-stats-cli.mjs": 330000
   }
 }

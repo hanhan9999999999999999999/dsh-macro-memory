@@ -58,6 +58,7 @@ const STEPS = [
   ['tools/probe-host.mjs', '真 cordis + 真 ToolsService + 真 SystemPrompt'],
   ['tools/probe-ambient.mjs', 'L0.5 现状快照：分层计数/规矩/新鲜待办/上限截断/空库坏库都不抛、库不存在时绝不建库、缓存与活开关、且 section 那份文字仍是静态的（动态内容只走 context，不然每轮打前缀缓存）'],
   ['tools/probe-update-cli.mjs', '用户自己的两门：update 的 append/patch/restore/status 与 forget 的 archived/stale 两种作废态，退出码＝合同（这次没改 / 找不到 / 没库可改一律退 2，只有真写进库才退 0），未知 id 不许补假安慰，空工作区不建 .dsh-meow'],
+  ['tools/probe-stats-cli.mjs', 'stats 说的是库的真话：库账（active/stale/archived 分列、分层、项目、库文件大小）与星图账分成两节，图空但库里有条目必须说「不是记忆丢了」；只读（空工作区不建 .dsh-meow）；布尔开关不许吃命令（--no-nebula stats 仍是 stats）'],
   ['tools/probe-redact.mjs', '出口脱敏 L1（PLAN-SECURITY §4.2）：14 条规则 + 三档 + 幂等 + 语料零误报 + 名单与 CONTENT_TOOLS 静态同步（R35 防「新增工具忘了登记」静默绕过）'],
   ['tools/probe-client-ui.mjs', '浏览器侧四类 UI 向 slots 注册'],
   ['tools/coverage-audit.mjs', '17 个原工具 → 8 个统一工具的覆盖审计'],

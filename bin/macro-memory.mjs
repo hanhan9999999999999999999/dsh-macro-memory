@@ -20,7 +20,7 @@
  *   macro-memory serve --uninstall-agent  卸掉后台服务（只删服务定义，不碰记忆库）
  *   macro-memory serve --install-agent --dry-run   只打印服务文件与命令，不写盘
  *   macro-memory ui --open           起管理界面并交给系统默认浏览器
- *   macro-memory stats               库规模与工具清单
+ *   macro-memory stats               库与星图概况：各层条数、项目分布、库文件大小、星图节点
  *
  * 设计约束：只依赖 node 内置；不写任何全局状态；每条命令结束都关库、退出码明确
  * （0 成功 / 1 用法错 / 2 运行错），方便脚本判断。
@@ -82,7 +82,7 @@ const HELP = `macro-memory —— 一套记忆，所有 agent
   export              导出记忆：--format=jsonl|md --to=<文件>（不给 --to 就打到屏幕）
   import <文件>       导入 JSONL：默认只预览；--apply=<印> 才真写，同 id 默认跳过
   doctor              自检：引擎就绪、库位置、信任状态、路径、四种假现场
-  stats               库规模与工具清单
+  stats               库与星图概况：各层条数、项目分布、库文件大小、星图节点
 
 通用参数：
   --cwd <目录>        按哪个工作区算（默认当前目录）
@@ -163,6 +163,15 @@ function parseArgv(argv) {
   const out = { _: [] }
   // 可以出现多次、每次各算一个值的键（--file AGENTS.md --file CLAUDE.md）
   const multi = new Set(['file', 'patch'])
+  // 布尔开关：后面跟的 token 是**命令或下一个参数**，不能被当成它的值。
+  // 没有这张表时 `macro-memory --no-nebula stats` 会把 stats 吃成 --no-nebula 的值，
+  // 于是「命令为空」→ 打帮助退 1，看起来像命令不存在。
+  const BOOLEAN = new Set([
+    'json', 'no-nebula', 'verbose', 'help', 'version',
+    'allow-shrink', 'stale',
+    'expand', 'no-expand', 'pack', 'dedupe', 'no-dedupe', 'rrf', 'no-rrf', 'explain',
+    'band-keep', 'no-band-keep', 'no-profile', 'no-links', 'overwrite',
+  ])
   const put = (k, v) => {
     if (multi.has(k)) (out[k] ??= []).push(v)
     else out[k] = v
@@ -180,6 +189,10 @@ function parseArgv(argv) {
         continue
       }
       const key = a.slice(2)
+      if (BOOLEAN.has(key)) {
+        put(key, true)
+        continue
+      }
       const next = argv[i + 1]
       if (next !== undefined && !next.startsWith('-')) {
         put(key, next)
@@ -1172,9 +1185,74 @@ async function cmdDoctor(args) {
 }
 
 async function cmdStats(args) {
+  const cwd = cwdOf(args)
+  const dir = typeof args['project-dir'] === 'string' && args['project-dir'].trim() !== '' ? args['project-dir'] : '.dsh-meow'
+  // 库账与星图账是两本账：先数库（只读条数），再问星图（可选面板）。
+  const { libraryCounts, LIST_LEVELS } = await import('../lib/macro/list.js')
+  const lib = libraryCounts(cwd, dir)
   const eng = await loadEngine(args)
-  const res = await eng.call('memory_admin', { action: 'stats' }, { cwd: cwdOf(args), agentId: 'cli' })
-  out(args.json === true ? JSON.stringify({ engine: eng.stats(), panel: res.text }) : res.text)
+  const engine = eng.stats()
+  let panel = ''
+  let panelNote = ''
+  if (engine.ready?.nebula === false) {
+    panelNote = '这次没挂星图（--no-nebula，或星图插件没装），只看库账。'
+  } else {
+    try {
+      const res = await eng.call('memory_admin', { action: 'stats' }, { cwd, agentId: 'cli' })
+      panel = String(res.text ?? '')
+    } catch (err) {
+      panelNote = `星图这次没取到：${String(err?.message ?? err)}`
+    }
+  }
+  const dbPath = path.join(cwd, dir, 'memory.db')
+  let bytes = null
+  try {
+    bytes = fs.statSync(dbPath).size
+  } catch {
+    bytes = null
+  }
+  if (args.json === true) {
+    out(JSON.stringify({ version: readVersion(), workspace: cwd, dir, db: { path: dbPath, bytes }, library: lib, engine, panel, panelNote }, null, 2))
+    await eng.close()
+    return
+  }
+  const size = bytes === null
+    ? '文件还没建'
+    : bytes >= 1024 * 1024
+      ? `${(bytes / 1048576).toFixed(1)} MB`
+      : `${(bytes / 1024).toFixed(1)} KB`
+  const lines = [
+    '宏记忆 · 库概况',
+    `  版本     ${readVersion()}`,
+    `  工作区   ${cwd}`,
+    `  库       ${dbPath}（${size}）`,
+  ]
+  if (lib.total === 0) {
+    lines.push(lib.exists === false
+      ? '  条数     0 条，库还没建——写第一条：macro-memory remember "……" --project 项目名'
+      : '  条数     0 条——写第一条：macro-memory remember "……" --project 项目名')
+  } else {
+    lines.push(`  条数     共 ${lib.total} 条：active ${lib.status.active ?? 0} · stale ${lib.status.stale ?? 0} · archived ${lib.status.archived ?? 0}`)
+    const levelText = LIST_LEVELS.filter((one) => Number(lib.levels[one]) > 0).map((one) => `${one} ${lib.levels[one]}`)
+    if (levelText.length > 0) lines.push(`  分层     ${levelText.join(' · ')}`)
+    const projects = Object.entries(lib.projects).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    if (projects.length > 0) {
+      const top = projects.slice(0, 6).map(([name, n]) => `${name} ${n}`)
+      const more = projects.length > 6 ? ` 等 ${projects.length} 个` : ''
+      lines.push(`  项目     ${top.join(' · ')}${more}`)
+    }
+  }
+  lines.push(`  引擎     meow ${engine.ready?.meow ? '✓' : '×'} · 星图 ${engine.ready?.nebula ? '✓' : '×'} · 收下 ${engine.captured ?? 0} 个子工具`)
+  lines.push('', '星图（宏记忆 · 星图）——这是「条目之间连过线」的图，不是库的条数账：')
+  if (panelNote !== '') {
+    lines.push(`  ${panelNote}`)
+  } else {
+    for (const one of panel.split('\n')) lines.push(one === '' ? '' : `  ${one}`)
+    if (/还是空的|0 条记忆|0 条连接/.test(panel) && lib.total > 0) {
+      lines.push(`  （库里仍有 ${lib.total} 条记忆：图空只说明星图没建或没接上来源，不是记忆丢了。）`)
+    }
+  }
+  out(lines.join('\n'))
   await eng.close()
 }
 
