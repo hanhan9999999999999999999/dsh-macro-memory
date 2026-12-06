@@ -202,6 +202,14 @@ const s1 = await run('memory_search', { query: 'F9EXPIRY', project: '过期探�
 check('E8 过期条仍在检索结果里', String(s1).includes('已过期') || String(s1).includes('到期'), String(s1).slice(-400))
 check('E9 检索没有删掉过期条', String(s1).includes(contentPast.slice(0, 8)) || String(s1).includes(row2?.id ?? 'x'), String(s1).slice(-400))
 
+const sBadProject = await run('memory_search', { query: 'F9EXPIRY', project: '没有这个项目', k: 10, expand: false })
+check('E9b project 零命中说明这是硬过滤', String(sBadProject).includes('project 是硬过滤') && String(sBadProject).includes('去掉过滤'), String(sBadProject).slice(-300))
+check('E9c project 零命中给出项目名可能写错的方向', String(sBadProject).includes('项目名写错') || String(sBadProject).includes('别的项目'), String(sBadProject).slice(-300))
+
+const sGoodProject = await run('memory_search', { query: 'F9EXPIRY', project: '过期探针', k: 10, expand: false })
+check('E9d 正常命中不出现 project 零命中提示', !String(sGoodProject).includes('project 是硬过滤'), String(sGoodProject).slice(-300))
+check('E9e 错误项目名不再冒充「工作区还没有记忆」', !String(sBadProject).includes('工作区还没有记忆'), String(sBadProject).slice(-300))
+
 const u1 = await run('memory_update', { id: row1?.id ?? '', expires_hint: '2026-12-15' })
 const r4 = await run('memory_read', { id: row1?.id ?? '', neighbors: 0 })
 const tail4 = String(r4).slice(Math.max(0, String(r4).lastIndexOf('⏳')))

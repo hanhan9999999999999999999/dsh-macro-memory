@@ -35,6 +35,8 @@ const TARGETS = [
   { file: 'vendor/meow-memory/lib/index.js', probe: 'tools/probe-band.mjs' },
   // 同一个引擎，另一支守卫：三种「不知道」的判据在 `verdictOf` 里（§9 W1 后半段）。
   { file: 'vendor/meow-memory/lib/index.js', probe: 'tools/probe-verdict.mjs' },
+  // 空手判据还决定「过滤后为空」与「真空库」的文案（0.51.8）。
+  { file: 'vendor/meow-memory/lib/index.js', probe: 'tools/probe-expiry.mjs' },
   // 第三支守卫：注入层的两道闸 + 索引渲染（0.9.3 · W7 / D10）。
   { file: 'vendor/meow-memory/lib/index.js', probe: 'tools/probe-inject-index.mjs' },
   { file: 'vendor/meow-memory/lib/index.js', probe: 'tools/probe-dream-slim.mjs' },
@@ -683,6 +685,15 @@ function stripQuestionFrame(text) {
     why: '开关判据写宽（`emptyGuard !== false`）：不传也开，默认值与计划 §1.4 相反',
     find: '      const emptyGuardOn = view?.()?.emptyGuard === true;',
     repl: '      const emptyGuardOn = view?.()?.emptyGuard !== false;',
+  },
+  {
+    id: 'M63',
+    file: 'vendor/meow-memory/lib/index.js',
+    probe: 'tools/probe-expiry.mjs',
+    // 过滤后 0 条时，库里明明有东西，却退回「工作区还没有记忆」。
+    why: '过滤后空手退回空库文案（project 写错被说成工作区没有记忆）',
+    find: '        ? (verdict.libraryCount > 0',
+    repl: '        ? (false',
   },
 ]
 

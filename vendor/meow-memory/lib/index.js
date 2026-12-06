@@ -3660,7 +3660,7 @@ function verdictOf(docs, query, hits, opts = {}) {
   else if (found === 0 && dropped === 0) kind = dfSeen > 0 ? "notRanked" : "noSuchWord";
   else if (bandCounts.none > 0) kind = "ok";
   else kind = "notRanked";
-  const out = { kind, docCount, found, dropped, bandCounts, dfSeen, dfTotal };
+  const out = { kind, docCount, found, dropped, bandCounts, dfSeen, dfTotal, libraryCount: Number(opts.libraryCount) || 0 };
   // 最接近的几个词：只在 ② 里有用，而且必须来自**库里真有**的词——编不出来就留空。
   if (kind === "noSuchWord" && dfTotal > 0) out.terms = qTerms.slice(0, 4);
   if (opts.explain === true) out.seenTerms = seenTerms;
@@ -11444,10 +11444,16 @@ function searchTool(dir, view) {
       // 那正是第三种空手。最早写成 `hits.length === 0 &&` 时，V3i 立刻抓到
       // 「正常命中时 _verdict 是 null」——判定只在空手时才算，等于第三种永远算不出来。
       const verdictOn = !docScopeOn && !explicitLevels && !statusDead && !gate.fired && levelBad.length === 0;
-      const verdict = verdictOn ? verdictOf(docs, searchQuery, reordered, { dropped: Number(ranked.trimmed) || 0 }) : null;
+      // [0.51.8 · 过滤后空手] `docs` 已经过 project / status / days / hidden 过滤；拿它判
+      // 「工作区空库」会把「项目名写错、过滤后 0 条」说成「这个工作区还没有记忆」。
+      // 只在真的零候选时数一次全库，把「库里有东西」和「这次过滤掉了」分开。
+      const libraryCount = docs.length === 0 ? LEVELS.reduce((n, lv) => n + db.count(lv), 0) : 0;
+      const verdict = verdictOn ? verdictOf(docs, searchQuery, reordered, { dropped: Number(ranked.trimmed) || 0, libraryCount }) : null;
       // 三句文案各自对应一种真相，措辞里必须带上「该做什么」，否则读者拿到的还是同一句空手。
       const emptyLibNote = verdict !== null && verdict.kind === "emptyLib"
-        ? "这个工作区还没有记忆（0 条）：不是这个词没找到，是库里一条都没有。写一条再查——用 memory_remember（记得给 project 与 keywords），或者先 memory_stats 看一眼别的层。"
+        ? (verdict.libraryCount > 0
+          ? `库里有 ${verdict.libraryCount} 条记忆，但这次带了过滤条件（project / status / days 等），过滤后一条都没剩下。这不是「工作区没有记忆」：project 是硬过滤，项目名写错或条目属于别的项目都会零命中；先确认项目名 / 状态 / 天数，或者去掉过滤再搜同一句。`
+          : "这个工作区还没有记忆（0 条）：不是这个词没找到，是库里一条都没有。写一条再查——用 memory_remember（记得给 project 与 keywords），或者先 memory_stats 看一眼别的层。")
         : "";
       const noSuchWordNote = verdict !== null && verdict.kind === "noSuchWord"
         ? `这个词在库里一次都没出现过：这次问句里的实词（${String(query ?? "").trim().slice(0, 40)}）在这 ${verdict.docCount} 条记忆里一条都对不上，所以不是「排得靠后」，是根本没进候选。换词再查——用库里实际用的说法（条目名 / 项目名 / 专有名词），别用同义改写。`

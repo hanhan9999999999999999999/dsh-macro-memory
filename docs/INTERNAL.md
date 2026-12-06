@@ -1,6 +1,6 @@
 # 宏观记忆调控插件（dsh-macro-memory）
 
-> **历史账本（0.2.0 起）**：本文是逐轮开发记录，开头描述的仍是 0.2.0 融合态（17 工具、949 字符注入）。当前版本已是 0.51.7，工具面 8 个、L0 手册 1,277 字符，另有邻域注入、摘要命中、单写者 serve 等后加能力。本文只用于查“当时为什么这么改”，不要当现状读。
+> **历史账本（0.2.0 起）**：本文是逐轮开发记录，开头描述的仍是 0.2.0 融合态（17 工具、949 字符注入）。当前版本已是 0.51.8，工具面 8 个、L0 手册 1,277 字符，另有邻域注入、摘要命中、单写者 serve 等后加能力。本文只用于查“当时为什么这么改”，不要当现状读。
 >
 > 当前事实以 [`ARCHITECTURE.md`](ARCHITECTURE.md)、[`DEVELOPMENT.md`](DEVELOPMENT.md)、[`TESTING.md`](TESTING.md)、[`OPERATIONS.md`](OPERATIONS.md) 为准；取舍看 [`DECISIONS.md`](DECISIONS.md)。
 
@@ -20103,3 +20103,6 @@ C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 
 **0.51.7 修复（docScope 是单篇硬边界，星图扩散不再越界）。** `memory_search` 带 `docScope` 且带 query 时，本地检索已经按 `doc_id` / `doc_title` 收窄，但融合层仍会发起星图扩散，篇外节点可能被重新融进结果；`LOCAL_ONLY_PARAMS` 也漏了 `docScope`，graph/bridge 模式会把本地过滤参数误报成未参与。做法是 `lib/macro/defs/search.js` 在 `docScopeOn` 时关闭 `wantExpand`（显式 `expand:false` 与 `as_of` 仍各自关扩散），回执追加「docScope 只读这一篇：这次没做星图扩散。要看跨篇关联，去掉 docScope 再查。」；`LOCAL_ONLY_PARAMS` 加上 `docScope`，`verify.mjs` 两处旧断言同步。
 判据是 `tools/probe-doc.mjs` D8 用宏层 mock 钉住 `nebula_recall` 调用 0 次与单篇提示句，probe-doc 33 → **34**；`verify.mjs` **2,037 条 ALL PASS**，`probe-fusion` 794、`probe-toolsize` 5、`probe-monotone` 9、`probe-words` 20 均 ALL PASS。全量验收在 profile 同步前为 120/123：`probe-load` 因装机树仍是 0.51.6、`check-market` 因索引仍钉 0.51.6、`doctor` 因内部日志未提 0.51.7；两棵树已同步到 0.51.7，待重跑全量。改动前的 4 个文件备份在 `D:\备份\20261206-1139-docscope-boundary`，同步前的两棵树备份在 `D:\备份\20261206-1151-profile-sync-0.51.7`。
+
+**0.51.8 修复（过滤后零命中不再冒充空库）。** `memory_search({ project })` 的 project 是硬过滤；项目名写错或条目属于别的项目时，候选会被清空，但 `verdictOf` 只看 `docCount === 0`，直接判 `emptyLib` 并输出「这个工作区还没有记忆（0 条）」。实测库里有 3 条，换错误 project 仍报空库，用户会误以为数据丢了、再写一条重复记忆。现在 `verdictOf` 接收 `libraryCount`；`searchTool` 只在 `docs.length === 0` 时用 `LEVELS.reduce((n, lv) => n + db.count(lv), 0)` 数全库，非空结果不付这次扫描；`emptyLibNote` 在 `libraryCount > 0` 时改说「库里有 N 条记忆，但这次带了过滤条件（project / status / days 等），过滤后一条都没剩下」，并点明 project 是硬过滤、项目名可能写错，真空库仍保留原文案。
+判据是 `tools/probe-expiry.mjs` 新增 E9b–E9e（过滤说明、项目名写错提示、正常命中不提示、真空库不被误伤），53 → **57 条 ALL PASS**；`tools/mutate-probe.mjs` 新增 `M63`（把 `verdict.libraryCount > 0` 改成 `false`），**RED-OK**，被 E9b/E9c/E9e 抓住。`verify.mjs` **2,037 条 ALL PASS**，全量 **123 支 / 6,249 条**。改动只落在零命中回执与空结果时的一次计数：不改检索、排序、过滤或存储，没有 schema 迁移，没有新增运行时依赖。改动前的 `lib/macro/defs/search.js`、`tools/probe-expiry.mjs` 备份在 `D:\备份\20261206-1240-project-zero-note`；vendor 原文件可从 `HEAD` 取回。
