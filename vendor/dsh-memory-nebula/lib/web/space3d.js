@@ -806,6 +806,8 @@
       if (f.ws && !f.ws.has(n.ws) && !f.ws.has(n.cluster)) return false
       if (f.levels && !f.levels.has(n.level)) return false
       if (f.providers && !f.providers.has(n.provider || 'meow-memory')) return false
+      // 项目筛选（画像里「只看这个项目」）：项目名空着的节点在项目口径里不属于任何项目。
+      if (f.projects && !f.projects.has(n.project || '')) return false
       if (f.minImp && (n.importance || 0) < f.minImp) return false
       return true
     }
@@ -1569,11 +1571,12 @@
       },
 
       setFilter(f) {
-        const next = { ws: null, levels: null, types: null, providers: null, minW: 0, minImp: 0 }
+        const next = { ws: null, levels: null, types: null, providers: null, projects: null, minW: 0, minImp: 0 }
         if (f && f.ws && f.ws.size) next.ws = f.ws
         if (f && f.levels && f.levels.size) next.levels = f.levels
         if (f && f.types && f.types.size) next.types = f.types
         if (f && f.providers && f.providers.size) next.providers = f.providers
+        if (f && f.projects && f.projects.size) next.projects = f.projects
         next.minW = (f && f.minW) || 0
         next.minImp = (f && f.minImp) || 0
         state.filter = next

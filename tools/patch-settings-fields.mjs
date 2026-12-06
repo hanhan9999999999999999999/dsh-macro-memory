@@ -52,6 +52,9 @@ export const NEW_FIELDS = [
   // 0.6.74：检索/精排/记忆整理的新旋钮（PLAN-SETTINGS §5.2）——类型照引擎真实取值。
   { key: 'compatAliases', type: 'bool', group: 'base' },
   { key: 'topicPages', type: 'select', group: 'base' },
+  // 0.48.x：新鲜度过期——写入带 expires_hint，读取时提醒「这条何时到期 / 已过期几天」。
+  // 同样是先只改了产物、补丁源码里缺这一行，build 一跑就丢；这里补回（引擎默认 true）。
+  { key: 'expiry', type: 'bool', group: 'base' },
   { key: 'multiQuery', type: 'select', group: 'inject' },
   { key: 'rerank', type: 'bool', group: 'rerank' },
   { key: 'rerankWeight', type: 'num', group: 'rerank' },
@@ -64,6 +67,11 @@ export const NEW_FIELDS = [
   { key: 'guideMaxChars', type: 'num', group: 'reply' },
   // 0.37.0（PLAN-SECURITY §4.2 / L1）：读取出口脱敏三档。默认 off，开了才动回执里的密钥形态。
   { key: 'redactMode', type: 'select', group: 'base' },
+  // 0.53.0（L0.5）：现状快照——每轮缀在消息尾部的那段账，开关与字数上限。
+  // 上一轮只改了产物 lib/client.js，补丁源码里没有这两行，build 一跑整组就静默消失；
+  // 这里补上，并由 probe-client-bundle 钉住「补丁源码里必须有 ambient 组」。
+  { key: 'ambient', type: 'bool', group: 'ambient' },
+  { key: 'ambientMaxChars', type: 'num', group: 'ambient' },
 ]
 
 /** 三份词典要插的 13 条文案。zh 的写法在插进去时转成 \uXXXX（与包内既有风格一致）。 */
@@ -137,6 +145,26 @@ const TEXT = {
       'Neighbours weaker than this are dropped (0–1; measured default 0.35). A turn whose neighbours are all weak injects nothing rather than padding with noise.',
     ],
     ['settings.group.reply', 'Tool replies'],
+    ['settings.field.expiry.label', 'Freshness expiry'],
+    [
+      'settings.field.expiry.hint',
+      'Accept an expires_hint on write/update and remind readers when an entry is past its date. Expired entries stay in the results and are only pushed down — never deleted or archived. Off restores 0.48 replies byte for byte.',
+    ],
+    ['settings.group.ambient', 'Live snapshot'],
+    [
+      'settings.group.ambient.blurb',
+      'A short status block appended to every turn: how much is remembered, your standing rules, open todos and active projects.',
+    ],
+    ['settings.field.ambient.label', 'Live snapshot each turn'],
+    [
+      'settings.field.ambient.hint',
+      'Appended to the runtime context (never the prompt prefix), so it may change every turn without breaking the prefix cache. Turn it off and the assistant only sees what it thinks to look up.',
+    ],
+    ['settings.field.ambientMaxChars.label', 'Snapshot budget'],
+    [
+      'settings.field.ambientMaxChars.hint',
+      'Characters. Over budget it is cut line by line; from 900 up it also lists more rules and projects. 0 turns it off even when the switch is on.',
+    ],
     ['settings.field.projectMaxChars.label', 'Project overview cap'],
     [
       'settings.field.projectMaxChars.hint',
@@ -210,6 +238,26 @@ const TEXT = {
       '强度低于它的邻居不注入（0–1，实测默认 0.35）；整批都弱就一条都不带，不拿噪声凑数。',
     ],
     ['settings.group.reply', '工具回执'],
+    ['settings.field.expiry.label', '新鲜度过期'],
+    [
+      'settings.field.expiry.hint',
+      '写入/更新时接受 expires_hint，读取时提醒「这条写着何时到期 / 已过期几天」；过期条只在排序里往后压，不删除、不归档。关掉后回执逐字退回 0.48。',
+    ],
+    ['settings.group.ambient', '现状快照'],
+    [
+      'settings.group.ambient.blurb',
+      '每轮附在消息尾部的一小段现状：记了多少、你的规矩、没来得及收尾的事、在跑的项目。',
+    ],
+    ['settings.field.ambient.label', '每轮附一段现状'],
+    [
+      'settings.field.ambient.hint',
+      '追加在运行时上下文尾部，不进提示词前缀——所以每轮变也不会打穿缓存。关掉它，助手就只能靠你开口叫它去查。',
+    ],
+    ['settings.field.ambientMaxChars.label', '快照字数上限'],
+    [
+      'settings.field.ambientMaxChars.hint',
+      '超过上限按行截断；调到 900 以上会多列几条规矩和项目。设 0 等于关掉，开关还亮着也不出。',
+    ],
     ['settings.field.projectMaxChars.label', '项目全景上限'],
     [
       'settings.field.projectMaxChars.hint',
@@ -286,6 +334,26 @@ const TEXT = {
       'Vizinhos mais fracos que isto são descartados (0–1; padrão medido 0,35). Turnos só com vizinhos fracos não injetam nada em vez de encher com ruído.',
     ],
     ['settings.group.reply', 'Respostas de ferramentas'],
+    ['settings.field.expiry.label', 'Validade da informação'],
+    [
+      'settings.field.expiry.hint',
+      'Aceita expires_hint ao escrever/atualizar e avisa quando a entrada passou da data. Entradas vencidas continuam nos resultados e só descem de posição — nunca são apagadas nem arquivadas. Desligado, as respostas voltam a ser idênticas às de 0.48.',
+    ],
+    ['settings.group.ambient', 'Retrato ao vivo'],
+    [
+      'settings.group.ambient.blurb',
+      'Um bloco curto anexado a cada turno: quanto já está guardado, suas regras, pendências e projetos ativos.',
+    ],
+    ['settings.field.ambient.label', 'Retrato ao vivo a cada turno'],
+    [
+      'settings.field.ambient.hint',
+      'Anexado ao contexto de execução, nunca ao prefixo do prompt — pode mudar a cada turno sem quebrar o cache. Desligado, o assistente só vê o que ele mesmo lembrar de consultar.',
+    ],
+    ['settings.field.ambientMaxChars.label', 'Orçamento do retrato'],
+    [
+      'settings.field.ambientMaxChars.hint',
+      'Caracteres. Acima do orçamento corta linha a linha; a partir de 900 lista mais regras e projetos. 0 desliga mesmo com o interruptor ligado.',
+    ],
     ['settings.field.projectMaxChars.label', 'Teto do panorama do projeto'],
     [
       'settings.field.projectMaxChars.hint',
@@ -504,6 +572,8 @@ const DEFAULTS_BLOCK = `  /** 0.6.42：两个注入闸门的出厂值＝引擎�
   /** 0.6.74：检索/精排/整理的新旋钮，默认值逐个照 lib/index.js 的 MACRO_DEFAULTS。 */
   compatAliases: false,
   topicPages: 'off',
+  /** 0.48.x：新鲜度过期开关＝lib/index.js 的 MACRO_DEFAULTS.expiry（true）。 */
+  expiry: true,
   multiQuery: 'conservative',
   rerank: true,
   rerankWeight: 0.8,
@@ -516,7 +586,11 @@ const DEFAULTS_BLOCK = `  /** 0.6.42：两个注入闸门的出厂值＝引擎�
   /** guideMaxChars 的默认值＝lib/macro/prompt.js 的 GUIDE_MAX_CHARS。 */
   guideMaxChars: 1400,
   /** 0.37.0：「读取出口脱敏」出厂关——它会改用户原文在回执里的样子，不替所有人决定。 */
-  redactMode: 'off',`
+  redactMode: 'off',
+  /** 0.53.0（L0.5）：现状快照默认开——它就是「助手知不知道自己记得什么」的那句话；
+   *  上限＝lib/macro/ambient.js 的 AMBIENT_MAX_CHARS（420），0 等于关。 */
+  ambient: true,
+  ambientMaxChars: 420,`
 
 const FIELDS_BLOCK = `,
       { key: "injectFloor", label: "settings.field.injectFloor.label", type: "num", hint: "settings.field.injectFloor.hint" },
@@ -533,6 +607,7 @@ const FIELDS_BLOCK = `,
 const BASE_BLOCK = `,
       { key: "compatAliases", label: "settings.field.compatAliases.label", type: "bool", hint: "settings.field.compatAliases.hint" },
       { key: "topicPages", label: "settings.field.topicPages.label", type: "select", hint: "settings.field.topicPages.hint", options: [["off", "settings.opt.off"], ["on", "settings.opt.on"]] },
+      { key: "expiry", label: "settings.field.expiry.label", type: "bool", hint: "settings.field.expiry.hint" },
       { key: "redactMode", label: "settings.field.redactMode.label", type: "select", hint: "settings.field.redactMode.hint", options: [["off", "settings.opt.off"], ["mark", "settings.opt.mark"], ["mask", "settings.opt.mask"]] }`
 
 /** 0.6.74：反思组补两行（旧账收口：合并与冲突取代）。 */
@@ -550,6 +625,20 @@ const RERANK_GROUP_BLOCK = `  {
       { key: "rerankCjkWeight", label: "settings.field.rerankCjkWeight.label", type: "str", hint: "settings.field.rerankCjkWeight.hint" },
       { key: "rerankCjkPool", label: "settings.field.rerankCjkPool.label", type: "num", hint: "settings.field.rerankCjkPool.hint", min: 0, max: 100, step: 1 },
       { key: "rerankCjkModelDir", label: "settings.field.rerankCjkModelDir.label", type: "str", hint: "settings.field.rerankCjkModelDir.hint" }
+    ]
+  },
+`
+
+/**
+ * 0.53.0（L0.5）：新开「现状快照」一组，插在工具回执之后、语言之前。
+ * 0.53.1：上限加 `max: 4000`（＝引擎侧 `AMBIENT_MAX_CHARS_HARD`）——这一格是每轮都付的钱，
+ * 输入框不给上沿，手滑多打两个零就是每轮十万字，而且不会有任何报错。
+ */
+const AMBIENT_GROUP_BLOCK = `  {
+    title: "settings.group.ambient",
+    fields: [
+      { key: "ambient", label: "settings.field.ambient.label", type: "bool", hint: "settings.field.ambient.hint" },
+      { key: "ambientMaxChars", label: "settings.field.ambientMaxChars.label", type: "num", hint: "settings.field.ambientMaxChars.hint", min: 0, max: 4000, step: 20 }
     ]
   },
 `
@@ -822,6 +911,7 @@ const MACOS_ICONS = `var MM_ICONS = {
   "settings.group.delegate": '<circle cx="8" cy="3.6" r="1.8"/><circle cx="3.4" cy="12" r="1.8"/><circle cx="12.6" cy="12" r="1.8"/><path d="M8 5.4v2.2M8 7.6 4.5 10.4M8 7.6l3.5 2.8"/>',
   "settings.group.dream": '<path d="M12.6 9.4a5.2 5.2 0 0 1-6-6 5.6 5.6 0 1 0 6 6Z"/>',
   "settings.group.reply": '<path d="M13 7.8c0 2.6-2.2 4.6-5 4.6-.7 0-1.4-.1-2-.4L3 13.4l1-2.6A4.4 4.4 0 0 1 3 7.8C3 5.2 5.2 3.2 8 3.2s5 2 5 4.6Z"/>',
+  "settings.group.ambient": '<path d="M2.4 8h2.2l1.5-4.2L8.6 12l1.4-4h3.6"/>',
   "settings.group.language": '<circle cx="8" cy="8" r="6"/><path d="M2.4 8h11.2M8 2.1c1.8 1.7 2.7 3.7 2.7 5.9S9.8 12.2 8 13.9M8 2.1C6.2 3.8 5.3 5.8 5.3 8s.9 4.2 2.7 5.9"/>',
   "settings.group.storage": '<path d="M2.6 5.2c0-1 2.4-1.8 5.4-1.8s5.4.8 5.4 1.8v5.6c0 1-2.4 1.8-5.4 1.8s-5.4-.8-5.4-1.8Z"/><path d="M2.6 5.2c0 1 2.4 1.8 5.4 1.8s5.4-.8 5.4-1.8"/>',
   "settings.group.runtime": '<path d="M3 12.6V8.4M6.4 12.6V4.2M9.8 12.6V6.8M13.2 12.6V2.8"/>',
@@ -1356,7 +1446,8 @@ export function applySettingsFields(text) {
   // 4b) 「工具回执」组挪到「语言」组前面（顺序：反思 → 整理 → 回执 → 语言）。
   const replyAnchor = '  {\n    title: "settings.group.language",'
   expect(out, replyAnchor, 1)
-  out = out.replace(replyAnchor, REPLY_GROUP_BLOCK + replyAnchor)
+  // 0.53.0（L0.5）：现状快照一组插在工具回执之后、语言之前（顺序与界面阅读顺序一致）。
+  out = out.replace(replyAnchor, REPLY_GROUP_BLOCK + AMBIENT_GROUP_BLOCK + replyAnchor)
 
   // 5) 面板文案键清单。
   const keyAnchor = '  "settings.field.injectMaxChars.hint",'
@@ -1386,7 +1477,7 @@ export function applySettingsFields(text) {
       // 0.37.0：脱敏档位的两个新选项文案。
       'settings.opt.mark',
       'settings.opt.mask',
-      ...['base', 'inject', 'neighbor', 'rerank', 'reflect', 'delegate', 'dream', 'reply', 'language', 'storage', 'runtime'].map(
+      ...['base', 'inject', 'neighbor', 'rerank', 'reflect', 'delegate', 'dream', 'reply', 'ambient', 'language', 'storage', 'runtime'].map(
         (g) => `settings.group.${g}.blurb`,
       ),
       ...NEW_FIELDS.flatMap((f) => [`settings.field.${f.key}.label`, `settings.field.${f.key}.hint`]),

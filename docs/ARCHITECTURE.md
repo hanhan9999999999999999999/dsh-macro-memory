@@ -8,7 +8,7 @@
 - 它有三张对外面：8 个 `memory_*` 工具、`/dream` 与 `/meow-trust` 命令、两个界面面板。
 - 它有一个不依赖 DSH 的内核 `lib/core`，同一个内核同时服务 DSH 插件、MCP 服务、CLI 与独立 UI。
 - 它的写路径只有一条：所有写操作最终落到同一个 SQLite 库；读路径有本地检索、星图扩散、融合排序三层。
-- 它的注入分三层：常驻的 L0 手册（固定 1,277 字符）、命中注入（本轮检索结果）、每轮可选的星图邻域块（默认开，可关）。
+- 它的注入分四层：常驻的 L0 手册（固定 1,277 字符）、L0.5 现状快照（每轮一行库存，走消息尾部）、命中注入（本轮检索结果）、每轮可选的星图邻域块（默认开，可关）。
 
 ## 1. 全局分层
 
@@ -338,7 +338,36 @@ RRF 的好处是不用把两路的绝对分数校准到同一量纲；坏处是�
 
 超限时的策略是保留尾巴而不是硬截断：`clampGuide` 用 `GUIDE_TAIL_MARK` 标出“后面还有”，因为手册的尾部通常是最关键的“什么时候不要用”。
 
-### 8.2 每轮邻域注入
+### 8.2 L0.5 现状快照（0.53.0）
+
+L0 手册说的是「这套东西怎么用」，但助手并不知道**此刻库里有什么**：它记了多少、你的规矩是哪几条、上一轮没做完的事还开着、哪些项目在跑。`lib/macro/ambient.js` 补的就是这一句。
+
+它注册的是**运行时上下文**，不是 system prompt 段：
+
+```
+ctx.systemPrompt.context({ name: 'macro-memory:ambient', order: 940, text })
+```
+
+宿主把它作为一段 runtime context **追加在消息尾部**（`renderContextSections` → `runtimeContext.project` → 消息数组末位），所以它每轮都能变而不动前缀缓存。**不要把它改回 `section`**——那等于每轮换一个字就废一次缓存，而且不会有任何报错提醒你。同理，`text` 必须是同步函数：宿主对 context 不做 await，返回 Promise 会把 `"[object Promise]"` 塞进请求。
+
+一段现状有五行，按顺序，能省则省：
+
+1. `【宏记忆 · 现状】共 N 条在用（分层计数）；近 7 天更新 M 条。`
+2. `你的规矩：①②③` —— `rules` 层按重要度、再按新旧取 3 条（预算 ≥900 时取 6 条），每条截 40 字。
+3. `还没收尾：……` —— `project` 层 `subcategory=todo` 且 **7 天内动过**的取 2 条（≥900 时 4 条），带「今天/昨天/N 天前」。更旧的待办十有八九早做完了，摊出来只会让模型去追已完的事。
+4. `项目：A 17 · B 12 · C 9` —— 按 `project` 行计数取 3（≥900 时 5 个）。
+
+条数分两档的由来（0.53.1）：在此之前条数是写死的，用户把预算从 420 拉到 1200，看到的还是那几条——上限只负责「截短」，不负责「多列」，那个旋钮等于在说谎。现在 `< 900` 维持默认口径、`≥ 900` 才加宽（`AMBIENT_WIDE_CHARS`）。改这几个数要连着 `tools/probe-ambient.mjs` 的两档判据一起改。
+
+硬规则：
+
+- **不建库**：先 `existsSync(memoryDbPath(ws, dir))`，没有库直接返回空串。只为一句提示新建空库，会让别处的「这个工作区用过宏记忆吗」全部答错。
+- **不抛错**：任何一层读崩了都只跳过那一层；整体失败只 warn 一次并返回空串。宿主会丢掉空段，不留一行噪声。
+- **按工作区缓存 20 秒**：键是 `cwd + 上限`，写完记忆想立刻看到就 `memoryAdmin` 之外调 `clear()`。
+- 预算默认 420 字符（`AMBIENT_MAX_CHARS`），**硬顶 4000**（`AMBIENT_MAX_CHARS_HARD`）：设置页那格写了 `max: 4000`、`ambientCharsOf` 与 `buildAmbient` 都在同一处封顶——这一格是每轮都付的钱，不能由一个手滑的输入决定它的数量级。超预算按行截断并留尾巴标记；`ambientMaxChars=0` 或 `ambient=false` 等于关掉。开关与上限都走活配置，设置页改完下一轮生效。
+- **用户自己也看得见**：`macro-memory ambient [--chars N]`（CLI）与 `engine.ambient({cwd})` 打的就是这一段——同一份 `buildAmbient`、同一把尺（`ambientCharsOf` / `ambientEnabledOf`），并附工作区分层账与「为什么这次是空的」。注入层只对模型说话，这个出口是给人看的，不要在 CLI 里另算一遍账（两份实现一定漂）。
+
+### 8.3 每轮邻域注入
 
 `lib/macro/neighbor.js` 在 `agent/pre-step` 里做一件事：看这一轮用户的话在星图里连着哪些记忆，把最相关的几条作为一段**追加**到最后一条用户消息后面。
 
@@ -350,7 +379,7 @@ RRF 的好处是不用把两路的绝对分数校准到同一量纲；坏处是�
 
 默认参数：最多 4 条、整块 420 字符、强度门槛 0.35、同一错边连标 3 轮暂停、单条边缘强度 0.55。`injectTurnMaxChars=0` 表示不设“每轮总字数”上限；设成正数时，命中注入先花，邻域只能用剩下的。
 
-### 8.3 命中注入与邻域注入的关系
+### 8.4 命中注入与邻域注入的关系
 
 它们是两个独立的 pre-step 监听器：
 
@@ -422,11 +451,11 @@ memory_remember → memory_update → memory_search → memory_read
 CLI 全入口是 `bin/macro-memory.mjs`：
 
 ```text
-mcp init trust remember search read project injection refresh uninstall
-migrate serve attach detach share ui snapshot export import doctor stats
+mcp init trust remember update forget search read project injection ambient refresh
+uninstall migrate serve attach detach share ui snapshot export import doctor stats
 ```
 
-退出码：`0` 成功，`1` 用法错，`2` 运行错。脚本化调用时应只看退出码，不要解析自然语言输出。
+退出码：`0` 成功，`1` 用法错，`2` 运行错——**「一个字都没写」也算运行错**（`这次没改：…`、`找不到这条记忆`、这个工作区没库可改都退 2），脚本化调用时只看退出码，不要解析自然语言输出。
 
 ## 12. 边界与不变量
 
@@ -483,7 +512,7 @@ migrate serve attach detach share ui snapshot export import doctor stats
 
 读：本地榜 + 星图榜 → RRF 融合 → 分档/截断 → 脱敏 → 回执
 写：信任 → 版本门 → 单写者 → 留底 → 库 + 星图
-注入：L0 常驻（1,277 字）+ 命中注入 + 每轮邻域（可选，默认 4 条/420 字）
+注入：L0 常驻（1,277 字）+ L0.5 现状快照（≤420 字，走消息尾部）+ 命中注入 + 每轮邻域（可选，默认 4 条/420 字）
 数据：memory.db 是唯一正文来源；星图/索引/缓存可重建
 ```
 

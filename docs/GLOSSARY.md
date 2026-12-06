@@ -274,7 +274,7 @@ Model Context Protocol。本项目手写 stdio 实现，支持 2025-06-18 / 2025
 
 ### CLI
 
-`bin/macro-memory.mjs`，子命令包括 `mcp/init/trust/remember/search/read/project/injection/refresh/uninstall/migrate/serve/attach/detach/share/ui/snapshot/export/import/doctor/stats`。退出码 0 成功、1 用法错、2 运行错。
+`bin/macro-memory.mjs`，子命令包括 `mcp/init/trust/remember/update/forget/search/read/project/injection/ambient/refresh/uninstall/migrate/serve/attach/detach/share/ui/snapshot/export/import/doctor/stats`。退出码 0 成功、1 用法错、2 运行错（含「这次没改」「找不到这条记忆」这类零写入）。`update` 改一条（整段换 / `--patch "旧句=>新句"` / 追加 / 退回上一版 / 状态与归属），`forget` 只作废不删除（`--stale` 是「完结」）。
 
 ### 面板（UI）
 

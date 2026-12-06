@@ -2446,6 +2446,75 @@ export class Nebula extends EventEmitter {
       if (versions.length >= 4) break
     }
 
+    // 决策 / 准则 / 原话 / 结构：都按「哪一段最常被人翻」排，各自独立成段，
+    // 不再混进一个「已实现」里——混着放等于把五种问题答成一句话。
+    const decisions = byRecent
+      .filter((n) => n.level === 'project' && n.subcategory === 'decisions')
+      .slice(0, 4)
+      .map(row)
+    const rules = byRecent
+      .filter((n) => n.level === 'rules')
+      .slice(0, 4)
+      .map(row)
+    const quotes = byRecent
+      .filter((n) => n.level === 'project' && n.subcategory === 'quotes')
+      .slice(0, 3)
+      .map((n) => ({
+        ...row(n),
+        text: clip(String(n.content || n.title || '').replace(/\s+/g, ' ').trim(), 160),
+      }))
+    const structure = byRecent
+      .filter((n) => n.level === 'project' && n.subcategory === 'structure')
+      .slice(0, 3)
+      .map(row)
+
+    // 代表记忆＝连得最多、又不太廉价的几条。度数从当前图取，切片后不重算：
+    // 这里是「这个项目里哪几条是枢纽」，不是孤岛统计，用全图度数才是对的。
+    const degOf = new Map(((this.graph && this.graph.nodes) || []).map((n) => [n.id, n.degree || 0]))
+    const hubs = list
+      .slice()
+      .sort(
+        (a, b) =>
+          (degOf.get(b.id) || 0) * (1 + (b.importance || 1) * 0.25) -
+          (degOf.get(a.id) || 0) * (1 + (a.importance || 1) * 0.25),
+      )
+      .slice(0, 4)
+      .map((n) => ({
+        ...row(n),
+        importance: n.importance || 1,
+        degree: degOf.get(n.id) || 0,
+      }))
+
+    // 你与这个项目：user / rules / soul 层里正文提到项目名的条目。
+    // 刻意用「提到名字」而不是语义判断——画像里宁可少列，也不替人认亲。
+    const needle = project.toLowerCase()
+    const persona = this.nodes
+      .filter((n) => n.status === 'active' && ['user', 'rules', 'soul'].includes(n.level))
+      .filter((n) => `${n.title || ''}\n${n.content || ''}\n${n.goal || ''}`.toLowerCase().includes(needle))
+      .sort((a, b) => at(b) - at(a))
+      .slice(0, 4)
+      .map((n) => ({
+        ...row(n),
+        text: clip(String(n.content || n.title || '').replace(/\s+/g, ' ').trim(), 160),
+      }))
+
+    // 12 周写入节律：空柱是「没记」，不是「没做」——这句话要跟着图一起显示。
+    const WEEK = 7 * 864e5
+    const now = Date.now()
+    const buckets = new Array(12).fill(0)
+    for (const n of list) {
+      const t = at(n)
+      if (!t) continue
+      const back = Math.floor((now - t) / WEEK)
+      if (back >= 0 && back < 12) buckets[11 - back] += 1
+    }
+    const activity = buckets.map((count, i) => {
+      const start = new Date(now - (11 - i) * WEEK)
+      const mm = String(start.getMonth() + 1).padStart(2, '0')
+      const dd = String(start.getDate()).padStart(2, '0')
+      return { week: `${mm}-${dd}`, count }
+    })
+
     const levels = {}
     for (const n of list) levels[n.level] = (levels[n.level] || 0) + 1
     return {
@@ -2457,6 +2526,13 @@ export class Nebula extends EventEmitter {
       done,
       versions,
       todos,
+      decisions,
+      rules,
+      quotes,
+      structure,
+      hubs,
+      persona,
+      activity,
       health: { total: list.length, levels, groups: Object.keys(levels).length },
     }
   }

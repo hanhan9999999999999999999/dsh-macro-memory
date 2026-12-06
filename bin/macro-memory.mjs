@@ -33,6 +33,8 @@ import { fileURLToPath } from 'node:url'
 
 // 平台相关的动作（打开浏览器、mac 提醒）都从这一处问，不在命令里直接读宿主
 import { browserOpenSpec, isMac } from '../lib/macro/platform.js'
+// 回执认字与库里同一份判据：`这次没改：…` 必须退非 0，否则脚本以为改成了（0.53.1）
+import { updateAnswerKind } from '../lib/macro/contract.js'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const PKG_ROOT = path.resolve(HERE, '..')
@@ -60,8 +62,11 @@ const HELP = `macro-memory —— 一套记忆，所有 agent
   search [查询]       检索记忆（可带 --mode / --project / --context / --pack / --as-of）
                       --mode list 时不用查询，按 --project / --level / --status 浏览
   read <id>           读一条记忆
+  update <id>         改一条记忆：--content / --patch "旧句=>新句" / --append / --restore N / --status …
+  forget <id>         作废一条记忆（archived）；--stale 改成「完结」。都不删，还能改回来
   project <项目名|*>  看一个项目的全景；* 只列库里所有项目名
   injection           打印常驻注入文本（L0，会被塞进系统提示的那段）
+  ambient             打印现状快照（L0.5，每轮缀在消息尾部的那段；--chars N 临时试算）
   refresh             刷新 AGENTS.md 里的 L0（升级后跑一次即可）
   uninstall           摘掉 AGENTS.md 里的 L0，原有内容逐字节还原
   migrate             把库的 schema 版本抬到本适配层认识的版本（先出一致副本）
@@ -117,6 +122,20 @@ project 选项：
   --budget <字>       回执上限；0 = 全量
   --no-profile        不带项目画像，只看原来的分组全景
 
+update / forget 选项：
+  --content <正文>    整段替换（与 --patch / --append / --restore 互斥）
+  --patch <旧=>新>    只改一句，find 要在这条正文里唯一命中；可给多次；删一段就写 "旧句=>"
+  --append <正文>     在末尾补一段（空行分隔）
+  --restore <1-3>     退回改之前的某一版（退之前会把现在这版也留底）
+  --status <状态>     active / stale / archived
+  --stale             forget 的变体：标「完结」而不是「作废」
+  --importance <1-4>  改重要性
+  --keywords <词,词>  重设关键词（整组覆盖，不是追加）
+  --project <项目>    改归属；给空串即清空
+  --goal <一句话>     topic 层换目标句
+  --expires <提示>    换到期提示；none 清除
+  --allow-shrink      允许改完比原文短三成以上（默认拦，防「改一句」变成「整段删」）
+
 其他选项：
   --file <路径>       改哪个文件（默认 AGENTS.md；可给多次或逗号分隔）
   --format <格式>     export 用：jsonl（可导回）/ md（给人读），默认 jsonl
@@ -143,7 +162,7 @@ project 选项：
 function parseArgv(argv) {
   const out = { _: [] }
   // 可以出现多次、每次各算一个值的键（--file AGENTS.md --file CLAUDE.md）
-  const multi = new Set(['file'])
+  const multi = new Set(['file', 'patch'])
   const put = (k, v) => {
     if (multi.has(k)) (out[k] ??= []).push(v)
     else out[k] = v
@@ -532,6 +551,114 @@ async function cmdRead(args) {
   await eng.close()
 }
 
+/**
+ * `update`（0.53.1）：用户自己改一条记忆。
+ *
+ * 为什么要有这一门：CLI 早就能写（remember）、能查（search）、能读（read），却**没有一条
+ * 能改**——记错一个词、归属挂错项目、关键词写歪，用户只能去求助手，或者直接改库：前者把
+ * 「用户自己的记忆」交回给模型，后者等于让用户裸手碰 SQLite。
+ *
+ * 三条口径：
+ *  ① 与 `memory_update` 同源：不在这里重造修改逻辑，只把参数原样搬过去；
+ *  ② 局部修改优先（--patch / --append / --restore），整段替换要显式给 --content；
+ *  ③ 一个字段都没给就直说，不猜「大概想清空」。
+ */
+async function cmdUpdate(args) {
+  const id = typeof args._[0] === 'string' ? args._[0].trim() : ''
+  if (id === '') {
+    out('用法：macro-memory update <id> [--content "新正文"] [--patch "旧句=>新句"] [--append "…"] [--restore 1]')
+    out('      还能改：--status active|stale|archived  --importance 1-4  --keywords a,b  --project 名字  --goal "…"  --expires "…"')
+    process.exit(1)
+  }
+  const payload = { id }
+  const put = (k, v) => {
+    if (v !== undefined) payload[k] = v
+  }
+
+  // --patch 允许多次：一次改好几处比跑好几趟省事；写错的格式当场顶回去，不交给引擎猜。
+  const rawPatches = args.patch === undefined ? [] : (Array.isArray(args.patch) ? args.patch : [args.patch])
+  if (rawPatches.length > 0) {
+    const patches = []
+    for (const raw of rawPatches) {
+      const text = String(raw)
+      const at = text.indexOf('=>')
+      if (at < 0) {
+        out('--patch 要写成 "旧句=>新句"（删掉一段就写 "旧句=>"）。find 要在这条正文里唯一命中，先 read 看一眼原文。')
+        process.exit(1)
+      }
+      patches.push({ find: text.slice(0, at), replace: text.slice(at + 2) })
+    }
+    payload.patch = patches
+  }
+  put('content', typeof args.content === 'string' ? args.content : undefined)
+  put('append', typeof args.append === 'string' ? args.append : undefined)
+  put('restore', cliNumber(args, 'restore'))
+  put('allowShrink', cliBool(args, 'allow-shrink'))
+
+  const status = typeof args.status === 'string' ? args.status.trim() : undefined
+  if (status !== undefined && !['active', 'stale', 'archived'].includes(status)) {
+    out(`--status 只认 active / stale / archived，收到 ${JSON.stringify(args.status)}`)
+    process.exit(1)
+  }
+  put('status', status)
+  put('importance', cliNumber(args, 'importance'))
+  put('goal', typeof args.goal === 'string' ? args.goal : undefined)
+  put('keywords', typeof args.keywords === 'string'
+    ? args.keywords.split(',').map((s) => s.trim()).filter(Boolean)
+    : undefined)
+  // 空串是有意义的（清空归属）：`--project ""` 与「没给」必须分开。
+  if (typeof args.project === 'string') payload.project = args.project
+  if (typeof args.expires === 'string') payload.expires_hint = args.expires
+
+  const changed = ['content', 'patch', 'append', 'restore', 'status', 'importance', 'goal', 'keywords', 'project', 'expires_hint']
+  if (!changed.some((k) => payload[k] !== undefined)) {
+    out('这次一个字段都没给：要改什么就带上对应的开关（--content / --patch / --status …）。')
+    process.exit(1)
+  }
+
+  const eng = await loadEngine(args)
+  const res = await eng.call('memory_update', payload, { cwd: cwdOf(args), agentId: 'cli' })
+  out(args.json === true ? JSON.stringify(res) : wrap(res.text))
+  await eng.close()
+  // 只有真落库才退 0：「这次没改：…」「找不到这条记忆」都是一个字没写，脚本要能看出来。
+  const kind = updateAnswerKind(res.text)
+  process.exit(res.refused === true || kind === 'nothing' || kind === 'notFound' ? 2 : 0)
+}
+
+/**
+ * `forget`（0.53.1）：用户自己作废一条记忆。
+ *
+ * 「作废」不是删除：status 改成 archived，正文还在——read 得到，update 也能改回来。真正
+ * 删库是快照还原那一级的事，不该由一个动词很轻的命令完成。`--stale` 是同一门的另一半：
+ * 事做完了用 stale，记错了用 archived。
+ */
+async function cmdForget(args) {
+  const id = typeof args._[0] === 'string' ? args._[0].trim() : ''
+  if (id === '') {
+    out('用法：macro-memory forget <id> [--stale]（默认 archived；--stale 是「这事做完了」）')
+    process.exit(1)
+  }
+  const stale = cliBool(args, 'stale') === true
+  const status = stale ? 'stale' : 'archived'
+  const eng = await loadEngine(args)
+  const res = await eng.call('memory_update', { id, status }, { cwd: cwdOf(args), agentId: 'cli' })
+  // 只有真落库才说「已作废」；没写成（没库 / 找不到 id / 拒收）就只退码，不补一句假安慰。
+  const kind = updateAnswerKind(res.text)
+  const wrote = res.refused !== true && kind !== 'nothing' && kind !== 'notFound'
+  if (args.json === true) {
+    out(JSON.stringify({ ...res, status }))
+  } else {
+    out(wrap(res.text))
+    if (wrote) {
+      out(stale
+        ? `已标完结：read ${id} 还读得到，要改回来用 update ${id} --status active。`
+        : `已作废但没删：read ${id} 还读得到，要改回来用 update ${id} --status active。`)
+    }
+  }
+  await eng.close()
+  process.exit(wrote ? 0 : 2)
+}
+
 async function cmdProject(args) {
   const project = args._.join(' ').trim()
   if (project.length === 0) {
@@ -557,6 +684,50 @@ async function cmdInjection(args) {
   const text = eng.injection()
   out(args.json === true ? JSON.stringify({ chars: text.length, text }) : text)
   await eng.close()
+}
+
+/**
+ * `ambient`（0.53.0）：打印「这一轮真要注入的那段现状」——原样，不加工。
+ *
+ * 为什么用户需要它：L0.5 是**只对模型说话**的一层。用户能开关、能设上限，却看不见自己
+ * 正被念着什么。这里把 engine 里那份同源文本打出来，附上工作区、库在不在、上限、有没有
+ * 被截断、分了多少层——看一遍就知道「它是不是在念我的东西」。
+ *
+ * 三条：① 与注入层同一份 buildAmbient、同一把尺（不在 CLI 里再算一遍账）；
+ *      ② 只读，库不在就直说，**绝不建库**；③ `--chars N` 只是临时试算，不改配置。
+ */
+async function cmdAmbient(args) {
+  const eng = await loadEngine(args)
+  const chars = args.chars === undefined ? undefined : Number(args.chars)
+  const res = eng.ambient({ cwd: cwdOf(args), ...(Number.isFinite(chars) ? { maxChars: chars } : {}) })
+  out(args.json === true ? JSON.stringify(res) : ambientReport(res, Number.isFinite(chars)))
+  await eng.close()
+}
+
+/** `ambient` 的人读版：先报口径（工作区/库/开关/上限/截断/分层），再原样贴那段文本。 */
+function ambientReport(res, overridden = false) {
+  const n = (v) => Number(v || 0).toLocaleString('en-US')
+  const b = res.built
+  const lines = ['现状快照（L0.5：追加在消息尾部，不进提示词前缀）']
+  lines.push(`  工作区  ${res.workspace}`)
+  lines.push(`  库      ${res.exists ? res.file : `${res.file || '（路径未知）'} —— 还没有，不会建空库`}`)
+  lines.push(`  开关    ${res.enabled ? '开' : '关'}`)
+  lines.push(`  上限    ${n(res.limit)} 字${overridden ? '（--chars 临时试算）' : '（设置里改）'}`)
+  if (res.why !== '') {
+    lines.push(`  说明    ${res.why}`)
+    return lines.join('\n')
+  }
+  if (b && b.total > 0) {
+    const byLevel = Object.entries(b.byLevel ?? {}).map(([k, v]) => `${k} ${n(v)}`).join(' · ')
+    lines.push(`  这一轮  ${n(res.text.length)} 字，${res.truncated ? `已按上限截断（尾巴带「${res.tailMark}」）` : '没到上限'}`)
+    lines.push(`  账      共 ${n(b.total)} 条在用${byLevel === '' ? '' : `（${byLevel}）`}；近 7 天更新 ${n(b.recent)} 条`)
+    const rulesN = Number(b.byLevel?.rules ?? 0)
+    const todoN = Number(b.byLevel?.project ?? 0)
+    lines.push(`          规矩 ${n(rulesN)} 条、列了 ${n(b.rules?.length ?? 0)}；项目层 ${n(todoN)} 条、没收尾列了 ${n(b.todos?.length ?? 0)}；项目 ${n(b.projects?.length ?? 0)} 个`)
+  }
+  lines.push('  ────')
+  lines.push(res.text)
+  return lines.join('\n')
 }
 
 /**
@@ -1306,10 +1477,16 @@ async function main() {
       return cmdSearch(args)
     case 'read':
       return cmdRead(args)
+    case 'update':
+      return cmdUpdate(args)
+    case 'forget':
+      return cmdForget(args)
     case 'project':
       return cmdProject(args)
     case 'injection':
       return cmdInjection(args)
+    case 'ambient':
+      return cmdAmbient(args)
     case 'refresh':
       return cmdRefresh(args)
     case 'uninstall':

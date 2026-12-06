@@ -1,6 +1,6 @@
 # 宏观记忆调控插件（dsh-macro-memory）
 
-> **历史账本（0.2.0 起）**：本文是逐轮开发记录，开头描述的仍是 0.2.0 融合态（17 工具、949 字符注入）。当前版本已是 0.52.0，工具面 8 个、L0 手册 1,265 字符，另有邻域注入、摘要命中、单写者 serve 等后加能力。本文只用于查“当时为什么这么改”，不要当现状读。
+> **历史账本（0.2.0 起）**：本文是逐轮开发记录，开头描述的仍是 0.2.0 融合态（17 工具、949 字符注入）。当前版本已是 0.53.0，工具面 8 个、L0 手册 1,265 字符，另有 L0.5 现状快照、邻域注入、摘要命中、单写者 serve 等后加能力。本文只用于查“当时为什么这么改”，不要当现状读。
 >
 > 当前事实以 [`ARCHITECTURE.md`](ARCHITECTURE.md)、[`DEVELOPMENT.md`](DEVELOPMENT.md)、[`TESTING.md`](TESTING.md)、[`OPERATIONS.md`](OPERATIONS.md) 为准；取舍看 [`DECISIONS.md`](DECISIONS.md)。
 
@@ -20125,3 +20125,69 @@ C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 **0.52.0 里程碑（按条件浏览记忆）。** 前面五种检索都以问句为中心：用户知道「这个项目所有 active 的 todo」「上个月改过的 rules」「按创建时间最早的教训」，却只能挑一个词去搜，再让相关度和 `k` 截断决定谁出现。`memory_project` 只按项目分组，`memory_admin` 是运维面板，都不是条目列表。新增 `lib/macro/list.js`：`LIST_LEVELS` 是七层全集，`LIST_SORTS = ['recent','created','importance']`，`LIST_STATUSES = ['active','stale','archived','all']`，默认 active / recent / 20 条，`k` 上限 50，`offset` 上限 100000。`listPage(opts)` 只读 `Meow.getDb(workspace, dir).list(...)` 的当前快照，`project` 支持逗号多选与 `*`，`level` / `status` / `days` 都是硬过滤；过滤在 JS 里做，不改库。三种排序都以 id 字典序兜底，`recent` 是 `updated_at` 后 `created_at`，`importance` 同分再看更新时间；`shortIdsOf` 给最短唯一短 id。`renderListPage(page)` 首行标明 mode/status/sort/level/project/days/总数/当前页，每行给短 id、层级、重要度、日期、状态、项目、标题与摘要；空结果说「没有符合条件的条目」并提示放宽条件，`offset` 越界给出总数与最后一页位置，不把空页伪装成检索无命中。
 `lib/macro/defs/search.js` 在 `badMode` 之后、预计算之前拦 list：`query` / `docScope` / `as_of` 与列表语义冲突，直接报错并指回 local；`sort` 与 `offset` 进 schema，`k` 与 `level` 的说明按 list 改写；`listModeNotes` 对 expand/min_rel/dedupe/pack/band_keep/rrf/private_boost/explain/context 等检索旋钮逐项说明「这次没参与」。list 分支不调用 `runSearch`、不扩散星图、不读写预计算缓存、不写库；`budget` 只用于成本尾注，不裁剪列表。`bin/macro-memory.mjs` 的 `cmdSearch` 也支持无 query 的 `--mode list`，新增 `--sort` 与 `--offset`，并在 `list + query` 时以退出码 1 说明去路。
 判据是 `tools/probe-list.mjs` **30 条 ALL PASS**：默认 active、项目硬过滤、三种排序、level/status/days 收窄、offset 翻页不重不漏、越界解释、空结果与非法 sort/status、真工具面接 list（calls=0、卡片名、query 互斥、无 `cached`）、`k=999` 收口 50 行，以及本机 CLI 的 list 无 query、offset 透传与两条错误路径。`tools/check-all.mjs` 已把这一支接在 `probe-precomputed` 之后；全量 **127 支 / 6,348 条可执行断言**。改动前的 17 个文件备份在 `D:\备份\20261206-1648-list-mode`。默认 local 及其他四种模式的检索路径、排序与回执不变；没有 schema 迁移，没有新增运行时依赖。
+
+**0.53.0 里程碑（L0.5 现状快照）。** L0 手册教助手「怎么用」，却没说「此刻库里有什么」：记了多少、你的规矩是哪几条、上一轮没做完的事还开着哪几件、哪些项目在跑。新增 `lib/macro/ambient.js`：`AMBIENT_NAME = 'macro-memory:ambient'`、`AMBIENT_ORDER = 940`（星图规则 960 之前）、`AMBIENT_MAX_CHARS = 420`、`AMBIENT_TTL_MS = 20000`、`AMBIENT_RULE_MAX = 3`、`AMBIENT_RULE_CHARS = 40`、`AMBIENT_PROJECT_MAX = 3`、`AMBIENT_TODO_MAX = 2`、`AMBIENT_TODO_FRESH_DAYS = 7`、`AMBIENT_TAIL_MARK`。`ambientAllowed(raw)` 只认 true/false/'on'/'off'，其余一律当关。`buildAmbient(db, {maxChars, now, levels})` 是纯函数：遍历 `LEVELS` 调 `db.list(level, {status:'active'})`，某层抛错只跳过那层；输出五行——`共 N 条在用（分层计数）；近 7 天更新 M 条`、`你的规矩：①②③`（rules 层按 importance 再按时间取 3，每条截 40 字）、`还没收尾：……`（project 层 todo 且 7 天内动过取 2 条，带「今天/昨天/N 天前」，更旧的待办不摊——十有八九早做完了）、`项目：A 17 · B 12`；超 cap 按行截断并留 `AMBIENT_TAIL_MARK`。`createAmbient({enabled, maxChars, ttlMs, dirOf, meow, log})` 返回 `{decl, clear, size, enabled}`，`decl.text(context)` 取 `context.agent.session.header.cwd`（退 `context.cwd`），键 `${ws}\0${maxChars}`、TTL 20 秒、上限 32 项；**先 `existsSync(meow.memoryDbPath(ws, dir))` 再 `getDb`**（绝不为提示新建空库）；读失败只 warn 一次并返回空串；开关与上限支持函数（设置页改完下一轮生效）。`stampOf(row)` 同时认 `updatedAt/updated_at/createdAt/created_at`（vendor 行是 snake_case）。
+接线在 `lib/index.js` 的 `installGuide(ctx, macro, logger, ambientOpts)`：除了原有 `svc.section({name: GUIDE_NAME, order: GUIDE_ORDER, text})`，再注册 `svc.context(ambient.decl)`，返回的拆卸函数两段一起拆；调用点传 `{ getCfg: () => macroCfg, meowDir: () => meowDirReader() }`。`MACRO_DEFAULTS` / `MACRO_KEYS` / `Config` 增加 `ambient: true` 与 `ambientMaxChars: AMBIENT_MAX_CHARS`。`lib/client.js` 设置页新增「现状快照」分组（英/中/葡三语）、`guideMaxChars` 之后四组文案与图标，`MM_DEFAULTS` 同步默认值。
+判据是 `tools/probe-ambient.mjs` **47 条 ALL PASS**（分层计数、规矩按重要度、7 天待办与相对时间、项目排序、camelCase/snake_case 两形皆认、上限截断与尾巴、`maxChars=0`、空库/坏库不抛、`text` 同步、缓存命中与 clear、**无库时 `getDb` 一次都没调**、无 cwd 给空串、开关白名单，以及接线侧 section+context 都注册、两段一起拆、两个键进 `MACRO_KEYS`、section 文字仍静态）；`tools/probe-host.mjs` 增 E6–E8（现状段确实是 context、没混进 sections、探测工作区无库时为空串）。真库副本读数 2,349 条在用（user 41 · project 74 · fact 333 · lesson 1,487 · topic 350 · rules 64），420 上限下 349 字，热态 20 次平均 0.29 ms。默认开、420 字；关掉后注入面与 0.52.0 逐字相同；没有 schema 迁移、没有新增运行时依赖。改动前 7 个文件备份在 `D:\备份\20261206-190033-ambient-snapshot`。
+
+**0.53.0 补记（用户自己的出口：`macro-memory ambient`）。** 注入层只对模型说话——用户能开关、能设上限，却看不见自己正被念着什么，出问题时只能靠猜。补一条只读出口，四处改动：
+
+1. `lib/macro/ambient.js` 把口径开出来：`ambientEnabledOf(raw)` / `ambientCharsOf(raw)` 包住原来的 `liveFlag` / `liveNum`。**单开导出的理由是一把尺子抄两遍必漂**（0.2.35 的老账）：CLI、面板、注入层要念同一个数。语义照旧——开关只认 true/false/on/off（前后带空格也认），写坏了按「关」；上限认数字、数字字符串、函数，非法值回 `AMBIENT_MAX_CHARS`，负数夹成 0（=关）。
+2. `lib/core/engine.js` 新增 `ambient({cwd, maxChars, now})`：返回 `{ workspace, dir, file, exists, enabled, limit, text, why, built, truncated, tailMark }`。顺序很关键——先 `Meow.memoryDbPath(ws, dir)` 再 `fs.existsSync(file)`，**只有真存在才 `getDb`**，所以「看一眼」不会在任何工作区留下 `.dsh-meow/`。关掉 / 上限 0 / 没库三种情况都返回空文本加一句 `why`，不抛错。`maxChars` 只给 CLI 的 `--chars` 临时试算用，不写配置。
+3. `bin/macro-memory.mjs` 新增 `cmdAmbient` + `ambientReport`：人读版先报口径（工作区 / 库在不在 / 开关 / 上限 / 这一轮多少字、有没有截断 / 分层账 + 近 7 天 + 规矩与项目层各列了几条），一行 `────` 之后**原样贴那段文本**；`--json` 给整个对象。HELP 里加一行，分发里加 `case 'ambient'`。
+4. 判据 16 条（`probe-ambient` 到 47 条）：口径 7 条（字符串数字、负数→0、写坏回默认、函数形式、on/OFF、没写=开、写坏=关）、接线 4 条（engine 引同一份 `buildAmbient` 与同一把尺、**engine 里不出现 `db.list(` 自算**、先判存在、bin 有命令且 HELP 有行）、端到端 5 条（空工作区 spawn：退出码 0、JSON 可解析、空文本且 `why` 含「还没有记忆库」、**跑完 `.dsh-meow` 不存在**、`limit=420` 且 `enabled=true`，以及人读版四个标签齐全）。
+
+**踩坑两条。** ①`bin/macro-memory.mjs` 刻意只 import `lib/macro/platform.js`（启动要轻），所以尾巴标记不由 bin 去 import `ambient.js`，而是让 `engine.ambient()` 把 `tailMark` 一起返回——少一个 import，也不会两份常量各写一遍。②在 PowerShell 里 `node ... | Select-Object -First N` 会提前关管道，node 收到 EPIPE 后 `$LASTEXITCODE` 变 1，看起来像命令失败；要看退出码就先赋值再切。
+
+**读数。** 真库副本（`.dsh-meow` 三件套拷到临时工作区）：2,369 条在用、420 上限下 348 字、`--chars 150` 时正好 150 字并带尾巴标记；空工作区不建库。全量账本 **128 支 / 6,404 条**。
+
+## 0.53.0 补记二：设置组搬回补丁源码（2026-12-06）
+
+**病。** 「现状快照」那组设置项交付时只改了产物 `lib/client.js`，`tools/patch-settings-fields.mjs` 里一行都没有。`lib/client.js` 是 `build.mjs` 拼出来的（meow bundle + nebula bundle + 本补丁），所以只改产物 = 下次 `node build.mjs` 静默吞掉整组，界面上什么都不报。第一次重建实测：产物从 241,037 B 掉到 240,225 B，**同时吞掉了更早手工加的「新鲜度过期」开关**（`settings.field.expiry.*`，引擎 `MACRO_DEFAULTS.expiry = true`，`lib/index.js:192`）。
+
+**修法（补丁源码六处 + 产物校验五条）。**
+1. `NEW_FIELDS` 末尾加 `{ key: 'ambient', type: 'bool', group: 'ambient' }` 与 `{ key: 'ambientMaxChars', type: 'num', group: 'ambient' }`；`topicPages` 之后补回 `{ key: 'expiry', type: 'bool', group: 'base' }`。
+2. `TEXT` 三语各加 6 条现状快照文案（组名 / blurb / 两个 label / 两个 hint），另加 expiry 的 label+hint（zh 仍写原生汉字，插入时由 `escZh` 转 `\uXXXX`）。
+3. `DEFAULTS_BLOCK` 补 `ambient: true` / `ambientMaxChars: 420` / `expiry: true`——必须与引擎默认逐个相等（`probe-settings` 盯着）。
+4. 新常量 `AMBIENT_GROUP_BLOCK`，`applySettingsFields` 里把 ④b 改成 `out.replace(replyAnchor, REPLY_GROUP_BLOCK + AMBIENT_GROUP_BLOCK + replyAnchor)`（顺序：工具回执 → 现状快照 → 语言）。
+5. `MACOS_ICONS` 在 reply 之后加 `"settings.group.ambient"` 折线图标；键清单里写死的分组名数组加 `'ambient'`（`NEW_FIELDS.flatMap` 会自动带上两个字段键）。
+6. `tools/check-client-bundle.mjs` 11 → **16 条**：新增「补丁源码里有现状快照组」「补丁源码声明了 ambient 两个字段」「补丁源码里有新鲜度过期开关」「产物里两组都在」「产物出厂值 ambient 开 / 420 字 / expiry 开」——**这条钉子就是把「只改产物」这种改动变成当场红**。
+
+**重建与验收。** 备份 `D:\备份\20261206-200430-ambient-patch`（旧产物 `client.js.bak` + 旧补丁源码）。`node build.mjs` → **241,652 B / sha256 `20D2CF41…`**；旧产物与新产物逐行对比，old-only 只剩「手改版的中文原文（新产物已转义）」一类差异，无一功能行丢失。`node --check lib/client.js`、`probe-client-ui`、`probe-settings 34/34`、`check-client-bundle 16/16` 全 PASS。
+
+**教训（已入记忆 `0mxbsatoa` 同类）。** 产物型仓库里，「改产物顺手验证通过」是最危险的绿灯：验证脚本读的是产物，产物被手改过，一切看起来都对——直到跑一次构建。凡 `build.mjs` 拼出来的文件，改完必须重建一次再验，并给「产物 ⊇ 源码」加断言。
+
+
+### 0.53.0 补记三：上限不再只是个旋钮（0.53.1 口径，同版收）
+
+**病。** 设置页那格「快照字数上限」只说了半句实话：条数是写死的常量（`AMBIENT_RULE_MAX = 3`、`AMBIENT_TODO_MAX = 2`、`AMBIENT_PROJECT_MAX = 3`），`maxChars` 只负责「超了就截短」，不负责「给多了多列」。用户从 420 拉到 1200，看到的还是那三条规矩、三个项目——他会以为自己库里的规矩只有三条。
+
+**改法一：按预算分两档。** `lib/macro/ambient.js` 新增 `AMBIENT_WIDE_CHARS = 900` 与 `listCaps(maxChars)`：`< 900` 用 `CAPS_NARROW`（3/2/3），`≥ 900` 用 `CAPS_WIDE`（规矩 6 / 待办 4 / 项目 5）。`buildAmbient` 里三处 `.slice(0, …)` 改成读 `caps.rules` / `caps.todos` / `caps.projects`。窄档直接引用那三个常量，避免两套数各写一遍。
+
+**改法二：给这格补上沿。** `AMBIENT_MAX_CHARS_HARD = 4000`；`liveNum(raw, fallback, cap = AMBIENT_MAX_CHARS_HARD)` 一处封顶，`ambientCharsOf` 与 `buildAmbient` 都经它——`ambientCharsOf(999999) === 4000`。设置页字段同步 `max: 4000`（`AMBIENT_GROUP_BLOCK`），输入框自己就不让填越界。为什么单开一个上沿：这一格是每轮都付的钱，不能让一个人的手滑决定它的数量级；`ambientMaxChars` 又是**活配置**，改完下一轮就生效，没有「重启才作数」这道缓冲。
+
+**三语提示同步改。** 原来只说「超过上限按行截断」，现在补一句「调到 900 以上会多列几条规矩和项目」——不然用户永远不知道那个数还能往上拉。en `…; from 900 up it also lists more rules and projects. 0 turns it off…`、zh「超过上限按行截断；调到 900 以上会多列几条规矩和项目。设 0 等于关掉…」、pt `…; a partir de 900 lista mais regras e projetos…`。改的是**补丁源码**（`TEXT` 三处），再 `node build.mjs` 重建。
+
+**判据。** `tools/probe-ambient.mjs` 47 → **52 条**：口径 1 条（`ambientCharsOf('999999')` 与函数形式都回 4000）、纯函数 3 条（默认预算 3/3/2、1200 预算 6/5/4、多列了仍在 1200 内）、接线 1 条（补丁源码那格写了 `max: 4000`）。
+
+**验收。** `probe-ambient` 52/52、`probe-monotone` 9/9、`check-client-bundle` 16/16（241,855 B / `190F907A…`）、`probe-client-ui` ALL PASS、`probe-settings` 34/34、`verify.mjs` ALL PASS（MT068 文档 6,409 = 实测 6,409）、`doctor` ALL PASS；全量 `check-all` 127/128，唯一红仍是 `check-market`（等发版提交）。重建前后 `lib/client.js` 逐行比对：8 行差异＝三条提示 + 那一行字段（多了 `max: 4000`），无功能行丢失。
+
+**顺带修掉的两处老账（同一个坑）。** `docs/CHANGELOG.md:16` 与 `docs/PLAN-AUDIT.md:1129` 里残留着 `U+0007 / U+0008 / U+0009`：早前用 PowerShell 双引号串写中文时，`` `a `` 变成 BEL、`` `b `` 变成 BS、`` `t `` 变成 TAB，把 `ambientCharsOf` 的 `a`、`bandize` 的 `b`、`tools` 的 `t` 吃掉了。这次用脚本按码点扫全文修掉。**规矩：md 里的反引号内容只走 `write`/`edit`，绝不让它经过 PowerShell 双引号串。**
+
+---
+
+## 0.53.0 补记四：用户能自己改、自己作废（update / forget）
+
+**病。** CLI 能写（`remember`）、能查（`search`）、能读（`read`），却**没有一条能改**。记错的词、挂错的项目、写歪的关键词，用户只有两条路：让助手代改，或者裸手打开 `.dsh-meow/memory.db`。插件所有写入都强调「一条一事、保持最新」，却不给用户修正的入口，这条闭环是断的。
+
+**两门命令。** `cmdUpdate(args)`：id 必填；`--patch "旧句=>新句"` 按**第一个** `=>` 切，`multi` 集合里加了 `patch`（可给多次，一次 `memory_update` 落库）；`put()` 收集 `content / append / restore / allow-shrink / status / importance / goal / keywords / project / expires`；`status` 只认 `active|stale|archived`；一个字段都没给就退 1 并说「这次一个字段都没给」——不替用户猜「你是想改内容吧」。`cmdForget(args)` 是它的语法糖：默认 `status: archived`，`--stale` 换 `stale`，落库后补一句「read 还读得到，`update <id> --status active` 能改回来」。
+
+**退出码是合同，不是装饰。** 原来两个命令都只按 `res.refused` 判：引擎的 `这次没改：patch 找不到`、`找不到这条记忆`、`这个工作区里还没有记忆库` 都不是 `refused`，于是 CLI 退 0——脚本以为改成了，下一轮读到的还是旧正文。改法是把归类函数 `updateAnswerKind()` 当成唯一判据：`nothing` / `notFound` / `refused` 一律退 2。归类表这边补了两个常量 `UPDATE_NOOP_PREFIX = '这次没改'`、`UPDATE_MISSING_TEXT = '找不到这条记忆'`。
+
+**探针抓出的第二层。** 写了 `tools/probe-update-cli.mjs` 之后 C16 红了：空工作区跑 `update` 退 0。根因不在 CLI，而在 `lib/macro/defs/update.js` 的 `missingText()`：`no-db` 与 `read-failed` 两句没带「这次没改」前缀，归类函数认不出来。于是把所有「一个字都没写」的早退统一到同一前缀——**判据盯的是归类，不是某一句文案**，所以下一条早退分支忘了带前缀，探针也会红。
+
+**forget 的假安慰。** 未知 id 时 `forget` 会先打引擎那句「更新失败：没有这个 id」，再补一句「已作废但没删」——用户看到的是互相矛盾的两句话。现在只有 `wrote` 为真才补那半句，`--json` 分支不受影响。
+
+**判据。** 新增 `tools/probe-update-cli.mjs` **17 条**（C1–C16 + C13b）：用法错三条、append / 单 patch / 两次 patch 一次落库 / restore 各一条、patch 找不到退 2 且正文没动、content 与 patch 混给退 2、两种作废态各一条、`--status active` 救回、未知 id 退 2 且不许出现「已作废」、`--json` 可解析、帮助含两门、空工作区退 2 且**不建** `.dsh-meow`。每例自己 `mkdtemp` 一份 `DSH_HOME` + 工作区，先 `trust` 再 `remember --project 探针 --keywords …` 取 id，跑完删目录；真起子进程，不打桩。
+
+**验收。** 探针 17/17；`tools/baselines.json` 加 `counts 17 / ms 83000 / budgetMs 330000`；文档同步 `README`（129 支 / 6,426 条、CLI 段两门与退出码）、`ARCHITECTURE` §8 入口串与退出码、`GLOSSARY` 子命令串、`CHANGELOG` 第九条、`EVAL-CLAIMS` 健康基线。

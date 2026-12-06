@@ -15,6 +15,9 @@ import { join, resolve } from 'node:path'
 const target = process.argv[2] ? resolve(process.argv[2]) : join(root, 'lib', 'client.js')
 const text = readFileSync(target, 'utf8')
 const bytes = Buffer.byteLength(text, 'utf8')
+// 0.53.0：设置项是 build.mjs 拼出来的，**只改产物不改补丁源码**会在下次 build 时静默消失
+// （「现状快照」整组与「新鲜度过期」一行都这么丢过）。这里连补丁源码一起查。
+const patchSrc = readFileSync(join(root, 'tools', 'patch-settings-fields.mjs'), 'utf8')
 
 const loadCalls = [...text.matchAll(/window\.__ModuleLoader__\.load\(\{/g)].length
 const loadIds = [...text.matchAll(/window\.__ModuleLoader__\.load\(\{\s*id:\s*['"]([^'"]+)['"]/g)].map((m) => m[1])
@@ -31,6 +34,21 @@ const checks = [
   ['设置命名空间探测仍在', text.includes('SETTINGS_NS_CANDIDATES')],
   ['无未替换的 meow 原 id', !/window\.__ModuleLoader__\.load\(\{\s*id:\s*['"]meow-memory['"]/.test(text)],
   ['无未替换的 nebula 原 id', !/window\.__ModuleLoader__\.load\(\{\s*id:\s*['"]dsh-memory-nebula['"]/.test(text)],
+  // 下面是「产物 ⊇ 补丁源码」这一类的钉子：重建一次就会暴露漏在源码外的改动。
+  ['补丁源码里有「现状快照」组', patchSrc.includes('title: "settings.group.ambient"')],
+  [
+    '补丁源码声明了 ambient 两个字段',
+    /key: 'ambient', type: 'bool'/.test(patchSrc) && /key: 'ambientMaxChars', type: 'num'/.test(patchSrc),
+  ],
+  ['补丁源码里有新鲜度过期开关', /key: 'expiry', type: 'bool'/.test(patchSrc)],
+  [
+    '产物里两组都在（重建后没被吞）',
+    text.includes('"settings.group.ambient"') && text.includes('"settings.field.expiry.label"'),
+  ],
+  [
+    '产物出厂值：ambient 开 / 420 字 / expiry 开',
+    text.includes('ambient: true') && text.includes('ambientMaxChars: 420') && text.includes('expiry: true'),
+  ],
 ]
 
 let failed = 0

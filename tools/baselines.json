@@ -1,16 +1,17 @@
 {
   "note": "断言数与耗时基线：counts=每支自检脚本的 PASS 条数，ms=上次实测耗时，budgetMs=超时就杀的上限（约 4×ms，最低 30s），实际耗时超过 ms 的 1.5 倍只提醒不判红。故意增减断言、或确认某支本来就该这么慢之后，跑 node tools/check-all.mjs --update-baselines 重记。",
   "generatedBy": "tools/check-all.mjs --update-baselines",
-  "version": "0.52.0",
+  "version": "0.53.0",
   "counts": {
     "verify.mjs": 2037,
     "tools/probe-fusion.mjs": 794,
     "tools/probe-graph.mjs": 70,
-    "tools/probe-host.mjs": 26,
+    "tools/probe-host.mjs": 29,
+    "tools/probe-ambient.mjs": 52,
     "tools/probe-client-ui.mjs": 22,
     "tools/coverage-audit.mjs": 7,
     "tools/param-audit.mjs": 15,
-    "tools/check-client-bundle.mjs": 11,
+    "tools/check-client-bundle.mjs": 16,
     "tools/probe-inject.mjs": 17,
     "tools/check-yaml.mjs": 0,
     "tools/doctor.mjs": 171,
@@ -26,7 +27,7 @@
     "tools/probe-ruler.mjs": 103,
     "tools/probe-gold.mjs": 36,
     "tools/probe-cost.mjs": 18,
-    "tools/probe-nebula.mjs": 57,
+    "tools/probe-nebula.mjs": 58,
     "tools/probe-mq.mjs": 9,
     "tools/probe-consolidate.mjs": 12,
     "tools/probe-hygiene.mjs": 28,
@@ -129,12 +130,14 @@
     "tools/probe-graphfilter.mjs": 9,
     "tools/probe-vocab.mjs": 26,
     "tools/probe-relink-pass.mjs": 20,
-    "tools/probe-list.mjs": 30
+    "tools/probe-list.mjs": 30,
+    "tools/probe-update-cli.mjs": 17
   },
   "ms": {
     "verify.mjs": 8410,
     "tools/probe-fusion.mjs": 13532,
     "tools/probe-host.mjs": 771,
+    "tools/probe-ambient.mjs": 12000,
     "tools/probe-client-ui.mjs": 86,
     "tools/coverage-audit.mjs": 297,
     "tools/check-client-bundle.mjs": 64,
@@ -258,12 +261,14 @@
     "tools/probe-graphfilter.mjs": 458,
     "tools/probe-vocab.mjs": 825,
     "tools/probe-relink-pass.mjs": 111,
-    "tools/probe-list.mjs": 14314
+    "tools/probe-list.mjs": 14314,
+    "tools/probe-update-cli.mjs": 83000
   },
   "budgetMs": {
     "verify.mjs": 34000,
     "tools/probe-fusion.mjs": 55000,
     "tools/probe-host.mjs": 30000,
+    "tools/probe-ambient.mjs": 30000,
     "tools/probe-client-ui.mjs": 30000,
     "tools/coverage-audit.mjs": 30000,
     "tools/check-client-bundle.mjs": 30000,
@@ -387,6 +392,7 @@
     "tools/probe-graphfilter.mjs": 30000,
     "tools/probe-vocab.mjs": 30000,
     "tools/probe-relink-pass.mjs": 30000,
-    "tools/probe-list.mjs": 58000
+    "tools/probe-list.mjs": 58000,
+    "tools/probe-update-cli.mjs": 330000
   }
 }

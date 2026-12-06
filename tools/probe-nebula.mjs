@@ -164,7 +164,11 @@ check('局部图滑杆 0–4 跳（0 = 全图）', /rangeL\.min = '0'[\s\S]{0,20
 check('局部图只对三维渲染器接线（r === state.space3d）', /if \(r === state\.space3d\) applyLocal\(id\)/.test(appSrc))
 check('没选中就拖局部图会说一句（不静默）', /先点一颗星，局部图才知道从谁出发/.test(appSrc))
 check('applyLocal 用 null 表示全图（不是空集合）', /state\.space3d\.setLocal\(null, 0\)/.test(appSrc))
-check('两段控件都能折叠（attachFold）', /attachFold\(sectF, 'f:force'\)/.test(appSrc) && /attachFold\(sectL, 'f:local'\)/.test(appSrc))
+// 1.11.35：引力与局部图合成一节（它们回答同一个问题「图里留多强的连接」），
+// 判据跟着改成「这一整段能折叠、且默认收起」——原来钉的是 sectF/sectL 两个变量名，
+// 那是形状不是行为；照旧钉名字只会逼着代码留两个空壳变量。
+check('三维视图整段能折叠，且默认收起', /attachFold\(sect3d, 'f:3d', true\)/.test(appSrc))
+check('三维滑杆不参与「重置筛选」（不然数字归零、画面没变）', /if \(r\.dataset && r\.dataset\.d3\) continue/.test(appSrc))
 check('滑杆前的名字有样式（不然四个数字看不出是什么）', /\.slider \.k \{/.test(cssSrc))
 
 // ── 4. 示例数据 / 引导层级 / 窄屏顶栏 ─────────────────────────────────────

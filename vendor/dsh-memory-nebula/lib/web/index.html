@@ -100,8 +100,10 @@
   <div id="readerr" role="status" aria-live="polite" hidden></div>
 
   <div id="leftcol">
-    <div class="hud" id="sources" tabindex="0" role="region" aria-label="记忆来源"><div class="f-title"><span data-zh="记忆概览">记忆概览</span><i class="f-any" id="src-tag"></i></div><div id="src-list"></div></div>
+    <!-- 左栏读法（自上而下）：关于你 → 项目 → 筛选 → 三维视图 → 记忆概览。
+         把人最想点开的两件事放在第一屏；「记忆概览」是环境自检，沉到底部可折叠。 -->
     <div class="hud" id="filters" tabindex="0" role="region" aria-label="筛选"></div>
+    <div class="hud" id="sources" tabindex="0" role="region" aria-label="记忆来源"><div class="f-title"><span data-zh="记忆概览">记忆概览</span><i class="f-any" id="src-tag"></i></div><div id="src-list"></div></div>
   </div>
 
   <aside id="detail" tabindex="0" role="region" aria-label="记忆详情">

@@ -219,8 +219,8 @@ ok(
 const engineSrc = read('lib/core/engine.js')
 const wsSites = engineSrc.split('\n').filter((l) => l.includes('path.resolve(cwd)'))
 ok(
-  'M3 引擎里所有工作区键都先归一再算（5 处，漏一处就分家）',
-  wsSites.length === 5 && wsSites.every((l) => l.includes('normalizePathNFC(path.resolve(cwd))')) &&
+  'M3 引擎里所有工作区键都先归一再算（6 处，漏一处就分家）',
+  wsSites.length === 6 && wsSites.every((l) => l.includes('normalizePathNFC(path.resolve(cwd))')) &&
     /const cwd = normalizePathNFC\(path\.resolve\(execOptions\.cwd/.test(engineSrc),
   `${wsSites.length} 处`,
 )

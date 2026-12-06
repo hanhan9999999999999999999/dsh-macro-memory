@@ -123,10 +123,13 @@ const UNIFIED = [
 function makeHostCtx() {
   const tools = new Map()
   const prompts = []
+  const contexts = []
   const plugins = []
   const services = {
     tools: { register: (def) => (tools.set(def.name, def), noop) },
-    systemPrompt: { section: (decl) => (prompts.push(decl), noop), context: (decl) => (prompts.push(decl), noop) },
+    // 0.53.0：section（进前缀）与 context（追加到消息尾部）分开收——合成一堆就
+    // 分不清谁在前缀里、谁在尾部，而「变化的内容不进前缀」正是要守的那条线。
+    systemPrompt: { section: (decl) => (prompts.push(decl), noop), context: (decl) => (contexts.push(decl), noop) },
   }
   const base = {
     get: (name) => services[name],
@@ -144,7 +147,7 @@ function makeHostCtx() {
     systemPrompt: services.systemPrompt,
     logger: { debug: noop, info: noop, warn: noop, error: noop },
   }
-  return { ctx: base, tools, prompts, plugins }
+  return { ctx: base, tools, prompts, contexts, plugins }
 }
 
 {
@@ -159,7 +162,9 @@ function makeHostCtx() {
   check('装配: 没有 nebula_* 漏进宿主', !names.some((n) => n.startsWith('nebula_')))
   check('装配: 没有 memory_find_similar / memory_home 漏进宿主', !names.includes('memory_find_similar') && !names.includes('memory_home'))
 
-  check('注入: 只有一段', h.prompts.length === 1, String(h.prompts.length))
+  check('注入: 前缀一段 + 尾部一段', h.prompts.length === 1 && h.contexts.length === 1 &&
+    h.contexts[0]?.name === 'macro-memory:ambient' && h.contexts[0]?.order === 940,
+  `section ${h.prompts.length} / context ${h.contexts.length}`)
   const guide = h.prompts[0]
   check('注入: name = macro-memory:guide', guide?.name === 'macro-memory:guide', String(guide?.name))
   check('注入: order = 130', guide?.order === 130, String(guide?.order))

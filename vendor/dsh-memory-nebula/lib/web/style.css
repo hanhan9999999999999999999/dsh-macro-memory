@@ -1101,6 +1101,8 @@ body.has-detail #legend { opacity: 0; pointer-events: none; }
 #project-profile .pp-body {
   display: grid;
   grid-template-columns: 1fr 1fr;
+  /* 短段不跟着邻居一起拉高：卡片高度=内容高度，空段就只占一行。 */
+  align-items: start;
   gap: 12px 16px;
   padding: 16px 20px 20px;
   overflow: auto;
@@ -1748,3 +1750,131 @@ html.lang-en .stat-row { gap: 12px; }
   #topbar { gap: 6px; padding-left: 8px; padding-right: 8px; }
   #topbar .btn { padding: 0 6px; }
 }
+
+/* ============ 左栏「关于你 / 项目」（1.11.79） ============
+   这两块是整个面板里唯一有「人」的地方，所以排在筛选之前：
+   先回答「你是谁、你在做哪些项目」，再回答「按什么筛」。
+   行是按钮不是 chip——chips 是「多选取并集」，这两块是「点一条跳过去」，
+   混用同一种形状会让人以为点第二下能叠加。 */
+#filters .lx-rows { display: flex; flex-direction: column; gap: 2px; }
+#filters .lx-row {
+  display: flex; align-items: baseline; gap: 8px; width: 100%;
+  padding: 5px 7px; border: 1px solid transparent; border-radius: var(--r1);
+  background: none; color: var(--fg2); text-align: left;
+  font-size: 11.5px; line-height: 1.35; cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+#filters .lx-row:hover { background: var(--hover); color: var(--fg1); }
+#filters .lx-row.on {
+  background: rgba(108, 224, 255, 0.11);
+  border-color: rgba(108, 224, 255, 0.34);
+  color: var(--accent);
+}
+#filters .lx-row .lx-name {
+  flex: 1 1 auto; min-width: 0; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap;
+}
+#filters .lx-row .lx-meta {
+  flex: none; font-family: var(--mono); font-size: 9.5px;
+  color: var(--fg4); font-variant-numeric: tabular-nums;
+}
+#filters .lx-row.on .lx-meta { color: rgba(108, 224, 255, 0.72); }
+#filters .lx-me-row .lx-name { font-weight: 500; }
+#filters .lx-tip {
+  margin-top: 4px; padding: 5px 7px 5px 9px; width: 100%;
+  border: none; border-left: 2px solid rgba(108, 224, 255, 0.42);
+  border-radius: 0 var(--r1) var(--r1) 0;
+  background: rgba(108, 224, 255, 0.055); color: var(--fg3);
+  font-size: 10.5px; line-height: 1.45; text-align: left; cursor: pointer;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+#filters .lx-tip:hover { background: rgba(108, 224, 255, 0.12); color: var(--fg1); }
+#filters .lx-cap {
+  margin: 0; padding: 0 7px; font-size: 10.5px; line-height: 1.5; color: var(--fg4);
+}
+#filters .lx-more {
+  align-self: flex-start; margin-top: 3px; padding: 2px 8px;
+  border: none; border-radius: var(--r3); background: var(--hover);
+  color: var(--fg3); font-size: 10px; cursor: pointer;
+}
+#filters .lx-more:hover { background: var(--press); color: var(--fg1); }
+#filters .lx-3d { border-top: 1px solid var(--line1); padding-top: 10px; }
+/* 细到 2px 的横向溢出会让人以为下面还有内容，横轴一律不滚。 */
+#filters { overflow-x: hidden; }
+
+/* ============ 项目画像：十段的读法（1.11.79） ============
+   决策给整行、原话给引用块、代表记忆给度数——三种信息形状不同，
+   形状本身要能替代标签：看一眼就知道这段该用哪只眼睛读。 */
+#project-profile .pp-quote {
+  display: block; width: 100%; margin: 0 0 6px; padding: 7px 10px;
+  border: none; border-left: 2px solid rgba(240, 192, 112, 0.5);
+  border-radius: 0 var(--r1) var(--r1) 0;
+  background: rgba(240, 192, 112, 0.07); color: var(--fg2);
+  font-size: 11.5px; line-height: 1.55; text-align: left; cursor: pointer;
+}
+#project-profile .pp-quote:hover { background: rgba(240, 192, 112, 0.14); color: var(--fg1); }
+#project-profile .pp-quote:last-child { margin-bottom: 0; }
+#project-profile .pp-vrow { display: flex; align-items: baseline; gap: 8px; padding: 3px 0; }
+#project-profile .pp-vrow .pp-version { flex: none; }
+#project-profile .pp-vlabel {
+  flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; font-size: 11px; color: var(--fg3); cursor: pointer;
+}
+#project-profile .pp-vlabel:hover { color: var(--fg1); }
+#project-profile .pp-vat {
+  flex: none; font-family: var(--mono); font-size: 9.5px; color: var(--fg4);
+}
+#project-profile .pp-talk {
+  display: flex; align-items: baseline; gap: 7px; width: 100%;
+  margin: 0 0 5px; padding: 6px 9px;
+  border: 1px solid var(--line1); border-radius: var(--r1);
+  background: rgba(180, 140, 255, 0.07); color: var(--fg2);
+  font-size: 11.5px; line-height: 1.5; text-align: left; cursor: pointer;
+}
+#project-profile .pp-talk:hover { background: rgba(180, 140, 255, 0.14); color: var(--fg1); }
+#project-profile .pp-talk:last-child { margin-bottom: 0; }
+#project-profile .pp-talk .tg {
+  flex: none; font-style: normal; font-size: 9.5px; letter-spacing: 0.08em;
+  padding: 1px 5px; border-radius: var(--r3);
+  background: rgba(180, 140, 255, 0.18); color: #d8c6ff;
+}
+#project-profile .pp-talk > span { flex: 1 1 auto; min-width: 0; }
+#project-profile .pp-todo {
+  border-left: 2px solid rgba(240, 192, 112, 0.55);
+  border-radius: 0 var(--r1) var(--r1) 0;
+}
+#project-profile .pp-spark { display: flex; align-items: flex-end; gap: 3px; height: 28px; margin: 8px 0 4px; }
+#project-profile .pp-spark i {
+  flex: 1 1 0; min-height: 2px; border-radius: 1px 1px 0 0;
+  background: linear-gradient(180deg, rgba(108, 224, 255, 0.85), rgba(108, 224, 255, 0.22));
+}
+
+/* ============ 画像的动作用法与折叠（1.11.79） ============
+   画像原来只是「读」，读完还得自己回去筛图、自己抄一份给别人。
+   两个动作把这两件事各补一步：只看这个项目（回星图）、复制摘要（去别处）。
+   段标题可点：十段全开有一千多像素，收掉不关心的段比再做一个紧凑模式便宜。 */
+#project-profile .pp-acts { display: flex; gap: 8px; flex-wrap: wrap; }
+#project-profile .pp-act {
+  padding: 4px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(108, 224, 255, 0.28);
+  background: rgba(108, 224, 255, 0.08);
+  color: var(--fg2);
+  font-size: 11px;
+  line-height: 1.5;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+#project-profile .pp-act:hover,
+#project-profile .pp-act:focus-visible {
+  background: rgba(108, 224, 255, 0.16);
+  border-color: rgba(108, 224, 255, 0.5);
+  color: var(--fg1);
+  outline: none;
+}
+#project-profile .pp-sec h4 { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+#project-profile .pp-sec h4::before { content: '▾'; font-size: 10px; opacity: 0.6; }
+#project-profile .pp-sec.collapsed h4::before { content: '▸'; }
+#project-profile .pp-sec.collapsed h4 { margin-bottom: 0; }
+#project-profile .pp-sec.collapsed > *:not(h4) { display: none; }

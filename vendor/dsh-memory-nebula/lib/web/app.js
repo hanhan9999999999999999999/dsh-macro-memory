@@ -97,7 +97,7 @@
     nodeById: null,
     degree: null,
     navAlongAt: 0,
-    filter: { ws: null, levels: null, types: null, providers: null, minW: 0, minImp: 0 },
+    filter: { ws: null, levels: null, types: null, providers: null, projects: null, minW: 0, minImp: 0 },
     selected: null,
     detail: null,
     // 引力四个参数（三维视图）与局部图深度：都只活在面板里，不进请求前缀
@@ -282,6 +282,20 @@
       localStorage.setItem(FOLD_KEY, JSON.stringify([...set]))
     } catch {}
   }
+  /* 画像那十段自己的折叠账：和左栏筛选分开存，免得「收起决策段」把筛选也一起折叠了。 */
+  const PP_FOLD_KEY = 'nebula.ppFold'
+  function ppFoldSet() {
+    try {
+      return new Set(JSON.parse(localStorage.getItem(PP_FOLD_KEY) || '[]'))
+    } catch {
+      return new Set()
+    }
+  }
+  function savePpFold(set) {
+    try {
+      localStorage.setItem(PP_FOLD_KEY, JSON.stringify([...set]))
+    } catch {}
+  }
   /* 静默失败的出口：不弹 toast 打断人，但第一次出问题时留一行可查的日志。
      同一种失败只记一次，避免 12 秒轮询把控制台刷满。 */
   const _softSeen = new Set()
@@ -304,8 +318,18 @@
     } catch {}
   }
 
-  function attachFold(box, key) {
-    if (foldSet().has(key)) box.classList.add('folded')
+  /**
+   * 折叠开关。
+   * @param {HTMLElement} box 要折叠的容器（.sect 或 #sources）
+   * @param {string} key localStorage 里的键
+   * @param {boolean} [closed] true = **默认折叠**，并且记「打开过」而不是「折叠过」。
+   *   默认折叠的那几块（三维视图）是「大多数人不需要看见」的东西，
+   *   用反向存储才不会让第一次来的人被一屏的 repulse / damping 劝退。
+   */
+  function attachFold(box, key, closed) {
+    const set = foldSet()
+    const storeKey = closed ? key + ':open' : key
+    if (closed ? !set.has(storeKey) : set.has(storeKey)) box.classList.add('folded')
     const b = el('button', 'fold')
     b.type = 'button'
     b.title = T('收起 / 展开')
@@ -315,11 +339,19 @@
       ev.stopPropagation()
       box.classList.toggle('folded')
       const now = foldSet()
-      if (box.classList.contains('folded')) now.add(key)
-      else now.delete(key)
+      if (box.classList.contains('folded')) now.delete(storeKey)
+      else now.add(storeKey)
       saveFold(now)
     }
     return b
+  }
+
+  /** 单行截断：列表里的标题只借个开头，全文留给详情面板。 */
+  const clipText = (s, n) => {
+    const t = String(s == null ? '' : s)
+      .replace(/\s+/g, ' ')
+      .trim()
+    return t.length > n ? t.slice(0, Math.max(1, n - 1)) + '…' : t
   }
 
   function buildFilters(graph) {
@@ -390,29 +422,20 @@
     }
     root.appendChild(section(T('工作区'), wsChips, () => wsChips.forEach((c) => c.classList.add('on'))) )
 
-    // 项目不是筛选维度，而是“打开画像”的入口：项目可以跨工作区，
-    // 所以这里不和 ws chip 抢同一套 on/off 语义，点一下直接开那张六段卡片。
+    // 项目不是筛选维度，而是「打开画像」的入口：项目可以跨工作区，点一下开那张卡。
+    // 它不留在筛选区里——最后和「关于你」一起被插到最上面（见本函数末尾的 insertBefore）。
     const projCounts = {}
+    const projLatest = {}
     for (const n of graph.nodes || []) {
       const p = String(n.project || '').trim()
       if (!p || p === '全局') continue
       projCounts[p] = (projCounts[p] || 0) + 1
+      const at = Number(n.updatedAt || n.createdAt || 0)
+      if (!projLatest[p] || at > projLatest[p]) projLatest[p] = at
     }
-    const projKeys = Object.keys(projCounts).sort((a, b) => projCounts[b] - projCounts[a])
-    if (projKeys.length) {
-      const projChips = []
-      for (const p of projKeys.slice(0, 12)) {
-        const chip = el('button', 'chip')
-        chip.type = 'button'
-        chip.dataset.project = p
-        chip.title = T('打开这个项目的画像')
-        chip.appendChild(el('span', null, p))
-        chip.appendChild(el('span', 'n', String(projCounts[p])))
-        chip.onclick = () => openProject(p)
-        projChips.push(chip)
-      }
-      root.appendChild(section(T('项目画像'), projChips))
-    }
+    const projKeys = Object.keys(projCounts).sort(
+      (a, b) => projLatest[b] - projLatest[a] || projCounts[b] - projCounts[a],
+    )
 
     // 顶部常驻的「回全视图」＋ 当前筛选代价提示：
     // 防止筛到只剩几条时以为图坏了（连接看不见 / 回不到全视图）
@@ -459,19 +482,25 @@
       }
       typeChips.push(chip)
     }
-    root.appendChild(section(T('连接类型'), typeChips, () => typeChips.forEach((c) => c.classList.add('on'))))
+    // 连接类型是七种星图里最不常动的一栏，默认收起：左栏少三行，工作区和层级就能露出更多。
+    root.appendChild(section(T('连接类型'), typeChips, () => typeChips.forEach((c) => c.classList.add('on')), true))
 
-    // 强度滑杆
-    const sect = el('div', 'sect')
-    const h4a = el('h4', null, T('最小连接强度'))
-    h4a.appendChild(attachFold(sect, 'f:minW'))
-    sect.appendChild(h4a)
-    const slider = el('div', 'slider')
+    // 强度：两个滑杆合成一节。它们回答的是同一个问题——「图里留多强的连接」，
+    // 拆成两个标题只会把左栏拉长一屏。
+    const sectW = el('div', 'sect')
+    const h4w = el('h4', null, T('强度'))
+    h4w.appendChild(attachFold(sectW, 'f:minW'))
+    sectW.appendChild(h4w)
+
+    const rowW = el('div', 'slider')
+    rowW.title = T('只画权重不低于这个值的连接')
+    rowW.appendChild(el('span', 'k', T('连接')))
     const range = document.createElement('input')
     range.type = 'range'
     range.min = '0'
     range.max = '90'
     range.value = String(Math.round((state.filter.minW || 0) * 100))
+    range.dataset.fmt = 'w'
     range.setAttribute('data-zh-aria', '最小连接强度')
     range.setAttribute('aria-label', T('最小连接强度'))
     const val = el('span', 'val', (state.filter.minW || 0).toFixed(2))
@@ -480,17 +509,13 @@
       val.textContent = (Number(range.value) / 100).toFixed(2)
       applyFilter()
     }
-    slider.appendChild(range)
-    slider.appendChild(val)
-    sect.appendChild(slider)
-    root.appendChild(sect)
+    rowW.appendChild(range)
+    rowW.appendChild(val)
+    sectW.appendChild(rowW)
 
-    // 重要度滑杆
-    const sect2 = el('div', 'sect')
-    const h4b = el('h4', null, T('最低重要度'))
-    h4b.appendChild(attachFold(sect2, 'f:minImp'))
-    sect2.appendChild(h4b)
-    const slider2 = el('div', 'slider')
+    const rowI = el('div', 'slider')
+    rowI.title = T('只画重要度不低于这个值的记忆')
+    rowI.appendChild(el('span', 'k', T('重要度')))
     const range2 = document.createElement('input')
     range2.type = 'range'
     range2.min = '0'
@@ -504,21 +529,23 @@
       val2.textContent = range2.value
       applyFilter()
     }
-    slider2.appendChild(range2)
-    slider2.appendChild(val2)
-    sect2.appendChild(slider2)
-    root.appendChild(sect2)
+    rowI.appendChild(range2)
+    rowI.appendChild(val2)
+    sectW.appendChild(rowI)
+    root.appendChild(sectW)
 
-    // 引力：只影响三维视图。2D 星云用固定参数，改这里不会有反应，所以把范围写进标题
-    const sectF = el('div', 'sect')
-    const h4f = el('h4', null, T('引力（三维视图）'))
-    h4f.appendChild(attachFold(sectF, 'f:force'))
-    sectF.appendChild(h4f)
+    // 三维视图：引力四参数 + 局部图合成一节，**默认折叠**。
+    // 二维星云不吃这组参数，摊在筛选区里最容易被当成「调了没反应」的假开关。
+    const sect3d = el('div', 'sect lx-3d')
+    const h4f = el('h4', null, T('三维视图'))
+    h4f.appendChild(attachFold(sect3d, 'f:3d', true))
+    sect3d.appendChild(h4f)
     const forceUI = (state.forceUI = readForceUI())
     for (const f of FORCE_SPEC) {
       const row = el('div', 'slider')
       const inp = document.createElement('input')
       inp.type = 'range'
+      inp.dataset.d3 = '1'
       inp.min = String(f.min)
       inp.max = String(f.max)
       inp.step = String(f.step)
@@ -539,15 +566,13 @@
       row.appendChild(el('span', 'k', T(f.label)))
       row.appendChild(inp)
       row.appendChild(out)
-      sectF.appendChild(row)
+      sect3d.appendChild(row)
     }
-    const sectL = el('div', 'sect')
-    const h4l = el('h4', null, T('局部图（三维视图）'))
-    h4l.appendChild(attachFold(sectL, 'f:local'))
-    sectL.appendChild(h4l)
+    sect3d.appendChild(el('div', 'filter-hint', T('引力只影响三维视图；二维星云用固定参数。')))
     const rowL = el('div', 'slider')
     const rangeL = document.createElement('input')
     rangeL.type = 'range'
+    rangeL.dataset.d3 = '1'
     rangeL.min = '0'
     rangeL.max = '4'
     rangeL.step = '1'
@@ -570,10 +595,104 @@
     rowL.appendChild(el('span', 'k', T('看得见')))
     rowL.appendChild(rangeL)
     rowL.appendChild(valL)
-    sectL.appendChild(rowL)
-    sectL.appendChild(el('div', 'filter-hint', T('以选中的那颗星为中心，只留 N 跳以内的邻居；拖回「全图」恢复')))
-    root.appendChild(sectF)
-    root.appendChild(sectL)
+    sect3d.appendChild(rowL)
+    sect3d.appendChild(el('div', 'filter-hint', T('以选中的那颗星为中心，只留 N 跳以内的邻居；拖回「全图」恢复')))
+    root.appendChild(sect3d)
+
+    // ---------------- 「关于你」：这张图和用户本人的第一个接口 ----------------
+    // 星图原来只把 soul / user / rules 当三种颜色。这里把它们收成一块常驻入口：
+    // 点一行＝只看那一层（再点一次回全部），下面一行点开最近写的一条「关于你」。
+    const meBox = el('div', 'sect lx-me')
+    meBox.appendChild(el('h4', null, T('关于你')))
+    const meWrap = el('div', 'lx-rows')
+    for (const [key, label] of [
+      ['user', T('关于你')],
+      ['rules', T('你的准则')],
+      ['soul', T('本鲸')],
+    ]) {
+      if (!lvCounts[key]) continue
+      const b = el('button', 'lx-row lx-me-row')
+      b.type = 'button'
+      b.dataset.meLevel = key
+      const sw = el('i', 'sw')
+      sw.style.background = LEVEL_COLOR[key]
+      b.appendChild(sw)
+      b.appendChild(el('span', 'lx-name', label))
+      b.appendChild(el('span', 'lx-meta', lvCounts[key] + T(' 条')))
+      b.title = T('只看这一层（再点一次看全部）')
+      b.onclick = () => {
+        const solo = state.filter.levels && state.filter.levels.size === 1 && state.filter.levels.has(key)
+        state.filter.levels = solo ? null : new Set([key])
+        for (const c of lvChips) {
+          c.classList.toggle('on', !state.filter.levels || state.filter.levels.has(c.dataset.level))
+        }
+        for (const r of meWrap.querySelectorAll('.lx-me-row')) r.classList.remove('on')
+        if (!solo) b.classList.add('on')
+        applyFilter()
+        if (!solo) toast(T('只看「') + label + T('」· ') + lvCounts[key] + T(' 条'))
+      }
+      meWrap.appendChild(b)
+    }
+    if (!meWrap.childNodes.length) {
+      meWrap.appendChild(el('div', 'lx-cap', T('还没有关于你的记忆。')))
+    }
+    meBox.appendChild(meWrap)
+    const userNewest = (graph.nodes || [])
+      .filter((n) => n.level === 'user')
+      .sort((a, b) => Number(b.updatedAt || b.createdAt || 0) - Number(a.updatedAt || a.createdAt || 0))[0]
+    if (userNewest) {
+      const tip = el('button', 'lx-tip')
+      tip.type = 'button'
+      tip.textContent = clipText(userNewest.title || userNewest.label || userNewest.id, 30)
+      tip.title = T('最近一条「关于你」：') + (userNewest.title || userNewest.label || '') + T('\n点开看原文')
+      tip.onclick = () => showDetail(userNewest.id)
+      meBox.appendChild(tip)
+    } else {
+      meBox.appendChild(
+        el('div', 'lx-cap', T('在对话里说一句「记住：我习惯……」，这里就会长出一条。')),
+      )
+    }
+
+    // ---------------- 项目：入口列表（不是筛选维度） ----------------
+    const projBox = el('div', 'sect lx-proj')
+    const projHead = el('h4', null, T('项目'))
+    projBox.appendChild(projHead)
+    const projRows = el('div', 'lx-rows')
+    projBox.appendChild(projRows)
+    let projAll = false
+    const paintProjects = () => {
+      projRows.innerHTML = ''
+      const cap = projAll ? projKeys.length : 6
+      for (const p of projKeys.slice(0, cap)) {
+        const row = el('button', 'lx-row')
+        row.type = 'button'
+        row.dataset.project = p
+        row.title = T('打开「') + p + T('」的项目画像')
+        row.appendChild(el('span', 'lx-name', p))
+        row.appendChild(el('span', 'lx-meta', projCounts[p] + T(' 条 · ') + agoText(projLatest[p])))
+        row.onclick = () => openProject(p)
+        projRows.appendChild(row)
+      }
+      if (projKeys.length > 6) {
+        const more = el('button', 'lx-more', projAll ? T('收起') : T('还有 {n} 个', { n: projKeys.length - 6 }))
+        more.type = 'button'
+        more.onclick = () => {
+          projAll = !projAll
+          paintProjects()
+        }
+        projRows.appendChild(more)
+      }
+      projHead.textContent = T('项目') + ' · ' + projKeys.length
+    }
+    if (projKeys.length) {
+      paintProjects()
+    } else {
+      projRows.appendChild(el('div', 'lx-cap', T('记忆还没有项目归属；写记忆时带上项目名就会出现在这里。')))
+    }
+
+    // 第一屏只放「关于你」和「项目」：它们是入口，不是筛选条件。
+    root.insertBefore(projBox, root.firstChild)
+    root.insertBefore(meBox, root.firstChild)
 
     function syncWsFilter() {
       const on = wsChips.filter((c) => c.classList.contains('on')).map((c) => c.dataset.ws)
@@ -601,12 +720,12 @@
     applyFilter()
   }
 
-  function section(title, chips, reset) {
+  function section(title, chips, reset, closed) {
     const s = el('div', 'sect')
     const h = document.createElement('h4')
     h.appendChild(document.createTextNode(title))
     const right = el('span', 'h4-r')
-    right.appendChild(attachFold(s, 'f:' + title))
+    right.appendChild(attachFold(s, 'f:' + title, closed))
     // 项目画像不是筛选维度，没有“全部”这回事；别放一个点了没反应的按钮。
     if (reset) {
       const btn = document.createElement('button')
@@ -1054,7 +1173,7 @@
   function closeProject() {
     const box = $('#project-profile')
     if (box) box.hidden = true
-    for (const c of document.querySelectorAll('#filters .chip[data-project]')) c.classList.remove('on')
+    for (const c of document.querySelectorAll('#filters [data-project]')) c.classList.remove('on')
   }
 
   function projectGo(id) {
@@ -1079,9 +1198,66 @@
 
   function projectSec(body, title, wide) {
     const sec = el('section', 'pp-sec' + (wide ? ' wide' : ''))
-    sec.appendChild(el('h4', null, title))
+    const h = el('h4', null, title)
+    h.title = T('点标题收起 / 展开这一段')
+    h.onclick = () => {
+      sec.classList.toggle('collapsed')
+      const set = ppFoldSet()
+      if (sec.classList.contains('collapsed')) set.add(title)
+      else set.delete(title)
+      savePpFold(set)
+    }
+    // 折叠状态按段名记：同名段（比如两个项目的「决策」）不串味，因为键里带不上项目，
+    // 所以这里只按标题记——收起「决策」就是所有项目的决策段都收起，读起来才是稳定预期。
+    if (ppFoldSet().has(title)) sec.classList.add('collapsed')
+    sec.appendChild(h)
     body.appendChild(sec)
     return sec
+  }
+
+  /**
+   * 画像的纯文本版：给「复制摘要」用，顺序和面板十段一致。
+   * 只搬运已有的行，不生成新事实——空段直接不出现，粘出去之后不会有一串「还没记」。
+   */
+  function profileText(d) {
+    const lines = []
+    const put = (title, rows) => {
+      const list = (rows || []).map((r) => r && (r.text || r.label || r.version)).filter(Boolean)
+      if (!list.length) return
+      lines.push('', '## ' + title)
+      for (const x of list) lines.push('- ' + clipText(x, 160))
+    }
+    lines.push('# ' + (d.project || '') + T(' · 项目画像'))
+    if (d.position) lines.push('', clipText(d.position.text || d.position.label, 240))
+    put(T('正在做'), d.todos)
+    put(T('决策'), d.decisions)
+    put(T('准则'), d.rules)
+    put(T('你说过'), d.quotes)
+    put(T('结构'), d.structure)
+    put(T('代表记忆'), d.hubs)
+    put(
+      T('版本线'),
+      (d.versions || []).map((v) => ({ label: 'v' + v.version + ' ' + (v.label || '') })),
+    )
+    put(T('你与这个项目'), d.persona)
+    return lines.join('\n').trim()
+  }
+
+  /** 剪贴板被浏览器挡住时的退路：临时 textarea + execCommand，并把全文打到控制台。 */
+  function fallbackCopy(text) {
+    try {
+      const ta = document.createElement('textarea')
+      ta.value = text
+      ta.style.position = 'fixed'
+      ta.style.opacity = '0'
+      document.body.appendChild(ta)
+      ta.select()
+      const ok = document.execCommand('copy')
+      document.body.removeChild(ta)
+      if (ok) return toast(T('已复制'))
+    } catch {}
+    console.log(text)
+    toast(T('浏览器没给剪贴板；摘要已打到控制台'))
   }
 
   async function openProject(name) {
@@ -1101,7 +1277,7 @@
     sub.textContent = T('从 active 记忆现算 · 不写库')
     body.innerHTML = ''
     body.appendChild(el('div', 'pp-empty', T('正在读项目画像…')))
-    for (const c of document.querySelectorAll('#filters .chip[data-project]')) {
+    for (const c of document.querySelectorAll('#filters [data-project]')) {
       c.classList.toggle('on', c.dataset.project === project)
     }
 
@@ -1122,15 +1298,45 @@
     title.textContent = d.project || project
     sub.textContent =
       (d.total || 0) +
-      T(' 条 active · ') +
+      T(' 条在用 · ') +
       (d.health && d.health.groups ? d.health.groups : 0) +
       T(' 层 · 更新于 ') +
       (d.updatedAt ? agoText(d.updatedAt) : T('还没记'))
     if (!d.total) {
-      body.appendChild(el('div', 'pp-empty', T('这个项目还没有 active 记忆；先在宏记忆里写一条，再回来。')))
+      body.appendChild(el('div', 'pp-empty', T('这个项目还没有在用的记忆；先在宏记忆里写一条，再回来。')))
       return
     }
 
+    // 画像不是只用来读的：两个动作把它接回星图（只看这个项目）和别处（复制摘要）。
+    const acts = el('div', 'pp-acts wide')
+    const only = el('button', 'pp-act', T('只看这个项目'))
+    only.type = 'button'
+    only.title = T('把星图筛成只有这个项目的记忆；左栏「重置筛选」恢复全视图')
+    only.onclick = () => {
+      state.filter.projects = new Set([d.project || project])
+      applyFilter()
+      toast(T('只看「') + (d.project || project) + T('」· ') + visibleCount() + T(' 条'))
+    }
+    acts.appendChild(only)
+
+    const copy = el('button', 'pp-act', T('复制摘要'))
+    copy.type = 'button'
+    copy.title = T('把这份画像复制成纯文本，粘进交接文档或另一个会话')
+    copy.onclick = () => {
+      const text = profileText(d)
+      const done = () => toast(T('已复制 ') + text.length + T(' 字'))
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done, () => fallbackCopy(text))
+      } else {
+        fallbackCopy(text)
+      }
+    }
+    acts.appendChild(copy)
+    body.appendChild(acts)
+
+    // 十段，按「接手这个项目的人会怎么问」排：
+    // 这是什么 → 现在做到哪 → 定过什么 → 有哪些规矩 → 原话 → 结构 → 发到哪一版 →
+    // 最核心的几条 → 你和这个项目的关系 → 体检。
     const pos = projectSec(body, T('定位'), true)
     if (d.position) {
       const text = el('div', 'pp-position')
@@ -1142,44 +1348,106 @@
       src.onclick = () => projectGo(d.position.id)
       pos.appendChild(src)
     } else {
-      pos.appendChild(el('div', 'pp-empty', T('还没写 overview；先记一条“这个项目是做什么的”。')))
+      pos.appendChild(el('div', 'pp-empty', T('还没写 overview；先记一条「这个项目是做什么的」。')))
     }
 
-    const recent = projectSec(body, T('最近'))
-    for (const it of d.recent || []) {
-      projectRow(recent, it, agoText(it.at) + ' · ' + (LEVEL_LABEL[it.level] || it.level))
+    const todos = projectSec(body, T('正在做'), true)
+    for (const it of d.todos || []) {
+      const b = projectRow(todos, it, '重要度 ' + (it.importance || 1) + (it.goal ? ' · ' + it.goal : ''))
+      b.classList.add('pp-todo')
     }
-    if (!(d.recent || []).length) recent.appendChild(el('div', 'pp-empty', T('还没有最近变更。')))
+    if (!(d.todos || []).length) {
+      todos.appendChild(el('div', 'pp-empty', T('没有 active 的 todo。这不代表做完了，只是没记。')))
+    }
 
-    const versions = projectSec(body, T('版本线'))
+    const dec = projectSec(body, T('决策'), true)
+    for (const it of d.decisions || []) {
+      projectRow(dec, it, agoText(it.at) + ' · ' + (SUB_LABEL[it.subcategory] || it.subcategory || ''))
+    }
+    if (!(d.decisions || []).length) {
+      dec.appendChild(
+        el('div', 'pp-empty', T('还没记决策。定完方向写一句「选 X 不选 Y，因为 Z」——半年后靠它省一轮返工。')),
+      )
+    }
+
+    const rules = projectSec(body, T('准则'))
+    for (const it of d.rules || []) projectRow(rules, it, agoText(it.at))
+    if (!(d.rules || []).length) rules.appendChild(el('div', 'pp-empty', T('还没记这个项目的规矩（必须遵守 / 不许做）。')))
+
+    const quotes = projectSec(body, T('你说过'))
+    for (const it of d.quotes || []) {
+      const b = el('button', 'pp-quote')
+      b.type = 'button'
+      b.textContent = it.text || it.label
+      b.title = agoText(it.at) + T('\n点一下回到这条记忆')
+      b.onclick = () => projectGo(it.id)
+      quotes.appendChild(b)
+    }
+    if (!(d.quotes || []).length) quotes.appendChild(el('div', 'pp-empty', T('还没存过原话。')))
+
+    const structure = projectSec(body, T('结构'))
+    for (const it of d.structure || []) projectRow(structure, it, agoText(it.at))
+    if (!(d.structure || []).length) structure.appendChild(el('div', 'pp-empty', T('还没记结构（模块 / 目录 / 关键文件）。')))
+
+    // 结构、代表记忆都只有短行，并排放才不会在宽屏上留一个空洞。
+    const hubs = projectSec(body, T('代表记忆'))
+    for (const h of d.hubs || []) {
+      projectRow(hubs, h, T('重要度 ') + h.importance + ' · ' + h.degree + T(' 条连接'))
+    }
+    if (!(d.hubs || []).length) hubs.appendChild(el('div', 'pp-empty', T('还没有连得足够多的记忆。')))
+
+    const versions = projectSec(body, T('版本线'), true)
     for (const v of d.versions || []) {
+      const row = el('div', 'pp-vrow')
       const b = el('button', 'pp-version', 'v' + v.version)
       b.type = 'button'
       b.title = v.label || ''
       b.onclick = () => projectGo(v.id)
-      versions.appendChild(b)
+      row.appendChild(b)
+      const lab = el('span', 'pp-vlabel', v.label || '')
+      lab.title = v.label || ''
+      lab.onclick = () => projectGo(v.id)
+      row.appendChild(lab)
+      if (v.at) row.appendChild(el('span', 'pp-vat', agoText(v.at)))
+      versions.appendChild(row)
     }
     if (!(d.versions || []).length) versions.appendChild(el('div', 'pp-empty', T('还没记发布版本。')))
 
-    const done = projectSec(body, T('已实现'))
-    for (const it of d.done || []) {
-      projectRow(done, it, (LEVEL_LABEL[it.level] || it.level) + (it.subcategory ? ' · ' + (SUB_LABEL[it.subcategory] || it.subcategory) : ''))
+    const mine = projectSec(body, T('你与这个项目'), true)
+    for (const it of d.persona || []) {
+      const b = el('button', 'pp-talk')
+      b.type = 'button'
+      b.title = T('点一下回到这条记忆')
+      b.appendChild(el('i', 'tg', LEVEL_LABEL[it.level] || it.level))
+      b.appendChild(el('span', null, it.text || it.label))
+      b.onclick = () => projectGo(it.id)
+      mine.appendChild(b)
     }
-    if (!(d.done || []).length) done.appendChild(el('div', 'pp-empty', T('还没有 structure / decisions 条目。')))
-
-    const todos = projectSec(body, T('待办'), true)
-    for (const it of d.todos || []) {
-      projectRow(todos, it, 'importance ' + (it.importance || 1) + (it.goal ? ' · ' + it.goal : ''))
+    if (!(d.persona || []).length) {
+      mine.appendChild(el('div', 'pp-empty', T('你还没有在这个项目上留下「关于我」类的记忆。')))
+    } else {
+      mine.appendChild(el('div', 'pp-more', T('按正文/标题里出现项目名自动匹配，不是语义判断。')))
     }
-    if (!(d.todos || []).length) todos.appendChild(el('div', 'pp-empty', T('没有 active 的 todo；这不是“已完成”，只是没记。')))
 
     const health = projectSec(body, T('体检'), true)
     const hbox = el('div', 'pp-health')
     for (const [k, v] of Object.entries((d.health && d.health.levels) || {})) {
       hbox.appendChild(el('span', null, (LEVEL_LABEL[k] || k) + ' ' + v))
     }
-    hbox.appendChild(el('span', null, T('active ') + (d.total || 0)))
+    hbox.appendChild(el('span', null, T('共 ') + (d.total || 0) + T(' 条')))
     health.appendChild(hbox)
+    if ((d.activity || []).length) {
+      const spark = el('div', 'pp-spark')
+      const peak = Math.max(1, ...d.activity.map((a) => a.count))
+      for (const a of d.activity) {
+        const bar = el('i')
+        bar.style.height = Math.round((a.count / peak) * 100) + '%'
+        bar.title = a.week + '：' + a.count + T(' 条')
+        spark.appendChild(bar)
+      }
+      health.appendChild(spark)
+      health.appendChild(el('div', 'pp-more', T('最近 12 周每周写入条数；空柱是没记，不是没做。')))
+    }
     const note = el('div', 'pp-more', T('只读：画像每次从 active 记忆现算，不改原文、不新增记忆。'))
     health.appendChild(note)
   }
@@ -1198,6 +1466,7 @@
       levels: state.filter.levels,
       types: state.filter.types,
       providers: state.filter.providers,
+      projects: state.filter.projects,
       minW: state.filter.minW,
       minImp: state.filter.minImp,
     })
@@ -1214,7 +1483,7 @@
 
   function filterActive() {
     const f = state.filter
-    return !!(f.ws || f.levels || f.types || f.providers || f.minW > 0 || f.minImp > 0)
+    return !!(f.ws || f.levels || f.types || f.providers || f.projects || f.minW > 0 || f.minImp > 0)
   }
 
   function applyFilter() {
@@ -1337,14 +1606,21 @@
 
   /** 一键回到全视图：清空筛选 ＋ 2D/3D 都回到 fit 位置。 */
   function resetFilters() {
-    state.filter = { ws: null, levels: null, types: null, providers: null, minW: 0, minImp: 0 }
+    state.filter = { ws: null, levels: null, types: null, providers: null, projects: null, minW: 0, minImp: 0 }
     for (const c of document.querySelectorAll('#filters .chip')) {
       if (!c.classList.contains('reset')) c.classList.add('on')
     }
+    // 「关于你」的行不是 chip：它们表达的是「只看这一层」，回全视图时要一起灭掉，
+    // 否则会出现「层级 chip 全亮、关于你那一行还亮着」的自相矛盾。
+    for (const r of document.querySelectorAll('#filters .lx-me-row')) r.classList.remove('on')
+    // 画像里点过「只看这个项目」的项目行也要退掉高亮：筛选没了，高亮还亮着就是撒谎。
+    for (const r of document.querySelectorAll('#filters [data-project]')) r.classList.remove('on')
     for (const r of document.querySelectorAll('#filters input[type=range]')) {
-      r.value = r.max === '90' ? '0' : '0'
+      // 三维视图的滑杆不归「重置筛选」管：把它们清零只会让数字和画面互相打脸
+      if (r.dataset && r.dataset.d3) continue
+      r.value = '0'
       const v = r.parentNode && r.parentNode.querySelector('.val')
-      if (v) v.textContent = r.max === '4' ? '0' : '0.00'
+      if (v) v.textContent = r.dataset && r.dataset.fmt === 'w' ? '0.00' : '0'
     }
     applyFilter()
     if (state.stage) state.stage.fit()
@@ -3162,6 +3438,8 @@
         ws: state.filter.ws,
         levels: state.filter.levels,
         types: state.filter.types,
+        providers: state.filter.providers,
+        projects: state.filter.projects,
         minW: state.filter.minW,
         minImp: state.filter.minImp,
       })
@@ -3189,6 +3467,8 @@
         ws: state.filter.ws,
         levels: state.filter.levels,
         types: state.filter.types,
+        providers: state.filter.providers,
+        projects: state.filter.projects,
         minW: state.filter.minW,
         minImp: state.filter.minImp,
       })

@@ -1561,6 +1561,8 @@
         if (f.ws && !f.ws.has(n.ws)) vis = false
         if (f.levels && !f.levels.has(n.level)) vis = false
         if (f.providers && !f.providers.has(n.provider || 'meow-memory')) vis = false
+        // 项目筛选：画像里点「只看这个项目」就用它。项目名是空的节点在项目口径里不算任何项目。
+        if (f.projects && !f.projects.has(n.project || '')) vis = false
         if (f.minImp && (n.importance || 0) < f.minImp) vis = false
         n.hidden = !vis
         n.visible = vis

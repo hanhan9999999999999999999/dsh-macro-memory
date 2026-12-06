@@ -227,6 +227,16 @@ if (asm) {
     )
   }
   check('E5 nebula 的 RULE 没有单独成段', !asm.contexts.some((c) => /nebula/i.test(c.name ?? '')))
+  // 0.53.0 L0.5：现状快照必须是 context（追加在消息尾部），不是 section（进前缀）。
+  // 进前缀就等于每轮换一个字就废一次缓存；这里连「有没有落错地方」一起钉住。
+  const ambient = asm.contexts.filter((c) => c.name === 'macro-memory:ambient')
+  check('E6 现状快照注册成 context，且只有一段', ambient.length === 1, `实际 ${ambient.length} 段`)
+  check('E7 现状快照没混进 sections', !asm.sections.some((s) => s.name === 'macro-memory:ambient'))
+  if (ambient[0]) {
+    const got = String(typeof ambient[0].text === 'function' ? ambient[0].text({}) : ambient[0].text ?? '')
+    // 探针工作区没有宏记忆库：这时必须给空串（宿主会把空段丢掉），而不是抛错或塞一行空壳。
+    check('E8 本工作区无库时现状段为空串', got === '', got.slice(0, 60))
+  }
   const totalSection = asm.sections.reduce((n, s) => n + length(s), 0)
   const totalContext = asm.contexts.reduce((n, c) => n + String(typeof c.text === 'function' ? c.text({}) : c.text ?? '').length, 0)
   console.log(`     注入合计：sections ${asm.sections.length} 段/${totalSection} 字符，contexts ${asm.contexts.length} 段/${totalContext} 字符`)
