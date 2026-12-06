@@ -1015,6 +1015,9 @@ function makeHostCtx() {
   // [0.39.0] 同一类：`../lib/macro/bridge.js` 与 `../lib/core/engine.js` 都是相对 import，
   // 临时家目录用 `mkdtemp` 建在系统 temp，脚本里一个仓内路径都不拼。
   'tools/probe-wait.mjs': '只经相对 import 取 bridge 与引擎（0.39.0），临时家目录在系统 temp',
+  // [0.51.10] 同一类：`../vendor/...` 与 `../lib/...` 都是相对 import，临时工作区用
+  // `mkdtempSync(tmpdir())` 建在系统 temp，脚本里一个仓内路径都不拼。
+  'tools/probe-vocab.mjs': '只经相对 import 取引擎与词表（0.51.10），临时库在系统 temp',
   }
   const needRoot = steps.filter((f) => !(f in NO_ROOT))
   const notImported = needRoot.filter((f) => !/from '[^']*_root\.mjs'/.test(read(f)))
