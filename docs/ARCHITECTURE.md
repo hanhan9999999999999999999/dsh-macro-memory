@@ -455,7 +455,9 @@ mcp init trust remember update forget search read project injection ambient refr
 uninstall migrate serve attach detach share ui snapshot export import doctor stats
 ```
 
-退出码：`0` 成功，`1` 用法错，`2` 运行错——**「一个字都没写」也算运行错**（`这次没改：…`、`找不到这条记忆`、这个工作区没库可改都退 2），脚本化调用时只看退出码，不要解析自然语言输出。
+退出码：`0` 成功，`1` 用法错，`2` 运行错——**「一个字都没写」也算运行错**（`这次没改：…`、`找不到这条记忆`、这个工作区没库可改都退 2），**不认识的参数同样退 2**（点名原参数、给最近似的写法、不执行命令），脚本化调用时只看退出码，不要解析自然语言输出。
+
+参数解析只认 `KNOWN` 表（布尔开关 + 带值参数 + 位置参数）：`--k=v` 与 `--k v` 两条路径都查表；未知参数记进 `__unknown` 后继续解析，**不消费下一个 token**（否则 `--typo stats` 会把命令吞掉）；`main()` 在进 switch 前统一拦截。`--` 之后的 token 一律当值。帮列表里的 `--budget`（search/read）与 `--neighbors`（read，默认 6）与实现同源。
 
 `stats` 数的是**库**（`lib/macro/list.js:libraryCounts`：三态条数、七层分布、项目分布、库文件大小），星图只作为后面单独一节给「条目之间连过线」的图；图空不等于库空，红字会明说「库里仍有 N 条记忆」。只读：库文件不存在就直接回零账，不为看一眼建出 `.dsh-meow/`。`--json` 给机器读的两节，`--no-nebula` 跳过星图调用。
 

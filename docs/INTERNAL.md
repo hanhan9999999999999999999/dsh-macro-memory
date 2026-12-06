@@ -20207,3 +20207,17 @@ C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 **判据。** 新增 `tools/probe-stats-cli.mjs` **17 条**：空工作区退 0 且**不建** `.dsh-meow`；两条样本 → `共 2 条：active 2`、`fact 2`、两个项目各 1；`forget` 后 `active 1 · archived 1` 且 total 仍 2；`forget --stale` 后 `stale 1`；`--json` 的 `library.total` 与 `db.bytes`；`--no-nebula` 的 `panelNote`；星图一节存在且图空时写「库里仍有 2 条记忆」；帮助含「库与星图概况」且不再出现「库规模与工具清单」；`--no-nebula stats` 开关在前仍能跑；`trust` 之后没有库文件时给 0 条而不崩。每例独立 `mkdtemp` 的 `DSH_HOME` + 工作区，跑完删目录。
 
 **验收。** `probe-stats-cli` 17/17；`baselines` 加 `counts 17 / ms 54000 / budgetMs 330000`；`check-all` STEPS 接进这一支；全量账本 **130 支 / 6,443 条**。文档同步：`CHANGELOG` 第十条、`ARCHITECTURE` §8 入口串与「stats 数的是库、星图另有面板」、`GLOSSARY` 子命令串、`README` CLI 段与三处断言数、`EVAL-CLAIMS` 健康基线。改动前文件备份在 `D:\备份\20261206-213108-stats-honest-cli`。
+
+## 0.53.2 补记六：参数手误必须有回声
+
+**病。** `parseArgv` 的默认分支对任何 `--xxx` 都执行 `put(key, next)`：认不认识都收，没人读的键就躺在 `args` 里。用户把 `--status` 打成 `--stauts`，`stale` 被当成它的值，命令照跑、输出照旧——用户只会以为「筛选没生效」或「库里没有 stale」。比不报更糟的是 `--totally-unknown stats`：命令位被吞掉，`_` 为空 → 打帮助退 1，看起来像 CLI 坏了。
+
+**取舍：不做逐命令白名单。** 合法参数用错命令（例如给 `search` 传 `--patch`）不在这一版拦——白名单要按命令维护，加参数时容易漏，还会误伤脚本。这一版只拦**根本不存在**的写法，用一张全局 `KNOWN` 表（20 个布尔开关 + 全部带值参数 + 位置参数），由一个 `nearestFlag()`（两行 DP 编辑距离，≤2 才建议）负责「是想写 --status 吗」。
+
+**接线。** `BOOLEAN` 从 `parseArgv` 内上移到模块级，`KNOWN` 与 `nearestFlag` 紧随其后。`parseArgv` 的 `--k=v` 与 `--k v` 两条路径都查表；未知参数记进 `out.__unknown` 后 `put(key, true); continue`——**绝不消费下一个 token**，否则命令会被吞。单横线只认 `-h`（已先处理），`/^-[A-Za-z]/` 其余一律记为未知。`main()` 在 `args._.shift()` 之后、switch 之前统一拦：stderr 两行（点名 + 最近似写法 / 指向 `--help` 与 `--` 转义），`process.exit(2)`。`--` 分支原样保留：之后的 token 进 `_`，查 `--foo` 不会被当成参数。
+
+**帮助与实现对齐。** 用法行早就写着 `--budget` / `--neighbors`，选项清单却没有；这次补上（`search` 与 `read` 都认 `--budget`；`read` 的 `--neighbors` 默认 6、0 不带），并在通用参数末尾写明未知参数会报错、`--` 之后以 `-` 开头的内容当值。
+
+**判据。** 新增 `tools/probe-cli-flags.mjs` **25 条**：`--stauts stale stats`、`--projcet=甲`、`-k 5 search foo` 均退 2、点名、给建议、不执行命令；`--totally-unknown` 退 2 但不硬猜、指向帮助；`--conten-max` 建议到 `--content-max`；合法参数 `--budget/--k/--no-nebula` 不误伤；`--` 之后先 `remember` 一条内容为 `--foo` 的记忆、再 `search -- --foo` 把它查回来（证明是值不是开关）；`--no-nebula stats` 仍是 stats；`--version` 不受影响。两个探针自身的坑：①`run()` 原先把 `--cwd` 追加在末尾，`--` 之后它变成查询词，F7 假红——改为把 `--cwd` 放在最前；②空库 `search` 会提前返回「这个工作区还没有记忆」，根本不回显查询词，F7 必须**先种后查**才有判据。
+
+**验收。** 单跑 **25/25**，实测 18,236 ms；`baselines` 加 `counts 25 / ms 18000 / budgetMs 330000`，`check-all` STEPS 接进这一支；全量账本 **131 支 / 6,468 条**。改动前文件备份在 `D:\备份\20261207-024420-cli-flag-typo`。

@@ -91,6 +91,7 @@ const HELP = `macro-memory —— 一套记忆，所有 agent
   --home-dir <目录>   全局库目录（默认跟随 meow：装了 DSH 就是 DSH 的 storages）
   --json              机器可读输出
   --no-nebula         不挂星图引擎（更快、更省内存）
+  （不认识的参数会直接报错并提示最接近的写法，不会被静默忽略；要把以 - 开头的内容当值，写在 -- 后面）
 
 search 选项：
   --mode <模式>       local（默认）/ graph / bridge / similar / list
@@ -99,6 +100,8 @@ search 选项：
   --id <记忆 id>      similar 模式的基准条目
   --expand            追加星图扩散（默认开；--no-expand 关）
   --k <条数>          返回条数（默认 10）
+  --budget <数>       回执预算（按 token 估算；search / read 都认，越小越省）
+  --neighbors <条>    read 时带出多少条星图邻居（默认 6；0 = 不带）
   --limit <条数>      graph / bridge 模式的条数
   --hops <跳数>       星图扩散跳数（默认 2）
   --context <0-3>     每条命中带同层前后 N 条（默认 0）
@@ -159,19 +162,63 @@ update / forget 选项：
   npx -y macro-memory search "预发库"
 `
 /** 极简参数解析：只认 `--k v` / `--k=v` / `--flag`，其余进位置参数。 */
+function editDistance(a, b) {
+  const m = a.length
+  const n = b.length
+  let prev = Array.from({ length: n + 1 }, (_, j) => j)
+  for (let i = 1; i <= m; i += 1) {
+    const cur = [i]
+    for (let j = 1; j <= n; j += 1) {
+      cur[j] = Math.min(
+        prev[j] + 1,
+        cur[j - 1] + 1,
+        prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1),
+      )
+    }
+    prev = cur
+  }
+  return prev[n]
+}
+
+// 布尔开关：后面跟的 token 是**命令或下一个参数**，不能被当成它的值。
+// 没有这张表时 `macro-memory --no-nebula stats` 会把 stats 吃成 --no-nebula 的值，
+// 于是「命令为空」→ 打帮助退 1，看起来像命令不存在。
+const BOOLEAN = new Set([
+  'json', 'no-nebula', 'verbose', 'help', 'version',
+  'allow-shrink', 'stale',
+  'expand', 'no-expand', 'pack', 'dedupe', 'no-dedupe', 'rrf', 'no-rrf', 'explain',
+  'band-keep', 'no-band-keep', 'no-profile', 'no-links', 'overwrite',
+])
+// 全部认识的参数（命令共用一张表，不做逐命令白名单：合法参数用错命令只当没用到，
+// 这里只拦「根本不存在」的写法）。没有这张表时 `--stauts stale` 会被静默当成
+// 一个没人读的键，用户以为筛选生效了，实际看到的还是全量结果。
+const KNOWN = new Set([
+  ...BOOLEAN,
+  'cwd', 'data-dir', 'project-dir', 'home-dir',
+  'agent', 'label', 'file', 'agents', 'dry-run', 'to',
+  'keywords', 'level', 'importance', 'project', 'mode',
+  'budget', 'k', 'limit', 'hops', 'context', 'content-max', 'days',
+  'min-rel', 'private-boost', 'offset', 'neighbors',
+  'patch', 'content', 'append', 'restore', 'status', 'goal', 'expires',
+  'group', 'profile', 'chars', 'force', 'apply', 'format', 'from',
+  'port', 'uninstall-agent', 'install-agent', 'open', 'sort', 'id', 'as-of',
+])
+// 拼错一个字母时给最近的那个；差太远就不猜。
+const nearestFlag = (word) => {
+  let best = ''
+  let bestD = 3
+  for (const cand of KNOWN) {
+    const d = editDistance(word, cand)
+    if (d < bestD) { best = cand; bestD = d }
+  }
+  return bestD <= 2 ? best : ''
+}
+
 function parseArgv(argv) {
   const out = { _: [] }
   // 可以出现多次、每次各算一个值的键（--file AGENTS.md --file CLAUDE.md）
   const multi = new Set(['file', 'patch'])
-  // 布尔开关：后面跟的 token 是**命令或下一个参数**，不能被当成它的值。
-  // 没有这张表时 `macro-memory --no-nebula stats` 会把 stats 吃成 --no-nebula 的值，
-  // 于是「命令为空」→ 打帮助退 1，看起来像命令不存在。
-  const BOOLEAN = new Set([
-    'json', 'no-nebula', 'verbose', 'help', 'version',
-    'allow-shrink', 'stale',
-    'expand', 'no-expand', 'pack', 'dedupe', 'no-dedupe', 'rrf', 'no-rrf', 'explain',
-    'band-keep', 'no-band-keep', 'no-profile', 'no-links', 'overwrite',
-  ])
+  out.__unknown = []
   const put = (k, v) => {
     if (multi.has(k)) (out[k] ??= []).push(v)
     else out[k] = v
@@ -185,10 +232,19 @@ function parseArgv(argv) {
     if (a.startsWith('--')) {
       const eq = a.indexOf('=')
       if (eq > 0) {
-        put(a.slice(2, eq), a.slice(eq + 1))
+        const key = a.slice(2, eq)
+        if (!KNOWN.has(key)) out.__unknown.push({ raw: `--${key}`, key })
+        put(key, a.slice(eq + 1))
         continue
       }
       const key = a.slice(2)
+      if (!KNOWN.has(key)) {
+        // 不认识的参数不配吃下一个 token：若照旧吞掉 `stats`，命令位就空了，
+        // 用户看到的是帮助退 1，而不是「--xxx 写错了」。
+        out.__unknown.push({ raw: `--${key}`, key })
+        put(key, true)
+        continue
+      }
       if (BOOLEAN.has(key)) {
         put(key, true)
         continue
@@ -204,6 +260,12 @@ function parseArgv(argv) {
     }
     if (a === '-h') {
       out.help = true
+      continue
+    }
+    // 单横线短参数只认 -h；`-k 5` 这类手误以前会被当成位置参数（查询词），
+    // 于是「筛选没生效」但屏幕上一切正常。
+    if (/^-[A-Za-z]/.test(a)) {
+      out.__unknown.push({ raw: a, key: a })
       continue
     }
     out._.push(a)
@@ -1542,6 +1604,13 @@ async function main() {
     process.exit(args.help === true ? 0 : 1)
   }
   const cmd = args._.shift()
+  if (args.__unknown.length > 0) {
+    const first = args.__unknown[0]
+    const guess = first.key.startsWith('-') ? '' : nearestFlag(first.key)
+    process.stderr.write(`不认识的参数：${first.raw}${guess.length > 0 ? `（是想写 --${guess} 吗？）` : ''}\n`)
+    process.stderr.write('参数表看 macro-memory --help；要把以 - 开头的内容当值，请写在 -- 后面。\n')
+    process.exit(2)
+  }
   switch (cmd) {
     case 'mcp':
       return cmdMcp(args)
