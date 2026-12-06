@@ -3,6 +3,18 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.53.3 里程碑** · 数字写错不再悄悄变成默认值
+>
+> **一、病在「说错了，它却按一个更小的数照做」。** `bin/macro-memory.mjs` 里有一半数字参数绕过 `cliNumber`，直接 `Number()`：`read --neighbors abc` 把 `NaN` 交给引擎，`ambient --chars abc` 干脆被忽略、回落到设置里的上限。更隐蔽的是**缺值**：带值参数后面没有值时，`parseArgv` 把它记成 `true`，而 `Number(true) === 1`——`search foo --k` 于是「成功」返回 1 条，用户只会以为库里只有一条。负数 `-1` 又被当成下一个开关，不消费为值，于是「范围错」被误报成「缺值」。
+>
+> **二、修法：一个入口，三件事一起管。** `cliNumber()` 现在统一处理缺值（`--X 需要数字，后面缺了值。`）、空串、非数字（回显原值）、非整数、上下界（两端「要在 1–50 之间」，单边「不能小于 0」/「不能大于 N」），全部退 1。`parseArgv` 把 `-1`、`-.5` 这类负数当值交给校验，不再当开关。`read` 的 `neighbors/budget`、`ambient` 的 `chars`、`remember` 的 `importance`、`migrate` 的 `to`、`serve/ui/serve --install-agent` 的 `port` 全部改走这个入口，并且**校验先于加载引擎**——参数错了不该先把插件装配一遍。范围只写实现真认的：`--k 1–50`、`--context 0–3`、`--importance 1–4`、`--restore 1–3`、`--port 0–65535`、`--neighbors 0–40`、`--min-rel 0–1`；`--limit/--hops/--offset/--days/--content-max` 只要求非负整数，不编造上限。
+>
+> **三、`remember` 的两项必填终于先说人话。** `memory_remember` 的 `project` 与 `keywords` 本来就是必填，CLI 帮助却写成可选；缺了任一项会抛 Node 栈（`Error: memory_remember：这次调用缺少必填参数 project…`）。现在先校验再装配：缺 `--project` 说「这条记忆属于哪个项目？跨项目的写 --project 全局。」，缺 `--keywords` 给一个逗号分隔的例子；帮助与用法行同步改成「写一条记忆（还要 --project 名字 --keywords a,b,c）」。
+>
+> **四、判据。** 新增 `tools/probe-cli-numbers.mjs` **33 条**：`search --k` 缺值 / `abc` / `0` / `51` / `2.5`，`--context 4`、`--min-rel 1.5`、`--offset -1`、`--content-max 1.5`；`read --neighbors abc` / 缺值 / `51` / `--budget -5`；`ambient --chars abc` / `-1` / `2.5`（不再静默）；`remember` 缺 project、缺 keywords 都不得抛栈；`update --restore 4/1.5`；`migrate --to abc`；`serve --install-agent --port 70000`、`ui --port 70000`；合法 `--k/--chars/--neighbors/--port` 与 remember/read/migrate/project 不误伤。全量账本 **132 支 / 6,501 断言**（0.53.2 时是 131 支 / 6,468 条）。
+>
+> **五、影响面。** 只动 CLI 的参数解析、`remember` 的前置校验与帮助文案；引擎、检索、写入、整理、星图一个字节没改，没有 schema 迁移，也没有新依赖。以前「写错数字静默按默认值跑」的脚本会开始收到退 1——这是有意的行为变化；合法调用不受影响。
+>
 > **0.53.2 里程碑** · 参数手误不再被静默吃掉
 >
 > **一、病在「写错了也没人吭声」。** `parseArgv` 对任何 `--xxx` 都照单全收，没人读的键就静静躺在 `args` 里。用户把 `--status` 打成 `--stauts`，下一个 `stale` 被当成它的值吞掉，`stats` 照跑、输出照旧——看起来像「筛选没生效」或「库里没有 stale」，实际是**手误没有回声**。更糟的是 `--totally-unknown stats` 会把命令位也吞掉，用户看到的是帮助退 1，而不是「这个参数不存在」。

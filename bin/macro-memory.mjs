@@ -58,7 +58,7 @@ const HELP = `macro-memory —— 一套记忆，所有 agent
   mcp                 起 MCP stdio 服务器（给 Codex / Claude Code / Cursor 用）
   init                写配置到数据目录，并打印各宿主的接线片段
   trust [目录]        信任一个工作区的记忆库（等价 DSH 里的 /meow-trust）
-  remember <内容>     写一条记忆
+  remember <内容>     写一条记忆（还要 --project 名字 --keywords a,b,c）
   search [查询]       检索记忆（可带 --mode / --project / --context / --pack / --as-of）
                       --mode list 时不用查询，按 --project / --level / --status 浏览
   read <id>           读一条记忆
@@ -92,6 +92,7 @@ const HELP = `macro-memory —— 一套记忆，所有 agent
   --json              机器可读输出
   --no-nebula         不挂星图引擎（更快、更省内存）
   （不认识的参数会直接报错并提示最接近的写法，不会被静默忽略；要把以 - 开头的内容当值，写在 -- 后面）
+  （数字参数会校验缺值、非数字与越界：--k 1–50、--context 0–3、--importance 1–4、--port 0–65535，写错直接报错）
 
 search 选项：
   --mode <模式>       local（默认）/ graph / bridge / similar / list
@@ -99,9 +100,9 @@ search 选项：
   --offset <条数>     list 模式：从第几条开始（默认 0）
   --id <记忆 id>      similar 模式的基准条目
   --expand            追加星图扩散（默认开；--no-expand 关）
-  --k <条数>          返回条数（默认 10）
+  --k <1-50>          返回条数（默认 10）
   --budget <数>       回执预算（按 token 估算；search / read 都认，越小越省）
-  --neighbors <条>    read 时带出多少条星图邻居（默认 6；0 = 不带）
+  --neighbors <0-40>  read 时带出多少条星图邻居（默认 6；0 = 不带）
   --limit <条数>      graph / bridge 模式的条数
   --hops <跳数>       星图扩散跳数（默认 2）
   --context <0-3>     每条命中带同层前后 N 条（默认 0）
@@ -124,6 +125,12 @@ project 选项：
   --limit <条数>      每组最多几条
   --budget <字>       回执上限；0 = 全量
   --no-profile        不带项目画像，只看原来的分组全景
+
+ambient 选项：
+  --chars <数>        临时试算上限，不改配置；0 = 不限
+
+migrate 选项：
+  --to <版本>         目标 schema 版本（默认适配层当前版本）
 
 update / forget 选项：
   --content <正文>    整段替换（与 --patch / --append / --restore 互斥）
@@ -158,7 +165,7 @@ update / forget 选项：
 例子：
   npx -y macro-memory mcp
   npx -y macro-memory init
-  npx -y macro-memory remember "预发库只读，改数据走主库" --project 运维 --keywords 预发,只读
+  npx -y macro-memory remember "预发库只读，改数据走主库" --project 运维 --keywords 预发,只读,主库
   npx -y macro-memory search "预发库"
 `
 /** 极简参数解析：只认 `--k v` / `--k=v` / `--flag`，其余进位置参数。 */
@@ -250,7 +257,10 @@ function parseArgv(argv) {
         continue
       }
       const next = argv[i + 1]
-      if (next !== undefined && !next.startsWith('-')) {
+      // 负数是值，不是下一个开关：`--chars -1` 要交给数字校验去顶回范围，
+      // 不能被当成「--chars 缺值」。`-5` / `-.5` 都算数字写法。
+      const negative = next !== undefined && /^-(?:\d|\.\d)/.test(next)
+      if (next !== undefined && (!next.startsWith('-') || negative)) {
         put(key, next)
         i += 1
       } else {
@@ -448,11 +458,12 @@ async function cmdRefresh(args) {
  * 默认 dry-run 之外的行为都写进回执——这一步会往用户库里写一个数字，必须说清楚。
  */
 async function cmdMigrate(args) {
+  const to = cliNumber(args, 'to', 'to', { integer: true, min: 0, max: 999 })
   const eng = await loadEngine(args)
   const cwd = cwdOf(args)
   const res = eng.migrateSchema(cwd, {
     dryRun: args['dry-run'] === true,
-    ...(args.to !== undefined ? { to: Number(args.to) } : {}),
+    ...(to === undefined ? {} : { to }),
   })
   await eng.close()
   if (args.json === true) {
@@ -522,18 +533,28 @@ async function cmdTrust(args) {
 async function cmdRemember(args) {
   const content = args._.join(' ').trim()
   if (content.length === 0) {
-    out('用法：macro-memory remember "<内容>" [--project 名字] [--level fact] [--importance 2] [--keywords a,b,c]')
+    out('用法：macro-memory remember "<内容>" --project <项目> --keywords a,b,c [--level fact] [--importance 2]')
     process.exit(1)
   }
-  const eng = await loadEngine(args)
+  const project = typeof args.project === 'string' ? args.project.trim() : ''
+  if (project === '') {
+    out('remember 还缺 --project：这条记忆属于哪个项目？跨项目的写 --project 全局。')
+    process.exit(1)
+  }
   const keywords = typeof args.keywords === 'string'
     ? args.keywords.split(',').map((s) => s.trim()).filter(Boolean)
     : []
+  if (keywords.length === 0) {
+    out('remember 还缺 --keywords：给几个内容关键词，用逗号分隔，例如 --keywords 发布,备份,还原。')
+    process.exit(1)
+  }
+  const importance = cliNumber(args, 'importance', 'importance', { integer: true, min: 1, max: 4 })
+  const eng = await loadEngine(args)
   const payload = {
     content,
     level: typeof args.level === 'string' ? args.level : 'fact',
-    importance: args.importance !== undefined ? Number(args.importance) : 2,
-    project: typeof args.project === 'string' ? args.project : undefined,
+    importance: importance === undefined ? 2 : importance,
+    project,
     keywords,
   }
   const res = await eng.call('memory_remember', payload, { cwd: cwdOf(args), agentId: 'cli' })
@@ -542,12 +563,43 @@ async function cmdRemember(args) {
   process.exit(res.refused === true ? 2 : 0)
 }
 
-/** CLI 的数字参数：给了就必须是有限数，不把 `--k abc` 静默当成默认值。 */
-function cliNumber(args, name, label = name) {
+/**
+ * CLI 的数字参数：给了就必须是数字，缺值 / 非数字 / 越界都当场顶回去。
+ *
+ * 以前的坑：`--k` 后面漏写值会被 parseArgv 记成 `true`，`Number(true)` 正好是 1——
+ * 用户以为默认 10，实际只拿到 1；`read --neighbors abc` 则是把 NaN 交给引擎。
+ * 这里把三种情况收成一套回声，`spec` 再管整数与范围。
+ */
+function cliNumber(args, name, label = name, spec = {}) {
   if (args[name] === undefined) return undefined
-  const n = Number(args[name])
+  const raw = args[name]
+  if (raw === true) {
+    out(`--${label} 需要数字，后面缺了值。`)
+    process.exit(1)
+  }
+  const text = String(raw).trim()
+  if (text === '') {
+    out(`--${label} 需要数字，收到空值。`)
+    process.exit(1)
+  }
+  const n = Number(text)
   if (!Number.isFinite(n)) {
-    out(`--${label} 需要数字，收到 ${JSON.stringify(args[name])}`)
+    out(`--${label} 需要数字，收到 ${JSON.stringify(raw)}`)
+    process.exit(1)
+  }
+  if (spec.integer === true && !Number.isInteger(n)) {
+    out(`--${label} 要整数，收到 ${n}`)
+    process.exit(1)
+  }
+  const below = spec.min !== undefined && n < spec.min
+  const above = spec.max !== undefined && n > spec.max
+  if (below || above) {
+    const range = spec.min !== undefined && spec.max !== undefined
+      ? `要在 ${spec.min}–${spec.max} 之间`
+      : spec.min !== undefined
+        ? `不能小于 ${spec.min}`
+        : `不能大于 ${spec.max}`
+    out(`--${label} ${range}，收到 ${n}`)
     process.exit(1)
   }
   return n
@@ -582,16 +634,16 @@ async function cmdSearch(args) {
   const put = (k, v) => {
     if (v !== undefined) payload[k] = v
   }
-  put('budget', cliNumber(args, 'budget'))
-  put('k', cliNumber(args, 'k'))
-  put('limit', cliNumber(args, 'limit'))
-  put('hops', cliNumber(args, 'hops'))
-  put('context', cliNumber(args, 'context'))
-  put('content_max', cliNumber(args, 'content-max', 'content-max'))
-  put('days', cliNumber(args, 'days'))
-  put('min_rel', cliNumber(args, 'min-rel', 'min-rel'))
-  put('private_boost', cliNumber(args, 'private-boost', 'private-boost'))
-  put('offset', cliNumber(args, 'offset'))
+  put('budget', cliNumber(args, 'budget', 'budget', { integer: true, min: 0 }))
+  put('k', cliNumber(args, 'k', 'k', { integer: true, min: 1, max: 50 }))
+  put('limit', cliNumber(args, 'limit', 'limit', { integer: true, min: 0 }))
+  put('hops', cliNumber(args, 'hops', 'hops', { integer: true, min: 0 }))
+  put('context', cliNumber(args, 'context', 'context', { integer: true, min: 0, max: 3 }))
+  put('content_max', cliNumber(args, 'content-max', 'content-max', { integer: true, min: 0 }))
+  put('days', cliNumber(args, 'days', 'days', { integer: true, min: 0 }))
+  put('min_rel', cliNumber(args, 'min-rel', 'min-rel', { min: 0, max: 1 }))
+  put('private_boost', cliNumber(args, 'private-boost', 'private-boost', { min: 0 }))
+  put('offset', cliNumber(args, 'offset', 'offset', { integer: true, min: 0 }))
   for (const name of ['mode', 'id', 'level', 'project', 'status', 'as-of', 'sort']) {
     const v = args[name]
     if (v === undefined) continue
@@ -616,12 +668,10 @@ async function cmdRead(args) {
     out('用法：macro-memory read <id> [--neighbors 6] [--budget 800]')
     process.exit(1)
   }
+  const neighbors = cliNumber(args, 'neighbors', 'neighbors', { integer: true, min: 0, max: 40 })
+  const budget = cliNumber(args, 'budget', 'budget', { integer: true, min: 0 })
   const eng = await loadEngine(args)
-  const res = await eng.call('memory_read', {
-    id,
-    neighbors: args.neighbors !== undefined ? Number(args.neighbors) : undefined,
-    budget: args.budget !== undefined ? Number(args.budget) : undefined,
-  }, { cwd: cwdOf(args), agentId: 'cli' })
+  const res = await eng.call('memory_read', { id, neighbors, budget }, { cwd: cwdOf(args), agentId: 'cli' })
   out(args.json === true ? JSON.stringify(res) : wrap(res.text))
   await eng.close()
 }
@@ -667,7 +717,7 @@ async function cmdUpdate(args) {
   }
   put('content', typeof args.content === 'string' ? args.content : undefined)
   put('append', typeof args.append === 'string' ? args.append : undefined)
-  put('restore', cliNumber(args, 'restore'))
+  put('restore', cliNumber(args, 'restore', 'restore', { integer: true, min: 1, max: 3 }))
   put('allowShrink', cliBool(args, 'allow-shrink'))
 
   const status = typeof args.status === 'string' ? args.status.trim() : undefined
@@ -676,7 +726,7 @@ async function cmdUpdate(args) {
     process.exit(1)
   }
   put('status', status)
-  put('importance', cliNumber(args, 'importance'))
+  put('importance', cliNumber(args, 'importance', 'importance', { integer: true, min: 1, max: 4 }))
   put('goal', typeof args.goal === 'string' ? args.goal : undefined)
   put('keywords', typeof args.keywords === 'string'
     ? args.keywords.split(',').map((s) => s.trim()).filter(Boolean)
@@ -772,10 +822,10 @@ async function cmdInjection(args) {
  *      ② 只读，库不在就直说，**绝不建库**；③ `--chars N` 只是临时试算，不改配置。
  */
 async function cmdAmbient(args) {
+  const chars = cliNumber(args, 'chars', 'chars', { integer: true, min: 0 })
   const eng = await loadEngine(args)
-  const chars = args.chars === undefined ? undefined : Number(args.chars)
-  const res = eng.ambient({ cwd: cwdOf(args), ...(Number.isFinite(chars) ? { maxChars: chars } : {}) })
-  out(args.json === true ? JSON.stringify(res) : ambientReport(res, Number.isFinite(chars)))
+  const res = eng.ambient({ cwd: cwdOf(args), ...(chars === undefined ? {} : { maxChars: chars }) })
+  out(args.json === true ? JSON.stringify(res) : ambientReport(res, chars !== undefined))
   await eng.close()
 }
 
@@ -1331,14 +1381,14 @@ async function shareLite(args) {
  * 默认**不装**，只有用户显式要求才写盘；`--dry-run` 只打印服务文件与命令，零副作用。
  */
 async function cmdServeAgent(args) {
+  const port = cliNumber(args, 'port', 'port', { integer: true, min: 0, max: 65535 })
   const { dataDir } = await shareLite(args)
   const { installDaemon, uninstallDaemon } = await import('../lib/core/daemon.js')
   const dryRun = args['dry-run'] === true
-  const port = args.port === undefined ? 0 : Number(args.port)
   const common = {
     dataDir,
     cwd: cwdOf(args),
-    port,
+    port: port === undefined ? 0 : port,
     dryRun,
     execPath: process.execPath,
     entryScript: fileURLToPath(import.meta.url),
@@ -1395,11 +1445,7 @@ async function cmdServeAgent(args) {
 async function cmdServe(args) {
   if (args['install-agent'] === true || args['uninstall-agent'] === true) return cmdServeAgent(args)
   const { startServe } = await import('../lib/core/serve.js')
-  const port = args.port === undefined ? 0 : Number(args.port)
-  if (!Number.isInteger(port) || port < 0 || port > 65535) {
-    console.error('macro-memory serve：--port 要 0–65535 的整数')
-    process.exit(1)
-  }
+  const port = cliNumber(args, 'port', 'port', { integer: true, min: 0, max: 65535 }) ?? 0
   const srv = await startServe({
     dataDir: args['data-dir'],
     projectDir: args['project-dir'],
@@ -1546,11 +1592,7 @@ async function cmdUi(args) {
   const { dataDir } = await shareLite(args)
   const { startUi } = await import('../lib/ui/server.js')
   const cwd = path.resolve(args.cwd ?? process.cwd())
-  const port = args.port === undefined ? 0 : Number(args.port)
-  if (!Number.isInteger(port) || port < 0 || port > 65535) {
-    out(`--port 要给 0–65535，收到 ${args.port}`)
-    process.exit(1)
-  }
+  const port = cliNumber(args, 'port', 'port', { integer: true, min: 0, max: 65535 }) ?? 0
   const ui = await startUi({ dataDir, cwd, port, ...(args.agent ? { agent: String(args.agent) } : {}) })
   if (args.json === true) {
     out(JSON.stringify({ url: ui.url, port: ui.port, token: ui.token, upstream: ui.upstream, dataDir, cwd }, null, 2))

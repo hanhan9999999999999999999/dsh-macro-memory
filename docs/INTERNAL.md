@@ -20208,6 +20208,16 @@ C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 
 **验收。** `probe-stats-cli` 17/17；`baselines` 加 `counts 17 / ms 54000 / budgetMs 330000`；`check-all` STEPS 接进这一支；全量账本 **130 支 / 6,443 条**。文档同步：`CHANGELOG` 第十条、`ARCHITECTURE` §8 入口串与「stats 数的是库、星图另有面板」、`GLOSSARY` 子命令串、`README` CLI 段与三处断言数、`EVAL-CLAIMS` 健康基线。改动前文件备份在 `D:\备份\20261206-213108-stats-honest-cli`。
 
+## 0.53.3 补记七：数字参数的错，不许变成默认值
+
+**病。** 0.53.2 只拦「参数名根本不存在」，但**值**这一侧仍是沉默的。`cmdRead` 把 `args.neighbors` / `args.budget` 直接 `Number()`，`cmdAmbient` 的 `chars`、`cmdRemember` 的 `importance`、`cmdMigrate` 的 `to`、`cmdServeAgent` 的 `port` 也一样：`read --neighbors abc` 把 `NaN` 送进引擎，`ambient --chars abc` 则被静默忽略、回落到设置上限。更糟的是缺值：`parseArgv` 记 `true`，`Number(true) === 1`，于是 `search foo --k` 看起来成功、只返回 1 条。负数 `-1`/`-5` 被 `next.startsWith('-')` 当成开关而不消费，报出来的是「缺值」，不是「不能小于 0」。
+
+**改法。** `cliNumber(args, name, label, spec)` 成为唯一入口：`raw === true` 说「后面缺了值」；空串、非有限数（回显原值）、非整数、上下界（`要在 1–50 之间` / `不能小于 0` / `不能大于 N`）各自一句，全部 `process.exit(1)`。`parseArgv` 新增 `negative = /^-(?:\d|\.\d)/`，把它算作值。`read` / `ambient` / `remember` / `migrate` / `serve` / `ui` / `serve --install-agent` 全部改为**先校验、再 `loadEngine`**：参数错了不该先把引擎装配一遍。范围按实现真认的写：`k` 1–50（工具 schema 明写）、`context` 0–3（工具 schema 的 1–3 再放宽 0）、`importance` 1–4、`restore` 1–3（`memory_update.restore` 最多 3 版）、`port` 0–65535、`neighbors` 0–40（`lib/macro/defs/read.js:101` 的 `max: 40`）、`min-rel` 0–1；`limit/hops/offset/days/content-max` 只验非负整数，不编造实现没有的上限。
+
+**remember 的两项必填。** `memory_remember` 的 schema 里 `project`、`keywords` 是 required，CLI 却在帮助里写成可选，缺了就让工具抛 `Error: memory_remember：这次调用缺少必填参数 project…`。现在 `cmdRemember` 在 `loadEngine` 之前先校验：缺 `--project` 给「这条记忆属于哪个项目？跨项目的写 --project 全局。」，缺 `--keywords` 给逗号分隔的例子；`importance` 缺省仍是 2。帮助的 `remember` 行同步写「还要 --project 名字 --keywords a,b,c」。
+
+**判据。** 新增 `tools/probe-cli-numbers.mjs` **33 条**，每例 `mkdtemp` 一份 `DSH_HOME` + 工作区并在 `finally` 删；`noStack()` 用 `/^\s+at .+:\d+:\d+\)?$/m` 与 `TypeError` 判有没有漏栈。覆盖缺值、非数字、非整数、两端越界、单边越界、负数、`ambient` 不再静默、`remember` 两项必填、`update --restore`、`migrate --to`、`serve/ui --port`，以及合法参数不误伤（含合法 remember → read 取回正文、空库 migrate 退 0）。单跑 **33/33**，实测 26,760 ms；`baselines` 加 `counts 33 / ms 27000 / budgetMs 400000`，`check-all` STEPS 接进这一支；全量账本 **132 支 / 6,501 条**。改动前文件备份在 `D:\备份\20261207-031632-cli-number-guard`。
+
 ## 0.53.2 补记六：参数手误必须有回声
 
 **病。** `parseArgv` 的默认分支对任何 `--xxx` 都执行 `put(key, next)`：认不认识都收，没人读的键就躺在 `args` 里。用户把 `--status` 打成 `--stauts`，`stale` 被当成它的值，命令照跑、输出照旧——用户只会以为「筛选没生效」或「库里没有 stale」。比不报更糟的是 `--totally-unknown stats`：命令位被吞掉，`_` 为空 → 打帮助退 1，看起来像 CLI 坏了。
