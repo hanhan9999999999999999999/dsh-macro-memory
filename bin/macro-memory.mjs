@@ -1460,6 +1460,12 @@ async function cmdStats(args) {
       const more = projects.length > 6 ? ` 等 ${projects.length} 个` : ''
       lines.push(`  项目     ${top.join(' · ')}${more}`)
     }
+    const aliases = Array.isArray(lib.projectAliases) ? lib.projectAliases : []
+    if (aliases.length > 0) {
+      const shown = aliases.slice(0, 3).map((one) => `${one.from} → ${one.to}（${one.count} 条）`)
+      const more = aliases.length > 3 ? ` 等 ${aliases.length} 组` : ''
+      lines.push(`  项目名   大小写合并 ${aliases.length} 组：${shown.join('；')}${more}`)
+    }
   }
   lines.push(`  引擎     meow ${engine.ready?.meow ? '✓' : '×'} · 星图 ${engine.ready?.nebula ? '✓' : '×'} · 收下 ${engine.captured ?? 0} 个子工具`)
   lines.push('', '星图（宏记忆 · 星图）——这是「条目之间连过线」的图，不是库的条数账：')

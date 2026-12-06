@@ -463,7 +463,7 @@ uninstall migrate serve attach detach share ui snapshot export import doctor sta
 
 数字参数统一走 `cliNumber()`，且**先于 `loadEngine`**：缺值、空串、非数字、非整数、上下界都退 `1` 并回显原值/范围；负数（`-1`、`-.5`）在 `parseArgv` 里算值，不按开关处理。范围按实现真认的写：`--k 1–50`、`--context 0–3`、`--importance 1–4`、`--restore 1–3`、`--port 0–65535`、`--neighbors 0–40`、`--min-rel 0–1`；`--limit/--hops/--offset/--days/--content-max` 只验非负整数。`remember` 的 `--project` 与 `--keywords` 是必填，缺了在装配引擎前给一句人话，不让工具抛栈。
 
-`stats` 数的是**库**（`lib/macro/list.js:libraryCounts`：三态条数、七层分布、项目分布、库文件大小），星图只作为后面单独一节给「条目之间连过线」的图；图空不等于库空，红字会明说「库里仍有 N 条记忆」。只读：库文件不存在就直接回零账，不为看一眼建出 `.dsh-meow/`。`--json` 给机器读的两节，`--no-nebula` 跳过星图调用。
+`stats` 数的是**库**（`lib/macro/list.js:libraryCounts`：三态条数、七层分布、项目分布、库文件大小），星图只作为后面单独一节给「条目之间连过线」的图；图空不等于库空，红字会明说「库里仍有 N 条记忆」。只读：库文件不存在就直接回零账，不为看一眼建出 `.dsh-meow/`。项目名只差大小写时，统计按小写分桶合并成一项，规范名按「条数多 → 小写字母多 → 字典序」选，其余写法进 `projectAliases`；`project` / `search --project` 仍按原名精确匹配，不把大小写写错静默当成同一个项目。`--json` 给机器读的两节，`--no-nebula` 跳过星图调用。
 
 ## 12. 边界与不变量
 

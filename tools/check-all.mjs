@@ -58,7 +58,7 @@ const STEPS = [
   ['tools/probe-host.mjs', '真 cordis + 真 ToolsService + 真 SystemPrompt'],
   ['tools/probe-ambient.mjs', 'L0.5 现状快照：分层计数/规矩/新鲜待办/上限截断/空库坏库都不抛、库不存在时绝不建库、缓存与活开关、且 section 那份文字仍是静态的（动态内容只走 context，不然每轮打前缀缓存）'],
   ['tools/probe-update-cli.mjs', '用户自己的两门：update 的 append/patch/restore/status 与 forget 的 archived/stale 两种作废态，退出码＝合同（这次没改 / 找不到 / 没库可改一律退 2，只有真写进库才退 0），未知 id 不许补假安慰，空工作区不建 .dsh-meow'],
-  ['tools/probe-stats-cli.mjs', 'stats 说的是库的真话：库账（active/stale/archived 分列、分层、项目、库文件大小）与星图账分成两节，图空但库里有条目必须说「不是记忆丢了」；只读（空工作区不建 .dsh-meow）；布尔开关不许吃命令（--no-nebula stats 仍是 stats）'],
+  ['tools/probe-stats-cli.mjs', 'stats 说的是库的真话：库账（active/stale/archived 分列、分层、项目、库文件大小）与星图账分成两节，图空但库里有条目必须说「不是记忆丢了」；项目名只差大小写时合并成一项并写出别名账，JSON 不再出现大小写撞键；只读（空工作区不建 .dsh-meow）；布尔开关不许吃命令（--no-nebula stats 仍是 stats）'],
   ['tools/probe-cli-flags.mjs', '参数手误不许静默：不存在的长参数（含 --k=v 形式）与 -k 一律退 2、点名并给最近似的写法，且不许吞掉后面的命令；-- 之后以 - 开头的内容照旧当值；合法参数不误伤'],
   ['tools/probe-cli-numbers.mjs', '数字参数不许静默变成默认值：缺值、非数字、非整数、越界都退 1 并点名给范围；负数当值交给范围校验；校验先于加载引擎；remember 缺 project/keywords 给话不抛栈；合法 --k/--chars/--neighbors/--port 不误伤'],
   ['tools/probe-cli-help.mjs', '命令发现不许掉进整页帮助：<命令> --help 只给该命令的用法、相关选项与通用参数（search 42 行、remember 必填项、update --patch、import --apply=、serve --install-agent、snapshot 子命令）；未知命令退 1、点名并在差 ≤2 时给最近命令（serch → search），不再倾泻总帮助；无子命令 --help / -h 仍是完整总帮助，--help search 也认'],

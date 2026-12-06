@@ -1,6 +1,6 @@
 # 宏观记忆调控插件（dsh-macro-memory）
 
-> **历史账本（0.2.0 起）**：本文是逐轮开发记录，开头描述的仍是 0.2.0 融合态（17 工具、949 字符注入）。当前版本已是 0.53.0，工具面 8 个、L0 手册 1,265 字符，另有 L0.5 现状快照、邻域注入、摘要命中、单写者 serve 等后加能力。本文只用于查“当时为什么这么改”，不要当现状读。
+> **历史账本（0.2.0 起）**：本文是逐轮开发记录，开头描述的仍是 0.2.0 融合态（17 工具、949 字符注入）。当前版本已是 0.53.6，工具面 8 个、L0 手册 1,265 字符，另有 L0.5 现状快照、邻域注入、摘要命中、单写者 serve 等后加能力。本文只用于查“当时为什么这么改”，不要当现状读。
 >
 > 当前事实以 [`ARCHITECTURE.md`](ARCHITECTURE.md)、[`DEVELOPMENT.md`](DEVELOPMENT.md)、[`TESTING.md`](TESTING.md)、[`OPERATIONS.md`](OPERATIONS.md) 为准；取舍看 [`DECISIONS.md`](DECISIONS.md)。
 
@@ -20207,6 +20207,16 @@ C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 **判据。** 新增 `tools/probe-stats-cli.mjs` **17 条**：空工作区退 0 且**不建** `.dsh-meow`；两条样本 → `共 2 条：active 2`、`fact 2`、两个项目各 1；`forget` 后 `active 1 · archived 1` 且 total 仍 2；`forget --stale` 后 `stale 1`；`--json` 的 `library.total` 与 `db.bytes`；`--no-nebula` 的 `panelNote`；星图一节存在且图空时写「库里仍有 2 条记忆」；帮助含「库与星图概况」且不再出现「库规模与工具清单」；`--no-nebula stats` 开关在前仍能跑；`trust` 之后没有库文件时给 0 条而不崩。每例独立 `mkdtemp` 的 `DSH_HOME` + 工作区，跑完删目录。
 
 **验收。** `probe-stats-cli` 17/17；`baselines` 加 `counts 17 / ms 54000 / budgetMs 330000`；`check-all` STEPS 接进这一支；全量账本 **130 支 / 6,443 条**。文档同步：`CHANGELOG` 第十条、`ARCHITECTURE` §8 入口串与「stats 数的是库、星图另有面板」、`GLOSSARY` 子命令串、`README` CLI 段与三处断言数、`EVAL-CLAIMS` 健康基线。改动前文件备份在 `D:\备份\20261206-213108-stats-honest-cli`。
+
+## 0.53.6 补记十：只差大小写的项目名，不该让 JSON 读不出来
+
+**病。** `stats --json` 的 `library.projects` 直接拿原始项目名当键；同一个项目写成 `dsh-macro-memory` 与 `dsH-macro-memory` 时，两个键只差大小写。Node 的 `JSON.parse` 能过，但 Windows PowerShell 5.1 的 `ConvertFrom-Json` 按大小写不敏感建字典，报「字典包含重复的键：dsh-macro-memory 和 dsH-macro-memory」。真实库当时是 `dsh-macro-memory 1394` + `dsH-macro-memory 5`，所以这不只是理论边角：用户按 README 用 `--json` 做脚本，第一步就解析失败。人类可读的 `stats` 也把同一项目拆成两行。
+
+**改法。** `lib/macro/list.js:libraryCounts()` 不再直接 `projects[name] += n`，而是先按 `name.toLowerCase()` 分桶；桶内保留每种原始写法与条数，总数只加一次（同一条记忆同时挂两个变体时不许数两遍）。规范名的选择顺序是「条数多 → 小写字母多 → 字典序」，这样 `dsh-macro-memory` 会比 `DSH-MACRO-MEMORY` 优先，但 `dsH-macro-memory` 如果真有更多条也不会被小写写法硬压掉。其余写法进 `projectAliases`（`{from,to,count}`）。`cmdStats` 在项目分布后补一行「大小写合并 N 组：…」，JSON 的 `library.projectAliases` 给机器追溯；空库返回 `projects: {}`、`projectAliases: []`。键序按条数固定，重复跑 `stats --json` 字节稳定。
+
+**为什么只在统计层合并。** `project` / `search --project` 仍是原名精确匹配：`project dsh-macro-memory` 不会把 `dsH-macro-memory` 的 5 条算进来。若把查询也改成大小写不敏感，用户写错大小写就会被静默当成「这个项目存在」，与 0.53.2 起「手误必须有回声」的方向相反。统计回答的是「库里的项目分布长什么样」，合并是展示口径；查询回答的是「这个名字对应哪几条」，保持精确。两者口径不同，在文档里写清，不假装它们是一回事。
+
+**判据。** `tools/probe-stats-cli.mjs` 从 **17 条扩到 21 条**：S10 写两条只差大小写的项目，人类回执必须合并成 `dsh-case 2` 且不出现 `DSH-CASE 1`；S10b 必须写出 `DSH-CASE → dsh-case（1 条）`；S10c JSON 的键做 lower-case 后不得撞键；S10d 规范名、合并计数与 `projectAliases` 三者对得上。单路 **21/21**；`baselines` 仍 `ms 54000 / budgetMs 330000`，只改 counts 17 → 21；全量账本 **134 支 / 6,548 条**。改动前文件备份在 `D:\备份\20261207-052323-stats-project-case`。
 
 ## 0.53.5 补记九：读不到，不是读到了
 

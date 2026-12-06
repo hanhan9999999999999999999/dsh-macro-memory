@@ -3,6 +3,18 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.53.6 里程碑** · 只差大小写的项目名，不该让 `stats --json` 在 Windows 上读不出来
+>
+> **一、病在「JSON 合法，Windows 解析器却说重复键」。** 同一个项目被写成 `dsh-macro-memory` 与 `dsH-macro-memory` 两种大小写时，`stats` 的项目分布会把它们当两个项目；`stats --json` 的 `library.projects` 里于是同时出现两个只差大小写的键。Node 的 `JSON.parse` 能过，PowerShell 5.1 的 `ConvertFrom-Json` 按大小写不敏感建字典，直接报「字典包含重复的键」——用户按 README 用 `stats --json` 做脚本，第一步就失败。真实库当时是 `dsh-macro-memory 1394` + `dsH-macro-memory 5`，人看到的也是分裂的两行。
+>
+> **二、修法：只在统计口径里合并，项目查询仍按原名。** `lib/macro/list.js:libraryCounts()` 先按 `name.toLowerCase()` 分桶，桶内保留每种原始写法与条数；总数只加一次，避免同一条记忆挂两个变体时被数两遍。桶的规范名按「条数多 → 小写字母多 → 字典序」选，保证 `dsh-macro-memory` 这种日常写法优先；其余写法进 `projectAliases`（`{from,to,count}`）。`project` / `search --project` 的精确匹配语义一个字节没改，避免把「大小写写错」静默当成「项目存在」。
+>
+> **三、出口。** 人类可读的 `stats` 在项目分布后多一行：`项目名   大小写合并 1 组：dsH-macro-memory → dsh-macro-memory（5 条）`；`--json` 的 `library.projects` 只剩规范名，新增 `library.projectAliases` 数组，键序按条数固定，重复跑字节稳定。空库返回 `projects: {}`、`projectAliases: []`。
+>
+> **四、判据。** `tools/probe-stats-cli.mjs` 从 **17 条扩到 21 条**：S10 写两条只差大小写的项目，人类回执必须合并成 `dsh-case 2` 且不出现 `DSH-CASE 1`；S10b 必须写出 `DSH-CASE → dsh-case（1 条）`；S10c JSON 的键做 lower-case 后不得撞键；S10d 规范名、合并计数与 `projectAliases` 三者对得上。全量账本 **134 支 / 6,548 断言**（0.53.5 时是 134 支 / 6,544 条）。
+>
+> **五、影响面。** 只动 `libraryCounts()` 的项目聚合、`cmdStats` 的一行人话与 stats 探针；引擎、检索、写入、整理、星图、项目查询、schema 都没改，没有迁移，没有新依赖。`stats --json` 的消费者若原本依赖两个大小写键，现在只会看到规范键与 `projectAliases`——这是有意的修正；项目查询仍按原名，大小写写错不会被悄悄合并。
+
 > **0.53.5 里程碑** · 读不到，就不该退 0
 >
 > **一、病在「人看见了错误，脚本却看见成功」。** `macro-memory read <id>` 找不到时正文已经说「这个工作区里一条都没有」，退出码却仍是 **0**；`project <名字>` 名字一条都对不上时同样退 0。终端里人能读懂，脚本只能看退出码——于是「id 写错」被当成「读到了」，「项目名写错」被当成「项目是空的」。0.53.1 已经把 `update` / `forget` 的零写入绑成退 2，读路径的合同却漏在外面。

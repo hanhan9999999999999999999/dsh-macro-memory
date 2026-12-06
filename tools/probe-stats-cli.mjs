@@ -147,6 +147,21 @@ try {
     const r = run(ctx, ['stats', '--no-nebula'])
     ok('S9 trust 之后没有库文件：stats 退 0 并给 0 条', t.text.includes('已信任') && r.code === 0 && r.text.includes('条数     0 条'), `code=${r.code} ${r.text.slice(0, 160)}`)
   }
+
+  // ── S10 项目名仅大小写不同：统计合并成一项，JSON 不撞键 ───────────────────
+  {
+    const ctx = sandbox('stats-case')
+    seed(ctx, '大小写统计样本甲：项目名全小写，用来核对合并口径', 'dsh-case')
+    seed(ctx, '大小写统计样本乙：项目名全大写，用来核对别名账', 'DSH-CASE')
+    const r = run(ctx, ['stats', '--no-nebula'])
+    ok('S10 大小写变体合并为一项且计数 2', r.text.includes('dsh-case 2') && !r.text.includes('DSH-CASE 1'), r.text.slice(0, 260))
+    ok('S10b 明确写出合并来源', r.text.includes('大小写合并 1 组：DSH-CASE → dsh-case（1 条）'), r.text.slice(0, 320))
+
+    const { body: j, code } = jsonOf(ctx, ['stats', '--json', '--no-nebula'])
+    const keys = Object.keys(j.library?.projects ?? {})
+    ok('S10c --json 的项目键不再有大小写撞键', code === 0 && new Set(keys.map((one) => one.toLowerCase())).size === keys.length, keys.join(','))
+    ok('S10d --json 保留合并计数与别名账', keys.length === 1 && keys[0] === 'dsh-case' && j.library.projects['dsh-case'] === 2 && j.library.projectAliases?.[0]?.from === 'DSH-CASE' && j.library.projectAliases?.[0]?.count === 1, JSON.stringify(j.library?.projectAliases))
+  }
 } finally {
   for (const d of made) rmSync(d, { recursive: true, force: true })
 }
