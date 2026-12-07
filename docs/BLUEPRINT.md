@@ -71,6 +71,7 @@ memory_tree(child_id PRIMARY KEY, parent_id, blueprint_id, created_at)
 | `POST /blueprint/node?action=delete` | 删除节点，子节点上提 |
 | `GET /blueprint/candidates?id=&q=&limit=` | 在工作区记忆库里按标题/正文搜已有记忆，给「收编」用 |
 | `POST /blueprint/adopt` | 收编 `{blueprintId, memoryId, parentId?, dirName?}`，返回新节点 |
+| `POST /blueprint/duplicate` | 复制整张蓝图 `{id, title?}`：新 id、节点全带上、借来的节点在副本里落成普通草稿 |
 | `POST /blueprint/publish` | 发布，随后强制重建一次星图 |
 
 错误沿用 `http.js` 外层的 `err.status`：400 参数不对、404 找不到。
@@ -84,6 +85,7 @@ memory_tree(child_id PRIMARY KEY, parent_id, blueprint_id, created_at)
 - 检查器：父节点（下拉，不能选自己和自己的子孙）、标题、层级、重要性（1–4，带「采用建议」）、项目、project 子类、topic 目标句、同层顺序（↑ 上移 / ↓ 下移，键盘 Alt+↑/↓）、关键词、正文、保存/加子节点/删除。换父节点只发 `{id, parentId}`，正文原样保留。
 - 自动保存：输入停 700ms 就落草稿，检查器底部显示「已自动保存 hh:mm:ss」；切节点、切蓝图、发布前都会先把未到点的那次改动立刻发出去。正文为空时不自动保存（服务端会拒），只提示「正文还空着」。
 - 发布前弹确认，发布后刷新列表与详情，提示「已发布 N 条（新 X / 更 Y）」；蓝图信息栏底部列最近 5 次发布（时间 · 写几条 · 新几条 / 更几条）。
+- 复制：信息栏里的「复制这张蓝图」把整张图连层级带顺序复制成一张新草稿（标题自动加「（副本）」）。借来的节点在副本里落成普通草稿——两张图发布时不会去抢同一条记忆的树边。
 - 收编：信息栏里的「从记忆库收编」输入框回车即搜（标题/正文，最多 8 条），点结果就挂到当前选中节点下面（没选就放根层）。借来的节点在检查器里只读正文（只留「加子节点 / 从蓝图里移除」），画布上左上角挂一枚粉色「借用」徽标，和「已发布」区分开。
 
 ## 7. 已经接上的联动

@@ -233,6 +233,7 @@ function renderMeta() {
       ${state.workspaces.map((w) => `<option value="${esc(w.path)}"${state.bp.workspace === w.path ? ' selected' : ''}>${esc(w.title)} · ${w.nodes} 条</option>`).join('')}
     </select></div>
     <div class="meta">${state.bp.status === 'published' ? '已发布' : '草稿'} · ${state.nodes.length} 个节点</div>
+    <div class="row"><button class="btn" id="btnDup">复制这张蓝图</button></div>
     <div class="hint">把节点拖到另一个节点上就能换父；拖到空白处松手，位置不变。</div>
     <div class="field" style="margin-top:10px"><label>从记忆库收编</label><input type="text" id="adoptQ" placeholder="搜标题或正文，回车" /></div>
     <div id="adoptList"></div>
@@ -246,6 +247,8 @@ function renderMeta() {
       }
     })
   }
+  const dup = $('btnDup')
+  if (dup) dup.addEventListener('click', () => void duplicateCurrent())
   void loadPublishes()
 }
 
@@ -678,6 +681,27 @@ async function refreshList() {
   state.levels = data.levels
   renderList()
   if (state.bp) renderMeta()
+}
+
+/** 复制当前这张：节点、层级、顺序都带走；借来的节点在副本里落成普通草稿。 */
+async function duplicateCurrent() {
+  if (!state.bp) return
+  const btn = $('btnDup')
+  if (btn) btn.disabled = true
+  try {
+    await flushAutoSave()
+    const data = await api('/blueprint/duplicate', { method: 'POST', body: { id: state.bp.id } })
+    await refreshList()
+    await loadBlueprint(data.blueprint.id)
+    const url = new URL(location.href)
+    url.searchParams.set('id', data.blueprint.id)
+    history.replaceState(null, '', url)
+    toast(`复制好了：${data.blueprint.title}`)
+  } catch (err) {
+    toast(String(err.message || err), true)
+  } finally {
+    if (btn) btn.disabled = false
+  }
 }
 
 async function createBlueprint() {

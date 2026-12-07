@@ -166,6 +166,15 @@ try {
     assert.ok(detail.nodes.every((n) => n.memoryId))
   })
 
+  const dup = await call('/blueprint/duplicate', { method: 'POST', body: { id: bpId } })
+  ok('复制一张：副本是草稿，节点带过来但不带记忆引用', () => {
+    assert.match(dup.blueprint.title, /副本/)
+    assert.equal(dup.blueprint.status, 'draft')
+    assert.equal(dup.nodes.length, 2)
+    assert.ok(dup.nodes.every((n) => !n.memoryId && !n.adopted))
+    assert.ok(dup.nodes.some((n) => n.parentId), '副本内部父子关系要保留')
+  })
+
   const hist = await call('/blueprint/publishes?id=' + encodeURIComponent(bpId))
   ok('发布历史经 HTTP 读得出来', () => {
     assert.equal(hist.publishes.length, 1, '应当有一条发布记录')

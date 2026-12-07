@@ -180,6 +180,52 @@ export function getBlueprint(id) {
   }
 }
 
+export function duplicateBlueprint(id, input = {}) {
+  const db = openStore()
+  const src = getBlueprint(id)
+  const title = text(input.title, MAX_TITLE) || `${src.blueprint.title}（副本）`
+  const copyId = newId()
+  const ts = now()
+  const idMap = new Map()
+  for (const n of src.nodes) idMap.set(n.id, newId(ts + idMap.size))
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    db.prepare(
+      'INSERT INTO blueprints (id, title, project, workspace, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    ).run(copyId, title, src.blueprint.project, src.blueprint.workspace, 'draft', ts, ts)
+    const ins = db.prepare(
+      `INSERT INTO blueprint_nodes (id, blueprint_id, parent_id, ord, title, content, level, importance,
+       keywords, project, subcategory, goal, adopt, memory_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)`,
+    )
+    for (const n of src.nodes) {
+      // 副本是草稿：借来的节点在这里落成普通节点，发布时不会去动原记忆的树边
+      ins.run(
+        idMap.get(n.id),
+        copyId,
+        n.parentId ? idMap.get(n.parentId) ?? null : null,
+        n.ord,
+        n.title,
+        n.content,
+        n.level,
+        n.importance,
+        JSON.stringify(n.keywords || []),
+        n.project ?? null,
+        n.subcategory ?? null,
+        n.goal ?? null,
+        ts,
+        ts,
+      )
+    }
+    db.prepare('UPDATE blueprints SET updated_at = ? WHERE id = ?').run(ts, copyId)
+    db.exec('COMMIT')
+  } catch (err) {
+    db.exec('ROLLBACK')
+    throw err
+  }
+  return getBlueprint(copyId)
+}
+
 export function upsertNode(blueprintId, input = {}) {
   const db = openStore()
   const bp = db.prepare('SELECT * FROM blueprints WHERE id = ?').get(String(blueprintId))

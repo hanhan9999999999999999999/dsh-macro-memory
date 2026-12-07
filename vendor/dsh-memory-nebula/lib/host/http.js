@@ -1061,6 +1061,14 @@ export function registerRoutes(webServer, nebula, log = () => {}, info = {}) {
         return sendJson(req, res, 200, { ok: true, ...blueprint.upsertNode(body.blueprintId, body) })
       }
 
+      if (method === 'POST' && route === '/blueprint/duplicate') {
+        if (demoReq) return sendJson(req, res, 400, { error: '示例模式是只读的' })
+        const body = await jsonBody(req, res)
+        if (!body) return
+        if (!body.id) return sendJson(req, res, 400, { error: '需要 id' })
+        return sendJson(req, res, 200, { ok: true, ...blueprint.duplicateBlueprint(body.id, body) })
+      }
+
       if (method === 'POST' && route === '/blueprint/reorder') {
         if (demoReq) return sendJson(req, res, 400, { error: '示例模式是只读的' })
         const body = await jsonBody(req, res)

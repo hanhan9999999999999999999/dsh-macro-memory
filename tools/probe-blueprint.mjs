@@ -300,6 +300,25 @@ ok('拒绝把节点挂到自己的子孙下面', () => {
   assert.throws(() => blueprint.upsertNode(bpId, { id: borrowed.id, parentId: kid.id }), /子孙/)
 })
 
+ok('复制整张蓝图：节点全带上，借来的在副本里落成草稿', () => {
+  const srcId = blueprint.createBlueprint({ title: '复制源', project: '演示', workspace: ws }).blueprint.id
+  const root = blueprint.upsertNode(srcId, { title: '根', content: '根正文。', level: 'topic' }).nodes.find((n) => n.title === '根')
+  blueprint.upsertNode(srcId, { parentId: root.id, title: '枝', content: '枝正文。', level: 'fact' })
+  blueprint.adoptNode(srcId, { memoryId: 'borrowed-1', parentId: root.id })
+  const copy = blueprint.duplicateBlueprint(srcId)
+  assert.match(copy.blueprint.title, /副本/, '副本标题应当带「副本」')
+  assert.equal(copy.blueprint.project, '演示', '项目要跟着走')
+  assert.equal(copy.nodes.length, 3, '三个节点都要复制')
+  assert.ok(copy.nodes.every((n) => !n.adopted && !n.memoryId), '借来的节点在副本里应当是普通草稿')
+  const copyRoot = copy.nodes.find((n) => n.title === '根')
+  const copyKid = copy.nodes.find((n) => n.title === '枝')
+  assert.notEqual(copyRoot.id, root.id, '副本节点要有新 id')
+  assert.equal(copyKid.parentId, copyRoot.id, '副本内部父子关系要重映射到新 id')
+  assert.equal(blueprint.getBlueprint(srcId).nodes.length, 3, '原蓝图不动')
+  blueprint.deleteBlueprint(copy.blueprint.id)
+  blueprint.deleteBlueprint(srcId)
+})
+
 ok('同层上移/下移：整层重排，越界只提示', () => {
   const fresh = blueprint.createBlueprint({ title: '排序样例', workspace: ws }).blueprint.id
   blueprint.upsertNode(fresh, { title: 'A', content: 'a', level: 'fact' })

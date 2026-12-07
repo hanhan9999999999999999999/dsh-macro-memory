@@ -178,6 +178,9 @@ check('只在可写的星图上给「挂进蓝图」入口（快照 / 示例不�
 check('先读蓝图列表，再按 id 收编（memoryId 必须是当前这条）', /\/blueprint\/blueprints/.test(appSrc) && /\/blueprint\/adopt[\s\S]{0,300}memoryId: n\.id/.test(appSrc))
 check('收编完给一条去蓝图页的路（不是死路）', /API\.base \+ '\/blueprint\.html/.test(appSrc))
 
+// 复制蓝图：按钮在信息栏，点下去走 /blueprint/duplicate 并把地址换成副本。
+check('复制这张蓝图：按钮 + 调 /blueprint/duplicate + 地址换成副本', /id="btnDup"/.test(bpSrc) && /\/blueprint\/duplicate/.test(bpSrc) && /searchParams\.set\('id',[\s\S]{0,200}history\.replaceState/.test(bpSrc))
+
 // 「去蓝图页」不是回到第一张：链接带 id，页面按 id 直达。
 check('蓝图深链：链接带 id，页面按 ?id= 打开那一张', /blueprint\.html\?id=/.test(appSrc) && /new URLSearchParams\(location\.search\)\.get\('id'\)/.test(bpSrc) && /state\.list\.find\(\(b\) => b\.id === want\)/.test(bpSrc))
 
