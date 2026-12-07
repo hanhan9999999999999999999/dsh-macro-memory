@@ -188,6 +188,9 @@ check('导入 JSON：读文件 → POST /blueprint/import → 打开新图', /id
 // 发布预览：按钮 + GET /blueprint/preview + 把拦路原因写出来
 check('发布预览：按钮 + GET /blueprint/preview + 显示会新建/更新的条数', /id="btnPreview"/.test(bpSrc) && /\/blueprint\/preview\?id=/.test(bpSrc) && /data\.blockers/.test(bpSrc))
 
+// 列表里删草稿：✕ 按钮 + 确认 + POST /blueprint?action=delete
+check('列表里删草稿：✕ 按钮 + action=delete + 删完打开下一张', /data-del=/.test(bpSrc) && /action=delete/.test(bpSrc) && /removeBlueprint/.test(bpSrc))
+
 // 「去蓝图页」不是回到第一张：链接带 id，页面按 id 直达。
 check('蓝图深链：链接带 id，页面按 ?id= 打开那一张', /blueprint\.html\?id=/.test(appSrc) && /new URLSearchParams\(location\.search\)\.get\('id'\)/.test(bpSrc) && /state\.list\.find\(\(b\) => b\.id === want\)/.test(bpSrc))
 

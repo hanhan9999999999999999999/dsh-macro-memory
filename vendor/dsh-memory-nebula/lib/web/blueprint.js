@@ -79,13 +79,21 @@ function renderList() {
   box.innerHTML = state.list
     .map(
       (b) => `<button class="item${state.bp && state.bp.id === b.id ? ' active' : ''}" data-id="${esc(b.id)}">
+        <span class="x" data-del="${esc(b.id)}" title="删除这张草稿">✕</span>
         <span class="t">${esc(b.title)}</span>
-        <span class="m"><span>${b.nodeCount} 个节点</span><span class="pill${b.status === 'published' ? ' pub' : ''}">${b.status === 'published' ? '已发布' : '草稿'}</span></span>
+        <span class="m"><span>${b.nodeCount} 个节点</span>${b.project ? `<span>${esc(b.project)}</span>` : ''}<span class="pill${b.status === 'published' ? ' pub' : ''}">${b.status === 'published' ? '已发布' : '草稿'}</span></span>
       </button>`,
     )
     .join('')
   for (const el of box.querySelectorAll('.item')) {
     el.addEventListener('click', () => loadBlueprint(el.dataset.id))
+    const x = el.querySelector('.x')
+    if (x) {
+      x.addEventListener('click', (e) => {
+        e.stopPropagation()
+        void removeBlueprint(el.dataset.id)
+      })
+    }
   }
 }
 
@@ -778,6 +786,31 @@ async function duplicateCurrent() {
     toast(String(err.message || err), true)
   } finally {
     if (btn) btn.disabled = false
+  }
+}
+
+/** 删一张草稿：只删草稿与节点，已经发布出去的记忆一条都不动。 */
+async function removeBlueprint(id) {
+  const item = state.list.find((b) => b.id === id)
+  if (!item) return
+  if (!confirm(`删除「${item.title}」？\n只删这张草稿；已经发布出去的记忆一条都不会动。`)) return
+  try {
+    await api('/blueprint?action=delete&id=' + encodeURIComponent(id), { method: 'POST', body: { id } })
+    const wasCurrent = state.bp && state.bp.id === id
+    await refreshList()
+    if (wasCurrent) {
+      state.bp = null
+      state.nodes = []
+      state.selected = null
+      state.find = { q: '', hits: [], idx: -1 }
+      renderTree()
+      renderInspector()
+      renderMeta()
+      if (state.list[0]) await loadBlueprint(state.list[0].id)
+    }
+    toast('已删除草稿')
+  } catch (err) {
+    toast(String(err.message || err), true)
   }
 }
 
