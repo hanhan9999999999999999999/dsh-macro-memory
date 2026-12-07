@@ -575,9 +575,12 @@ export function adoptNode(blueprintId, input = {}) {
   if (!existsSync(dbPath)) throw bad(`工作区里没有记忆库：${dbPath}`, 409)
   const found = readMemoryAt(dbPath, memoryId)
   if (!found) throw bad('记忆库里找不到这条记忆', 404)
-  const dup = db.prepare('SELECT id FROM blueprint_nodes WHERE blueprint_id = ? AND memory_id = ? AND adopt = 1').get(String(blueprintId), memoryId)
-  if (dup) throw bad('这条记忆已经在这张蓝图里了', 409)
   const parentId = input.parentId === undefined || input.parentId === null || input.parentId === '' ? null : String(input.parentId)
+  // 同一条记忆可以挂在两个不同的父下面（多父）；重复挂在同一个父下没有意义。
+  const dup = db
+    .prepare("SELECT id FROM blueprint_nodes WHERE blueprint_id = ? AND memory_id = ? AND adopt = 1 AND COALESCE(parent_id, '') = COALESCE(?, '')")
+    .get(String(blueprintId), memoryId, parentId)
+  if (dup) throw bad('这条记忆已经在这个位置上了', 409)
   if (parentId) {
     const parent = db.prepare('SELECT blueprint_id FROM blueprint_nodes WHERE id = ?').get(parentId)
     if (!parent || String(parent.blueprint_id) !== String(blueprintId)) throw bad('父节点不属于这张蓝图')
@@ -680,6 +683,55 @@ export function previewPublish(blueprintId, opts = {}) {
 }
 
 /**
+ * [blueprint 0.2.0] 树边表：一条记忆可以挂多个位置。
+ *
+ * 0.54.4 之前 `memory_tree.child_id` 是主键——一条记忆只能有一个父。
+ * 那等于把「多父」判成脏数据，可人造记忆里「这条约束同时属于两枝」是正常结构。
+ * 现在主键换成 (child_id, parent_id, blueprint_id)：
+ *  - 同一张图里，同一条记忆可以挂在两个不同的父下面；
+ *  - 两张图可以各挂各的，互不覆盖；
+ *  - 根节点用空串当父端，SQLite 的复合主键里 NULL 不参与去重，空串才安全。
+ *
+ * 老库在这里一次性迁移：新建表、按 COALESCE 搬行、换名、补索引。
+ * 迁移在发布事务之前自己开一个事务；中途失败回滚，老表原样留着。
+ */
+const MEMORY_TREE_DDL = `CREATE TABLE memory_tree (
+  child_id TEXT NOT NULL,
+  parent_id TEXT NOT NULL DEFAULT '',
+  blueprint_id TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (child_id, parent_id, blueprint_id)
+)`
+
+function ensureMemoryTree(target) {
+  const row = target.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'memory_tree'").get()
+  if (!row) {
+    target.exec(MEMORY_TREE_DDL)
+    target.exec('CREATE INDEX IF NOT EXISTS idx_memory_tree_parent ON memory_tree(parent_id)')
+    return
+  }
+  const sql = String(row.sql || '')
+  if (/PRIMARY\s+KEY\s*\(\s*child_id\s*,\s*parent_id/i.test(sql)) return
+  target.exec('BEGIN IMMEDIATE')
+  try {
+    target.exec(MEMORY_TREE_DDL.replace('CREATE TABLE memory_tree', 'CREATE TABLE memory_tree_next'))
+    target.exec(`INSERT INTO memory_tree_next (child_id, parent_id, blueprint_id, created_at)
+      SELECT child_id, COALESCE(parent_id, ''), COALESCE(blueprint_id, ''), created_at FROM memory_tree`)
+    target.exec('DROP TABLE memory_tree')
+    target.exec('ALTER TABLE memory_tree_next RENAME TO memory_tree')
+    target.exec('CREATE INDEX IF NOT EXISTS idx_memory_tree_parent ON memory_tree(parent_id)')
+    target.exec('COMMIT')
+  } catch (err) {
+    try {
+      target.exec('ROLLBACK')
+    } catch {
+      /* 事务没开成时回滚也会抛，忽略 */
+    }
+    throw err
+  }
+}
+
+/**
  * 发布：把草稿节点写成真实记忆。
  * @param {string} blueprintId
  * @param {{dirName?: string}} [opts]
@@ -706,15 +758,12 @@ export function publishBlueprint(blueprintId, opts = {}) {
   try {
     target.exec('PRAGMA busy_timeout = 5000')
     target.exec('PRAGMA journal_mode = WAL')
-    target.exec(`CREATE TABLE IF NOT EXISTS memory_tree (
-      child_id TEXT PRIMARY KEY,
-      parent_id TEXT,
-      blueprint_id TEXT,
-      created_at INTEGER NOT NULL
-    )`)
-    target.exec('CREATE INDEX IF NOT EXISTS idx_memory_tree_parent ON memory_tree(parent_id)')
+    ensureMemoryTree(target)
 
     target.exec('BEGIN IMMEDIATE')
+    // 这张图对树边的所有权是整批的：重发时先把本图上次留下的边清掉，
+    // 再按当前草稿重建。节点被删、被换父，旧边都不会变成孤儿。
+    target.prepare('DELETE FROM memory_tree WHERE blueprint_id = ?').run(String(blueprintId))
     const ts = now()
     const memoryIdOf = new Map()
     for (const { node } of orderNodes(nodes)) {
@@ -734,8 +783,8 @@ export function publishBlueprint(blueprintId, opts = {}) {
         memoryIdOf.set(node.id, existingId)
         const parentMemory = node.parentId ? memoryIdOf.get(node.parentId) : null
         target
-          .prepare('INSERT INTO memory_tree (child_id, parent_id, blueprint_id, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(child_id) DO UPDATE SET parent_id = excluded.parent_id')
-          .run(existingId, parentMemory ?? null, String(blueprintId), ts)
+          .prepare('INSERT INTO memory_tree (child_id, parent_id, blueprint_id, created_at) VALUES (?, ?, ?, ?)')
+          .run(existingId, parentMemory ?? '', String(blueprintId), ts)
         written.push({ nodeId: node.id, memoryId: existingId, level, adopted: true })
         continue
       }
@@ -783,8 +832,8 @@ export function publishBlueprint(blueprintId, opts = {}) {
       memoryIdOf.set(node.id, id)
       const parentMemory = node.parentId ? memoryIdOf.get(node.parentId) : null
       target
-        .prepare('INSERT INTO memory_tree (child_id, parent_id, blueprint_id, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(child_id) DO UPDATE SET parent_id = excluded.parent_id')
-        .run(id, parentMemory ?? null, String(blueprintId), ts)
+        .prepare('INSERT INTO memory_tree (child_id, parent_id, blueprint_id, created_at) VALUES (?, ?, ?, ?)')
+        .run(id, parentMemory ?? '', String(blueprintId), ts)
       written.push({ nodeId: node.id, memoryId: id, level })
       db.prepare('UPDATE blueprint_nodes SET memory_id = ? WHERE id = ?').run(id, node.id)
     }
@@ -852,8 +901,8 @@ export function publishedTree(workspace, dirName = '.dsh-meow') {
     return {
       edges: rows.map((r) => ({
         child: String(r.child_id),
-        parent: r.parent_id == null ? null : String(r.parent_id),
-        blueprint: r.blueprint_id == null ? null : String(r.blueprint_id),
+        parent: r.parent_id ? String(r.parent_id) : null,
+        blueprint: r.blueprint_id ? String(r.blueprint_id) : null,
       })),
     }
   } finally {

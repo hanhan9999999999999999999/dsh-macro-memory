@@ -833,6 +833,7 @@ export class Nebula extends EventEmitter {
       // 蓝图父子边：蓝图把记忆 id 写进 memory_tree，这里翻成节点 id 交给建图。
       // 只在演示之外读；读不出来（老库没有这张表）就当没有树。
       const tree = []
+      const treePairs = new Set()
       if (!this.demo) {
         const byWs = new Map()
         for (const s of this.stores) byWs.set(s.key, new Map())
@@ -852,7 +853,14 @@ export class Nebula extends EventEmitter {
             if (!e.parent) continue
             const a = bucket?.get(e.parent)
             const b = bucket?.get(e.child)
-            if (a && b) tree.push({ a, b, note: '蓝图' })
+            if (a && b) {
+              // 多父之后同一条记忆可能从两张图得到同一条边（父、子都相同）；
+              // 图里只画一次，别让叠边把度数算重。
+              const pair = a < b ? `${a}\u0000${b}` : `${b}\u0000${a}`
+              if (treePairs.has(pair)) continue
+              treePairs.add(pair)
+              tree.push({ a, b, note: '蓝图' })
+            }
           }
         }
       }

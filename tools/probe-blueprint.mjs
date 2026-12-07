@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
-import { treeNote } from '../lib/macro/tree.js'
+import { treeNote, treeOf } from '../lib/macro/tree.js'
 // 仓内路径只有一个出处：临时库建在系统 temp，被测引擎从 _root.mjs 拼。
 import { at } from './_root.mjs'
 
@@ -170,7 +170,7 @@ ok('发布两条真实记忆行', () => {
 ok('树边指向真实记忆行', () => {
   const db = new DatabaseSync(dbFile, { readOnly: true })
   try {
-    const edge = db.prepare('SELECT child_id, parent_id FROM memory_tree WHERE parent_id IS NOT NULL').get()
+    const edge = db.prepare("SELECT child_id, parent_id FROM memory_tree WHERE parent_id <> ''").get()
     assert.ok(edge, '应当写出一条树边')
     const childRow = db.prepare('SELECT id FROM fact').get()
     assert.equal(edge.child_id, childRow.id, '树边子端应当是 fact 行')
@@ -281,7 +281,7 @@ ok('收编已有记忆：正文不被发布改写', () => {
     check.close()
   }
   assert.throws(() => blueprint.upsertNode(bpId, { id: borrowed.id, content: '想偷改' }), /借来的节点/)
-  assert.throws(() => blueprint.adoptNode(bpId, { memoryId: 'borrowed-1' }), /已经在这张蓝图里/)
+  assert.throws(() => blueprint.adoptNode(bpId, { memoryId: 'borrowed-1' }), /已经在这个位置上/)
 })
 
 ok('换父节点：借来的节点也能挪位置', () => {
@@ -340,6 +340,68 @@ ok('导出再导入：结构、层级、顺序都还在，id 全换新', () => {
   assert.equal(a.goal, '把事做成')
   blueprint.deleteBlueprint(copy.blueprint.id)
   blueprint.deleteBlueprint(srcId)
+})
+
+ok('多父：一条记忆可以同时挂在两张图的父下面', () => {
+  const second = blueprint.createBlueprint({ title: '第二张图', project: 'demo', workspace: ws }).blueprint.id
+  const a = blueprint.upsertNode(second, { title: '第二张的根 A', content: 'A 枝。', level: 'fact' }).nodes.find((n) => n.title === '第二张的根 A')
+  const b = blueprint.upsertNode(second, { title: '第二张的根 B', content: 'B 枝。', level: 'fact' }).nodes.find((n) => n.title === '第二张的根 B')
+  const onA = blueprint.adoptNode(second, { memoryId: 'borrowed-1', parentId: a.id }).nodes.find((n) => n.memoryId === 'borrowed-1' && n.parentId === a.id)
+  const onB = blueprint.adoptNode(second, { memoryId: 'borrowed-1', parentId: b.id }).nodes.find((n) => n.memoryId === 'borrowed-1' && n.parentId === b.id)
+  blueprint.publishBlueprint(second)
+  const memA = blueprint.getBlueprint(second).nodes.find((n) => n.id === a.id).memoryId
+  const memB = blueprint.getBlueprint(second).nodes.find((n) => n.id === b.id).memoryId
+  const parentsOf = () => {
+    const db = new DatabaseSync(dbFile, { readOnly: true })
+    try {
+      return db.prepare('SELECT parent_id FROM memory_tree WHERE child_id = ?').all('borrowed-1').map((r) => String(r.parent_id ?? ''))
+    } finally {
+      db.close()
+    }
+  }
+  assert.equal(parentsOf().length, 3, '第一张图的根边 + 第二张图的两个父各一条')
+  const tree = treeOf({ workspace: ws, id: 'borrowed-1' })
+  assert.equal(tree.parents.length, 2, 'treeOf 应当读出两个父')
+  assert.equal(tree.depth, 1, '多父取离根最近的高度')
+  assert.ok(treeNote({ workspace: ws, id: 'borrowed-1' }).includes('2 个位置'), '回执要说清有几个位置')
+  const c = blueprint.upsertNode(second, { title: '第二张的根 C', content: 'C 枝。', level: 'fact' }).nodes.find((n) => n.title === '第二张的根 C')
+  blueprint.upsertNode(second, { id: onA.id, parentId: c.id })
+  blueprint.publishBlueprint(second)
+  const memC = blueprint.getBlueprint(second).nodes.find((n) => n.id === c.id).memoryId
+  const afterMove = parentsOf()
+  assert.equal(afterMove.length, 3, '换父不该多出边')
+  assert.ok(!afterMove.includes(memA), '旧父边应当随重发消失')
+  assert.ok(afterMove.includes(memB) && afterMove.includes(memC), '两个新父边都应当在')
+  blueprint.deleteNode(second, onB.id)
+  blueprint.publishBlueprint(second)
+  assert.equal(parentsOf().length, 2, '删掉副本位置后只剩第一张图的根边与 C 枝')
+  assert.equal(treeOf({ workspace: ws, id: 'borrowed-1' }).parents.length, 1)
+})
+
+ok('老库的 memory_tree 会就地迁成多父主键', () => {
+  const w = new DatabaseSync(dbFile)
+  try {
+    w.exec('DROP TABLE memory_tree')
+    w.exec(`CREATE TABLE memory_tree (
+      child_id TEXT PRIMARY KEY,
+      parent_id TEXT,
+      blueprint_id TEXT,
+      created_at INTEGER NOT NULL
+    )`)
+    w.prepare('INSERT INTO memory_tree (child_id, parent_id, blueprint_id, created_at) VALUES (?, ?, ?, ?)').run('borrowed-1', null, 'legacy-graph', 1)
+  } finally {
+    w.close()
+  }
+  blueprint.publishBlueprint(bpId)
+  const check = new DatabaseSync(dbFile, { readOnly: true })
+  try {
+    const sql = check.prepare("SELECT sql FROM sqlite_master WHERE name = 'memory_tree'").get().sql
+    assert.match(sql, /PRIMARY KEY \(child_id, parent_id, blueprint_id\)/, '迁移后主键应当是多父形态')
+    const row = check.prepare("SELECT parent_id FROM memory_tree WHERE blueprint_id = 'legacy-graph'").get()
+    assert.equal(row.parent_id, '', '老行里的 NULL 父端迁成空串')
+  } finally {
+    check.close()
+  }
 })
 
 ok('发布预演：说清会新建/更新/挂位置，没工作区就拦住，且不改状态', () => {

@@ -140,7 +140,7 @@ try {
     const raw = new DatabaseSync(join(WS, '.dsh-meow', 'memory.db'), { readOnly: true })
     try {
       assert.equal(raw.prepare('SELECT COUNT(*) AS n FROM fact').get().n, 2)
-      const edge = raw.prepare('SELECT child_id, parent_id FROM memory_tree WHERE parent_id IS NOT NULL').get()
+      const edge = raw.prepare("SELECT child_id, parent_id FROM memory_tree WHERE parent_id <> ''").get()
       assert.ok(edge, '应当有树边')
     } finally {
       raw.close()

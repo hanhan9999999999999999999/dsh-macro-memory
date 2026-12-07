@@ -3,7 +3,7 @@
 > 本文件由 `node tools/skeleton.mjs` 从源码扫描生成，**不要手改**。
 > 校验：`node tools/skeleton.mjs --check`（代码与文档不同步时 exit 1）。
 
-- 包名 / 版本：`dsh-macro-memory` @ `0.54.4`
+- 包名 / 版本：`dsh-macro-memory` @ `0.55.0`
 - 入口：`lib/index.js`
 - 规模：lib 79 个 JS 文件 · vendor 45 个 · docs 39 份 · 探针 130 支
 
@@ -23,12 +23,12 @@
 | `lib` | 2 | 283.5 KB |
 | `lib/core` | 15 | 130.0 KB |
 | `lib/dense` | 1 | 5.5 KB |
-| `lib/macro` | 53 | 865.8 KB |
+| `lib/macro` | 53 | 867.0 KB |
 | `lib/mcp` | 2 | 13.1 KB |
 | `lib/rerank` | 4 | 49.5 KB |
 | `lib/ui` | 2 | 26.4 KB |
 | `vendor/cosmokit` | 1 | 16.8 KB |
-| `vendor/dsh-memory-nebula` | 40 | 1072.5 KB |
+| `vendor/dsh-memory-nebula` | 40 | 1075.0 KB |
 | `vendor/meow-memory` | 2 | 1109.7 KB |
 | `vendor/schemastery` | 2 | 45.9 KB |
 
@@ -94,7 +94,7 @@
 | `lib/macro/tokencost.js` | 4.5 | `COST_SHOW_MIN:22` `COST_HINT_MIN:25` `BUDGET_MIN:28` `estTokens:31` `fmtTokens:39` `budgetOf:54` `costSentence:75` `readCostTail:84` |
 | `lib/macro/tools.js` | 4.7 | `createUnifiedTools:70` `createAliasTools:89` |
 | `lib/macro/topicpages.js` | 12.5 | `TOPIC_MIN_SHARED_KEYWORDS:29` `TOPIC_MIN_MEMBERS:30` `TOPIC_MIN_GRAPH_LINKS:31` `TOPIC_PAGE_MEMBER_MAX:40` `TOPIC_TITLE_MAX:42` `TOPIC_SUMMARY_MAX:44` `topicPagesMode:47` `keywordsOf:62` `topicRowsOf:93` `sharedKeywords:116` `buildTopicPages:139` `pageBytesOf:243` `coveredBytesOf:253` `inflateRatioOf:266` `topicNavOf:276` |
-| `lib/macro/tree.js` | 5.5 | `treeOf:48` `treeNote:103` |
+| `lib/macro/tree.js` | 6.7 | `treeOf:48` `treeNote:127` |
 | `lib/macro/visibility.js` | 4.5 | `ownerStoreFor:57` `recordOwnerFor:74` `touchOwnerFor:93` `visibilityFor:109` `withVisibility:131` |
 | `lib/macro/vocab.js` | 10.8 | `VOCAB_LEVELS:19` `VOCAB_INDEX_LIMIT:22` `MIN_SUGGEST_SCORE:29` `keywordsOf:42` `cleanTerm:60` `termScore:129` `vocabIndex:163` `suggestTerms:241` `termMissText:267` |
 | `lib/macro/why.js` | 11.0 | `buildWhy:152` |
@@ -185,8 +185,8 @@
 | --- | --- |
 | `docs/ARCHITECTURE.md` | 25.9 |
 | `docs/BENCH-ZH.md` | 19.8 |
-| `docs/BLUEPRINT.md` | 10.9 |
-| `docs/CHANGELOG.md` | 678.8 |
+| `docs/BLUEPRINT.md` | 11.7 |
+| `docs/CHANGELOG.md` | 682.0 |
 | `docs/CLAIMS-MATRIX.md` | 8.1 |
 | `docs/CONTRIBUTING.md` | 7.1 |
 | `docs/DECISIONS.md` | 15.6 |

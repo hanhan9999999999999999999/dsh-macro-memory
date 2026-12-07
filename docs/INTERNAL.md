@@ -20300,3 +20300,17 @@ C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 判据：`tools/probe-blueprint.mjs` **19** 条、`tools/smoke-blueprint.mjs` **13** 条，全量 **6,580**（136 支）。`tools/baselines.json` 里 `verify.mjs` 由 2,036 改成 **2,037**：`MT068` 的期望值一直是「其它支 + 本支实测 + 1」，基线漏记了这一条自己，此前靠 M4 的非严格态掩盖；现在两边严格对账。
 
 教训：sidecar 加字段必须同时处理「老库没有这一列」；发版账本里 `verify.mjs` 自身那条永远要 +1；市场索引的 commit 必须是完整 40 位 sha。
+
+## 0.55.0 · 一条记忆可以有多个父（2026-12-08）
+
+`memory_tree` 从 0.54.0 起是 `child_id` 单列主键：一条记忆只能挂一个父。人造记忆里「这条约束同时属于两枝」「同一份流程既在本项目根、也挂在另一个项目下面」是正常结构，硬塞成一父只能复制正文；两张蓝图收编同一条记忆时，后发布的 `ON CONFLICT(child_id) DO UPDATE` 还会把前一张图的父改掉——谁后发谁赢。
+
+现在主键是 `(child_id, parent_id, blueprint_id)`，根节点的父端用空串（复合主键里 NULL 不参与去重，重复根边会悄悄堆起来）。发布先 `DELETE FROM memory_tree WHERE blueprint_id = ?` 清掉本图上次留下的边，再按草稿重建：节点删了、换父了，旧边不会变孤儿，别的图安排的位置一条不动。`adoptNode()` 的重复检查从「这张图里有没有」改成「这个父下面有没有」，同一条记忆可以收编到两个父。
+
+老库就地迁移：`ensureMemoryTree()` 读 `sqlite_master.sql`，发现还是单列主键就建新表、搬行（父端 `COALESCE(parent_id,'')`）、DROP、RENAME、补 `idx_memory_tree_parent`；迁移自己一个事务，失败回滚、老表原样留着，发布事务在迁移之后才开始。
+
+读侧 `lib/macro/tree.js` 的 `treeOf()` 增 `parents`（去重、按创建时间），`parent` 保留第一个兼容老调用方；层级改成从每个父广度优先上溯，第一次走到没有父的节点就是最短高度，有空串父端直接算第 1 层；`treeNote()` 写「父 A、B（2 个位置）」。星图建图对 `(父,子)` 去重，两张图给出同一条边只画一次，度数不算重。
+
+判据：`tools/probe-blueprint.mjs` **25** 条（23→25：多父/换父/删位置/老库迁移），`tools/smoke-blueprint.mjs` **18** 条，全量 **6,600**（136 支）。文档：README 蓝图段、BLUEPRINT §3.2/§7/§8、CHANGELOG 0.55.0 段。
+
+教训：改主键不能只改建表语句——老库已经存在，`CREATE TABLE IF NOT EXISTS` 会静默跳过，必须读 `sqlite_master.sql` 判形态再迁移；迁移和业务事务要分开，否则回滚会把建表一起带走。

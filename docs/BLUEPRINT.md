@@ -35,10 +35,13 @@ blueprint_nodes(id, blueprint_id, parent_id, ord, title, content, level, importa
 - 新增一张旁表记录树：
 
 ```sql
-memory_tree(child_id PRIMARY KEY, parent_id, blueprint_id, created_at)
+memory_tree(child_id, parent_id, blueprint_id, created_at,
+            PRIMARY KEY (child_id, parent_id, blueprint_id))
 ```
 
-- `child_id` / `parent_id` 是记忆行 id；`parent_id` 为 NULL 表示这棵树的根。
+- `child_id` / `parent_id` 是记忆行 id；`parent_id` 为空串表示这棵树的根（不用 NULL：SQLite 的复合主键里 NULL 不参与去重）。
+- **一条记忆可以挂多个父**：主键带 `parent_id` 与 `blueprint_id`，所以同一张图里可以把同一条记忆收编到两个位置，两张图也可以各挂各的、重发互不覆盖。发布时先删掉本图上次留下的全部树边，再按当前草稿重建；节点被删、被换父，旧边不会留下孤儿。
+- **老库自动迁移**：发布时若发现 `memory_tree` 还是 `child_id` 单列主键（0.54.4 及更早），会在发布事务之前新建表、按 `COALESCE(parent_id,'')` / `COALESCE(blueprint_id,'')` 搬行、换名、补索引；中途失败回滚，老表原样保留。
 - 这张表不改变 meow 任何现有行为：七层表没加列，meow 的读路径不看它，删掉它也不影响召回。
 
 ## 4. 发布语义
@@ -96,7 +99,7 @@ memory_tree(child_id PRIMARY KEY, parent_id, blueprint_id, created_at)
 
 ## 7. 已经接上的联动
 
-1. **AI 读得到树**：`lib/macro/tree.js` 的 `treeNote()` 在 `memory_read` 的回执里补一行「蓝图树：第 N 层；父 …；子 N 条：…」。它直接读工作区库的 `memory_tree`，没有树边就一个字都不加；发布后的节点仍是普通记忆，`memory_update` 照常改正文。
+1. **AI 读得到树**：`lib/macro/tree.js` 的 `treeNote()` 在 `memory_read` 的回执里补一行「蓝图树：第 N 层；父 …（2 个位置）；子 N 条：…」。它直接读工作区库的 `memory_tree`，没有树边就一个字都不加；多父时列出前三个位置、取离根最近的高度。发布后的节点仍是普通记忆，`memory_update` 照常改正文。
 2. **星图里画树边**：nebula 建图时读 `publishedTree()`，把父子边以 `type: 'tree'` 合进图；剪枝阶段与手工边同级保留，颜色 `#ff9ed8`，图例叫「蓝图父子」。星图里点 × 不会断树边，只提示去蓝图里改。
 3. **发布历史**：每次发布往 `blueprint_publishes` 记一行（发布时刻、写了几条、新建几条、更新几条、节点到记忆 id 的明细）。`GET /api/memory-nebula/blueprint/publishes?id=…&limit=…` 读出，编辑页列最近 5 次。写历史失败不会把已提交的发布回滚——历史是台账，不是事务的一部分。
 4. **反向长树（收编）**：已有记忆不用先复制进草稿——搜到就直接挂上树，发布后 `memory_tree` 里有它的位置，`memory_read` 立刻报「第 N 层、父是谁」。原文归记忆库管，蓝图只决定「挂在哪」。
@@ -104,8 +107,8 @@ memory_tree(child_id PRIMARY KEY, parent_id, blueprint_id, created_at)
 
 ## 8. 还没做的（按优先级）
 
-1. **树的多父**：一个节点仍只有一个父，同层顺序由检查器的 ↑/↓（或 Alt+↑/↓）整层重排成 0..n-1，换父有三条路（画布拖拽、检查器下拉、`POST /blueprint/node`）；**多父**还没做——要改 meow `memory_tree` 的主键（`child_id` 单列唯一），必须先设计迁移，不能硬改。
-2. **多父落地后的图例**：一条记忆挂两个父以后，星图里同一节点会有两条 tree 边；怎么显示（叠边 / 分叉 / 折叠）要跟着多父一起定。
+1. **编辑页里的多父可视化**：数据层已经允许多父（同图重复收编 / 多图各挂一边），编辑页仍按单父画布来编辑；同一条记忆的第二个位置目前得靠「再收编一次」得到，检查器不显示「它还在别的枝上」。
+2. **发布回滚**：发布是不可逆的写入，目前只能改草稿再发一次覆盖；缺一个「撤销这次发布」的入口（按 `blueprint_publishes.detail` 反查写过的行，逐条恢复或标记）。
 
 ## 9. 相关文件
 
