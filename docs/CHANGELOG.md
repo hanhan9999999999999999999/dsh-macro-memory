@@ -3,6 +3,20 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.54.2 里程碑** · 树只能从空白长起，记忆里已经有的树搬不进来
+>
+> **一、病在「草稿只能新写」。** 0.54.0 的蓝图只能从一个空节点开始加：记忆库里已经长好的事实、教训、项目画像，想摆进树里只能人肉复制正文——复制出来那一刻它就和原记忆分家了，原记忆被改、被删，树上那份还是旧的。发布历史也没有：发过几次、每次是新写还是更新，只有当下那条 toast。换父节点则完全没有入口，父子关系在创建那一刻定死。
+>
+> **二、收编：引用已有记忆，发布只补树边。** `blueprint_nodes` 新增 `adopt INTEGER NOT NULL DEFAULT 0`（新库建表带列，老库在 `openStore()` 里 `ALTER TABLE ... ADD COLUMN` 补上，不回填、不改既有行）。`adoptNode()` 按 id 到工作区记忆库的七层表里找出那一行，把标题、正文、层级、重要性、关键词、项目、子类、目标句抄进草稿节点做展示，同时记下 `memory_id` 与 `adopt=1`；发布时这类节点不进 `INSERT`/`UPDATE` 分支，只校验原行还在、然后写 `memory_tree` 边——借来的记忆正文一个字都不改。原行被删掉时整批发布拒绝（`409`）并回滚，不会留下指向空处的树边；`upsertNode()` 对 `adopt=1` 的节点只接受 `parentId`/`ord`，改正文直接报「请到记忆库里改」。
+>
+> **三、候选搜索与借来的节点。** `candidates()` 在工作区七层表里按标题/正文做字面 `LIKE`（通配符先剥掉），按 `updated_at` 新→旧取前 N 条，走 `GET /blueprint/candidates?id&q&limit`；编辑页信息栏多一个「从记忆库收编」输入框，回车搜、点一条就挂到当前选中节点下面（没选就放根层），画布上这类节点挂粉色「借用」徽标。检查器对借用节点只读正文，保留「加子节点 / 从蓝图里移除」。
+>
+> **四、发布历史与换父。** 每次发布往 `blueprint_publishes(id, blueprint_id, published_at, written, created, updated, linked, detail)` 记一行（`detail` 是节点→记忆 id 的明细），`publishBlueprint()` 的返回值补上 `created` / `updated` / `publishId`，`listPublishes()` 按时间倒序读最近 N 次，经 `GET /blueprint/publishes?id&limit` 给编辑页列最近 5 次；写历史失败不回滚已提交的发布——历史是台账，不是事务的一部分。检查器顶部新增「父节点」下拉，只发 `{id, parentId}`，正文不动；服务端沿父链往上走一趟，父是自己的子孙直接拒绝（`不能把节点挂到自己的子孙下面`）。
+>
+> **五、判据。** `tools/probe-blueprint.mjs` 14→**19** 条：老 sidecar 打开后自动补 `adopt` 列、收编后正文/标题不被发布改写且树边补上、重复收编被拒、借来的节点能换父层且正文不变、环被拒；`tools/smoke-blueprint.mjs` 10→**13** 条端到端：`/blueprint/candidates` 搜到种子事实、`/blueprint/adopt` 挂上后 `adopted=true`、再发布 `published=3` 且原文一字未改、树边在。基线合计 **6,580**（136 支）。同时把 `tools/baselines.json` 里 `verify.mjs` 的条数从 2,036 改成 **2,037**：`MT068` 的期望值一直是「其它支 + 本支实测 + 1」，而基线漏记了这一条自己，之前靠 M4 的非严格态掩盖；现在两边都按 6,580 对账，严格相等。
+>
+> **六、影响面。** 新增 1 张 sidecar 表、1 个列、2 条 HTTP 路由（candidates / adopt）、3 个前端文件；meow 的七层表结构与读写路径没改，召回与整理不受影响。老库只补列、不迁移数据；运行中的 DSH 仍是旧代码，新路由与页面要重启宿主才生效——改动已落盘并同步到真机树与装机树，重启时机由人定。
+
 > **0.54.1 修复** · 0.54.0 的 tag 推出去之后，CI 第 7 步（不需要宿主的那批自检）红了，发版链在 `test` 就停住：没有产物、没有 npm、没有 Release。按 `docs/RELEASE.md` 的规矩，推出去的 tag 不移动、不重打，用补丁版顶上。
 >
 > **一、两支红的根因都不在蓝图代码。** ①`tools/probe-tools.mjs` 的「tools/ 下每个脚本都有归属」把新加的 `tools/skeleton.mjs` 判成未归类——它默认会重写 `docs/SKELETON.md`，只有 `--check` 是只读，所以不能进 check-all 自动跑；登记进 `tools/manual-tools.mjs`（`smoke: false`，写明理由），归类回到 170 = check-all 135 + 手动账本 22 + 仅被 import 13。②`tools/probe-monotone.mjs` 的 M4/M4b 拿 `README` / `EVAL-CLAIMS` 的断言总数对 `tools/baselines.json` 的实测合计：合计是 **6,571**，文档还写着 6,572（0.53.6→0.54.0 换账时算错一条）。README 三处、`docs/RELEASE.md`、`docs/EVAL-CLAIMS.md`、`docs/INTERNAL.md` 各一处统一改回 6,571。

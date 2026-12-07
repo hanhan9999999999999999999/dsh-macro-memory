@@ -20277,3 +20277,15 @@ C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 两支红的根因都不在蓝图代码，而在「新脚本没进账、旧数字没跟账」：①`tools/probe-tools.mjs` 的归属判据要求 tools/ 下每个脚本都能归类，`tools/skeleton.mjs` 既不在 check-all STEPS、也没被别的脚本 import，于是判成未归类——它默认会重写 `docs/SKELETON.md`（只有 `--check` 只读），不能进 check-all 自动跑，正确归宿是 `tools/manual-tools.mjs`（`smoke: false`，理由写进 why）。②`tools/probe-monotone.mjs` 的 M4/M4b 拿 README / EVAL-CLAIMS 的断言总数对 `tools/baselines.json` 的实测合计，合计 6,571、文档写着 6,572，差的一条出在 0.53.6→0.54.0 换账时的心算（`verify.mjs` 2036 与其它支相加后是 6,571，不是 6,572）。README 三处、RELEASE、EVAL-CLAIMS、INTERNAL 各一处全部改回 6,571，`node tools/skeleton.mjs` 重生成 217 行。
 
 教训：**发版号不是 tag 一推就完事**——CI 的自检子集与工程机的全量不是同一批，里程碑新加的脚本必须同时进 `tools/manual-tools.mjs` 或 check-all，否则第一次发版就红；断言总数以基线文件求和为准，不许手算。
+
+## 0.54.2 · 蓝图会借用记忆了（2026-12-07）
+
+0.54.0 的蓝图只能从空节点长起，记忆库里已经长好的东西搬不上树；发布没有台账；父子关系在创建那一刻定死。0.54.2 补三件事：
+
+- **收编**：`blueprint_nodes` 加 `adopt` 列（新库建表带、老库 `ALTER TABLE ADD COLUMN` 补，不回填）。`adoptNode()` 抄一份已有记忆的展示字段，发布时跳过正文写入、只补 `memory_tree` 边；原行被删则整批 409 回滚，`upsertNode` 对借来的节点只许动 `parentId`/`ord`。`candidates()` 在工作区七层表做字面 LIKE，页面信息栏回车即可搜。
+- **发布历史**：`blueprint_publishes` 记每次的 written/created/updated/linked 与 node→memory 明细，`publishBlueprint()` 返回 `created`/`updated`/`publishId`，页面列最近 5 次；写历史失败不回滚已提交的发布。
+- **换父**：检查器「父节点」下拉只发 `{id, parentId}`，服务端沿父链上溯做环检测，把节点挂到自己的子孙下面直接拒绝。
+
+判据：`tools/probe-blueprint.mjs` **19** 条、`tools/smoke-blueprint.mjs` **13** 条，全量 **6,580**（136 支）。`tools/baselines.json` 里 `verify.mjs` 由 2,036 改成 **2,037**：`MT068` 的期望值一直是「其它支 + 本支实测 + 1」，基线漏记了这一条自己，此前靠 M4 的非严格态掩盖；现在两边严格对账。
+
+教训：sidecar 加字段必须同时处理「老库没有这一列」；发版账本里 `verify.mjs` 自身那条永远要 +1；市场索引的 commit 必须是完整 40 位 sha。
