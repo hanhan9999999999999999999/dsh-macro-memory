@@ -80,7 +80,7 @@ memory_tree(child_id PRIMARY KEY, parent_id, blueprint_id, created_at)
 - 入口：星图页面（`vendor/dsh-memory-nebula/lib/web/index.html`）项目栏里的「蓝图」按钮。
 - 页面：`blueprint.html` + `blueprint.js`，同源静态文件，无构建步骤。
 - 三栏：左蓝图列表 / 中树画布 / 右「蓝图信息 + 节点检查器」。
-- 画布：绝对定位节点卡 + SVG 贝塞尔连线，支持拖拽平移、滚轮缩放、适应窗口；把一个节点拖到另一个节点上、松手即换父（粉色虚框标落点，自己的子孙不可作落点），拖到空白处位置不变。
+- 画布：绝对定位节点卡 + SVG 贝塞尔连线，支持拖拽平移、滚轮缩放、适应窗口；把一个节点拖到另一个节点上、松手即换父（粉色虚框标落点，自己的子孙不可作落点），拖到空白处位置不变。左上角有查找框：输入标题或正文片段，命中的节点打黄框，回车逐个跳过去（当前那个是绿框），Esc 清空。
 - 检查器：父节点（下拉，不能选自己和自己的子孙）、标题、层级、重要性（1–4，带「采用建议」）、项目、project 子类、topic 目标句、同层顺序（↑ 上移 / ↓ 下移，键盘 Alt+↑/↓）、关键词、正文、保存/加子节点/删除。换父节点只发 `{id, parentId}`，正文原样保留。
 - 自动保存：输入停 700ms 就落草稿，检查器底部显示「已自动保存 hh:mm:ss」；切节点、切蓝图、发布前都会先把未到点的那次改动立刻发出去。正文为空时不自动保存（服务端会拒），只提示「正文还空着」。
 - 发布前弹确认，发布后刷新列表与详情，提示「已发布 N 条（新 X / 更 Y）」；蓝图信息栏底部列最近 5 次发布（时间 · 写几条 · 新几条 / 更几条）。
@@ -110,4 +110,4 @@ memory_tree(child_id PRIMARY KEY, parent_id, blueprint_id, created_at)
 | `vendor/dsh-memory-nebula/lib/web/blueprint.html` / `.js` | 编辑页 |
 | `vendor/dsh-memory-nebula/lib/web/index.html` | 星图页面上的入口 |
 | `tools/probe-blueprint.mjs` | 数据层、发布历史、收编、换父与排序探针（20 条判据） |
-| `tools/smoke-blueprint.mjs` | 端到端冒烟（14 条判据） |
+| `tools/smoke-blueprint.mjs` | 端到端冒烟（15 条判据） |

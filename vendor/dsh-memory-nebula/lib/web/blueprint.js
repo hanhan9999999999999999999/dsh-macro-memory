@@ -25,6 +25,7 @@ const state = {
   nodes: [],
   selected: null,
   transform: { x: 40, y: 40, k: 1 },
+  find: { q: '', hits: [], idx: -1 },
 }
 
 // [autosave] 这两格是「还没落盘的手」：timer 挂着防抖，pending 记着该写哪个节点。
@@ -130,8 +131,62 @@ function applyTransform() {
   inner.style.transform = `translate(${x}px, ${y}px) scale(${k})`
 }
 
+function findHits() {
+  const q = state.find.q.trim().toLowerCase()
+  if (!q) return []
+  return state.nodes.filter((n) => {
+    const title = String(n.title || '').toLowerCase()
+    const body = String(n.content || '').toLowerCase()
+    return title.includes(q) || body.includes(q)
+  })
+}
+
+function refreshFind() {
+  const input = $('findInput')
+  state.find.q = input ? input.value : ''
+  state.find.hits = findHits()
+  state.find.idx = -1
+  const tag = $('findCount')
+  if (tag) tag.textContent = state.find.q.trim() ? `${state.find.hits.length} 个匹配` : ''
+  renderTree()
+}
+
+/** 把镜头挪到某个节点：保持缩放，只改平移。 */
+function centerOn(node) {
+  const p = layout(state.nodes).get(node.id)
+  if (!p) return
+  const rect = stage.getBoundingClientRect()
+  const { k } = state.transform
+  state.transform.x = rect.width / 2 - (p.x + 104) * k
+  state.transform.y = rect.height / 2 - (p.y + 31) * k
+  applyTransform()
+}
+
+/** 回车在匹配里循环：选中 + 检查器跟上 + 镜头居中。 */
+function findNext() {
+  const prev = state.find.hits[state.find.idx] ? state.find.hits[state.find.idx].id : null
+  state.find.hits = findHits()
+  const tag = $('findCount')
+  if (tag) tag.textContent = state.find.q.trim() ? `${state.find.hits.length} 个匹配` : ''
+  if (state.find.hits.length === 0) {
+    toast('没有匹配的节点')
+    return
+  }
+  const at = prev ? state.find.hits.findIndex((n) => n.id === prev) : -1
+  state.find.idx = at >= 0 ? (at + 1) % state.find.hits.length : 0
+  const node = state.find.hits[state.find.idx]
+  state.selected = node.id
+  renderTree()
+  renderInspector()
+  centerOn(node)
+}
+
 function renderTree() {
   const pos = layout(state.nodes)
+  const hits = new Set(state.find.q.trim() ? state.find.hits.map((n) => n.id) : [])
+  const cur = state.find.idx >= 0 && state.find.hits[state.find.idx] ? state.find.hits[state.find.idx].id : null
+  const kids = new Map()
+  for (const n of state.nodes) if (n.parentId) kids.set(n.parentId, (kids.get(n.parentId) || 0) + 1)
   const maxX = Math.max(0, ...[...pos.values()].map((p) => p.x)) + 320
   const maxY = Math.max(0, ...[...pos.values()].map((p) => p.y)) + 140
   const wires = []
@@ -151,9 +206,9 @@ function renderTree() {
       const p = pos.get(n.id)
       const level = LEVEL_ZH[n.level] || n.level
       const stars = '●'.repeat(Math.max(1, Math.min(4, n.importance || 1)))
-      return `<div class="node${state.selected === n.id ? ' sel' : ''}${n.memoryId ? ' published' : ''}${n.adopted ? ' adopted' : ''}"
+      return `<div class="node${state.selected === n.id ? ' sel' : ''}${n.memoryId ? ' published' : ''}${n.adopted ? ' adopted' : ''}${hits.has(n.id) ? ' hit' : ''}${cur === n.id ? ' hitcur' : ''}"
           data-id="${esc(n.id)}" style="left:${p.x}px; top:${p.y}px">
-        <div class="lv"><span>${esc(level)}</span><span class="imp">${stars}</span></div>
+        <div class="lv"><span>${esc(level)}</span><span class="imp">${stars}</span>${kids.get(n.id) ? `<span class="kids">${kids.get(n.id)} 子</span>` : ''}</div>
         <div class="ttl">${esc(n.title || n.content.slice(0, 40))}</div>
         <div class="prev">${esc(n.content.replace(/\s+/g, ' ').slice(0, 48))}</div>
         <button class="add" data-add="${esc(n.id)}" title="加子节点">+</button>
@@ -601,6 +656,11 @@ async function loadBlueprint(id) {
     state.bp = data.blueprint
     state.nodes = data.nodes
     state.selected = state.nodes[0] ? state.nodes[0].id : null
+    const find = $('findInput')
+    if (find) find.value = ''
+    state.find = { q: '', hits: [], idx: -1 }
+    const tag = $('findCount')
+    if (tag) tag.textContent = ''
     renderList()
     renderTree()
     renderInspector()
@@ -826,6 +886,16 @@ $('btnNew').addEventListener('click', createBlueprint)
 $('btnSaveMeta').addEventListener('click', saveMeta)
 $('btnPublish').addEventListener('click', publish)
 $('btnBack').addEventListener('click', () => (location.href = PREFIX + '/app'))
+$('findInput').addEventListener('input', refreshFind)
+$('findInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault()
+    findNext()
+  } else if (e.key === 'Escape') {
+    e.target.value = ''
+    refreshFind()
+  }
+})
 window.addEventListener('keydown', (e) => {
   if (!e.altKey || !state.selected) return
   if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return

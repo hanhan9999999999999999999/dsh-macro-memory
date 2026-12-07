@@ -142,6 +142,17 @@
       }
       .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
       .toast.err { border-color: rgba(251, 113, 133, 0.5); color: #ffc9d2; }
+      .finder {
+        position: absolute; left: 12px; top: 12px; z-index: 5; display: flex; gap: 8px; align-items: center;
+        background: rgba(10, 20, 35, 0.82); border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px 6px 10px;
+        backdrop-filter: blur(6px);
+      }
+      .finder input { width: 230px; border: none; background: transparent; padding: 0; font-size: 12px; }
+      .finder input:focus { box-shadow: none; }
+      .finder span { color: var(--dim); font-size: 11px; white-space: nowrap; }
+      .node.hit { outline: 2px solid rgba(251, 191, 36, 0.85); outline-offset: 2px; }
+      .node.hitcur { outline-color: rgba(126, 240, 192, 0.95); }
+      .lv .kids { color: var(--dim); font-size: 10px; }
       .meta { color: var(--dim); font-size: 11px; }
       .grow { flex: 1; }
     </style>
@@ -170,6 +181,10 @@
               <div style="font-size: 15px; color: var(--text); margin-bottom: 6px">还没有蓝图</div>
               <div>点右上角「新建蓝图」，先写下第一句记忆，再往外长枝。</div>
             </div>
+          </div>
+          <div class="finder">
+            <input type="text" id="findInput" placeholder="找节点：标题或正文，回车跳过去" autocomplete="off" />
+            <span id="findCount"></span>
           </div>
           <div class="zoomer">
             <button class="btn" id="zoomOut" title="缩小">−</button>

@@ -217,6 +217,16 @@ try {
     assert.ok(html.includes('人造记忆蓝图'), '页面标题应当是人造记忆蓝图')
   })
 
+  const script = await fetch(ORIGIN + '/api/memory-nebula/blueprint.js')
+  const js = await script.text()
+  ok('蓝图页带节点查找器（输入框 + 命中高亮 + 回车跳转 + 镜头居中）', () => {
+    assert.ok(html.includes('id="findInput"'), '页面上应当有查找输入框')
+    assert.ok(html.includes('id="findCount"'), '页面上应当有匹配计数')
+    assert.ok(js.includes('function findHits'), '客户端应当有 findHits')
+    assert.ok(js.includes('function centerOn'), '客户端应当有 centerOn')
+    assert.ok(js.includes('function findNext'), '客户端应当有 findNext')
+  })
+
   console.log(`smoke-blueprint: ${passed} 项判据通过（发布 2 条，星图可见）`)
 } catch (err) {
   failed = err
