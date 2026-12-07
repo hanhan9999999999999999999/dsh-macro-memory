@@ -329,6 +329,33 @@ async function reparentNode(node, parentId) {
   }
 }
 
+/** 同层排序：按钮或 Alt+↑/↓；服务端把整层重排成 0..n-1，顺手消掉并列 ord。 */
+function orderFieldHtml() {
+  return `<div class="field"><label>同层顺序</label>
+    <div class="row2">
+      <button class="btn" id="btnMoveUp" title="在同层里往前挪一位（Alt+↑）">↑ 上移</button>
+      <button class="btn" id="btnMoveDown" title="在同层里往后挪一位（Alt+↓）">↓ 下移</button>
+    </div></div>`
+}
+
+async function shiftNode(node, direction) {
+  try {
+    const data = await api('/blueprint/reorder', {
+      method: 'POST',
+      body: { blueprintId: state.bp.id, id: node.id, direction },
+    })
+    state.bp = data.blueprint
+    state.nodes = data.nodes
+    renderTree()
+    renderInspector()
+    renderMeta()
+    await refreshList()
+    toast(data.moved ? (direction === 'up' ? '已上移' : '已下移') : data.reason || '位置没变')
+  } catch (err) {
+    toast(String(err.message || err), true)
+  }
+}
+
 function renderInspector() {
   const box = $('inspector')
   const node = state.nodes.find((n) => n.id === state.selected)
@@ -344,6 +371,7 @@ function renderInspector() {
       <div class="field"><label>标题</label><div class="meta">${esc(node.title)}</div></div>
       <div class="field"><label>层级</label><div class="meta">${esc(LEVEL_ZH[node.level] || node.level)}</div></div>
       ${parentFieldHtml(node)}
+      ${orderFieldHtml(node)}
       <div class="field"><label>正文</label><div class="meta">${esc(node.content.slice(0, 500))}${node.content.length > 500 ? '…' : ''}</div></div>
       <div class="sep"></div>
       <button class="btn" id="btnAddChild">加子节点</button>
@@ -352,6 +380,8 @@ function renderInspector() {
     box.querySelector('#btnAddChild').addEventListener('click', () => addChild(node))
     box.querySelector('#btnDeleteNode').addEventListener('click', () => deleteNode(node))
     box.querySelector('#fParent').addEventListener('change', (e) => reparentNode(node, e.target.value))
+  box.querySelector('#btnMoveUp').addEventListener('click', () => shiftNode(node, 'up'))
+  box.querySelector('#btnMoveDown').addEventListener('click', () => shiftNode(node, 'down'))
     return
   }
   const projectField =
@@ -372,6 +402,7 @@ function renderInspector() {
 
   box.innerHTML = `
     ${parentFieldHtml(node)}
+    ${orderFieldHtml(node)}
     <div class="field"><label>标题</label><input type="text" id="fTitle" value="${esc(node.title)}" /></div>
     <div class="row2">
       <div class="field"><label>层级</label><select id="fLevel">${LEVEL_ORDER.map((v) => `<option value="${v}"${node.level === v ? ' selected' : ''}>${LEVEL_ZH[v]}</option>`).join('')}</select></div>
@@ -413,6 +444,8 @@ function renderInspector() {
   box.querySelector('#btnAddChild').addEventListener('click', () => addChild(node))
   box.querySelector('#btnDeleteNode').addEventListener('click', () => deleteNode(node))
   box.querySelector('#fParent').addEventListener('change', (e) => reparentNode(node, e.target.value))
+  box.querySelector('#btnMoveUp').addEventListener('click', () => shiftNode(node, 'up'))
+  box.querySelector('#btnMoveDown').addEventListener('click', () => shiftNode(node, 'down'))
   // [autosave] 输入 700ms 没动就落盘：蓝图是草稿不是正式记忆，丢了没人能替你重建。
   // 只挂 input/change，不拦手动保存；保存成功不再重绘检查器，否则光标会被踢到开头。
   for (const el of box.querySelectorAll('#fTitle, #fLevel, #fProject, #fSubcategory, #fGoal, #fKeywords, #fContent')) {
@@ -793,6 +826,16 @@ $('btnNew').addEventListener('click', createBlueprint)
 $('btnSaveMeta').addEventListener('click', saveMeta)
 $('btnPublish').addEventListener('click', publish)
 $('btnBack').addEventListener('click', () => (location.href = PREFIX + '/app'))
+window.addEventListener('keydown', (e) => {
+  if (!e.altKey || !state.selected) return
+  if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+  const tag = e.target && e.target.tagName ? String(e.target.tagName).toLowerCase() : ''
+  if (tag === 'input' || tag === 'textarea' || tag === 'select') return
+  const node = state.nodes.find((n) => n.id === state.selected)
+  if (!node) return
+  e.preventDefault()
+  void shiftNode(node, e.key === 'ArrowUp' ? 'up' : 'down')
+})
 
 async function boot() {
   try {

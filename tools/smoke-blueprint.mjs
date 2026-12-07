@@ -178,12 +178,12 @@ try {
     method: 'POST',
     body: { blueprintId: bpId, memoryId: 'seed-0000001', parentId: rootId },
   })
+  const adoptedNode = adopted.nodes.find((n) => n.memoryId === 'seed-0000001')
   ok('收编经 HTTP 挂上已有记忆', () => {
     assert.equal(hits.candidates.length, 1, '应当搜到种子事实')
     assert.equal(hits.candidates[0].id, 'seed-0000001')
-    const node = adopted.nodes.find((n) => n.memoryId === 'seed-0000001')
-    assert.ok(node, '收编后应当多一个节点')
-    assert.equal(node.adopted, true, '节点应当标记为收编')
+    assert.ok(adoptedNode, '收编后应当多一个节点')
+    assert.equal(adoptedNode.adopted, true, '节点应当标记为收编')
   })
 
   const repub = await call('/blueprint/publish', { method: 'POST', body: { id: bpId } })
@@ -197,6 +197,17 @@ try {
     } finally {
       raw.close()
     }
+  })
+
+  const reordered = await call('/blueprint/reorder', {
+    method: 'POST',
+    body: { blueprintId: bpId, id: adoptedNode.id, direction: 'up' },
+  })
+  ok('同层排序经 HTTP 生效', () => {
+    assert.equal(reordered.moved, true, '收编节点应当能上移')
+    const siblings = reordered.nodes.filter((n) => n.parentId === rootId)
+    assert.equal(siblings[0].memoryId, 'seed-0000001', '上移后收编节点排在兄弟最前')
+    assert.deepEqual(siblings.map((n) => n.ord), [0, 1], '整层应当重排成 0..n-1')
   })
 
   const page = await fetch(ORIGIN + '/api/memory-nebula/blueprint.html')

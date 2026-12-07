@@ -300,6 +300,26 @@ ok('拒绝把节点挂到自己的子孙下面', () => {
   assert.throws(() => blueprint.upsertNode(bpId, { id: borrowed.id, parentId: kid.id }), /子孙/)
 })
 
+ok('同层上移/下移：整层重排，越界只提示', () => {
+  const fresh = blueprint.createBlueprint({ title: '排序样例', workspace: ws }).blueprint.id
+  blueprint.upsertNode(fresh, { title: 'A', content: 'a', level: 'fact' })
+  const b = blueprint.upsertNode(fresh, { title: 'B', content: 'b', level: 'fact' })
+  const idB = b.nodes.find((n) => n.title === 'B').id
+  blueprint.upsertNode(fresh, { title: 'C', content: 'c', level: 'fact' })
+  const titles = () => blueprint.getBlueprint(fresh).nodes.map((n) => n.title)
+  assert.deepEqual(titles(), ['A', 'B', 'C'])
+  const up = blueprint.moveNode(fresh, { id: idB, direction: 'up' })
+  assert.equal(up.moved, true, 'B 应当能上移')
+  assert.deepEqual(up.nodes.map((n) => n.title), ['B', 'A', 'C'], 'B 应当换到 A 前面')
+  assert.deepEqual(up.nodes.map((n) => n.ord), [0, 1, 2], '整层应当重排成 0..n-1')
+  const head = blueprint.moveNode(fresh, { id: idB, direction: 'up' })
+  assert.equal(head.moved, false, '已经在最前了')
+  assert.match(head.reason, /最前/)
+  blueprint.moveNode(fresh, { id: idB, direction: 'down' })
+  assert.deepEqual(titles(), ['A', 'B', 'C'], '再下移应当回到原序')
+  blueprint.deleteBlueprint(fresh)
+})
+
 const { closeStore } = await import(pathToFileURL(at('vendor', 'dsh-memory-nebula', 'lib', 'host', 'store.js')).href)
 closeStore()
 rmSync(tmp, { recursive: true, force: true })

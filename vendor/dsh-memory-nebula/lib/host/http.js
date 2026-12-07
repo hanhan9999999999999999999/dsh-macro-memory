@@ -1061,6 +1061,15 @@ export function registerRoutes(webServer, nebula, log = () => {}, info = {}) {
         return sendJson(req, res, 200, { ok: true, ...blueprint.upsertNode(body.blueprintId, body) })
       }
 
+      if (method === 'POST' && route === '/blueprint/reorder') {
+        if (demoReq) return sendJson(req, res, 400, { error: '示例模式是只读的' })
+        const body = await jsonBody(req, res)
+        if (!body) return
+        if (!body.blueprintId) return sendJson(req, res, 400, { error: '需要 blueprintId' })
+        if (!body.id) return sendJson(req, res, 400, { error: '需要 id' })
+        return sendJson(req, res, 200, blueprint.moveNode(body.blueprintId, body))
+      }
+
       if (method === 'GET' && route === '/blueprint/candidates') {
         if (demoReq) return sendJson(req, res, 200, { candidates: [] })
         const id = url.searchParams.get('id') || ''

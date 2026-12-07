@@ -286,6 +286,39 @@ export function deleteNode(blueprintId, nodeId) {
   return getBlueprint(blueprintId)
 }
 
+/** 同层排序：和上/下一个兄弟换位，整层重排成 0..n-1，顺手消掉并列 ord 与空洞。 */
+export function moveNode(blueprintId, input = {}) {
+  const db = openStore()
+  const id = String(input.id || '')
+  const direction = input.direction === 'down' ? 'down' : 'up'
+  const nodes = db.prepare('SELECT id, parent_id, ord, created_at FROM blueprint_nodes WHERE blueprint_id = ?').all(String(blueprintId))
+  const target = nodes.find((n) => String(n.id) === id)
+  if (!target) throw bad('节点不存在', 404)
+  const keyOf = (v) => (v ? String(v) : '')
+  const siblings = nodes
+    .filter((n) => keyOf(n.parent_id) === keyOf(target.parent_id))
+    .sort((a, b) => Number(a.ord) - Number(b.ord) || Number(a.created_at) - Number(b.created_at))
+  const index = siblings.findIndex((n) => String(n.id) === id)
+  const swapAt = direction === 'up' ? index - 1 : index + 1
+  if (index < 0 || swapAt < 0 || swapAt >= siblings.length) {
+    return { ok: true, moved: false, reason: direction === 'up' ? '已经在最前了' : '已经在最后了', ...getBlueprint(blueprintId) }
+  }
+  const reordered = siblings.slice()
+  ;[reordered[index], reordered[swapAt]] = [reordered[swapAt], reordered[index]]
+  const ts = now()
+  const update = db.prepare('UPDATE blueprint_nodes SET ord = ?, updated_at = ? WHERE id = ?')
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    reordered.forEach((n, i) => update.run(i, ts, String(n.id)))
+    db.prepare('UPDATE blueprints SET updated_at = ? WHERE id = ?').run(ts, String(blueprintId))
+    db.exec('COMMIT')
+  } catch (err) {
+    db.exec('ROLLBACK')
+    throw err
+  }
+  return { ok: true, moved: true, ...getBlueprint(blueprintId) }
+}
+
 /** 拓扑序：父先于子；同一层按 ord。孤岛（父不存在）当根处理。 */
 function orderNodes(nodes) {
   const byId = new Map(nodes.map((n) => [n.id, n]))
