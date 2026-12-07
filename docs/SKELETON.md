@@ -28,7 +28,7 @@
 | `lib/rerank` | 4 | 49.5 KB |
 | `lib/ui` | 2 | 26.4 KB |
 | `vendor/cosmokit` | 1 | 16.8 KB |
-| `vendor/dsh-memory-nebula` | 40 | 1029.4 KB |
+| `vendor/dsh-memory-nebula` | 40 | 1032.9 KB |
 | `vendor/meow-memory` | 2 | 1109.7 KB |
 | `vendor/schemastery` | 2 | 45.9 KB |
 
@@ -148,14 +148,15 @@
 | nebula | GET | `/share` | `vendor/dsh-memory-nebula/lib/host/http.js:973` |
 | nebula | POST | `/refresh` | `vendor/dsh-memory-nebula/lib/host/http.js:1003` |
 | nebula | POST | `/blueprint/node` | `vendor/dsh-memory-nebula/lib/host/http.js:1052` |
-| nebula | POST | `/blueprint/publish` | `vendor/dsh-memory-nebula/lib/host/http.js:1064` |
+| nebula | GET | `/blueprint/publishes` | `vendor/dsh-memory-nebula/lib/host/http.js:1064` |
+| nebula | POST | `/blueprint/publish` | `vendor/dsh-memory-nebula/lib/host/http.js:1072` |
 
 ## 6. 数据模型（CREATE TABLE 事实）
 
 | 文件 | 角色 | 表（名称:行号） |
 | --- | --- | --- |
 | `vendor/meow-memory/lib/index.js` | meow 七层记忆库与工具实现 | soul:469 · user:470 · project:471 · fact:474 · lesson:476 · topic:479 · rules:482 · dream_log:587 · windows:596 · dream_meta:607 · dream_skip:611 · <REVISION_TABLE>:10273 · <VALIDITY_TABLE>:10343 |
-| `vendor/dsh-memory-nebula/lib/host/store.js` | nebula 只读索引 sidecar | links:33 · meta:41 · cache:45 · events:50 · mutes:57 · blueprints:64 · blueprint_nodes:73 |
+| `vendor/dsh-memory-nebula/lib/host/store.js` | nebula 只读索引 sidecar | links:33 · meta:41 · cache:45 · events:50 · mutes:57 · blueprints:64 · blueprint_nodes:73 · blueprint_publishes:91 |
 
 ## 7. 前端与产物
 
@@ -177,7 +178,7 @@
 | --- | --- |
 | `docs/ARCHITECTURE.md` | 25.9 |
 | `docs/BENCH-ZH.md` | 19.8 |
-| `docs/BLUEPRINT.md` | 6.8 |
+| `docs/BLUEPRINT.md` | 7.1 |
 | `docs/CHANGELOG.md` | 668.7 |
 | `docs/CLAIMS-MATRIX.md` | 8.1 |
 | `docs/CONTRIBUTING.md` | 7.1 |

@@ -88,6 +88,17 @@ function tryOpen(file) {
       updated_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_bp_nodes_bp ON blueprint_nodes(blueprint_id, parent_id, ord);
+    CREATE TABLE IF NOT EXISTS blueprint_publishes (
+      id TEXT PRIMARY KEY,
+      blueprint_id TEXT NOT NULL,
+      published_at INTEGER NOT NULL,
+      written INTEGER NOT NULL DEFAULT 0,
+      created INTEGER NOT NULL DEFAULT 0,
+      updated INTEGER NOT NULL DEFAULT 0,
+      linked INTEGER NOT NULL DEFAULT 0,
+      detail TEXT NOT NULL DEFAULT '[]'
+    );
+    CREATE INDEX IF NOT EXISTS idx_bp_publishes_bp ON blueprint_publishes(blueprint_id, published_at DESC);
   `)
   } catch (err) {
     try {

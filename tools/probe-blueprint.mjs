@@ -125,6 +125,8 @@ ok('缺项目名的 project 节点在发布时被拒', () => {
 ok('发布两条真实记忆行', () => {
   first = blueprint.publishBlueprint(bpId)
   assert.equal(first.published, 2, '应当发布两条')
+  assert.equal(first.created, 2, '第一次发布应当两条都是新建')
+  assert.equal(first.updated, 0, '第一次发布不该有更新')
   assert.equal(count(dbFile, 'project'), 1, 'project 表应当有一行')
   assert.equal(count(dbFile, 'fact'), 1, 'fact 表应当有一行')
 })
@@ -165,6 +167,19 @@ ok('重复发布不重复插入', () => {
   assert.equal(again.published, 2)
   assert.equal(count(dbFile, 'project'), 1, '重复发布不应重复插入 project')
   assert.equal(count(dbFile, 'fact'), 1, '重复发布不应重复插入 fact')
+})
+
+ok('发布历史记下每次是新建还是更新', () => {
+  const hist = blueprint.listPublishes(bpId)
+  assert.equal(hist.publishes.length, 2, '两次发布应当有两行历史')
+  const latest = hist.publishes[0]
+  assert.equal(latest.written, 2, '最新一次写了两条')
+  assert.equal(latest.updated, 2, '第二次发布两条都是更新')
+  assert.equal(latest.created, 0, '第二次发布不该有新建')
+  const oldest = hist.publishes[hist.publishes.length - 1]
+  assert.equal(oldest.created, 2, '第一次发布是两条新建')
+  assert.equal(oldest.detail.length, 2, '明细应当记下两条节点')
+  assert.ok(latest.publishedAt >= oldest.publishedAt, '历史应当新在前')
 })
 
 ok('改内容后发布走更新', () => {

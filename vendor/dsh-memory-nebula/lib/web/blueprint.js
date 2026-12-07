@@ -177,7 +177,41 @@ function renderMeta() {
       <option value="">（未选择）</option>
       ${state.workspaces.map((w) => `<option value="${esc(w.path)}"${state.bp.workspace === w.path ? ' selected' : ''}>${esc(w.title)} · ${w.nodes} 条</option>`).join('')}
     </select></div>
-    <div class="meta">${state.bp.status === 'published' ? '已发布' : '草稿'} · ${state.nodes.length} 个节点</div>`
+    <div class="meta">${state.bp.status === 'published' ? '已发布' : '草稿'} · ${state.nodes.length} 个节点</div>
+    <div class="hist" id="bpHist"></div>`
+  void loadPublishes()
+}
+
+function fmtWhen(ts) {
+  const n = Number(ts) || 0
+  if (!n) return '—'
+  const d = new Date(n)
+  const pad = (v) => String(v).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+async function loadPublishes() {
+  if (!state.bp) return
+  const box = $('bpHist')
+  if (!box) return
+  try {
+    const data = await api('/blueprint/publishes?id=' + encodeURIComponent(state.bp.id) + '&limit=5')
+    const list = data.publishes || []
+    if (!list.length) {
+      box.innerHTML = '<div class="meta">还没发布过。</div>'
+      return
+    }
+    box.innerHTML =
+      '<div class="meta" style="margin-top:10px">发布历史</div>' +
+      list
+        .map(
+          (p) =>
+            `<div class="meta">${fmtWhen(p.publishedAt)} · 写 ${p.written} 条（新 ${p.created} / 更 ${p.updated}）</div>`,
+        )
+        .join('')
+  } catch (err) {
+    box.innerHTML = `<div class="meta">发布历史读不到：${esc(String(err?.message || err))}</div>`
+  }
 }
 
 /* ---------------- 检查器 ---------------- */
@@ -468,7 +502,7 @@ async function publish() {
   $('btnPublish').disabled = true
   try {
     const data = await api('/blueprint/publish', { method: 'POST', body: { id: state.bp.id } })
-    toast(`已发布 ${data.published} 条`)
+    toast(`已发布 ${data.published} 条（新 ${data.created ?? 0} / 更 ${data.updated ?? 0}）`)
     await refreshList()
     await loadBlueprint(state.bp.id)
   } catch (err) {

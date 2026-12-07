@@ -166,6 +166,13 @@ try {
     assert.ok(detail.nodes.every((n) => n.memoryId))
   })
 
+  const hist = await call('/blueprint/publishes?id=' + encodeURIComponent(bpId))
+  ok('发布历史经 HTTP 读得出来', () => {
+    assert.equal(hist.publishes.length, 1, '应当有一条发布记录')
+    assert.equal(hist.publishes[0].written, 2, '这次发布写了两条')
+    assert.equal(hist.publishes[0].created, 2, '首次发布两条都是新建')
+  })
+
   const page = await fetch(ORIGIN + '/api/memory-nebula/blueprint.html')
   const html = await page.text()
   ok('蓝图页可打开且是蓝图页', () => {

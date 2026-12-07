@@ -78,18 +78,18 @@ memory_tree(child_id PRIMARY KEY, parent_id, blueprint_id, created_at)
 - 画布：绝对定位节点卡 + SVG 贝塞尔连线，支持拖拽平移、滚轮缩放、适应窗口。
 - 检查器：标题、层级、重要性（1–4，带「采用建议」）、项目、project 子类、topic 目标句、关键词、正文、保存/加子节点/删除。
 - 自动保存：输入停 700ms 就落草稿，检查器底部显示「已自动保存 hh:mm:ss」；切节点、切蓝图、发布前都会先把未到点的那次改动立刻发出去。正文为空时不自动保存（服务端会拒），只提示「正文还空着」。
-- 发布前弹确认，发布后刷新列表与详情，并提示「已发布 N 条」。
+- 发布前弹确认，发布后刷新列表与详情，提示「已发布 N 条（新 X / 更 Y）」；蓝图信息栏底部列最近 5 次发布（时间 · 写几条 · 新几条 / 更几条）。
 
 ## 7. 已经接上的联动
 
 1. **AI 读得到树**：`lib/macro/tree.js` 的 `treeNote()` 在 `memory_read` 的回执里补一行「蓝图树：第 N 层；父 …；子 N 条：…」。它直接读工作区库的 `memory_tree`，没有树边就一个字都不加；发布后的节点仍是普通记忆，`memory_update` 照常改正文。
 2. **星图里画树边**：nebula 建图时读 `publishedTree()`，把父子边以 `type: 'tree'` 合进图；剪枝阶段与手工边同级保留，颜色 `#ff9ed8`，图例叫「蓝图父子」。星图里点 × 不会断树边，只提示去蓝图里改。
+3. **发布历史**：每次发布往 `blueprint_publishes` 记一行（发布时刻、写了几条、新建几条、更新几条、节点到记忆 id 的明细）。`GET /api/memory-nebula/blueprint/publishes?id=…&limit=…` 读出，编辑页列最近 5 次。写历史失败不会把已提交的发布回滚——历史是台账，不是事务的一部分。
 
 ## 8. 还没做的（按优先级）
 
 1. **从已有记忆反向长树**：在节点详情抽屉里加「加入蓝图」，把已有记忆挂到某棵树上（需要 `blueprint_nodes.memory_id` 指到已有行，发布时只建树边不新建记忆行）。
 2. **树的多父/重排**：现在一个节点只有一个父，顺序按 `ord` + 创建时间；拖拽换父还没做。
-3. **发布历史**：重复发布只更新同一批行，没有「第几次发布改了什么」的台账。
 
 ## 9. 相关文件
 
@@ -102,6 +102,5 @@ memory_tree(child_id PRIMARY KEY, parent_id, blueprint_id, created_at)
 | `lib/macro/tree.js` | AI 侧读树（`treeNote`），接进 `memory_read` |
 | `vendor/dsh-memory-nebula/lib/web/blueprint.html` / `.js` | 编辑页 |
 | `vendor/dsh-memory-nebula/lib/web/index.html` | 星图页面上的入口 |
-| `tools/probe-blueprint.mjs` | 数据层与读树探针（14 条判据） |
+| `tools/probe-blueprint.mjs` | 数据层、发布历史与读树探针（15 条判据） |
 | `tools/smoke-blueprint.mjs` | 端到端冒烟（10 条判据） |
-| `tools/smoke-blueprint.mjs` | HTTP 端到端冒烟（9 条判据） |

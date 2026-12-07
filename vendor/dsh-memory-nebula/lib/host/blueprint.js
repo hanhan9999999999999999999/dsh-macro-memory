@@ -68,6 +68,15 @@ function parseKeywords(raw) {
   }
 }
 
+function parseJson(raw, fallback) {
+  try {
+    const value = JSON.parse(String(raw ?? ''))
+    return value ?? fallback
+  } catch {
+    return fallback
+  }
+}
+
 function rowToNode(row) {
   return {
     id: String(row.id),
@@ -316,6 +325,8 @@ export function publishBlueprint(blueprintId, opts = {}) {
 
   const target = new DatabaseSync(dbPath)
   const written = []
+  let createdCount = 0
+  let updatedCount = 0
   try {
     target.exec('PRAGMA busy_timeout = 5000')
     target.exec('PRAGMA journal_mode = WAL')
@@ -353,12 +364,14 @@ export function publishBlueprint(blueprintId, opts = {}) {
           target
             .prepare(`UPDATE ${level} SET title = ?, content = ?, importance = ?, keywords = ?, status = ?, updated_at = ? WHERE id = ?`)
             .run(payload.title, payload.content, payload.importance, payload.keywords, payload.status, payload.updated_at, existingId)
+          updatedCount += 1
         } else {
           id = null
         }
       }
       if (!id) {
         id = newId(ts)
+        createdCount += 1
         const fields = ['id', 'title', 'content', 'importance', 'keywords', 'status', 'created_at', 'updated_at']
         const values = [id, payload.title, payload.content, payload.importance, payload.keywords, payload.status, ts, ts]
         if (level === 'project') {
@@ -388,7 +401,20 @@ export function publishBlueprint(blueprintId, opts = {}) {
     }
     target.exec('COMMIT')
     db.prepare("UPDATE blueprints SET status = 'published', updated_at = ? WHERE id = ?").run(ts, String(blueprintId))
-    return { ok: true, published: written.length, written }
+    const publishId = `pub_${ts}_${Math.random().toString(36).slice(2, 8)}`
+    db.prepare(
+      'INSERT INTO blueprint_publishes (id, blueprint_id, published_at, written, created, updated, linked, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    ).run(
+      publishId,
+      String(blueprintId),
+      ts,
+      written.length,
+      createdCount,
+      updatedCount,
+      written.filter((item) => item.memoryId).length,
+      JSON.stringify(written.map((item) => ({ nodeId: item.nodeId, memoryId: item.memoryId, level: item.level }))),
+    )
+    return { ok: true, published: written.length, created: createdCount, updated: updatedCount, publishId, written }
   } catch (err) {
     try {
       target.exec('ROLLBACK')
@@ -402,6 +428,25 @@ export function publishBlueprint(blueprintId, opts = {}) {
     } catch {
       /* ignore */
     }
+  }
+}
+
+/** 发布历史：这份蓝图每次发布一行，新→旧。 */
+export function listPublishes(blueprintId, limit = 20) {
+  const db = openStore()
+  const rows = db
+    .prepare('SELECT * FROM blueprint_publishes WHERE blueprint_id = ? ORDER BY published_at DESC LIMIT ?')
+    .all(String(blueprintId), clampInt(limit, 1, 100, 20))
+  return {
+    publishes: rows.map((r) => ({
+      id: String(r.id),
+      publishedAt: Number(r.published_at) || 0,
+      written: Number(r.written) || 0,
+      created: Number(r.created) || 0,
+      updated: Number(r.updated) || 0,
+      linked: Number(r.linked) || 0,
+      detail: parseJson(r.detail, []),
+    })),
   }
 }
 
