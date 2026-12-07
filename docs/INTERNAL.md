@@ -1,3 +1,14 @@
+## 0.54.3 · 树上的位置能改了（2026-12-08）
+
+0.54.2 的蓝图能换父、能收编，但画布上不能拖，同层先后也没有入口：`ord` 只在新建时取最大值 +1，新节点永远排最后，删中间节点还留空洞。0.54.3 补两条路：
+
+- **画布拖拽换父**：`lib/web/blueprint.js` 的 pointerdown/pointermove/pointerup 三件套，移动超过 5px 才算拖（`nodeDrag`/suppressClick）；`nodeAtPoint(e, exceptId)` 用 `getBoundingClientRect()` 现算落点，候选节点加 `.drop` 虚框，子孙与自身不可落；松手在空白处只提示「位置没变」。`suppressClick` 用 `setTimeout(..., 0)` 复位，避免吞掉下一次点击。`blueprint.html` 增 `.node.dragging` 与 `.node.drop` 两条样式。
+- **同层排序**：`moveNode(blueprintId, { id, direction })` 取同父兄弟按 ord + createdAt 排序，与上/下一位换位后整层重写成 0..n-1（交换会留并列 ord 与空洞）；到头返回 `{ moved: false, reason }`，不抛错。`POST /blueprint/reorder` 走既有的 Host/Origin/`allowWrite` 与快照只读拦截；检查器两支（普通与借用）都插「↑ 上移 / ↓ 下移」，Alt+↑/↓ 同效，借用节点只动 ord、正文不动。
+
+判据：`tools/probe-blueprint.mjs` **20** 条（A/B/C 三兄弟，B 上移成 B/A/C 且 ord=[0,1,2]；再上移 `moved=false` 且 reason 含「最前」；下移回原序）、`tools/smoke-blueprint.mjs` **14** 条（收编节点经 HTTP 上移后排兄弟最前、ord 连续），全量 **6,582**（136 支）。文档：README 蓝图段补拖拽与 Alt+↑/↓，BLUEPRINT §5/§6/§8/§9 同步，§8 只剩「多父」（要改 meow `memory_tree` 的 `child_id` 单列唯一，必须先设计迁移）。
+
+教训：同层排序要整层重排，不要只交换两条——交换把「ord 有没有重复」变成隐性不变量，下一次插入就可能踩并列值；重排每次都给一份干净、可断言的序号。另：`doctor` 的「账本指纹」与「两处不一致」会在改完 vendor 后必红，正确顺序是 `make-vendor-manifest` → `sync-trees --apply` → `doctor`，不是回退代码。
+
 # 宏观记忆调控插件（dsh-macro-memory）
 
 > **历史账本（0.2.0 起）**：本文是逐轮开发记录，开头描述的仍是 0.2.0 融合态（17 工具、949 字符注入）。当前版本已是 0.53.6，工具面 8 个、L0 手册 1,265 字符，另有 L0.5 现状快照、邻域注入、摘要命中、单写者 serve 等后加能力。本文只用于查“当时为什么这么改”，不要当现状读。
