@@ -120,6 +120,11 @@ export const MANUAL_TOOLS = [
     why: '要联网从 HF 镜像下 24MB 的 bge-small-zh 量化模型，断网或镜像抽风都会失败，不是代码问题',
   },
   {
+    file: 'tools/skeleton.mjs',
+    smoke: false,
+    why: '默认会重写 docs/SKELETON.md，只有 --check 是只读；check-all 里跑它就变成「测试自己改仓库」，所以手动在提交前跑 --check',
+  },
+  {
     file: 'tools/analyze-miss.mjs',
     smoke: false,
     why: '吃 --rows 的逐题 JSON 做四维分桶，没有 rows 文件就空转；输出是人读报表，没有可断言的判决',

@@ -20268,4 +20268,12 @@ C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 
 星图面板新增「蓝图」：草稿存 nebula sidecar（blueprints / blueprint_nodes），人点发布后按 meow 表结构写进工作区 memory.db，并用 memory_tree 旁表记父子边；建图时把树边以 type=tree 合进星图，AI 侧由 lib/macro/tree.js 在 memory_read 回执里念父/子/层级。判据在 tools/probe-blueprint.mjs（14 条）与 tools/smoke-blueprint.mjs（10 条端到端），骨架索引由 tools/skeleton.mjs 生成（不再写 git HEAD，两棵树生成结果逐字一致）。编辑页输入停 700ms 自动存草稿，切节点/切蓝图/发布前先 `flushAutoSave()`；三处回执与文档同步更新：README 新增「人造记忆蓝图」段、docs/BLUEPRINT.md 记发布语义与文件表、docs/CHANGELOG.md 有 0.54.0 里程碑段。
 
-版本账：全量 136 支 / 6,572 条断言（0.53.6 是 134 支 / 6,548 条；新增两支共 24 条，`verify.mjs` 由 2037 落回 2036——`FD 源码` 与 `banner-order` 两条原先把 extras 的字面量钉死，蓝图读树改成「extras 保持原样、树行另起一行并在 bodyEst 之前拼接」后两条由红转绿，条数按实测重记）。`tools/probe-blueprint.mjs` 现在经 `./_root.mjs` 的 `at()` 加载引擎（check-all 会把 cwd 换成临时空目录，脚本不许自己算 dirname），`tools/smoke-blueprint.mjs` 同样从 `_root.mjs` 取根。
+版本账：全量 136 支 / 6,571 条断言（0.53.6 是 134 支 / 6,548 条；新增两支共 24 条，`verify.mjs` 由 2037 落回 2036——`FD 源码` 与 `banner-order` 两条原先把 extras 的字面量钉死，蓝图读树改成「extras 保持原样、树行另起一行并在 bodyEst 之前拼接」后两条由红转绿，条数按实测重记）。`tools/probe-blueprint.mjs` 现在经 `./_root.mjs` 的 `at()` 加载引擎（check-all 会把 cwd 换成临时空目录，脚本不许自己算 dirname），`tools/smoke-blueprint.mjs` 同样从 `_root.mjs` 取根。
+
+## 0.54.1 · 发版链第一次被自检拦下（2026-12-07）
+
+0.54.0 的 tag 推出去之后，release.yml 在 `test` 这道就红了（三平台同一支「不需要宿主的那批自检」），`binaries` 与 `publish` 全被 skip：没有产物、没有 npm、没有 Release。按 docs/RELEASE.md 的规矩，推出去的 tag 不移动、不重打，用 0.54.1 顶上，版本内容与 0.54.0 相同。
+
+两支红的根因都不在蓝图代码，而在「新脚本没进账、旧数字没跟账」：①`tools/probe-tools.mjs` 的归属判据要求 tools/ 下每个脚本都能归类，`tools/skeleton.mjs` 既不在 check-all STEPS、也没被别的脚本 import，于是判成未归类——它默认会重写 `docs/SKELETON.md`（只有 `--check` 只读），不能进 check-all 自动跑，正确归宿是 `tools/manual-tools.mjs`（`smoke: false`，理由写进 why）。②`tools/probe-monotone.mjs` 的 M4/M4b 拿 README / EVAL-CLAIMS 的断言总数对 `tools/baselines.json` 的实测合计，合计 6,571、文档写着 6,572，差的一条出在 0.53.6→0.54.0 换账时的心算（`verify.mjs` 2036 与其它支相加后是 6,571，不是 6,572）。README 三处、RELEASE、EVAL-CLAIMS、INTERNAL 各一处全部改回 6,571，`node tools/skeleton.mjs` 重生成 217 行。
+
+教训：**发版号不是 tag 一推就完事**——CI 的自检子集与工程机的全量不是同一批，里程碑新加的脚本必须同时进 `tools/manual-tools.mjs` 或 check-all，否则第一次发版就红；断言总数以基线文件求和为准，不许手算。
