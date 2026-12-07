@@ -235,10 +235,12 @@ function renderMeta() {
     <div class="meta">${state.bp.status === 'published' ? '已发布' : '草稿'} · ${state.nodes.length} 个节点</div>
     <div class="row">
       <button class="btn" id="btnDup">复制这张蓝图</button>
+      <button class="btn" id="btnPreview">发布预览</button>
       <button class="btn" id="btnExport">导出 JSON</button>
       <button class="btn" id="btnImport">导入 JSON</button>
       <input type="file" id="importFile" accept="application/json,.json" hidden />
     </div>
+    <div id="previewBox"></div>
     <div class="hint">把节点拖到另一个节点上就能换父；拖到空白处松手，位置不变。</div>
     <div class="field" style="margin-top:10px"><label>从记忆库收编</label><input type="text" id="adoptQ" placeholder="搜标题或正文，回车" /></div>
     <div id="adoptList"></div>
@@ -254,6 +256,8 @@ function renderMeta() {
   }
   const dup = $('btnDup')
   if (dup) dup.addEventListener('click', () => void duplicateCurrent())
+  const prev = $('btnPreview')
+  if (prev) prev.addEventListener('click', () => void previewCurrent())
   const exp = $('btnExport')
   if (exp) exp.addEventListener('click', () => void exportCurrent())
   const imp = $('btnImport')
@@ -692,6 +696,24 @@ async function refreshList() {
   state.levels = data.levels
   renderList()
   if (state.bp) renderMeta()
+}
+
+/** 发布预演：先看清会发生什么，再决定按不按发布。 */
+async function previewCurrent() {
+  if (!state.bp) return
+  const box = $('previewBox')
+  if (!box) return
+  try {
+    await flushAutoSave()
+    const data = await api('/blueprint/preview?id=' + encodeURIComponent(state.bp.id))
+    const c = data.counts || {}
+    const head = `将新建 ${c.create || 0} 条 · 更新 ${c.update || 0} 条 · 挂位置 ${c.adopt || 0} 条 · 树边 ${c.links || 0} 条`
+    const warn = (data.blockers || []).map((x) => `<div class="meta">⚠ ${esc(x)}</div>`).join('')
+    box.innerHTML = `<div class="hint">${head}</div>${warn || '<div class="meta">检查通过，可以发布。</div>'}`
+    toast(data.canPublish ? '检查通过，可以发布' : '还有要先处理的事', !data.canPublish)
+  } catch (err) {
+    box.innerHTML = `<div class="meta">预览失败：${esc(String(err.message || err))}</div>`
+  }
 }
 
 /** 导出成一份 JSON 文件：结构全带走，记忆引用与发布状态不带走。 */

@@ -188,6 +188,14 @@ try {
     assert.ok(imported.nodes.every((n) => !n.memoryId && !n.adopted))
   })
 
+  const preview = await call('/blueprint/preview?id=' + encodeURIComponent(bpId))
+  ok('发布预演：已发布的节点算更新，树边数对得上', () => {
+    assert.equal(preview.canPublish, true)
+    assert.equal(preview.counts.total, 2)
+    assert.equal(preview.counts.update, 2)
+    assert.equal(preview.counts.links, 1)
+  })
+
   const hist = await call('/blueprint/publishes?id=' + encodeURIComponent(bpId))
   ok('发布历史经 HTTP 读得出来', () => {
     assert.equal(hist.publishes.length, 1, '应当有一条发布记录')

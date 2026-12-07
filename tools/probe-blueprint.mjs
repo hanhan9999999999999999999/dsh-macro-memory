@@ -342,6 +342,28 @@ ok('导出再导入：结构、层级、顺序都还在，id 全换新', () => {
   blueprint.deleteBlueprint(srcId)
 })
 
+ok('发布预演：说清会新建/更新/挂位置，没工作区就拦住，且不改状态', () => {
+  const dry = blueprint.createBlueprint({ title: '预演样例', project: '演示', workspace: ws }).blueprint.id
+  const top = blueprint.upsertNode(dry, { title: '甲', content: '甲正文。', level: 'topic', project: '演示', goal: '演示预演' }).nodes.find((n) => n.title === '甲')
+  blueprint.upsertNode(dry, { parentId: top.id, title: '乙', content: '乙正文。', level: 'fact' })
+  const preview = blueprint.previewPublish(dry)
+  assert.equal(preview.canPublish, true, '两个新节点应当能发布')
+  assert.deepEqual(
+    [preview.counts.create, preview.counts.update, preview.counts.adopt, preview.counts.links],
+    [2, 0, 0, 1],
+    '应当是 2 新建 / 0 更新 / 0 挂位置 / 1 条树边',
+  )
+  assert.equal(preview.plan.length, 2)
+  const noWs = blueprint.createBlueprint({ title: '没工作区' }).blueprint.id
+  blueprint.upsertNode(noWs, { title: '丙', content: '丙正文。', level: 'fact' })
+  const blocked = blueprint.previewPublish(noWs)
+  assert.equal(blocked.canPublish, false, '没工作区必须拦住')
+  assert.ok(blocked.blockers.some((x) => x.includes('工作区')), '要说明缺什么')
+  assert.equal(blueprint.getBlueprint(dry).blueprint.status, 'draft', '预演不许改状态')
+  blueprint.deleteBlueprint(dry)
+  blueprint.deleteBlueprint(noWs)
+})
+
 ok('同层上移/下移：整层重排，越界只提示', () => {
   const fresh = blueprint.createBlueprint({ title: '排序样例', workspace: ws }).blueprint.id
   blueprint.upsertNode(fresh, { title: 'A', content: 'a', level: 'fact' })

@@ -28,7 +28,7 @@
 | `lib/rerank` | 4 | 49.5 KB |
 | `lib/ui` | 2 | 26.4 KB |
 | `vendor/cosmokit` | 1 | 16.8 KB |
-| `vendor/dsh-memory-nebula` | 40 | 1067.2 KB |
+| `vendor/dsh-memory-nebula` | 40 | 1071.3 KB |
 | `vendor/meow-memory` | 2 | 1109.7 KB |
 | `vendor/schemastery` | 2 | 45.9 KB |
 
@@ -148,14 +148,15 @@
 | nebula | GET | `/share` | `vendor/dsh-memory-nebula/lib/host/http.js:973` |
 | nebula | POST | `/refresh` | `vendor/dsh-memory-nebula/lib/host/http.js:1003` |
 | nebula | POST | `/blueprint/node` | `vendor/dsh-memory-nebula/lib/host/http.js:1052` |
-| nebula | GET | `/blueprint/export` | `vendor/dsh-memory-nebula/lib/host/http.js:1064` |
-| nebula | POST | `/blueprint/import` | `vendor/dsh-memory-nebula/lib/host/http.js:1070` |
-| nebula | POST | `/blueprint/duplicate` | `vendor/dsh-memory-nebula/lib/host/http.js:1077` |
-| nebula | POST | `/blueprint/reorder` | `vendor/dsh-memory-nebula/lib/host/http.js:1085` |
-| nebula | GET | `/blueprint/candidates` | `vendor/dsh-memory-nebula/lib/host/http.js:1094` |
-| nebula | POST | `/blueprint/adopt` | `vendor/dsh-memory-nebula/lib/host/http.js:1103` |
-| nebula | GET | `/blueprint/publishes` | `vendor/dsh-memory-nebula/lib/host/http.js:1111` |
-| nebula | POST | `/blueprint/publish` | `vendor/dsh-memory-nebula/lib/host/http.js:1119` |
+| nebula | GET | `/blueprint/preview` | `vendor/dsh-memory-nebula/lib/host/http.js:1064` |
+| nebula | GET | `/blueprint/export` | `vendor/dsh-memory-nebula/lib/host/http.js:1070` |
+| nebula | POST | `/blueprint/import` | `vendor/dsh-memory-nebula/lib/host/http.js:1076` |
+| nebula | POST | `/blueprint/duplicate` | `vendor/dsh-memory-nebula/lib/host/http.js:1083` |
+| nebula | POST | `/blueprint/reorder` | `vendor/dsh-memory-nebula/lib/host/http.js:1091` |
+| nebula | GET | `/blueprint/candidates` | `vendor/dsh-memory-nebula/lib/host/http.js:1100` |
+| nebula | POST | `/blueprint/adopt` | `vendor/dsh-memory-nebula/lib/host/http.js:1109` |
+| nebula | GET | `/blueprint/publishes` | `vendor/dsh-memory-nebula/lib/host/http.js:1117` |
+| nebula | POST | `/blueprint/publish` | `vendor/dsh-memory-nebula/lib/host/http.js:1125` |
 
 ## 6. 数据模型（CREATE TABLE 事实）
 
@@ -184,7 +185,7 @@
 | --- | --- |
 | `docs/ARCHITECTURE.md` | 25.9 |
 | `docs/BENCH-ZH.md` | 19.8 |
-| `docs/BLUEPRINT.md` | 10.3 |
+| `docs/BLUEPRINT.md` | 10.7 |
 | `docs/CHANGELOG.md` | 675.3 |
 | `docs/CLAIMS-MATRIX.md` | 8.1 |
 | `docs/CONTRIBUTING.md` | 7.1 |

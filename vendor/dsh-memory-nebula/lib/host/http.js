@@ -1061,6 +1061,12 @@ export function registerRoutes(webServer, nebula, log = () => {}, info = {}) {
         return sendJson(req, res, 200, { ok: true, ...blueprint.upsertNode(body.blueprintId, body) })
       }
 
+      if (method === 'GET' && route === '/blueprint/preview') {
+        const id = url.searchParams.get('id')
+        if (!id) return sendJson(req, res, 400, { error: '需要 id' })
+        return sendJson(req, res, 200, blueprint.previewPublish(id))
+      }
+
       if (method === 'GET' && route === '/blueprint/export') {
         const id = url.searchParams.get('id')
         if (!id) return sendJson(req, res, 400, { error: '需要 id' })

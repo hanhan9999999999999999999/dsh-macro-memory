@@ -612,6 +612,74 @@ export function adoptNode(blueprintId, input = {}) {
 }
 
 /**
+ * 发布预演：只读，不写任何东西。告诉人「真按下去会发生什么」。
+ * @param {string} blueprintId
+ * @param {{dirName?: string}} [opts]
+ */
+export function previewPublish(blueprintId, opts = {}) {
+  const db = openStore()
+  const bpRow = db.prepare('SELECT * FROM blueprints WHERE id = ?').get(String(blueprintId))
+  if (!bpRow) throw bad('蓝图不存在', 404)
+  const nodes = db
+    .prepare('SELECT * FROM blueprint_nodes WHERE blueprint_id = ?')
+    .all(String(blueprintId))
+    .map(rowToNode)
+  const blockers = []
+  const counts = { create: 0, update: 0, adopt: 0, links: 0 }
+  const plan = []
+  if (nodes.length === 0) blockers.push('蓝图是空的，没有可发布的节点')
+  const workspace = String(bpRow.workspace || '').trim()
+  const dirName = text(opts.dirName, 80) || '.dsh-meow'
+  let target = null
+  if (!workspace) {
+    blockers.push('还没有选工作区')
+  } else {
+    const dbPath = join(workspace, dirName, 'memory.db')
+    if (!existsSync(dbPath)) blockers.push(`工作区里没有记忆库：${dbPath}`)
+    else {
+      try {
+        target = new DatabaseSync(dbPath, { readOnly: true })
+      } catch (err) {
+        blockers.push(`打不开记忆库：${err.message}`)
+      }
+    }
+  }
+  const tables = new Set()
+  if (target) {
+    for (const row of target.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()) tables.add(String(row.name))
+  }
+  for (const node of nodes) {
+    const level = levelOf(node.level)
+    const project = text(node.project ?? bpRow.project, 80)
+    let action = node.adopted ? 'adopt' : node.memoryId ? 'update' : 'create'
+    if (level === 'project' && !project) blockers.push(`项目层节点「${node.title}」必须填项目名`)
+    if (target && !tables.has(level)) blockers.push(`记忆库缺少 ${level} 表`)
+    if (target && node.memoryId) {
+      const exists = tables.has(level) && target.prepare(`SELECT id FROM ${level} WHERE id = ?`).get(node.memoryId)
+      if (!exists) {
+        if (node.adopted) blockers.push(`借用的记忆已经不在了：${node.title}（${node.memoryId}）`)
+        action = node.adopted ? 'missing' : 'create'
+      }
+    }
+    if (node.parentId) counts.links += 1
+    if (action === 'update') counts.update += 1
+    else if (action === 'adopt') counts.adopt += 1
+    else if (action === 'create') counts.create += 1
+    plan.push({ nodeId: node.id, title: node.title, level, action })
+  }
+  if (target) target.close()
+  return {
+    ok: true,
+    canPublish: blockers.length === 0,
+    blockers: [...new Set(blockers)],
+    workspace,
+    counts: { ...counts, total: nodes.length },
+    plan,
+    blueprint: { id: String(bpRow.id), title: String(bpRow.title), status: String(bpRow.status ?? 'draft') },
+  }
+}
+
+/**
  * 发布：把草稿节点写成真实记忆。
  * @param {string} blueprintId
  * @param {{dirName?: string}} [opts]

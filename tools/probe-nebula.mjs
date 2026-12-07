@@ -185,6 +185,9 @@ check('复制这张蓝图：按钮 + 调 /blueprint/duplicate + 地址换成副�
 check('导出 JSON：GET /blueprint/export 存成文件', /id="btnExport"/.test(bpSrc) && /\/blueprint\/export\?id=/.test(bpSrc) && /URL\.createObjectURL/.test(bpSrc))
 check('导入 JSON：读文件 → POST /blueprint/import → 打开新图', /id="importFile"/.test(bpSrc) && /\/blueprint\/import/.test(bpSrc) && /JSON\.parse\(raw\)/.test(bpSrc))
 
+// 发布预览：按钮 + GET /blueprint/preview + 把拦路原因写出来
+check('发布预览：按钮 + GET /blueprint/preview + 显示会新建/更新的条数', /id="btnPreview"/.test(bpSrc) && /\/blueprint\/preview\?id=/.test(bpSrc) && /data\.blockers/.test(bpSrc))
+
 // 「去蓝图页」不是回到第一张：链接带 id，页面按 id 直达。
 check('蓝图深链：链接带 id，页面按 ?id= 打开那一张', /blueprint\.html\?id=/.test(appSrc) && /new URLSearchParams\(location\.search\)\.get\('id'\)/.test(bpSrc) && /state\.list\.find\(\(b\) => b\.id === want\)/.test(bpSrc))
 
