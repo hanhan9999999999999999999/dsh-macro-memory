@@ -175,6 +175,19 @@ try {
     assert.ok(dup.nodes.some((n) => n.parentId), '副本内部父子关系要保留')
   })
 
+  const dump = await call('/blueprint/export?id=' + encodeURIComponent(bpId))
+  const imported = await call('/blueprint/import', { method: 'POST', body: JSON.parse(JSON.stringify(dump)) })
+  ok('导出再导入：副本是草稿，树上关系还在', () => {
+    assert.equal(dump.nodes.length, 2)
+    assert.equal(imported.blueprint.status, 'draft')
+    assert.equal(imported.nodes.length, 2)
+    const top = imported.nodes.find((n) => !n.parentId)
+    const kid = imported.nodes.find((n) => n.parentId)
+    assert.ok(top && kid, '导入后应当有一对父子')
+    assert.equal(kid.parentId, top.id)
+    assert.ok(imported.nodes.every((n) => !n.memoryId && !n.adopted))
+  })
+
   const hist = await call('/blueprint/publishes?id=' + encodeURIComponent(bpId))
   ok('发布历史经 HTTP 读得出来', () => {
     assert.equal(hist.publishes.length, 1, '应当有一条发布记录')

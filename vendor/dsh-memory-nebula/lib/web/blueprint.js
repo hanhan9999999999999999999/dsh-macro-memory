@@ -233,7 +233,12 @@ function renderMeta() {
       ${state.workspaces.map((w) => `<option value="${esc(w.path)}"${state.bp.workspace === w.path ? ' selected' : ''}>${esc(w.title)} · ${w.nodes} 条</option>`).join('')}
     </select></div>
     <div class="meta">${state.bp.status === 'published' ? '已发布' : '草稿'} · ${state.nodes.length} 个节点</div>
-    <div class="row"><button class="btn" id="btnDup">复制这张蓝图</button></div>
+    <div class="row">
+      <button class="btn" id="btnDup">复制这张蓝图</button>
+      <button class="btn" id="btnExport">导出 JSON</button>
+      <button class="btn" id="btnImport">导入 JSON</button>
+      <input type="file" id="importFile" accept="application/json,.json" hidden />
+    </div>
     <div class="hint">把节点拖到另一个节点上就能换父；拖到空白处松手，位置不变。</div>
     <div class="field" style="margin-top:10px"><label>从记忆库收编</label><input type="text" id="adoptQ" placeholder="搜标题或正文，回车" /></div>
     <div id="adoptList"></div>
@@ -249,6 +254,12 @@ function renderMeta() {
   }
   const dup = $('btnDup')
   if (dup) dup.addEventListener('click', () => void duplicateCurrent())
+  const exp = $('btnExport')
+  if (exp) exp.addEventListener('click', () => void exportCurrent())
+  const imp = $('btnImport')
+  const file = $('importFile')
+  if (imp && file) imp.addEventListener('click', () => file.click())
+  if (file) file.addEventListener('change', (e) => void importCurrent(e))
   void loadPublishes()
 }
 
@@ -681,6 +692,50 @@ async function refreshList() {
   state.levels = data.levels
   renderList()
   if (state.bp) renderMeta()
+}
+
+/** 导出成一份 JSON 文件：结构全带走，记忆引用与发布状态不带走。 */
+async function exportCurrent() {
+  if (!state.bp) return
+  try {
+    await flushAutoSave()
+    const data = await api('/blueprint/export?id=' + encodeURIComponent(state.bp.id))
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(blob)
+    a.download = String(state.bp.title || '蓝图').replace(/[\\/:*?"<>|]+/g, '_') + '.blueprint.json'
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+    toast('已导出')
+  } catch (err) {
+    toast(String(err.message || err), true)
+  }
+}
+
+/** 导入一份 JSON：建成一张新草稿，父子关系按文件里的 id 重新映射。 */
+async function importCurrent(event) {
+  const input = event.target
+  const picked = input && input.files && input.files[0] ? input.files[0] : null
+  if (input) input.value = ''
+  if (!picked) return
+  try {
+    const raw = await picked.text()
+    let payload = null
+    try {
+      payload = JSON.parse(raw)
+    } catch {
+      throw new Error('这不是有效的 JSON 文件')
+    }
+    const data = await api('/blueprint/import', { method: 'POST', body: payload })
+    await refreshList()
+    await loadBlueprint(data.blueprint.id)
+    const url = new URL(location.href)
+    url.searchParams.set('id', data.blueprint.id)
+    history.replaceState(null, '', url)
+    toast(`已导入：${data.blueprint.title}`)
+  } catch (err) {
+    toast(String(err.message || err), true)
+  }
 }
 
 /** 复制当前这张：节点、层级、顺序都带走；借来的节点在副本里落成普通草稿。 */

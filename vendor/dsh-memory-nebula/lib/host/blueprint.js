@@ -18,6 +18,7 @@ import { openStore } from './store.js'
 import { LEVELS } from './adapters/meow.js'
 
 export const NODE_LEVELS = LEVELS
+const MAX_IMPORT_NODES = 2000
 const MAX_CONTENT = 20000
 const MAX_TITLE = 200
 
@@ -224,6 +225,101 @@ export function duplicateBlueprint(id, input = {}) {
     throw err
   }
   return getBlueprint(copyId)
+}
+
+export function exportBlueprint(id) {
+  const src = getBlueprint(id)
+  return {
+    format: 'dsh-memory-nebula/blueprint',
+    version: 1,
+    title: src.blueprint.title,
+    project: src.blueprint.project,
+    exportedAt: now(),
+    // 只带结构：借来的记忆与已发布状态不导出，导入后是一张干净的草稿
+    nodes: src.nodes.map((n) => ({
+      id: n.id,
+      parentId: n.parentId,
+      ord: n.ord,
+      title: n.title,
+      content: n.content,
+      level: n.level,
+      importance: n.importance,
+      keywords: n.keywords,
+      project: n.project,
+      subcategory: n.subcategory,
+      goal: n.goal,
+    })),
+  }
+}
+
+export function importBlueprint(payload = {}, input = {}) {
+  const list = Array.isArray(payload.nodes) ? payload.nodes : []
+  if (!list.length) throw bad('这份文件里没有节点')
+  if (list.length > MAX_IMPORT_NODES) throw bad(`节点太多：一次最多导入 ${MAX_IMPORT_NODES} 个`)
+  const db = openStore()
+  const title = text(input.title ?? payload.title, MAX_TITLE) || '导入的蓝图'
+  const project = text(input.project ?? payload.project, 80)
+  const ts = now()
+  const id = newId()
+  const idMap = new Map()
+  const cleaned = []
+  list.forEach((raw, i) => {
+    const n = raw && typeof raw === 'object' ? raw : {}
+    const body = text(n.content, MAX_CONTENT)
+    const head = text(n.title, MAX_TITLE)
+    if (!body && !head) return
+    const node = {
+      key: String(n.id ?? i),
+      parentKey: n.parentId === undefined || n.parentId === null ? null : String(n.parentId),
+      ord: clampInt(n.ord, 0, 100000, i),
+      title: head || body.slice(0, 40),
+      content: body || head,
+      level: levelOf(n.level),
+      importance: clampInt(n.importance, 1, 4, 2),
+      keywords: keywordList(n.keywords),
+      project: text(n.project, 80) || null,
+      subcategory: text(n.subcategory, 40) || null,
+      goal: text(n.goal, 400) || null,
+    }
+    idMap.set(node.key, newId(ts + cleaned.length))
+    cleaned.push(node)
+  })
+  if (!cleaned.length) throw bad('节点都缺正文和标题，没东西可导入')
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    db.prepare(
+      'INSERT INTO blueprints (id, title, project, workspace, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    ).run(id, title, project, '', 'draft', ts, ts)
+    const ins = db.prepare(
+      `INSERT INTO blueprint_nodes (id, blueprint_id, parent_id, ord, title, content, level, importance,
+       keywords, project, subcategory, goal, adopt, memory_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)`,
+    )
+    for (const n of cleaned) {
+      ins.run(
+        idMap.get(n.key),
+        id,
+        n.parentKey && idMap.get(n.parentKey) ? idMap.get(n.parentKey) : null,
+        n.ord,
+        n.title,
+        n.content,
+        n.level,
+        n.importance,
+        JSON.stringify(n.keywords),
+        n.project,
+        n.subcategory,
+        n.goal,
+        ts,
+        ts,
+      )
+    }
+    db.prepare('UPDATE blueprints SET updated_at = ? WHERE id = ?').run(ts, id)
+    db.exec('COMMIT')
+  } catch (err) {
+    db.exec('ROLLBACK')
+    throw err
+  }
+  return getBlueprint(id)
 }
 
 export function upsertNode(blueprintId, input = {}) {

@@ -319,6 +319,29 @@ ok('复制整张蓝图：节点全带上，借来的在副本里落成草稿', (
   blueprint.deleteBlueprint(srcId)
 })
 
+ok('导出再导入：结构、层级、顺序都还在，id 全换新', () => {
+  const srcId = blueprint.createBlueprint({ title: '导出源', project: '演示' }).blueprint.id
+  const root = blueprint.upsertNode(srcId, { title: '一号', content: '一号正文。', level: 'topic', goal: '把事做成' }).nodes.find((n) => n.title === '一号')
+  blueprint.upsertNode(srcId, { parentId: root.id, title: '二号', content: '二号正文。', level: 'fact', importance: 3, keywords: ['往返', '结构'] })
+  const dump = blueprint.exportBlueprint(srcId)
+  assert.equal(dump.format, 'dsh-memory-nebula/blueprint')
+  assert.equal(dump.nodes.length, 2, '导出两个节点')
+  assert.ok(dump.nodes.every((n) => !('memoryId' in n) && !('adopted' in n)), '导出不带记忆引用')
+  const copy = blueprint.importBlueprint(JSON.parse(JSON.stringify(dump)))
+  assert.equal(copy.blueprint.title, '导出源', '标题跟着文件走')
+  assert.equal(copy.nodes.length, 2)
+  assert.ok(copy.nodes.every((n) => !n.adopted && !n.memoryId))
+  const a = copy.nodes.find((n) => n.title === '一号')
+  const b = copy.nodes.find((n) => n.title === '二号')
+  assert.notEqual(a.id, root.id, '导入要给新 id')
+  assert.equal(b.parentId, a.id, '父子关系要按文件里的 id 重映射')
+  assert.deepEqual(b.keywords, ['往返', '结构'], '关键词要保留')
+  assert.equal(b.importance, 3)
+  assert.equal(a.goal, '把事做成')
+  blueprint.deleteBlueprint(copy.blueprint.id)
+  blueprint.deleteBlueprint(srcId)
+})
+
 ok('同层上移/下移：整层重排，越界只提示', () => {
   const fresh = blueprint.createBlueprint({ title: '排序样例', workspace: ws }).blueprint.id
   blueprint.upsertNode(fresh, { title: 'A', content: 'a', level: 'fact' })

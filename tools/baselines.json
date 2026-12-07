@@ -27,7 +27,7 @@
     "tools/probe-ruler.mjs": 103,
     "tools/probe-gold.mjs": 36,
     "tools/probe-cost.mjs": 18,
-    "tools/probe-nebula.mjs": 63,
+    "tools/probe-nebula.mjs": 65,
     "tools/probe-mq.mjs": 9,
     "tools/probe-consolidate.mjs": 12,
     "tools/probe-hygiene.mjs": 28,
@@ -137,8 +137,8 @@
     "tools/probe-cli-numbers.mjs": 33,
     "tools/probe-cli-help.mjs": 30,
     "tools/probe-cli-exit.mjs": 13,
-    "tools/probe-blueprint.mjs": 21,
-    "tools/smoke-blueprint.mjs": 16
+    "tools/probe-blueprint.mjs": 22,
+    "tools/smoke-blueprint.mjs": 17
   },
   "ms": {
     "verify.mjs": 8410,

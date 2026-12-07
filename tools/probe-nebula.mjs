@@ -181,6 +181,10 @@ check('收编完给一条去蓝图页的路（不是死路）', /API\.base \+ '\
 // 复制蓝图：按钮在信息栏，点下去走 /blueprint/duplicate 并把地址换成副本。
 check('复制这张蓝图：按钮 + 调 /blueprint/duplicate + 地址换成副本', /id="btnDup"/.test(bpSrc) && /\/blueprint\/duplicate/.test(bpSrc) && /searchParams\.set\('id',[\s\S]{0,200}history\.replaceState/.test(bpSrc))
 
+// 导出/导入：按钮 + 走 /blueprint/export|import + 导入后换成新地址
+check('导出 JSON：GET /blueprint/export 存成文件', /id="btnExport"/.test(bpSrc) && /\/blueprint\/export\?id=/.test(bpSrc) && /URL\.createObjectURL/.test(bpSrc))
+check('导入 JSON：读文件 → POST /blueprint/import → 打开新图', /id="importFile"/.test(bpSrc) && /\/blueprint\/import/.test(bpSrc) && /JSON\.parse\(raw\)/.test(bpSrc))
+
 // 「去蓝图页」不是回到第一张：链接带 id，页面按 id 直达。
 check('蓝图深链：链接带 id，页面按 ?id= 打开那一张', /blueprint\.html\?id=/.test(appSrc) && /new URLSearchParams\(location\.search\)\.get\('id'\)/.test(bpSrc) && /state\.list\.find\(\(b\) => b\.id === want\)/.test(bpSrc))
 
