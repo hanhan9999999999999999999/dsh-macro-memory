@@ -564,6 +564,21 @@ export function candidates(blueprintId, query, limit = 20) {
   }
 }
 
+/** 从某个父节点往上走，看看这条记忆是不是已经在祖先链上——挂进去会成环。 */
+function memoryInAncestors(db, blueprintId, parentId, memoryId) {
+  const seen = new Set()
+  let cur = parentId
+  while (cur) {
+    if (seen.has(cur)) break
+    seen.add(cur)
+    const row = db.prepare('SELECT parent_id, memory_id FROM blueprint_nodes WHERE id = ? AND blueprint_id = ?').get(cur, String(blueprintId))
+    if (!row) break
+    if (row.memory_id != null && String(row.memory_id) === memoryId) return true
+    cur = row.parent_id == null || row.parent_id === '' ? null : String(row.parent_id)
+  }
+  return false
+}
+
 /** 借用一条已有记忆：节点只引用它，发布时补树边、不改正文。 */
 export function adoptNode(blueprintId, input = {}) {
   const db = openStore()
@@ -576,14 +591,16 @@ export function adoptNode(blueprintId, input = {}) {
   const found = readMemoryAt(dbPath, memoryId)
   if (!found) throw bad('记忆库里找不到这条记忆', 404)
   const parentId = input.parentId === undefined || input.parentId === null || input.parentId === '' ? null : String(input.parentId)
-  // 同一条记忆可以挂在两个不同的父下面（多父）；重复挂在同一个父下没有意义。
+  // 同一条记忆可以挂在两个不同的父下面（多父）；同一个父下只能有一处——发布时树边主键会撞。
   const dup = db
-    .prepare("SELECT id FROM blueprint_nodes WHERE blueprint_id = ? AND memory_id = ? AND adopt = 1 AND COALESCE(parent_id, '') = COALESCE(?, '')")
+    .prepare("SELECT id FROM blueprint_nodes WHERE blueprint_id = ? AND memory_id = ? AND COALESCE(parent_id, '') = COALESCE(?, '')")
     .get(String(blueprintId), memoryId, parentId)
   if (dup) throw bad('这条记忆已经在这个位置上了', 409)
   if (parentId) {
     const parent = db.prepare('SELECT blueprint_id FROM blueprint_nodes WHERE id = ?').get(parentId)
     if (!parent || String(parent.blueprint_id) !== String(blueprintId)) throw bad('父节点不属于这张蓝图')
+    // 同一条记忆挂在它的下游会成环：树从这条边往上走，会再遇到它自己。
+    if (memoryInAncestors(db, blueprintId, parentId, memoryId)) throw bad('同一记忆不能挂在自己的下面', 409)
   }
   const maxOrd = db.prepare('SELECT COALESCE(MAX(ord), -1) AS m FROM blueprint_nodes WHERE blueprint_id = ?').get(String(blueprintId))
   const row = found.row

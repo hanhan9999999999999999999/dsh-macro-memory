@@ -372,6 +372,8 @@ ok('多父：一条记忆可以同时挂在两张图的父下面', () => {
   assert.equal(afterMove.length, 3, '换父不该多出边')
   assert.ok(!afterMove.includes(memA), '旧父边应当随重发消失')
   assert.ok(afterMove.includes(memB) && afterMove.includes(memC), '两个新父边都应当在')
+  const downstream = blueprint.upsertNode(second, { parentId: onA.id, title: '下游', content: '下游节点。', level: 'fact' }).nodes.find((n) => n.title === '下游')
+  assert.throws(() => blueprint.adoptNode(second, { memoryId: 'borrowed-1', parentId: downstream.id }), /自己的下面/, '同一记忆不能挂在自己的下游')
   blueprint.deleteNode(second, onB.id)
   blueprint.publishBlueprint(second)
   assert.equal(parentsOf().length, 2, '删掉副本位置后只剩第一张图的根边与 C 枝')

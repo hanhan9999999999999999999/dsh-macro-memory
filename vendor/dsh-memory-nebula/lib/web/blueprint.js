@@ -158,6 +158,62 @@ function gotoPlace(id) {
   centerOn(node)
 }
 
+/** 再挂一处：能选的父不能是这条记忆自己、它的下游，也不能已经挂着同一记忆。 */
+function placeCandidates(node) {
+  if (!node.memoryId) return []
+  const banned = new Set()
+  for (const place of placesOf(node)) {
+    for (const id of descendantsOf(state.nodes, place.id)) banned.add(id)
+  }
+  return state.nodes.filter((n) => {
+    if (banned.has(n.id) || n.memoryId === node.memoryId) return false
+    return !state.nodes.some((child) => child.parentId === n.id && child.memoryId === node.memoryId)
+  })
+}
+
+function addPlaceFieldHtml(node) {
+  if (!node.memoryId) return ''
+  const candidates = placeCandidates(node)
+  const rootTaken = state.nodes.some((n) => !n.parentId && n.memoryId === node.memoryId)
+  const options = candidates
+    .map((n) => `<option value="${esc(n.id)}">${esc(n.title || n.content.slice(0, 30))}</option>`)
+    .join('')
+  if (!options && rootTaken) {
+    return '<div class="hint" id="addPlaceFull">这条记忆在图上已经没有可再挂的位置了。</div>'
+  }
+  return `<div class="field"><label>再挂一个位置</label>
+    <div class="row2">
+      <select id="fAddPlace"><option value=""${rootTaken ? ' disabled' : ''}>（根层）</option>${options}</select>
+      <button class="btn" id="btnAddPlace">挂上去</button>
+    </div>
+    <div class="hint">同一条记忆可以有两个父；发布时两处都会补树边，正文仍只有一份。</div></div>`
+}
+
+async function addPlace(node) {
+  const picker = $('fAddPlace')
+  if (!picker) return
+  const parentId = picker.value || null
+  const before = new Set(state.nodes.map((n) => n.id))
+  try {
+    const data = await api('/blueprint/adopt', {
+      method: 'POST',
+      body: { blueprintId: state.bp.id, memoryId: node.memoryId, parentId },
+    })
+    state.bp = data.blueprint
+    state.nodes = data.nodes
+    const created = state.nodes.find((n) => !before.has(n.id))
+    state.selected = created ? created.id : node.id
+    renderTree()
+    renderInspector()
+    renderMeta()
+    await refreshList()
+    toast(parentId ? '已在新的父下挂一处' : '已在根层挂一处')
+  } catch (err) {
+    toast(String(err.message || err), true)
+    renderInspector()
+  }
+}
+
 function applyTransform() {
   const { x, y, k } = state.transform
   inner.style.transform = `translate(${x}px, ${y}px) scale(${k})`
@@ -507,6 +563,7 @@ function renderInspector() {
       ${parentFieldHtml(node)}
       ${orderFieldHtml(node)}
       ${placesHtml(node)}
+      ${addPlaceFieldHtml(node)}
       <div class="field"><label>正文</label><div class="meta">${esc(node.content.slice(0, 500))}${node.content.length > 500 ? '…' : ''}</div></div>
       <div class="sep"></div>
       <button class="btn" id="btnAddChild">加子节点</button>
@@ -515,9 +572,11 @@ function renderInspector() {
     box.querySelector('#btnAddChild').addEventListener('click', () => addChild(node))
     box.querySelector('#btnDeleteNode').addEventListener('click', () => deleteNode(node))
     box.querySelector('#fParent').addEventListener('change', (e) => reparentNode(node, e.target.value))
-  box.querySelectorAll('[data-goto]').forEach((btn) => btn.addEventListener('click', () => gotoPlace(btn.dataset.goto)))
-  box.querySelector('#btnMoveUp').addEventListener('click', () => shiftNode(node, 'up'))
-  box.querySelector('#btnMoveDown').addEventListener('click', () => shiftNode(node, 'down'))
+    const addPlaceBtn = box.querySelector('#btnAddPlace')
+    if (addPlaceBtn) addPlaceBtn.addEventListener('click', () => addPlace(node))
+    box.querySelectorAll('[data-goto]').forEach((btn) => btn.addEventListener('click', () => gotoPlace(btn.dataset.goto)))
+    box.querySelector('#btnMoveUp').addEventListener('click', () => shiftNode(node, 'up'))
+    box.querySelector('#btnMoveDown').addEventListener('click', () => shiftNode(node, 'down'))
     return
   }
   const projectField =
@@ -540,6 +599,7 @@ function renderInspector() {
     ${parentFieldHtml(node)}
     ${orderFieldHtml(node)}
     ${placesHtml(node)}
+    ${addPlaceFieldHtml(node)}
     <div class="field"><label>标题</label><input type="text" id="fTitle" value="${esc(node.title)}" /></div>
     <div class="row2">
       <div class="field"><label>层级</label><select id="fLevel">${LEVEL_ORDER.map((v) => `<option value="${v}"${node.level === v ? ' selected' : ''}>${LEVEL_ZH[v]}</option>`).join('')}</select></div>
@@ -581,6 +641,8 @@ function renderInspector() {
   box.querySelector('#btnAddChild').addEventListener('click', () => addChild(node))
   box.querySelector('#btnDeleteNode').addEventListener('click', () => deleteNode(node))
   box.querySelector('#fParent').addEventListener('change', (e) => reparentNode(node, e.target.value))
+  const addPlaceBtn = box.querySelector('#btnAddPlace')
+  if (addPlaceBtn) addPlaceBtn.addEventListener('click', () => addPlace(node))
   box.querySelectorAll('[data-goto]').forEach((btn) => btn.addEventListener('click', () => gotoPlace(btn.dataset.goto)))
   box.querySelector('#btnMoveUp').addEventListener('click', () => shiftNode(node, 'up'))
   box.querySelector('#btnMoveDown').addEventListener('click', () => shiftNode(node, 'down'))

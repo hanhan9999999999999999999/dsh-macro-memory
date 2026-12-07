@@ -33,6 +33,7 @@ const spaceSrc = norm(readFileSync(join(WEB, 'space3d.js'), 'utf8'))
 const appSrc = norm(readFileSync(join(WEB, 'app.js'), 'utf8'))
 const cssSrc = norm(readFileSync(join(WEB, 'style.css'), 'utf8'))
 const bpSrc = norm(readFileSync(join(WEB, 'blueprint.js'), 'utf8'))
+const hostBpSrc = norm(readFileSync(join(root, 'vendor', 'dsh-memory-nebula', 'lib', 'host', 'blueprint.js'), 'utf8'))
 
 // ── 1. 在沙箱里把 space3d.js 跑起来，拿出它导出的纯函数 ────────────────────
 // 只给 window：这个文件顶层只往 window.NebulaSpace 挂东西，碰 document 的部分都在 create() 里。
@@ -196,6 +197,7 @@ check('多位置可视化：节点徽标 + 检查器里按位置跳转', /places
 
 // 同一条记忆的几张卡之间要有粉色虚线串起来，画布左下角给出图例，不能只靠徽标猜。
 check('多位置视觉：同记忆虚线 + 画布图例', /same-wire/.test(bpSrc) && /sameHint/.test(bpSrc) && /stroke-dasharray/.test(bpSrc) && /#ff9ed8/.test(bpSrc))
+check('双父编辑：已发布节点选新父再挂一处，服务端拦住成环', /function addPlaceFieldHtml/.test(bpSrc) && /id="btnAddPlace"/.test(bpSrc) && /\/blueprint\/adopt/.test(bpSrc) && /同一记忆不能挂在自己的下面/.test(hostBpSrc))
 
 // 「去蓝图页」不是回到第一张：链接带 id，页面按 id 直达。
 check('蓝图深链：链接带 id，页面按 ?id= 打开那一张', /blueprint\.html\?id=/.test(appSrc) && /new URLSearchParams\(location\.search\)\.get\('id'\)/.test(bpSrc) && /state\.list\.find\(\(b\) => b\.id === want\)/.test(bpSrc))
