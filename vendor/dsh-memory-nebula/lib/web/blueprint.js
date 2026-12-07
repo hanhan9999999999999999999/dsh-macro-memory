@@ -235,6 +235,31 @@ function renderTree() {
     const mx = (x1 + x2) / 2
     wires.push(`<path d="M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}" fill="none" stroke="#2b4466" stroke-width="1.6" />`)
   }
+  const sameWires = []
+  const byMemory = new Map()
+  for (const n of state.nodes) {
+    if (!n.memoryId || !pos.has(n.id)) continue
+    const list = byMemory.get(n.memoryId) || []
+    list.push(n)
+    byMemory.set(n.memoryId, list)
+  }
+  for (const list of byMemory.values()) {
+    if (list.length < 2) continue
+    list.sort((a, b) => pos.get(a.id).y - pos.get(b.id).y || pos.get(a.id).x - pos.get(b.id).x)
+    for (let i = 0; i < list.length - 1; i++) {
+      const a = pos.get(list[i].id)
+      const b = pos.get(list[i + 1].id)
+      const rightward = b.x >= a.x
+      const x1 = rightward ? a.x + 208 : a.x
+      const y1 = a.y + 31
+      const x2 = rightward ? b.x : b.x + 208
+      const y2 = b.y + 31
+      const mx = (x1 + x2) / 2
+      sameWires.push(
+        `<path class="same-wire" d="M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}" fill="none" stroke="#ff9ed8" stroke-width="1.4" stroke-dasharray="5 5" opacity="0.65"><title>同一记忆的另一个位置</title></path>`,
+      )
+    }
+  }
   const nodesHtml = state.nodes
     .map((n) => {
       const p = pos.get(n.id)
@@ -249,7 +274,9 @@ function renderTree() {
       </div>`
     })
     .join('')
-  inner.innerHTML = `<svg class="wires" width="${maxX}" height="${maxY}">${wires.join('')}</svg>${nodesHtml}`
+  inner.innerHTML = `<svg class="wires" width="${maxX}" height="${maxY}">${wires.join('')}${sameWires.join('')}</svg>${nodesHtml}`
+  const sameHint = $('sameHint')
+  if (sameHint) sameHint.hidden = sameWires.length === 0
   applyTransform()
 }
 

@@ -20314,3 +20314,13 @@ C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 判据：`tools/probe-blueprint.mjs` **25** 条（23→25：多父/换父/删位置/老库迁移），`tools/smoke-blueprint.mjs` **18** 条，全量 **6,600**（136 支）。文档：README 蓝图段、BLUEPRINT §3.2/§7/§8、CHANGELOG 0.55.0 段。
 
 教训：改主键不能只改建表语句——老库已经存在，`CREATE TABLE IF NOT EXISTS` 会静默跳过，必须读 `sqlite_master.sql` 判形态再迁移；迁移和业务事务要分开，否则回滚会把建表一起带走。
+
+## 0.55.1 · 多父写进库了，编辑页还只看得见一张卡（2026-12-08）
+
+0.55.0 让同一条记忆可以挂两个父，但编辑页只画单父草稿，检查器只写「已发布：id」。同一条记忆的第二处只能靠人记得「刚才在另一枝上见过」，改了一处、另一处悄悄留着旧结构。
+
+现在 `lib/web/blueprint.js` 增 `placesOf()` 扫同一 `memoryId` 的全部位置，节点左上角亮「N 处」；`placesHtml()` 在检查器列出第几处、标题、是否根层，点一下 `gotoPlace()` 选中并居中；画布对同一记忆的相邻卡画粉色虚线 `.same-wire`，左下角 `#sameHint` 给图例。虚线只画在 `#canvasInner` 的 SVG 里，不参与拖拽命中，也不改任何草稿数据。
+
+判据：`tools/probe-nebula.mjs` **69** 条（68→69：徽标、跳转、虚线、图例），全量 **6,602**（136 支）。文档：BLUEPRINT §6/§8、README、EVAL-CLAIMS、RELEASE。
+
+教训：断言读 `blueprint.js`，图例文案却在 `blueprint.html`，拿「粉色虚线」去 grep JS 会假红；跨文件展示契约要么两个文件都读，要么只钉实现文件里真实存在的标记（`same-wire` / `sameHint`）。

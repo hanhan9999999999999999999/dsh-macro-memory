@@ -194,6 +194,9 @@ check('列表里删草稿：✕ 按钮 + action=delete + 删完打开下一张',
 // 多父发布后同一条记忆会挂好几处：节点上给「N 处」，检查器里能一处一处跳。
 check('多位置可视化：节点徽标 + 检查器里按位置跳转', /placesOf/.test(bpSrc) && /placesHtml/.test(bpSrc) && /data-goto=/.test(bpSrc) && /gotoPlace/.test(bpSrc) && /同一记忆挂了/.test(bpSrc))
 
+// 同一条记忆的几张卡之间要有粉色虚线串起来，画布左下角给出图例，不能只靠徽标猜。
+check('多位置视觉：同记忆虚线 + 画布图例', /same-wire/.test(bpSrc) && /sameHint/.test(bpSrc) && /stroke-dasharray/.test(bpSrc) && /#ff9ed8/.test(bpSrc))
+
 // 「去蓝图页」不是回到第一张：链接带 id，页面按 id 直达。
 check('蓝图深链：链接带 id，页面按 ?id= 打开那一张', /blueprint\.html\?id=/.test(appSrc) && /new URLSearchParams\(location\.search\)\.get\('id'\)/.test(bpSrc) && /state\.list\.find\(\(b\) => b\.id === want\)/.test(bpSrc))
 

@@ -125,6 +125,8 @@
       .empty-hint { position: absolute; inset: 0; display: grid; place-items: center; color: var(--dim); text-align: center; padding: 24px; }
 
       .zoomer { position: absolute; right: 14px; bottom: 14px; display: flex; gap: 6px; }
+.samehint { position: absolute; left: 14px; bottom: 14px; padding: 5px 9px; border: 1px solid #4a2b40; border-radius: 6px; background: rgba(16, 26, 44, 0.9); color: #ff9ed8; font-size: 11px; pointer-events: none; }
+.samehint[hidden] { display: none; }
       .zoomer .btn { padding: 5px 9px; background: rgba(16, 26, 44, 0.9); }
 
       .inspector { padding: 14px; overflow: auto; display: grid; gap: 10px; align-content: start; }
@@ -185,6 +187,7 @@
 
         <section class="stage" id="stage">
           <div id="canvasInner"></div>
+<div class="samehint" id="sameHint" hidden>粉色虚线 = 同一记忆的多个位置</div>
           <div class="empty-hint" id="emptyHint" hidden>
             <div>
               <div style="font-size: 15px; color: var(--text); margin-bottom: 6px">还没有蓝图</div>
