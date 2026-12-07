@@ -97,6 +97,8 @@
         padding: 1px 6px; border-radius: 99px;
       }
       .node .lv { font-size: 10px; color: var(--dim); letter-spacing: 0.08em; text-transform: uppercase; display: flex; gap: 6px; align-items: center; }
+      .node.dragging { opacity: 0.4; }
+      .node.drop { outline: 2px dashed #ff9ed8; outline-offset: 2px; }
       .node.adopted::before {
         content: "借用"; position: absolute; left: 8px; top: -9px; font-size: 10px;
         background: rgba(255, 158, 216, 0.14); color: #ff9ed8; border: 1px solid rgba(255, 158, 216, 0.4);

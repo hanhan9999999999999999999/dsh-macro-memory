@@ -178,6 +178,7 @@ function renderMeta() {
       ${state.workspaces.map((w) => `<option value="${esc(w.path)}"${state.bp.workspace === w.path ? ' selected' : ''}>${esc(w.title)} · ${w.nodes} 条</option>`).join('')}
     </select></div>
     <div class="meta">${state.bp.status === 'published' ? '已发布' : '草稿'} · ${state.nodes.length} 个节点</div>
+    <div class="hint">把节点拖到另一个节点上就能换父；拖到空白处松手，位置不变。</div>
     <div class="field" style="margin-top:10px"><label>从记忆库收编</label><input type="text" id="adoptQ" placeholder="搜标题或正文，回车" /></div>
     <div id="adoptList"></div>
     <div class="hist" id="bpHist"></div>`
@@ -652,6 +653,73 @@ stage.addEventListener('pointermove', (e) => {
 })
 stage.addEventListener('pointerup', () => (drag = null))
 
+/* 把节点拖到另一个节点上 = 换父。落点用画布坐标算，不靠事件目标：
+   拖动时指针下面是这个节点自己，elementFromPoint 永远命中它。 */
+let nodeDrag = null
+let suppressClick = false
+
+function nodeAtPoint(e, exceptId) {
+  // 用真实布局盒判定落点：节点高度随正文行数变，算死尺寸会在长节点下沿漏判。
+  for (const el of inner.querySelectorAll('.node')) {
+    if (el.dataset.id === exceptId) continue
+    const r = el.getBoundingClientRect()
+    if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) {
+      return state.nodes.find((n) => n.id === el.dataset.id) || null
+    }
+  }
+  return null
+}
+
+function clearDropMarks() {
+  inner.querySelectorAll('.node.dragging, .node.drop').forEach((el) => el.classList.remove('dragging', 'drop'))
+}
+
+inner.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return
+  const el = e.target.closest('.node')
+  if (!el || e.target.closest('[data-add]')) return
+  nodeDrag = { id: el.dataset.id, x: e.clientX, y: e.clientY, moved: false, target: null }
+})
+
+window.addEventListener('pointermove', (e) => {
+  if (!nodeDrag) return
+  if (!nodeDrag.moved) {
+    if (Math.hypot(e.clientX - nodeDrag.x, e.clientY - nodeDrag.y) < 5) return
+    nodeDrag.moved = true
+    const el = inner.querySelector(`.node[data-id="${nodeDrag.id}"]`)
+    if (el) el.classList.add('dragging')
+  }
+  const hit = nodeAtPoint(e, nodeDrag.id)
+  const banned = descendantsOf(state.nodes, nodeDrag.id)
+  const ok = hit && !banned.has(hit.id) ? hit : null
+  if ((nodeDrag.target && nodeDrag.target.id) !== (ok && ok.id)) {
+    inner.querySelectorAll('.node.drop').forEach((el) => el.classList.remove('drop'))
+    if (ok) {
+      const el = inner.querySelector(`.node[data-id="${ok.id}"]`)
+      if (el) el.classList.add('drop')
+    }
+  }
+  nodeDrag.target = ok
+})
+
+window.addEventListener('pointerup', () => {
+  const dragState = nodeDrag
+  nodeDrag = null
+  if (!dragState || !dragState.moved) return
+  suppressClick = true
+  setTimeout(() => (suppressClick = false), 0) // 松手时点击事件可能根本没落在画布上，别让它吃掉下一次点击
+  clearDropMarks()
+  const node = state.nodes.find((n) => n.id === dragState.id)
+  if (!node) return
+  if (dragState.target && dragState.target.id !== node.parentId) {
+    void reparentNode(node, dragState.target.id)
+  } else if (dragState.target && dragState.target.id === node.parentId) {
+    toast('本来就挂在它下面')
+  } else {
+    toast('松手时没落在别的节点上，位置没变', true)
+  }
+})
+
 stage.addEventListener(
   'wheel',
   (e) => {
@@ -671,6 +739,11 @@ stage.addEventListener(
 )
 
 inner.addEventListener('click', (e) => {
+  if (suppressClick) {
+    suppressClick = false
+    e.stopPropagation()
+    return
+  }
   const add = e.target.closest('[data-add]')
   if (add) {
     e.stopPropagation()
