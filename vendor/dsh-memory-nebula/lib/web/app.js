@@ -2956,7 +2956,7 @@
       return
     }
     const page = el('a', 'tag tag-btn', T('去蓝图页'))
-    page.href = API.base + '/blueprint.html'
+    page.href = API.base + '/blueprint.html?id=' + encodeURIComponent(bp.id)
     page.target = '_blank'
     page.rel = 'noopener'
     for (const bp of bps.slice(0, 12)) {

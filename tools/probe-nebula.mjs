@@ -32,6 +32,7 @@ const norm = (s) => s.replace(/\r\n/g, '\n')
 const spaceSrc = norm(readFileSync(join(WEB, 'space3d.js'), 'utf8'))
 const appSrc = norm(readFileSync(join(WEB, 'app.js'), 'utf8'))
 const cssSrc = norm(readFileSync(join(WEB, 'style.css'), 'utf8'))
+const bpSrc = norm(readFileSync(join(WEB, 'blueprint.js'), 'utf8'))
 
 // ── 1. 在沙箱里把 space3d.js 跑起来，拿出它导出的纯函数 ────────────────────
 // 只给 window：这个文件顶层只往 window.NebulaSpace 挂东西，碰 document 的部分都在 create() 里。
@@ -175,7 +176,10 @@ check('滑杆前的名字有样式（不然四个数字看不出是什么）', /
 // 写入口只该在真库上出现：快照与示例星系都没有后端可写，按钮露出来就是骗人。
 check('只在可写的星图上给「挂进蓝图」入口（快照 / 示例不露）', /if \(!API\.snapshot && !API\.demo\) \{[\s\S]{0,400}挂进蓝图/.test(appSrc))
 check('先读蓝图列表，再按 id 收编（memoryId 必须是当前这条）', /\/blueprint\/blueprints/.test(appSrc) && /\/blueprint\/adopt[\s\S]{0,300}memoryId: n\.id/.test(appSrc))
-check('收编完给一条去蓝图页的路（不是死路）', /API\.base \+ '\/blueprint\.html'/.test(appSrc))
+check('收编完给一条去蓝图页的路（不是死路）', /API\.base \+ '\/blueprint\.html/.test(appSrc))
+
+// 「去蓝图页」不是回到第一张：链接带 id，页面按 id 直达。
+check('蓝图深链：链接带 id，页面按 ?id= 打开那一张', /blueprint\.html\?id=/.test(appSrc) && /new URLSearchParams\(location\.search\)\.get\('id'\)/.test(bpSrc) && /state\.list\.find\(\(b\) => b\.id === want\)/.test(bpSrc))
 
 // ── 4. 示例数据 / 引导层级 / 窄屏顶栏 ─────────────────────────────────────
 // 这三类坏了不会抛错，只会让第一次打开的人看到「待办永远为空」「引导盖住按钮」

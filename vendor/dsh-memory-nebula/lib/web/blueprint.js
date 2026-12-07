@@ -910,7 +910,10 @@ window.addEventListener('keydown', (e) => {
 async function boot() {
   try {
     await refreshList()
-    if (state.list.length > 0) await loadBlueprint(state.list[0].id)
+    // 从星图点「去蓝图页」会带 ?id=…：直接打开那一张，而不是永远回第一张。
+    const want = new URLSearchParams(location.search).get('id')
+    const hit = want ? state.list.find((b) => b.id === want) : null
+    if (state.list.length > 0) await loadBlueprint(hit ? hit.id : state.list[0].id)
     else {
       $('emptyHint').hidden = false
       renderList()

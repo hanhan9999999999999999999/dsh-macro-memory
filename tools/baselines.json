@@ -27,7 +27,7 @@
     "tools/probe-ruler.mjs": 103,
     "tools/probe-gold.mjs": 36,
     "tools/probe-cost.mjs": 18,
-    "tools/probe-nebula.mjs": 61,
+    "tools/probe-nebula.mjs": 62,
     "tools/probe-mq.mjs": 9,
     "tools/probe-consolidate.mjs": 12,
     "tools/probe-hygiene.mjs": 28,
