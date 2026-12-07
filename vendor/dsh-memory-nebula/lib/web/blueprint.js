@@ -134,6 +134,30 @@ function layout(nodes) {
   return pos
 }
 
+/** 同一记忆在这张图里的所有位置：多父发布后，一条记忆可以挂在不同父下。 */
+function placesOf(node) {
+  return node.memoryId ? state.nodes.filter((n) => n.memoryId === node.memoryId) : []
+}
+
+/** 多位置导航：点一下就能跳到同一记忆的另一个位置，不用在图里找。 */
+function placesHtml(node) {
+  const places = placesOf(node)
+  if (places.length < 2) return ''
+  return `<div class="field"><label>位置（同一记忆挂了 ${places.length} 处）</label>
+    <div class="places">${places
+      .map((n, i) => `<button type="button" class="btn ghost place${n.id === node.id ? ' on' : ''}" data-goto="${esc(n.id)}">${i + 1}. ${esc(n.title || '未命名')}${n.parentId ? '' : '（根层）'}</button>`)
+      .join('')}</div></div>`
+}
+
+function gotoPlace(id) {
+  const node = state.nodes.find((n) => n.id === id)
+  if (!node) return
+  state.selected = id
+  renderTree()
+  renderInspector()
+  centerOn(node)
+}
+
 function applyTransform() {
   const { x, y, k } = state.transform
   inner.style.transform = `translate(${x}px, ${y}px) scale(${k})`
@@ -195,6 +219,8 @@ function renderTree() {
   const cur = state.find.idx >= 0 && state.find.hits[state.find.idx] ? state.find.hits[state.find.idx].id : null
   const kids = new Map()
   for (const n of state.nodes) if (n.parentId) kids.set(n.parentId, (kids.get(n.parentId) || 0) + 1)
+  const uses = new Map()
+  for (const n of state.nodes) if (n.memoryId) uses.set(n.memoryId, (uses.get(n.memoryId) || 0) + 1)
   const maxX = Math.max(0, ...[...pos.values()].map((p) => p.x)) + 320
   const maxY = Math.max(0, ...[...pos.values()].map((p) => p.y)) + 140
   const wires = []
@@ -216,7 +242,7 @@ function renderTree() {
       const stars = '●'.repeat(Math.max(1, Math.min(4, n.importance || 1)))
       return `<div class="node${state.selected === n.id ? ' sel' : ''}${n.memoryId ? ' published' : ''}${n.adopted ? ' adopted' : ''}${hits.has(n.id) ? ' hit' : ''}${cur === n.id ? ' hitcur' : ''}"
           data-id="${esc(n.id)}" style="left:${p.x}px; top:${p.y}px">
-        <div class="lv"><span>${esc(level)}</span><span class="imp">${stars}</span>${kids.get(n.id) ? `<span class="kids">${kids.get(n.id)} 子</span>` : ''}</div>
+        <div class="lv"><span>${esc(level)}</span><span class="imp">${stars}</span>${kids.get(n.id) ? `<span class="kids">${kids.get(n.id)} 子</span>` : ''}${n.memoryId && uses.get(n.memoryId) > 1 ? `<span class="places" title="同一记忆在图里有 ${uses.get(n.memoryId)} 个位置">${uses.get(n.memoryId)} 处</span>` : ''}</div>
         <div class="ttl">${esc(n.title || n.content.slice(0, 40))}</div>
         <div class="prev">${esc(n.content.replace(/\s+/g, ' ').slice(0, 48))}</div>
         <button class="add" data-add="${esc(n.id)}" title="加子节点">+</button>
@@ -453,6 +479,7 @@ function renderInspector() {
       <div class="field"><label>层级</label><div class="meta">${esc(LEVEL_ZH[node.level] || node.level)}</div></div>
       ${parentFieldHtml(node)}
       ${orderFieldHtml(node)}
+      ${placesHtml(node)}
       <div class="field"><label>正文</label><div class="meta">${esc(node.content.slice(0, 500))}${node.content.length > 500 ? '…' : ''}</div></div>
       <div class="sep"></div>
       <button class="btn" id="btnAddChild">加子节点</button>
@@ -461,6 +488,7 @@ function renderInspector() {
     box.querySelector('#btnAddChild').addEventListener('click', () => addChild(node))
     box.querySelector('#btnDeleteNode').addEventListener('click', () => deleteNode(node))
     box.querySelector('#fParent').addEventListener('change', (e) => reparentNode(node, e.target.value))
+  box.querySelectorAll('[data-goto]').forEach((btn) => btn.addEventListener('click', () => gotoPlace(btn.dataset.goto)))
   box.querySelector('#btnMoveUp').addEventListener('click', () => shiftNode(node, 'up'))
   box.querySelector('#btnMoveDown').addEventListener('click', () => shiftNode(node, 'down'))
     return
@@ -484,6 +512,7 @@ function renderInspector() {
   box.innerHTML = `
     ${parentFieldHtml(node)}
     ${orderFieldHtml(node)}
+    ${placesHtml(node)}
     <div class="field"><label>标题</label><input type="text" id="fTitle" value="${esc(node.title)}" /></div>
     <div class="row2">
       <div class="field"><label>层级</label><select id="fLevel">${LEVEL_ORDER.map((v) => `<option value="${v}"${node.level === v ? ' selected' : ''}>${LEVEL_ZH[v]}</option>`).join('')}</select></div>
@@ -525,6 +554,7 @@ function renderInspector() {
   box.querySelector('#btnAddChild').addEventListener('click', () => addChild(node))
   box.querySelector('#btnDeleteNode').addEventListener('click', () => deleteNode(node))
   box.querySelector('#fParent').addEventListener('change', (e) => reparentNode(node, e.target.value))
+  box.querySelectorAll('[data-goto]').forEach((btn) => btn.addEventListener('click', () => gotoPlace(btn.dataset.goto)))
   box.querySelector('#btnMoveUp').addEventListener('click', () => shiftNode(node, 'up'))
   box.querySelector('#btnMoveDown').addEventListener('click', () => shiftNode(node, 'down'))
   // [autosave] 输入 700ms 没动就落盘：蓝图是草稿不是正式记忆，丢了没人能替你重建。

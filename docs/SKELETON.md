@@ -28,7 +28,7 @@
 | `lib/rerank` | 4 | 49.5 KB |
 | `lib/ui` | 2 | 26.4 KB |
 | `vendor/cosmokit` | 1 | 16.8 KB |
-| `vendor/dsh-memory-nebula` | 40 | 1075.0 KB |
+| `vendor/dsh-memory-nebula` | 40 | 1076.5 KB |
 | `vendor/meow-memory` | 2 | 1109.7 KB |
 | `vendor/schemastery` | 2 | 45.9 KB |
 
@@ -185,7 +185,7 @@
 | --- | --- |
 | `docs/ARCHITECTURE.md` | 25.9 |
 | `docs/BENCH-ZH.md` | 19.8 |
-| `docs/BLUEPRINT.md` | 11.7 |
+| `docs/BLUEPRINT.md` | 12.0 |
 | `docs/CHANGELOG.md` | 682.0 |
 | `docs/CLAIMS-MATRIX.md` | 8.1 |
 | `docs/CONTRIBUTING.md` | 7.1 |
@@ -193,7 +193,7 @@
 | `docs/DEVELOPMENT.md` | 14.0 |
 | `docs/EVAL-CLAIMS.md` | 191.4 |
 | `docs/GLOSSARY.md` | 14.6 |
-| `docs/INTERNAL.md` | 1970.9 |
+| `docs/INTERNAL.md` | 1973.1 |
 | `docs/INTRO.md` | 9.5 |
 | `docs/MAC.md` | 12.2 |
 | `docs/NEBULA-UI-CONSTRAINTS.md` | 10.9 |

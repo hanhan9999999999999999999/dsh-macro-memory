@@ -16,8 +16,8 @@
       "name": "dsh-memory-nebula",
       "version": "1.11.79",
       "files": 57,
-      "bytes": 1268364,
-      "sha256": "8fd1097ad1e22b1e444aee218ff85df6aba388f1ec192ceb4c7e78ec904a3142"
+      "bytes": 1270171,
+      "sha256": "9e821cf0f075e3111be004f3c922066662da8e8b73c00f0da690cad417de993c"
     },
     {
       "dir": "vendor/schemastery",

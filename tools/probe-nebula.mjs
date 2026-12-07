@@ -191,6 +191,9 @@ check('发布预览：按钮 + GET /blueprint/preview + 显示会新建/更新�
 // 列表里删草稿：✕ 按钮 + 确认 + POST /blueprint?action=delete
 check('列表里删草稿：✕ 按钮 + action=delete + 删完打开下一张', /data-del=/.test(bpSrc) && /action=delete/.test(bpSrc) && /removeBlueprint/.test(bpSrc))
 
+// 多父发布后同一条记忆会挂好几处：节点上给「N 处」，检查器里能一处一处跳。
+check('多位置可视化：节点徽标 + 检查器里按位置跳转', /placesOf/.test(bpSrc) && /placesHtml/.test(bpSrc) && /data-goto=/.test(bpSrc) && /gotoPlace/.test(bpSrc) && /同一记忆挂了/.test(bpSrc))
+
 // 「去蓝图页」不是回到第一张：链接带 id，页面按 id 直达。
 check('蓝图深链：链接带 id，页面按 ?id= 打开那一张', /blueprint\.html\?id=/.test(appSrc) && /new URLSearchParams\(location\.search\)\.get\('id'\)/.test(bpSrc) && /state\.list\.find\(\(b\) => b\.id === want\)/.test(bpSrc))
 
