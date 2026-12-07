@@ -178,8 +178,69 @@ function renderMeta() {
       ${state.workspaces.map((w) => `<option value="${esc(w.path)}"${state.bp.workspace === w.path ? ' selected' : ''}>${esc(w.title)} · ${w.nodes} 条</option>`).join('')}
     </select></div>
     <div class="meta">${state.bp.status === 'published' ? '已发布' : '草稿'} · ${state.nodes.length} 个节点</div>
+    <div class="field" style="margin-top:10px"><label>从记忆库收编</label><input type="text" id="adoptQ" placeholder="搜标题或正文，回车" /></div>
+    <div id="adoptList"></div>
     <div class="hist" id="bpHist"></div>`
+  const q = $('adoptQ')
+  if (q) {
+    q.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault()
+        void searchCandidates()
+      }
+    })
+  }
   void loadPublishes()
+}
+
+async function searchCandidates() {
+  if (!state.bp) return
+  const box = $('adoptList')
+  if (!box) return
+  const q = ($('adoptQ')?.value || '').trim()
+  if (!q) {
+    box.innerHTML = ''
+    return
+  }
+  try {
+    const data = await api('/blueprint/candidates?id=' + encodeURIComponent(state.bp.id) + '&q=' + encodeURIComponent(q) + '&limit=8')
+    const list = data.candidates || []
+    if (!list.length) {
+      box.innerHTML = '<div class="meta">记忆库里没搜到。</div>'
+      return
+    }
+    box.innerHTML = list
+      .map(
+        (c) =>
+          `<button type="button" class="btn" data-mid="${esc(c.id)}" style="display:block;width:100%;text-align:left;margin-top:6px">` +
+          `<b>${esc(LEVEL_ZH[c.level] || c.level)}</b> ${esc(c.title)}<br><span class="meta">${esc(c.snippet)}</span></button>`,
+      )
+      .join('')
+    box.querySelectorAll('button[data-mid]').forEach((b) => b.addEventListener('click', () => void adopt(b.dataset.mid)))
+  } catch (err) {
+    box.innerHTML = `<div class="meta">搜不到：${esc(String(err?.message || err))}</div>`
+  }
+}
+
+/** 收编：挂在当前选中的节点下面；没选就放根层。 */
+async function adopt(memoryId) {
+  if (!state.bp) return
+  const parentId = state.selected || null
+  try {
+    const data = await api('/blueprint/adopt', {
+      method: 'POST',
+      body: { blueprintId: state.bp.id, memoryId, parentId },
+    })
+    state.bp = data.blueprint
+    state.nodes = data.nodes
+    renderTree()
+    renderMeta()
+    renderInspector()
+    await refreshList()
+    toast(parentId ? '已收到选中节点下面' : '已收进蓝图根层')
+  } catch (err) {
+    toast(String(err.message || err), true)
+  }
 }
 
 function fmtWhen(ts) {
@@ -231,6 +292,21 @@ function renderInspector() {
     return
   }
   const suggested = suggestImportance(node)
+  if (node.adopted) {
+    // 借来的记忆：正文与层级归记忆库管，蓝图这边只决定它挂在哪。
+    box.innerHTML = `
+      <div class="hint">借来的记忆：正文归记忆库管，发布时只补树边，不改原文。</div>
+      <div class="field"><label>标题</label><div class="meta">${esc(node.title)}</div></div>
+      <div class="field"><label>层级</label><div class="meta">${esc(LEVEL_ZH[node.level] || node.level)}</div></div>
+      <div class="field"><label>正文</label><div class="meta">${esc(node.content.slice(0, 500))}${node.content.length > 500 ? '…' : ''}</div></div>
+      <div class="sep"></div>
+      <button class="btn" id="btnAddChild">加子节点</button>
+      <button class="btn danger" id="btnDeleteNode">从蓝图里移除</button>
+      <div class="meta">引用记忆：${esc(node.memoryId || '')}</div>`
+    box.querySelector('#btnAddChild').addEventListener('click', () => addChild(node))
+    box.querySelector('#btnDeleteNode').addEventListener('click', () => deleteNode(node))
+    return
+  }
   const projectField =
     node.level === 'project'
       ? `<div class="field"><label>子类（项目画像六段）</label>

@@ -7,6 +7,8 @@
  * - 发布才写各工作区的 `.dsh-meow/memory.db`：一行一条真实记忆，AI 立刻能检索、
  *   能修改；同时写 `memory_tree` 记录父子边，树结构因此对 AI 可见。
  * - 只写自己新建的行（memory_id 记在草稿节点上），不碰任何已有记忆。
+ * - 例外是「借用」：节点标 adopt=1 时它引用一条已有记忆，发布只补 memory_tree 边，
+ *   正文一个字都不改（那是人家的记忆，不是这张蓝图的产物）。
  */
 import { DatabaseSync } from 'node:sqlite'
 import { existsSync } from 'node:fs'
@@ -92,6 +94,7 @@ function rowToNode(row) {
     subcategory: row.subcategory == null ? null : String(row.subcategory),
     goal: row.goal == null ? null : String(row.goal),
     memoryId: row.memory_id == null ? null : String(row.memory_id),
+    adopted: Number(row.adopt) === 1,
     createdAt: Number(row.created_at) || 0,
     updatedAt: Number(row.updated_at) || 0,
   }
@@ -183,6 +186,9 @@ export function upsertNode(blueprintId, input = {}) {
   if (!bp) throw bad('蓝图不存在', 404)
   const id = input.id ? String(input.id) : newId()
   const existing = input.id ? db.prepare('SELECT * FROM blueprint_nodes WHERE id = ? AND blueprint_id = ?').get(id, String(blueprintId)) : null
+  if (existing && Number(existing.adopt) === 1) {
+    throw bad('这是从记忆库借来的节点：正文请到记忆库里改，蓝图这边只能挪位置')
+  }
   const content = text(input.content ?? existing?.content, MAX_CONTENT)
   if (!content) throw bad('节点正文不能为空')
   const title = text(input.title ?? existing?.title, MAX_TITLE) || content.slice(0, 40)
@@ -303,6 +309,122 @@ function tableColumns(db, level) {
   return new Set(db.prepare(`PRAGMA table_info(${level})`).all().map((c) => String(c.name)))
 }
 
+function memoryDbPath(bpRow, dirName) {
+  const workspace = String(bpRow.workspace || '').trim()
+  if (!workspace) throw bad('蓝图没有指定工作区：先在设置里选一个')
+  return join(workspace, text(dirName, 80) || '.dsh-meow', 'memory.db')
+}
+
+/** 在七层表里按 id 找一条记忆；找不到返回 null。 */
+function readMemoryAt(dbPath, memoryId) {
+  const src = new DatabaseSync(dbPath, { readOnly: true })
+  try {
+    for (const level of NODE_LEVELS) {
+      const has = src.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(level)
+      if (!has) continue
+      const row = src.prepare(`SELECT * FROM ${level} WHERE id = ?`).get(String(memoryId))
+      if (row) return { level, row }
+    }
+    return null
+  } finally {
+    try {
+      src.close()
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+/** 收编候选：在工作区记忆库里按字面搜标题与正文。 */
+export function candidates(blueprintId, query, limit = 20) {
+  const db = openStore()
+  const bpRow = db.prepare('SELECT * FROM blueprints WHERE id = ?').get(String(blueprintId))
+  if (!bpRow) throw bad('蓝图不存在', 404)
+  const q = text(query, 100).replace(/[%_\\]/g, '')
+  if (!q) return { candidates: [] }
+  const dbPath = memoryDbPath(bpRow)
+  if (!existsSync(dbPath)) return { candidates: [] }
+  const cap = clampInt(limit, 1, 30, 20)
+  const like = `%${q}%`
+  const src = new DatabaseSync(dbPath, { readOnly: true })
+  try {
+    const out = []
+    for (const level of NODE_LEVELS) {
+      const has = src.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(level)
+      if (!has) continue
+      const rows = src
+        .prepare(`SELECT id, title, content, importance, updated_at FROM ${level} WHERE title LIKE ? OR content LIKE ? ORDER BY updated_at DESC LIMIT ?`)
+        .all(like, like, cap)
+      for (const r of rows) {
+        const body = String(r.content ?? '')
+        out.push({
+          id: String(r.id),
+          level,
+          title: String(r.title ?? '') || body.slice(0, 40),
+          snippet: body.slice(0, 120),
+          importance: Number(r.importance) || 1,
+          updatedAt: Number(r.updated_at) || 0,
+        })
+      }
+    }
+    out.sort((a, b) => b.updatedAt - a.updatedAt)
+    return { candidates: out.slice(0, cap) }
+  } finally {
+    try {
+      src.close()
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+/** 借用一条已有记忆：节点只引用它，发布时补树边、不改正文。 */
+export function adoptNode(blueprintId, input = {}) {
+  const db = openStore()
+  const bpRow = db.prepare('SELECT * FROM blueprints WHERE id = ?').get(String(blueprintId))
+  if (!bpRow) throw bad('蓝图不存在', 404)
+  const memoryId = text(input.memoryId, 80)
+  if (!memoryId) throw bad('需要 memoryId')
+  const dbPath = memoryDbPath(bpRow, input.dirName)
+  if (!existsSync(dbPath)) throw bad(`工作区里没有记忆库：${dbPath}`, 409)
+  const found = readMemoryAt(dbPath, memoryId)
+  if (!found) throw bad('记忆库里找不到这条记忆', 404)
+  const dup = db.prepare('SELECT id FROM blueprint_nodes WHERE blueprint_id = ? AND memory_id = ? AND adopt = 1').get(String(blueprintId), memoryId)
+  if (dup) throw bad('这条记忆已经在这张蓝图里了', 409)
+  const parentId = input.parentId === undefined || input.parentId === null || input.parentId === '' ? null : String(input.parentId)
+  if (parentId) {
+    const parent = db.prepare('SELECT blueprint_id FROM blueprint_nodes WHERE id = ?').get(parentId)
+    if (!parent || String(parent.blueprint_id) !== String(blueprintId)) throw bad('父节点不属于这张蓝图')
+  }
+  const maxOrd = db.prepare('SELECT COALESCE(MAX(ord), -1) AS m FROM blueprint_nodes WHERE blueprint_id = ?').get(String(blueprintId))
+  const row = found.row
+  const body = String(row.content ?? '')
+  const ts = now()
+  db.prepare(
+    `INSERT INTO blueprint_nodes (id, blueprint_id, parent_id, ord, title, content, level, importance, keywords,
+     project, subcategory, goal, memory_id, adopt, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+  ).run(
+    newId(ts),
+    String(blueprintId),
+    parentId,
+    clampInt(input.ord ?? Number(maxOrd?.m) + 1, 0, 100000, 0),
+    String(row.title ?? '') || body.slice(0, 40),
+    body,
+    found.level,
+    clampInt(row.importance, 1, 4, 2),
+    String(row.keywords ?? '[]'),
+    row.project == null ? null : String(row.project),
+    row.subcategory == null ? null : String(row.subcategory),
+    row.goal == null ? null : String(row.goal),
+    memoryId,
+    ts,
+    ts,
+  )
+  db.prepare('UPDATE blueprints SET updated_at = ? WHERE id = ?').run(ts, String(blueprintId))
+  return getBlueprint(blueprintId)
+}
+
 /**
  * 发布：把草稿节点写成真实记忆。
  * @param {string} blueprintId
@@ -350,6 +472,19 @@ export function publishBlueprint(blueprintId, opts = {}) {
       const content = node.content.trim()
       const existingId = node.memoryId
       let id = existingId
+      if (node.adopted) {
+        // 借来的记忆：只在树上挂位置，正文一个字都不改。
+        if (!existingId) throw bad(`借用节点「${node.title}」缺少记忆 id`)
+        const row = target.prepare(`SELECT id FROM ${level} WHERE id = ?`).get(existingId)
+        if (!row) throw bad(`借用的记忆已经不在了：${node.title}（${existingId}）`, 409)
+        memoryIdOf.set(node.id, existingId)
+        const parentMemory = node.parentId ? memoryIdOf.get(node.parentId) : null
+        target
+          .prepare('INSERT INTO memory_tree (child_id, parent_id, blueprint_id, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(child_id) DO UPDATE SET parent_id = excluded.parent_id')
+          .run(existingId, parentMemory ?? null, String(blueprintId), ts)
+        written.push({ nodeId: node.id, memoryId: existingId, level, adopted: true })
+        continue
+      }
       const payload = {
         title: node.title || content.slice(0, 40),
         content,

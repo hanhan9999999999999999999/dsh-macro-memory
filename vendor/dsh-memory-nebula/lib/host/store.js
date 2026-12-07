@@ -84,6 +84,7 @@ function tryOpen(file) {
       subcategory TEXT,
       goal TEXT,
       memory_id TEXT,
+      adopt INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
@@ -100,6 +101,9 @@ function tryOpen(file) {
     );
     CREATE INDEX IF NOT EXISTS idx_bp_publishes_bp ON blueprint_publishes(blueprint_id, published_at DESC);
   `)
+    // 老库没有 adopt 列：SQLite 只能加列，正好够用；新库上面已经建好。
+    const cols = handle.prepare('PRAGMA table_info(blueprint_nodes)').all().map((c) => String(c.name))
+    if (!cols.includes('adopt')) handle.exec('ALTER TABLE blueprint_nodes ADD COLUMN adopt INTEGER NOT NULL DEFAULT 0')
   } catch (err) {
     try {
       handle.close()

@@ -3,7 +3,7 @@
   "generatedBy": "tools/check-all.mjs --update-baselines",
   "version": "0.54.1",
   "counts": {
-    "verify.mjs": 2036,
+    "verify.mjs": 2037,
     "tools/probe-fusion.mjs": 794,
     "tools/probe-graph.mjs": 70,
     "tools/probe-host.mjs": 29,
@@ -137,8 +137,8 @@
     "tools/probe-cli-numbers.mjs": 33,
     "tools/probe-cli-help.mjs": 30,
     "tools/probe-cli-exit.mjs": 13,
-    "tools/probe-blueprint.mjs": 15,
-    "tools/smoke-blueprint.mjs": 11
+    "tools/probe-blueprint.mjs": 17,
+    "tools/smoke-blueprint.mjs": 13
   },
   "ms": {
     "verify.mjs": 8410,

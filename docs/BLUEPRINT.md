@@ -19,11 +19,12 @@
 ```sql
 blueprints(id, title, project, workspace, status, created_at, updated_at)
 blueprint_nodes(id, blueprint_id, parent_id, ord, title, content, level, importance,
-                keywords, project, subcategory, goal, memory_id, created_at, updated_at)
+                keywords, project, subcategory, goal, memory_id, adopt, created_at, updated_at)
 ```
 
 - `status`：`draft` | `published`。
 - `memory_id`：发布后回填的真实记忆行 id；为空表示这个节点还没发布过。
+- `adopt=1`：这不是蓝图自己写的节点，而是从工作区记忆库借来的一条已有记忆；正文与层级从原行抄一份做展示，发布时只补树边，不改原文（`upsertNode` 会拒绝改它的正文）。老库没有这一列，`openStore()` 用 `ALTER TABLE ... ADD COLUMN` 补上。
 - `level`：七层之一（`soul` / `user` / `project` / `fact` / `lesson` / `topic` / `rules`），与 meow 的层同名。
 - `importance`：1–4，由编辑器预填建议、由人确认。
 - 父子关系只在草稿里用 `parent_id` 表达；`ord` 决定同层顺序。
@@ -50,6 +51,8 @@ memory_tree(child_id PRIMARY KEY, parent_id, blueprint_id, created_at)
 | 同一棵蓝图重复发布 | 幂等：不重复插入，只更新变化 |
 | 发布中间节点被删 | 子节点在删除时就已上提到祖父级，不会跟着消失 |
 | `project` 层节点没填项目名 | 发布被拒，整批不写（`BEGIN IMMEDIATE` + 回滚） |
+| 节点标了 `adopt=1` | 只校验原记忆还在，然后补 `memory_tree` 边；不 `UPDATE`、不 `INSERT` 记忆行 |
+| 借来的记忆已经被删 | 发布被拒（`409`），整批回滚——不能让一条树边指向不存在的行 |
 
 发布在一个 SQLite 事务里完成；任一节点失败则整批回滚，不会留下半棵树。
 
@@ -66,6 +69,8 @@ memory_tree(child_id PRIMARY KEY, parent_id, blueprint_id, created_at)
 | `POST /blueprint?action=delete` | 删除草稿（不动已发布的记忆行） |
 | `POST /blueprint/node` | 新增或更新节点（带 `id` 即更新） |
 | `POST /blueprint/node?action=delete` | 删除节点，子节点上提 |
+| `GET /blueprint/candidates?id=&q=&limit=` | 在工作区记忆库里按标题/正文搜已有记忆，给「收编」用 |
+| `POST /blueprint/adopt` | 收编 `{blueprintId, memoryId, parentId?, dirName?}`，返回新节点 |
 | `POST /blueprint/publish` | 发布，随后强制重建一次星图 |
 
 错误沿用 `http.js` 外层的 `err.status`：400 参数不对、404 找不到。
@@ -79,17 +84,19 @@ memory_tree(child_id PRIMARY KEY, parent_id, blueprint_id, created_at)
 - 检查器：标题、层级、重要性（1–4，带「采用建议」）、项目、project 子类、topic 目标句、关键词、正文、保存/加子节点/删除。
 - 自动保存：输入停 700ms 就落草稿，检查器底部显示「已自动保存 hh:mm:ss」；切节点、切蓝图、发布前都会先把未到点的那次改动立刻发出去。正文为空时不自动保存（服务端会拒），只提示「正文还空着」。
 - 发布前弹确认，发布后刷新列表与详情，提示「已发布 N 条（新 X / 更 Y）」；蓝图信息栏底部列最近 5 次发布（时间 · 写几条 · 新几条 / 更几条）。
+- 收编：信息栏里的「从记忆库收编」输入框回车即搜（标题/正文，最多 8 条），点结果就挂到当前选中节点下面（没选就放根层）。借来的节点在检查器里只读正文，只留「加子节点 / 从蓝图里移除」。
 
 ## 7. 已经接上的联动
 
 1. **AI 读得到树**：`lib/macro/tree.js` 的 `treeNote()` 在 `memory_read` 的回执里补一行「蓝图树：第 N 层；父 …；子 N 条：…」。它直接读工作区库的 `memory_tree`，没有树边就一个字都不加；发布后的节点仍是普通记忆，`memory_update` 照常改正文。
 2. **星图里画树边**：nebula 建图时读 `publishedTree()`，把父子边以 `type: 'tree'` 合进图；剪枝阶段与手工边同级保留，颜色 `#ff9ed8`，图例叫「蓝图父子」。星图里点 × 不会断树边，只提示去蓝图里改。
 3. **发布历史**：每次发布往 `blueprint_publishes` 记一行（发布时刻、写了几条、新建几条、更新几条、节点到记忆 id 的明细）。`GET /api/memory-nebula/blueprint/publishes?id=…&limit=…` 读出，编辑页列最近 5 次。写历史失败不会把已提交的发布回滚——历史是台账，不是事务的一部分。
+4. **反向长树（收编）**：已有记忆不用先复制进草稿——搜到就直接挂上树，发布后 `memory_tree` 里有它的位置，`memory_read` 立刻报「第 N 层、父是谁」。原文归记忆库管，蓝图只决定「挂在哪」。
 
 ## 8. 还没做的（按优先级）
 
-1. **从已有记忆反向长树**：在节点详情抽屉里加「加入蓝图」，把已有记忆挂到某棵树上（需要 `blueprint_nodes.memory_id` 指到已有行，发布时只建树边不新建记忆行）。
-2. **树的多父/重排**：现在一个节点只有一个父，顺序按 `ord` + 创建时间；拖拽换父还没做。
+1. **树的多父/重排**：现在一个节点只有一个父，顺序按 `ord` + 创建时间；拖拽换父还没做。
+2. **星图详情抽屉里直接「加入蓝图」**：现在入口在蓝图页的搜索框；星图侧要选蓝图、再回蓝图页确认，路径还长。
 
 ## 9. 相关文件
 
@@ -102,5 +109,5 @@ memory_tree(child_id PRIMARY KEY, parent_id, blueprint_id, created_at)
 | `lib/macro/tree.js` | AI 侧读树（`treeNote`），接进 `memory_read` |
 | `vendor/dsh-memory-nebula/lib/web/blueprint.html` / `.js` | 编辑页 |
 | `vendor/dsh-memory-nebula/lib/web/index.html` | 星图页面上的入口 |
-| `tools/probe-blueprint.mjs` | 数据层、发布历史与读树探针（15 条判据） |
-| `tools/smoke-blueprint.mjs` | 端到端冒烟（10 条判据） |
+| `tools/probe-blueprint.mjs` | 数据层、发布历史、收编与读树探针（17 条判据） |
+| `tools/smoke-blueprint.mjs` | 端到端冒烟（13 条判据） |

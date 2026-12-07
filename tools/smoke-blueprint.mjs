@@ -173,6 +173,32 @@ try {
     assert.equal(hist.publishes[0].created, 2, '首次发布两条都是新建')
   })
 
+  const hits = await call('/blueprint/candidates?id=' + encodeURIComponent(bpId) + '&q=' + encodeURIComponent('至少有一个'))
+  const adopted = await call('/blueprint/adopt', {
+    method: 'POST',
+    body: { blueprintId: bpId, memoryId: 'seed-0000001', parentId: rootId },
+  })
+  ok('收编经 HTTP 挂上已有记忆', () => {
+    assert.equal(hits.candidates.length, 1, '应当搜到种子事实')
+    assert.equal(hits.candidates[0].id, 'seed-0000001')
+    const node = adopted.nodes.find((n) => n.memoryId === 'seed-0000001')
+    assert.ok(node, '收编后应当多一个节点')
+    assert.equal(node.adopted, true, '节点应当标记为收编')
+  })
+
+  const repub = await call('/blueprint/publish', { method: 'POST', body: { id: bpId } })
+  ok('收编后发布只补树边，不改原文', () => {
+    assert.equal(repub.published, 3, '应当算上收编的那一条')
+    const raw = new DatabaseSync(join(WS, '.dsh-meow', 'memory.db'), { readOnly: true })
+    try {
+      const row = raw.prepare('SELECT content FROM fact WHERE id = ?').get('seed-0000001')
+      assert.equal(row.content, '让星图里至少有一个工作区节点。', '原文不得被发布改写')
+      assert.ok(raw.prepare('SELECT 1 FROM memory_tree WHERE child_id = ?').get('seed-0000001'), '应当补一条树边')
+    } finally {
+      raw.close()
+    }
+  })
+
   const page = await fetch(ORIGIN + '/api/memory-nebula/blueprint.html')
   const html = await page.text()
   ok('蓝图页可打开且是蓝图页', () => {

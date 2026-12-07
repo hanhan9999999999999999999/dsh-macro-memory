@@ -17,6 +17,32 @@ import { at } from './_root.mjs'
 const tmp = mkdtempSync(join(tmpdir(), 'nebula-blueprint-'))
 process.env.DSH_HOME = join(tmp, 'dsh-home')
 
+// 老库兼容：先放一个没有 adopt 列的 sidecar，openStore 应当自己补列。
+const legacyDir = join(process.env.DSH_HOME, 'memory-nebula')
+mkdirSync(legacyDir, { recursive: true })
+const legacyFile = join(legacyDir, 'nebula.db')
+{
+  const legacy = new DatabaseSync(legacyFile)
+  legacy.exec(`CREATE TABLE IF NOT EXISTS blueprint_nodes (
+    id TEXT PRIMARY KEY,
+    blueprint_id TEXT NOT NULL,
+    parent_id TEXT,
+    ord INTEGER NOT NULL DEFAULT 0,
+    title TEXT NOT NULL DEFAULT '',
+    content TEXT NOT NULL DEFAULT '',
+    level TEXT NOT NULL DEFAULT 'fact',
+    importance INTEGER NOT NULL DEFAULT 2,
+    keywords TEXT NOT NULL DEFAULT '[]',
+    project TEXT,
+    subcategory TEXT,
+    goal TEXT,
+    memory_id TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`)
+  legacy.close()
+}
+
 let passed = 0
 function ok(name, fn) {
   try {
@@ -85,6 +111,16 @@ ok('新蓝图没有节点', () => {
   bpId = created.blueprint.id
   assert.ok(bpId, '应当拿到蓝图 id')
   assert.equal(created.nodes.length, 0, '新蓝图应当没有节点')
+})
+
+ok('老 sidecar 打开后自动补上 adopt 列', () => {
+  const db = new DatabaseSync(legacyFile, { readOnly: true })
+  try {
+    const cols = db.prepare('PRAGMA table_info(blueprint_nodes)').all().map((c) => String(c.name))
+    assert.ok(cols.includes('adopt'), '旧库应当被 ALTER 出 adopt 列')
+  } finally {
+    db.close()
+  }
 })
 
 ok('加根节点（project 层）', () => {
@@ -213,6 +249,39 @@ ok('publishedTree 读得出父子边', () => {
   const tree = blueprint.publishedTree(ws)
   assert.equal(tree.edges.length, 2, '根与子各一行')
   assert.ok(tree.edges.some((e) => e.parent), '应当有一条带父端')
+})
+
+ok('收编已有记忆：正文不被发布改写', () => {
+  const src = new DatabaseSync(dbFile)
+  const ts = Date.now()
+  try {
+    src
+      .prepare('INSERT INTO fact (id, title, content, importance, keywords, status, created_at, updated_at, project) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run('borrowed-1', '外来的事实', '这是记忆库里原有的正文。', 3, '["借用"]', 'active', ts, ts, 'demo')
+  } finally {
+    src.close()
+  }
+  const hits = blueprint.candidates(bpId, '原有的正文').candidates
+  assert.equal(hits.length, 1, '关键词应当搜到那条记忆')
+  assert.equal(hits[0].id, 'borrowed-1')
+  const detail = blueprint.adoptNode(bpId, { memoryId: 'borrowed-1' })
+  const borrowed = detail.nodes.find((n) => n.memoryId === 'borrowed-1')
+  assert.ok(borrowed, '收编后应当多一个节点')
+  assert.equal(borrowed.adopted, true, '收编节点应当带 adopted 标记')
+  assert.equal(borrowed.content, '这是记忆库里原有的正文。', '收编时应当带上原正文做展示')
+  blueprint.publishBlueprint(bpId)
+  const check = new DatabaseSync(dbFile, { readOnly: true })
+  try {
+    const row = check.prepare('SELECT title, content FROM fact WHERE id = ?').get('borrowed-1')
+    assert.equal(row.content, '这是记忆库里原有的正文。', '发布不得改写借来的正文')
+    assert.equal(row.title, '外来的事实', '发布不得改写借来的标题')
+    const edge = check.prepare('SELECT parent_id FROM memory_tree WHERE child_id = ?').get('borrowed-1')
+    assert.ok(edge, '借来的记忆应当补一条树边')
+  } finally {
+    check.close()
+  }
+  assert.throws(() => blueprint.upsertNode(bpId, { id: borrowed.id, content: '想偷改' }), /借来的节点/)
+  assert.throws(() => blueprint.adoptNode(bpId, { memoryId: 'borrowed-1' }), /已经在这张蓝图里/)
 })
 
 // sidecar 连接还开着，Windows 上不关就删不掉临时目录
