@@ -137,7 +137,7 @@
     "tools/probe-cli-numbers.mjs": 33,
     "tools/probe-cli-help.mjs": 30,
     "tools/probe-cli-exit.mjs": 13,
-    "tools/probe-blueprint.mjs": 17,
+    "tools/probe-blueprint.mjs": 19,
     "tools/smoke-blueprint.mjs": 13
   },
   "ms": {

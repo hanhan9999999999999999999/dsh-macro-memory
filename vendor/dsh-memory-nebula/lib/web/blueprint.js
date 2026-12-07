@@ -284,6 +284,50 @@ function suggestImportance(node) {
   return Math.max(1, Math.min(4, value))
 }
 
+function descendantsOf(nodes, id) {
+  const out = new Set([id])
+  let grew = true
+  while (grew) {
+    grew = false
+    for (const n of nodes) {
+      if (n.parentId && out.has(n.parentId) && !out.has(n.id)) {
+        out.add(n.id)
+        grew = true
+      }
+    }
+  }
+  return out
+}
+
+/** 父节点下拉：不能选自己和自己的子孙（服务端也会拦，这里先不给人选）。 */
+function parentFieldHtml(node) {
+  const banned = descendantsOf(state.nodes, node.id)
+  const options = state.nodes
+    .filter((n) => !banned.has(n.id))
+    .map((n) => `<option value="${esc(n.id)}"${node.parentId === n.id ? ' selected' : ''}>${esc(n.title || n.content.slice(0, 30))}</option>`)
+    .join('')
+  return `<div class="field"><label>父节点</label><select id="fParent"><option value=""${node.parentId ? '' : ' selected'}>（根层）</option>${options}</select></div>`
+}
+
+async function reparentNode(node, parentId) {
+  try {
+    const data = await api('/blueprint/node', {
+      method: 'POST',
+      body: { blueprintId: state.bp.id, id: node.id, parentId: parentId || null },
+    })
+    state.bp = data.blueprint
+    state.nodes = data.nodes
+    renderTree()
+    renderInspector()
+    renderMeta()
+    await refreshList()
+    toast(parentId ? '已换父节点' : '已挪到根层')
+  } catch (err) {
+    toast(String(err.message || err), true)
+    renderInspector()
+  }
+}
+
 function renderInspector() {
   const box = $('inspector')
   const node = state.nodes.find((n) => n.id === state.selected)
@@ -298,6 +342,7 @@ function renderInspector() {
       <div class="hint">借来的记忆：正文归记忆库管，发布时只补树边，不改原文。</div>
       <div class="field"><label>标题</label><div class="meta">${esc(node.title)}</div></div>
       <div class="field"><label>层级</label><div class="meta">${esc(LEVEL_ZH[node.level] || node.level)}</div></div>
+      ${parentFieldHtml(node)}
       <div class="field"><label>正文</label><div class="meta">${esc(node.content.slice(0, 500))}${node.content.length > 500 ? '…' : ''}</div></div>
       <div class="sep"></div>
       <button class="btn" id="btnAddChild">加子节点</button>
@@ -305,6 +350,7 @@ function renderInspector() {
       <div class="meta">引用记忆：${esc(node.memoryId || '')}</div>`
     box.querySelector('#btnAddChild').addEventListener('click', () => addChild(node))
     box.querySelector('#btnDeleteNode').addEventListener('click', () => deleteNode(node))
+    box.querySelector('#fParent').addEventListener('change', (e) => reparentNode(node, e.target.value))
     return
   }
   const projectField =
@@ -324,6 +370,7 @@ function renderInspector() {
       : ''
 
   box.innerHTML = `
+    ${parentFieldHtml(node)}
     <div class="field"><label>标题</label><input type="text" id="fTitle" value="${esc(node.title)}" /></div>
     <div class="row2">
       <div class="field"><label>层级</label><select id="fLevel">${LEVEL_ORDER.map((v) => `<option value="${v}"${node.level === v ? ' selected' : ''}>${LEVEL_ZH[v]}</option>`).join('')}</select></div>
@@ -364,6 +411,7 @@ function renderInspector() {
   box.querySelector('#btnSaveNode').addEventListener('click', () => saveNode(node))
   box.querySelector('#btnAddChild').addEventListener('click', () => addChild(node))
   box.querySelector('#btnDeleteNode').addEventListener('click', () => deleteNode(node))
+  box.querySelector('#fParent').addEventListener('change', (e) => reparentNode(node, e.target.value))
   // [autosave] 输入 700ms 没动就落盘：蓝图是草稿不是正式记忆，丢了没人能替你重建。
   // 只挂 input/change，不拦手动保存；保存成功不再重绘检查器，否则光标会被踢到开头。
   for (const el of box.querySelectorAll('#fTitle, #fLevel, #fProject, #fSubcategory, #fGoal, #fKeywords, #fContent')) {

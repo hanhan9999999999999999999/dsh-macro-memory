@@ -284,7 +284,22 @@ ok('收编已有记忆：正文不被发布改写', () => {
   assert.throws(() => blueprint.adoptNode(bpId, { memoryId: 'borrowed-1' }), /已经在这张蓝图里/)
 })
 
-// sidecar 连接还开着，Windows 上不关就删不掉临时目录
+ok('换父节点：借来的节点也能挪位置', () => {
+  const borrowed = blueprint.getBlueprint(bpId).nodes.find((n) => n.memoryId === 'borrowed-1')
+  const moved = blueprint.upsertNode(bpId, { id: borrowed.id, parentId: null })
+  const again = moved.nodes.find((n) => n.id === borrowed.id)
+  assert.equal(again.parentId, null, '应当挪到根层')
+  assert.equal(again.content, '这是记忆库里原有的正文。', '挪位置不得改正文')
+})
+
+ok('拒绝把节点挂到自己的子孙下面', () => {
+  const borrowed = blueprint.getBlueprint(bpId).nodes.find((n) => n.memoryId === 'borrowed-1')
+  const child = blueprint.upsertNode(bpId, { parentId: borrowed.id, title: '挂上去的孩子', content: '孩子正文。', level: 'fact' })
+  const kid = child.nodes.find((n) => n.parentId === borrowed.id)
+  assert.ok(kid, '应当先挂上一个孩子')
+  assert.throws(() => blueprint.upsertNode(bpId, { id: borrowed.id, parentId: kid.id }), /子孙/)
+})
+
 const { closeStore } = await import(pathToFileURL(at('vendor', 'dsh-memory-nebula', 'lib', 'host', 'store.js')).href)
 closeStore()
 rmSync(tmp, { recursive: true, force: true })

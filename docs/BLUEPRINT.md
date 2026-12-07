@@ -81,7 +81,7 @@ memory_tree(child_id PRIMARY KEY, parent_id, blueprint_id, created_at)
 - 页面：`blueprint.html` + `blueprint.js`，同源静态文件，无构建步骤。
 - 三栏：左蓝图列表 / 中树画布 / 右「蓝图信息 + 节点检查器」。
 - 画布：绝对定位节点卡 + SVG 贝塞尔连线，支持拖拽平移、滚轮缩放、适应窗口。
-- 检查器：标题、层级、重要性（1–4，带「采用建议」）、项目、project 子类、topic 目标句、关键词、正文、保存/加子节点/删除。
+- 检查器：父节点（下拉，不能选自己和自己的子孙）、标题、层级、重要性（1–4，带「采用建议」）、项目、project 子类、topic 目标句、关键词、正文、保存/加子节点/删除。换父节点只发 `{id, parentId}`，正文原样保留。
 - 自动保存：输入停 700ms 就落草稿，检查器底部显示「已自动保存 hh:mm:ss」；切节点、切蓝图、发布前都会先把未到点的那次改动立刻发出去。正文为空时不自动保存（服务端会拒），只提示「正文还空着」。
 - 发布前弹确认，发布后刷新列表与详情，提示「已发布 N 条（新 X / 更 Y）」；蓝图信息栏底部列最近 5 次发布（时间 · 写几条 · 新几条 / 更几条）。
 - 收编：信息栏里的「从记忆库收编」输入框回车即搜（标题/正文，最多 8 条），点结果就挂到当前选中节点下面（没选就放根层）。借来的节点在检查器里只读正文，只留「加子节点 / 从蓝图里移除」。
@@ -95,7 +95,7 @@ memory_tree(child_id PRIMARY KEY, parent_id, blueprint_id, created_at)
 
 ## 8. 还没做的（按优先级）
 
-1. **树的多父/重排**：现在一个节点只有一个父，顺序按 `ord` + 创建时间；拖拽换父还没做。
+1. **树的多父/拖拽重排**：一个节点仍只有一个父，顺序按 `ord` + 创建时间；换父现在只能在下拉里选，画布上拖到另一个节点上还没做；同一层的手动排序也还没有入口。
 2. **星图详情抽屉里直接「加入蓝图」**：现在入口在蓝图页的搜索框；星图侧要选蓝图、再回蓝图页确认，路径还长。
 
 ## 9. 相关文件
@@ -109,5 +109,5 @@ memory_tree(child_id PRIMARY KEY, parent_id, blueprint_id, created_at)
 | `lib/macro/tree.js` | AI 侧读树（`treeNote`），接进 `memory_read` |
 | `vendor/dsh-memory-nebula/lib/web/blueprint.html` / `.js` | 编辑页 |
 | `vendor/dsh-memory-nebula/lib/web/index.html` | 星图页面上的入口 |
-| `tools/probe-blueprint.mjs` | 数据层、发布历史、收编与读树探针（17 条判据） |
+| `tools/probe-blueprint.mjs` | 数据层、发布历史、收编与读树探针（19 条判据） |
 | `tools/smoke-blueprint.mjs` | 端到端冒烟（13 条判据） |

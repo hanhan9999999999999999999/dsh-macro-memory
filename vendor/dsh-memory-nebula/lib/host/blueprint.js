@@ -187,7 +187,11 @@ export function upsertNode(blueprintId, input = {}) {
   const id = input.id ? String(input.id) : newId()
   const existing = input.id ? db.prepare('SELECT * FROM blueprint_nodes WHERE id = ? AND blueprint_id = ?').get(id, String(blueprintId)) : null
   if (existing && Number(existing.adopt) === 1) {
-    throw bad('这是从记忆库借来的节点：正文请到记忆库里改，蓝图这边只能挪位置')
+    // 借来的节点：正文归记忆库，蓝图只能改它挂在哪儿。
+    const touchesContent = ['content', 'title', 'level', 'importance', 'keywords', 'project', 'subcategory', 'goal'].some(
+      (k) => input[k] !== undefined,
+    )
+    if (touchesContent) throw bad('这是从记忆库借来的节点：正文请到记忆库里改，蓝图这边只能挪位置')
   }
   const content = text(input.content ?? existing?.content, MAX_CONTENT)
   if (!content) throw bad('节点正文不能为空')
@@ -199,6 +203,13 @@ export function upsertNode(blueprintId, input = {}) {
   if (parentId) {
     const parent = db.prepare('SELECT blueprint_id FROM blueprint_nodes WHERE id = ?').get(parentId)
     if (!parent || String(parent.blueprint_id) !== String(blueprintId)) throw bad('父节点不属于这张蓝图')
+    // 往上走一趟：父若是自己的子孙，挂上去就成环了。
+    let cursor = parentId
+    for (let i = 0; cursor && i < 1000; i++) {
+      if (cursor === id) throw bad('不能把节点挂到自己的子孙下面')
+      const up = db.prepare('SELECT parent_id FROM blueprint_nodes WHERE id = ?').get(cursor)
+      cursor = up && up.parent_id ? String(up.parent_id) : null
+    }
   }
   const ts = now()
   const fields = {
