@@ -180,7 +180,7 @@
 | --- | --- |
 | `docs/ARCHITECTURE.md` | 25.9 |
 | `docs/BENCH-ZH.md` | 19.8 |
-| `docs/BLUEPRINT.md` | 8.6 |
+| `docs/BLUEPRINT.md` | 8.7 |
 | `docs/CHANGELOG.md` | 668.7 |
 | `docs/CLAIMS-MATRIX.md` | 8.1 |
 | `docs/CONTRIBUTING.md` | 7.1 |

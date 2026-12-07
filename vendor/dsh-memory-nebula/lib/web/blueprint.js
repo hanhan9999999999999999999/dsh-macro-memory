@@ -151,7 +151,7 @@ function renderTree() {
       const p = pos.get(n.id)
       const level = LEVEL_ZH[n.level] || n.level
       const stars = '●'.repeat(Math.max(1, Math.min(4, n.importance || 1)))
-      return `<div class="node${state.selected === n.id ? ' sel' : ''}${n.memoryId ? ' published' : ''}"
+      return `<div class="node${state.selected === n.id ? ' sel' : ''}${n.memoryId ? ' published' : ''}${n.adopted ? ' adopted' : ''}"
           data-id="${esc(n.id)}" style="left:${p.x}px; top:${p.y}px">
         <div class="lv"><span>${esc(level)}</span><span class="imp">${stars}</span></div>
         <div class="ttl">${esc(n.title || n.content.slice(0, 40))}</div>

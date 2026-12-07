@@ -97,6 +97,11 @@
         padding: 1px 6px; border-radius: 99px;
       }
       .node .lv { font-size: 10px; color: var(--dim); letter-spacing: 0.08em; text-transform: uppercase; display: flex; gap: 6px; align-items: center; }
+      .node.adopted::before {
+        content: "借用"; position: absolute; left: 8px; top: -9px; font-size: 10px;
+        background: rgba(255, 158, 216, 0.14); color: #ff9ed8; border: 1px solid rgba(255, 158, 216, 0.4);
+        padding: 1px 6px; border-radius: 99px;
+      }
       .node .lv .imp { color: var(--warn); letter-spacing: 0; }
       .node .ttl { font-weight: 600; margin-top: 3px; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
       .node .prev { color: var(--dim); font-size: 11px; margin-top: 3px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
