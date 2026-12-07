@@ -2937,6 +2937,7 @@
     const msg = el('div', 'd-origin-meta')
     box.appendChild(msg)
     body.insertBefore(box, body.firstChild)
+    box.scrollIntoView({ block: 'nearest' })
 
     let bps = []
     try {
