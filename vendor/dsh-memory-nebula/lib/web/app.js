@@ -2911,6 +2911,83 @@
     }
   }
 
+  /** 把一条真实记忆挂进蓝图（只建草稿位置，不改正文、不发布）。 */
+  async function openAdoptPicker(n) {
+    const body = $('#d-body')
+    const old = document.getElementById('d-adopt')
+    if (old) old.remove()
+    const box = el('div')
+    box.id = 'd-adopt'
+    box.style.cssText = 'border:1px solid rgba(89,215,255,.28);border-radius:10px;padding:10px 12px;margin-bottom:10px;background:rgba(12,24,42,.55)'
+    const head = el('div')
+    head.style.cssText = 'display:flex;align-items:center;gap:8px;margin-bottom:8px'
+    head.appendChild(el('span', 'd-sect-title', T('挂进哪张蓝图？')))
+    const grow = el('span')
+    grow.style.flex = '1'
+    head.appendChild(grow)
+    const close = el('button', 'tag tag-btn', T('收起'))
+    close.type = 'button'
+    close.onclick = () => box.remove()
+    head.appendChild(close)
+    box.appendChild(head)
+    const list = el('div')
+    list.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px'
+    list.appendChild(el('span', 'd-origin-meta', T('读取蓝图…')))
+    box.appendChild(list)
+    const msg = el('div', 'd-origin-meta')
+    box.appendChild(msg)
+    body.insertBefore(box, body.firstChild)
+
+    let bps = []
+    try {
+      const res = await fetch(API.base + '/blueprint/blueprints', { headers: { accept: 'application/json' } })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || 'HTTP ' + res.status)
+      bps = data.blueprints || []
+    } catch (err) {
+      list.innerHTML = ''
+      msg.textContent = T('蓝图没读出来：') + String(err.message || err)
+      return
+    }
+    list.innerHTML = ''
+    if (!bps.length) {
+      list.appendChild(el('span', 'd-origin-meta', T('还没有蓝图——先去蓝图页建一张')))
+      return
+    }
+    const page = el('a', 'tag tag-btn', T('去蓝图页'))
+    page.href = API.base + '/blueprint.html'
+    page.target = '_blank'
+    page.rel = 'noopener'
+    for (const bp of bps.slice(0, 12)) {
+      const b = el('button', 'tag tag-btn', bp.title + ' · ' + (bp.nodeCount || 0) + T(' 条'))
+      b.type = 'button'
+      b.title = T('挂到这张蓝图的根层')
+      b.onclick = async () => {
+        b.disabled = true
+        try {
+          const res = await fetch(API.base + '/blueprint/adopt', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ blueprintId: bp.id, memoryId: n.id }),
+          })
+          const out = await res.json().catch(() => ({}))
+          if (!res.ok) throw new Error(out.error || 'HTTP ' + res.status)
+          toast(T('已挂到「') + bp.title + T('」的根层'))
+          list.innerHTML = ''
+          list.appendChild(page)
+          msg.textContent = T('正文还在记忆库里，蓝图只决定它挂在哪；发布后 AI 才读得到树。')
+        } catch (err) {
+          b.disabled = false
+          msg.textContent = T('没挂上：') + String(err.message || err)
+        }
+      }
+      list.appendChild(b)
+    }
+    if (bps.length > 12) {
+      list.appendChild(el('span', 'd-origin-meta', T('还有 ') + (bps.length - 12) + T(' 张，去蓝图页挑')))
+    }
+  }
+
   function renderDetail(d) {
     const n = d.node
     const meta = $('#d-meta')
@@ -2960,6 +3037,18 @@
       meta.appendChild(copySid)
     }
 
+
+    // 反向长树：在星图里看到一条记忆，直接挂进某张蓝图的根层。
+    if (!API.snapshot && !API.demo) {
+      const adopt = el('button', 'tag tag-btn', T('挂进蓝图'))
+      adopt.type = 'button'
+      adopt.title = T('把这条记忆挂到某张蓝图的根层')
+      adopt.onclick = (ev) => {
+        ev.stopPropagation()
+        void openAdoptPicker(n)
+      }
+      meta.appendChild(adopt)
+    }
     $('#d-title').textContent = n.title || n.label || T('(无标题)')
 
     // 体检结论直接贴在详情顶部：这样看到一条记忆就知道它有没有「该更新 / 重复」的毛病

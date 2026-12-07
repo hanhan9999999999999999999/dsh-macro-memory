@@ -28,7 +28,7 @@
 | `lib/rerank` | 4 | 49.5 KB |
 | `lib/ui` | 2 | 26.4 KB |
 | `vendor/cosmokit` | 1 | 16.8 KB |
-| `vendor/dsh-memory-nebula` | 40 | 1054.6 KB |
+| `vendor/dsh-memory-nebula` | 40 | 1058.2 KB |
 | `vendor/meow-memory` | 2 | 1109.7 KB |
 | `vendor/schemastery` | 2 | 45.9 KB |
 
@@ -166,7 +166,7 @@
 | 文件 | KB | 说明 |
 | --- | --- | --- |
 | `lib/client.js` | 236.2 | 由 `build.mjs` 拼接生成，禁止手改 |
-| `vendor/dsh-memory-nebula/lib/web/app.js` | 191.9 | 星图单页应用（同源 iframe） |
+| `vendor/dsh-memory-nebula/lib/web/app.js` | 195.5 | 星图单页应用（同源 iframe） |
 | `vendor/dsh-memory-nebula/lib/web/api.js` | 16.7 | 前端 API 封装（写操作受 snapshotNo 拦截） |
 
 ## 8. 验证面
@@ -181,7 +181,7 @@
 | --- | --- |
 | `docs/ARCHITECTURE.md` | 25.9 |
 | `docs/BENCH-ZH.md` | 19.8 |
-| `docs/BLUEPRINT.md` | 9.1 |
+| `docs/BLUEPRINT.md` | 9.4 |
 | `docs/CHANGELOG.md` | 675.3 |
 | `docs/CLAIMS-MATRIX.md` | 8.1 |
 | `docs/CONTRIBUTING.md` | 7.1 |
