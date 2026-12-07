@@ -198,6 +198,7 @@ check('多位置可视化：节点徽标 + 检查器里按位置跳转', /places
 // 同一条记忆的几张卡之间要有粉色虚线串起来，画布左下角给出图例，不能只靠徽标猜。
 check('多位置视觉：同记忆虚线 + 画布图例', /same-wire/.test(bpSrc) && /sameHint/.test(bpSrc) && /stroke-dasharray/.test(bpSrc) && /#ff9ed8/.test(bpSrc))
 check('双父编辑：已发布节点选新父再挂一处，服务端拦住成环', /function addPlaceFieldHtml/.test(bpSrc) && /id="btnAddPlace"/.test(bpSrc) && /\/blueprint\/adopt/.test(bpSrc) && /同一记忆不能挂在自己的下面/.test(hostBpSrc))
+check('发布回滚：历史里带回滚按钮 + 服务端恢复 before 快照', /data-rollback/.test(bpSrc) && /function rollbackPublish/.test(bpSrc) && /\/blueprint\/rollback/.test(bpSrc) && /canRollback/.test(hostBpSrc) && /restoredRows/.test(hostBpSrc))
 
 // 「去蓝图页」不是回到第一张：链接带 id，页面按 id 直达。
 check('蓝图深链：链接带 id，页面按 ?id= 打开那一张', /blueprint\.html\?id=/.test(appSrc) && /new URLSearchParams\(location\.search\)\.get\('id'\)/.test(bpSrc) && /state\.list\.find\(\(b\) => b\.id === want\)/.test(bpSrc))

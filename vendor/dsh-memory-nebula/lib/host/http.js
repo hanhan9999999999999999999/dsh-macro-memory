@@ -1122,6 +1122,18 @@ export function registerRoutes(webServer, nebula, log = () => {}, info = {}) {
         return sendJson(req, res, 200, blueprint.listPublishes(id, limit))
       }
 
+      if (method === 'POST' && route === '/blueprint/rollback') {
+        if (demoReq) return sendJson(req, res, 400, { error: '示例模式是只读的' })
+        const body = await jsonBody(req, res)
+        if (!body) return
+        if (!body.id) return sendJson(req, res, 400, { error: '需要 id' })
+        if (!body.publishId) return sendJson(req, res, 400, { error: '需要 publishId' })
+        const out = blueprint.rollbackPublish(body.id, body.publishId)
+        // 树边和记忆正文都回去了：重建一次图，界面立刻看到旧结构。
+        await src.refresh({ force: true })
+        return sendJson(req, res, 200, out)
+      }
+
       if (method === 'POST' && route === '/blueprint/publish') {
         if (demoReq) return sendJson(req, res, 400, { error: '示例模式是只读的' })
         const body = await jsonBody(req, res)

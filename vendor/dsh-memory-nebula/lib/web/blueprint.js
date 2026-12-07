@@ -458,9 +458,16 @@ async function loadPublishes() {
       list
         .map(
           (p) =>
-            `<div class="meta">${fmtWhen(p.publishedAt)} · 写 ${p.written} 条（新 ${p.created} / 更 ${p.updated}）</div>`,
+            `<div class="meta">${fmtWhen(p.publishedAt)} · 写 ${p.written} 条（新 ${p.created} / 更 ${p.updated}）${
+              p.canRollback
+                ? ` <button type="button" class="btn" data-rollback="${esc(p.id)}" style="padding:2px 8px;margin-left:6px">回滚</button>`
+                : ''
+            }</div>`,
         )
         .join('')
+    box.querySelectorAll('[data-rollback]').forEach((btn) => {
+      btn.addEventListener('click', () => void rollbackPublish(btn.dataset.rollback))
+    })
   } catch (err) {
     box.innerHTML = `<div class="meta">发布历史读不到：${esc(String(err?.message || err))}</div>`
   }
@@ -976,10 +983,36 @@ async function publish() {
     toast(`已发布 ${data.published} 条（新 ${data.created ?? 0} / 更 ${data.updated ?? 0}）`)
     await refreshList()
     await loadBlueprint(state.bp.id)
+    await loadPublishes()
   } catch (err) {
     toast(String(err.message || err), true)
   } finally {
     $('btnPublish').disabled = false
+  }
+}
+
+/** 回滚到某次发布：树边和正文一起回去；发布之后又改过的条目由服务端跳过。 */
+async function rollbackPublish(publishId) {
+  if (!state.bp) return
+  if (
+    !confirm(
+      `回滚到这次发布？\n树结构和记忆正文会恢复到发布前的样子；发布之后又改过的条目会跳过，不删除任何记忆。`,
+    )
+  )
+    return
+  try {
+    const data = await api('/blueprint/rollback', {
+      method: 'POST',
+      body: { id: state.bp.id, publishId },
+    })
+    toast(
+      `已回滚：树边 ${data.restoredEdges}，正文 ${data.restoredRows}，归档 ${data.archivedRows}，跳过 ${data.skipped}`,
+    )
+    await refreshList()
+    await loadBlueprint(state.bp.id)
+    await loadPublishes()
+  } catch (err) {
+    toast(String(err.message || err), true)
   }
 }
 

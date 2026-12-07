@@ -3,7 +3,7 @@
 > 本文件由 `node tools/skeleton.mjs` 从源码扫描生成，**不要手改**。
 > 校验：`node tools/skeleton.mjs --check`（代码与文档不同步时 exit 1）。
 
-- 包名 / 版本：`dsh-macro-memory` @ `0.55.2`
+- 包名 / 版本：`dsh-macro-memory` @ `0.55.3`
 - 入口：`lib/index.js`
 - 规模：lib 79 个 JS 文件 · vendor 45 个 · docs 39 份 · 探针 130 支
 
@@ -28,7 +28,7 @@
 | `lib/rerank` | 4 | 49.5 KB |
 | `lib/ui` | 2 | 26.4 KB |
 | `vendor/cosmokit` | 1 | 16.8 KB |
-| `vendor/dsh-memory-nebula` | 40 | 1081.0 KB |
+| `vendor/dsh-memory-nebula` | 40 | 1087.7 KB |
 | `vendor/meow-memory` | 2 | 1109.7 KB |
 | `vendor/schemastery` | 2 | 45.9 KB |
 
@@ -156,7 +156,8 @@
 | nebula | GET | `/blueprint/candidates` | `vendor/dsh-memory-nebula/lib/host/http.js:1100` |
 | nebula | POST | `/blueprint/adopt` | `vendor/dsh-memory-nebula/lib/host/http.js:1109` |
 | nebula | GET | `/blueprint/publishes` | `vendor/dsh-memory-nebula/lib/host/http.js:1117` |
-| nebula | POST | `/blueprint/publish` | `vendor/dsh-memory-nebula/lib/host/http.js:1125` |
+| nebula | POST | `/blueprint/rollback` | `vendor/dsh-memory-nebula/lib/host/http.js:1125` |
+| nebula | POST | `/blueprint/publish` | `vendor/dsh-memory-nebula/lib/host/http.js:1137` |
 
 ## 6. 数据模型（CREATE TABLE 事实）
 
@@ -185,15 +186,15 @@
 | --- | --- |
 | `docs/ARCHITECTURE.md` | 25.9 |
 | `docs/BENCH-ZH.md` | 19.8 |
-| `docs/BLUEPRINT.md` | 12.4 |
-| `docs/CHANGELOG.md` | 687.0 |
+| `docs/BLUEPRINT.md` | 13.3 |
+| `docs/CHANGELOG.md` | 689.7 |
 | `docs/CLAIMS-MATRIX.md` | 8.1 |
 | `docs/CONTRIBUTING.md` | 7.1 |
 | `docs/DECISIONS.md` | 15.6 |
 | `docs/DEVELOPMENT.md` | 14.0 |
 | `docs/EVAL-CLAIMS.md` | 191.4 |
 | `docs/GLOSSARY.md` | 14.6 |
-| `docs/INTERNAL.md` | 1975.6 |
+| `docs/INTERNAL.md` | 1977.3 |
 | `docs/INTRO.md` | 9.5 |
 | `docs/MAC.md` | 12.2 |
 | `docs/NEBULA-UI-CONSTRAINTS.md` | 10.9 |

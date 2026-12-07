@@ -448,6 +448,61 @@ ok('同层上移/下移：整层重排，越界只提示', () => {
   blueprint.deleteBlueprint(fresh)
 })
 
+ok('发布回滚：正文回到发布前，发布后改过的跳过，新建的归档', () => {
+  const w = makeWorkspace('ws-rollback')
+  const file = join(w, '.dsh-meow', 'memory.db')
+  const rid = blueprint.createBlueprint({ title: '回滚样例', project: 'demo', workspace: w }).blueprint.id
+  const node = blueprint.upsertNode(rid, { title: '会改的事实', content: '第一版正文。', level: 'fact', project: 'demo' }).nodes[0]
+  const p1 = blueprint.publishBlueprint(rid)
+  const mem = blueprint.getBlueprint(rid).nodes[0].memoryId
+  blueprint.upsertNode(rid, { id: node.id, content: '第二版正文。' })
+  const p2 = blueprint.publishBlueprint(rid)
+  const read = () => {
+    const db = new DatabaseSync(file, { readOnly: true })
+    try {
+      return db.prepare('SELECT content, status, updated_at FROM fact WHERE id = ?').get(mem)
+    } finally {
+      db.close()
+    }
+  }
+  assert.equal(read().content, '第二版正文。', '第二次发布应当写入第二版')
+  const hist = blueprint.listPublishes(rid)
+  assert.equal(hist.publishes[0].canRollback, true, '新发布应当带可回滚快照')
+
+  // 发布之后又被人改过：回滚要跳过，不能把后来的改动吞掉。
+  const db = new DatabaseSync(file)
+  try {
+    db.prepare('UPDATE fact SET content = ?, updated_at = ? WHERE id = ?').run('发布后外部改过。', Date.now() + 10000, mem)
+  } finally {
+    db.close()
+  }
+  const skipped = blueprint.rollbackPublish(rid, p2.publishId)
+  assert.equal(skipped.skipped, 1, '发布后改过的行应当跳过')
+  assert.equal(read().content, '发布后外部改过。', '跳过时正文保持外部改动')
+
+  // 把时间拨回那次发布，模拟没人动过：这时回滚才恢复 before。
+  const p2row = blueprint.listPublishes(rid).publishes.find((x) => x.id === p2.publishId)
+  const back = new DatabaseSync(file)
+  try {
+    back.prepare('UPDATE fact SET content = ?, updated_at = ? WHERE id = ?').run('第二版正文。', p2row.publishedAt, mem)
+  } finally {
+    back.close()
+  }
+  const restored = blueprint.rollbackPublish(rid, p2.publishId)
+  assert.equal(restored.restoredRows, 1, '应当恢复一条正文')
+  assert.equal(restored.restoredEdges, 1, '单根节点也应当恢复一条空父树边')
+  assert.equal(read().content, '第一版正文。', '正文应当回到第二次发布前')
+
+  // 再往前回滚到第一次发布：那次是新建，回滚应当归档而不是删除。
+  const archived = blueprint.rollbackPublish(rid, p1.publishId)
+  assert.equal(archived.archivedRows, 1, '第一次发布新建的行应当被归档')
+  assert.equal(read().status, 'archived', '归档而不是删行')
+  blueprint.publishBlueprint(rid)
+  assert.equal(read().status, 'active', '重新发布应当把归档行激活')
+  assert.equal(read().content, '第二版正文。', '草稿正文仍是第二版')
+  blueprint.deleteBlueprint(rid)
+})
+
 const { closeStore } = await import(pathToFileURL(at('vendor', 'dsh-memory-nebula', 'lib', 'host', 'store.js')).href)
 closeStore()
 rmSync(tmp, { recursive: true, force: true })

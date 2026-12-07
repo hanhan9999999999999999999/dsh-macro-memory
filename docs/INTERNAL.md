@@ -20334,3 +20334,15 @@ C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 判据：`tools/probe-nebula.mjs` **69** 条（68→69：徽标、跳转、虚线、图例），全量 **6,602**（136 支）。文档：BLUEPRINT §6/§8、README、EVAL-CLAIMS、RELEASE。
 
 教训：断言读 `blueprint.js`，图例文案却在 `blueprint.html`，拿「粉色虚线」去 grep JS 会假红；跨文件展示契约要么两个文件都读，要么只钉实现文件里真实存在的标记（`same-wire` / `sameHint`）。
+
+## 0.55.3 · 发布有回头路了（2026-12-08）
+
+0.55.2 之前发布是单向门：结构发错、发多一条、挂错父，只能改草稿再发一次；旧树边会被清掉，但被改过的正文与新建的行没有入口退回。
+
+现在 `publishBlueprint()` 在写库时留快照：新建行记 `created:true`，更新行在 UPDATE 前把整行 `SELECT *` 存进 `before`，借来的节点只记 `adopted:true`；COMMIT 前把最终 `memory_tree` 边一并取出，写进 `blueprint_publishes.detail.backup`。旧记录的 detail 仍是数组，`listPublishes()` 兼容读取，并给出 `canRollback`。
+
+`rollbackPublish(blueprintId, publishId)` 按快照回：树边整体重建；新建行归档（不删，重发可激活）；更新行恢复整行；`updated_at` 晚于发布时刻的行跳过；旧发布没有 backup 时 409。HTTP 走 `POST /blueprint/rollback`，成功后强制重建星图。编辑页在发布历史每条记录旁渲染「回滚」，确认后提示恢复的树边/正文/归档/跳过条数。
+
+判据：`tools/probe-blueprint.mjs` **26** 条（25→26：发布两次、外部改动跳过、拨回时间恢复、首次发布归档、重发激活）、`tools/probe-nebula.mjs` **71** 条（70→71：回滚按钮、路由、`canRollback`、`restoredRows`），全量 **6,605**（136 支）。文档：BLUEPRINT §4/§5/§6/§7/§8、CHANGELOG、README、EVAL-CLAIMS、RELEASE。
+
+教训：第一版 `before` 只 `SELECT id`，回滚时没有可恢复字段，整条链静默走「跳过」，探针红在 `restoredRows 0 !== 1` 才暴露。快照要存整行，不能只存主键；写完必须让探针真跑一次恢复，不能只看代码里「有 before」。

@@ -770,6 +770,7 @@ export function publishBlueprint(blueprintId, opts = {}) {
 
   const target = new DatabaseSync(dbPath)
   const written = []
+  const backups = []
   let createdCount = 0
   let updatedCount = 0
   try {
@@ -798,6 +799,7 @@ export function publishBlueprint(blueprintId, opts = {}) {
         const row = target.prepare(`SELECT id FROM ${level} WHERE id = ?`).get(existingId)
         if (!row) throw bad(`借用的记忆已经不在了：${node.title}（${existingId}）`, 409)
         memoryIdOf.set(node.id, existingId)
+        backups.push({ nodeId: node.id, memoryId: existingId, level, adopted: true, created: false, before: null })
         const parentMemory = node.parentId ? memoryIdOf.get(node.parentId) : null
         target
           .prepare('INSERT INTO memory_tree (child_id, parent_id, blueprint_id, created_at) VALUES (?, ?, ?, ?)')
@@ -814,8 +816,9 @@ export function publishBlueprint(blueprintId, opts = {}) {
         updated_at: ts,
       }
       if (existingId) {
-        const row = target.prepare(`SELECT id FROM ${level} WHERE id = ?`).get(existingId)
+        const row = target.prepare(`SELECT * FROM ${level} WHERE id = ?`).get(existingId)
         if (row) {
+          backups.push({ nodeId: node.id, memoryId: existingId, level, adopted: false, created: false, before: row })
           target
             .prepare(`UPDATE ${level} SET title = ?, content = ?, importance = ?, keywords = ?, status = ?, updated_at = ? WHERE id = ?`)
             .run(payload.title, payload.content, payload.importance, payload.keywords, payload.status, payload.updated_at, existingId)
@@ -845,6 +848,7 @@ export function publishBlueprint(blueprintId, opts = {}) {
         }
         const placeholders = fields.map(() => '?').join(', ')
         target.prepare(`INSERT INTO ${level} (${fields.join(', ')}) VALUES (${placeholders})`).run(...values)
+        backups.push({ nodeId: node.id, memoryId: id, level, adopted: false, created: true, before: null })
       }
       memoryIdOf.set(node.id, id)
       const parentMemory = node.parentId ? memoryIdOf.get(node.parentId) : null
@@ -854,6 +858,11 @@ export function publishBlueprint(blueprintId, opts = {}) {
       written.push({ nodeId: node.id, memoryId: id, level })
       db.prepare('UPDATE blueprint_nodes SET memory_id = ? WHERE id = ?').run(id, node.id)
     }
+    // 树边是这次发布的最终结果；连同上面的 before 快照一起存进发布明细，
+    // 回滚时才有东西可恢复。旧版本发布的明细里没有 backup，退回 409。
+    const edges = target
+      .prepare('SELECT child_id, parent_id, created_at FROM memory_tree WHERE blueprint_id = ?')
+      .all(String(blueprintId))
     target.exec('COMMIT')
     db.prepare("UPDATE blueprints SET status = 'published', updated_at = ? WHERE id = ?").run(ts, String(blueprintId))
     const publishId = `pub_${ts}_${Math.random().toString(36).slice(2, 8)}`
@@ -867,7 +876,10 @@ export function publishBlueprint(blueprintId, opts = {}) {
       createdCount,
       updatedCount,
       written.filter((item) => item.memoryId).length,
-      JSON.stringify(written.map((item) => ({ nodeId: item.nodeId, memoryId: item.memoryId, level: item.level }))),
+      JSON.stringify({
+        written: written.map((item) => ({ nodeId: item.nodeId, memoryId: item.memoryId, level: item.level })),
+        backup: { dbPath, edges, rows: backups },
+      }),
     )
     return { ok: true, published: written.length, created: createdCount, updated: updatedCount, publishId, written }
   } catch (err) {
@@ -886,6 +898,109 @@ export function publishBlueprint(blueprintId, opts = {}) {
   }
 }
 
+/**
+ * 回滚到某次发布：树边按那次发布的快照重建；新建的行归档，更新过的行恢复发布前的值。
+ * 发布之后又被人改过的行（updated_at 晚于那次发布）一律跳过，不覆盖更新的改动。
+ */
+export function rollbackPublish(blueprintId, publishId) {
+  const db = openStore()
+  const bpRow = db.prepare('SELECT * FROM blueprints WHERE id = ?').get(String(blueprintId))
+  if (!bpRow) throw bad('蓝图不存在', 404)
+  const pub = db
+    .prepare('SELECT * FROM blueprint_publishes WHERE id = ? AND blueprint_id = ?')
+    .get(String(publishId), String(blueprintId))
+  if (!pub) throw bad('找不到这次发布', 404)
+  const parsed = parseJson(pub.detail, null)
+  const backup = parsed && !Array.isArray(parsed) ? parsed.backup : null
+  if (!backup || !Array.isArray(backup.edges) || !Array.isArray(backup.rows)) {
+    throw bad('这次发布没有回滚快照（旧版本发布只记了明细，不能回滚）', 409)
+  }
+  const dbPath = String(backup.dbPath || '')
+  if (!dbPath || !existsSync(dbPath)) throw bad(`快照对应的记忆库不在了：${dbPath}`, 409)
+
+  const publishedAt = Number(pub.published_at) || 0
+  const stamp = now()
+  let restoredEdges = 0
+  let restoredRows = 0
+  let archivedRows = 0
+  let skipped = 0
+  const target = new DatabaseSync(dbPath)
+  try {
+    target.exec('PRAGMA busy_timeout = 5000')
+    target.exec('PRAGMA journal_mode = WAL')
+    ensureMemoryTree(target)
+    target.exec('BEGIN IMMEDIATE')
+    target.prepare('DELETE FROM memory_tree WHERE blueprint_id = ?').run(String(blueprintId))
+    const insertEdge = target.prepare(
+      'INSERT INTO memory_tree (child_id, parent_id, blueprint_id, created_at) VALUES (?, ?, ?, ?)',
+    )
+    for (const edge of backup.edges) {
+      if (!edge || !edge.child_id) continue
+      insertEdge.run(String(edge.child_id), String(edge.parent_id ?? ''), String(blueprintId), Number(edge.created_at) || stamp)
+      restoredEdges += 1
+    }
+    for (const item of backup.rows) {
+      if (!item || item.adopted) continue
+      if (!item.memoryId || !LEVELS.includes(item.level)) {
+        skipped += 1
+        continue
+      }
+      const level = item.level
+      const cols = tableColumns(target, level)
+      if (cols.size === 0) {
+        skipped += 1
+        continue
+      }
+      const current = target.prepare(`SELECT * FROM ${level} WHERE id = ?`).get(String(item.memoryId))
+      if (!current) {
+        skipped += 1
+        continue
+      }
+      // 发布之后又改过：回滚不该把后来的改动吞掉。
+      if (Number(current.updated_at) > publishedAt) {
+        skipped += 1
+        continue
+      }
+      if (item.created) {
+        target
+          .prepare(`UPDATE ${level} SET status = 'archived', updated_at = ? WHERE id = ?`)
+          .run(stamp, String(item.memoryId))
+        archivedRows += 1
+        continue
+      }
+      if (!item.before) {
+        skipped += 1
+        continue
+      }
+      const fields = Object.keys(item.before).filter((k) => k !== 'id' && k !== 'created_at' && cols.has(k))
+      if (fields.length === 0) {
+        skipped += 1
+        continue
+      }
+      target
+        .prepare(`UPDATE ${level} SET ${fields.map((f) => `${f} = ?`).join(', ')} WHERE id = ?`)
+        .run(...fields.map((f) => item.before[f]), String(item.memoryId))
+      restoredRows += 1
+    }
+    target.exec('COMMIT')
+  } catch (err) {
+    try {
+      target.exec('ROLLBACK')
+    } catch {
+      /* 事务没开成时回滚也会抛，忽略 */
+    }
+    throw err
+  } finally {
+    try {
+      target.close()
+    } catch {
+      /* ignore */
+    }
+  }
+  db.prepare('UPDATE blueprints SET updated_at = ? WHERE id = ?').run(now(), String(blueprintId))
+  return { ok: true, restoredEdges, restoredRows, archivedRows, skipped, publishId: String(publishId) }
+}
+
 /** 发布历史：这份蓝图每次发布一行，新→旧。 */
 export function listPublishes(blueprintId, limit = 20) {
   const db = openStore()
@@ -893,15 +1008,21 @@ export function listPublishes(blueprintId, limit = 20) {
     .prepare('SELECT * FROM blueprint_publishes WHERE blueprint_id = ? ORDER BY published_at DESC LIMIT ?')
     .all(String(blueprintId), clampInt(limit, 1, 100, 20))
   return {
-    publishes: rows.map((r) => ({
-      id: String(r.id),
-      publishedAt: Number(r.published_at) || 0,
-      written: Number(r.written) || 0,
-      created: Number(r.created) || 0,
-      updated: Number(r.updated) || 0,
-      linked: Number(r.linked) || 0,
-      detail: parseJson(r.detail, []),
-    })),
+    publishes: rows.map((r) => {
+      const parsed = parseJson(r.detail, [])
+      const backup = parsed && !Array.isArray(parsed) ? parsed.backup : null
+      const detail = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.written) ? parsed.written : []
+      return {
+        id: String(r.id),
+        publishedAt: Number(r.published_at) || 0,
+        written: Number(r.written) || 0,
+        created: Number(r.created) || 0,
+        updated: Number(r.updated) || 0,
+        linked: Number(r.linked) || 0,
+        detail,
+        canRollback: Boolean(backup && Array.isArray(backup.edges) && Array.isArray(backup.rows)),
+      }
+    }),
   }
 }
 
