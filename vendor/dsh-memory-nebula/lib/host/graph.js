@@ -126,6 +126,7 @@ function pruneEntities(entities) {
  * @param {object[]} input.nodes   来自适配器层（lib/host/adapters/*）扫描出的所有节点
  * @param {{sessionId:string,kind:string,ids:string[],ws:string}[]} input.ledgers 每会话活动
  * @param {{a:string,b:string,type?:string,weight?:number,note?:string,createdAt?:number}[]} [input.manual] 手工策展边
+ * @param {{a:string,b:string}[]} [input.tree] 蓝图父子边（a/b 是节点 id，由调用方翻译好）
  * @param {{a:string,b:string}[]} [input.mutes] 被人工屏蔽的关联对（重建时永不连接）
  * @param {{sessionWorkspaces?:Record<string,string>}} [input.meta]
  * @returns {{nodes:object[],edges:object[],clusters:object[],stats:object,builtAt:number}}
@@ -220,6 +221,7 @@ export function* buildGraphSteps(input) {
   }
   const rawNodes = (input.nodes || []).filter((n) => n && n.id)
   const manual = Array.isArray(input.manual) ? input.manual : []
+  const tree = Array.isArray(input.tree) ? input.tree : []
   const ledgers = Array.isArray(input.ledgers) ? input.ledgers : []
   const mutes = Array.isArray(input.mutes) ? input.mutes : []
   // 屏蔽对用「小 id + 0x00 + 大 id」做键；建边时直接跳过，等于人工否掉这条推断
@@ -877,6 +879,23 @@ export function* buildGraphSteps(input) {
     })
   }
 
+  // 蓝图父子边：人自己长出来的树，权重 1，类型 tree。
+  // 与手工策展边同级：即使节点很密也不许被剪掉，否则人画的树在图里就断了。
+  for (const m of tree) {
+    const a = index.get(m.a)
+    const b = index.get(m.b)
+    if (a === undefined || b === undefined || a === b) continue
+    if (mutePairs.size && mutePairs.has(pairKey(a, b))) continue
+    edges.push({
+      s: Math.min(a, b),
+      t: Math.max(a, b),
+      type: 'tree',
+      w: 1,
+      why: [m.note ? '蓝图：' + m.note : '蓝图父子'],
+      parts: { tree: 1 },
+    })
+  }
+
   // ---------- 剪枝：严格每节点上限 ----------
   // 贪心：按「权重 + 跨工作区加成」全局排序，一条边只有在两端都还有额度时才收。
   // 这样任何节点的度数都不会超过 MAX_EDGES_PER_NODE，跨工作区的桥优先保留。
@@ -898,7 +917,7 @@ export function* buildGraphSteps(input) {
   for (const i of order) {
     if ((++pruned & 4095) === 0) yield 'prune'
     const edge = edges[i]
-    if (edge.type === 'explicit') {
+    if (edge.type === 'explicit' || edge.type === 'tree') {
       keep.add(i)
       degreeCap[edge.s]++
       degreeCap[edge.t]++

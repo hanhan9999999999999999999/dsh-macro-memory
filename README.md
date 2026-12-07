@@ -8,7 +8,7 @@
 
 ![version](https://img.shields.io/npm/v/macro-memory?color=3BAEF0) ![license](https://img.shields.io/npm/l/macro-memory?color=2BD9C3) ![node](https://img.shields.io/badge/node-%E2%89%A524-0B1B2B) ![mcp](https://img.shields.io/badge/MCP-2025--06--18-3BAEF0) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2BD9C3)
 
-当前版本 **0.53.6**。每一版的改动、读数与回滚记在 [CHANGELOG](docs/CHANGELOG.md)。
+当前版本 **0.54.0**。每一版的改动、读数与回滚记在 [CHANGELOG](docs/CHANGELOG.md)。
 
 ![宏记忆](docs/images/hero.png)
 
@@ -165,6 +165,16 @@ memory_project({ project: 'my-plugins' })
 
 画像默认最多 1,200 字，超出时先压每行、再压条数，不会把半条 id 或半句正文卖成结论；`budget` 很紧时优先保住画像，明细会明说「被预算收掉」。`profile:false` 逐字回到旧的全景输出；指定 `group` 时只给该组，不显示画像；`budget=0` 仍是无上限的旧全量出口。
 
+## 人造记忆蓝图
+
+有些结构先在脑子里成形，再一条条变成记忆：一个项目分几层、每层挂在谁下面。星图页面的「蓝图」按钮打开一棵可编辑的树——左栏蓝图、中间画布、右栏节点检查器；标题、层级、重要性（只预填建议，人来确认）、项目、关键词、正文都在这里写。**草稿只存在星图的 sidecar 里，不参与任何召回**；点「发布到星图」并通过确认之后，节点才按七层结构写进工作区记忆库，父子边记在 `memory_tree` 旁表里。
+
+发布后的节点就是普通记忆：`memory_search` 检得到，`memory_update` 改得动；`memory_read` 会多一行「蓝图树：第 N 层；父 …；子 N 条：…」，星图里也用粉色实线画出父子边（图例「蓝图父子」，不会被人手剪枝剪掉）。重复发布是更新不是重插，删中间节点时子节点上提一层；草稿输入停 700ms 自动保存，切节点或发布前会先把没到点的那次改动发出去。
+
+```text
+星图面板 → 蓝图 → 新建蓝图（选工作区）→ 加根节点 → 加子节点 → 发布到星图
+```
+
 ## 三张对外面
 
 | 面 | 名字 | 用途 |
@@ -245,7 +255,7 @@ npx -y macro-memory trust "/你的/项目目录"
 | 检索延迟 | **2.9 ms**（p50） | 1,200 条库，Windows 11 本机 |
 | 冷启动首问 | **3.2 s** | 真库 2,660 条，含建表 0.4 s |
 | 批量写入 | **29 ms / 2,000 条** | 事务包裹（逐条写入为 64 s） |
-| 自检规模 | **134 支 / 6,548 条断言** | `node tools/check-all.mjs` |
+| 自检规模 | **136 支 / 6,572 条断言** | `node tools/check-all.mjs` |
 
 LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分）：
 
@@ -285,7 +295,7 @@ LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分
 - **隐私**：其他 agent 的 `private` 条目不会进入检索候选池，`memory_read` 也读不到，回执会说明这是他人的 private 记忆；`memory_project` 的项目全景、`memory_admin({action:"why"})` 的来源解释、星图的 `nebula_recall` / `nebula_bridge` / `nebula_inspect` / `nebula_path` / `nebula_stats` / `nebula_hygiene` 走同一道滤——正文、id、种子、邻居、路径标题、枢纽和体检名单都不带出别人的私事；`nebula_link` 也不许替别人改私事连线。CLI/MCP 由 core 在每次调用前算好 `exec.visibility`；DSH 桌面端 0.47.0 起由 `lib/macro/visibility.js` 的 `withVisibility` 包住 8 个统一工具与兼容别名，按 `exec.agent.id` 和当前工作区现算 hidden，写入时把 owner/scope 记进 `mem_owner`；`memory_update` 只改 `last_editor`，不碰边界；合并写入未传 scope 时保留原边界，也不接管原 owner。0.48.0 起 `preStepInject` 的三条注入路径（首轮快照 / 每轮命中 / 压缩重放）与 `memory_admin({action:"dream"})` 的整理账也走同一份 hidden：private 正文、项目名、配对短 id 和分页 / 总数 / 项目分布一起按可见行算。`nebula_stats` 的节点/连接/工作区/会话总数仍是整张图的口径（含 private），回执会写明；`nebula_hygiene` 在有 private 时只按可见名单报数。
 - **出口脱敏**：记忆回执里「确认形态」的密钥（`sk-…` / `AKIA…` / `AIza…` / `ghp_…` / JWT / `Bearer …` / 连接串口令 / 私钥整块，共 14 类）在三档 `redactMode` 下打码，默认 `off`；`mark` 留前三位与 `[redacted:kind:tail4]` 指纹，`mask` 只留标签。只作用于**回执文本**——写库、导出、CLI 走原样，正文里已经落库的密钥它管不到。
 - **入库检测**：`memory_remember` / `memory_update` / `macro-memory import` 三条写路落库时拿同一张 14 类规则表扫一遍，命中就在回执里报「第几行像什么」，**正文一个字不改**（改了就毁了你的原话）；同时在 `.dsh-meow/secret-hits.jsonl` 留一行 `{ts,id,kinds,lines}` 当账，不记正文、不记密钥；没有 `memory.db` 的工作区不新建任何文件。整批导入只给一行汇总（这批几条命中、哪几类），逐条命中仍各记一笔账。`MACRO_SECRET_SCAN=off` 关掉。
-- **自证**：134 支探针、6,548 条可执行断言；每条判据都验证过「能被打红」，断言数下降即判红。
+- **自证**：136 支探针、6,572 条可执行断言；每条判据都验证过「能被打红」，断言数下降即判红。
 
 ## 边界与口径
 
@@ -319,8 +329,8 @@ LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分
 
 | 项 | 当前 |
 | --- | --- |
-| 版本 | 0.53.6 |
-| 自证规模 | **134 支自检 / 6,548 条可执行断言** |
+| 版本 | 0.54.0 |
+| 自证规模 | **136 支自检 / 6,572 条可执行断言** |
 | 手册 | 1,265 字符 |
 | 工具 schema | 8 个，引擎侧合计 28,644 B；宿主投影后 15,986 B |
 | 检索 | 2.9 ms（p50，1,200 条库） |

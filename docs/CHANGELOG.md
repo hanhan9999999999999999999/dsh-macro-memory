@@ -3,6 +3,22 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.54.0 里程碑** · 记忆只能从对话里长出来，人想先画一棵树再让它变成记忆，没有地方画
+>
+> **一、病在「记忆的入口只有一个」。** 到 0.53.6 为止，往库里放一条记忆的路只有两条：对话里 `memory_remember`，或者在面板上看已经长出来的东西。人脑里先有的常常是一棵树——「这个项目分三层，第一层是目标，第二层是约束，第三层才是做法」——可面板只给看，不给画；写在文档里再逐条 remember，结构和正文一分开就再也对不上。缺的不是编辑器，是「草稿」与「记忆」之间那条明确的边界：草稿随便改、不进召回；点发布才成为真记忆。
+>
+> **二、草稿放 sidecar，发布才写记忆库。** `vendor/dsh-memory-nebula/lib/host/store.js` 新增 `blueprints` / `blueprint_nodes` 两张表（nebula 的辅助表从五张变七张），草稿的每次保存只动这里。发布时 `host/blueprint.js` 按 meow 的七层表结构逐行写入工作区 `<workspace>/.dsh-meow/memory.db`，并用 `memory_tree(child_id PRIMARY KEY, parent_id, blueprint_id, created_at)` 旁表记父子边；整个过程在一个 `BEGIN IMMEDIATE` 事务里，任一节点失败整批回滚，不会留下半棵树。这是 nebula 第一次写记忆库，边界写死在 `docs/BLUEPRINT.md`：只有人点过确认的发布，才允许走这条路。
+>
+> **三、重复发布是更新，不是再插一遍。** 每个发布过的节点记下 `memory_id`：行还在就走 `UPDATE`，行被删了就重新 `INSERT`，同一次发布跑两遍行数不变；删中间节点时子节点上提一层，不会连坐。project 层缺项目名在发布时整批拒绝——层级决定写到哪张表，猜一个项目名等于把记忆塞进别人的抽屉。
+>
+> **四、结构要能被三处看见。** ①星图建图时读 `publishedTree()`，把父子边以 `type: 'tree'` 合进图（颜色 `#ff9ed8`，图例「蓝图父子」），剪枝阶段与人工边同级保留；②AI 侧新增 `lib/macro/tree.js`，`memory_read` 的回执补一行「蓝图树：第 N 层；父 …；子 N 条：…」，没有树边就一个字不加；③编辑页 `blueprint.html` / `blueprint.js` 三栏（列表 / 树画布 / 检查器），画布是绝对定位节点卡 + SVG 贝塞尔连线，支持拖拽平移、滚轮缩放、适应窗口，输入停 700ms 自动存草稿，切节点/切蓝图/发布前先把未到点的那次改动发出去。
+>
+> **五、判据。** `tools/probe-blueprint.mjs` 14 条（发布 2 行、树边指向真实记忆行、重复发布不重复插入、改正文走更新、删中间节点子上提、project 缺名整批回滚、`publishedTree` 边数、AI 读树层级与父 id、无树边不占一行）；`tools/smoke-blueprint.mjs` 10 条端到端（独立引擎起在 7913、建蓝图、发布、`/graph` 里出现节点与 `tree` 边、详情每个节点有 `memoryId`、页面 200）。`tools/skeleton.mjs` 不再把 git HEAD 写进生成物——同一版本在两棵树里必须生成逐字相同的 `SKELETON.md`，否则同步一复制，另一棵树的 `--check` 就红。
+>
+> **六、影响面。** 新增 2 张 sidecar 表、8 条 HTTP 路由（全部在既有 Host/Origin/`allowWrite` 围栏之后）、3 个前端文件、1 个 macro 读口；meow 的写路径、召回、整理、schema 一个字节没改，老库没有迁移。DSH 运行中的进程仍是旧代码，新增路由要重启宿主才生效——改动已落盘并同步到真机树与装机树，重启时机由人定。
+>
+> **七、市场文案按产品写，不按补丁写。** 插件市场的 `description.zh` / `description.en` 曾是逐版叠加的流水账（上千字、从 0.8.1 一直排到 0.53.6），第一次打开卡片的人读不到「这是什么、能做什么」。0.54.0 重写为产品说明：先声明它是本地长期记忆系统，再列七项能力（分层记忆、按需召回、精读与溯源、关系与整理、可视化面板、跨 agent 共用、工程可靠性），最后给安装方式；版本变化一律记在 CHANGELOG，不再往卡片里追加。`package.json` 的 `description` 同步改成一句话定位。
+
 > **0.53.6 里程碑** · 只差大小写的项目名，不该让 `stats --json` 在 Windows 上读不出来
 >
 > **一、病在「JSON 合法，Windows 解析器却说重复键」。** 同一个项目被写成 `dsh-macro-memory` 与 `dsH-macro-memory` 两种大小写时，`stats` 的项目分布会把它们当两个项目；`stats --json` 的 `library.projects` 里于是同时出现两个只差大小写的键。Node 的 `JSON.parse` 能过，PowerShell 5.1 的 `ConvertFrom-Json` 按大小写不敏感建字典，直接报「字典包含重复的键」——用户按 README 用 `stats --json` 做脚本，第一步就失败。真实库当时是 `dsh-macro-memory 1394` + `dsH-macro-memory 5`，人看到的也是分裂的两行。

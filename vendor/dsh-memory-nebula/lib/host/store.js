@@ -61,6 +61,33 @@ function tryOpen(file) {
       note TEXT NOT NULL DEFAULT '',
       created_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS blueprints (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      project TEXT NOT NULL DEFAULT '',
+      workspace TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'draft',
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS blueprint_nodes (
+      id TEXT PRIMARY KEY,
+      blueprint_id TEXT NOT NULL,
+      parent_id TEXT,
+      ord INTEGER NOT NULL DEFAULT 0,
+      title TEXT NOT NULL DEFAULT '',
+      content TEXT NOT NULL DEFAULT '',
+      level TEXT NOT NULL DEFAULT 'fact',
+      importance INTEGER NOT NULL DEFAULT 2,
+      keywords TEXT NOT NULL DEFAULT '[]',
+      project TEXT,
+      subcategory TEXT,
+      goal TEXT,
+      memory_id TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_bp_nodes_bp ON blueprint_nodes(blueprint_id, parent_id, ord);
   `)
   } catch (err) {
     try {

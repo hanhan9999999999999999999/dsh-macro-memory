@@ -1,0 +1,107 @@
+# 人造记忆蓝图
+
+> 状态：已实现（草稿 → 发布 → 树边 → 星图可见）。本文只写现在是什么，不写以后想怎样；未做的部分单列在 §7。
+
+## 1. 一句话
+
+蓝图是「人自己长一棵记忆树」的地方：在星图侧栏点「蓝图」进编辑页，先画草稿（只存在星图自己的 sidecar 库里），确认无误后点发布，树上的每个节点才变成一条真正的记忆行，同时把父子关系写进 `memory_tree`。
+
+## 2. 为什么草稿不直接进记忆库
+
+- 草稿会被反复改、删、重排，它不是「记忆」，不该被 AI 召回，也不该污染 `memory_count`、项目画像与召回排名。
+- 因此草稿放在 `vendor/dsh-memory-nebula/lib/host/store.js` 的 sidecar 库（`blueprints` / `blueprint_nodes` 两张表），和 `links` / `mutes` / `cache` / `events` 同级。
+- 只有「发布」这一个动作会写记忆库。这是 `store.js` 里那条「绝不写别的插件的记忆库」的唯一例外，且写的是发布者明确点过确认的内容。
+
+## 3. 数据模型
+
+### 3.1 草稿（sidecar，$DSH_HOME/memory-nebula/nebula.db）
+
+```sql
+blueprints(id, title, project, workspace, status, created_at, updated_at)
+blueprint_nodes(id, blueprint_id, parent_id, ord, title, content, level, importance,
+                keywords, project, subcategory, goal, memory_id, created_at, updated_at)
+```
+
+- `status`：`draft` | `published`。
+- `memory_id`：发布后回填的真实记忆行 id；为空表示这个节点还没发布过。
+- `level`：七层之一（`soul` / `user` / `project` / `fact` / `lesson` / `topic` / `rules`），与 meow 的层同名。
+- `importance`：1–4，由编辑器预填建议、由人确认。
+- 父子关系只在草稿里用 `parent_id` 表达；`ord` 决定同层顺序。
+
+### 3.2 发布结果（工作区记忆库，`<workspace>/.dsh-meow/memory.db`）
+
+- 每个节点按所属层写进对应表（`soul` … `rules`），列集合与 meow 自己的 `insert` 一致：`project` 层带 `project` + `subcategory`，`lesson` 层带 `corrected=0`，`topic` 层带 `goal`，其余层带 `project`。
+- 新增一张旁表记录树：
+
+```sql
+memory_tree(child_id PRIMARY KEY, parent_id, blueprint_id, created_at)
+```
+
+- `child_id` / `parent_id` 是记忆行 id；`parent_id` 为 NULL 表示这棵树的根。
+- 这张表不改变 meow 任何现有行为：七层表没加列，meow 的读路径不看它，删掉它也不影响召回。
+
+## 4. 发布语义
+
+| 情况 | 行为 |
+| --- | --- |
+| 节点没有 `memory_id` | 按层 `INSERT` 一条新记忆行，回填 `memory_id` |
+| 节点有 `memory_id` 且行还在 | `UPDATE` 那一行（正文/标题/重要性/关键词/层专属字段），不新增 |
+| 节点有 `memory_id` 但行被删了 | 当新节点重新 `INSERT`，`memory_id` 换成新 id |
+| 同一棵蓝图重复发布 | 幂等：不重复插入，只更新变化 |
+| 发布中间节点被删 | 子节点在删除时就已上提到祖父级，不会跟着消失 |
+| `project` 层节点没填项目名 | 发布被拒，整批不写（`BEGIN IMMEDIATE` + 回滚） |
+
+发布在一个 SQLite 事务里完成；任一节点失败则整批回滚，不会留下半棵树。
+
+## 5. HTTP 接口
+
+前缀 `/api/memory-nebula`，全部走既有围栏：Host/Origin/Peer 校验 + 非 GET 的 `allowWrite`（loopback Origin）+ 演示模式只读。
+
+| 方法与路径 | 作用 |
+| --- | --- |
+| `GET /blueprints` | 蓝图列表 + 可选工作区（`{path,title,nodes}`） |
+| `POST /blueprints` | 新建草稿 `{title, project, workspace}` |
+| `GET /blueprint?id=` | 蓝图详情 + 节点数组 |
+| `POST /blueprint` | 改标题/项目/工作区 |
+| `POST /blueprint?action=delete` | 删除草稿（不动已发布的记忆行） |
+| `POST /blueprint/node` | 新增或更新节点（带 `id` 即更新） |
+| `POST /blueprint/node?action=delete` | 删除节点，子节点上提 |
+| `POST /blueprint/publish` | 发布，随后强制重建一次星图 |
+
+错误沿用 `http.js` 外层的 `err.status`：400 参数不对、404 找不到。
+
+## 6. 界面
+
+- 入口：星图页面（`vendor/dsh-memory-nebula/lib/web/index.html`）项目栏里的「蓝图」按钮。
+- 页面：`blueprint.html` + `blueprint.js`，同源静态文件，无构建步骤。
+- 三栏：左蓝图列表 / 中树画布 / 右「蓝图信息 + 节点检查器」。
+- 画布：绝对定位节点卡 + SVG 贝塞尔连线，支持拖拽平移、滚轮缩放、适应窗口。
+- 检查器：标题、层级、重要性（1–4，带「采用建议」）、项目、project 子类、topic 目标句、关键词、正文、保存/加子节点/删除。
+- 自动保存：输入停 700ms 就落草稿，检查器底部显示「已自动保存 hh:mm:ss」；切节点、切蓝图、发布前都会先把未到点的那次改动立刻发出去。正文为空时不自动保存（服务端会拒），只提示「正文还空着」。
+- 发布前弹确认，发布后刷新列表与详情，并提示「已发布 N 条」。
+
+## 7. 已经接上的联动
+
+1. **AI 读得到树**：`lib/macro/tree.js` 的 `treeNote()` 在 `memory_read` 的回执里补一行「蓝图树：第 N 层；父 …；子 N 条：…」。它直接读工作区库的 `memory_tree`，没有树边就一个字都不加；发布后的节点仍是普通记忆，`memory_update` 照常改正文。
+2. **星图里画树边**：nebula 建图时读 `publishedTree()`，把父子边以 `type: 'tree'` 合进图；剪枝阶段与手工边同级保留，颜色 `#ff9ed8`，图例叫「蓝图父子」。星图里点 × 不会断树边，只提示去蓝图里改。
+
+## 8. 还没做的（按优先级）
+
+1. **从已有记忆反向长树**：在节点详情抽屉里加「加入蓝图」，把已有记忆挂到某棵树上（需要 `blueprint_nodes.memory_id` 指到已有行，发布时只建树边不新建记忆行）。
+2. **树的多父/重排**：现在一个节点只有一个父，顺序按 `ord` + 创建时间；拖拽换父还没做。
+3. **发布历史**：重复发布只更新同一批行，没有「第几次发布改了什么」的台账。
+
+## 9. 相关文件
+
+| 文件 | 作用 |
+| --- | --- |
+| `vendor/dsh-memory-nebula/lib/host/blueprint.js` | 蓝图数据层与发布逻辑 |
+| `vendor/dsh-memory-nebula/lib/host/store.js` | sidecar 建表（含 `blueprints` / `blueprint_nodes`） |
+| `vendor/dsh-memory-nebula/lib/host/http.js` | 路由与围栏 |
+| `vendor/dsh-memory-nebula/lib/host/graph.js` | 建图时合并 `tree` 边、剪枝保护 |
+| `lib/macro/tree.js` | AI 侧读树（`treeNote`），接进 `memory_read` |
+| `vendor/dsh-memory-nebula/lib/web/blueprint.html` / `.js` | 编辑页 |
+| `vendor/dsh-memory-nebula/lib/web/index.html` | 星图页面上的入口 |
+| `tools/probe-blueprint.mjs` | 数据层与读树探针（14 条判据） |
+| `tools/smoke-blueprint.mjs` | 端到端冒烟（10 条判据） |
+| `tools/smoke-blueprint.mjs` | HTTP 端到端冒烟（9 条判据） |

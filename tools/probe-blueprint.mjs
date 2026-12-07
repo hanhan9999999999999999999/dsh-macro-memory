@@ -1,0 +1,207 @@
+/**
+ * 蓝图探针：草稿 → 发布 → 树边 → 重复发布不重复写。
+ *
+ * 全程在临时目录里跑：自建一个只有表结构的假记忆库，不碰任何真实工作区。
+ * 运行：node tools/probe-blueprint.mjs
+ */
+import assert from 'node:assert/strict'
+import { mkdtempSync, mkdirSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { pathToFileURL } from 'node:url'
+import { treeNote } from '../lib/macro/tree.js'
+// 仓内路径只有一个出处：临时库建在系统 temp，被测引擎从 _root.mjs 拼。
+import { at } from './_root.mjs'
+
+const tmp = mkdtempSync(join(tmpdir(), 'nebula-blueprint-'))
+process.env.DSH_HOME = join(tmp, 'dsh-home')
+
+let passed = 0
+function ok(name, fn) {
+  try {
+    fn()
+  } catch (err) {
+    console.log('FAIL ' + name + ' — ' + (err?.message || err))
+    throw err
+  }
+  passed += 1
+  console.log('PASS ' + name)
+}
+
+const COMMON = `
+  id TEXT PRIMARY KEY,
+  title TEXT,
+  content TEXT NOT NULL,
+  importance INTEGER NOT NULL DEFAULT 1,
+  keywords TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL DEFAULT 'active',
+  source_session TEXT,
+  doc_id TEXT,
+  doc_title TEXT,
+  hit_count INTEGER NOT NULL DEFAULT 0,
+  read_count INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  last_accessed_at INTEGER
+`
+
+function makeWorkspace(name) {
+  const ws = join(tmp, name)
+  const dir = join(ws, '.dsh-meow')
+  mkdirSync(dir, { recursive: true })
+  const db = new DatabaseSync(join(dir, 'memory.db'))
+  db.exec(`CREATE TABLE IF NOT EXISTS soul (${COMMON})`)
+  db.exec(`CREATE TABLE IF NOT EXISTS user (${COMMON})`)
+  db.exec(`CREATE TABLE IF NOT EXISTS project (${COMMON}, project TEXT NOT NULL, subcategory TEXT)`)
+  db.exec(`CREATE TABLE IF NOT EXISTS fact (${COMMON}, project TEXT)`)
+  db.exec(`CREATE TABLE IF NOT EXISTS lesson (${COMMON}, corrected INTEGER NOT NULL DEFAULT 0, project TEXT)`)
+  db.exec(`CREATE TABLE IF NOT EXISTS topic (${COMMON}, goal TEXT, project TEXT)`)
+  db.exec(`CREATE TABLE IF NOT EXISTS rules (${COMMON}, project TEXT)`)
+  db.close()
+  return ws
+}
+
+function count(file, table) {
+  const db = new DatabaseSync(file, { readOnly: true })
+  try {
+    return db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n
+  } finally {
+    db.close()
+  }
+}
+
+const ws = makeWorkspace('ws-one')
+const dbFile = join(ws, '.dsh-meow', 'memory.db')
+const blueprint = await import(pathToFileURL(at('vendor', 'dsh-memory-nebula', 'lib', 'host', 'blueprint.js')).href)
+
+let bpId = ''
+let rootNode = null
+let childNode = null
+let first = null
+
+ok('新蓝图没有节点', () => {
+  const created = blueprint.createBlueprint({ title: '发布测试', project: 'demo', workspace: ws })
+  bpId = created.blueprint.id
+  assert.ok(bpId, '应当拿到蓝图 id')
+  assert.equal(created.nodes.length, 0, '新蓝图应当没有节点')
+})
+
+ok('加根节点（project 层）', () => {
+  const detail = blueprint.upsertNode(bpId, {
+    title: '项目根',
+    content: '这是根节点。',
+    level: 'project',
+    importance: 3,
+    project: 'demo',
+    subcategory: 'overview',
+    keywords: ['蓝图', '测试'],
+  })
+  rootNode = detail.nodes[0]
+  assert.equal(detail.nodes.length, 1)
+  assert.equal(rootNode.level, 'project')
+})
+
+ok('加子节点并挂在根上', () => {
+  const detail = blueprint.upsertNode(bpId, {
+    parentId: rootNode.id,
+    title: '子事实',
+    content: '这是子节点。',
+    level: 'fact',
+    importance: 2,
+    project: 'demo',
+  })
+  childNode = detail.nodes.find((n) => n.parentId === rootNode.id)
+  assert.ok(childNode, '子节点应当挂在根上')
+})
+
+ok('缺项目名的 project 节点在发布时被拒', () => {
+  const bare = blueprint.createBlueprint({ title: '无项目', workspace: ws }).blueprint.id
+  blueprint.upsertNode(bare, { title: '没有项目', content: 'x', level: 'project' })
+  assert.throws(() => blueprint.publishBlueprint(bare), /项目/)
+  blueprint.deleteBlueprint(bare)
+})
+
+ok('发布两条真实记忆行', () => {
+  first = blueprint.publishBlueprint(bpId)
+  assert.equal(first.published, 2, '应当发布两条')
+  assert.equal(count(dbFile, 'project'), 1, 'project 表应当有一行')
+  assert.equal(count(dbFile, 'fact'), 1, 'fact 表应当有一行')
+})
+
+ok('树边指向真实记忆行', () => {
+  const db = new DatabaseSync(dbFile, { readOnly: true })
+  try {
+    const edge = db.prepare('SELECT child_id, parent_id FROM memory_tree WHERE parent_id IS NOT NULL').get()
+    assert.ok(edge, '应当写出一条树边')
+    const childRow = db.prepare('SELECT id FROM fact').get()
+    assert.equal(edge.child_id, childRow.id, '树边子端应当是 fact 行')
+    assert.equal(edge.parent_id, first.written.find((w) => w.nodeId === rootNode.id).memoryId, '树边父端应当是 project 行')
+  } finally {
+    db.close()
+  }
+})
+
+ok('发布后蓝图状态是 published', () => {
+  assert.equal(blueprint.getBlueprint(bpId).blueprint.status, 'published')
+})
+
+ok('AI 读得到树：子节点说自己第 2 层、父是谁', () => {
+  const childId = first.written.find((w) => w.nodeId === childNode.id).memoryId
+  const rootId = first.written.find((w) => w.nodeId === rootNode.id).memoryId
+  const note = treeNote({ workspace: ws, dir: '.dsh-meow', id: childId })
+  assert.match(note, /蓝图树：第 2 层/, '子节点应当报第 2 层')
+  assert.ok(note.includes(rootId.slice(0, 8)), '应当点出父节点 id')
+  const parentNote = treeNote({ workspace: ws, dir: '.dsh-meow', id: rootId })
+  assert.match(parentNote, /子 1 条/, '根节点应当报出 1 个子节点')
+})
+
+ok('没有树边的记忆不占一行', () => {
+  assert.equal(treeNote({ workspace: ws, dir: '.dsh-meow', id: 'nosuchid' }), '')
+})
+
+ok('重复发布不重复插入', () => {
+  const again = blueprint.publishBlueprint(bpId)
+  assert.equal(again.published, 2)
+  assert.equal(count(dbFile, 'project'), 1, '重复发布不应重复插入 project')
+  assert.equal(count(dbFile, 'fact'), 1, '重复发布不应重复插入 fact')
+})
+
+ok('改内容后发布走更新', () => {
+  blueprint.upsertNode(bpId, { id: childNode.id, content: '改过的子节点。' })
+  blueprint.publishBlueprint(bpId)
+  assert.equal(count(dbFile, 'fact'), 1, '改内容不应新增行')
+  const db = new DatabaseSync(dbFile, { readOnly: true })
+  try {
+    assert.equal(db.prepare('SELECT content FROM fact').get().content, '改过的子节点。', '重复发布应当更新正文')
+  } finally {
+    db.close()
+  }
+})
+
+ok('删中间节点后子节点上提', () => {
+  blueprint.deleteNode(bpId, rootNode.id)
+  assert.equal(blueprint.getBlueprint(bpId).nodes.length, 1)
+})
+
+ok('发布后仍只有一条树边', () => {
+  const db = new DatabaseSync(dbFile, { readOnly: true })
+  try {
+    const n = db.prepare('SELECT COUNT(*) AS n FROM memory_tree').get().n
+    assert.equal(n, 2, '根与子各一行边记录')
+  } finally {
+    db.close()
+  }
+})
+
+ok('publishedTree 读得出父子边', () => {
+  const tree = blueprint.publishedTree(ws)
+  assert.equal(tree.edges.length, 2, '根与子各一行')
+  assert.ok(tree.edges.some((e) => e.parent), '应当有一条带父端')
+})
+
+// sidecar 连接还开着，Windows 上不关就删不掉临时目录
+const { closeStore } = await import(pathToFileURL(at('vendor', 'dsh-memory-nebula', 'lib', 'host', 'store.js')).href)
+closeStore()
+rmSync(tmp, { recursive: true, force: true })
+console.log(`probe-blueprint: ${passed} 项判据全部通过`)

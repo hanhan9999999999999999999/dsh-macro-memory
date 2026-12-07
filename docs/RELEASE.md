@@ -130,8 +130,8 @@ node tools/check-all.mjs
 
 判定：
 
-- 全部支通过（现为 134 支，以 `tools/baselines.json` 为准，别在这里写死）；
-- 6,548 条断言（同以 `tools/baselines.json` 为准；数字会随探针增长）；
+- 全部支通过（现为 136 支，以 `tools/baselines.json` 为准，别在这里写死）；
+- 6,572 条断言（同以 `tools/baselines.json` 为准；数字会随探针增长）；
 - 退出码 0；
 - 耗时若明显超过基线 1.5 倍，在发版记录里说明原因。
 
@@ -302,7 +302,9 @@ node tools/check-release.mjs --offline
 - `commit`：40 位小写 commit；
 - `publishTimestamp`：Unix 秒；
 - `sortKeys.updated`：与发布时间同源；
-- `description`：用户能看懂的变更摘要。
+- `description`：产品能力说明——这个插件是什么、能做什么，中英同步；逐版变化写 `docs/CHANGELOG.md`，不往卡片里追加。
+
+另外两处文案容易漏：`package.json` 的 `description` 是 npm 页面的第一句；社区市场（dshmarket / dshfind）的卡片摘要取自 GitHub 仓库的 **About**，改市场文案时要一起改，官方索引的 `description` 只服务 DSH 自带市场。
 
 注意：
 

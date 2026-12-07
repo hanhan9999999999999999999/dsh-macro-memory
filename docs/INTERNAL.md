@@ -20263,3 +20263,9 @@ C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 **判据。** 新增 `tools/probe-cli-flags.mjs` **25 条**：`--stauts stale stats`、`--projcet=甲`、`-k 5 search foo` 均退 2、点名、给建议、不执行命令；`--totally-unknown` 退 2 但不硬猜、指向帮助；`--conten-max` 建议到 `--content-max`；合法参数 `--budget/--k/--no-nebula` 不误伤；`--` 之后先 `remember` 一条内容为 `--foo` 的记忆、再 `search -- --foo` 把它查回来（证明是值不是开关）；`--no-nebula stats` 仍是 stats；`--version` 不受影响。两个探针自身的坑：①`run()` 原先把 `--cwd` 追加在末尾，`--` 之后它变成查询词，F7 假红——改为把 `--cwd` 放在最前；②空库 `search` 会提前返回「这个工作区还没有记忆」，根本不回显查询词，F7 必须**先种后查**才有判据。
 
 **验收。** 单跑 **25/25**，实测 18,236 ms；`baselines` 加 `counts 25 / ms 18000 / budgetMs 330000`，`check-all` STEPS 接进这一支；全量账本 **131 支 / 6,468 条**。改动前文件备份在 `D:\备份\20261207-024420-cli-flag-typo`。
+
+## 0.54.0 · 人造记忆蓝图（2026-12-07）
+
+星图面板新增「蓝图」：草稿存 nebula sidecar（blueprints / blueprint_nodes），人点发布后按 meow 表结构写进工作区 memory.db，并用 memory_tree 旁表记父子边；建图时把树边以 type=tree 合进星图，AI 侧由 lib/macro/tree.js 在 memory_read 回执里念父/子/层级。判据在 tools/probe-blueprint.mjs（14 条）与 tools/smoke-blueprint.mjs（10 条端到端），骨架索引由 tools/skeleton.mjs 生成（不再写 git HEAD，两棵树生成结果逐字一致）。编辑页输入停 700ms 自动存草稿，切节点/切蓝图/发布前先 `flushAutoSave()`；三处回执与文档同步更新：README 新增「人造记忆蓝图」段、docs/BLUEPRINT.md 记发布语义与文件表、docs/CHANGELOG.md 有 0.54.0 里程碑段。
+
+版本账：全量 136 支 / 6,572 条断言（0.53.6 是 134 支 / 6,548 条；新增两支共 24 条，`verify.mjs` 由 2037 落回 2036——`FD 源码` 与 `banner-order` 两条原先把 extras 的字面量钉死，蓝图读树改成「extras 保持原样、树行另起一行并在 bodyEst 之前拼接」后两条由红转绿，条数按实测重记）。`tools/probe-blueprint.mjs` 现在经 `./_root.mjs` 的 `at()` 加载引擎（check-all 会把 cwd 换成临时空目录，脚本不许自己算 dirname），`tools/smoke-blueprint.mjs` 同样从 `_root.mjs` 取根。

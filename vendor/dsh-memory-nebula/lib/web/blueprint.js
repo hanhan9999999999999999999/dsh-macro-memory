@@ -1,0 +1,579 @@
+/**
+ * 人造记忆蓝图 · 编辑器
+ *
+ * 页面只做三件事：画树、编辑节点、发布。
+ * 所有写操作都打到 /api/memory-nebula/blueprint*，和星图共用同一条鉴权/CSRF 链。
+ */
+const PREFIX = '/api/memory-nebula'
+const LEVEL_ZH = {
+  soul: '灵魂',
+  user: '用户',
+  project: '项目',
+  fact: '事实',
+  lesson: '经验',
+  topic: '话题',
+  rules: '准则',
+}
+const LEVEL_ORDER = ['soul', 'user', 'project', 'fact', 'lesson', 'topic', 'rules']
+const BASE_IMPORTANCE = { soul: 4, rules: 4, user: 3, project: 3, topic: 2, fact: 2, lesson: 2 }
+
+const state = {
+  list: [],
+  workspaces: [],
+  levels: LEVEL_ORDER,
+  bp: null,
+  nodes: [],
+  selected: null,
+  transform: { x: 40, y: 40, k: 1 },
+}
+
+// [autosave] 这两格是「还没落盘的手」：timer 挂着防抖，pending 记着该写哪个节点。
+let autoTimer = null
+let autoPending = null
+let autoSaving = false
+
+const $ = (id) => document.getElementById(id)
+const stage = $('stage')
+const inner = $('canvasInner')
+let toastTimer = 0
+
+function toast(message, isError = false) {
+  const el = $('toast')
+  el.textContent = message
+  el.className = 'toast show' + (isError ? ' err' : '')
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => (el.className = 'toast'), 2600)
+}
+
+async function api(path, options = {}) {
+  const res = await fetch(PREFIX + path, {
+    credentials: 'same-origin',
+    headers: options.body ? { 'content-type': 'application/json' } : undefined,
+    ...options,
+    body: options.body ? JSON.stringify(options.body) : undefined,
+  })
+  const text = await res.text()
+  let data = null
+  try {
+    data = text ? JSON.parse(text) : null
+  } catch {
+    data = { error: text.slice(0, 200) }
+  }
+  if (!res.ok) throw new Error((data && data.error) || `HTTP ${res.status}`)
+  return data
+}
+
+function esc(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+}
+
+/* ---------------- 列表 ---------------- */
+
+function renderList() {
+  const box = $('bpList')
+  if (state.list.length === 0) {
+    box.innerHTML = '<div class="meta" style="padding: 6px 10px">还没有草稿。</div>'
+    return
+  }
+  box.innerHTML = state.list
+    .map(
+      (b) => `<button class="item${state.bp && state.bp.id === b.id ? ' active' : ''}" data-id="${esc(b.id)}">
+        <span class="t">${esc(b.title)}</span>
+        <span class="m"><span>${b.nodeCount} 个节点</span><span class="pill${b.status === 'published' ? ' pub' : ''}">${b.status === 'published' ? '已发布' : '草稿'}</span></span>
+      </button>`,
+    )
+    .join('')
+  for (const el of box.querySelectorAll('.item')) {
+    el.addEventListener('click', () => loadBlueprint(el.dataset.id))
+  }
+}
+
+/* ---------------- 布局与绘制 ---------------- */
+
+function layout(nodes) {
+  const ids = new Set(nodes.map((n) => n.id))
+  const children = new Map()
+  const roots = []
+  for (const n of nodes) {
+    const parent = n.parentId && ids.has(n.parentId) ? n.parentId : null
+    if (!parent) roots.push(n)
+    else {
+      const list = children.get(parent) || []
+      list.push(n)
+      children.set(parent, list)
+    }
+  }
+  const order = (a, b) => a.ord - b.ord || a.createdAt - b.createdAt
+  roots.sort(order)
+  for (const list of children.values()) list.sort(order)
+
+  const pos = new Map()
+  let row = 0
+  const walk = (node, depth) => {
+    const kids = children.get(node.id) || []
+    let y
+    if (kids.length === 0) y = row++
+    else {
+      const ys = kids.map((k) => walk(k, depth + 1))
+      y = (ys[0] + ys[ys.length - 1]) / 2
+    }
+    pos.set(node.id, { x: 40 + depth * 286, y: 40 + y * 100 })
+    return y
+  }
+  for (const root of roots) walk(root, 0)
+  for (const n of nodes) if (!pos.has(n.id)) walk(n, 0)
+  return pos
+}
+
+function applyTransform() {
+  const { x, y, k } = state.transform
+  inner.style.transform = `translate(${x}px, ${y}px) scale(${k})`
+}
+
+function renderTree() {
+  const pos = layout(state.nodes)
+  const maxX = Math.max(0, ...[...pos.values()].map((p) => p.x)) + 320
+  const maxY = Math.max(0, ...[...pos.values()].map((p) => p.y)) + 140
+  const wires = []
+  for (const n of state.nodes) {
+    if (!n.parentId || !pos.has(n.parentId)) continue
+    const a = pos.get(n.parentId)
+    const b = pos.get(n.id)
+    const x1 = a.x + 208
+    const y1 = a.y + 31
+    const x2 = b.x
+    const y2 = b.y + 31
+    const mx = (x1 + x2) / 2
+    wires.push(`<path d="M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}" fill="none" stroke="#2b4466" stroke-width="1.6" />`)
+  }
+  const nodesHtml = state.nodes
+    .map((n) => {
+      const p = pos.get(n.id)
+      const level = LEVEL_ZH[n.level] || n.level
+      const stars = '●'.repeat(Math.max(1, Math.min(4, n.importance || 1)))
+      return `<div class="node${state.selected === n.id ? ' sel' : ''}${n.memoryId ? ' published' : ''}"
+          data-id="${esc(n.id)}" style="left:${p.x}px; top:${p.y}px">
+        <div class="lv"><span>${esc(level)}</span><span class="imp">${stars}</span></div>
+        <div class="ttl">${esc(n.title || n.content.slice(0, 40))}</div>
+        <div class="prev">${esc(n.content.replace(/\s+/g, ' ').slice(0, 48))}</div>
+        <button class="add" data-add="${esc(n.id)}" title="加子节点">+</button>
+      </div>`
+    })
+    .join('')
+  inner.innerHTML = `<svg class="wires" width="${maxX}" height="${maxY}">${wires.join('')}</svg>${nodesHtml}`
+  applyTransform()
+}
+
+function renderMeta() {
+  const box = $('bpMeta')
+  if (!state.bp) {
+    box.innerHTML = '<div class="meta">还没有选中蓝图。</div>'
+    return
+  }
+  box.innerHTML = `
+    <div class="field"><label>蓝图标题</label><input type="text" id="bpTitle" value="${esc(state.bp.title)}" /></div>
+    <div class="field"><label>项目</label><input type="text" id="bpProject" value="${esc(state.bp.project || '')}" placeholder="这些记忆归属于哪个项目" /></div>
+    <div class="field"><label>发布到工作区</label><select id="bpWorkspace">
+      <option value="">（未选择）</option>
+      ${state.workspaces.map((w) => `<option value="${esc(w.path)}"${state.bp.workspace === w.path ? ' selected' : ''}>${esc(w.title)} · ${w.nodes} 条</option>`).join('')}
+    </select></div>
+    <div class="meta">${state.bp.status === 'published' ? '已发布' : '草稿'} · ${state.nodes.length} 个节点</div>`
+}
+
+/* ---------------- 检查器 ---------------- */
+
+function suggestImportance(node) {
+  let value = BASE_IMPORTANCE[node.level] || 2
+  if ((node.keywords || []).length >= 5) value += 1
+  if (node.content.length > 400) value += 0
+  return Math.max(1, Math.min(4, value))
+}
+
+function renderInspector() {
+  const box = $('inspector')
+  const node = state.nodes.find((n) => n.id === state.selected)
+  if (!node) {
+    box.innerHTML = '<div class="meta" id="inspectorEmpty">在左边选一个节点，或者新建一个。</div>'
+    return
+  }
+  const suggested = suggestImportance(node)
+  const projectField =
+    node.level === 'project'
+      ? `<div class="field"><label>子类（项目画像六段）</label>
+          <select id="fSubcategory">
+            ${['overview', 'structure', 'decisions', 'quotes', 'ops', 'todo'].map((v) => `<option value="${v}"${node.subcategory === v ? ' selected' : ''}>${v}</option>`).join('')}
+          </select></div>`
+      : ''
+  const goalField =
+    node.level === 'topic'
+      ? `<div class="field"><label>目标句</label><input type="text" id="fGoal" value="${esc(node.goal || '')}" placeholder="这个窗口要把什么事做成" /></div>`
+      : ''
+  const projectInput =
+    node.level === 'project' || ['fact', 'lesson', 'rules', 'topic'].includes(node.level)
+      ? `<div class="field"><label>项目</label><input type="text" id="fProject" value="${esc(node.project || '')}" placeholder="留空则跟随蓝图的项目" /></div>`
+      : ''
+
+  box.innerHTML = `
+    <div class="field"><label>标题</label><input type="text" id="fTitle" value="${esc(node.title)}" /></div>
+    <div class="row2">
+      <div class="field"><label>层级</label><select id="fLevel">${LEVEL_ORDER.map((v) => `<option value="${v}"${node.level === v ? ' selected' : ''}>${LEVEL_ZH[v]}</option>`).join('')}</select></div>
+      <div class="field"><label>重要性</label><div class="impbar" id="fImp">${[1, 2, 3, 4].map((v) => `<button type="button" data-imp="${v}" class="${node.importance === v ? 'on' : ''}">${v}</button>`).join('')}</div></div>
+    </div>
+    <div class="hint">按层级建议 ${suggested} 分（预填，不替你决定）${node.importance !== suggested ? ` · <a href="#" id="useSuggest" style="color:var(--accent)">采用建议</a>` : ''}</div>
+    ${projectInput}
+    ${projectField}
+    ${goalField}
+    <div class="field"><label>关键词（逗号分隔，最多 13 个）</label><input type="text" id="fKeywords" value="${esc((node.keywords || []).join(', '))}" /></div>
+    <div class="field"><label>正文（这条记忆真正写什么）</label><textarea id="fContent">${esc(node.content)}</textarea></div>
+    <div class="sep"></div>
+    <div class="row2">
+      <button class="btn" id="btnSaveNode">保存节点</button>
+      <button class="btn" id="btnAddChild">加子节点</button>
+    </div>
+    <button class="btn danger" id="btnDeleteNode">删除这个节点</button>
+    <div class="meta" id="autoState"></div>
+    <div class="meta">${node.memoryId ? '已发布：' + esc(node.memoryId) : '尚未发布'}</div>
+  `
+
+  box.querySelectorAll('#fImp button').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      node.importance = Number(btn.dataset.imp)
+      renderInspector()
+      scheduleAutoSave(node)
+    })
+  })
+  const useSuggest = box.querySelector('#useSuggest')
+  if (useSuggest) {
+    useSuggest.addEventListener('click', (e) => {
+      e.preventDefault()
+      node.importance = suggested
+      renderInspector()
+      scheduleAutoSave(node)
+    })
+  }
+  box.querySelector('#btnSaveNode').addEventListener('click', () => saveNode(node))
+  box.querySelector('#btnAddChild').addEventListener('click', () => addChild(node))
+  box.querySelector('#btnDeleteNode').addEventListener('click', () => deleteNode(node))
+  // [autosave] 输入 700ms 没动就落盘：蓝图是草稿不是正式记忆，丢了没人能替你重建。
+  // 只挂 input/change，不拦手动保存；保存成功不再重绘检查器，否则光标会被踢到开头。
+  for (const el of box.querySelectorAll('#fTitle, #fLevel, #fProject, #fSubcategory, #fGoal, #fKeywords, #fContent')) {
+    el.addEventListener('input', () => scheduleAutoSave(node))
+    el.addEventListener('change', () => scheduleAutoSave(node))
+  }
+}
+
+function readInspector(node) {
+  const value = (id) => ($(id) ? $(id).value : undefined)
+  return {
+    id: node.id,
+    blueprintId: state.bp.id,
+    parentId: node.parentId,
+    title: value('fTitle'),
+    level: value('fLevel'),
+    importance: node.importance,
+    project: value('fProject'),
+    subcategory: value('fSubcategory'),
+    goal: value('fGoal'),
+    keywords: value('fKeywords')
+      .split(/[,，、]/)
+      .map((s) => s.trim())
+      .filter(Boolean),
+    content: value('fContent'),
+  }
+}
+
+/* ---------------- 动作 ---------------- */
+
+async function saveNode(node) {
+  clearTimeout(autoTimer)
+  autoPending = null
+  try {
+    const payload = readInspector(node)
+    const data = await api('/blueprint/node', { method: 'POST', body: payload })
+    state.bp = data.blueprint
+    state.nodes = data.nodes
+    renderTree()
+    renderInspector()
+    renderMeta()
+    await refreshList()
+    toast('已保存')
+  } catch (err) {
+    toast(String(err.message || err), true)
+  }
+}
+
+/* ---------------- 自动保存 ---------------- */
+
+function setAutoState(text, bad = false) {
+  const el = $('autoState')
+  if (!el) return
+  el.textContent = text
+  el.style.color = bad ? 'var(--danger, #ff6b6b)' : ''
+}
+
+function scheduleAutoSave(node) {
+  if (!node || !state.bp || node.id !== state.selected) return
+  autoPending = node
+  setAutoState('正在输入…')
+  clearTimeout(autoTimer)
+  autoTimer = setTimeout(() => autoSave(node), 700)
+}
+
+async function autoSave(node) {
+  clearTimeout(autoTimer)
+  if (autoSaving) return
+  const payload = readInspector(node)
+  if (!String(payload.content || '').trim()) {
+    // 空正文服务端会拒；不弹 toast 打断打字，只在检查器里说一句。
+    setAutoState('正文还空着，暂不自动保存', true)
+    return
+  }
+  autoSaving = true
+  try {
+    const data = await api('/blueprint/node', { method: 'POST', body: payload })
+    state.bp = data.blueprint
+    state.nodes = data.nodes
+    const fresh = state.nodes.find((n) => n.id === node.id)
+    if (fresh) Object.assign(node, fresh)
+    renderTree()
+    await refreshList()
+    const now = new Date().toLocaleTimeString('zh-CN', { hour12: false })
+    setAutoState(`已自动保存 ${now}`)
+    autoPending = null
+  } catch (err) {
+    setAutoState('自动保存失败：' + String(err.message || err), true)
+  } finally {
+    autoSaving = false
+  }
+}
+
+/** 切到别的节点前，把还没到点的那次输入立刻发出去——不等 700ms，也不悄悄丢。 */
+function flushAutoSave() {
+  if (!autoPending) return Promise.resolve()
+  const node = autoPending
+  clearTimeout(autoTimer)
+  return autoSave(node)
+}
+
+async function addChild(parent) {
+  try {
+    const data = await api('/blueprint/node', {
+      method: 'POST',
+      body: {
+        blueprintId: state.bp.id,
+        parentId: parent.id,
+        title: '新想法',
+        content: '在这里写这条记忆要记住的内容。',
+        level: 'fact',
+        importance: 2,
+        project: parent.project || state.bp.project || '',
+        keywords: [],
+      },
+    })
+    state.nodes = data.nodes
+    const created = data.nodes.find((n) => n.parentId === parent.id && n.title === '新想法')
+    state.selected = created ? created.id : parent.id
+    renderTree()
+    renderInspector()
+    renderMeta()
+    await refreshList()
+    setTimeout(() => $('fTitle') && $('fTitle').select(), 30)
+  } catch (err) {
+    toast(String(err.message || err), true)
+  }
+}
+
+async function deleteNode(node) {
+  if (!confirm(`删除「${node.title}」？子节点会上提一层，不会跟着消失。`)) return
+  try {
+    const data = await api('/blueprint/node?action=delete', {
+      method: 'POST',
+      body: { blueprintId: state.bp.id, id: node.id },
+    })
+    state.nodes = data.nodes
+    state.selected = null
+    renderTree()
+    renderInspector()
+    renderMeta()
+    await refreshList()
+    toast('已删除')
+  } catch (err) {
+    toast(String(err.message || err), true)
+  }
+}
+
+async function loadBlueprint(id) {
+  if (state.bp && state.bp.id !== id) await flushAutoSave()
+  try {
+    const data = await api('/blueprint?id=' + encodeURIComponent(id))
+    state.bp = data.blueprint
+    state.nodes = data.nodes
+    state.selected = state.nodes[0] ? state.nodes[0].id : null
+    renderList()
+    renderTree()
+    renderInspector()
+    renderMeta()
+    fit()
+  } catch (err) {
+    toast(String(err.message || err), true)
+  }
+}
+
+async function refreshList() {
+  const data = await api('/blueprints')
+  state.list = data.blueprints
+  state.workspaces = data.workspaces
+  state.levels = data.levels
+  renderList()
+  if (state.bp) renderMeta()
+}
+
+async function createBlueprint() {
+  const title = prompt('蓝图名字（可以之后改）', '新蓝图')
+  if (title === null) return
+  const workspace = state.workspaces[0] ? state.workspaces[0].path : ''
+  try {
+    const data = await api('/blueprints', { method: 'POST', body: { title: title || '未命名蓝图', workspace } })
+    await refreshList()
+    await loadBlueprint(data.blueprint.id)
+    toast('已新建')
+  } catch (err) {
+    toast(String(err.message || err), true)
+  }
+}
+
+async function saveMeta() {
+  if (!state.bp) return
+  const title = document.querySelector('#bpTitle') ? $('bpTitle').value : state.bp.title
+  const project = document.querySelector('#bpProject') ? $('bpProject').value : state.bp.project
+  const workspace = document.querySelector('#bpWorkspace') ? $('bpWorkspace').value : state.bp.workspace
+  try {
+    const data = await api('/blueprint?id=' + encodeURIComponent(state.bp.id), {
+      method: 'POST',
+      body: { title, project, workspace },
+    })
+    state.bp = data.blueprint
+    await refreshList()
+    toast('信息已保存')
+  } catch (err) {
+    toast(String(err.message || err), true)
+  }
+}
+
+async function publish() {
+  if (!state.bp) return
+  if (!state.bp.workspace) return toast('先选一个工作区', true)
+  await flushAutoSave()
+  if (!confirm(`把「${state.bp.title}」发布到 ${state.bp.workspace}？\n发布后这些就会成为真实记忆，AI 立刻能检索到。`)) return
+  $('btnPublish').disabled = true
+  try {
+    const data = await api('/blueprint/publish', { method: 'POST', body: { id: state.bp.id } })
+    toast(`已发布 ${data.published} 条`)
+    await refreshList()
+    await loadBlueprint(state.bp.id)
+  } catch (err) {
+    toast(String(err.message || err), true)
+  } finally {
+    $('btnPublish').disabled = false
+  }
+}
+
+/* ---------------- 交互 ---------------- */
+
+let drag = null
+stage.addEventListener('pointerdown', (e) => {
+  if (e.target.closest('.node') || e.target.closest('.zoomer')) return
+  drag = { x: e.clientX, y: e.clientY, ox: state.transform.x, oy: state.transform.y }
+  stage.setPointerCapture(e.pointerId)
+})
+stage.addEventListener('pointermove', (e) => {
+  if (!drag) return
+  state.transform.x = drag.ox + (e.clientX - drag.x)
+  state.transform.y = drag.oy + (e.clientY - drag.y)
+  applyTransform()
+})
+stage.addEventListener('pointerup', () => (drag = null))
+
+stage.addEventListener(
+  'wheel',
+  (e) => {
+    if (!state.bp) return
+    e.preventDefault()
+    const rect = stage.getBoundingClientRect()
+    const px = e.clientX - rect.left
+    const py = e.clientY - rect.top
+    const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12
+    const k = Math.max(0.25, Math.min(2.4, state.transform.k * factor))
+    state.transform.x = px - ((px - state.transform.x) * k) / state.transform.k
+    state.transform.y = py - ((py - state.transform.y) * k) / state.transform.k
+    state.transform.k = k
+    applyTransform()
+  },
+  { passive: false },
+)
+
+inner.addEventListener('click', (e) => {
+  const add = e.target.closest('[data-add]')
+  if (add) {
+    e.stopPropagation()
+    const parent = state.nodes.find((n) => n.id === add.dataset.add)
+    if (parent) addChild(parent)
+    return
+  }
+  const node = e.target.closest('.node')
+  if (node) {
+    if (node.dataset.id !== state.selected) void flushAutoSave()
+    state.selected = node.dataset.id
+    renderTree()
+    renderInspector()
+  }
+})
+
+function fit() {
+  if (state.nodes.length === 0) {
+    state.transform = { x: 40, y: 40, k: 1 }
+    applyTransform()
+    return
+  }
+  const pos = layout(state.nodes)
+  const xs = [...pos.values()].map((p) => p.x)
+  const ys = [...pos.values()].map((p) => p.y)
+  const minX = Math.min(...xs)
+  const minY = Math.min(...ys)
+  const maxX = Math.max(...xs) + 208
+  const maxY = Math.max(...ys) + 62
+  const rect = stage.getBoundingClientRect()
+  const pad = 60
+  const k = Math.max(0.3, Math.min(1.1, Math.min((rect.width - pad * 2) / (maxX - minX || 1), (rect.height - pad * 2) / (maxY - minY || 1))))
+  state.transform = { x: pad - minX * k, y: pad - minY * k, k }
+  applyTransform()
+}
+
+$('zoomIn').addEventListener('click', () => {
+  state.transform.k = Math.min(2.4, state.transform.k * 1.15)
+  applyTransform()
+})
+$('zoomOut').addEventListener('click', () => {
+  state.transform.k = Math.max(0.25, state.transform.k / 1.15)
+  applyTransform()
+})
+$('zoomFit').addEventListener('click', fit)
+$('btnNew').addEventListener('click', createBlueprint)
+$('btnSaveMeta').addEventListener('click', saveMeta)
+$('btnPublish').addEventListener('click', publish)
+$('btnBack').addEventListener('click', () => (location.href = PREFIX + '/app'))
+
+async function boot() {
+  try {
+    await refreshList()
+    if (state.list.length > 0) await loadBlueprint(state.list[0].id)
+    else {
+      $('emptyHint').hidden = false
+      renderList()
+    }
+  } catch (err) {
+    toast(String(err.message || err), true)
+  }
+}
+
+boot()

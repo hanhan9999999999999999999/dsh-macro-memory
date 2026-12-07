@@ -36,6 +36,7 @@ import {
   storeRecovery,
 } from './store.js'
 import { clip, hueOf, tokenize } from './text.js'
+import { publishedTree } from './blueprint.js'
 import { pageOrder, selectPage } from './page.js'
 import { DEMO_MEMORIES, DEMO_LEDGERS, DEMO_MANUAL, DEMO_INVENTORY, DEMO_SOURCES, DEMO_SIGNATURE } from './demo.js'
 
@@ -829,6 +830,32 @@ export class Nebula extends EventEmitter {
 
       const manual = this.demo ? DEMO_MANUAL : listLinks().map((x) => ({ a: x.a, b: x.b, note: x.note }))
       const mutes = this.demo ? [] : listMutes().map((x) => ({ a: x.a, b: x.b }))
+      // 蓝图父子边：蓝图把记忆 id 写进 memory_tree，这里翻成节点 id 交给建图。
+      // 只在演示之外读；读不出来（老库没有这张表）就当没有树。
+      const tree = []
+      if (!this.demo) {
+        const byWs = new Map()
+        for (const s of this.stores) byWs.set(s.key, new Map())
+        for (const n of nodes) {
+          const bucket = byWs.get(n.ws)
+          if (bucket && n.uid) bucket.set(n.uid, n.id)
+        }
+        for (const s of this.stores) {
+          let edges = []
+          try {
+            edges = publishedTree(s.path).edges
+          } catch {
+            edges = []
+          }
+          const bucket = byWs.get(s.key)
+          for (const e of edges) {
+            if (!e.parent) continue
+            const a = bucket?.get(e.parent)
+            const b = bucket?.get(e.child)
+            if (a && b) tree.push({ a, b, note: '蓝图' })
+          }
+        }
+      }
       // 建图走异步版：2 万条库上要 3.7 秒，分片之后宿主界面不会跟着停住。
       rtick('prep')
       const graph = await buildGraphAsync({
@@ -836,6 +863,7 @@ export class Nebula extends EventEmitter {
         ledgers,
         manual,
         mutes,
+        tree,
         inventory: this.inventory,
         // [0.32.4] 上一轮的「已分词节点」交给这一轮复用；没动过的记忆不再重新分词。
         // 它不进任何结构判断，只是省一次纯 CPU 的解析。

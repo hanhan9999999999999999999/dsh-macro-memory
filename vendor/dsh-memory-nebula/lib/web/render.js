@@ -27,6 +27,7 @@
     keyword: '#c39bff',
     semantic: '#79e0b6',
     hebbian: '#ffa26b',
+    tree: '#ff9ed8',
     mentions: '#8ce0ff',
   }
 

@@ -1,0 +1,204 @@
+/**
+ * 蓝图 HTTP 冒烟：独立引擎里走一遍 建蓝图 → 加节点 → 发布 → 出现在图里。
+ * 运行：node tools/smoke-blueprint.mjs
+ */
+import assert from 'node:assert/strict'
+import { mkdtempSync, mkdirSync, rmSync, existsSync, openSync, readFileSync, closeSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { spawn } from 'node:child_process'
+import { DatabaseSync } from 'node:sqlite'
+import { setTimeout as sleep } from 'node:timers/promises'
+// check-all 会故意把 cwd 换到临时空目录：脚本路径从 _root.mjs 取，不靠 process.cwd()、
+// 也不自己算 dirname——根只有一个出处。
+import { root as REPO } from './_root.mjs'
+const ENGINE = join(REPO, 'vendor', 'dsh-memory-nebula', 'lib', 'standalone.mjs')
+
+const ROOT = mkdtempSync(join(tmpdir(), 'nebula-bp-http-'))
+const HOME = join(ROOT, 'dsh-home')
+const WS = join(ROOT, 'ws')
+const PORT = 7913
+const ORIGIN = `http://127.0.0.1:${PORT}`
+const ENGINE_LOG = join(ROOT, 'engine.log')
+const engineLogFd = openSync(ENGINE_LOG, 'a')
+
+let passed = 0
+function ok(name, fn) {
+  try {
+    fn()
+  } catch (err) {
+    console.log('FAIL ' + name + ' — ' + (err?.message || err))
+    throw err
+  }
+  passed += 1
+  console.log('PASS ' + name)
+}
+
+const COMMON = `
+  id TEXT PRIMARY KEY, title TEXT, content TEXT NOT NULL, importance INTEGER NOT NULL DEFAULT 1,
+  keywords TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL DEFAULT 'active', source_session TEXT,
+  doc_id TEXT, doc_title TEXT, hit_count INTEGER NOT NULL DEFAULT 0, read_count INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, last_accessed_at INTEGER
+`
+mkdirSync(join(WS, '.dsh-meow'), { recursive: true })
+const seed = new DatabaseSync(join(WS, '.dsh-meow', 'memory.db'))
+seed.exec(`CREATE TABLE soul (${COMMON})`)
+seed.exec(`CREATE TABLE user (${COMMON})`)
+seed.exec(`CREATE TABLE project (${COMMON}, project TEXT NOT NULL, subcategory TEXT)`)
+seed.exec(`CREATE TABLE fact (${COMMON}, project TEXT)`)
+seed.exec(`CREATE TABLE lesson (${COMMON}, corrected INTEGER NOT NULL DEFAULT 0, project TEXT)`)
+seed.exec(`CREATE TABLE topic (${COMMON}, goal TEXT, project TEXT)`)
+seed.exec(`CREATE TABLE rules (${COMMON}, project TEXT)`)
+const ts = Date.now()
+seed
+  .prepare('INSERT INTO fact (id, title, content, importance, project, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+  .run('seed-0000001', '种子事实', '让星图里至少有一个工作区节点。', 2, 'demo', ts, ts)
+seed.close()
+
+const child = spawn(
+  process.execPath,
+  [ENGINE, '--port', String(PORT), '--root', ROOT],
+  {
+    cwd: REPO,
+    env: { ...process.env, DSH_HOME: HOME },
+    stdio: ['ignore', engineLogFd, engineLogFd],
+    windowsHide: true,
+  },
+)
+
+async function call(path, options = {}) {
+  const res = await fetch(ORIGIN + '/api/memory-nebula' + path, {
+    ...options,
+    headers: {
+      origin: ORIGIN,
+      ...(options.body ? { 'content-type': 'application/json' } : {}),
+      ...(options.headers || {}),
+    },
+    body: options.body ? JSON.stringify(options.body) : undefined,
+  })
+  const text = await res.text()
+  let data
+  try {
+    data = text ? JSON.parse(text) : null
+  } catch {
+    data = text
+  }
+  if (!res.ok) throw new Error(`${path} → ${res.status} ${text.slice(0, 300)}`)
+  return data
+}
+
+let failed = null
+try {
+  let ready = false
+  for (let i = 0; i < 60; i++) {
+    try {
+      await call('/ping')
+      ready = true
+      break
+    } catch {
+      await sleep(500)
+    }
+  }
+  assert.ok(ready, '独立引擎 30 秒内没有起来')
+
+  const bpId = await (async () => {
+    const list = await call('/blueprints')
+    ok('新库没有蓝图，但工作区列表里有假工作区', () => {
+      assert.equal(list.blueprints.length, 0)
+      assert.ok(
+        list.workspaces.some((w) => w.path.replace(/[\\/]+$/, '') === WS.replace(/[\\/]+$/, '')),
+        '工作区列表应当包含假工作区',
+      )
+    })
+    const created = await call('/blueprints', {
+      method: 'POST',
+      body: { title: 'HTTP 冒烟', project: 'demo', workspace: WS },
+    })
+    ok('建蓝图', () => assert.ok(created.blueprint.id))
+    return created.blueprint.id
+  })()
+
+  const rootId = await (async () => {
+    const withRoot = await call('/blueprint/node', {
+      method: 'POST',
+      body: { blueprintId: bpId, title: '根', content: '根节点正文。', level: 'project', project: 'demo', subcategory: 'overview', importance: 3 },
+    })
+    ok('加根节点', () => assert.equal(withRoot.nodes.length, 1))
+    const id = withRoot.nodes[0].id
+    const withChild = await call('/blueprint/node', {
+      method: 'POST',
+      body: { blueprintId: bpId, parentId: id, title: '子', content: '子节点正文。', level: 'fact', importance: 2 },
+    })
+    ok('加子节点', () => assert.equal(withChild.nodes.length, 2))
+    return id
+  })()
+
+  const pub = await call('/blueprint/publish', { method: 'POST', body: { id: bpId } })
+  ok('发布两条', () => assert.equal(pub.published, 2))
+
+  ok('记忆真写进工作区库', () => {
+    const raw = new DatabaseSync(join(WS, '.dsh-meow', 'memory.db'), { readOnly: true })
+    try {
+      assert.equal(raw.prepare('SELECT COUNT(*) AS n FROM fact').get().n, 2)
+      const edge = raw.prepare('SELECT child_id, parent_id FROM memory_tree WHERE parent_id IS NOT NULL').get()
+      assert.ok(edge, '应当有树边')
+    } finally {
+      raw.close()
+    }
+  })
+
+  const graph = await call('/graph')
+  ok('发布后星图里看得见', () => {
+    // /graph 对外只给 label（publicGraph 的 shape()），没有 title 字段。
+    const labels = graph.nodes.map((n) => String(n.label || ''))
+    assert.ok(labels.some((l) => l.startsWith('根')), '根节点应当出现在星图里')
+    assert.ok(labels.some((l) => l.startsWith('子')), '子节点应当出现在星图里')
+  })
+
+  ok('星图里画出了蓝图父子边', () => {
+    assert.ok(graph.edges.some((e) => e.t === 'tree'), '应当有一条 type=tree 的边')
+    assert.ok(graph.nodes.some((n) => n.label && n.label.startsWith('根')), '根节点还在图里')
+  })
+
+  const detail = await call('/blueprint?id=' + encodeURIComponent(bpId))
+  ok('详情已是 published 且每个节点带 memoryId', () => {
+    assert.equal(detail.blueprint.status, 'published')
+    assert.ok(detail.nodes.every((n) => n.memoryId))
+  })
+
+  const page = await fetch(ORIGIN + '/api/memory-nebula/blueprint.html')
+  const html = await page.text()
+  ok('蓝图页可打开且是蓝图页', () => {
+    assert.equal(page.status, 200)
+    assert.ok(html.includes('人造记忆蓝图'), '页面标题应当是人造记忆蓝图')
+  })
+
+  console.log(`smoke-blueprint: ${passed} 项判据通过（发布 2 条，星图可见）`)
+} catch (err) {
+  failed = err
+  try {
+    const log = readFileSync(ENGINE_LOG, 'utf8').trim()
+    if (log) console.log('FAIL 引擎日志：\n' + log.slice(-1500))
+  } catch {
+    /* 日志读不出来不改变结论 */
+  }
+} finally {
+  child.kill()
+  await sleep(800)
+  try {
+    closeSync(engineLogFd)
+  } catch {
+    /* 已经关了 */
+  }
+  for (let i = 0; i < 5 && existsSync(ROOT); i++) {
+    try {
+      rmSync(ROOT, { recursive: true, force: true })
+    } catch {
+      await sleep(400)
+    }
+  }
+}
+if (failed) {
+  console.error(failed.stack || failed)
+  process.exitCode = 1
+}

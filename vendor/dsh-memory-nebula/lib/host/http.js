@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { buildShareHtml, parseShareHide, parseShareHops, parseShareLimit, parseShareScope } from './share.js'
 import { buildDiagnostics, formatDiagnostics } from './diagnostics.js'
 import { compressBuffer, isCompressibleType, mergeVary, pickEncoding, MIN_COMPRESS_BYTES } from './compress.js'
+import * as blueprint from './blueprint.js'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const WEB_DIR = join(HERE, '..', 'web')
@@ -173,7 +174,7 @@ const MIME = {
 }
 
 /** 只允许这几个文件，避免路径穿越。 */
-const STATIC = new Set(['index.html', 'style.css', 'app.js', 'api.js', 'render.js', 'space3d.js', 'i18n.js', 'nav.js'])
+const STATIC = new Set(['index.html', 'style.css', 'app.js', 'api.js', 'render.js', 'space3d.js', 'i18n.js', 'nav.js', 'blueprint.html', 'blueprint.js'])
 
 const esc = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
@@ -545,6 +546,42 @@ export function readNumArg(sp, name, spec) {
   const value = Number(text)
   if (!Number.isFinite(value) || value < spec.min || value > spec.max) return bad
   return { value }
+}
+
+/**
+ * 蓝图页要选「发布到哪个工作区」：直接从当前图的节点里取。
+ * 同一个工作区可能被多份来源重复报告，按 wsPath 去重。
+ */
+function workspacesOf(src) {
+  // 不能只看图：刚装好、还没建过图时 graph 是空的，蓝图页会一个工作区都选不了。
+  // computeSignature 只做 stat + readdir，顺手把来源发现补上。
+  if (!src?.demo && (!src?.stores || src.stores.length === 0)) {
+    try {
+      src.computeSignature()
+    } catch {
+      /* 发现失败就退回到图节点，至少不会整个页面空掉 */
+    }
+  }
+  const seen = new Map()
+  const add = (path, title) => {
+    const norm = String(path || '').trim().replace(/[\\/]+$/, '')
+    if (!norm) return null
+    const key = norm.toLowerCase()
+    if (seen.has(key)) return seen.get(key)
+    const rec = {
+      path: norm,
+      title: String(title || norm.split(/[\\/]/).filter(Boolean).pop() || norm),
+      nodes: 0,
+    }
+    seen.set(key, rec)
+    return rec
+  }
+  for (const st of src?.stores ?? []) add(st.path, st.title)
+  for (const n of src?.graph?.nodes ?? []) {
+    const rec = add(n.wsPath, n.wsTitle)
+    if (rec) rec.nodes += 1
+  }
+  return [...seen.values()].sort((a, b) => b.nodes - a.nodes || a.title.localeCompare(b.title, 'zh'))
 }
 
 /**
@@ -982,6 +1019,57 @@ export function registerRoutes(webServer, nebula, log = () => {}, info = {}) {
           why: last.why || '',
           refreshMs: Number(last.ms) || 0,
         })
+      }
+
+      // ---------- 人造记忆蓝图 ----------
+      // 草稿在 sidecar；GET 只读，POST 全部落在上面那条 allowWrite 围栏之后。
+      if (route === '/blueprints' && (method === 'GET' || method === 'POST')) {
+        if (demoReq) return sendJson(req, res, 200, { blueprints: [], levels: blueprint.NODE_LEVELS, workspaces: [] })
+        if (method === 'GET') {
+          return sendJson(req, res, 200, {
+            blueprints: blueprint.listBlueprints(),
+            levels: blueprint.NODE_LEVELS,
+            workspaces: workspacesOf(src),
+          })
+        }
+        const body = await jsonBody(req, res)
+        if (!body) return
+        return sendJson(req, res, 200, { ok: true, ...blueprint.createBlueprint(body) })
+      }
+
+      if (route === '/blueprint' && (method === 'GET' || method === 'POST')) {
+        if (demoReq) return sendJson(req, res, 400, { error: '示例模式是只读的' })
+        const body = method === 'GET' ? {} : await jsonBody(req, res)
+        if (method === 'POST' && !body) return
+        const id = body.id || url.searchParams.get('id')
+        if (!id) return sendJson(req, res, 400, { error: '需要 id' })
+        if (method === 'GET') return sendJson(req, res, 200, blueprint.getBlueprint(id))
+        const action = String(url.searchParams.get('action') || '')
+        if (action === 'delete') return sendJson(req, res, 200, blueprint.deleteBlueprint(id))
+        return sendJson(req, res, 200, { ok: true, ...blueprint.updateBlueprint(id, body) })
+      }
+
+      if (method === 'POST' && route === '/blueprint/node') {
+        if (demoReq) return sendJson(req, res, 400, { error: '示例模式是只读的' })
+        const body = await jsonBody(req, res)
+        if (!body) return
+        if (!body.blueprintId) return sendJson(req, res, 400, { error: '需要 blueprintId' })
+        if (url.searchParams.get('action') === 'delete') {
+          if (!body.id) return sendJson(req, res, 400, { error: '需要 id' })
+          return sendJson(req, res, 200, { ok: true, ...blueprint.deleteNode(body.blueprintId, body.id) })
+        }
+        return sendJson(req, res, 200, { ok: true, ...blueprint.upsertNode(body.blueprintId, body) })
+      }
+
+      if (method === 'POST' && route === '/blueprint/publish') {
+        if (demoReq) return sendJson(req, res, 400, { error: '示例模式是只读的' })
+        const body = await jsonBody(req, res)
+        if (!body) return
+        if (!body.id) return sendJson(req, res, 400, { error: '需要 id' })
+        const out = blueprint.publishBlueprint(body.id, { dirName: body.dirName })
+        // 记忆行已经写进 meow 库：重建一次图，让新节点立刻出现在星图里。
+        await src.refresh({ force: true })
+        return sendJson(req, res, 200, { ok: true, ...out })
       }
 
       return sendJson(req, res, 404, { error: '未知接口 ' + route })

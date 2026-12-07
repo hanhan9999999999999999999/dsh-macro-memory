@@ -1,8 +1,8 @@
 {
   "name": "dsh-macro-memory",
-  "version": "0.53.6",
+  "version": "0.54.0",
   "private": false,
-  "description": "宏观记忆调控：以 meow-memory 的记忆库为主库、dsh-memory-nebula 的星图为索引，融合成一套 8 个 memory_* 统一工具 + 一段最小注入。0.8.1 起同一份库可直接给 Codex / Claude Code / Cursor 等任意 MCP agent 用——装 DSH 是体验最好的路，但不再是唯一的路。",
+  "description": "DSH 与任意 MCP agent 共用的本地长期记忆系统：七层 SQLite 主库、按需召回、项目画像、星图与蓝图面板；8 个 memory_* 工具加一段最小常驻注入。",
   "type": "module",
   "repository": {
     "type": "git",

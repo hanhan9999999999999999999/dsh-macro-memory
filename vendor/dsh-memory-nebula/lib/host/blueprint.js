@@ -1,0 +1,432 @@
+/**
+ * 人造记忆蓝图：草稿、发布、树边。
+ *
+ * 设计边界：
+ * - 草稿存在 nebula 自己的 sidecar（nebula.db）：未发布的东西还不是记忆，
+ *   不该出现在召回里，也不该被 AI 读到。
+ * - 发布才写各工作区的 `.dsh-meow/memory.db`：一行一条真实记忆，AI 立刻能检索、
+ *   能修改；同时写 `memory_tree` 记录父子边，树结构因此对 AI 可见。
+ * - 只写自己新建的行（memory_id 记在草稿节点上），不碰任何已有记忆。
+ */
+import { DatabaseSync } from 'node:sqlite'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { openStore } from './store.js'
+import { LEVELS } from './adapters/meow.js'
+
+export const NODE_LEVELS = LEVELS
+const MAX_CONTENT = 20000
+const MAX_TITLE = 200
+
+const now = () => Date.now()
+
+/** 与 meow 的 newId 逐字一致：9 位 base36 时间戳 + 26 位 hex。 */
+function newId(ts = Date.now()) {
+  return ts.toString(36).padStart(9, '0') + '-' + randomUUID().replace(/-/g, '').slice(0, 26)
+}
+
+function bad(message, status = 400) {
+  const err = new Error(message)
+  err.status = status
+  return err
+}
+
+function clampInt(value, min, max, fallback) {
+  const n = Number(value)
+  if (!Number.isFinite(n)) return fallback
+  return Math.max(min, Math.min(max, Math.round(n)))
+}
+
+function text(value, max) {
+  const s = String(value ?? '').trim()
+  return s.length > max ? s.slice(0, max) : s
+}
+
+function keywordList(value) {
+  const raw = Array.isArray(value) ? value : String(value ?? '').split(/[,，、\s]+/)
+  const out = []
+  for (const item of raw) {
+    const s = text(item, 40)
+    if (s && !out.includes(s)) out.push(s)
+    if (out.length >= 13) break
+  }
+  return out
+}
+
+function levelOf(value) {
+  const s = String(value ?? 'fact')
+  return NODE_LEVELS.includes(s) ? s : 'fact'
+}
+
+function parseKeywords(raw) {
+  try {
+    const list = JSON.parse(String(raw ?? '[]'))
+    return Array.isArray(list) ? list.map(String) : []
+  } catch {
+    return []
+  }
+}
+
+function rowToNode(row) {
+  return {
+    id: String(row.id),
+    blueprintId: String(row.blueprint_id),
+    parentId: row.parent_id == null ? null : String(row.parent_id),
+    ord: Number(row.ord) || 0,
+    title: String(row.title ?? ''),
+    content: String(row.content ?? ''),
+    level: String(row.level ?? 'fact'),
+    importance: Number(row.importance) || 1,
+    keywords: parseKeywords(row.keywords),
+    project: row.project == null ? null : String(row.project),
+    subcategory: row.subcategory == null ? null : String(row.subcategory),
+    goal: row.goal == null ? null : String(row.goal),
+    memoryId: row.memory_id == null ? null : String(row.memory_id),
+    createdAt: Number(row.created_at) || 0,
+    updatedAt: Number(row.updated_at) || 0,
+  }
+}
+
+export function listBlueprints() {
+  const db = openStore()
+  const rows = db
+    .prepare(
+      `SELECT b.*, (SELECT COUNT(*) FROM blueprint_nodes n WHERE n.blueprint_id = b.id) AS node_count
+       FROM blueprints b ORDER BY b.updated_at DESC`,
+    )
+    .all()
+  return rows.map((r) => ({
+    id: String(r.id),
+    title: String(r.title),
+    project: String(r.project ?? ''),
+    workspace: String(r.workspace ?? ''),
+    status: String(r.status ?? 'draft'),
+    nodeCount: Number(r.node_count) || 0,
+    createdAt: Number(r.created_at) || 0,
+    updatedAt: Number(r.updated_at) || 0,
+  }))
+}
+
+export function createBlueprint(input = {}) {
+  const title = text(input.title, MAX_TITLE) || '未命名蓝图'
+  const project = text(input.project, 80)
+  const workspace = text(input.workspace, 400)
+  const id = newId()
+  const ts = now()
+  openStore()
+    .prepare(
+      'INSERT INTO blueprints (id, title, project, workspace, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    )
+    .run(id, title, project, workspace, 'draft', ts, ts)
+  return getBlueprint(id)
+}
+
+export function updateBlueprint(id, input = {}) {
+  const db = openStore()
+  const row = db.prepare('SELECT * FROM blueprints WHERE id = ?').get(String(id))
+  if (!row) throw bad('蓝图不存在', 404)
+  const title = input.title === undefined ? String(row.title) : text(input.title, MAX_TITLE) || String(row.title)
+  const project = input.project === undefined ? String(row.project ?? '') : text(input.project, 80)
+  const workspace = input.workspace === undefined ? String(row.workspace ?? '') : text(input.workspace, 400)
+  db.prepare('UPDATE blueprints SET title = ?, project = ?, workspace = ?, updated_at = ? WHERE id = ?').run(
+    title,
+    project,
+    workspace,
+    now(),
+    String(id),
+  )
+  return getBlueprint(id)
+}
+
+export function deleteBlueprint(id) {
+  const db = openStore()
+  db.prepare('DELETE FROM blueprint_nodes WHERE blueprint_id = ?').run(String(id))
+  db.prepare('DELETE FROM blueprints WHERE id = ?').run(String(id))
+  return { ok: true }
+}
+
+export function getBlueprint(id) {
+  const db = openStore()
+  const row = db.prepare('SELECT * FROM blueprints WHERE id = ?').get(String(id))
+  if (!row) throw bad('蓝图不存在', 404)
+  const nodes = db
+    .prepare('SELECT * FROM blueprint_nodes WHERE blueprint_id = ? ORDER BY ord ASC, created_at ASC')
+    .all(String(id))
+    .map(rowToNode)
+  return {
+    blueprint: {
+      id: String(row.id),
+      title: String(row.title),
+      project: String(row.project ?? ''),
+      workspace: String(row.workspace ?? ''),
+      status: String(row.status ?? 'draft'),
+      createdAt: Number(row.created_at) || 0,
+      updatedAt: Number(row.updated_at) || 0,
+    },
+    nodes,
+  }
+}
+
+export function upsertNode(blueprintId, input = {}) {
+  const db = openStore()
+  const bp = db.prepare('SELECT * FROM blueprints WHERE id = ?').get(String(blueprintId))
+  if (!bp) throw bad('蓝图不存在', 404)
+  const id = input.id ? String(input.id) : newId()
+  const existing = input.id ? db.prepare('SELECT * FROM blueprint_nodes WHERE id = ? AND blueprint_id = ?').get(id, String(blueprintId)) : null
+  const content = text(input.content ?? existing?.content, MAX_CONTENT)
+  if (!content) throw bad('节点正文不能为空')
+  const title = text(input.title ?? existing?.title, MAX_TITLE) || content.slice(0, 40)
+  const level = levelOf(input.level ?? existing?.level)
+  const parentId =
+    input.parentId === undefined ? (existing?.parent_id ?? null) : input.parentId === null || input.parentId === '' ? null : String(input.parentId)
+  if (parentId && parentId === id) throw bad('节点不能把自己当父节点')
+  if (parentId) {
+    const parent = db.prepare('SELECT blueprint_id FROM blueprint_nodes WHERE id = ?').get(parentId)
+    if (!parent || String(parent.blueprint_id) !== String(blueprintId)) throw bad('父节点不属于这张蓝图')
+  }
+  const ts = now()
+  const fields = {
+    id,
+    blueprint_id: String(blueprintId),
+    parent_id: parentId,
+    ord: clampInt(input.ord ?? existing?.ord, 0, 100000, 0),
+    title,
+    content,
+    level,
+    importance: clampInt(input.importance ?? existing?.importance, 1, 4, 2),
+    keywords: JSON.stringify(keywordList(input.keywords ?? parseKeywords(existing?.keywords))),
+    project: input.project === undefined ? (existing?.project ?? null) : text(input.project, 80) || null,
+    subcategory: input.subcategory === undefined ? (existing?.subcategory ?? null) : text(input.subcategory, 40) || null,
+    goal: input.goal === undefined ? (existing?.goal ?? null) : text(input.goal, 400) || null,
+    updated_at: ts,
+  }
+  if (existing) {
+    db.prepare(
+      `UPDATE blueprint_nodes SET parent_id = ?, ord = ?, title = ?, content = ?, level = ?, importance = ?,
+       keywords = ?, project = ?, subcategory = ?, goal = ?, updated_at = ? WHERE id = ?`,
+    ).run(
+      fields.parent_id,
+      fields.ord,
+      fields.title,
+      fields.content,
+      fields.level,
+      fields.importance,
+      fields.keywords,
+      fields.project,
+      fields.subcategory,
+      fields.goal,
+      fields.updated_at,
+      id,
+    )
+  } else {
+    db.prepare(
+      `INSERT INTO blueprint_nodes (id, blueprint_id, parent_id, ord, title, content, level, importance,
+       keywords, project, subcategory, goal, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      fields.id,
+      fields.blueprint_id,
+      fields.parent_id,
+      fields.ord,
+      fields.title,
+      fields.content,
+      fields.level,
+      fields.importance,
+      fields.keywords,
+      fields.project,
+      fields.subcategory,
+      fields.goal,
+      ts,
+      ts,
+    )
+  }
+  db.prepare('UPDATE blueprints SET updated_at = ? WHERE id = ?').run(ts, String(blueprintId))
+  return getBlueprint(blueprintId)
+}
+
+export function deleteNode(blueprintId, nodeId) {
+  const db = openStore()
+  // 子节点上提一层，避免删中间节点时整棵子树消失得无影无踪。
+  const target = db.prepare('SELECT parent_id FROM blueprint_nodes WHERE id = ? AND blueprint_id = ?').get(String(nodeId), String(blueprintId))
+  if (!target) throw bad('节点不存在', 404)
+  db.prepare('UPDATE blueprint_nodes SET parent_id = ? WHERE parent_id = ? AND blueprint_id = ?').run(
+    target.parent_id ?? null,
+    String(nodeId),
+    String(blueprintId),
+  )
+  db.prepare('DELETE FROM blueprint_nodes WHERE id = ? AND blueprint_id = ?').run(String(nodeId), String(blueprintId))
+  db.prepare('UPDATE blueprints SET updated_at = ? WHERE id = ?').run(now(), String(blueprintId))
+  return getBlueprint(blueprintId)
+}
+
+/** 拓扑序：父先于子；同一层按 ord。孤岛（父不存在）当根处理。 */
+function orderNodes(nodes) {
+  const byId = new Map(nodes.map((n) => [n.id, n]))
+  const children = new Map()
+  const roots = []
+  for (const n of nodes) {
+    const parent = n.parentId && byId.has(n.parentId) ? n.parentId : null
+    if (!parent) {
+      roots.push(n)
+      continue
+    }
+    const list = children.get(parent) ?? []
+    list.push(n)
+    children.set(parent, list)
+  }
+  const out = []
+  const seen = new Set()
+  const walk = (n, depth) => {
+    if (seen.has(n.id)) return
+    seen.add(n.id)
+    out.push({ node: n, depth })
+    for (const child of (children.get(n.id) ?? []).sort((a, b) => a.ord - b.ord || a.createdAt - b.createdAt)) {
+      walk(child, depth + 1)
+    }
+  }
+  for (const root of roots.sort((a, b) => a.ord - b.ord || a.createdAt - b.createdAt)) walk(root, 0)
+  for (const n of nodes) walk(n, 0)
+  return out
+}
+
+function tableColumns(db, level) {
+  return new Set(db.prepare(`PRAGMA table_info(${level})`).all().map((c) => String(c.name)))
+}
+
+/**
+ * 发布：把草稿节点写成真实记忆。
+ * @param {string} blueprintId
+ * @param {{dirName?: string}} [opts]
+ */
+export function publishBlueprint(blueprintId, opts = {}) {
+  const db = openStore()
+  const bpRow = db.prepare('SELECT * FROM blueprints WHERE id = ?').get(String(blueprintId))
+  if (!bpRow) throw bad('蓝图不存在', 404)
+  const workspace = String(bpRow.workspace || '').trim()
+  if (!workspace) throw bad('蓝图没有指定工作区：先在设置里选一个')
+  const dirName = text(opts.dirName, 80) || '.dsh-meow'
+  const dbPath = join(workspace, dirName, 'memory.db')
+  if (!existsSync(dbPath)) throw bad(`工作区里没有记忆库：${dbPath}`, 409)
+  const nodes = db
+    .prepare('SELECT * FROM blueprint_nodes WHERE blueprint_id = ?')
+    .all(String(blueprintId))
+    .map(rowToNode)
+  if (nodes.length === 0) throw bad('蓝图是空的，没有可发布的节点')
+
+  const target = new DatabaseSync(dbPath)
+  const written = []
+  try {
+    target.exec('PRAGMA busy_timeout = 5000')
+    target.exec('PRAGMA journal_mode = WAL')
+    target.exec(`CREATE TABLE IF NOT EXISTS memory_tree (
+      child_id TEXT PRIMARY KEY,
+      parent_id TEXT,
+      blueprint_id TEXT,
+      created_at INTEGER NOT NULL
+    )`)
+    target.exec('CREATE INDEX IF NOT EXISTS idx_memory_tree_parent ON memory_tree(parent_id)')
+
+    target.exec('BEGIN IMMEDIATE')
+    const ts = now()
+    const memoryIdOf = new Map()
+    for (const { node } of orderNodes(nodes)) {
+      const level = levelOf(node.level)
+      const cols = tableColumns(target, level)
+      if (cols.size === 0) throw bad(`记忆库缺少 ${level} 表`, 409)
+      const project = text(node.project ?? bpRow.project, 80)
+      if (level === 'project' && !project) throw bad(`项目层节点「${node.title}」必须填项目名`)
+      const content = node.content.trim()
+      const existingId = node.memoryId
+      let id = existingId
+      const payload = {
+        title: node.title || content.slice(0, 40),
+        content,
+        importance: clampInt(node.importance, 1, 4, 2),
+        keywords: JSON.stringify(keywordList(node.keywords)),
+        status: 'active',
+        updated_at: ts,
+      }
+      if (existingId) {
+        const row = target.prepare(`SELECT id FROM ${level} WHERE id = ?`).get(existingId)
+        if (row) {
+          target
+            .prepare(`UPDATE ${level} SET title = ?, content = ?, importance = ?, keywords = ?, status = ?, updated_at = ? WHERE id = ?`)
+            .run(payload.title, payload.content, payload.importance, payload.keywords, payload.status, payload.updated_at, existingId)
+        } else {
+          id = null
+        }
+      }
+      if (!id) {
+        id = newId(ts)
+        const fields = ['id', 'title', 'content', 'importance', 'keywords', 'status', 'created_at', 'updated_at']
+        const values = [id, payload.title, payload.content, payload.importance, payload.keywords, payload.status, ts, ts]
+        if (level === 'project') {
+          fields.push('project', 'subcategory')
+          values.push(project, node.subcategory || null)
+        } else if (level === 'fact' || level === 'lesson' || level === 'rules') {
+          fields.push('project')
+          values.push(project || null)
+        } else if (level === 'topic') {
+          fields.push('goal', 'project')
+          values.push(node.goal || null, project || null)
+        }
+        if (level === 'lesson') {
+          fields.push('corrected')
+          values.push(0)
+        }
+        const placeholders = fields.map(() => '?').join(', ')
+        target.prepare(`INSERT INTO ${level} (${fields.join(', ')}) VALUES (${placeholders})`).run(...values)
+      }
+      memoryIdOf.set(node.id, id)
+      const parentMemory = node.parentId ? memoryIdOf.get(node.parentId) : null
+      target
+        .prepare('INSERT INTO memory_tree (child_id, parent_id, blueprint_id, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(child_id) DO UPDATE SET parent_id = excluded.parent_id')
+        .run(id, parentMemory ?? null, String(blueprintId), ts)
+      written.push({ nodeId: node.id, memoryId: id, level })
+      db.prepare('UPDATE blueprint_nodes SET memory_id = ? WHERE id = ?').run(id, node.id)
+    }
+    target.exec('COMMIT')
+    db.prepare("UPDATE blueprints SET status = 'published', updated_at = ? WHERE id = ?").run(ts, String(blueprintId))
+    return { ok: true, published: written.length, written }
+  } catch (err) {
+    try {
+      target.exec('ROLLBACK')
+    } catch {
+      /* 事务没开成时回滚也会抛，忽略 */
+    }
+    throw err
+  } finally {
+    try {
+      target.close()
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+/** 供面板读取：某工作区里已经发布的树（父 → 子）。 */
+export function publishedTree(workspace, dirName = '.dsh-meow') {
+  if (!workspace) return { edges: [] }
+  const dbPath = join(workspace, dirName, 'memory.db')
+  if (!existsSync(dbPath)) return { edges: [] }
+  const src = new DatabaseSync(dbPath, { readOnly: true })
+  try {
+    const exists = src.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'memory_tree'").get()
+    if (!exists) return { edges: [] }
+    const rows = src.prepare('SELECT child_id, parent_id, blueprint_id FROM memory_tree').all()
+    return {
+      edges: rows.map((r) => ({
+        child: String(r.child_id),
+        parent: r.parent_id == null ? null : String(r.parent_id),
+        blueprint: r.blueprint_id == null ? null : String(r.blueprint_id),
+      })),
+    }
+  } finally {
+    try {
+      src.close()
+    } catch {
+      /* ignore */
+    }
+  }
+}

@@ -74,6 +74,7 @@
     semantic: T('语义相似'),
     hebbian: T('共激活'),
     mentions: T('提到来源'),
+    tree: T('蓝图父子'),
   }
 
   const $ = (s) => document.querySelector(s)
@@ -181,7 +182,7 @@
     ]
     const tips = {
       记忆: T('跨工作区收集到的记忆条目总数'),
-      连接: T('图里画出来的边：同一实体 / 同关键词 / 语义近邻 / 人工连的'),
+      连接: T('图里画出来的边：同一实体 / 同关键词 / 语义近邻 / 人工连的 / 蓝图父子'),
       工作区: T('这些记忆来自几个工作区'),
       会话: T('写这些记忆时所在的会话数'),
       平均连接: T('平均每条记忆连了几条边'),
@@ -3143,11 +3144,21 @@
       b.appendChild(bar)
       row.appendChild(dot)
       row.appendChild(b)
-      // 「这条关联算错了」：人工策展边直接断；自动推断的边记进屏蔽表，重建也不再连
+      // 「这条关联算错了」：人工策展边直接断；自动推断的边记进屏蔽表，重建也不再连。
+      // 蓝图父子边不在这里断：它由蓝图发布生成，要改就去蓝图里改父节点。
       const kill = el('button', 'mini kill', '×')
-      kill.title = nb.type === 'explicit' ? T('断开这条人工连边') : T('屏蔽这条关联（以后重建也不会再连）')
+      kill.title =
+        nb.type === 'explicit'
+          ? T('断开这条人工连边')
+          : nb.type === 'tree'
+            ? T('蓝图父子边由蓝图生成，请到蓝图里改')
+            : T('屏蔽这条关联（以后重建也不会再连）')
       kill.onclick = async (ev) => {
         ev.stopPropagation()
+        if (nb.type === 'tree') {
+          toast(T('蓝图父子边由蓝图生成，请到蓝图里改'))
+          return
+        }
         try {
           if (nb.type === 'explicit') await API.unlink(n.id, nb.id)
           else await API.mute(n.id, nb.id, '界面人工屏蔽')
