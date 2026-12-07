@@ -3,7 +3,7 @@
   "generatedBy": "tools/check-all.mjs --update-baselines",
   "version": "0.54.4",
   "counts": {
-    "verify.mjs": 2038,
+    "verify.mjs": 2037,
     "tools/probe-fusion.mjs": 794,
     "tools/probe-graph.mjs": 70,
     "tools/probe-host.mjs": 29,
