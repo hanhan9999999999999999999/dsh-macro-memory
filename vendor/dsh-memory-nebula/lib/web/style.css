@@ -2,123 +2,6 @@
    设计：深空背景 + 玻璃面板 + 少量高饱和强调色，其余全部压低，
    让「光点」和「连线」成为画面里唯一亮的东西。 */
 
-:root {
-  /* ── 表面三层 ────────────────────────────────────────────────────────
-     规矩：画布永远不透明、面板永远实心、只有浮在内容上的 chrome 才允许透。
-     原版每块面板都开 backdrop-filter，但左栏背后是画布——模糊画布只会得到
-     一团脏的深色噪点，还每帧重算一次，与节点绘制同帧竞争。 */
-  --canvas: #080a0f;
-  --panel-solid: #12181f;
-  --overlay: #161c25;
-  --chrome: rgba(21, 27, 36, 0.88);
-  --chrome-blur: saturate(180%) blur(20px);
-
-  /* ── 文字四级 ────────────────────────────────────────────────────────
-     fg3 只准出现在面板上（对 #0f1319 是 5.53:1）；画布上的字一律用
-     --g-label（白档 9.28:1），因为 fg3 在浅画布上只有 4.24:1。 */
-  --fg1: #e9eef6;
-  --fg2: #a9b5c6;
-  --fg3: #818d9e;
-  --fg4: #5a6472;
-
-  /* ── 两级线 ───────────────────────────────────────────────────────── */
-  --line1: rgba(148, 170, 200, 0.17);
-  --line2: rgba(166, 196, 232, 0.30);
-
-  /* ── 交互底 ───────────────────────────────────────────────────────── */
-  --hover: rgba(255, 255, 255, 0.055);
-  --press: rgba(255, 255, 255, 0.10);
-
-  /* ── 命中词 ───────────────────────────────────────────────────────── */
-  --mark-bg: rgba(79, 216, 255, 0.22);
-  --mark-fg: #b6eeff;
-
-  /* ── 语义五档：全部降饱和。冲突交给形状与位置，不交给颜色 ────────── */
-  --accent: #6ce0ff;
-  --accent-2: #b48cff;
-  --ok: #5fd8a4;
-  --warm: #f0c070;
-  --danger: #ff808c;
-
-  /* ── 圆角只有三档（原版声明一档、实际用了 16 种字面量 + 8 处 50%） ── */
-  --r1: 8px;
-  --r2: 12px;
-  --r3: 999px;
-
-  /* ── 间距：8pt 主格，4 是半格 ─────────────────────────────────────── */
-  --s1: 4px;  --s2: 8px;  --s3: 12px; --s4: 16px;
-  --s5: 24px; --s6: 32px; --s7: 48px;
-
-  /* ── 字号五级：11 meta / 12 次要 / 13 正文 / 15 标题 / 20 抽屉标题 ── */
-  --fs1: 11px; --fs2: 12px; --fs3: 13px; --fs4: 15px; --fs5: 20px;
-
-  /* ── 阴影两级：sh1 给「浮起 1px」的控件，sh2 只给浮层与抽屉 ───────── */
-  --sh1: 0 1px 2px rgba(0, 0, 0, 0.55);
-  --sh2: 0 16px 40px rgba(0, 0, 0, 0.62);
-
-  /* ── 画布专用（canvas 里的颜色在 render.js，这里是 CSS 侧同源的一份） ── */
-  --g-label: #dbe6f5;
-  --g-frame: rgba(148, 170, 200, 0.30);
-  --g-edge: rgba(150, 190, 235, 0.90);
-  --g-edge-hot: var(--accent);
-  --res-w: 420px;
-
-  /* ── 旧名保留 ────────────────────────────────────────────────────────
-     全文一千余处仍在用这些名字。能链到新 token 的就链（白档会跟着走），
-     不能链的（--panel 带 alpha）留字面量并在白档块里单独覆盖。 */
-  --bg: var(--canvas);
-  --bg-2: #0b0e14;
-  --panel: rgba(15, 19, 25, 0.86);
-  --line: var(--line1);
-  --line-strong: var(--line2);
-  --text: var(--fg1);
-  --text-dim: var(--fg2);
-  --text-faint: var(--fg3);
-  --radius: 14px;
-  --shadow: var(--sh2);
-  --mono: 'JetBrains Mono', 'Cascadia Code', ui-monospace, 'SF Mono', Consolas, monospace;
-}
-
-/* ── 白色档：重新设计，不是反色 ──────────────────────────────────────
-   近白不纯白（纸感 #f4f1ea）、分割线代替阴影、墨蓝单强调、发光改描边。
-   --bg / --line / --text / --shadow 这些旧名是 var() 链上去的，不必重写。 */
-html[data-theme='light'] {
-  --canvas: #f4f1ea;
-  --panel-solid: #ffffff;
-  --overlay: #ffffff;
-  --chrome: rgba(255, 255, 255, 0.92);
-
-  --fg1: #191c21;
-  --fg2: #4e555f;
-  --fg3: #6c737d;
-  --fg4: #9aa1aa;
-
-  --line1: #e6e1d7;
-  --line2: #d2cbbe;
-  --hover: rgba(25, 28, 33, 0.045);
-  --press: rgba(25, 28, 33, 0.08);
-
-  --mark-bg: rgba(31, 95, 168, 0.14);
-  --mark-fg: #17457a;
-
-  --accent: #2f5d8a;
-  --accent-2: #6b5b95;
-  --ok: #2f7355;
-  --warm: #8a5f1e;
-  --danger: #a33b45;
-
-  --sh1: 0 1px 2px rgba(25, 28, 33, 0.06);
-  --sh2: 0 12px 32px rgba(25, 28, 33, 0.10);
-
-  --bg-2: #efece4;
-  --panel: rgba(255, 255, 255, 0.92);
-
-  /* 白底上不用发光：glow 会变成一圈脏灰，改用描边与线宽 */
-  --g-label: #2a3038;
-  --g-frame: rgba(90, 100, 115, 0.35);
-  --g-edge: rgba(70, 85, 105, 0.90);
-  --g-edge-hot: #2f5d8a;
-}
 
 * { box-sizing: border-box; }
 
@@ -417,6 +300,80 @@ html[data-theme='light'] #boot .bdiag:hover {
   box-shadow: var(--sh1);
 }
 
+/* 项目轨：先回答「我在做什么」，再回答「按什么筛」。
+   行是按钮，但行尾的「画像」是另一个动作——所以行用 role=button 的 div，
+   里面才能合法地放第二个按钮。 */
+#projectRail {
+  flex: 0 1 auto;
+  max-height: 31%;
+  min-height: 118px;
+  display: flex; flex-direction: column;
+  overflow: hidden; padding: 11px 13px 9px;
+  border-radius: var(--r2);
+  background: var(--panel-solid);
+  border: 1px solid var(--line1);
+  box-shadow: var(--sh1);
+}
+#projectRail:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pr-head {
+  flex: none; display: flex; align-items: baseline; justify-content: space-between;
+  margin-bottom: 5px; padding: 0 7px;
+}
+.pr-kicker {
+  font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase;
+  color: var(--text-faint);
+}
+.pr-count {
+  font-family: var(--mono); font-size: 9.5px; color: var(--fg4);
+  font-variant-numeric: tabular-nums;
+}
+.pr-list { flex: 1 1 auto; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 1px; }
+.pr-row {
+  display: flex; align-items: center; gap: 7px; width: 100%;
+  padding: 5px 7px; border: 1px solid transparent; border-radius: var(--r1);
+  background: none; color: var(--fg2); text-align: left;
+  font-size: 11.5px; line-height: 1.35; cursor: pointer;
+  transition: background-color 90ms linear, color 90ms linear, border-color 90ms linear;
+}
+.pr-row:hover, .pr-row.hot { background: var(--hover); color: var(--fg1); }
+.pr-row.on {
+  background: rgba(108, 224, 255, 0.11);
+  border-color: rgba(108, 224, 255, 0.34);
+  color: var(--accent);
+}
+.pr-row:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+.pr-dot {
+  flex: none; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--fg4); box-shadow: 0 0 7px rgba(108, 224, 255, 0.28);
+}
+.pr-dot-all {
+  background: conic-gradient(#6ce0ff, #ffd88a, #ff9f7a, #b8a4ff, #6ce0ff);
+  box-shadow: none;
+}
+.pr-name {
+  flex: 1 1 auto; min-width: 0; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap;
+}
+.pr-meta {
+  flex: none; font-family: var(--mono); font-size: 9.5px;
+  color: var(--fg4); font-variant-numeric: tabular-nums;
+}
+.pr-row.on .pr-meta { color: rgba(108, 224, 255, 0.72); }
+.pr-more {
+  flex: none; opacity: 0; padding: 0 5px; height: 18px;
+  border: 1px solid transparent; border-radius: var(--r3);
+  background: var(--overlay); color: var(--fg3);
+  font-family: inherit; font-size: 9.5px; cursor: pointer;
+  transition: opacity 90ms linear, background-color 90ms linear, color 90ms linear;
+}
+.pr-row:hover .pr-more, .pr-row:focus-within .pr-more, .pr-row.on .pr-more { opacity: 1; }
+.pr-more:hover { background: var(--press); color: var(--fg1); }
+.pr-more:focus-visible { opacity: 1; outline: 1px solid var(--accent); outline-offset: 1px; }
+.pr-empty { padding: 8px 7px; font-size: 10.5px; line-height: 1.5; color: var(--fg4); }
+@media (hover: none) {
+  .pr-more { opacity: 1; }
+}
+
 /* 记忆来源（谁在写记忆） */
 #sources {
   flex: none; padding: 11px 13px;
@@ -520,6 +477,7 @@ input[type='range']::-webkit-slider-thumb {
 /* ============ 右侧详情 ============ */
 #detail {
   position: absolute; top: 58px; right: 18px; bottom: 18px;
+  z-index: 41; /* 高于画布悬停提示（40）；低于项目卡片/看板等 42+ 浮层 */
   width: 372px;
   display: flex; flex-direction: column;
   border-radius: var(--radius);
@@ -547,6 +505,16 @@ input[type='range']::-webkit-slider-thumb {
 .d-imps i.on { background: linear-gradient(90deg, #ffcf7a, #ff9e6b); box-shadow: 0 0 6px rgba(255, 180, 110, 0.5); }
 
 .d-body { flex: 1; overflow: auto; padding: 14px 16px 20px; }
+/* 固定操作条：正文再长也不把「复制 / 定位 / 关闭」挤出视口。 */
+.d-acts {
+  flex: none; display: flex; flex-wrap: wrap; gap: 7px;
+  padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--line);
+  background: linear-gradient(180deg, rgba(9, 15, 26, 0.72), rgba(9, 15, 26, 0.94));
+}
+.d-acts .btn { height: 28px; padding: 0 10px; font-size: 11.5px; justify-content: center; text-decoration: none; }
+.d-acts .btn:last-child { margin-left: auto; }
+.d-acts .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .d-content {
   font-size: 12.5px; line-height: 1.72; color: #c3d3e6; white-space: pre-wrap; word-break: break-word;
 }
@@ -594,6 +562,25 @@ input[type='range']::-webkit-slider-thumb {
 .nbr .bar { height: 2px; border-radius: 2px; margin-top: 5px; background: rgba(255, 255, 255, 0.06); overflow: hidden; }
 .nbr .bar i { display: block; height: 100%; border-radius: 2px; }
 
+/* 详情正文里有一批写死的深色值（历史原因），浅色档下会变成白底白字。
+   这一组只覆盖可见文字/底色，不动布局，保证深/浅两张截图都能读。 */
+html[data-theme='light'] .d-title { color: var(--fg1); }
+html[data-theme='light'] .d-imps i { background: var(--line1); }
+html[data-theme='light'] .tag { background: var(--hover); border-color: var(--line1); }
+html[data-theme='light'] .d-content { color: var(--fg2); }
+html[data-theme='light'] .d-kw span { background: var(--mark-bg); border-color: var(--line1); color: var(--accent); }
+html[data-theme='light'] .d-origin { color: var(--fg2); background: rgba(255, 216, 138, 0.14); border-left-color: var(--warm); }
+html[data-theme='light'] .d-origin-meta { color: var(--warm); }
+html[data-theme='light'] .d-hygiene { background: rgba(140, 224, 255, 0.12); border-color: var(--line1); }
+html[data-theme='light'] .d-hy-line { color: var(--fg2); }
+html[data-theme='light'] .nbr:hover { background: var(--hover); border-color: var(--line1); }
+html[data-theme='light'] .nbr .nt { color: var(--fg1); }
+html[data-theme='light'] .nbr .nw { color: var(--fg3); }
+html[data-theme='light'] .nbr .bar { background: var(--line1); }
+html[data-theme='light'] .d-acts {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.94));
+}
+
 .acts { display: flex; gap: 7px; margin-top: 16px; flex-wrap: wrap; }
 
 /* ============ 底部图例 ============ */
@@ -611,8 +598,9 @@ input[type='range']::-webkit-slider-thumb {
 }
 #legend .lg { display: flex; align-items: center; gap: 5px; }
 #legend .lg i { width: 14px; height: 2px; border-radius: 2px; }
-/* 详情面板打开时，图例让位 */
-body.has-detail #legend { opacity: 0; pointer-events: none; }
+/* 详情面板打开时，图例让位。必须关掉入场动画：animation 的 fill-mode:both
+   会压过普通声明的 opacity，图例就永远盖在详情底栏上。 */
+body.has-detail #legend { opacity: 0; pointer-events: none; animation: none; }
 
 /* ============ 证据链面板（Shift + 点两下节点） ============ */
 #pathbar {
@@ -1614,6 +1602,63 @@ html, body {
 #legend > * { transition: color 0.16s ease, background 0.16s ease; }
 #legend > *:hover { background: rgba(108, 224, 255, 0.06); }
 
+/* ---------------- 手动项目轮廓 ---------------- */
+.hull-edit-btn {
+  position: fixed;
+  z-index: 46;
+  padding: 0 10px;
+  height: 30px;
+  font-size: 11.5px;
+  background: var(--glass, rgba(8, 16, 26, 0.88));
+  border: 1px solid var(--line2);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.34);
+  backdrop-filter: blur(10px);
+  white-space: nowrap;
+}
+.hull-edit-btn[hidden] { display: none; }
+#hullEditBar {
+  position: fixed;
+  z-index: 47;
+  left: 50%;
+  top: 104px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(760px, calc(100vw - 24px));
+  padding: 7px 9px 7px 13px;
+  border: 1px solid var(--line2);
+  border-radius: 12px;
+  background: var(--glass, rgba(8, 16, 26, 0.9));
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.4);
+  backdrop-filter: blur(12px);
+}
+#hullEditBar[hidden] { display: none; }
+#hullEditBar .he-label { color: var(--fg1); font-size: 12px; font-weight: 600; white-space: nowrap; }
+#hullEditBar .he-hint { color: var(--fg3); font-size: 11px; white-space: nowrap; margin-right: 2px; }
+#hullEditBar .btn { height: 28px; padding: 0 10px; font-size: 11.5px; }
+#hullEditSave {
+  color: var(--canvas);
+  background: var(--accent);
+  border-color: transparent;
+  font-weight: 600;
+}
+#hullEditSave:hover { color: var(--canvas); background: var(--accent); filter: brightness(1.06); }
+@media (max-width: 640px) {
+  #hullEditBar {
+    top: auto;
+    bottom: 16px;
+    left: 8px;
+    right: 8px;
+    transform: none;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    max-width: none;
+  }
+  #hullEditBar .he-hint { display: none; }
+  #hullEditBar .he-label { margin-right: auto; }
+}
+
 /* 首屏入场：只播一次，随后交给交互本身 */
 #topbar, #searchwrap { animation: hud-in 0.5s cubic-bezier(0.22, 1, 0.36, 1) both; }
 #leftcol { animation: hud-in 0.55s cubic-bezier(0.22, 1, 0.36, 1) 0.06s both; }
@@ -1697,6 +1742,16 @@ html.lang-en .stat-row { gap: 12px; }
 .pagebar .pbbtn:disabled { opacity: 0.55; cursor: default; }
 @media (max-width: 640px) {
   .pagebar { bottom: 8px; max-width: calc(100vw - 20px); font-size: 11.5px; }
+  /* 窄屏没有右侧栏可言：详情改成底部 sheet，从下往上推出来。 */
+  #detail {
+    left: 8px; right: 8px; top: auto; bottom: 8px; width: auto;
+    max-height: 78vh; border-radius: 16px;
+    transform: translateY(calc(100% + 24px));
+  }
+  #detail.show { transform: none; }
+  #detail .d-head { padding: 13px 14px 10px; }
+  #detail .d-body { padding: 12px 14px 14px; }
+  .d-acts { padding-left: 12px; padding-right: 12px; }
 }
 
 /* 快照校验结果：失败时要顶在画面上，不能只闪一条 toast —— 那是一份坏文件，

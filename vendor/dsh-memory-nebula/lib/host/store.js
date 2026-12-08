@@ -67,6 +67,7 @@ function tryOpen(file) {
       project TEXT NOT NULL DEFAULT '',
       workspace TEXT NOT NULL DEFAULT '',
       status TEXT NOT NULL DEFAULT 'draft',
+      deleted_at INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
@@ -100,10 +101,22 @@ function tryOpen(file) {
       detail TEXT NOT NULL DEFAULT '[]'
     );
     CREATE INDEX IF NOT EXISTS idx_bp_publishes_bp ON blueprint_publishes(blueprint_id, published_at DESC);
+    CREATE TABLE IF NOT EXISTS star_regions (
+      workspace TEXT NOT NULL,
+      project TEXT NOT NULL,
+      points TEXT NOT NULL,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (workspace, project)
+    );
   `)
     // 老库没有 adopt 列：SQLite 只能加列，正好够用；新库上面已经建好。
     const cols = handle.prepare('PRAGMA table_info(blueprint_nodes)').all().map((c) => String(c.name))
     if (!cols.includes('adopt')) handle.exec('ALTER TABLE blueprint_nodes ADD COLUMN adopt INTEGER NOT NULL DEFAULT 0')
+    // 老库没有回收站标记：0 表示正常，>0 是删除时间。只加列，不动已有行。
+    const bpCols = handle.prepare('PRAGMA table_info(blueprints)').all().map((c) => String(c.name))
+    if (!bpCols.includes('deleted_at')) {
+      handle.exec('ALTER TABLE blueprints ADD COLUMN deleted_at INTEGER NOT NULL DEFAULT 0')
+    }
   } catch (err) {
     try {
       handle.close()
@@ -372,4 +385,94 @@ export function listEvents(limit = 40) {
   const d = openStore()
   const rows = d.prepare('SELECT ts, kind, payload FROM events ORDER BY id DESC LIMIT ?').all(Math.max(1, Math.min(500, limit)))
   return rows.map((r) => ({ ts: Number(r.ts), kind: String(r.kind), payload: String(r.payload || '') }))
+}
+
+/**
+ * 项目轮廓只接受 3–64 个归一化点（0..1）。这里做最后一道防线：
+ * 浏览器可以绕过，但落库的形状必须始终可画。
+ * @param {unknown} points
+ * @returns {{x:number,y:number}[]|null}
+ */
+export function normalizeRegionPoints(points) {
+  if (!Array.isArray(points) || points.length < 3 || points.length > 64) return null
+  const out = []
+  for (const p of points) {
+    if (!p || typeof p !== 'object') return null
+    const x = Number(p.x)
+    const y = Number(p.y)
+    if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > 1 || y < 0 || y > 1) return null
+    out.push({ x, y })
+  }
+  return out
+}
+
+function regionBadRequest(message) {
+  const err = new Error(message)
+  err.status = 400
+  return err
+}
+
+/**
+ * 读手动项目轮廓。workspace 省略时返回全部工作区的覆盖。
+ * @param {string} [workspace]
+ * @returns {{workspace:string,project:string,points:{x:number,y:number}[],updatedAt:number}[]}
+ */
+export function getRegions(workspace = '') {
+  const d = openStore()
+  const ws = String(workspace || '').trim()
+  const rows = ws
+    ? d.prepare('SELECT workspace, project, points, updated_at FROM star_regions WHERE workspace = ? ORDER BY project').all(ws)
+    : d.prepare('SELECT workspace, project, points, updated_at FROM star_regions ORDER BY workspace, project').all()
+  const out = []
+  for (const r of rows) {
+    let points
+    try {
+      points = normalizeRegionPoints(JSON.parse(String(r.points)))
+    } catch {
+      points = null
+    }
+    // 库被手改坏时宁可回退自动凹包，也不把一条画不出来的轮廓发给前端。
+    if (!points) continue
+    out.push({
+      workspace: String(r.workspace),
+      project: String(r.project),
+      points,
+      updatedAt: Number(r.updated_at) || 0,
+    })
+  }
+  return out
+}
+
+/**
+ * 写一块手动项目轮廓（按 workspace + project 覆盖）。
+ * @param {string} workspace
+ * @param {string} project
+ * @param {unknown} points
+ */
+export function putRegion(workspace, project, points) {
+  const ws = String(workspace || '').trim()
+  const pj = String(project || '').trim()
+  if (!ws || !pj) throw regionBadRequest('workspace and project are required')
+  const clean = normalizeRegionPoints(points)
+  if (!clean) throw regionBadRequest('points must be 3-64 normalized {x,y} pairs')
+  const now = Date.now()
+  const d = openStore()
+  d.prepare(
+    'INSERT INTO star_regions (workspace, project, points, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(workspace, project) DO UPDATE SET points = excluded.points, updated_at = excluded.updated_at',
+  ).run(ws, pj, JSON.stringify(clean), now)
+  return { workspace: ws, project: pj, points: clean, updatedAt: now }
+}
+
+/**
+ * 删掉手动轮廓，让这个项目回到自动凹包。
+ * @param {string} workspace
+ * @param {string} project
+ */
+export function deleteRegion(workspace, project) {
+  const ws = String(workspace || '').trim()
+  const pj = String(project || '').trim()
+  if (!ws || !pj) throw regionBadRequest('workspace and project are required')
+  const d = openStore()
+  const info = d.prepare('DELETE FROM star_regions WHERE workspace = ? AND project = ?').run(ws, pj)
+  return { deleted: Number(info.changes) > 0 }
 }

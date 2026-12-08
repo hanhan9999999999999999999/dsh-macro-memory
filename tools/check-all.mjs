@@ -50,6 +50,18 @@ const STEPS = [
   ['tools/probe-graph.mjs', '真 meow 库 + 真 nebula 引擎：节点/边/生命周期 G1–G11'],
   ['tools/probe-blueprint.mjs', '人造记忆蓝图（草稿 → 发布）：草稿只落 sidecar 不落库、发布按 meow 表结构写真实行、memory_tree 记父子边、重复发布走更新不重复插入、缺项目名的 project 节点发布被拒、删中间节点子节点上提'],
   ['tools/smoke-blueprint.mjs', '蓝图 HTTP 端到端（独立引擎）：工作区列表不依赖建图、建/加/发布三条路由、发布后工作区库里真有行与树边、/graph 里看得见（只认 label）、详情带 memoryId、蓝图页 200'],
+  [
+    'tools/probe-blueprint-ui.mjs',
+    '蓝图 UI 契约：无原生 prompt/confirm、空态不挡画布、保存队列不丢最后一笔、选中/镜头保留、深链坏 id 有出口',
+  ],
+  [
+    'tools/probe-hull.mjs',
+    '星图项目凹包（纯函数）：三点闭合、面积为正、多项目各出一条且 key 不串、空输入不炸、pad 越大面积单调增、静态白名单只放行 star-hull.js',
+  ],
+  [
+    'tools/probe-regions.mjs',
+    '手动星图区域：star_regions 表与三条路由、3–64 点边界与坏点/越界/坏 JSON 全拒、按 workspace 取、UPSERT 覆盖、DELETE 幂等、demo 只读、重开库仍在',
+  ],
   ['tools/probe-breadcrumb.mjs', '崩溃面包屑与自伤护栏（12-02 取证）：宿主侧日志格式/转义/span 成对/wrap 同步异步原样抛/心跳/start 幂等/轮转/写不进去也不抛、星图侧与宿主写同一文件同一行格式且副本只依赖 node 内置模块、refresh 进出与 finally 记账、轮询节流默认关（NEBULA_WATCH_DEBOUNCE=1 才开，12s 巡检语义不变）、rerank 入口与预加载都包了面包屑、六支探针不许把家目录指针写进生产 DSH_HOME'],
   ['tools/probe-delete.mjs', '删除彻底性（PLAN §3.2 B / P7）：软删之后星图也不许再认它——本地/相似/星图召回三条路都不返回、建图直接跳过归档条目（入度=出度=0）、path 必经已删节点说「路径不存在」且点明归档不等于删除、启动竞态不再抛 nebula.link is not a function'],
   ['tools/probe-export.mjs', '导出/导入无损（PLAN §3.2 A、C / §3.3）：60 条样本导出→回导逐字节相同（含 read_count 与层专属字段）、连线跟着条目走、六类敏感形态全中而 50 条普通中文零误报、Markdown 无替换字符、预览→裸 --apply 被拒→带印真写、重复导入全跳过、坏文件整批不写、CLI 与 API 同一份字'],
@@ -510,6 +522,10 @@ if (updateBaselines) {
         ? `  已收敛（${rounds} 轮重跑）：基线与本轮实测逐支一致`
         : `  ⚠ 重跑了 ${rounds} 轮仍有 ${left.length} 支在晃（${left.map((r) => r.file).join('，')}）——先查这几支为什么时多时少`,
     )
+  // record() 只改盘，不回填内存里的 results[].base；新加脚本会因此在汇总里
+  // 被误报成「基线里还没记」。记账完成后按最终落盘值回填，后面的账才算真账。
+  const finalCounts = existsSync(BASELINES) ? JSON.parse(readFileSync(BASELINES, 'utf8')).counts ?? {} : {}
+  for (const r of results) if (finalCounts[r.file] !== undefined) r.base = finalCounts[r.file]
 }
 
 // 收敛轮会换掉个别条目，报表与判决都按最终结果重算一遍（用收敛前的数去下结论是另一种假绿）

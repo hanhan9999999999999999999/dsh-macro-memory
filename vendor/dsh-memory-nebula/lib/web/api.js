@@ -61,9 +61,20 @@
     try {
       const res = await fetch(u, Object.assign({ signal: ctl.signal }, init))
       if (!res.ok) {
-        // 带上状态码：分页时 409 表示「图变了，从第一页重来」，跟普通失败不是一回事
-        const err = new Error('HTTP ' + res.status + ' ' + u.pathname)
+        // 带上状态码：分页时 409 表示「图变了，从第一页重来」，跟普通失败不是一回事。
+        // 服务端若给了结构化错误（蓝图冲突的 code/current），原样挂到 Error 上，
+        // 调用方才能区分“网络失败”和“另一处改过、需要人来选”。
+        let detail = null
+        try {
+          detail = await res.json()
+        } catch {
+          /* 非 JSON 错误体：保留原来的 HTTP 文案 */
+        }
+        const err = new Error(detail?.error || 'HTTP ' + res.status + ' ' + u.pathname)
         err.status = res.status
+        if (detail?.code) err.code = String(detail.code)
+        if (detail?.current) err.current = detail.current
+        err.body = detail
         throw err
       }
       return await res.json()
@@ -91,6 +102,18 @@
       },
       timeoutMs,
     )
+  }
+
+  function put(path, body) {
+    return request(url(path), {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify(body || {}),
+    })
+  }
+
+  function del(path, params) {
+    return request(url(path, params), { method: 'DELETE', headers: { accept: 'application/json' } })
   }
 
   /** 探测两条腿的构建时间，取代码更新的那一条（宿主没重启就自动用独立引擎）。 */
@@ -416,6 +439,13 @@
     // 记忆体检：图上最贵的一步（20 万条要十几秒）。概览先回来，这一份算完再补上。
     hygiene: () => (IS_SNAPSHOT ? Promise.resolve(null) : get('/hygiene')),
     mutes: () => (IS_SNAPSHOT ? Promise.resolve({ mutes: [] }) : get('/mutes', modeParams())),
+    // 手动项目轮廓：读全部覆盖，写/删按 workspace + project。快照里直接回空，
+    // 写操作走 snapshotNo，和连线/屏蔽保持同一套「离线快照不可写」的提示。
+    regions: () => (IS_SNAPSHOT ? Promise.resolve({ ok: true, regions: [] }) : get('/star/regions', modeParams())),
+    saveRegion: (workspace, project, points) =>
+      snapshotNo(T('保存轮廓')) || put('/star/regions', modeParams({ workspace, project, points })),
+    resetRegion: (workspace, project) =>
+      snapshotNo(T('复位轮廓')) || del('/star/regions', modeParams({ workspace, project })),
     link: (a, b, note) => snapshotNo(T('连线')) || post('/link', { a, b, note }),
     unlink: (a, b) => snapshotNo(T('断线')) || post('/unlink', { a, b }),
     mute: (a, b, note) => snapshotNo(T('屏蔽')) || post('/mute', { a, b, note }),

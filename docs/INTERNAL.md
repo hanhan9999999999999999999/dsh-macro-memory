@@ -11,7 +11,7 @@
 
 # 宏观记忆调控插件（dsh-macro-memory）
 
-> **历史账本（0.2.0 起）**：本文是逐轮开发记录，开头描述的仍是 0.2.0 融合态（17 工具、949 字符注入）。当前版本已是 0.54.4，工具面 8 个、L0 手册 1,265 字符，另有 L0.5 现状快照、邻域注入、摘要命中、单写者 serve 等后加能力。本文只用于查“当时为什么这么改”，不要当现状读。
+> **历史账本（0.2.0 起）**：本文是逐轮开发记录，开头描述的仍是 0.2.0 融合态（17 工具、949 字符注入）。当前版本已是 0.56.0，工具面 8 个、L0 手册 1,265 字符，另有 L0.5 现状快照、邻域注入、摘要命中、单写者 serve 等后加能力。本文只用于查“当时为什么这么改”，不要当现状读。
 >
 > 当前事实以 [`ARCHITECTURE.md`](ARCHITECTURE.md)、[`DEVELOPMENT.md`](DEVELOPMENT.md)、[`TESTING.md`](TESTING.md)、[`OPERATIONS.md`](OPERATIONS.md) 为准；取舍看 [`DECISIONS.md`](DECISIONS.md)。
 
@@ -20346,3 +20346,13 @@ C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 判据：`tools/probe-blueprint.mjs` **26** 条（25→26：发布两次、外部改动跳过、拨回时间恢复、首次发布归档、重发激活）、`tools/probe-nebula.mjs` **71** 条（70→71：回滚按钮、路由、`canRollback`、`restoredRows`），全量 **6,605**（136 支）。文档：BLUEPRINT §4/§5/§6/§7/§8、CHANGELOG、README、EVAL-CLAIMS、RELEASE。
 
 教训：第一版 `before` 只 `SELECT id`，回滚时没有可恢复字段，整条链静默走「跳过」，探针红在 `restoredRows 0 !== 1` 才暴露。快照要存整行，不能只存主键；写完必须让探针真跑一次恢复，不能只看代码里「有 before」。
+
+## 未发版 · 蓝图 UI Task 14–15 验收（2026-12-08）
+
+蓝图编辑页与星图面板这一轮新增三支专项探针，先记在未发版段，发版时并入对应版本段：
+
+- `tools/probe-blueprint-ui.mjs`：蓝图 UI 契约（无原生 `prompt/confirm`、空态不挡画布、保存队列不丢最后一笔、选中/镜头保留、深链坏 id 有出口）。它经 `tools/_root.mjs` 取仓库根，check-all 把 cwd 换成临时目录后仍能读到 `vendor/`。
+- `tools/probe-hull.mjs`：项目凹包纯函数（三点闭合、面积为正、多项目各一条且 key 不串、空输入不炸、pad 增大面积单调增、静态白名单只放行 `star-hull.js`）。
+- `tools/probe-regions.mjs`：手动星图区域（`star_regions` 表与 `GET/PUT/DELETE /star/regions`、3–64 点边界、坏点/越界/坏 JSON 全拒、UPSERT 覆盖、DELETE 幂等、demo 只读、重开库仍在）。
+
+Task 15 的全量回归还要求 `check-all` 的 STEPS 同时登记这三支；`probe-tools` 的「每个脚本都有归属」会盯着漏登记。

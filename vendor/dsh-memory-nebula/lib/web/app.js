@@ -109,6 +109,9 @@
     hits: [],
     timer: 0,
     lastError: '',
+    // 手动项目轮廓：key = workspace\0project；regionEdit 只存编辑中的项目信息。
+    regions: new Map(),
+    regionEdit: null,
   warnedSourceError: false,
     // 分页：page={total,offset,limit,next}；大图只装了第一页时它才非空
     page: null,
@@ -355,6 +358,156 @@
     return t.length > n ? t.slice(0, Math.max(1, n - 1)) + '…' : t
   }
 
+  /** 项目轨的一小块颜色：优先用渲染器同一套项目色，三维视图没这接口时退回色相哈希。 */
+  function railProjectColor(name) {
+    const fn = state.stage && state.stage.projectColor
+    if (typeof fn === 'function') {
+      try {
+        const c = fn(name)
+        if (c) return c
+      } catch {}
+    }
+    let h = 0
+    const s = String(name || '')
+    for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0
+    return 'hsl(' + (h % 360) + ' 68% 64%)'
+  }
+
+  /** 只改选中态，不重建 DOM：每次点行都重建会把键盘焦点和滚动位置一起弄丢。 */
+  function paintProjectRailActive() {
+    const only = state.filter.projects && state.filter.projects.size === 1 ? [...state.filter.projects][0] : null
+    const root = $('#projectRail')
+    if (!root) return
+    root.querySelectorAll('[data-project]').forEach((row) => {
+      const on = !!only && row.dataset.project === only
+      row.classList.toggle('on', on)
+      row.setAttribute('aria-pressed', on ? 'true' : 'false')
+    })
+    const all = root.querySelector('.pr-all')
+    if (all) {
+      const none = !state.filter.projects || state.filter.projects.size === 0
+      all.classList.toggle('on', none)
+      all.setAttribute('aria-pressed', none ? 'true' : 'false')
+    }
+  }
+
+  /**
+   * 项目轨：不是「项目卡片」的替身，而是把项目当成第一等筛选维度。
+   * 一行只做一件事——点它只看这个项目，再点一次取消；画像入口缩成行尾的小按钮。
+   */
+  function renderProjectRail(graph) {
+    const root = $('#projectRail')
+    if (!root) return
+    const counts = new Map()
+    const latest = new Map()
+    for (const n of (graph && graph.nodes) || []) {
+      const p = String(n.project || '').trim()
+      if (!p || p === '全局') continue
+      counts.set(p, (counts.get(p) || 0) + 1)
+      const at = Number(n.updatedAt || n.createdAt || 0)
+      if (!latest.has(p) || at > latest.get(p)) latest.set(p, at)
+    }
+    // 项目被删/改名后，旧筛选不能把整张图锁死在一个不存在的名字上。
+    if (state.filter.projects && state.filter.projects.size) {
+      const alive = [...state.filter.projects].filter((p) => counts.has(p))
+      state.filter.projects = alive.length ? new Set(alive) : null
+    }
+    const rows = [...counts.keys()].sort(
+      (a, b) => counts.get(b) - counts.get(a) || (latest.get(b) || 0) - (latest.get(a) || 0) || a.localeCompare(b),
+    )
+    const total = rows.reduce((sum, p) => sum + counts.get(p), 0)
+
+    root.innerHTML = ''
+    const head = el('div', 'pr-head')
+    head.appendChild(el('span', 'pr-kicker', T('项目')))
+    const count = el('span', 'pr-count', String(rows.length))
+    count.id = 'projectCount'
+    count.setAttribute('aria-label', T('个项目'))
+    head.appendChild(count)
+    root.appendChild(head)
+
+    const list = el('div', 'pr-list')
+    const all = el('button', 'pr-row pr-all')
+    all.type = 'button'
+    all.setAttribute('aria-pressed', 'true')
+    all.appendChild(el('span', 'pr-dot pr-dot-all'))
+    all.appendChild(el('span', 'pr-name', T('全部项目')))
+    all.appendChild(el('span', 'pr-meta', String(total)))
+    all.onclick = () => setProjectFilter(null)
+    all.onmouseenter = () => setProjectHover(null)
+    list.appendChild(all)
+
+    if (!rows.length) {
+      list.appendChild(el('div', 'pr-empty', T('还没有带项目的记忆')))
+    }
+    for (const p of rows) {
+      const row = el('div', 'pr-row')
+      row.dataset.project = p
+      row.setAttribute('role', 'button')
+      row.setAttribute('tabindex', '0')
+      row.setAttribute('aria-pressed', 'false')
+      row.title = p + ' · ' + counts.get(p) + ' ' + T('条') + (latest.get(p) ? ' · ' + agoText(latest.get(p)) : '')
+      const dot = el('span', 'pr-dot')
+      dot.style.background = railProjectColor(p)
+      row.appendChild(dot)
+      row.appendChild(el('span', 'pr-name', p))
+      row.appendChild(el('span', 'pr-meta', String(counts.get(p))))
+      const more = el('button', 'pr-more', T('画像'))
+      more.type = 'button'
+      more.title = T('打开项目画像')
+      more.setAttribute('aria-label', T('打开「') + p + T('」的项目画像'))
+      more.onclick = (ev) => {
+        ev.stopPropagation()
+        setProjectHover(null)
+        openProject(p)
+      }
+      row.appendChild(more)
+      row.onclick = () => setProjectFilter(p)
+      row.onkeydown = (ev) => {
+        if (ev.target !== row) return
+        if (ev.key === 'Enter' || ev.key === ' ') {
+          ev.preventDefault()
+          setProjectFilter(p)
+        }
+      }
+      row.onmouseenter = () => setProjectHover(p)
+      row.onmouseleave = () => setProjectHover(null)
+      row.onfocus = () => setProjectHover(p)
+      row.onblur = () => setProjectHover(null)
+      list.appendChild(row)
+    }
+    root.appendChild(list)
+    paintProjectRailActive()
+  }
+
+  /** 画布上的凹包跟着项目行走：鼠标在哪一行，哪一块轮廓就亮起来。 */
+  function setProjectHover(project) {
+    const root = $('#projectRail')
+    if (root) {
+      root.querySelectorAll('[data-project]').forEach((row) => {
+        row.classList.toggle('hot', !!project && row.dataset.project === project)
+      })
+    }
+    if (state.stage && typeof state.stage.hoverProject === 'function') state.stage.hoverProject(project || null)
+  }
+
+  /** 唯一入口：左栏行、画布凹包、重置都走这里，避免两份筛选状态。 */
+  function setProjectFilter(project) {
+    // 编辑轮廓时项目筛选会改变可见节点与包围盒，手柄会跳位：先让人把编辑收尾。
+    if (state.regionEdit) {
+      toast(T('先保存或取消轮廓编辑'))
+      return
+    }
+    const only = state.filter.projects && state.filter.projects.size === 1 ? [...state.filter.projects][0] : null
+    const p = String(project || '').trim()
+    const next = p && only === p ? null : p
+    state.filter.projects = next ? new Set([next]) : null
+    paintProjectRailActive()
+    applyFilter()
+    if (next) toast(T('只看项目「') + next + T('」· 再点一次取消'))
+    else toast(T('已显示全部项目'))
+  }
+
   function buildFilters(graph) {
     const root = $('#filters')
     root.innerHTML = ''
@@ -422,21 +575,6 @@
       wsChips.push(chip)
     }
     root.appendChild(section(T('工作区'), wsChips, () => wsChips.forEach((c) => c.classList.add('on'))) )
-
-    // 项目不是筛选维度，而是「打开画像」的入口：项目可以跨工作区，点一下开那张卡。
-    // 它不留在筛选区里——最后和「关于你」一起被插到最上面（见本函数末尾的 insertBefore）。
-    const projCounts = {}
-    const projLatest = {}
-    for (const n of graph.nodes || []) {
-      const p = String(n.project || '').trim()
-      if (!p || p === '全局') continue
-      projCounts[p] = (projCounts[p] || 0) + 1
-      const at = Number(n.updatedAt || n.createdAt || 0)
-      if (!projLatest[p] || at > projLatest[p]) projLatest[p] = at
-    }
-    const projKeys = Object.keys(projCounts).sort(
-      (a, b) => projLatest[b] - projLatest[a] || projCounts[b] - projCounts[a],
-    )
 
     // 顶部常驻的「回全视图」＋ 当前筛选代价提示：
     // 防止筛到只剩几条时以为图坏了（连接看不见 / 回不到全视图）
@@ -654,45 +792,8 @@
       )
     }
 
-    // ---------------- 项目：入口列表（不是筛选维度） ----------------
-    const projBox = el('div', 'sect lx-proj')
-    const projHead = el('h4', null, T('项目'))
-    projBox.appendChild(projHead)
-    const projRows = el('div', 'lx-rows')
-    projBox.appendChild(projRows)
-    let projAll = false
-    const paintProjects = () => {
-      projRows.innerHTML = ''
-      const cap = projAll ? projKeys.length : 6
-      for (const p of projKeys.slice(0, cap)) {
-        const row = el('button', 'lx-row')
-        row.type = 'button'
-        row.dataset.project = p
-        row.title = T('打开「') + p + T('」的项目画像')
-        row.appendChild(el('span', 'lx-name', p))
-        row.appendChild(el('span', 'lx-meta', projCounts[p] + T(' 条 · ') + agoText(projLatest[p])))
-        row.onclick = () => openProject(p)
-        projRows.appendChild(row)
-      }
-      if (projKeys.length > 6) {
-        const more = el('button', 'lx-more', projAll ? T('收起') : T('还有 {n} 个', { n: projKeys.length - 6 }))
-        more.type = 'button'
-        more.onclick = () => {
-          projAll = !projAll
-          paintProjects()
-        }
-        projRows.appendChild(more)
-      }
-      projHead.textContent = T('项目') + ' · ' + projKeys.length
-    }
-    if (projKeys.length) {
-      paintProjects()
-    } else {
-      projRows.appendChild(el('div', 'lx-cap', T('记忆还没有项目归属；写记忆时带上项目名就会出现在这里。')))
-    }
-
-    // 第一屏只放「关于你」和「项目」：它们是入口，不是筛选条件。
-    root.insertBefore(projBox, root.firstChild)
+    // 「关于你」仍在筛选区顶部；项目已经搬到独立的 #projectRail，
+    // 这里不再重复一份入口列表——两份列表会有两个选中态。
     root.insertBefore(meBox, root.firstChild)
 
     function syncWsFilter() {
@@ -1560,7 +1661,7 @@
     const shown = visibleCount()
     const hidden = Math.max(0, total - shown)
     const f = state.filter
-    const active = !!(f.ws || f.levels || f.types || f.providers || f.minW > 0 || f.minImp > 0)
+    const active = !!(f.ws || f.levels || f.types || f.providers || f.projects || f.minW > 0 || f.minImp > 0)
     if (!active && !hidden) {
       box.textContent = ''
       box.classList.remove('warn')
@@ -1614,8 +1715,8 @@
     // 「关于你」的行不是 chip：它们表达的是「只看这一层」，回全视图时要一起灭掉，
     // 否则会出现「层级 chip 全亮、关于你那一行还亮着」的自相矛盾。
     for (const r of document.querySelectorAll('#filters .lx-me-row')) r.classList.remove('on')
-    // 画像里点过「只看这个项目」的项目行也要退掉高亮：筛选没了，高亮还亮着就是撒谎。
-    for (const r of document.querySelectorAll('#filters [data-project]')) r.classList.remove('on')
+    // 项目轨里点过的那一行也要退掉高亮：筛选没了，高亮还亮着就是撒谎。
+    paintProjectRailActive()
     for (const r of document.querySelectorAll('#filters input[type=range]')) {
       // 三维视图的滑杆不归「重置筛选」管：把它们清零只会让数字和画面互相打脸
       if (r.dataset && r.dataset.d3) continue
@@ -3019,14 +3120,6 @@
     meta.appendChild(tag(T('连接 ') + (d.degree || 0)))
     if (n.hits) meta.appendChild(tag(T('命中 ') + n.hits))
 
-    // 想把一条记忆带到别处（issue、聊天、笔记）时，最缺的就是它的 id
-    const copyId = el('button', 'tag tag-btn', T('复制 id'))
-    copyId.title = T('复制这条记忆的完整 id')
-    copyId.onclick = async (ev) => {
-      ev.stopPropagation()
-      toast((await copyText(n.id)) ? T('已复制记忆 id') : T('复制失败'))
-    }
-    meta.appendChild(copyId)
     const sid = (d.origin && d.origin.sessionId) || n.sessionId
     if (sid) {
       const copySid = el('button', 'tag tag-btn', T('复制会话'))
@@ -3294,17 +3387,45 @@
     const btnSpread = el('button', 'btn', T('以它为种子扩散'))
     btnSpread.title = T('不是搜索：从这条出发，沿已有连接看 2 跳内的邻居')
     btnSpread.onclick = () => spread(n.id)
-    const btnCopy = el('button', 'btn ghost', T('复制 id'))
-    btnCopy.onclick = () => {
-      navigator.clipboard.writeText(n.uid || n.id).then(() => toast(T('已复制 ') + (n.uid || n.id)))
-    }
-    const btnFocus = el('button', 'btn ghost', T('定位'))
-    btnFocus.onclick = () => state.stage.focusNode(n.id, 2.4)
     acts.appendChild(btnSpread)
-    acts.appendChild(btnFocus)
-    acts.appendChild(btnCopy)
     body.appendChild(acts)
     body.appendChild(el('div', 'seed-note', T('扩散不是搜索：从这条出发，沿已有连接看 2 跳内的邻居。')))
+    renderDetailActions(d, n)
+  }
+
+  /**
+   * 详情底栏：不管正文滚到哪，复制 id / 定位 / 打开蓝图 / 关闭都在同一处。
+   * 蓝图归属只存在于蓝图节点上，记忆本体没有反向字段；没有 blueprintId 就不摆按钮。
+   */
+  function renderDetailActions(d, n) {
+    const bar = $('#d-acts')
+    if (!bar) return
+    bar.innerHTML = ''
+    const copyId = el('button', 'btn ghost', T('复制 id'))
+    copyId.title = T('复制这条记忆的完整 id')
+    copyId.onclick = async () => {
+      toast((await copyText(n.id)) ? T('已复制记忆 id') : T('复制失败'))
+    }
+    bar.appendChild(copyId)
+
+    const focus = el('button', 'btn ghost', T('定位'))
+    focus.title = T('把镜头移到这条记忆')
+    focus.onclick = () => state.stage.focusNode(n.id, 2.4)
+    bar.appendChild(focus)
+
+    const bpId = n.blueprintId || d.blueprintId || (d.blueprint && d.blueprint.id)
+    if (bpId) {
+      const link = el('a', 'btn ghost', T('打开蓝图'))
+      link.href = 'blueprint.html?id=' + encodeURIComponent(String(bpId))
+      link.target = '_blank'
+      link.rel = 'noopener'
+      link.title = T('在蓝图编辑页里打开这条记忆所属的蓝图')
+      bar.appendChild(link)
+    }
+
+    const close = el('button', 'btn ghost', T('关闭'))
+    close.onclick = () => closeDetail()
+    bar.appendChild(close)
   }
 
   function highlight(text, keywords) {
@@ -3372,42 +3493,18 @@
 
   $('#btn-lang')?.addEventListener('click', () => window.NebulaI18n?.toggle())
 
-  /* 主题三档：深 → 浅 → 跟随系统。
-     键名与取值集合必须和 index.html 头部那段首帧脚本一致（它先跑，负责不闪屏；
-     这里负责真正的切换与持久化）。跟随时不写死：系统偏好变了要跟着变，
-     所以挂一个 mq 监听，只在当前档是 auto 时重新落一次 data-theme。 */
-  const THEME_KEY = 'nebula.theme'
-  const THEME_LABEL = { dark: '深色', light: '浅色', auto: '跟随系统' }
-  const THEME_NEXT = { dark: 'light', light: 'auto', auto: 'dark' }
-  const themeMq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null
-  function themeRead() {
-    try {
-      const v = localStorage.getItem(THEME_KEY)
-      if (v === 'light' || v === 'dark' || v === 'auto') return v
-    } catch (_) { /* 无痕模式下读也会抛，退回默认 */ }
-    // 没存过值就以 HTML 上已有的 data-theme 为准：head 里的首帧脚本可能已经
-    // 按系统偏好落了 light，这里再硬写 dark 会把它当场推翻。
-    return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'
+  /* 主题只有一份实现：theme.js（在 head 里先跑，负责首帧不闪）。
+     这里只把按钮接过去，三档 auto/light/dark 与系统监听都在那边。 */
+  const theme = window.NebulaTheme
+  if (theme) {
+    theme.apply(theme.read(), { button: $('#btn-theme') })
+    theme.bind($('#btn-theme'))
   }
-  function themeApply(mode, remember) {
-    const light = mode === 'light' || (mode === 'auto' && !!(themeMq && themeMq.matches))
-    document.documentElement.setAttribute('data-theme', light ? 'light' : 'dark')
-    const btn = $('#btn-theme')
-    if (btn) {
-      const tip = '主题：' + THEME_LABEL[mode] + '（点击切换）'
-      btn.title = tip
-      btn.setAttribute('aria-label', tip)
-      btn.dataset.mode = mode
-    }
-    if (remember) {
-      try { localStorage.setItem(THEME_KEY, mode) } catch (_) { /* 存不了只影响下次打开 */ }
-    }
-  }
-  themeApply(themeRead(), false)
-  if (themeMq && themeMq.addEventListener) {
-    themeMq.addEventListener('change', () => { if (themeRead() === 'auto') themeApply('auto', false) })
-  }
-  $('#btn-theme')?.addEventListener('click', () => themeApply(THEME_NEXT[themeRead()] || 'light', true))
+  // canvas 的颜色是每帧从 dataset.theme 读的，主题换了必须补画一帧；
+  // 否则会出现“面板已经变暗、画布还是上一套底色”的半截主题。
+  window.addEventListener('nebula:theme', () => {
+    state.stage2d?.redraw()
+  })
 
   // ---------------- 启动 ----------------
   /** 让星图避开左侧筛选面板与顶栏（窗口变了要重算）。 */
@@ -3513,6 +3610,10 @@
       key = 'nebula'
     }
     const prevKey = state.modeKey
+    // 轮廓编辑只属于 2D 星云：切去三维/螺旋前先收掉手柄，别让保存条挂在另一张视图上。
+    if (key !== 'nebula' && state.stage2d && state.stage2d.regionEditInfo && state.stage2d.regionEditInfo()) {
+      state.stage2d.endRegionEdit()
+    }
     state.modeKey = key
     const three = key !== 'nebula'
     const c2 = $('#sky')
@@ -3995,6 +4096,125 @@
     toast(T('快照校验通过') + ' · sha256 ' + got.slice(0, 8) + '…')
   }
 
+  /* ---------------- 手动项目轮廓 ---------------- */
+
+  function hideHullEditBtn() {
+    const btn = $('#hullEditBtn')
+    if (btn) btn.hidden = true
+  }
+
+  function showHullEditBtn(hit) {
+    const btn = $('#hullEditBtn')
+    if (!btn) return
+    if (!hit || !hit.key || state.regionEdit) {
+      btn.hidden = true
+      return
+    }
+    btn.dataset.key = hit.key
+    btn.dataset.project = hit.project || ''
+    // 贴着鼠标，但不许跑出视口；和画布提示同一个方向，不挡文字。
+    const left = Math.min(window.innerWidth - 148, Math.max(12, Number(hit.x || 0) + 14))
+    const top = Math.min(window.innerHeight - 48, Math.max(58, Number(hit.y || 0) + 14))
+    btn.style.left = left + 'px'
+    btn.style.top = top + 'px'
+    btn.hidden = false
+  }
+
+  function syncRegionBar(info) {
+    const bar = $('#hullEditBar')
+    const label = $('#hullEditLabel')
+    state.regionEdit = info || null
+    if (!bar) return
+    if (!info) {
+      bar.hidden = true
+      hideHullEditBtn()
+      return
+    }
+    if (label) label.textContent = String(info.project || '') + ' · ' + info.points.length + T(' 个顶点')
+    bar.hidden = false
+    hideHullEditBtn()
+  }
+
+  async function loadRegions() {
+    if (!state.stage2d || typeof state.stage2d.setRegions !== 'function') return
+    try {
+      const out = await API.regions()
+      const map = new Map()
+      for (const r of (out && out.regions) || []) {
+        if (!r || !Array.isArray(r.points) || r.points.length < 3) continue
+        map.set(String(r.workspace || '') + '\u0000' + String(r.project || ''), {
+          points: r.points,
+          updatedAt: r.updatedAt,
+        })
+      }
+      state.regions = map
+      state.stage2d.setRegions(map)
+    } catch {
+      // 老引擎没有 /star/regions：保持自动凹包，不影响整张图。
+    }
+  }
+
+  function bindRegionEditor() {
+    const btn = $('#hullEditBtn')
+    if (btn) {
+      btn.onclick = () => {
+        const key = btn.dataset.key || ''
+        if (!key || !state.stage2d) return
+        const info = state.stage2d.beginRegionEdit(key)
+        if (!info) {
+          toast(T('这个项目现在没有可编辑的轮廓'))
+          return
+        }
+        btn.hidden = true
+      }
+    }
+    const cancel = $('#hullEditCancel')
+    if (cancel) {
+      cancel.onclick = () => {
+        if (state.stage2d) state.stage2d.endRegionEdit()
+      }
+    }
+    const save = $('#hullEditSave')
+    if (save) {
+      save.onclick = async () => {
+        const info = state.regionEdit
+        if (!info || !state.stage2d) return
+        save.disabled = true
+        try {
+          const out = await API.saveRegion(info.workspace, info.project, info.points)
+          const saved = (out && out.region) || info
+          state.regions.set(String(info.key), { points: saved.points, updatedAt: saved.updatedAt })
+          state.stage2d.setRegions(state.regions)
+          state.stage2d.endRegionEdit()
+          toast(T('轮廓已保存'))
+        } catch (e) {
+          toast(T('保存轮廓失败：') + ((e && e.message) || e))
+        } finally {
+          save.disabled = false
+        }
+      }
+    }
+    const reset = $('#hullEditReset')
+    if (reset) {
+      reset.onclick = async () => {
+        const info = state.regionEdit
+        if (!info || !state.stage2d) return
+        reset.disabled = true
+        try {
+          await API.resetRegion(info.workspace, info.project)
+          state.regions.delete(String(info.key))
+          state.stage2d.setRegions(state.regions)
+          state.stage2d.endRegionEdit()
+          toast(T('已恢复自动轮廓'))
+        } catch (e) {
+          toast(T('复位轮廓失败：') + ((e && e.message) || e))
+        } finally {
+          reset.disabled = false
+        }
+      }
+    }
+  }
+
   async function boot() {
     const canvas = $('#sky')
     state.stage2d = window.Nebula.stage(canvas, {})
@@ -4028,10 +4248,22 @@
         const c = ((state.graph && state.graph.clusters) || []).find((x) => x.id === ws)
         toast(T('已放大「') + ((c && c.title) || ws) + T('」 · 双击空白回到全图'))
       })
+      // 点凹包和点左栏项目行是同一件事：只看这个项目；再点一次取消。
+      r.on('hullselect', (h) => {
+        if (h && h.project) setProjectFilter(h.project)
+      })
+      // 手动轮廓只有 2D 星云有：悬停出「编辑轮廓」，编辑中同步手柄数/保存条。
+      if (r === state.stage2d && typeof r.on === 'function') {
+        r.on('hullhover', (hit) => showHullEditBtn(hit))
+        r.on('regionediting', (info) => syncRegionBar(info))
+        r.on('regionedit', (info) => syncRegionBar(info))
+      }
     if (typeof r.on === 'function') r.on('path', (req) => showPath(req && req.from, req && req.to))
     // 调试/自动化入口：等价于「Shift + 点两下」，也方便在控制台直接查
     window.__nebulaShowPath = showPath
     }
+    bindRegionEditor()
+    loadRegions()
     bindHover()
     bindKeyboardNav()
     applyPadding()
@@ -4410,13 +4642,19 @@
       state.degree.set(e.b, (state.degree.get(e.b) || 0) + 1)
     }
     state.navAlongAt = 0
+    // 换图时包围盒/项目集合都会变：编辑中的手柄不能跨图继续挂着。
+    if (state.regionEdit && state.stage2d && typeof state.stage2d.endRegionEdit === 'function') {
+      state.stage2d.endRegionEdit()
+    }
     state.stage.load(g, opts.keepView !== false)
+    loadRegions()
     renderStats(g)
     // 画布对读屏是块空白：摘要和纯文本索引放在 sr-only 区里。
     // 画布自己保持 aria-hidden —— 在 aria-hidden 的节点上设 role/aria-label 是死代码，
     // 读屏根本不会念（早先这里就有这么一段，念不到还容易让人以为已经做了无障碍）。
     renderA11yIndex(g)
     renderLegend(g)
+    renderProjectRail(g)
     if (opts.filters) buildFilters(g)
     renderPageBar()
     // 某个来源读不动时，图上只是「这个工作区少了」——说一次，别让人以为记忆丢了。
@@ -4455,6 +4693,12 @@
       bgRefreshTimer = null
       // 超过三分钟还没建完就放弃：那时候要么后端出错了，要么页面早换过一轮图。
       if (!state.graph || Date.now() - startedAt > 180000) return
+      // 正在拖轮廓手柄时别换图：applyGraph 会重算包围盒并结束编辑，人手底下的点会跳走。
+      // 等编辑收尾（保存/取消）后再来换，最多多等一个轮询间隔。
+      if (state.regionEdit) {
+        bgRefreshTimer = setTimeout(tick, 900)
+        return
+      }
       let g = null
       try {
         g = await API.graph({})

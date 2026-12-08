@@ -5,9 +5,10 @@
  * 运行：node tools/probe-blueprint.mjs
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { spawn } from 'node:child_process'
 import { DatabaseSync } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
 import { treeNote, treeOf } from '../lib/macro/tree.js'
@@ -23,6 +24,16 @@ mkdirSync(legacyDir, { recursive: true })
 const legacyFile = join(legacyDir, 'nebula.db')
 {
   const legacy = new DatabaseSync(legacyFile)
+  // 只建旧结构：没有 adopt 列，也没有 deleted_at。openStore 必须自己补齐。
+  legacy.exec(`CREATE TABLE IF NOT EXISTS blueprints (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    project TEXT NOT NULL DEFAULT '',
+    workspace TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'draft',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`)
   legacy.exec(`CREATE TABLE IF NOT EXISTS blueprint_nodes (
     id TEXT PRIMARY KEY,
     blueprint_id TEXT NOT NULL,
@@ -55,6 +66,17 @@ function ok(name, fn) {
   console.log('PASS ' + name)
 }
 
+async function okAsync(name, fn) {
+  try {
+    await fn()
+  } catch (err) {
+    console.log('FAIL ' + name + ' — ' + (err?.message || err))
+    throw err
+  }
+  passed += 1
+  console.log('PASS ' + name)
+}
+
 const COMMON = `
   id TEXT PRIMARY KEY,
   title TEXT,
@@ -72,9 +94,8 @@ const COMMON = `
   last_accessed_at INTEGER
 `
 
-function makeWorkspace(name) {
-  const ws = join(tmp, name)
-  const dir = join(ws, '.dsh-meow')
+function makeMemoryDb(ws, dirName = '.dsh-meow') {
+  const dir = join(ws, dirName)
   mkdirSync(dir, { recursive: true })
   const db = new DatabaseSync(join(dir, 'memory.db'))
   db.exec(`CREATE TABLE IF NOT EXISTS soul (${COMMON})`)
@@ -85,6 +106,12 @@ function makeWorkspace(name) {
   db.exec(`CREATE TABLE IF NOT EXISTS topic (${COMMON}, goal TEXT, project TEXT)`)
   db.exec(`CREATE TABLE IF NOT EXISTS rules (${COMMON}, project TEXT)`)
   db.close()
+  return join(dir, 'memory.db')
+}
+
+function makeWorkspace(name, dirName = '.dsh-meow') {
+  const ws = join(tmp, name)
+  makeMemoryDb(ws, dirName)
   return ws
 }
 
@@ -100,6 +127,8 @@ function count(file, table) {
 const ws = makeWorkspace('ws-one')
 const dbFile = join(ws, '.dsh-meow', 'memory.db')
 const blueprint = await import(pathToFileURL(at('vendor', 'dsh-memory-nebula', 'lib', 'host', 'blueprint.js')).href)
+const { openStore } = await import(pathToFileURL(at('vendor', 'dsh-memory-nebula', 'lib', 'host', 'store.js')).href)
+const { registerRoutes } = await import(pathToFileURL(at('vendor', 'dsh-memory-nebula', 'lib', 'host', 'http.js')).href)
 
 let bpId = ''
 let rootNode = null
@@ -113,14 +142,123 @@ ok('新蓝图没有节点', () => {
   assert.equal(created.nodes.length, 0, '新蓝图应当没有节点')
 })
 
-ok('老 sidecar 打开后自动补上 adopt 列', () => {
+ok('老 sidecar 打开后自动补上 adopt / deleted_at 列', () => {
   const db = new DatabaseSync(legacyFile, { readOnly: true })
   try {
     const cols = db.prepare('PRAGMA table_info(blueprint_nodes)').all().map((c) => String(c.name))
     assert.ok(cols.includes('adopt'), '旧库应当被 ALTER 出 adopt 列')
+    const bpCols = db.prepare('PRAGMA table_info(blueprints)').all().map((c) => String(c.name))
+    assert.ok(bpCols.includes('deleted_at'), '旧库应当被 ALTER 出回收站标记列')
   } finally {
     db.close()
   }
+})
+
+ok('模板目录含四类起点', () => {
+  const ids = blueprint.TEMPLATES.map((t) => t.id)
+  assert.deepEqual(ids, ['blank', 'project-profile', 'lesson-tree', 'from-memory'])
+  assert.ok(blueprint.TEMPLATES.every((t) => t.name && t.description), '每类都要有展示文案')
+})
+
+ok('空白模板只建一个根节点', () => {
+  const made = blueprint.createFromTemplate({ template: 'blank', title: '空白模板', project: 'demo', workspace: ws })
+  assert.equal(made.nodes.length, 1)
+  assert.equal(made.nodes[0].parentId, null)
+  assert.equal(made.nodes[0].level, 'project')
+  blueprint.deleteBlueprint(made.blueprint.id)
+})
+
+ok('项目画像模板：根 + 五段 project 子节点', () => {
+  const made = blueprint.createFromTemplate({
+    template: 'project-profile',
+    title: '项目画像模板',
+    project: '画像项目',
+    workspace: ws,
+  })
+  assert.equal(made.nodes.length, 6)
+  const root = made.nodes.find((n) => n.parentId === null)
+  const kids = made.nodes.filter((n) => n.parentId === root.id)
+  assert.equal(kids.length, 5)
+  assert.deepEqual(
+    kids.map((n) => n.subcategory).sort(),
+    ['decisions', 'ops', 'overview', 'structure', 'todo'],
+  )
+  assert.ok(kids.every((n) => n.level === 'project' && n.project === '画像项目'))
+  blueprint.deleteBlueprint(made.blueprint.id)
+})
+
+ok('经验树模板：根 + 三支 lesson', () => {
+  const made = blueprint.createFromTemplate({ template: 'lesson-tree', title: '经验模板', project: 'demo', workspace: ws })
+  assert.equal(made.nodes.length, 4)
+  const root = made.nodes.find((n) => n.parentId === null)
+  assert.equal(made.nodes.filter((n) => n.parentId === root.id && n.level === 'lesson').length, 3)
+  blueprint.deleteBlueprint(made.blueprint.id)
+})
+
+ok('从记忆库导入：借正文不复制，缺失与归档的记忆跳过', () => {
+  const tplWs = makeWorkspace('ws-templates')
+  const tplDb = join(tplWs, '.dsh-meow', 'memory.db')
+  const ts = Date.now()
+  const seed = new DatabaseSync(tplDb)
+  try {
+    const insert = seed.prepare(
+      'INSERT INTO fact (id, title, content, importance, keywords, status, created_at, updated_at, project) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    )
+    insert.run('tpl-mem-1', '模板借来的事实', '这段正文属于记忆库。', 3, '["模板"]', 'active', ts, ts, 'demo')
+    insert.run('tpl-mem-2', '模板借来的第二条', '第二条正文。', 2, '[]', 'active', ts + 1, ts + 1, 'demo')
+    insert.run('tpl-mem-archived', '已经归档的事实', '不该被借走。', 2, '[]', 'archived', ts + 2, ts + 2, 'demo')
+  } finally {
+    seed.close()
+  }
+  const made = blueprint.createFromTemplate({
+    template: 'from-memory',
+    title: '记忆导入模板',
+    project: 'demo',
+    workspace: tplWs,
+    memoryIds: ['tpl-mem-1', 'tpl-mem-2', 'tpl-mem-archived', 'tpl-mem-missing'],
+  })
+  assert.equal(made.nodes.length, 3, '根 + 两条借来的记忆')
+  const borrowed = made.nodes.find((n) => n.memoryId === 'tpl-mem-1')
+  assert.ok(borrowed)
+  assert.equal(borrowed.adopted, true)
+  assert.equal(borrowed.content, '这段正文属于记忆库。')
+  assert.equal(made.nodes.filter((n) => n.adopted).length, 2)
+  assert.deepEqual(made.skipped, ['tpl-mem-archived', 'tpl-mem-missing'])
+  blueprint.deleteBlueprint(made.blueprint.id)
+
+  assert.throws(
+    () =>
+      blueprint.createFromTemplate({
+        template: 'from-memory',
+        title: '全是归档',
+        project: 'demo',
+        workspace: tplWs,
+        memoryIds: ['tpl-mem-archived', 'tpl-mem-missing'],
+      }),
+    /都不在库里/,
+  )
+})
+
+ok('从记忆库导入缺 memoryIds 时返回语义错误', () => {
+  assert.throws(
+    () => blueprint.createFromTemplate({ template: 'from-memory', project: 'demo', workspace: ws }),
+    /至少一条记忆/,
+  )
+})
+
+ok('模板创建失败不留下半张蓝图', () => {
+  const before = blueprint.listBlueprints().length
+  assert.throws(
+    () =>
+      blueprint.createFromTemplate({
+        template: 'project-profile',
+        title: '会失败',
+        project: 'demo',
+        workspace: join(tmp, 'no-such-workspace'),
+      }),
+    /工作区不存在/,
+  )
+  assert.equal(blueprint.listBlueprints().length, before, '失败后蓝图数量不应变化')
 })
 
 ok('加根节点（project 层）', () => {
@@ -149,6 +287,41 @@ ok('加子节点并挂在根上', () => {
   })
   childNode = detail.nodes.find((n) => n.parentId === rootNode.id)
   assert.ok(childNode, '子节点应当挂在根上')
+})
+
+ok('节点乐观锁：旧版本回 409 且不覆盖，新版本才放行', () => {
+  const childId = childNode.id
+  const base = childNode.updatedAt
+  const first = blueprint.upsertNode(bpId, {
+    id: childId,
+    content: '第一次并发修改。',
+    expectedUpdatedAt: base,
+  })
+  const afterFirst = first.nodes.find((n) => n.id === childId)
+  assert.ok(afterFirst.updatedAt > base, '保存后版本必须往前走，哪怕同一毫秒')
+  let conflict = null
+  assert.throws(
+    () =>
+      blueprint.upsertNode(bpId, {
+        id: childId,
+        content: '拿着旧版本的第二次修改。',
+        expectedUpdatedAt: base,
+      }),
+    (err) => {
+      conflict = err
+      return err && err.status === 409 && err.code === 'BLUEPRINT_CONFLICT'
+    },
+  )
+  assert.equal(conflict.current.content, '第一次并发修改。', '409 要带服务器当前正文')
+  assert.equal(blueprint.getBlueprint(bpId).nodes.find((n) => n.id === childId).content, '第一次并发修改。', '冲突不得写入')
+  const second = blueprint.upsertNode(bpId, {
+    id: childId,
+    content: '拿新版本的第三次修改。',
+    expectedUpdatedAt: afterFirst.updatedAt,
+  })
+  const afterSecond = second.nodes.find((n) => n.id === childId)
+  assert.equal(afterSecond.content, '拿新版本的第三次修改。')
+  assert.ok(afterSecond.updatedAt > afterFirst.updatedAt, '连续保存的版本必须单调递增')
 })
 
 ok('缺项目名的 project 节点在发布时被拒', () => {
@@ -182,6 +355,28 @@ ok('树边指向真实记忆行', () => {
 
 ok('发布后蓝图状态是 published', () => {
   assert.equal(blueprint.getBlueprint(bpId).blueprint.status, 'published')
+})
+
+ok('发布后不许换工作区：旧记忆 id 不属于新库', () => {
+  const wA = makeWorkspace('ws-lock-a')
+  const wB = makeWorkspace('ws-lock-b')
+  const id = blueprint.createBlueprint({ title: '锁定工作区', project: 'lock', workspace: wA }).blueprint.id
+  blueprint.upsertNode(id, { title: '锁定根', content: '换库后这条记忆在新库里查不到。', level: 'fact' })
+  blueprint.publishBlueprint(id)
+  assert.throws(
+    () => blueprint.updateBlueprint(id, { workspace: wB }),
+    (err) => err.status === 409 && err.code === 'BLUEPRINT_WORKSPACE_LOCKED',
+    '发布后换工作区应当被 409 拦住',
+  )
+  assert.equal(blueprint.getBlueprint(id).blueprint.workspace, wA, '被拒后工作区不能变')
+  assert.equal(count(join(wB, '.dsh-meow', 'memory.db'), 'fact'), 0, '新库不该多出记忆')
+  const renamed = blueprint.updateBlueprint(id, { title: '锁定工作区（改名）', project: 'lock-2' })
+  assert.equal(renamed.blueprint.title, '锁定工作区（改名）', '标题仍可改')
+  assert.equal(renamed.blueprint.project, 'lock-2', '项目仍可改')
+
+  const draftId = blueprint.createBlueprint({ title: '空白草稿', project: 'lock', workspace: wA }).blueprint.id
+  const moved = blueprint.updateBlueprint(draftId, { workspace: wB })
+  assert.equal(moved.blueprint.workspace, wB, '空白草稿仍可换库')
 })
 
 ok('AI 读得到树：子节点说自己第 2 层、父是谁', () => {
@@ -255,15 +450,20 @@ ok('收编已有记忆：正文不被发布改写', () => {
   const src = new DatabaseSync(dbFile)
   const ts = Date.now()
   try {
-    src
-      .prepare('INSERT INTO fact (id, title, content, importance, keywords, status, created_at, updated_at, project) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run('borrowed-1', '外来的事实', '这是记忆库里原有的正文。', 3, '["借用"]', 'active', ts, ts, 'demo')
+    const insert = src.prepare(
+      'INSERT INTO fact (id, title, content, importance, keywords, status, created_at, updated_at, project) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    )
+    insert.run('borrowed-1', '外来的事实', '这是记忆库里原有的正文。', 3, '["借用"]', 'active', ts, ts, 'demo')
+    insert.run('borrowed-archived', '归档的旧事实', '归档的正文不该被搜到。', 2, '[]', 'archived', ts, ts, 'demo')
   } finally {
     src.close()
   }
   const hits = blueprint.candidates(bpId, '原有的正文').candidates
   assert.equal(hits.length, 1, '关键词应当搜到那条记忆')
   assert.equal(hits[0].id, 'borrowed-1')
+  const byWorkspace = blueprint.candidatesInWorkspace(ws, '归档').candidates
+  assert.equal(byWorkspace.length, 0, '归档记忆不进候选')
+  assert.throws(() => blueprint.adoptNode(bpId, { memoryId: 'borrowed-archived' }), /已归档/)
   const detail = blueprint.adoptNode(bpId, { memoryId: 'borrowed-1' })
   const borrowed = detail.nodes.find((n) => n.memoryId === 'borrowed-1')
   assert.ok(borrowed, '收编后应当多一个节点')
@@ -340,6 +540,43 @@ ok('导出再导入：结构、层级、顺序都还在，id 全换新', () => {
   assert.equal(a.goal, '把事做成')
   blueprint.deleteBlueprint(copy.blueprint.id)
   blueprint.deleteBlueprint(srcId)
+})
+
+ok('导入拒绝重复节点 id：不建半张图，也不抛 SQLite 约束错', () => {
+  const before = blueprint.listBlueprints().length
+  assert.throws(
+    () =>
+      blueprint.importBlueprint({
+        title: '重复 id 文件',
+        nodes: [
+          { id: 'dup', title: 'A', content: 'A 正文' },
+          { id: 'dup', title: 'B', content: 'B 正文' },
+        ],
+      }),
+    (err) => err.status === 400 && err.code === 'BLUEPRINT_IMPORT_DUPLICATE_ID',
+    '重复 id 应在落库前被语义错误拒绝',
+  )
+  assert.equal(blueprint.listBlueprints().length, before, '失败导入不应留下蓝图')
+  assert.ok(!blueprint.listBlueprints().some((b) => b.title === '重复 id 文件'))
+})
+
+ok('导入拒绝父子环和自指：不会生成发不出去的图', () => {
+  const before = blueprint.listBlueprints().length
+  for (const nodes of [
+    [
+      { id: 'a', parentId: 'b', title: 'A', content: 'A 正文' },
+      { id: 'b', parentId: 'a', title: 'B', content: 'B 正文' },
+    ],
+    [{ id: 'self', parentId: 'self', title: '自指', content: '自己挂自己' }],
+  ]) {
+    assert.throws(
+      () => blueprint.importBlueprint({ title: '环文件', nodes }),
+      (err) => err.status === 400 && err.code === 'BLUEPRINT_IMPORT_CYCLE',
+      '环或自指应在落库前被语义错误拒绝',
+    )
+  }
+  assert.equal(blueprint.listBlueprints().length, before, '失败导入不应留下蓝图')
+  assert.ok(!blueprint.listBlueprints().some((b) => b.title === '环文件'))
 })
 
 ok('多父：一条记忆可以同时挂在两张图的父下面', () => {
@@ -428,6 +665,405 @@ ok('发布预演：说清会新建/更新/挂位置，没工作区就拦住，�
   blueprint.deleteBlueprint(noWs)
 })
 
+ok('发布预演抛错也要关闭目标库（Windows 句柄）', () => {
+  const w = join(tmp, 'ws-preview-close')
+  const dir = join(w, '.dsh-meow')
+  mkdirSync(dir, { recursive: true })
+  const file = join(dir, 'memory.db')
+  const broken = new DatabaseSync(file)
+  broken.exec('CREATE TABLE fact (body TEXT)')
+  broken.close()
+
+  const id = blueprint.createBlueprint({ title: '坏库预演', project: 'close', workspace: w }).blueprint.id
+  const node = blueprint.upsertNode(id, { title: '坏库节点', content: '坏库正文。', level: 'fact' }).nodes[0]
+  openStore().prepare('UPDATE blueprint_nodes SET memory_id = ? WHERE id = ?').run('missing-id', node.id)
+
+  assert.throws(
+    () => blueprint.previewPublish(id),
+    /no such column: id/,
+    '坏库应当在预演中途抛错，而不是静默放过',
+  )
+
+  let removed = false
+  try {
+    unlinkSync(file)
+    removed = true
+  } catch {
+    removed = false
+  }
+  assert.equal(removed, true, '预演抛错后目标库必须已关闭；Windows 上句柄未释放会 EPERM')
+  blueprint.deleteBlueprint(id)
+})
+
+ok('发布预演关闭失败不许盖掉原始校验错误', () => {
+  const w = join(tmp, 'ws-preview-close-error')
+  const dir = join(w, '.dsh-meow')
+  mkdirSync(dir, { recursive: true })
+  const file = join(dir, 'memory.db')
+  const broken = new DatabaseSync(file)
+  broken.exec('CREATE TABLE fact (body TEXT)')
+  broken.close()
+
+  const id = blueprint.createBlueprint({ title: '关闭失败预演', project: 'close', workspace: w }).blueprint.id
+  const node = blueprint.upsertNode(id, { title: '关闭失败节点', content: '关闭失败正文。', level: 'fact' }).nodes[0]
+  openStore().prepare('UPDATE blueprint_nodes SET memory_id = ? WHERE id = ?').run('missing-id', node.id)
+
+  // 真 node:sqlite 的 close 可以被替换；这里让它抛错，模拟关闭本身失败。
+  // 预演必须把最初的 no such column 抛给用户，而不是 close boom。
+  const realClose = DatabaseSync.prototype.close
+  let attempts = 0
+  DatabaseSync.prototype.close = function closeBoom() {
+    attempts += 1
+    realClose.call(this)
+    throw new Error('close boom')
+  }
+  try {
+    assert.throws(
+      () => blueprint.previewPublish(id),
+      /no such column: id/,
+      '关闭失败不许覆盖原始校验错误',
+    )
+  } finally {
+    DatabaseSync.prototype.close = realClose
+  }
+  assert.equal(attempts, 1, '预演抛错时仍然要尝试关闭一次')
+  blueprint.deleteBlueprint(id)
+})
+
+ok('发布闸门：预览后草稿变了，旧 revision 必须 409，不能重复建记忆', () => {
+  const w = makeWorkspace('ws-publish-gate')
+  const file = join(w, '.dsh-meow', 'memory.db')
+  const gid = blueprint.createBlueprint({ title: '闸门样例', project: 'gate', workspace: w }).blueprint.id
+  const node = blueprint.upsertNode(gid, { title: '闸门节点', content: '第一版。', level: 'fact', project: 'gate' }).nodes[0]
+  const first = blueprint.previewPublish(gid)
+  assert.match(first.revision, /^[a-f0-9]{16}$/, '预演必须给出可携带的 revision')
+
+  // 预览之后草稿又改了：旧 revision 不能继续发布。
+  blueprint.upsertNode(gid, { id: node.id, content: '第二版。' })
+  const stale = blueprint.previewPublish(gid)
+  assert.notEqual(stale.revision, first.revision, '正文变了，revision 也必须变')
+  assert.throws(
+    () => blueprint.publishBlueprint(gid, { expectedRevision: first.revision }),
+    (err) => err?.status === 409 && err?.code === 'BLUEPRINT_STALE',
+    '旧 revision 必须被 409 拦住',
+  )
+  const countRows = () => {
+    const db = new DatabaseSync(file, { readOnly: true })
+    try {
+      return db.prepare('SELECT COUNT(*) AS n FROM fact').get().n
+    } finally {
+      db.close()
+    }
+  }
+  assert.equal(countRows(), 0, '被拦下的发布不能写入任何记忆')
+
+  // 拿最新 revision 才能发；同一 revision 再发一次也必须被拦，避免两次点击重复建行。
+  const published = blueprint.publishBlueprint(gid, { expectedRevision: stale.revision })
+  assert.equal(published.created, 1)
+  assert.throws(
+    () => blueprint.publishBlueprint(gid, { expectedRevision: stale.revision }),
+    (err) => err?.status === 409 && err?.code === 'BLUEPRINT_STALE',
+    '发布完成后旧 revision 必须失效',
+  )
+  assert.equal(countRows(), 1, '重复点击不能建出第二条记忆')
+  blueprint.deleteBlueprint(gid)
+})
+
+ok('发布 journal：正常发布成功后不留恢复文件', () => {
+  const w = makeWorkspace('ws-journal-ok')
+  const file = join(w, '.dsh-meow', 'memory.db')
+  const jid = blueprint.createBlueprint({ title: 'journal 正常样例', project: 'journal', workspace: w }).blueprint.id
+  blueprint.upsertNode(jid, { title: 'journal 节点', content: '正常发布。', level: 'fact', project: 'journal' })
+  blueprint.publishBlueprint(jid, { expectedRevision: blueprint.previewPublish(jid).revision })
+  assert.equal(existsSync(join(process.env.DSH_HOME, 'memory-nebula', 'publish-journal.json')), false, '成功后必须删掉 journal')
+  assert.equal(count(file, 'fact'), 1, '正常发布只应有一行')
+  blueprint.deleteBlueprint(jid)
+})
+
+ok('发布 journal：侧车短暂失败时，发布内当场恢复并返回成功', () => {
+  const w = makeWorkspace('ws-journal-inline')
+  const file = join(w, '.dsh-meow', 'memory.db')
+  const iid = blueprint.createBlueprint({ title: 'journal 当场恢复', project: 'journal', workspace: w }).blueprint.id
+  blueprint.upsertNode(iid, { title: '当场恢复节点', content: '只写一次。', level: 'fact', project: 'journal' })
+  const revision = blueprint.previewPublish(iid).revision
+  const store = openStore()
+  const realExec = store.exec.bind(store)
+  let failed = false
+  store.exec = (sql) => {
+    if (!failed && String(sql).trim().toUpperCase() === 'COMMIT') {
+      failed = true
+      throw new Error('侧车第一次提交失败')
+    }
+    return realExec(sql)
+  }
+  let out = null
+  try {
+    out = blueprint.publishBlueprint(iid, { expectedRevision: revision })
+  } finally {
+    store.exec = realExec
+  }
+  assert.equal(out.recovered, true, '发布内当场恢复应当报告 recovered')
+  assert.equal(out.created, 1)
+  assert.equal(count(file, 'fact'), 1, '当场恢复不能重复建记忆')
+  assert.equal(existsSync(join(process.env.DSH_HOME, 'memory-nebula', 'publish-journal.json')), false, '当场恢复后也要清掉 journal')
+  assert.equal(blueprint.getBlueprint(iid).blueprint.status, 'published')
+  blueprint.deleteBlueprint(iid)
+})
+
+ok('发布 journal：侧车提交失败后，恢复补齐发布记录且不重复建记忆', () => {
+  const w = makeWorkspace('ws-journal-recover')
+  const file = join(w, '.dsh-meow', 'memory.db')
+  const gid = blueprint.createBlueprint({ title: 'journal 恢复样例', project: 'journal', workspace: w }).blueprint.id
+  const node = blueprint.upsertNode(gid, { title: 'journal 恢复节点', content: '只应写一次。', level: 'fact', project: 'journal' }).nodes[0]
+  const revision = blueprint.previewPublish(gid).revision
+  const journalFile = join(process.env.DSH_HOME, 'memory-nebula', 'publish-journal.json')
+  const store = openStore()
+  const realExec = store.exec.bind(store)
+  let armed = true
+  store.exec = (sql) => {
+    // 第一次提交失败后，发布内的当场恢复还会再提交一次；两次都让路，
+    // 才能验证 journal 留在盘上、下一次启动能接手。
+    if (armed && String(sql).trim().toUpperCase() === 'COMMIT') throw new Error('侧车提交故意失败')
+    return realExec(sql)
+  }
+  try {
+    assert.throws(
+      () => blueprint.publishBlueprint(gid, { expectedRevision: revision }),
+      /侧车提交故意失败/,
+      '模拟失败必须从发布里冒出来',
+    )
+  } finally {
+    armed = false
+    store.exec = realExec
+  }
+  assert.equal(existsSync(journalFile), true, '目标库已提交时必须留下 journal 证据')
+  const pending = JSON.parse(readFileSync(journalFile, 'utf8'))
+  assert.equal(pending.blueprintId, gid)
+  assert.match(pending.publishId, /^pub_/)
+  assert.equal(pending.phase, 'target-committed')
+  assert.equal(pending.written.length, 1, 'journal 要记住写了哪条记忆')
+  assert.equal(count(file, 'fact'), 1, '失败后目标库只有一份记忆')
+  assert.equal(
+    store.prepare('SELECT COUNT(*) AS n FROM blueprint_publishes WHERE blueprint_id = ?').get(gid).n,
+    0,
+    '失败后发布记录还没落',
+  )
+  assert.ok(!blueprint.getBlueprint(gid).nodes.find((n) => n.id === node.id).memoryId, '失败后节点还不该有 memoryId')
+
+  const recovered = blueprint.recoverPublishJournal()
+  assert.equal(recovered.recovered, true, '下次启动或发布必须自动补齐')
+  assert.equal(recovered.publishId, pending.publishId)
+  assert.equal(store.prepare('SELECT COUNT(*) AS n FROM blueprint_publishes WHERE blueprint_id = ?').get(gid).n, 1)
+  assert.equal(blueprint.getBlueprint(gid).blueprint.status, 'published', '恢复后蓝图状态应当变成已发布')
+  assert.equal(blueprint.getBlueprint(gid).nodes.find((n) => n.id === node.id).memoryId, pending.written[0].memoryId, '恢复后节点要指回那条记忆')
+  assert.equal(count(file, 'fact'), 1, '恢复不能重复建记忆')
+  assert.equal(existsSync(journalFile), false, '恢复成功后 journal 必须删掉')
+  assert.equal(blueprint.recoverPublishJournal().recovered, false, '没有 journal 时恢复是空操作')
+  blueprint.deleteBlueprint(gid)
+})
+
+ok('发布 journal：注册 HTTP 路由时隔离字段不全的 journal，不挡路由', () => {
+  const journalFile = join(process.env.DSH_HOME, 'memory-nebula', 'publish-journal.json')
+  writeFileSync(
+    journalFile,
+    JSON.stringify({
+      v: 1,
+      blueprintId: 'missing',
+      dbPath: dbFile,
+      written: [],
+    }),
+  )
+  let registered = false
+  const prefix = registerRoutes({ register: () => { registered = true } }, {}, () => {}, { mode: 'host' })
+  assert.equal(prefix, '/api/memory-nebula')
+  assert.equal(registered, true, '启动恢复不该挡住路由注册')
+  assert.equal(existsSync(journalFile), false, '字段不全的 journal 必须从原位移走，不能堵住下次发布')
+  const nebulaDir = join(process.env.DSH_HOME, 'memory-nebula')
+  const orphans = readdirSync(nebulaDir).filter((name) => name.startsWith('publish-journal.json.orphan-'))
+  assert.equal(orphans.length >= 1, true, '隔离文件要留在 memory-nebula 下，现场可查')
+  for (const name of orphans) rmSync(join(nebulaDir, name), { force: true })
+})
+
+ok('发布 journal：蓝图在回收站时补记历史，不丢发布记录', () => {
+  const w = makeWorkspace('ws-journal-trashed')
+  const file = join(w, '.dsh-meow', 'memory.db')
+  const tid = blueprint.createBlueprint({ title: '回收站 journal', project: 'journal', workspace: w }).blueprint.id
+  blueprint.upsertNode(tid, { title: '回收站节点', content: '发布后进回收站。', level: 'fact', project: 'journal' })
+  blueprint.publishBlueprint(tid, { expectedRevision: blueprint.previewPublish(tid).revision })
+  const target = new DatabaseSync(file, { readOnly: true })
+  const factId = String(target.prepare('SELECT id FROM fact LIMIT 1').get().id)
+  target.close()
+  blueprint.deleteBlueprint(tid)
+
+  const journalFile = join(process.env.DSH_HOME, 'memory-nebula', 'publish-journal.json')
+  writeFileSync(
+    journalFile,
+    JSON.stringify({
+      v: 1,
+      phase: 'target-committed',
+      publishId: 'pub_probe_trashed',
+      blueprintId: tid,
+      dbPath: file,
+      ts: Date.now() + 1000,
+      written: [{ nodeId: 'probe-node', memoryId: factId, level: 'fact' }],
+      edges: [],
+    }),
+  )
+  const out = blueprint.recoverPublishJournal()
+  assert.equal(out.recovered, true, '回收站里的蓝图仍应补记发布历史')
+  assert.equal(existsSync(journalFile), false, '补记成功后 journal 必须清掉')
+  assert.equal(blueprint.listPublishes(tid).publishes[0].id, 'pub_probe_trashed', '新发布记录要排在历史最前')
+  blueprint.restoreBlueprintFromTrash(tid)
+  assert.equal(blueprint.getBlueprint(tid).blueprint.status, 'published', '恢复后状态应为已发布')
+  blueprint.deleteBlueprint(tid)
+  blueprint.purgeBlueprint(tid)
+})
+
+ok('发布 journal：蓝图已永久删除时隔离 journal，后续发布不被堵住', () => {
+  const w = makeWorkspace('ws-journal-purged')
+  const file = join(w, '.dsh-meow', 'memory.db')
+  const pid = blueprint.createBlueprint({ title: '永久删除 journal', project: 'journal', workspace: w }).blueprint.id
+  blueprint.upsertNode(pid, { title: '永久删除节点', content: '发布后永久删除。', level: 'fact', project: 'journal' })
+  blueprint.publishBlueprint(pid, { expectedRevision: blueprint.previewPublish(pid).revision })
+  const target = new DatabaseSync(file, { readOnly: true })
+  const factId = String(target.prepare('SELECT id FROM fact LIMIT 1').get().id)
+  target.close()
+  blueprint.deleteBlueprint(pid)
+  blueprint.purgeBlueprint(pid)
+
+  const journalFile = join(process.env.DSH_HOME, 'memory-nebula', 'publish-journal.json')
+  writeFileSync(
+    journalFile,
+    JSON.stringify({
+      v: 1,
+      phase: 'target-committed',
+      publishId: 'pub_probe_orphan',
+      blueprintId: pid,
+      dbPath: file,
+      ts: Date.now() + 1000,
+      written: [{ nodeId: 'probe-node', memoryId: factId, level: 'fact' }],
+      edges: [],
+    }),
+  )
+  const out = blueprint.recoverPublishJournal()
+  assert.equal(out.quarantined, true, '蓝图物理删除后 journal 只能隔离留证')
+  assert.equal(out.reason, '蓝图已永久删除')
+  assert.equal(existsSync(journalFile), false, '隔离后原 journal 不能继续堵住发布')
+  assert.ok(out.file && existsSync(out.file), 'orphan 文件要留在盘上，现场可查')
+
+  const nid = blueprint.createBlueprint({ title: '隔离后继续发布', project: 'journal', workspace: w }).blueprint.id
+  blueprint.upsertNode(nid, { title: '后续节点', content: '隔离不能影响后续发布。', level: 'fact', project: 'journal' })
+  const next = blueprint.publishBlueprint(nid, { expectedRevision: blueprint.previewPublish(nid).revision })
+  assert.equal(next.ok, true, '隔离掉孤儿 journal 后，后续发布必须能继续')
+  assert.equal(existsSync(out.file), true, '后续发布不能顺手删掉 orphan 证据')
+  if (out.file) rmSync(out.file, { force: true })
+  blueprint.deleteBlueprint(nid)
+  blueprint.purgeBlueprint(nid)
+})
+
+
+await okAsync('发布 journal：另一个进程正在发布时，恢复必须等锁再读，不能删别人的 ready journal', async () => {
+  const journalFile = join(process.env.DSH_HOME, 'memory-nebula', 'publish-journal.json')
+  writeFileSync(
+    journalFile,
+    JSON.stringify({
+      v: 1,
+      phase: 'ready',
+      publishId: 'pub_probe_live',
+      blueprintId: 'missing',
+      dbPath: dbFile,
+      written: [{ level: 'fact', memoryId: 'not-committed-yet' }],
+      edges: [],
+    }),
+  )
+  const worker = join(tmp, 'recover-worker.mjs')
+  writeFileSync(
+    worker,
+    `import { recoverPublishJournal } from ${JSON.stringify(pathToFileURL(at('vendor', 'dsh-memory-nebula', 'lib', 'host', 'blueprint.js')).href)}
+try {
+  console.log(JSON.stringify(recoverPublishJournal()))
+} catch (err) {
+  console.log(JSON.stringify({ ok: false, status: err?.status, code: err?.code, message: String(err?.message || err) }))
+  process.exit(2)
+}
+`,
+  )
+
+  const lock = new DatabaseSync(join(process.env.DSH_HOME, 'memory-nebula', 'nebula.db'))
+  lock.exec('PRAGMA busy_timeout = 5000')
+  lock.exec('BEGIN IMMEDIATE')
+  const child = spawn(process.execPath, [worker], {
+    cwd: process.cwd(),
+    env: { ...process.env },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let stdout = ''
+  let stderr = ''
+  child.stdout.on('data', (d) => (stdout += d))
+  child.stderr.on('data', (d) => (stderr += d))
+  const exited = new Promise((resolve) => child.on('exit', (code) => resolve(code)))
+  await new Promise((resolve) => setTimeout(resolve, 350))
+  const early = child.exitCode !== null
+  lock.exec('COMMIT')
+  lock.close()
+  const code = await exited
+  assert.equal(early, false, 'sidecar 锁还没放，恢复进程不能提前结束：' + stdout + stderr)
+  assert.equal(code, 0, '放锁后恢复应当正常结束：' + stdout + stderr)
+  assert.equal(existsSync(journalFile), false, '目标库没有这次写入，恢复后应清掉 ready journal')
+})
+
+await okAsync('发布闸门：另一个进程占着 sidecar 写锁时，发布必须等锁而不是抢跑', async () => {
+  const w = makeWorkspace('ws-publish-lock')
+  const file = join(w, '.dsh-meow', 'memory.db')
+  const lid = blueprint.createBlueprint({ title: '锁样例', project: 'lock', workspace: w }).blueprint.id
+  blueprint.upsertNode(lid, { title: '锁节点', content: '锁正文。', level: 'fact', project: 'lock' })
+  const preview = blueprint.previewPublish(lid)
+  const worker = join(tmp, 'publish-worker.mjs')
+  writeFileSync(
+    worker,
+    `import { publishBlueprint } from ${JSON.stringify(pathToFileURL(at('vendor', 'dsh-memory-nebula', 'lib', 'host', 'blueprint.js')).href)}
+const [id, revision] = process.argv.slice(2)
+try {
+  const out = publishBlueprint(id, { expectedRevision: revision })
+  console.log(JSON.stringify({ ok: true, created: out.created }))
+} catch (err) {
+  console.log(JSON.stringify({ ok: false, status: err?.status, code: err?.code, message: String(err?.message || err) }))
+  process.exit(2)
+}
+`,
+  )
+
+  const lock = new DatabaseSync(join(process.env.DSH_HOME, 'memory-nebula', 'nebula.db'))
+  lock.exec('PRAGMA busy_timeout = 5000')
+  lock.exec('BEGIN IMMEDIATE')
+  const child = spawn(process.execPath, [worker, lid, preview.revision], {
+    cwd: process.cwd(),
+    env: { ...process.env },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let stdout = ''
+  let stderr = ''
+  child.stdout.on('data', (d) => (stdout += d))
+  child.stderr.on('data', (d) => (stderr += d))
+  const exited = new Promise((resolve) => child.on('exit', (code) => resolve(code)))
+  await new Promise((resolve) => setTimeout(resolve, 350))
+  const early = child.exitCode !== null
+  lock.exec('COMMIT')
+  lock.close()
+  const code = await exited
+  assert.equal(early, false, '锁还没放，发布进程不能提前结束：' + stdout + stderr)
+  assert.equal(code, 0, '放锁后发布应当成功：' + stdout + stderr)
+  assert.match(stdout, /"ok":true/)
+
+  const check = new DatabaseSync(file, { readOnly: true })
+  try {
+    assert.equal(check.prepare('SELECT COUNT(*) AS n FROM fact').get().n, 1, '并发发布只能建一条记忆')
+  } finally {
+    check.close()
+  }
+  blueprint.deleteBlueprint(lid)
+})
+
 ok('同层上移/下移：整层重排，越界只提示', () => {
   const fresh = blueprint.createBlueprint({ title: '排序样例', workspace: ws }).blueprint.id
   blueprint.upsertNode(fresh, { title: 'A', content: 'a', level: 'fact' })
@@ -501,6 +1137,357 @@ ok('发布回滚：正文回到发布前，发布后改过的跳过，新建的�
   assert.equal(read().status, 'active', '重新发布应当把归档行激活')
   assert.equal(read().content, '第二版正文。', '草稿正文仍是第二版')
   blueprint.deleteBlueprint(rid)
+})
+
+ok('发布回滚：同一毫秒内的外部改动也要跳过', () => {
+  const w = makeWorkspace('ws-rollback-same-ms')
+  const file = join(w, '.dsh-meow', 'memory.db')
+  const rid = blueprint.createBlueprint({ title: '同毫秒回滚', project: 'demo', workspace: w }).blueprint.id
+  const node = blueprint.upsertNode(rid, { title: '同毫秒事实', content: '第一版。', level: 'fact', project: 'demo' }).nodes[0]
+  blueprint.publishBlueprint(rid)
+  const mem = blueprint.getBlueprint(rid).nodes[0].memoryId
+  blueprint.upsertNode(rid, { id: node.id, content: '第二版。' })
+  const p2 = blueprint.publishBlueprint(rid)
+  const pub = blueprint.listPublishes(rid).publishes.find((x) => x.id === p2.publishId)
+  const read = () => {
+    const db = new DatabaseSync(file, { readOnly: true })
+    try {
+      return db.prepare('SELECT content, status, updated_at FROM fact WHERE id = ?').get(mem)
+    } finally {
+      db.close()
+    }
+  }
+
+  // 外部改动把 updated_at 写成了与 published_at 完全相同的毫秒：只看 > 会误判成“没人动过”。
+  const db = new DatabaseSync(file)
+  try {
+    db.prepare('UPDATE fact SET content = ?, updated_at = ? WHERE id = ?').run('同毫秒改过。', pub.publishedAt, mem)
+  } finally {
+    db.close()
+  }
+  const skipped = blueprint.rollbackPublish(rid, p2.publishId)
+  assert.equal(skipped.skipped, 1, '同一毫秒的外部改动也必须跳过')
+  assert.equal(read().content, '同毫秒改过。', '跳过时正文保持外部改动')
+
+  // 把内容拨回发布后的快照、时间仍停在同一毫秒：这时才是没人动过，可以恢复。
+  const reset = new DatabaseSync(file)
+  try {
+    reset.prepare('UPDATE fact SET content = ?, updated_at = ? WHERE id = ?').run('第二版。', pub.publishedAt, mem)
+  } finally {
+    reset.close()
+  }
+  const restored = blueprint.rollbackPublish(rid, p2.publishId)
+  assert.equal(restored.restoredRows, 1, '快照未变时仍应恢复')
+  assert.equal(read().content, '第一版。', '正文应当回到第二次发布前')
+  blueprint.deleteBlueprint(rid)
+})
+
+ok('回收站：删除只打标记，恢复节点完整，永久删除才清掉', () => {
+  const sidecar = join(process.env.DSH_HOME, 'memory-nebula', 'nebula.db')
+  const tid = blueprint.createBlueprint({ title: '回收站样例', project: 'demo', workspace: ws }).blueprint.id
+  const root = blueprint.upsertNode(tid, { title: '根', content: '根正文。', level: 'fact', project: 'demo' }).nodes[0]
+  blueprint.upsertNode(tid, { parentId: root.id, title: '子', content: '子正文。', level: 'fact', project: 'demo' })
+  const nodesBefore = count(sidecar, 'blueprint_nodes')
+
+  const deleted = blueprint.deleteBlueprint(tid)
+  assert.equal(deleted.trashed, true, '删除应当返回回收站标记')
+  assert.equal(deleted.id, tid)
+  assert.ok(deleted.deletedAt > 0, '应当记录删除时间')
+  assert.ok(!blueprint.listBlueprints().some((b) => b.id === tid), '回收站里的蓝图不能出现在正常列表')
+  const row = blueprint.listTrash().find((b) => b.id === tid)
+  assert.ok(row, '回收站列表应当包含它')
+  assert.equal(row.nodeCount, 2, '回收站要显示节点数')
+  assert.ok(row.deletedAt > 0)
+  assert.throws(
+    () => blueprint.getBlueprint(tid),
+    (err) => err?.status === 404,
+    '已删除蓝图按 id 读取应当 404',
+  )
+
+  const back = blueprint.restoreBlueprintFromTrash(tid)
+  assert.equal(back.blueprint.id, tid)
+  assert.equal(back.nodes.length, 2, '恢复后两个节点都要回来')
+  assert.ok(back.nodes.some((n) => n.parentId === root.id), '父子边也要回来')
+  assert.ok(blueprint.listBlueprints().some((b) => b.id === tid), '恢复后回到正常列表')
+  assert.ok(!blueprint.listTrash().some((b) => b.id === tid), '恢复后离开回收站')
+
+  assert.throws(
+    () => blueprint.purgeBlueprint(tid),
+    /回收站/,
+    '正常列表里的蓝图不能被永久删除',
+  )
+  blueprint.deleteBlueprint(tid)
+  assert.equal(count(sidecar, 'blueprint_nodes'), nodesBefore, '软删除本身不能删节点')
+  const purged = blueprint.purgeBlueprint(tid)
+  assert.equal(purged.purged, true)
+  assert.equal(count(sidecar, 'blueprint_nodes'), nodesBefore - 2, '永久删除才清节点')
+  assert.throws(() => blueprint.restoreBlueprintFromTrash(tid), (err) => err?.status === 404)
+})
+
+ok('永久删除清掉发布树边，保留已发布记忆', () => {
+  const w = makeWorkspace('ws-purge-edges')
+  const f = join(w, '.dsh-meow', 'memory.db')
+  const id = blueprint.createBlueprint({ title: '清树边', project: 'demo', workspace: w }).blueprint.id
+  const root = blueprint.upsertNode(id, { title: '根', content: '根正文。', level: 'fact', project: 'demo' }).nodes[0]
+  blueprint.upsertNode(id, { parentId: root.id, title: '子', content: '子正文。', level: 'fact', project: 'demo' })
+  blueprint.publishBlueprint(id)
+  assert.equal(count(f, 'memory_tree'), 2, '发布后应当有两条树边')
+  const factBefore = count(f, 'fact')
+
+  blueprint.deleteBlueprint(id)
+  const purged = blueprint.purgeBlueprint(id)
+  assert.equal(purged.purged, true)
+  assert.equal(count(f, 'memory_tree'), 0, '永久删除应当清掉这张图的树边')
+  assert.equal(count(f, 'fact'), factBefore, '已经发布出去的记忆不能被删')
+  assert.equal(blueprint.publishedTree(w).edges.length, 0, '面板不再返回孤儿树边')
+})
+
+ok('永久删除清掉自定义目录的树边', () => {
+  const w = makeWorkspace('ws-purge-custom', '.dsh-custom')
+  const f = join(w, '.dsh-custom', 'memory.db')
+  const id = blueprint.createBlueprint({ title: '自定义目录', project: 'demo', workspace: w }).blueprint.id
+  const root = blueprint.upsertNode(id, { title: '根', content: '自定义目录正文。', level: 'fact', project: 'demo' }).nodes[0]
+  blueprint.upsertNode(id, { parentId: root.id, title: '子', content: '自定义子正文。', level: 'fact', project: 'demo' })
+  blueprint.publishBlueprint(id, { dirName: '.dsh-custom' })
+  assert.equal(count(f, 'memory_tree'), 2, '自定义目录发布后应当有两条树边')
+  const factBefore = count(f, 'fact')
+
+  blueprint.deleteBlueprint(id)
+  const purged = blueprint.purgeBlueprint(id)
+  assert.equal(purged.edgeCleanup.cleaned.length, 1, '应当从发布明细找到自定义目标库')
+  assert.equal(purged.edgeCleanup.cleaned[0].edges, 2, '应当清掉两条自定义目录树边')
+  assert.equal(count(f, 'memory_tree'), 0, '自定义目录的树边也要清掉')
+  assert.equal(count(f, 'fact'), factBefore, '自定义目录里已发布的记忆不能被删')
+})
+
+ok('永久删除清掉换过目录的每一份树边', () => {
+  const w = makeWorkspace('ws-purge-multi')
+  const a = makeMemoryDb(w, '.dsh-a')
+  const b = makeMemoryDb(w, '.dsh-b')
+  const id = blueprint.createBlueprint({ title: '换目录', project: 'demo', workspace: w }).blueprint.id
+  const root = blueprint.upsertNode(id, { title: '根', content: '换目录正文。', level: 'fact', project: 'demo' }).nodes[0]
+  blueprint.upsertNode(id, { parentId: root.id, title: '子', content: '换目录子正文。', level: 'fact', project: 'demo' })
+
+  blueprint.publishBlueprint(id, { dirName: '.dsh-a' })
+  blueprint.publishBlueprint(id, { dirName: '.dsh-b' })
+  assert.equal(count(a, 'memory_tree'), 2, 'A 目录应当有两条树边')
+  assert.equal(count(b, 'memory_tree'), 2, 'B 目录应当有两条树边')
+  const factsA = count(a, 'fact')
+  const factsB = count(b, 'fact')
+
+  blueprint.deleteBlueprint(id)
+  const purged = blueprint.purgeBlueprint(id)
+  assert.equal(purged.edgeCleanup.cleaned.length, 2, '两个目标库都应当被清边')
+  assert.equal(count(a, 'memory_tree'), 0, 'A 目录树边要清掉')
+  assert.equal(count(b, 'memory_tree'), 0, 'B 目录树边要清掉')
+  assert.equal(count(a, 'fact'), factsA, 'A 目录记忆保留')
+  assert.equal(count(b, 'fact'), factsB, 'B 目录记忆保留')
+})
+
+ok('永久删除不会跟着发布明细跑到工作区外', () => {
+  const w = makeWorkspace('ws-purge-outside')
+  const insideFile = join(w, '.dsh-meow', 'memory.db')
+  const id = blueprint.createBlueprint({ title: '工作区外', project: 'demo', workspace: w }).blueprint.id
+  blueprint.upsertNode(id, { title: '根', content: '工作区内正文。', level: 'fact', project: 'demo' })
+  blueprint.publishBlueprint(id)
+
+  const outsideDir = join(tmp, 'outside-purge')
+  mkdirSync(outsideDir, { recursive: true })
+  const outsideFile = join(outsideDir, 'memory.db')
+  const outside = new DatabaseSync(outsideFile)
+  try {
+    outside.exec(`CREATE TABLE memory_tree (
+      child_id TEXT NOT NULL,
+      parent_id TEXT NOT NULL DEFAULT '',
+      blueprint_id TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (child_id, parent_id, blueprint_id)
+    )`)
+    outside
+      .prepare('INSERT INTO memory_tree (child_id, parent_id, blueprint_id, created_at) VALUES (?, ?, ?, ?)')
+      .run('outside-child', '', id, Date.now())
+  } finally {
+    outside.close()
+  }
+
+  const pub = blueprint.listPublishes(id).publishes[0]
+  const side = openStore()
+  side
+    .prepare('UPDATE blueprint_publishes SET detail = ? WHERE id = ?')
+    .run(JSON.stringify({ written: [], backup: { dbPath: outsideFile, edges: [], rows: [] } }), pub.id)
+
+  blueprint.deleteBlueprint(id)
+  const purged = blueprint.purgeBlueprint(id)
+  assert.equal(purged.purged, true)
+  assert.equal(count(outsideFile, 'memory_tree'), 1, '工作区外的库不能被碰')
+  assert.equal(count(insideFile, 'memory_tree'), 0, '默认目录的树边仍要清掉')
+})
+
+ok('回滚不会跟着快照明细跑到工作区外', () => {
+  const w = makeWorkspace('ws-rollback-outside')
+  const id = blueprint.createBlueprint({ title: '回滚越界', project: 'demo', workspace: w }).blueprint.id
+  blueprint.upsertNode(id, { title: '根', content: '工作区内正文。', level: 'fact', project: 'demo' })
+  const published = blueprint.publishBlueprint(id)
+
+  const outsideDir = join(tmp, 'outside-rollback')
+  mkdirSync(outsideDir, { recursive: true })
+  const outsideFile = join(outsideDir, 'memory.db')
+  const outside = new DatabaseSync(outsideFile)
+  try {
+    outside.exec(`CREATE TABLE memory_tree (
+      child_id TEXT NOT NULL,
+      parent_id TEXT NOT NULL DEFAULT '',
+      blueprint_id TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (child_id, parent_id, blueprint_id)
+    )`)
+    outside
+      .prepare('INSERT INTO memory_tree (child_id, parent_id, blueprint_id, created_at) VALUES (?, ?, ?, ?)')
+      .run('outside-child', '', id, Date.now())
+  } finally {
+    outside.close()
+  }
+
+  openStore()
+    .prepare('UPDATE blueprint_publishes SET detail = ? WHERE id = ?')
+    .run(JSON.stringify({ written: [], backup: { dbPath: outsideFile, edges: [], rows: [] } }), published.publishId)
+
+  assert.throws(
+    () => blueprint.rollbackPublish(id, published.publishId),
+    (err) => {
+      assert.equal(err.status, 409, '越界回滚应当明确拒绝')
+      assert.match(err.message, /工作区/, '错误里要说清目标库不在当前工作区')
+      return true
+    },
+    '回滚只能写当前工作区的记忆库',
+  )
+  assert.equal(count(outsideFile, 'memory_tree'), 1, '工作区外的树边不能被碰')
+})
+
+ok('目标库被锁时拒绝永久删除，蓝图留在回收站', () => {
+  const w = makeWorkspace('ws-purge-locked')
+  const f = join(w, '.dsh-meow', 'memory.db')
+  const id = blueprint.createBlueprint({ title: '锁住的目标库', project: 'demo', workspace: w }).blueprint.id
+  const root = blueprint.upsertNode(id, { title: '根', content: '锁住正文。', level: 'fact', project: 'demo' }).nodes[0]
+  blueprint.upsertNode(id, { parentId: root.id, title: '子', content: '锁住子正文。', level: 'fact', project: 'demo' })
+  blueprint.publishBlueprint(id)
+  assert.equal(count(f, 'memory_tree'), 2, '发布后应当有两条树边')
+
+  const lock = new DatabaseSync(f)
+  lock.exec('PRAGMA busy_timeout = 0')
+  lock.exec('BEGIN IMMEDIATE')
+  try {
+    blueprint.deleteBlueprint(id)
+    assert.throws(
+      () => blueprint.purgeBlueprint(id),
+      (err) => {
+        assert.equal(err.status, 409)
+        assert.match(err.message, /树边没清掉/)
+        return true
+      },
+      '目标库被锁时必须拒绝永久删除',
+    )
+    const row = openStore().prepare('SELECT deleted_at FROM blueprints WHERE id = ?').get(id)
+    assert.ok(row, '蓝图不能被删掉')
+    assert.ok(Number(row.deleted_at) > 0, '蓝图要留在回收站')
+    assert.equal(count(f, 'memory_tree'), 2, '锁住的库树边仍在，不能被静默丢掉')
+  } finally {
+    lock.exec('ROLLBACK')
+    lock.close()
+  }
+
+  const purged = blueprint.purgeBlueprint(id)
+  assert.equal(purged.purged, true)
+  assert.equal(count(f, 'memory_tree'), 0, '解锁后重试要能清干净')
+})
+
+ok('工作区记忆库路径围栏：dirName 只能是单段目录名，不能跑出工作区', () => {
+  const guardWs = makeWorkspace('ws-guard')
+  const guardFile = join(guardWs, '.dsh-meow', 'memory.db')
+  const guardBp = blueprint.createBlueprint({ title: '路径围栏', project: 'guard', workspace: guardWs }).blueprint.id
+  blueprint.upsertNode(guardBp, { title: '根', content: '围栏正文。', level: 'fact', project: 'guard' })
+  const before = count(guardFile, 'fact')
+  const escaped = join(tmp, 'escape', 'memory.db')
+  const badNames = [
+    '..\\escape',
+    '../escape',
+    'C:\\escape',
+    'nested/memory',
+    'CON',
+    'con.txt',
+    'NUL',
+    'COM1',
+    'LPT9',
+    'CONIN$',
+    'foo.',
+    'foo ',
+    '...',
+    'a\nb',
+  ]
+
+  for (const bad of badNames) {
+    assert.throws(
+      () => blueprint.candidatesInWorkspace(guardWs, 'x', 5, bad),
+      (err) => err?.status === 400,
+      `候选检索必须拒绝 dirName=${bad}`,
+    )
+    assert.throws(
+      () => blueprint.previewPublish(guardBp, { dirName: bad }),
+      (err) => err?.status === 400,
+      `预演必须拒绝 dirName=${bad}`,
+    )
+  }
+
+  assert.throws(
+    () => blueprint.publishBlueprint(guardBp, { dirName: '..\\escape' }),
+    (err) => err?.status === 400,
+    '发布必须拒绝跑出工作区的目录名',
+  )
+  assert.throws(
+    () => blueprint.publishBlueprint(guardBp, { dirName: 'CON' }),
+    (err) => err?.status === 400,
+    '发布必须拒绝 Windows 保留设备名',
+  )
+  assert.equal(count(guardFile, 'fact'), before, '被拒的发布不能往原工作区写行')
+  assert.equal(existsSync(escaped), false, '被拒的发布不能在工作区外建库')
+
+  // 围栏不是把正常目录名也挡住：只是名字里带 con/com 不算保留名。
+  for (const good of ['conifer', 'console', 'com10', 'foo.bar', 'a-b', '.dsh-meow']) {
+    assert.equal(
+      blueprint.candidatesInWorkspace(guardWs, 'x', 5, good).candidates.length,
+      0,
+      `合法目录名必须照常放行：${good}`,
+    )
+  }
+
+  assert.throws(
+    () => blueprint.createFromTemplate({
+      template: 'from-memory',
+      title: '坏目录名',
+      project: 'guard',
+      workspace: guardWs,
+      memoryIds: ['whatever'],
+      dirName: '..\\escape',
+    }),
+    (err) => err?.status === 400,
+    '从记忆库导入必须拒绝坏目录名',
+  )
+  assert.throws(
+    () => blueprint.adoptNode(guardBp, { memoryId: 'whatever', dirName: '..\\escape' }),
+    (err) => err?.status === 400,
+    '收编必须拒绝坏目录名',
+  )
+  assert.throws(
+    () => blueprint.publishedTree(guardWs, '..\\escape'),
+    (err) => err?.status === 400,
+    '树读取必须拒绝坏目录名',
+  )
+
+  // 合法的单段目录名照旧能走通，围栏不是把正常路径也挡住。
+  assert.equal(blueprint.previewPublish(guardBp).canPublish, true)
+  assert.equal(blueprint.candidatesInWorkspace(guardWs, 'x', 5, '.dsh-meow').candidates.length, 0)
+  blueprint.deleteBlueprint(guardBp)
+  blueprint.purgeBlueprint(guardBp)
 })
 
 const { closeStore } = await import(pathToFileURL(at('vendor', 'dsh-memory-nebula', 'lib', 'host', 'store.js')).href)

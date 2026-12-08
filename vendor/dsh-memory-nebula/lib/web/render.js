@@ -42,6 +42,29 @@
     return `rgba(${r},${g},${b},${a})`
   }
 
+  // 项目凹包的底色：同一个项目永远同色，跨项目一眼能分开。
+  // 调色板避开纯红/纯绿，深色底和浅色底都压得住。
+  const HULL_COLORS = ['#6cc8ff', '#7ee0b8', '#ffb26b', '#c9a2ff', '#ff8fb1', '#8fd6c8', '#e0d36b', '#9fb7ff']
+  // 自带哈希：这段在 createStage 外面，不能借用里面的 hashStr。
+  function colorHash(s) {
+    let h = 2166136261
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i)
+      h = Math.imul(h, 16777619)
+    }
+    return h >>> 0
+  }
+  function projectColor(project) {
+    const key = String(project || '未分组')
+    return HULL_COLORS[colorHash(key) % HULL_COLORS.length]
+  }
+  function projectFill(project, a) {
+    return rgba(projectColor(project), a)
+  }
+  function projectStroke(project, a) {
+    return rgba(projectColor(project), a)
+  }
+
   // 光点贴图缓存：同一个层级色只渲染一次发光球，之后靠 drawImage 缩放复用。
   // 900+ 节点每帧各建两个径向渐变太贵，这是缩放卡顿的主因。
   const SPRITE_CACHE = new Map()
@@ -102,7 +125,19 @@
       clusters: [],
       cam: { x: 0, y: 0, k: 1 },
       target: null,
+      // 用户还没自己平移/缩放时，窗口或侧栏变化后自动重新框住全图；
+      // 一旦手动挪过镜头就尊重他的视角，不再抢方向盘。
+      autoFit: true,
       hover: null,
+      hoverHull: null,
+      hoverProject: null,
+      hulls: [],
+      // 手动项目轮廓：key = workspace\0project，points 为 0..1 归一化点。
+      // 只覆盖画布上的形状，不碰节点归属；编辑态单独放在 regionEdit。
+      regions: new Map(),
+      regionEdit: null,
+      regionDrag: null,
+      aggHullKeys: null,
       selected: null,
       highlight: null,
       pathSeq: null,
@@ -224,6 +259,10 @@
     function simulate(ticks, decay) {
       const nodes = state.nodes
       if (!nodes.length) return
+      // 3000+ 的图在 load 时就按簇排好、不跑生长动画；这里同样走粗布局：
+      // 只留弹簧和簇心引力，跳过全量斥力/硬分离。否则 24 个项目簇叠在一起时，
+      // 单帧要扫几十万对邻居，4600 节点会从 6ms 预算掉到 40ms+。
+      const coarse = nodes.length > 3000
       const edges = state.edges
       const clusters = state.clusters
       const cMap = new Map()
@@ -241,35 +280,37 @@
 
       for (let t = 0; t < ticks; t++) {
         const alpha = state.alpha
-        // 1) 斥力（网格）
-        const cell = 110
-        const grid = new Map()
-        for (const n of nodes) {
-          const gx = Math.floor(n.x / cell)
-          const gy = Math.floor(n.y / cell)
-          const key = gx + ',' + gy
-          let bucket = grid.get(key)
-          if (!bucket) grid.set(key, (bucket = []))
-          bucket.push(n)
-        }
-        for (const n of nodes) {
-          const gx = Math.floor(n.x / cell)
-          const gy = Math.floor(n.y / cell)
-          for (let dx = -1; dx <= 1; dx++) {
-            for (let dy = -1; dy <= 1; dy++) {
-              const bucket = grid.get(gx + dx + ',' + (gy + dy))
-              if (!bucket) continue
-              for (const m of bucket) {
-                if (m === n) continue
-                let ddx = n.x - m.x
-                let ddy = n.y - m.y
-                let d2 = ddx * ddx + ddy * ddy
-                if (d2 > 40000 || d2 <= 0.0001) continue
-                const d = Math.sqrt(d2)
-                const rep = (900 * alpha) / d2
-                const f = Math.min(4.2, rep)
-                n.vx += (ddx / d) * f
-                n.vy += (ddy / d) * f
+        // 1) 斥力（网格）；粗布局跳过，见函数头的 3000+ 说明。
+        if (!coarse) {
+          const cell = 110
+          const grid = new Map()
+          for (const n of nodes) {
+            const gx = Math.floor(n.x / cell)
+            const gy = Math.floor(n.y / cell)
+            const key = gx + ',' + gy
+            let bucket = grid.get(key)
+            if (!bucket) grid.set(key, (bucket = []))
+            bucket.push(n)
+          }
+          for (const n of nodes) {
+            const gx = Math.floor(n.x / cell)
+            const gy = Math.floor(n.y / cell)
+            for (let dx = -1; dx <= 1; dx++) {
+              for (let dy = -1; dy <= 1; dy++) {
+                const bucket = grid.get(gx + dx + ',' + (gy + dy))
+                if (!bucket) continue
+                for (const m of bucket) {
+                  if (m === n) continue
+                  let ddx = n.x - m.x
+                  let ddy = n.y - m.y
+                  let d2 = ddx * ddx + ddy * ddy
+                  if (d2 > 40000 || d2 <= 0.0001) continue
+                  const d = Math.sqrt(d2)
+                  const rep = (900 * alpha) / d2
+                  const f = Math.min(4.2, rep)
+                  n.vx += (ddx / d) * f
+                  n.vy += (ddy / d) * f
+                }
               }
             }
           }
@@ -336,50 +377,52 @@
             n.vy = 0
           }
         }
-        // 4) 硬分离：每对节点留一个最小间距，别挤成密密麻麻一坨
-        for (let pass = 0; pass < 2; pass++) {
-          const cell2 = 42
-          const grid2 = new Map()
-          for (const n of nodes) {
-            const gx = Math.floor(n.x / cell2)
-            const gy = Math.floor(n.y / cell2)
-            const key = gx + ',' + gy
-            let bucket = grid2.get(key)
-            if (!bucket) grid2.set(key, (bucket = []))
-            bucket.push(n)
-          }
-          for (const n of nodes) {
-            if (n.pinned) continue
-            const gx = Math.floor(n.x / cell2)
-            const gy = Math.floor(n.y / cell2)
-            for (let dx = -1; dx <= 1; dx++) {
-              for (let dy = -1; dy <= 1; dy++) {
-                const bucket = grid2.get(gx + dx + ',' + (gy + dy))
-                if (!bucket) continue
-                for (const m of bucket) {
-                  if (m === n) continue
-                  let ddx = n.x - m.x
-                  let ddy = n.y - m.y
-                  let d2 = ddx * ddx + ddy * ddy
-                  // 间距由「关系有多紧」决定：铁关系挨着，没关系的才疏开
-                  const pk = n.id < m.id ? n.id + '|' + m.id : m.id + '|' + n.id
-                  const pw = pairW.get(pk)
-                  const minSep = (pw == null ? 52 : 26 + 44 * (1 - pw)) + (n.r || 2) + (m.r || 2)
-                  if (d2 >= minSep * minSep) continue
-                  if (d2 <= 0.0001) {
-                    ddx = Math.random() - 0.5
-                    ddy = Math.random() - 0.5
-                    d2 = ddx * ddx + ddy * ddy || 0.01
-                  }
-                  const d = Math.sqrt(d2)
-                  const push = (minSep - d) * 0.5
-                  const ux = ddx / d
-                  const uy = ddy / d
-                  n.x += ux * push
-                  n.y += uy * push
-                  if (!m.pinned) {
-                    m.x -= ux * push
-                    m.y -= uy * push
+        // 4) 硬分离：每对节点留一个最小间距，别挤成密密麻麻一坨；粗布局同样跳过。
+        if (!coarse) {
+          for (let pass = 0; pass < 2; pass++) {
+            const cell2 = 42
+            const grid2 = new Map()
+            for (const n of nodes) {
+              const gx = Math.floor(n.x / cell2)
+              const gy = Math.floor(n.y / cell2)
+              const key = gx + ',' + gy
+              let bucket = grid2.get(key)
+              if (!bucket) grid2.set(key, (bucket = []))
+              bucket.push(n)
+            }
+            for (const n of nodes) {
+              if (n.pinned) continue
+              const gx = Math.floor(n.x / cell2)
+              const gy = Math.floor(n.y / cell2)
+              for (let dx = -1; dx <= 1; dx++) {
+                for (let dy = -1; dy <= 1; dy++) {
+                  const bucket = grid2.get(gx + dx + ',' + (gy + dy))
+                  if (!bucket) continue
+                  for (const m of bucket) {
+                    if (m === n) continue
+                    let ddx = n.x - m.x
+                    let ddy = n.y - m.y
+                    let d2 = ddx * ddx + ddy * ddy
+                    // 间距由「关系有多紧」决定：铁关系挨着，没关系的才疏开
+                    const pk = n.id < m.id ? n.id + '|' + m.id : m.id + '|' + n.id
+                    const pw = pairW.get(pk)
+                    const minSep = (pw == null ? 52 : 26 + 44 * (1 - pw)) + (n.r || 2) + (m.r || 2)
+                    if (d2 >= minSep * minSep) continue
+                    if (d2 <= 0.0001) {
+                      ddx = Math.random() - 0.5
+                      ddy = Math.random() - 0.5
+                      d2 = ddx * ddx + ddy * ddy || 0.01
+                    }
+                    const d = Math.sqrt(d2)
+                    const push = (minSep - d) * 0.5
+                    const ux = ddx / d
+                    const uy = ddy / d
+                    n.x += ux * push
+                    n.y += uy * push
+                    if (!m.pinned) {
+                      m.x -= ux * push
+                      m.y -= uy * push
+                    }
                   }
                 }
               }
@@ -593,6 +636,7 @@
     }
 
     api.fit = function fit(instant) {
+      state.autoFit = true
       const nodes = api.visibleNodes()
       if (!nodes.length) return
       let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
@@ -627,7 +671,16 @@
 
     /** 给界面留出面板位置。 */
     api.setPadding = function setPadding(p) {
-      state.pad = { left: 0, right: 0, top: 0, bottom: 0, ...(p || {}) }
+      const prev = state.pad
+      const next = { left: 0, right: 0, top: 0, bottom: 0, ...(p || {}) }
+      state.pad = next
+      const changed = !prev || ['left', 'right', 'top', 'bottom'].some((k) => prev[k] !== next[k])
+      // 窄屏/侧栏开合会改变可用区域。用户没动过镜头时重新框一次全图，
+      // 否则 1440 的取景会被原样带到 390，图跑到屏幕外只剩一片空白。
+      if (changed && state.autoFit && state.nodes.length) {
+        api.fit(true)
+        api.redraw()
+      }
     }
 
     /** 拉远时点的聚合光斑：返回那个工作区 id（不是个体节点，所以没点到就退化成 null）。 */
@@ -654,6 +707,104 @@
         clusters: [...agg.entries()].map(([ws, a]) => ({ ws, n: a.n, r: Math.round(a.rad), x: Math.round(a.cx), y: Math.round(a.cy) })),
       }
     }
+
+    /** 凹包当前状态（调试/自动化用）：哪些项目画成了多边形、点数与屏幕包围盒。 */
+    api.hullInfo = function hullInfo() {
+      const k = state.cam.k
+      return {
+        k: Number(k.toFixed(3)),
+        count: state.hulls.length,
+        hover: state.hoverHull || null,
+        hoverProject: state.hoverProject || null,
+        hulls: state.hulls.map((h) => {
+          const xs = h.path.map((p) => (p[0] - state.cam.x) * k + state.w / 2)
+          const ys = h.path.map((p) => (p[1] - state.cam.y) * k + state.h / 2)
+          return {
+            project: h.project,
+            key: h.key,
+            n: h.count,
+            points: h.path.length,
+            manual: !!h.manual,
+            x: Math.round(Math.min(...xs)),
+            y: Math.round(Math.min(...ys)),
+            w: Math.round(Math.max(...xs) - Math.min(...xs)),
+            h: Math.round(Math.max(...ys) - Math.min(...ys)),
+          }
+        }),
+      }
+    }
+
+    /** 屏幕坐标命中哪个凹包（调试/自动化用）；没有命中返回 null。 */
+    api.hullAt = function hullAt(sx, sy) {
+      const h = pickHull(sx, sy)
+      return h ? { project: h.project, key: h.key, n: h.count } : null
+    }
+
+    /** 载入手动轮廓：Map 或普通对象都收，key 是 workspace\0project。 */
+    api.setRegions = function setRegions(regions) {
+      const next = new Map()
+      const src = regions instanceof Map ? regions : Object.entries(regions || {})
+      for (const [key, value] of src) {
+        if (!value || !Array.isArray(value.points) || value.points.length < 3) continue
+        next.set(String(key), { points: value.points.map((p) => ({ x: Number(p.x), y: Number(p.y) })) })
+      }
+      state.regions = next
+      api.redraw()
+    }
+
+    /** 进入轮廓编辑；返回编辑态（归一化点 + 参考包围盒），找不到凹包返回 null。 */
+    api.beginRegionEdit = function beginRegionEdit(key) {
+      const hull = state.hulls.find((h) => String(h.key) === String(key))
+      if (!hull) return null
+      const manual = state.regions.get(String(hull.key))
+      const points = manual && Array.isArray(manual.points) && manual.points.length >= 3
+        ? manual.points.map((p) => ({ x: p.x, y: p.y }))
+        : normalizedFromHull(hull)
+      if (points.length < 3) return null
+      state.regionEdit = {
+        key: String(hull.key),
+        workspace: String(hull.workspace || ''),
+        project: String(hull.project || ''),
+        points,
+        bbox: Object.assign({}, hull.autoBbox || hull.bbox),
+      }
+      state.regionDrag = null
+      state.hoverHull = hull.key
+      api.redraw()
+      emit('regionediting', api.regionEditInfo())
+      return api.regionEditInfo()
+    }
+
+    api.regionEditInfo = function regionEditInfo() {
+      const e = state.regionEdit
+      if (!e) return null
+      return {
+        key: e.key,
+        workspace: e.workspace,
+        project: e.project,
+        points: e.points.map((p) => ({ x: p.x, y: p.y })),
+      }
+    }
+
+    /** 退出编辑；不保存也不复位，只清本地编辑态。 */
+    api.endRegionEdit = function endRegionEdit() {
+      if (!state.regionEdit) return
+      state.regionEdit = null
+      state.regionDrag = null
+      api.redraw()
+      emit('regionediting', null)
+    }
+
+    /** 左栏项目行悬停时，让同一项目的所有凹包一起加亮（不只当前工作区那一块）。 */
+    api.hoverProject = function hoverProject(project) {
+      const next = project == null || project === '' ? null : String(project)
+      if (state.hoverProject === next) return
+      state.hoverProject = next
+      api.redraw()
+    }
+
+    /** 与项目轨共用一套颜色，避免左栏圆点和画布轮廓各说各话。 */
+    api.projectColor = projectColor
 
     /** 下钻一个项目：把镜头推到这一簇的范围（不筛掉别人，保留上下文）。 */    api.focusCluster = function focusCluster(ws) {
       const list = state.nodes.filter((n) => !n.hidden && n.cluster === ws)
@@ -892,6 +1043,7 @@
         state.boxVersion = (state.boxVersion || 0) + 1
       }
       const clusterLabels = []
+      const sel = state.selected
       // LOD：拉远时，屏幕半径过小的簇整团并成一个聚合光斑（旁边写条数），点它可下钻。
       // 判据是"这团在屏幕上有多大"，不是写死的缩放级别——所以和窗口大小、缩放都自洽。
       const agg = new Map()
@@ -902,62 +1054,108 @@
       const visByCluster = new Map()
       for (const n of state.nodes) if (!n.hidden) visByCluster.set(n.cluster, (visByCluster.get(n.cluster) || 0) + 1)
       if (state.mode === 'nebula') {
-        for (const c of state.clusters) {
-          const wb = state.boxes.get(c.id)
-          if (!wb || wb.n < 3) continue
-          const visN = visByCluster.get(c.id) || 0
-          if (!visN) continue
-          // 世界包围盒 → 屏幕（只投 4 个角，恒定的 4 次乘法）
-          let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
-          for (const [wx, wy] of [
-            [wb.minX, wb.minY],
-            [wb.maxX, wb.minY],
-            [wb.minX, wb.maxY],
-            [wb.maxX, wb.maxY],
-          ]) {
-            const sx = (wx - state.cam.x) * state.cam.k + state.w / 2
-            const sy = (wy - state.cam.y) * state.cam.k + state.h / 2
-            if (sx < minX) minX = sx
-            if (sx > maxX) maxX = sx
-            if (sy < minY) minY = sy
-            if (sy > maxY) maxY = sy
+        // 项目凹包：同一 project + workspace 的可见节点包成一块柔和多边形。
+        // 镜头移动不重算 —— buildHulls 的缓存键含 layoutVersion（geoVersion），
+        // 只有节点位置/筛选变了才会失效。
+        const hullLib = window.NebulaHull
+        if (hullLib && typeof hullLib.buildHulls === 'function') {
+          const visNodes = []
+          for (const n of state.nodes) if (!n.hidden) visNodes.push(n)
+          // 复制一层再改：buildHulls 返回的是缓存对象，手动轮廓不能写回缓存，
+          // 否则复位之后下一次构建还会拿到被覆盖过的 path。
+          const hulls = hullLib
+            .buildHulls(visNodes, { cell: 16, pad: 14, version: state.geoVersion || 0 })
+            .map((h) => Object.assign({}, h, { autoPath: h.path, autoBbox: h.bbox }))
+          for (const hull of hulls) {
+            const manual = state.regions.get(String(hull.key))
+            if (!manual || !Array.isArray(manual.points) || manual.points.length < 3) continue
+            const b = hull.bbox
+            hull.path = manual.points.map((p) => [
+              b.x0 + Number(p.x) * (b.x1 - b.x0),
+              b.y0 + Number(p.y) * (b.y1 - b.y0),
+            ])
+            hull.manual = true
           }
-          const cx = (minX + maxX) / 2
-          const cy = (minY + maxY) / 2
-          const rad = Math.max(52, Math.max(maxX - minX, maxY - minY) * 0.66)
-          if (rad < 26) continue
-          if (rad < LOD_MIN_R) {
-            agg.set(c.id, { cx, cy, rad: Math.max(24, rad * 1.15), n: visN, color: c.color || '#6cc8ff', title: c.title })
-            continue
+          state.hulls = hulls
+          const aggKeys = new Set()
+          const clusterOfKey = new Map()
+          for (const n of visNodes) {
+            const key = String(n.ws || '') + '\u0000' + String(n.project || '')
+            if (!clusterOfKey.has(key) && n.cluster != null) clusterOfKey.set(key, n.cluster)
           }
-          const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad)
-          const col = c.color || '#6cc8ff'
-          g.addColorStop(0, rgba(col, 0.06))
-          g.addColorStop(0.55, rgba(col, 0.024))
-          g.addColorStop(1, rgba(col, 0))
-          ctx.fillStyle = g
-          ctx.beginPath()
-          ctx.arc(cx, cy, rad, 0, 6.2832)
-          ctx.fill()
-          // 早先 k<0.18 就不画簇名，于是「再缩小一点」会把还没并成光斑的大簇名字弄丢；
-          // 真正的门槛应该是「这团还画得出轮廓」（rad≥LOD_MIN_R），不是写死一个缩放级别。
-          if (k > 0.10) {
-            clusterLabels.push({
-              x: cx,
-              y: minY - 14,
-              ax: cx,
-              ay: cy,
-              rad,
-              text: String(c.title || c.id).toUpperCase(),
-              col,
-            })
+          const selNode = sel && state.byId ? state.byId.get(sel) : null
+          const selKey = selNode ? String(selNode.ws || '') + '\u0000' + String(selNode.project || '') : ''
+          const selProject = selNode ? String(selNode.project || '') : ''
+          for (const hull of hulls) {
+            const path = hull.path
+            if (!path || path.length < 3) continue
+            const screen = new Array(path.length * 2)
+            let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
+            for (let i = 0; i < path.length; i++) {
+              const sx = (path[i][0] - state.cam.x) * k + state.w / 2
+              const sy = (path[i][1] - state.cam.y) * k + state.h / 2
+              screen[i * 2] = sx
+              screen[i * 2 + 1] = sy
+              if (sx < minX) minX = sx
+              if (sx > maxX) maxX = sx
+              if (sy < minY) minY = sy
+              if (sy > maxY) maxY = sy
+            }
+            const w = maxX - minX
+            const h = maxY - minY
+            const span = Math.max(w, h)
+            if (span < 18) continue
+            const col = projectColor(hull.project)
+            if (span < LOD_MIN_R) {
+              const clusterId = clusterOfKey.get(hull.key) || 'hull:' + hull.key
+              const rad = Math.max(24, span * 0.58)
+              const old = agg.get(clusterId)
+              agg.set(clusterId, {
+                cx: (minX + maxX) / 2,
+                cy: (minY + maxY) / 2,
+                rad: old ? Math.max(old.rad, rad) : rad,
+                n: (old ? old.n : 0) + hull.count,
+                color: col,
+                title: String(hull.project || '未分组'),
+              })
+              aggKeys.add(hull.key)
+              continue
+            }
+            ctx.beginPath()
+            ctx.moveTo(screen[0], screen[1])
+            for (let i = 1; i < path.length; i++) ctx.lineTo(screen[i * 2], screen[i * 2 + 1])
+            ctx.closePath()
+            const hovered =
+              state.hoverHull === hull.key ||
+              (!!state.hoverProject && String(hull.project) === state.hoverProject)
+            const isSel = selProject ? String(hull.project) === selProject : !!selKey && selKey === hull.key
+            let fillAlpha = 0.065
+            if (selNode) fillAlpha = isSel ? 0.15 : 0.03
+            if (hovered) fillAlpha = Math.max(fillAlpha, 0.19)
+            ctx.fillStyle = projectFill(hull.project, fillAlpha)
+            ctx.fill()
+            ctx.strokeStyle = projectStroke(hull.project, hovered ? 0.72 : isSel ? 0.5 : 0.26)
+            ctx.lineWidth = hovered ? 1.8 : 1.1
+            ctx.stroke()
+            if (k > 0.10) {
+              clusterLabels.push({
+                fixed: true,
+                x: minX + 8,
+                y: minY + 16,
+                text: String(hull.project || '未分组').toUpperCase() + ' · ' + hull.count,
+                col,
+              })
+            }
           }
+          state.aggHullKeys = aggKeys
+        } else {
+          state.hulls = []
+          state.aggHullKeys = null
         }
       }
 
       const hl = state.highlight
       const hset = state.highlightSet
-      const sel = state.selected
 
       // 连边：按「颜色 + 透明度档」归并成少量路径，一次 stroke 一批
       // （原来是每条边一个 beginPath/stroke，3000+ 边时光栅化开销全在这上面）
@@ -1035,7 +1233,12 @@
           const rMin = ra < rb ? ra : rb
           if (rMin < 0.85) continue
           // LOD：两端都被聚合成光斑时，这条边没有个体可连，跳过
-          if (agg.size && agg.has(a.cluster) && agg.has(b.cluster)) continue
+          const aggHulls = state.aggHullKeys
+          if (aggHulls && aggHulls.size) {
+            const ak = String(a.ws || '') + '\u0000' + String(a.project || '')
+            const bk = String(b.ws || '') + '\u0000' + String(b.project || '')
+            if (aggHulls.has(ak) && aggHulls.has(bk)) continue
+          }
           const [ax, ay] = toScreen(a.x, a.y)
           const [bx, by] = toScreen(b.x, b.y)
           if (ax < -200 || ay < -200 || bx < -200 || by < -200) continue
@@ -1269,6 +1472,24 @@
         const fs = Math.min(15, 10 + 3 * k)
         ctx.save()
         ctx.font = `500 ${fs}px Inter, "PingFang SC", "Microsoft YaHei", sans-serif`
+        if (label.fixed) {
+          // 凹包标签钉在 bbox 左上角，不再从中心往外推：项目多了以后推线会打架。
+          ctx.textAlign = 'left'
+          ctx.textBaseline = 'middle'
+          const tw = ctx.measureText(label.text).width
+          const lx = Math.min(Math.max(label.x, 12), state.w - tw - 26)
+          const ly = Math.min(Math.max(label.y, 58), state.h - 26)
+          const light = document.documentElement.dataset.theme === 'light'
+          ctx.fillStyle = light ? 'rgba(244,241,234,0.78)' : 'rgba(4,6,12,0.62)'
+          ctx.beginPath()
+          ctx.roundRect(lx - 8, ly - 10, tw + 18, 20, 6)
+          ctx.fill()
+          if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '1px'
+          ctx.fillStyle = rgba(label.col, 0.9)
+          ctx.fillText(label.text, lx + 1, ly + 1)
+          ctx.restore()
+          continue
+        }
         ctx.textAlign = 'center'
         const w = ctx.measureText(label.text).width
         let dx = label.ax - midX
@@ -1421,6 +1642,9 @@
         ctx.fill()
       }
 
+      // 轮廓编辑手柄最后画：必须压在节点、边、标签之上。
+      drawRegionEdit()
+
       // 正在被「点亮」的节点呼吸圈
       for (const id of state.pulseNodes || []) {
         const n = state.byId.get(id)
@@ -1478,6 +1702,50 @@
       const t0 = performance.now()
       draw()
       return performance.now() - t0
+    }
+    /** 性能验收：分开量布局、整帧、节点标签，避免「总耗时过了但不知道哪段慢」。 */
+    api.bench = (opts) => {
+      const rounds = Math.max(8, Math.min(120, (opts && opts.rounds) || 30))
+      if (!state.nodes.length) return null
+      const num = (v) => Math.round(v * 100) / 100
+      const pct = (arr, p) => {
+        const a = arr.slice().sort((x, y) => x - y)
+        return a[Math.min(a.length - 1, Math.floor(a.length * p))]
+      }
+      const median = (arr) => pct(arr, 0.5)
+      // 布局：按真实生长动画的衰减节奏逐帧量，不拿第一帧的最坏值冒充平均。
+      state.alpha = 1
+      const layout = []
+      for (let i = 0; i < rounds; i++) {
+        const t0 = performance.now()
+        simulate(1, 0.985)
+        layout.push(performance.now() - t0)
+      }
+      api.fit(true)
+      // 预热，避免第一帧的 JIT/贴图缓存把均值抬高
+      for (let i = 0; i < 3; i++) api.drawNow()
+      const draw = []
+      for (let i = 0; i < rounds; i++) draw.push(api.drawNow())
+      // 标签成本 = 同一批节点「开标签」与「关标签」的整帧差；只差节点标签这一层。
+      const hadLabels = state.labels
+      state.labels = false
+      for (let i = 0; i < 3; i++) api.drawNow()
+      const noLabel = []
+      for (let i = 0; i < rounds; i++) noLabel.push(api.drawNow())
+      state.labels = hadLabels
+      api.fit(true)
+      api.redraw()
+      return {
+        nodes: state.nodes.length,
+        edges: state.edges.length,
+        rounds,
+        layoutMs: num(median(layout)),
+        layoutP95: num(pct(layout, 0.95)),
+        drawMs: num(median(draw)),
+        drawP95: num(pct(draw, 0.95)),
+        nodeLabelMs: num(Math.max(0, median(draw) - median(noLabel))),
+        totalP95: num(pct(draw, 0.95)),
+      }
     }
     // 调试用：看一眼内部状态（NaN 排查 + 「边到底去哪了」三段闸门）
     api.debugState = () => {
@@ -1768,9 +2036,133 @@
       return best
     }
 
-    // 双击空白 = 回全视图（双击节点＝聚焦它，别抢）
+    /** 自动凹包 → 归一化手柄：抽稀到最多 16 个点，够编辑又不至于满屏圆点。 */
+    function normalizedFromHull(hull) {
+      const b = hull.autoBbox || hull.bbox
+      const w = Math.max(1e-6, b.x1 - b.x0)
+      const h = Math.max(1e-6, b.y1 - b.y0)
+      const src = (hull.autoPath || hull.path || []).slice(0, -1)
+      const step = Math.max(1, Math.ceil(src.length / 16))
+      const out = []
+      for (let i = 0; i < src.length; i += step) {
+        out.push({
+          x: Math.min(1, Math.max(0, (src[i][0] - b.x0) / w)),
+          y: Math.min(1, Math.max(0, (src[i][1] - b.y0) / h)),
+        })
+      }
+      return out
+    }
+
+    function editWorldPoint(p, b) {
+      return [b.x0 + p.x * (b.x1 - b.x0), b.y0 + p.y * (b.y1 - b.y0)]
+    }
+
+    function regionVertexAt(sx, sy) {
+      const e = state.regionEdit
+      if (!e) return -1
+      for (let i = 0; i < e.points.length; i++) {
+        const [wx, wy] = editWorldPoint(e.points[i], e.bbox)
+        const [px, py] = toScreen(wx, wy)
+        if (Math.hypot(px - sx, py - sy) <= 12) return i
+      }
+      return -1
+    }
+
+    /** 双击边：找回最近的一条边，并把点击位置插成新顶点。 */
+    function regionEdgeAt(sx, sy) {
+      const e = state.regionEdit
+      if (!e) return -1
+      let best = -1
+      let bestD = 14
+      for (let i = 0; i < e.points.length; i++) {
+        const a = e.points[i]
+        const b = e.points[(i + 1) % e.points.length]
+        const [ax, ay] = toScreen(...editWorldPoint(a, e.bbox))
+        const [bx, by] = toScreen(...editWorldPoint(b, e.bbox))
+        const dx = bx - ax
+        const dy = by - ay
+        const len = dx * dx + dy * dy || 1
+        const t = Math.min(1, Math.max(0, ((sx - ax) * dx + (sy - ay) * dy) / len))
+        const d = Math.hypot(sx - (ax + dx * t), sy - (ay + dy * t))
+        if (d < bestD) {
+          bestD = d
+          best = i
+        }
+      }
+      return best
+    }
+
+    function editPointFromScreen(sx, sy) {
+      const e = state.regionEdit
+      const [wx, wy] = toWorld(sx, sy)
+      return {
+        x: Math.min(1, Math.max(0, (wx - e.bbox.x0) / Math.max(1e-6, e.bbox.x1 - e.bbox.x0))),
+        y: Math.min(1, Math.max(0, (wy - e.bbox.y0) / Math.max(1e-6, e.bbox.y1 - e.bbox.y0))),
+      }
+    }
+
+    /** 编辑手柄画在最上层：虚线轮廓 + 实心顶点，避免被节点/边盖住。 */
+    function drawRegionEdit() {
+      const e = state.regionEdit
+      if (!e) return
+      const screen = e.points.map((p) => toScreen(...editWorldPoint(p, e.bbox)))
+      ctx.save()
+      ctx.beginPath()
+      ctx.moveTo(screen[0][0], screen[0][1])
+      for (let i = 1; i < screen.length; i++) ctx.lineTo(screen[i][0], screen[i][1])
+      ctx.closePath()
+      ctx.fillStyle = 'rgba(118, 232, 255, 0.07)'
+      ctx.fill()
+      ctx.setLineDash([6, 5])
+      ctx.strokeStyle = 'rgba(118, 232, 255, 0.95)'
+      ctx.lineWidth = 1.6
+      ctx.stroke()
+      ctx.setLineDash([])
+      for (const [x, y] of screen) {
+        ctx.beginPath()
+        ctx.arc(x, y, 6, 0, 6.2832)
+        ctx.fillStyle = '#07131f'
+        ctx.fill()
+        ctx.lineWidth = 2
+        ctx.strokeStyle = 'rgba(150, 240, 255, 1)'
+        ctx.stroke()
+      }
+      ctx.restore()
+    }
+
+    /** 凹包 hover：屏幕坐标直接对多边形做射线判定，命中就描边加亮。 */
+    function pickHull(sx, sy) {
+      const hulls = state.hulls || []
+      const k = state.cam.k
+      for (let i = hulls.length - 1; i >= 0; i--) {
+        const path = hulls[i].path
+        if (!path || path.length < 3) continue
+        let inside = false
+        for (let a = 0, b = path.length - 1; a < path.length; b = a++) {
+          const ax = (path[a][0] - state.cam.x) * k + state.w / 2
+          const ay = (path[a][1] - state.cam.y) * k + state.h / 2
+          const bx = (path[b][0] - state.cam.x) * k + state.w / 2
+          const by = (path[b][1] - state.cam.y) * k + state.h / 2
+          if (ay > sy !== by > sy && sx < ((bx - ax) * (sy - ay)) / (by - ay || 1e-12) + ax) inside = !inside
+        }
+        if (inside) return hulls[i]
+      }
+      return null
+    }
+
+    // 双击空白 = 回全视图（双击节点＝聚焦它，别抢）；编辑态双击边＝加顶点。
     canvas.addEventListener('dblclick', (ev) => {
-      if (pick(ev.offsetX, ev.offsetY)) return
+      const [sx, sy] = pos(ev)
+      if (state.regionEdit) {
+        const edge = regionEdgeAt(sx, sy)
+        if (edge >= 0 && state.regionEdit.points.length < 64) {
+          state.regionEdit.points.splice(edge + 1, 0, editPointFromScreen(sx, sy))
+          api.redraw()
+          emit('regionedit', api.regionEditInfo())
+        }
+        return
+      }
+      if (pick(sx, sy)) return
       api.fit()
     })
 
@@ -1780,6 +2172,17 @@
       const panOnly = ev.button !== 0
       if (panOnly) ev.preventDefault()
       canvas.setPointerCapture(ev.pointerId)
+      if (state.regionEdit && ev.button === 0) {
+        const vi = regionVertexAt(sx, sy)
+        if (vi >= 0) {
+          state.regionDrag = { index: vi, moved: false }
+          return
+        }
+        // 编辑态里空白只负责平移；不选节点、不触发项目筛选。
+        state.drag = { type: 'pan', sx, sy, camX: state.cam.x, camY: state.cam.y, button: ev.button }
+        canvas.classList.add('dragging')
+        return
+      }
       const n = panOnly ? null : pick(sx, sy)
       if (n) {
         state.drag = { type: 'node', node: n, sx, sy, button: ev.button, moved: false }
@@ -1791,18 +2194,39 @@
     })
 
     canvas.addEventListener('auxclick', (ev) => { if (ev.button === 1) ev.preventDefault() })
-    canvas.addEventListener('contextmenu', (ev) => ev.preventDefault())
+    canvas.addEventListener('contextmenu', (ev) => {
+      ev.preventDefault()
+      if (!state.regionEdit) return
+      const [sx, sy] = pos(ev)
+      const vi = regionVertexAt(sx, sy)
+      // 多边形至少 3 个顶点，删到 2 个就画不成面了。
+      if (vi < 0 || state.regionEdit.points.length <= 3) return
+      state.regionEdit.points.splice(vi, 1)
+      api.redraw()
+      emit('regionedit', api.regionEditInfo())
+    })
 
     canvas.addEventListener('pointermove', (ev) => {
       const [sx, sy] = pos(ev)
       state.pointer.x = sx
       state.pointer.y = sy
+      if (state.regionDrag && state.regionEdit) {
+        const p = editPointFromScreen(sx, sy)
+        state.regionEdit.points[state.regionDrag.index] = p
+        state.regionDrag.moved = true
+        api.redraw()
+        emit('regionedit', api.regionEditInfo())
+        return
+      }
       if (state.drag) {
         if (state.drag.type === 'pan') {
           state.cam.x = state.drag.camX - (sx - state.drag.sx) / state.cam.k
           state.cam.y = state.drag.camY - (sy - state.drag.sy) / state.cam.k
           state.target = null
-          if (!state.drag.moved && Math.hypot(sx - state.drag.sx, sy - state.drag.sy) > 4) state.drag.moved = true
+          if (!state.drag.moved && Math.hypot(sx - state.drag.sx, sy - state.drag.sy) > 4) {
+            state.drag.moved = true
+            state.autoFit = false
+          }
         } else {
           const [wx, wy] = toWorld(sx, sy)
           const n = state.drag.node
@@ -1819,11 +2243,18 @@
         return
       }
       const n = pick(sx, sy)
-      canvas.classList.toggle('pointing', !!n)
+      const hull = n ? null : pickHull(sx, sy)
+      canvas.classList.toggle('pointing', !!(n || hull))
       if ((n && n.id) !== state.hover) {
         state.hover = n ? n.id : null
         api.highlight(state.hover)
         emit('hover', n ? { id: n.id, x: sx, y: sy } : null)
+      }
+      const hullKey = hull ? hull.key : null
+      if (hullKey !== state.hoverHull) {
+        state.hoverHull = hullKey
+        api.redraw()
+        emit('hullhover', hull ? { key: hull.key, workspace: hull.workspace, project: hull.project, count: hull.count, manual: !!hull.manual, x: sx, y: sy } : null)
       }
     })
 
@@ -1841,7 +2272,15 @@
       const drag = state.drag
       const [sx, sy] = pos(ev)
       const moved = drag && (drag.moved || Math.hypot(sx - drag.sx, sy - drag.sy) > 4)
+      const editing = !!state.regionEdit
       endDrag(ev)
+      if (state.regionDrag) {
+        state.regionDrag = null
+        if (editing) emit('regionedit', api.regionEditInfo())
+        return
+      }
+      // 编辑轮廓时，点画布只平移/拖手柄，不选节点、不筛项目。
+      if (editing) return
       // 只有「左键 + 没拖动」才算一次点选
       if (!drag || drag.button !== 0 || moved) return
       // 拉远到「光斑」这一档时，人在光斑上点的意思几乎总是「进去看看」，
@@ -1869,12 +2308,23 @@
           emit('lod', ws)
           return
         }
+        const hull = pickHull(sx, sy)
+        if (hull) {
+          api.select(null)
+          emit('select', null)
+          emit('hullselect', { project: hull.project, key: hull.key, count: hull.count })
+          return
+        }
         api.select(null)
         emit('select', null)
       }
     })
     canvas.addEventListener('pointerleave', () => {
-      if (!state.drag) api.highlight(null)
+      if (state.drag) return
+      const hadHull = !!state.hoverHull
+      state.hoverHull = null
+      api.highlight(null)
+      if (hadHull) api.redraw()
     })
 
     canvas.addEventListener(
@@ -1890,6 +2340,7 @@
         state.cam.x = wx - (sx - state.w / 2) / k
         state.cam.y = wy - (sy - state.h / 2) / k
         state.target = null
+        state.autoFit = false
         api.redraw()
       },
       { passive: false },

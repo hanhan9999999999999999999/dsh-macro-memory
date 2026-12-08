@@ -2,24 +2,14 @@
 <html lang="zh-CN" data-theme="dark">
 <head>
 <meta charset="utf-8" />
-<!-- 首帧定主题：这段必须排在样式表之前同步执行，否则浅色档会先闪一帧深色。
-     它只做一件事——把 data-theme 落到 <html> 上；存储值不认识就当没存过，
-     让下面的默认值（dark）接管。try 是为了无痕模式下 localStorage 直接抛异常。 -->
-<script>
-(function () {
-  try {
-    var v = localStorage.getItem('nebula.theme')
-    if (v === 'light' || v === 'dark') document.documentElement.setAttribute('data-theme', v)
-    else if (v === 'auto') document.documentElement.setAttribute('data-theme',
-      window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
-  } catch (_) { /* 存不了就不记，主题退回默认 */ }
-})()
-</script>
+<!-- 首帧定主题：theme.js 必须排在样式表之前同步执行，否则浅色档会先闪一帧深色。 -->
+<script src="theme.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>宏记忆 · 星图</title>
 <meta name="theme-color" content="#080A0F" />
 <meta name="description" content="把散落在各个工作区的记忆抽出来，算成一张带证据的关联星云：看得见、走得通、能带走。" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23070b14'/%3E%3Cg fill='%236ce0ff'%3E%3Ccircle cx='16' cy='15' r='3.2'/%3E%3Ccircle cx='9' cy='11' r='1.6' opacity='.8'/%3E%3Ccircle cx='23' cy='10' r='1.4' opacity='.7'/%3E%3Ccircle cx='21' cy='21' r='1.8' opacity='.75'/%3E%3Ccircle cx='11' cy='22' r='1.3' opacity='.6'/%3E%3C/g%3E%3Cg stroke='%236ce0ff' stroke-opacity='.45' stroke-width='.9'%3E%3Cpath d='M9 11 16 15M23 10 16 15M21 21 16 15M11 22 16 15'/%3E%3C/g%3E%3C/svg%3E" />
+<link rel="stylesheet" href="tokens.css" />
 <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -49,6 +39,16 @@
   <div id="demobar" hidden role="status">
     <span id="demo-text"></span>
     <button id="demo-exit" type="button" data-zh="退出示例">退出示例</button>
+  </div>
+
+  <!-- 手动项目轮廓：悬停多边形浮现入口；编辑时用底部操作条保存/复位/取消。 -->
+  <button id="hullEditBtn" class="btn hull-edit-btn" type="button" hidden data-zh="编辑轮廓">编辑轮廓</button>
+  <div id="hullEditBar" role="group" aria-label="轮廓编辑" hidden>
+    <span id="hullEditLabel" class="he-label"></span>
+    <span class="he-hint" data-zh="拖顶点移动 · 双击边加点 · 右键顶点删点">拖顶点移动 · 双击边加点 · 右键顶点删点</span>
+    <button id="hullEditSave" class="btn primary" type="button" data-zh="保存">保存</button>
+    <button id="hullEditReset" class="btn ghost" type="button" data-zh="复位">复位</button>
+    <button id="hullEditCancel" class="btn ghost" type="button" data-zh="取消">取消</button>
   </div>
 
   <div class="hud" id="topbar">
@@ -101,8 +101,9 @@
   <div id="readerr" role="status" aria-live="polite" hidden></div>
 
   <div id="leftcol">
-    <!-- 左栏读法（自上而下）：关于你 → 项目 → 筛选 → 三维视图 → 记忆概览。
-         把人最想点开的两件事放在第一屏；「记忆概览」是环境自检，沉到底部可折叠。 -->
+    <!-- 左栏读法（自上而下）：项目 → 关于你 → 筛选 → 三维视图 → 记忆概览。
+         项目轨是「我在做什么」的入口，必须先于筛选出现；点一行即筛，不另开抽屉。 -->
+    <div class="hud" id="projectRail" tabindex="0" role="region" aria-label="项目筛选"></div>
     <div class="hud" id="filters" tabindex="0" role="region" aria-label="筛选"></div>
     <div class="hud" id="sources" tabindex="0" role="region" aria-label="记忆来源"><div class="f-title"><span data-zh="记忆概览">记忆概览</span><i class="f-any" id="src-tag"></i></div><div id="src-list"></div></div>
   </div>
@@ -114,6 +115,8 @@
       <div class="d-imps" id="d-imps"></div>
     </div>
     <div class="d-body" id="d-body" tabindex="0" role="region" aria-label="记忆正文"></div>
+    <!-- 固定操作条：复制/聚焦/蓝图/关闭不随正文滚走，窄屏也不会掉到屏幕外。 -->
+    <div class="d-acts" id="d-acts" role="group" aria-label="记忆操作"></div>
   </aside>
 
   <div class="hud" id="legend"></div>
@@ -196,6 +199,7 @@
 <script src="i18n.js"></script>
 <script src="nav.js"></script>
 <script src="api.js"></script>
+<script src="star-hull.js"></script>
 <script src="render.js"></script>
 <script src="app.js"></script>
 </body>

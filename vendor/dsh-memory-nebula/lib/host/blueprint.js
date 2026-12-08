@@ -11,16 +11,53 @@
  *   正文一个字都不改（那是人家的记忆，不是这张蓝图的产物）。
  */
 import { DatabaseSync } from 'node:sqlite'
-import { existsSync } from 'node:fs'
-import { join } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { dirname, basename, isAbsolute, join, relative, resolve } from 'node:path'
+import { createHash, randomUUID } from 'node:crypto'
 import { openStore } from './store.js'
+import { nebulaHome } from './sources.js'
 import { LEVELS } from './adapters/meow.js'
 
 export const NODE_LEVELS = LEVELS
 const MAX_IMPORT_NODES = 2000
 const MAX_CONTENT = 20000
 const MAX_TITLE = 200
+
+/** 新建蓝图的起点。id 是客户端与 HTTP 的稳定契约，name/description 只用于展示。 */
+export const TEMPLATES = [
+  {
+    id: 'blank',
+    name: '空白蓝图',
+    description: '一张白纸，只放一个根节点，适合从第一条记忆开始写。',
+    hint: '根节点会用蓝图名称作为项目名。',
+    requiresProject: false,
+    nodeCount: 1,
+  },
+  {
+    id: 'project-profile',
+    name: '项目画像',
+    description: '根节点下按概览、结构、决策、运行、待办五段展开。',
+    hint: '需要填写项目名；五段都是 project 层记忆。',
+    requiresProject: true,
+    nodeCount: 6,
+  },
+  {
+    id: 'lesson-tree',
+    name: '经验树',
+    description: '把可复用经验、踩过的坑、纠正记录分成三支。',
+    hint: '适合复盘一个项目后立刻沉淀。',
+    requiresProject: false,
+    nodeCount: 4,
+  },
+  {
+    id: 'from-memory',
+    name: '从记忆库导入',
+    description: '把工作区里已有的记忆借成一棵树，发布时只补树边。',
+    hint: '需要项目名和至少一条记忆。',
+    requiresProject: true,
+    nodeCount: 0,
+  },
+]
 
 const now = () => Date.now()
 
@@ -80,6 +117,12 @@ function parseJson(raw, fallback) {
   }
 }
 
+/** 整行指纹：键排序后哈希，用来分辨“发布后没动过”和“同一毫秒内被改过”。 */
+function rowDigest(row) {
+  const keys = Object.keys(row).sort()
+  return createHash('sha256').update(JSON.stringify(keys.map((key) => [key, row[key]]))).digest('hex')
+}
+
 function rowToNode(row) {
   return {
     id: String(row.id),
@@ -101,24 +144,287 @@ function rowToNode(row) {
   }
 }
 
+function rowToBlueprint(row) {
+  return {
+    id: String(row.id),
+    title: String(row.title),
+    project: String(row.project ?? ''),
+    workspace: String(row.workspace ?? ''),
+    status: String(row.status ?? 'draft'),
+    nodeCount: Number(row.node_count) || 0,
+    createdAt: Number(row.created_at) || 0,
+    updatedAt: Number(row.updated_at) || 0,
+    deletedAt: Number(row.deleted_at) || 0,
+  }
+}
+
+/**
+ * 蓝图内容指纹：预演时给客户端，真发布时带回来。
+ * 不只依赖 updated_at：同一毫秒内的两次改动、或外部恢复快照，都要让旧预演失效。
+ */
+function revisionOf(bpRow, nodes) {
+  const payload = {
+    id: String(bpRow.id),
+    title: String(bpRow.title ?? ''),
+    project: String(bpRow.project ?? ''),
+    workspace: String(bpRow.workspace ?? ''),
+    status: String(bpRow.status ?? ''),
+    updatedAt: Number(bpRow.updated_at) || 0,
+    nodes: nodes
+      .map((node) => ({
+        id: node.id,
+        parentId: node.parentId ?? null,
+        ord: node.ord,
+        title: node.title,
+        content: node.content,
+        level: node.level,
+        importance: node.importance,
+        keywords: node.keywords,
+        project: node.project ?? null,
+        subcategory: node.subcategory ?? null,
+        goal: node.goal ?? null,
+        memoryId: node.memoryId ?? null,
+        adopted: node.adopted ? 1 : 0,
+        updatedAt: Number(node.updatedAt) || 0,
+      }))
+      .sort((a, b) => String(a.id).localeCompare(String(b.id))),
+  }
+  return createHash('sha256').update(JSON.stringify(payload)).digest('hex').slice(0, 16)
+}
+
+function staleRevision(revision) {
+  const err = bad('蓝图在预演后已经改过了，请重新预演再发布', 409)
+  err.code = 'BLUEPRINT_STALE'
+  err.revision = revision
+  return err
+}
+
+/**
+ * 发布 journal：两个 SQLite 库没法一起原子提交，目标库提交后 sidecar 再失败
+ * 就会留下「记忆写了、发布记录没落」的窗口。journal 在目标库提交之前落盘，
+ * 下一次打开或下一次发布时按它核对：目标库真有一整批写入就补记 sidecar，
+ * 没写成就把 journal 丢掉。它只在发布进行中存在，成功后立刻删除。
+ */
+function publishJournalPath() {
+  return join(nebulaHome(), 'publish-journal.json')
+}
+
+function writePublishJournal(data) {
+  const file = publishJournalPath()
+  const tmp = `${file}.${process.pid}.tmp`
+  mkdirSync(dirname(file), { recursive: true })
+  try {
+    writeFileSync(tmp, JSON.stringify(data), 'utf8')
+    // 先落盘再改名：崩溃时要么看到旧 journal，要么看到完整的新 journal。
+    const fd = openSync(tmp, 'r+')
+    try {
+      fsyncSync(fd)
+    } finally {
+      closeSync(fd)
+    }
+    renameSync(tmp, file)
+  } catch (err) {
+    try {
+      unlinkSync(tmp)
+    } catch {
+      /* 临时文件可能都没建出来 */
+    }
+    throw err
+  }
+  return file
+}
+
+function removePublishJournal() {
+  try {
+    unlinkSync(publishJournalPath())
+  } catch (err) {
+    // 已经删掉是正常路径；其它删除失败也不该把一次成功发布说成失败，
+    // 下次打开时看到发布记录还在，会再清一次。
+    if (err?.code !== 'ENOENT') return false
+  }
+  return true
+}
+
+function readPublishJournal() {
+  const file = publishJournalPath()
+  if (!existsSync(file)) return null
+  let raw = ''
+  try {
+    raw = readFileSync(file, 'utf8')
+  } catch (err) {
+    throw bad(`发布 journal 读不出来：${err?.message || err}`, 409)
+  }
+  let data = null
+  try {
+    data = JSON.parse(raw)
+  } catch {
+    throw bad('发布 journal 不是合法 JSON：先别重发，检查 memory-nebula/publish-journal.json', 409)
+  }
+  if (!data || data.v !== 1) throw bad('发布 journal 版本不认识：先别重发', 409)
+  return { file, data }
+}
+
+/**
+ * 无法重放的 journal 不静默删除：改名留在 memory-nebula 下，现场还能查。
+ * 只有结构上已经不可能补齐的情况才走这里——字段不全、蓝图已被物理清除。
+ * 目标库写入与 journal 对不上仍然抛 409，交给人工核对，不在这里吞掉。
+ */
+function quarantinePublishJournal(reason) {
+  const file = publishJournalPath()
+  if (!existsSync(file)) return null
+  const target = `${file}.orphan-${now()}-${process.pid}.json`
+  renameSync(file, target)
+  return { file: target, reason }
+}
+
+/** 发布崩溃后的对账恢复；没有 journal 时不会碰数据库。 */
+export function recoverPublishJournal() {
+  if (!existsSync(publishJournalPath())) return { ok: true, recovered: false }
+  const db = openStore()
+  db.exec('PRAGMA busy_timeout = 5000')
+  // 先拿 sidecar 写锁，再读 journal：正在发布的进程从 BEGIN IMMEDIATE 到删 journal
+  // 一直持有这把锁，启动恢复必须等它结束。否则会把别人刚写下、目标库还没提交的
+  // ready journal 当成“没写成”的空壳删掉，等对方真提交时反而没有证据可补。
+  db.exec('BEGIN IMMEDIATE')
+  let settled = false
+  try {
+    const entry = readPublishJournal()
+    if (!entry) {
+      db.exec('COMMIT')
+      settled = true
+      return { ok: true, recovered: false }
+    }
+    const j = entry.data
+    const publishId = String(j.publishId || '')
+    const blueprintId = String(j.blueprintId || '')
+    const dbPath = String(j.dbPath || '')
+    if (!publishId || !blueprintId || !dbPath) {
+      db.exec('COMMIT')
+      settled = true
+      const orphan = quarantinePublishJournal('journal 缺少关键字段')
+      return {
+        ok: true,
+        recovered: false,
+        quarantined: Boolean(orphan),
+        reason: 'journal 缺少关键字段',
+        file: orphan?.file || null,
+      }
+    }
+    const already = db.prepare('SELECT id FROM blueprint_publishes WHERE id = ?').get(publishId)
+    if (already) {
+      db.exec('COMMIT')
+      settled = true
+      removePublishJournal()
+      return { ok: true, recovered: false, already: true, publishId }
+    }
+    if (!existsSync(dbPath)) throw bad(`发布 journal 指向的记忆库不存在：${dbPath}`, 409)
+    const target = new DatabaseSync(dbPath)
+    try {
+      target.exec('PRAGMA busy_timeout = 5000')
+      const written = Array.isArray(j.written) ? j.written : []
+      if (!written.length) throw bad('发布 journal 没有记录写了哪些记忆', 409)
+      // 目标库的整批写入是原子的：所有记忆 id 都在，才说明那次 COMMIT 真的落了。
+      for (const item of written) {
+        const level = levelOf(item?.level)
+        const memoryId = String(item?.memoryId || '')
+        if (!memoryId) throw bad('发布 journal 里的记忆 id 是空的', 409)
+        if (!target.prepare(`SELECT id FROM ${level} WHERE id = ?`).get(memoryId)) {
+          // 目标库没提交：sidecar 已经回滚，journal 只是上一次崩溃留下的空壳。
+          db.exec('COMMIT')
+          settled = true
+          removePublishJournal()
+          return { ok: true, recovered: false, discarded: true, publishId, reason: '目标库没有这次写入' }
+        }
+      }
+      const edges = Array.isArray(j.edges) ? j.edges : []
+      for (const edge of edges) {
+        const found = target
+          .prepare('SELECT 1 AS ok FROM memory_tree WHERE child_id = ? AND parent_id = ? AND blueprint_id = ?')
+          .get(String(edge?.child_id ?? ''), String(edge?.parent_id ?? ''), blueprintId)
+        if (!found) throw bad('目标库里的树边和发布 journal 对不上：先别重发，检查这张蓝图', 409)
+      }
+      // 回收站里的蓝图也要补记：目标库已经提交，历史不能因为 deleted_at 丢掉；
+      // 只有物理清除（行都不在了）才隔离 journal，避免它堵死后续所有发布。
+      const bp = db.prepare('SELECT id, COALESCE(deleted_at, 0) AS deleted_at FROM blueprints WHERE id = ?').get(blueprintId)
+      if (!bp) {
+        // 目标库已经提交，但蓝图被永久清掉了：sidecar 里没有可落的历史，
+        // 也不该让这一份 journal 永远堵住后续发布。隔离留证，人工可查 orphan 文件。
+        db.exec('COMMIT')
+        settled = true
+        const orphan = quarantinePublishJournal('蓝图已永久删除')
+        return {
+          ok: true,
+          recovered: false,
+          quarantined: Boolean(orphan),
+          reason: '蓝图已永久删除',
+          file: orphan?.file || null,
+        }
+      }
+      const ts = Number(j.ts) || now()
+      for (const item of Array.isArray(j.nodeMemory) ? j.nodeMemory : []) {
+        const nodeId = String(item?.nodeId || '')
+        const memoryId = String(item?.memoryId || '')
+        if (!nodeId || !memoryId) continue
+        db.prepare('UPDATE blueprint_nodes SET memory_id = ? WHERE id = ? AND blueprint_id = ?').run(memoryId, nodeId, blueprintId)
+      }
+      db.prepare("UPDATE blueprints SET status = 'published', updated_at = ? WHERE id = ?").run(ts, blueprintId)
+      const detail = j.detail || { written, backup: { dbPath, edges, rows: j.rows || [] } }
+      db.prepare(
+        'INSERT INTO blueprint_publishes (id, blueprint_id, published_at, written, created, updated, linked, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      ).run(
+        publishId,
+        blueprintId,
+        ts,
+        written.length,
+        Number(j.created) || 0,
+        Number(j.updated) || 0,
+        Number(j.linked) || written.length,
+        JSON.stringify(detail),
+      )
+      db.exec('COMMIT')
+      settled = true
+      removePublishJournal()
+      return { ok: true, recovered: true, publishId, published: written.length }
+    } finally {
+      try {
+        target.close()
+      } catch {
+        /* ignore */
+      }
+    }
+  } catch (err) {
+    if (!settled) {
+      try {
+        db.exec('ROLLBACK')
+      } catch {
+        /* 事务可能已经自己结束了 */
+      }
+    }
+    throw err
+  }
+}
+
 export function listBlueprints() {
   const db = openStore()
   const rows = db
     .prepare(
       `SELECT b.*, (SELECT COUNT(*) FROM blueprint_nodes n WHERE n.blueprint_id = b.id) AS node_count
-       FROM blueprints b ORDER BY b.updated_at DESC`,
+       FROM blueprints b WHERE COALESCE(b.deleted_at, 0) = 0 ORDER BY b.updated_at DESC`,
     )
     .all()
-  return rows.map((r) => ({
-    id: String(r.id),
-    title: String(r.title),
-    project: String(r.project ?? ''),
-    workspace: String(r.workspace ?? ''),
-    status: String(r.status ?? 'draft'),
-    nodeCount: Number(r.node_count) || 0,
-    createdAt: Number(r.created_at) || 0,
-    updatedAt: Number(r.updated_at) || 0,
-  }))
+  return rows.map(rowToBlueprint)
+}
+
+/** 回收站：只列软删除的蓝图，连带节点数，供“最近删除”面板恢复或永久删除。 */
+export function listTrash() {
+  const db = openStore()
+  const rows = db
+    .prepare(
+      `SELECT b.*, (SELECT COUNT(*) FROM blueprint_nodes n WHERE n.blueprint_id = b.id) AS node_count
+       FROM blueprints b WHERE COALESCE(b.deleted_at, 0) > 0 ORDER BY b.deleted_at DESC`,
+    )
+    .all()
+  return rows.map(rowToBlueprint)
 }
 
 export function createBlueprint(input = {}) {
@@ -135,13 +441,213 @@ export function createBlueprint(input = {}) {
   return getBlueprint(id)
 }
 
+/**
+ * 从模板建一张蓝图：蓝图与所有节点在同一个事务里落盘，失败不会留下半张图。
+ * 空白/项目画像/经验树只写草稿；从记忆库导入额外把已有记忆标成 borrow（adopt=1）。
+ */
+export function createFromTemplate(input = {}) {
+  const templateId = text(input.template, 40) || 'blank'
+  const tpl = TEMPLATES.find((item) => item.id === templateId)
+  if (!tpl) throw bad(`未知模板：${templateId}`)
+  const title = text(input.title, MAX_TITLE) || (templateId === 'blank' ? '未命名蓝图' : tpl.name)
+  const project = text(input.project, 80)
+  const workspace = text(input.workspace, 400)
+  const dirName = safeDirName(input.dirName)
+  if (tpl.requiresProject && !project) throw bad('这个模板需要项目名：先填项目，再创建。')
+  if (workspace && !existsSync(workspace)) throw bad(`工作区不存在：${workspace}`, 400)
+
+  let imported = []
+  let skipped = []
+  if (templateId === 'from-memory') {
+    const ids = Array.isArray(input.memoryIds) ? input.memoryIds : []
+    const memoryIds = []
+    for (const raw of ids) {
+      const id = text(raw, 80)
+      if (id && !memoryIds.includes(id)) memoryIds.push(id)
+      if (memoryIds.length >= MAX_IMPORT_NODES) break
+    }
+    if (memoryIds.length === 0) throw bad('从记忆库导入需要至少一条记忆')
+    if (!workspace) throw bad('从记忆库导入需要先选工作区')
+    const dbPath = workspaceDbPath(workspace, dirName)
+    if (!existsSync(dbPath)) throw bad(`工作区里没有记忆库：${dbPath}`, 409)
+    for (const memoryId of memoryIds) {
+      const found = readMemoryAt(dbPath, memoryId)
+      if (!found || String(found.row.status ?? '') === 'archived') {
+        skipped.push(memoryId)
+        continue
+      }
+      imported.push({ memoryId, ...found })
+    }
+    if (imported.length === 0) throw bad('选中的记忆都不在库里（可能已归档），没有可导入的内容', 409)
+  }
+
+  const projectRoot = (project || title).slice(0, 80)
+  const nodes = []
+  const addNode = (node) => {
+    nodes.push({
+      parentId: null,
+      ord: 0,
+      title: '',
+      content: '',
+      level: 'fact',
+      importance: 2,
+      keywords: [],
+      project: null,
+      subcategory: null,
+      goal: null,
+      adopt: 0,
+      memoryId: null,
+      ...node,
+    })
+  }
+
+  if (templateId === 'blank') {
+    addNode({
+      title: projectRoot || '项目根',
+      content: `从这里开始，写下「${projectRoot || '这个项目'}」的第一条记忆。`,
+      level: 'project',
+      importance: 3,
+      project: projectRoot || null,
+    })
+  } else if (templateId === 'project-profile') {
+    addNode({
+      title: project,
+      content: `项目「${project}」的画像根节点：向下展开概览、结构、决策、运行与待办。`,
+      level: 'project',
+      importance: 3,
+      project,
+    })
+    const sections = [
+      ['overview', '项目概览', '这个项目是什么、服务谁、现在走到哪一步了。'],
+      ['structure', '结构地图', '关键目录、模块、依赖和数据流分别在哪里。'],
+      ['decisions', '关键决策', '做过哪些取舍，为什么选它，放弃了什么。'],
+      ['ops', '运行与操作', '常用命令、部署方式、数据位置和容易踩的坑。'],
+      ['todo', '待办与下一步', '接下来要做什么，卡在哪里，谁在等结果。'],
+    ]
+    for (const [subcategory, name, content] of sections) {
+      addNode({
+        title: name,
+        content,
+        level: 'project',
+        importance: 2,
+        project,
+        subcategory,
+        parentId: '__root__',
+      })
+    }
+  } else if (templateId === 'lesson-tree') {
+    addNode({
+      title: `${projectRoot || title} 经验树`,
+      content: '把可复用的经验、踩过的坑和纠正记录分开，下次遇到同类问题先看这里。',
+      level: 'project',
+      importance: 3,
+      project: projectRoot || null,
+    })
+    const branches = [
+      ['可复用经验', '哪些做法真的有效？写清触发条件、步骤和结果。'],
+      ['踩过的坑', '什么地方失败过？当时的症状、根因和绕过办法。'],
+      ['纠正记录', '主人纠正过我什么？原来的错误判断和新的准则。'],
+    ]
+    for (const [name, content] of branches) {
+      addNode({
+        title: name,
+        content,
+        level: 'lesson',
+        importance: 2,
+        project: projectRoot || null,
+        parentId: '__root__',
+      })
+    }
+  } else {
+    addNode({
+      title: `${project} 记忆树`,
+      content: `从工作区记忆库借来的记忆，共 ${imported.length} 条；发布时只补父子边，不改原文。`,
+      level: 'project',
+      importance: 3,
+      project,
+    })
+    for (const item of imported) {
+      const row = item.row
+      const body = String(row.content ?? '')
+      addNode({
+        title: String(row.title ?? '') || body.slice(0, 40),
+        content: body,
+        level: item.level,
+        importance: clampInt(row.importance, 1, 4, 2),
+        keywords: parseKeywords(row.keywords),
+        project: row.project == null ? null : String(row.project),
+        subcategory: row.subcategory == null ? null : String(row.subcategory),
+        goal: row.goal == null ? null : String(row.goal),
+        parentId: '__root__',
+        adopt: 1,
+        memoryId: item.memoryId,
+      })
+    }
+  }
+
+  const db = openStore()
+  const id = newId()
+  const ts = now()
+  const rootId = nodes[0].id || newId(ts)
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    db.prepare(
+      'INSERT INTO blueprints (id, title, project, workspace, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    ).run(id, title, project, workspace, 'draft', ts, ts)
+    const insert = db.prepare(
+      `INSERT INTO blueprint_nodes (id, blueprint_id, parent_id, ord, title, content, level, importance,
+       keywords, project, subcategory, goal, adopt, memory_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    nodes.forEach((node, index) => {
+      const nodeId = node.id || (index === 0 ? rootId : newId(ts + index))
+      const parentId = node.parentId === '__root__' ? rootId : null
+      insert.run(
+        nodeId,
+        id,
+        parentId,
+        Number(node.ord) || 0,
+        text(node.title, MAX_TITLE) || text(node.content, MAX_TITLE).slice(0, 40) || '未命名节点',
+        text(node.content, MAX_CONTENT),
+        levelOf(node.level),
+        clampInt(node.importance, 1, 4, 2),
+        JSON.stringify(keywordList(node.keywords)),
+        node.project == null ? null : text(node.project, 80) || null,
+        node.subcategory == null ? null : text(node.subcategory, 40) || null,
+        node.goal == null ? null : text(node.goal, 400) || null,
+        node.adopt ? 1 : 0,
+        node.memoryId == null ? null : String(node.memoryId),
+        ts,
+        ts,
+      )
+    })
+    db.exec('COMMIT')
+  } catch (err) {
+    db.exec('ROLLBACK')
+    throw err
+  }
+  return { ...getBlueprint(id), skipped }
+}
+
 export function updateBlueprint(id, input = {}) {
   const db = openStore()
   const row = db.prepare('SELECT * FROM blueprints WHERE id = ?').get(String(id))
-  if (!row) throw bad('蓝图不存在', 404)
+  if (!row || Number(row.deleted_at) > 0) throw bad('蓝图不存在或已删除', 404)
   const title = input.title === undefined ? String(row.title) : text(input.title, MAX_TITLE) || String(row.title)
   const project = input.project === undefined ? String(row.project ?? '') : text(input.project, 80)
   const workspace = input.workspace === undefined ? String(row.workspace ?? '') : text(input.workspace, 400)
+  // 已发布节点里的 memory_id 属于旧工作区；直接换库会让下一次发布在新库里查不到它们。
+  // 这不是可自动修复的冲突：要么留在原库，要么新建一张蓝图重新收编。
+  if (workspace !== String(row.workspace ?? '')) {
+    const pinned = db
+      .prepare('SELECT 1 AS n FROM blueprint_nodes WHERE blueprint_id = ? AND memory_id IS NOT NULL LIMIT 1')
+      .get(String(id))
+    if (pinned || String(row.status || '') === 'published') {
+      const err = bad('这张蓝图已经发布过，工作区不能直接换；要换目标请新建一张蓝图重新收编。', 409)
+      err.code = 'BLUEPRINT_WORKSPACE_LOCKED'
+      throw err
+    }
+  }
   db.prepare('UPDATE blueprints SET title = ?, project = ?, workspace = ?, updated_at = ? WHERE id = ?').run(
     title,
     project,
@@ -152,17 +658,140 @@ export function updateBlueprint(id, input = {}) {
   return getBlueprint(id)
 }
 
+/** 软删除：只打回收站标记，节点、父子边与发布历史都留着，恢复才不丢东西。 */
 export function deleteBlueprint(id) {
   const db = openStore()
-  db.prepare('DELETE FROM blueprint_nodes WHERE blueprint_id = ?').run(String(id))
-  db.prepare('DELETE FROM blueprints WHERE id = ?').run(String(id))
-  return { ok: true }
+  const row = db.prepare('SELECT * FROM blueprints WHERE id = ?').get(String(id))
+  if (!row) throw bad('蓝图不存在', 404)
+  if (Number(row.deleted_at) > 0) {
+    return { ok: true, id: String(id), trashed: true, deletedAt: Number(row.deleted_at), already: true }
+  }
+  const ts = now()
+  db.prepare('UPDATE blueprints SET deleted_at = ?, updated_at = ? WHERE id = ?').run(ts, ts, String(id))
+  return { ok: true, id: String(id), trashed: true, deletedAt: ts }
+}
+
+/** 从回收站恢复：节点与发布历史原样还在，只需把标记清掉。 */
+export function restoreBlueprintFromTrash(id) {
+  const db = openStore()
+  const row = db.prepare('SELECT * FROM blueprints WHERE id = ?').get(String(id))
+  if (!row) throw bad('蓝图不存在', 404)
+  if (!(Number(row.deleted_at) > 0)) throw bad('这张蓝图不在回收站里', 409)
+  db.prepare('UPDATE blueprints SET deleted_at = 0, updated_at = ? WHERE id = ?').run(now(), String(id))
+  return getBlueprint(id)
+}
+
+/** 发布历史里的目标库路径必须仍在蓝图工作区里，且文件名只能是 memory.db。 */
+function safePublishedDbPath(workspace, dbPath) {
+  const ws = String(workspace || '').trim()
+  const file = String(dbPath || '').trim()
+  if (!ws || !file) return ''
+  try {
+    const root = resolve(ws)
+    const full = resolve(file)
+    if (basename(full).toLowerCase() !== 'memory.db') return ''
+    const rel = relative(root, full)
+    if (!rel || rel.startsWith('..') || isAbsolute(rel)) return ''
+    return full
+  } catch {
+    return ''
+  }
+}
+
+/** 一次发布只记一个目标库；同一张蓝图换过目录重发时，要逐个库清边。 */
+function publishedDbPaths(row) {
+  const db = openStore()
+  const found = new Set()
+  for (const item of db.prepare('SELECT detail FROM blueprint_publishes WHERE blueprint_id = ?').all(String(row.id))) {
+    const parsed = parseJson(item.detail, null)
+    const backup = parsed && !Array.isArray(parsed) ? parsed.backup : null
+    const safe = safePublishedDbPath(row.workspace, backup?.dbPath)
+    if (safe) found.add(safe)
+  }
+  // 老版本发布没有 backup；默认目录仍可能是它的落点。按 blueprint_id 删只会命中本图。
+  try {
+    const fallback = safePublishedDbPath(row.workspace, workspaceDbPath(row.workspace, '.dsh-meow'))
+    if (fallback) found.add(fallback)
+  } catch {
+    /* 工作区不可用时没有可清的目标库 */
+  }
+  return [...found]
+}
+
+/**
+ * 永久删除前清掉目标库里的树边。记忆行本身保留（界面承诺“已发布记忆不删”），
+ * 只删这张图对树的所有权；目标库被锁或损坏时记入 skipped，调用方据此拒绝永久删除，
+ * 避免留下无法重试的孤儿边。
+ */
+function cleanupPublishedEdges(row) {
+  const cleaned = []
+  const skipped = []
+  for (const dbPath of publishedDbPaths(row)) {
+    if (!existsSync(dbPath)) continue
+    let target
+    try {
+      target = new DatabaseSync(dbPath)
+      target.exec('PRAGMA busy_timeout = 5000')
+      target.exec('BEGIN IMMEDIATE')
+      const hasTree = target
+        .prepare("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'memory_tree'")
+        .get()
+      if (!hasTree) {
+        target.exec('ROLLBACK')
+        continue
+      }
+      const info = target.prepare('DELETE FROM memory_tree WHERE blueprint_id = ?').run(String(row.id))
+      target.exec('COMMIT')
+      cleaned.push({ dbPath, edges: Number(info.changes) || 0 })
+    } catch (err) {
+      try {
+        target?.exec('ROLLBACK')
+      } catch {
+        /* 事务没开成时回滚也会抛，忽略 */
+      }
+      skipped.push({ dbPath, reason: String(err?.message || err) })
+    } finally {
+      try {
+        target?.close()
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  return { cleaned, skipped }
+}
+
+/** 永久删除只对回收站里的蓝图开放，且把节点与发布历史一起清掉。 */
+export function purgeBlueprint(id) {
+  const db = openStore()
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    // 状态检查放进事务：另一个进程刚把它恢复时，这里必须拒绝硬删。
+    const row = db.prepare('SELECT * FROM blueprints WHERE id = ?').get(String(id))
+    if (!row) throw bad('蓝图不存在', 404)
+    if (!(Number(row.deleted_at) > 0)) throw bad('只有回收站里的蓝图才能永久删除', 409)
+    // 先清目标库的树边，再删 sidecar。清不干净就整笔拒绝，蓝图留在回收站里可重试；
+    // 不能带着孤儿树边把记录删掉，否则用户连重试的入口都没有了。
+    const edgeCleanup = cleanupPublishedEdges(row)
+    if (edgeCleanup.skipped.length > 0) {
+      const detail = edgeCleanup.skipped.map((item) => item.dbPath).join('、')
+      throw bad(`有 ${edgeCleanup.skipped.length} 个目标库的树边没清掉，先别永久删除：${detail}`, 409)
+    }
+    db.prepare('DELETE FROM blueprint_publishes WHERE blueprint_id = ?').run(String(id))
+    db.prepare('DELETE FROM blueprint_nodes WHERE blueprint_id = ?').run(String(id))
+    db.prepare('DELETE FROM blueprints WHERE id = ?').run(String(id))
+    db.exec('COMMIT')
+    return { ok: true, id: String(id), purged: true, edgeCleanup }
+  } catch (err) {
+    db.exec('ROLLBACK')
+    throw err
+  }
 }
 
 export function getBlueprint(id) {
   const db = openStore()
   const row = db.prepare('SELECT * FROM blueprints WHERE id = ?').get(String(id))
-  if (!row) throw bad('蓝图不存在', 404)
+  if (!row || Number(row.deleted_at) > 0) throw bad('蓝图不存在或已删除', 404)
   const nodes = db
     .prepare('SELECT * FROM blueprint_nodes WHERE blueprint_id = ? ORDER BY ord ASC, created_at ASC')
     .all(String(id))
@@ -281,10 +910,32 @@ export function importBlueprint(payload = {}, input = {}) {
       subcategory: text(n.subcategory, 40) || null,
       goal: text(n.goal, 400) || null,
     }
+    if (idMap.has(node.key)) {
+      const err = bad(`导入文件里有重复的节点 id：${node.key.slice(0, 120)}`)
+      err.code = 'BLUEPRINT_IMPORT_DUPLICATE_ID'
+      throw err
+    }
     idMap.set(node.key, newId(ts + cleaned.length))
     cleaned.push(node)
   })
   if (!cleaned.length) throw bad('节点都缺正文和标题，没东西可导入')
+  const byKey = new Map(cleaned.map((n) => [n.key, n]))
+  const visiting = new Set()
+  const done = new Set()
+  const visit = (key) => {
+    if (done.has(key)) return
+    if (visiting.has(key)) {
+      const err = bad(`导入文件里的父子关系有环：${key.slice(0, 120)}`)
+      err.code = 'BLUEPRINT_IMPORT_CYCLE'
+      throw err
+    }
+    visiting.add(key)
+    const parentKey = byKey.get(key)?.parentKey
+    if (parentKey && byKey.has(parentKey)) visit(parentKey)
+    visiting.delete(key)
+    done.add(key)
+  }
+  for (const n of cleaned) visit(n.key)
   db.exec('BEGIN IMMEDIATE')
   try {
     db.prepare(
@@ -328,6 +979,20 @@ export function upsertNode(blueprintId, input = {}) {
   if (!bp) throw bad('蓝图不存在', 404)
   const id = input.id ? String(input.id) : newId()
   const existing = input.id ? db.prepare('SELECT * FROM blueprint_nodes WHERE id = ? AND blueprint_id = ?').get(id, String(blueprintId)) : null
+  const expectedVersion =
+    existing && input.expectedUpdatedAt !== undefined && input.expectedUpdatedAt !== null && input.expectedUpdatedAt !== ''
+      ? Number(input.expectedUpdatedAt)
+      : null
+  const hasVersionLock = Number.isFinite(expectedVersion) && expectedVersion > 0
+  const versionConflict = (row) => {
+    const conflict = bad('这个节点已在另一处更新，请先处理冲突再保存', 409)
+    conflict.code = 'BLUEPRINT_CONFLICT'
+    conflict.current = rowToNode(row)
+    return conflict
+  }
+  // 客户端拿的是上次读到的版本；不等就说明另一处已经改过。只做“拒绝 + 把当前值带回去”，
+  // 不替用户猜该合并谁——静默 last-write-wins 才是真正会丢内容的那条路。
+  if (hasVersionLock && Number(existing.updated_at) !== expectedVersion) throw versionConflict(existing)
   if (existing && Number(existing.adopt) === 1) {
     // 借来的节点：正文归记忆库，蓝图只能改它挂在哪儿。
     const touchesContent = ['content', 'title', 'level', 'importance', 'keywords', 'project', 'subcategory', 'goal'].some(
@@ -353,7 +1018,9 @@ export function upsertNode(blueprintId, input = {}) {
       cursor = up && up.parent_id ? String(up.parent_id) : null
     }
   }
-  const ts = now()
+  const baseTs = now()
+  // updated_at 同时充当乐观锁版本：同一毫秒内连改两次也要产生新值，否则后一次会拿旧版本通过。
+  const ts = existing ? Math.max(baseTs, Number(existing.updated_at) + 1) : baseTs
   const fields = {
     id,
     blueprint_id: String(blueprintId),
@@ -370,23 +1037,35 @@ export function upsertNode(blueprintId, input = {}) {
     updated_at: ts,
   }
   if (existing) {
-    db.prepare(
-      `UPDATE blueprint_nodes SET parent_id = ?, ord = ?, title = ?, content = ?, level = ?, importance = ?,
-       keywords = ?, project = ?, subcategory = ?, goal = ?, updated_at = ? WHERE id = ?`,
-    ).run(
-      fields.parent_id,
-      fields.ord,
-      fields.title,
-      fields.content,
-      fields.level,
-      fields.importance,
-      fields.keywords,
-      fields.project,
-      fields.subcategory,
-      fields.goal,
-      fields.updated_at,
-      id,
-    )
+    // 真正的并发闸门放在 UPDATE 的 WHERE 里：两个进程同时读到旧版本时，
+    // 只有一个能改到行，另一个 changes=0，再拿当前行回 409。
+    const info = db
+      .prepare(
+        `UPDATE blueprint_nodes SET parent_id = ?, ord = ?, title = ?, content = ?, level = ?, importance = ?,
+         keywords = ?, project = ?, subcategory = ?, goal = ?, updated_at = ?
+         WHERE id = ? AND blueprint_id = ?${hasVersionLock ? ' AND updated_at = ?' : ''}`,
+      )
+      .run(
+        fields.parent_id,
+        fields.ord,
+        fields.title,
+        fields.content,
+        fields.level,
+        fields.importance,
+        fields.keywords,
+        fields.project,
+        fields.subcategory,
+        fields.goal,
+        fields.updated_at,
+        id,
+        String(blueprintId),
+        ...(hasVersionLock ? [expectedVersion] : []),
+      )
+    if (hasVersionLock && info.changes === 0) {
+      const current = db.prepare('SELECT * FROM blueprint_nodes WHERE id = ? AND blueprint_id = ?').get(id, String(blueprintId))
+      if (current) throw versionConflict(current)
+      throw bad('节点不存在', 404)
+    }
   } else {
     db.prepare(
       `INSERT INTO blueprint_nodes (id, blueprint_id, parent_id, ord, title, content, level, importance,
@@ -425,6 +1104,133 @@ export function deleteNode(blueprintId, nodeId) {
   )
   db.prepare('DELETE FROM blueprint_nodes WHERE id = ? AND blueprint_id = ?').run(String(nodeId), String(blueprintId))
   db.prepare('UPDATE blueprints SET updated_at = ? WHERE id = ?').run(now(), String(blueprintId))
+  return getBlueprint(blueprintId)
+}
+
+/**
+ * 用一份完整节点快照恢复蓝图——给编辑器的撤销/重做用。
+ *
+ * 和逐节点 upsert 的区别：这里允许把已删除的普通节点按原 id 放回去，
+ * 所以父子边能完整复原；借来的节点不重建（记忆可能已不在），只在原行存在时挪位置。
+ */
+export function restoreBlueprint(blueprintId, input = {}) {
+  const db = openStore()
+  const bp = db.prepare('SELECT * FROM blueprints WHERE id = ?').get(String(blueprintId))
+  if (!bp) throw bad('蓝图不存在', 404)
+  if (!Array.isArray(input.nodes)) throw bad('恢复快照需要 nodes')
+
+  const snapshot = input.nodes.map((node, index) => {
+    const id = text(node && node.id, 80)
+    if (!id) throw bad(`快照第 ${index + 1} 个节点缺 id`)
+    return {
+      id,
+      parentId: node.parentId == null || node.parentId === '' ? null : String(node.parentId),
+      ord: clampInt(node.ord, 0, 100000, index),
+      title: text(node.title, MAX_TITLE),
+      content: text(node.content, MAX_CONTENT),
+      level: levelOf(node.level),
+      importance: clampInt(node.importance, 1, 4, 2),
+      keywords: keywordList(node.keywords),
+      project: text(node.project, 80) || null,
+      subcategory: text(node.subcategory, 40) || null,
+      goal: text(node.goal, 400) || null,
+      createdAt: Number(node.createdAt) || 0,
+      adopted: node.adopted === true || Number(node.adopt) === 1,
+    }
+  })
+  if (snapshot.length > 5000) throw bad('快照节点太多')
+
+  const byId = new Map()
+  for (const node of snapshot) {
+    if (byId.has(node.id)) throw bad(`快照里有重复节点：${node.id}`)
+    if (!node.content) throw bad(`节点正文不能为空：${node.id}`)
+    byId.set(node.id, node)
+  }
+  for (const node of snapshot) {
+    if (node.parentId && !byId.has(node.parentId)) throw bad(`父节点不在快照里：${node.id}`)
+    if (node.parentId === node.id) throw bad('节点不能把自己当父节点')
+    let cursor = node.parentId
+    for (let i = 0; cursor && i <= snapshot.length; i++) {
+      if (cursor === node.id) throw bad('快照里的父子关系成环了')
+      cursor = byId.get(cursor)?.parentId ?? null
+    }
+  }
+
+  const current = db.prepare('SELECT * FROM blueprint_nodes WHERE blueprint_id = ?').all(String(blueprintId))
+  const currentById = new Map(current.map((row) => [String(row.id), row]))
+  for (const node of snapshot) {
+    const existing = currentById.get(node.id)
+    if (!existing && node.adopted) throw bad(`借来的节点已不存在，不能按快照恢复：${node.title || node.id}`)
+  }
+
+  const ts = now()
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    const del = db.prepare('DELETE FROM blueprint_nodes WHERE id = ? AND blueprint_id = ?')
+    for (const row of current) {
+      if (!byId.has(String(row.id))) del.run(String(row.id), String(blueprintId))
+    }
+    for (const node of snapshot) {
+      const existing = currentById.get(node.id)
+      if (existing) {
+        if (Number(existing.adopt) === 1) {
+          // 借来的记忆正文归记忆库，撤销也只能恢复它挂在哪儿。
+          db.prepare('UPDATE blueprint_nodes SET parent_id = ?, ord = ?, updated_at = ? WHERE id = ? AND blueprint_id = ?').run(
+            node.parentId,
+            node.ord,
+            ts,
+            node.id,
+            String(blueprintId),
+          )
+        } else {
+          db.prepare(
+            `UPDATE blueprint_nodes SET parent_id = ?, ord = ?, title = ?, content = ?, level = ?, importance = ?,
+             keywords = ?, project = ?, subcategory = ?, goal = ?, updated_at = ? WHERE id = ? AND blueprint_id = ?`,
+          ).run(
+            node.parentId,
+            node.ord,
+            node.title || node.content.slice(0, 40),
+            node.content,
+            node.level,
+            node.importance,
+            JSON.stringify(node.keywords),
+            node.project,
+            node.subcategory,
+            node.goal,
+            ts,
+            node.id,
+            String(blueprintId),
+          )
+        }
+      } else {
+        db.prepare(
+          `INSERT INTO blueprint_nodes (id, blueprint_id, parent_id, ord, title, content, level, importance,
+           keywords, project, subcategory, goal, adopt, memory_id, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)`,
+        ).run(
+          node.id,
+          String(blueprintId),
+          node.parentId,
+          node.ord,
+          node.title || node.content.slice(0, 40),
+          node.content,
+          node.level,
+          node.importance,
+          JSON.stringify(node.keywords),
+          node.project,
+          node.subcategory,
+          node.goal,
+          node.createdAt || ts,
+          ts,
+        )
+      }
+    }
+    db.prepare('UPDATE blueprints SET updated_at = ? WHERE id = ?').run(ts, String(blueprintId))
+    db.exec('COMMIT')
+  } catch (err) {
+    db.exec('ROLLBACK')
+    throw err
+  }
   return getBlueprint(blueprintId)
 }
 
@@ -495,10 +1301,59 @@ function tableColumns(db, level) {
   return new Set(db.prepare(`PRAGMA table_info(${level})`).all().map((c) => String(c.name)))
 }
 
+/**
+ * Windows 的设备名不是普通文件名：`CON`、`NUL`、`COM1` 这些名字会被
+ * Win32 设备层截走，`name.` / `name ` 又会在落盘时被系统悄悄去掉尾点或尾空格。
+ * 蓝图可能跨机器迁移，所以这里按 Windows 规则统一收紧，不按当前平台放行。
+ */
+const WIN_RESERVED = /^(con|prn|aux|nul|clock\$|conin\$|conout\$|com[1-9]|lpt[1-9])(?:\.|$)/i
+
+function reservedDirName(value) {
+  const raw = String(value ?? '')
+  if (/[. ]$/.test(raw)) return '结尾不能是点或空格'
+  if (/[\x00-\x1f\x7f]/.test(raw)) return '不能带控制字符'
+  if (WIN_RESERVED.test(raw)) return '不能用 Windows 保留设备名'
+  return ''
+}
+
+/**
+ * 工作区记忆库路径的唯一入口。
+ *
+ * `dirName` 是配置里的「目录名」，不是路径：一旦放 `/`、`\`、`..` 或盘符进来，
+ * `join(workspace, dirName, 'memory.db')` 就会跑出工作区，甚至打开另一张库。
+ * 这里先按目录名收口，再用 `relative` 复核解析结果仍在工作区内；发布、预演、
+ * 候选检索、收编、树读取都必须走这一处，避免各写各的拼接。
+ */
+function safeDirName(value) {
+  const rawName = String(value ?? '')
+  const name = text(value, 80) || '.dsh-meow'
+  const reserved = (rawName.trim() ? reservedDirName(rawName) : '') || reservedDirName(name)
+  if (reserved) throw bad(`记忆目录名不合法：${reserved}`, 400)
+  if (
+    name === '.' ||
+    name === '..' ||
+    isAbsolute(name) ||
+    /[\\/]/.test(name) ||
+    /[\x00-\x1f\x7f:*?"<>|]/.test(name)
+  ) {
+    throw bad('记忆目录名不合法：只能是工作区下的一个目录名，不能带路径分隔符', 400)
+  }
+  return name
+}
+
+function workspaceDbPath(workspace, dirName) {
+  const ws = String(workspace || '').trim()
+  if (!ws) throw bad('蓝图没有指定工作区：先在设置里选一个')
+  const dbPath = join(ws, safeDirName(dirName), 'memory.db')
+  const rel = relative(ws, dbPath)
+  if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
+    throw bad('记忆目录名不合法：解析后跑出了工作区', 400)
+  }
+  return dbPath
+}
+
 function memoryDbPath(bpRow, dirName) {
-  const workspace = String(bpRow.workspace || '').trim()
-  if (!workspace) throw bad('蓝图没有指定工作区：先在设置里选一个')
-  return join(workspace, text(dirName, 80) || '.dsh-meow', 'memory.db')
+  return workspaceDbPath(bpRow.workspace, dirName)
 }
 
 /** 在七层表里按 id 找一条记忆；找不到返回 null。 */
@@ -521,15 +1376,10 @@ function readMemoryAt(dbPath, memoryId) {
   }
 }
 
-/** 收编候选：在工作区记忆库里按字面搜标题与正文。 */
-export function candidates(blueprintId, query, limit = 20) {
-  const db = openStore()
-  const bpRow = db.prepare('SELECT * FROM blueprints WHERE id = ?').get(String(blueprintId))
-  if (!bpRow) throw bad('蓝图不存在', 404)
+/** 在工作区记忆库里按字面搜标题与正文；归档条目不参与收编。 */
+function searchCandidatesAt(dbPath, query, limit) {
   const q = text(query, 100).replace(/[%_\\]/g, '')
   if (!q) return { candidates: [] }
-  const dbPath = memoryDbPath(bpRow)
-  if (!existsSync(dbPath)) return { candidates: [] }
   const cap = clampInt(limit, 1, 30, 20)
   const like = `%${q}%`
   const src = new DatabaseSync(dbPath, { readOnly: true })
@@ -539,9 +1389,10 @@ export function candidates(blueprintId, query, limit = 20) {
       const has = src.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(level)
       if (!has) continue
       const rows = src
-        .prepare(`SELECT id, title, content, importance, updated_at FROM ${level} WHERE title LIKE ? OR content LIKE ? ORDER BY updated_at DESC LIMIT ?`)
+        .prepare(`SELECT id, title, content, importance, status, updated_at FROM ${level} WHERE title LIKE ? OR content LIKE ? ORDER BY updated_at DESC LIMIT ?`)
         .all(like, like, cap)
       for (const r of rows) {
+        if (String(r.status ?? '') === 'archived') continue
         const body = String(r.content ?? '')
         out.push({
           id: String(r.id),
@@ -562,6 +1413,26 @@ export function candidates(blueprintId, query, limit = 20) {
       /* ignore */
     }
   }
+}
+
+/** 收编候选：按蓝图已绑定的工作区搜索。 */
+export function candidates(blueprintId, query, limit = 20) {
+  const db = openStore()
+  const bpRow = db.prepare('SELECT * FROM blueprints WHERE id = ?').get(String(blueprintId))
+  if (!bpRow) throw bad('蓝图不存在', 404)
+  const dbPath = memoryDbPath(bpRow)
+  if (!existsSync(dbPath)) return { candidates: [] }
+  return searchCandidatesAt(dbPath, query, limit)
+}
+
+/** 新建导入蓝图前还没有蓝图 id：直接按工作区路径搜候选。 */
+export function candidatesInWorkspace(workspace, query, limit = 20, dirName = '') {
+  const ws = text(workspace, 400)
+  if (!ws) throw bad('需要 workspace')
+  if (!existsSync(ws)) throw bad(`工作区不存在：${ws}`, 400)
+  const dbPath = workspaceDbPath(ws, dirName)
+  if (!existsSync(dbPath)) return { candidates: [] }
+  return searchCandidatesAt(dbPath, query, limit)
 }
 
 /** 从某个父节点往上走，看看这条记忆是不是已经在祖先链上——挂进去会成环。 */
@@ -590,6 +1461,7 @@ export function adoptNode(blueprintId, input = {}) {
   if (!existsSync(dbPath)) throw bad(`工作区里没有记忆库：${dbPath}`, 409)
   const found = readMemoryAt(dbPath, memoryId)
   if (!found) throw bad('记忆库里找不到这条记忆', 404)
+  if (String(found.row.status ?? '') === 'archived') throw bad('这条记忆已归档，不能收编', 409)
   const parentId = input.parentId === undefined || input.parentId === null || input.parentId === '' ? null : String(input.parentId)
   // 同一条记忆可以挂在两个不同的父下面（多父）；同一个父下只能有一处——发布时树边主键会撞。
   const dup = db
@@ -638,8 +1510,10 @@ export function adoptNode(blueprintId, input = {}) {
  */
 export function previewPublish(blueprintId, opts = {}) {
   const db = openStore()
-  const bpRow = db.prepare('SELECT * FROM blueprints WHERE id = ?').get(String(blueprintId))
-  if (!bpRow) throw bad('蓝图不存在', 404)
+  const bpRow = db
+    .prepare('SELECT * FROM blueprints WHERE id = ? AND COALESCE(deleted_at, 0) = 0')
+    .get(String(blueprintId))
+  if (!bpRow) throw bad('蓝图不存在或已删除', 404)
   const nodes = db
     .prepare('SELECT * FROM blueprint_nodes WHERE blueprint_id = ?')
     .all(String(blueprintId))
@@ -649,12 +1523,11 @@ export function previewPublish(blueprintId, opts = {}) {
   const plan = []
   if (nodes.length === 0) blockers.push('蓝图是空的，没有可发布的节点')
   const workspace = String(bpRow.workspace || '').trim()
-  const dirName = text(opts.dirName, 80) || '.dsh-meow'
   let target = null
   if (!workspace) {
     blockers.push('还没有选工作区')
   } else {
-    const dbPath = join(workspace, dirName, 'memory.db')
+    const dbPath = workspaceDbPath(workspace, opts.dirName)
     if (!existsSync(dbPath)) blockers.push(`工作区里没有记忆库：${dbPath}`)
     else {
       try {
@@ -664,35 +1537,45 @@ export function previewPublish(blueprintId, opts = {}) {
       }
     }
   }
-  const tables = new Set()
-  if (target) {
-    for (const row of target.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()) tables.add(String(row.name))
-  }
-  for (const node of nodes) {
-    const level = levelOf(node.level)
-    const project = text(node.project ?? bpRow.project, 80)
-    let action = node.adopted ? 'adopt' : node.memoryId ? 'update' : 'create'
-    if (level === 'project' && !project) blockers.push(`项目层节点「${node.title}」必须填项目名`)
-    if (target && !tables.has(level)) blockers.push(`记忆库缺少 ${level} 表`)
-    if (target && node.memoryId) {
-      const exists = tables.has(level) && target.prepare(`SELECT id FROM ${level} WHERE id = ?`).get(node.memoryId)
-      if (!exists) {
-        if (node.adopted) blockers.push(`借用的记忆已经不在了：${node.title}（${node.memoryId}）`)
-        action = node.adopted ? 'missing' : 'create'
+  try {
+    const tables = new Set()
+    if (target) {
+      for (const row of target.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()) tables.add(String(row.name))
+    }
+    for (const node of nodes) {
+      const level = levelOf(node.level)
+      const project = text(node.project ?? bpRow.project, 80)
+      let action = node.adopted ? 'adopt' : node.memoryId ? 'update' : 'create'
+      if (level === 'project' && !project) blockers.push(`项目层节点「${node.title}」必须填项目名`)
+      if (target && !tables.has(level)) blockers.push(`记忆库缺少 ${level} 表`)
+      if (target && node.memoryId) {
+        const exists = tables.has(level) && target.prepare(`SELECT id FROM ${level} WHERE id = ?`).get(node.memoryId)
+        if (!exists) {
+          if (node.adopted) blockers.push(`借用的记忆已经不在了：${node.title}（${node.memoryId}）`)
+          action = node.adopted ? 'missing' : 'create'
+        }
+      }
+      if (node.parentId) counts.links += 1
+      if (action === 'update') counts.update += 1
+      else if (action === 'adopt') counts.adopt += 1
+      else if (action === 'create') counts.create += 1
+      plan.push({ nodeId: node.id, title: node.title, level, action })
+    }
+  } finally {
+    if (target) {
+      try {
+        target.close()
+      } catch {
+        /* 关闭失败不覆盖原始校验异常；只读连接也没有待提交内容。 */
       }
     }
-    if (node.parentId) counts.links += 1
-    if (action === 'update') counts.update += 1
-    else if (action === 'adopt') counts.adopt += 1
-    else if (action === 'create') counts.create += 1
-    plan.push({ nodeId: node.id, title: node.title, level, action })
   }
-  if (target) target.close()
   return {
     ok: true,
     canPublish: blockers.length === 0,
     blockers: [...new Set(blockers)],
     workspace,
+    revision: revisionOf(bpRow, nodes),
     counts: { ...counts, total: nodes.length },
     plan,
     blueprint: { id: String(bpRow.id), title: String(bpRow.title), status: String(bpRow.status ?? 'draft') },
@@ -754,147 +1637,226 @@ function ensureMemoryTree(target) {
  * @param {{dirName?: string}} [opts]
  */
 export function publishBlueprint(blueprintId, opts = {}) {
+  // 上一次发布如果在 sidecar 提交前崩了，先按 journal 补齐，再按最新状态预演/发布。
+  recoverPublishJournal()
   const db = openStore()
-  const bpRow = db.prepare('SELECT * FROM blueprints WHERE id = ?').get(String(blueprintId))
-  if (!bpRow) throw bad('蓝图不存在', 404)
-  const workspace = String(bpRow.workspace || '').trim()
-  if (!workspace) throw bad('蓝图没有指定工作区：先在设置里选一个')
-  const dirName = text(opts.dirName, 80) || '.dsh-meow'
-  const dbPath = join(workspace, dirName, 'memory.db')
-  if (!existsSync(dbPath)) throw bad(`工作区里没有记忆库：${dbPath}`, 409)
-  const nodes = db
-    .prepare('SELECT * FROM blueprint_nodes WHERE blueprint_id = ?')
-    .all(String(blueprintId))
-    .map(rowToNode)
-  if (nodes.length === 0) throw bad('蓝图是空的，没有可发布的节点')
-
-  const target = new DatabaseSync(dbPath)
-  const written = []
-  const backups = []
-  let createdCount = 0
-  let updatedCount = 0
+  // sidecar 的写锁是跨进程发布闸门：两个 DSH 进程同时点发布时，
+  // 后一个必须等前一个提交完，再拿 revision 复核；否则两边都读到旧草稿会各建一份记忆。
+  db.exec('PRAGMA busy_timeout = 5000')
+  db.exec('BEGIN IMMEDIATE')
   try {
-    target.exec('PRAGMA busy_timeout = 5000')
-    target.exec('PRAGMA journal_mode = WAL')
-    ensureMemoryTree(target)
+    const bpRow = db
+      .prepare('SELECT * FROM blueprints WHERE id = ? AND COALESCE(deleted_at, 0) = 0')
+      .get(String(blueprintId))
+    if (!bpRow) throw bad('蓝图不存在或已删除', 404)
+    const workspace = String(bpRow.workspace || '').trim()
+    if (!workspace) throw bad('蓝图没有指定工作区：先在设置里选一个')
+    const dbPath = workspaceDbPath(workspace, opts.dirName)
+    if (!existsSync(dbPath)) throw bad(`工作区里没有记忆库：${dbPath}`, 409)
+    const nodes = db
+      .prepare('SELECT * FROM blueprint_nodes WHERE blueprint_id = ?')
+      .all(String(blueprintId))
+      .map(rowToNode)
+    if (nodes.length === 0) throw bad('蓝图是空的，没有可发布的节点')
+    // HTTP 层强制必填；模块层保留可选，内部脚本可在明确知道风险时复用。
+    const expectedRevision = text(opts.expectedRevision, 80)
+    const currentRevision = revisionOf(bpRow, nodes)
+    if (expectedRevision && expectedRevision !== currentRevision) throw staleRevision(currentRevision)
 
-    target.exec('BEGIN IMMEDIATE')
-    // 这张图对树边的所有权是整批的：重发时先把本图上次留下的边清掉，
-    // 再按当前草稿重建。节点被删、被换父，旧边都不会变成孤儿。
-    target.prepare('DELETE FROM memory_tree WHERE blueprint_id = ?').run(String(blueprintId))
-    const ts = now()
-    const memoryIdOf = new Map()
-    for (const { node } of orderNodes(nodes)) {
-      const level = levelOf(node.level)
-      const cols = tableColumns(target, level)
-      if (cols.size === 0) throw bad(`记忆库缺少 ${level} 表`, 409)
-      const project = text(node.project ?? bpRow.project, 80)
-      if (level === 'project' && !project) throw bad(`项目层节点「${node.title}」必须填项目名`)
-      const content = node.content.trim()
-      const existingId = node.memoryId
-      let id = existingId
-      if (node.adopted) {
-        // 借来的记忆：只在树上挂位置，正文一个字都不改。
-        if (!existingId) throw bad(`借用节点「${node.title}」缺少记忆 id`)
-        const row = target.prepare(`SELECT id FROM ${level} WHERE id = ?`).get(existingId)
-        if (!row) throw bad(`借用的记忆已经不在了：${node.title}（${existingId}）`, 409)
-        memoryIdOf.set(node.id, existingId)
-        backups.push({ nodeId: node.id, memoryId: existingId, level, adopted: true, created: false, before: null })
+    const target = new DatabaseSync(dbPath)
+    const written = []
+    const backups = []
+    let createdCount = 0
+    let updatedCount = 0
+    let journalWritten = false
+    let targetCommitted = false
+    try {
+      target.exec('PRAGMA busy_timeout = 5000')
+      target.exec('PRAGMA journal_mode = WAL')
+      ensureMemoryTree(target)
+
+      target.exec('BEGIN IMMEDIATE')
+      // 这张图对树边的所有权是整批的：重发时先把本图上次留下的边清掉，
+      // 再按当前草稿重建。节点被删、被换父，旧边都不会变成孤儿。
+      target.prepare('DELETE FROM memory_tree WHERE blueprint_id = ?').run(String(blueprintId))
+      const ts = now()
+      const memoryIdOf = new Map()
+      for (const { node } of orderNodes(nodes)) {
+        const level = levelOf(node.level)
+        const cols = tableColumns(target, level)
+        if (cols.size === 0) throw bad(`记忆库缺少 ${level} 表`, 409)
+        const project = text(node.project ?? bpRow.project, 80)
+        if (level === 'project' && !project) throw bad(`项目层节点「${node.title}」必须填项目名`)
+        const content = node.content.trim()
+        const existingId = node.memoryId
+        let id = existingId
+        if (node.adopted) {
+          // 借来的记忆：只在树上挂位置，正文一个字都不改。
+          if (!existingId) throw bad(`借用节点「${node.title}」缺少记忆 id`)
+          const row = target.prepare(`SELECT id FROM ${level} WHERE id = ?`).get(existingId)
+          if (!row) throw bad(`借用的记忆已经不在了：${node.title}（${existingId}）`, 409)
+          memoryIdOf.set(node.id, existingId)
+          backups.push({ nodeId: node.id, memoryId: existingId, level, adopted: true, created: false, before: null })
+          const parentMemory = node.parentId ? memoryIdOf.get(node.parentId) : null
+          target
+            .prepare('INSERT INTO memory_tree (child_id, parent_id, blueprint_id, created_at) VALUES (?, ?, ?, ?)')
+            .run(existingId, parentMemory ?? '', String(blueprintId), ts)
+          written.push({ nodeId: node.id, memoryId: existingId, level, adopted: true })
+          continue
+        }
+        const payload = {
+          title: node.title || content.slice(0, 40),
+          content,
+          importance: clampInt(node.importance, 1, 4, 2),
+          keywords: JSON.stringify(keywordList(node.keywords)),
+          status: 'active',
+          updated_at: ts,
+        }
+        if (existingId) {
+          const row = target.prepare(`SELECT * FROM ${level} WHERE id = ?`).get(existingId)
+          if (row) {
+            target
+              .prepare(`UPDATE ${level} SET title = ?, content = ?, importance = ?, keywords = ?, status = ?, updated_at = ? WHERE id = ?`)
+              .run(payload.title, payload.content, payload.importance, payload.keywords, payload.status, payload.updated_at, existingId)
+            const after = target.prepare(`SELECT * FROM ${level} WHERE id = ?`).get(existingId)
+            backups.push({ nodeId: node.id, memoryId: existingId, level, adopted: false, created: false, before: row, afterHash: rowDigest(after) })
+            updatedCount += 1
+          } else {
+            id = null
+          }
+        }
+        if (!id) {
+          id = newId(ts)
+          createdCount += 1
+          const fields = ['id', 'title', 'content', 'importance', 'keywords', 'status', 'created_at', 'updated_at']
+          const values = [id, payload.title, payload.content, payload.importance, payload.keywords, payload.status, ts, ts]
+          if (level === 'project') {
+            fields.push('project', 'subcategory')
+            values.push(project, node.subcategory || null)
+          } else if (level === 'fact' || level === 'lesson' || level === 'rules') {
+            fields.push('project')
+            values.push(project || null)
+          } else if (level === 'topic') {
+            fields.push('goal', 'project')
+            values.push(node.goal || null, project || null)
+          }
+          if (level === 'lesson') {
+            fields.push('corrected')
+            values.push(0)
+          }
+          const placeholders = fields.map(() => '?').join(', ')
+          target.prepare(`INSERT INTO ${level} (${fields.join(', ')}) VALUES (${placeholders})`).run(...values)
+          const after = target.prepare(`SELECT * FROM ${level} WHERE id = ?`).get(id)
+          backups.push({ nodeId: node.id, memoryId: id, level, adopted: false, created: true, before: null, afterHash: rowDigest(after) })
+        }
+        memoryIdOf.set(node.id, id)
         const parentMemory = node.parentId ? memoryIdOf.get(node.parentId) : null
         target
           .prepare('INSERT INTO memory_tree (child_id, parent_id, blueprint_id, created_at) VALUES (?, ?, ?, ?)')
-          .run(existingId, parentMemory ?? '', String(blueprintId), ts)
-        written.push({ nodeId: node.id, memoryId: existingId, level, adopted: true })
-        continue
+          .run(id, parentMemory ?? '', String(blueprintId), ts)
+        written.push({ nodeId: node.id, memoryId: id, level })
+        db.prepare('UPDATE blueprint_nodes SET memory_id = ? WHERE id = ?').run(id, node.id)
       }
-      const payload = {
-        title: node.title || content.slice(0, 40),
-        content,
-        importance: clampInt(node.importance, 1, 4, 2),
-        keywords: JSON.stringify(keywordList(node.keywords)),
-        status: 'active',
-        updated_at: ts,
+      // 树边是这次发布的最终结果；连同上面的 before 快照一起存进发布明细，
+      // 回滚时才有东西可恢复。旧版本发布的明细里没有 backup，退回 409。
+      const edges = target
+        .prepare('SELECT child_id, parent_id, created_at FROM memory_tree WHERE blueprint_id = ?')
+        .all(String(blueprintId))
+      const writtenDetail = written.map((item) => ({ nodeId: item.nodeId, memoryId: item.memoryId, level: item.level }))
+      const detail = { written: writtenDetail, backup: { dbPath, edges, rows: backups } }
+      const publishId = `pub_${ts}_${Math.random().toString(36).slice(2, 8)}`
+      const journal = {
+        v: 1,
+        phase: 'ready',
+        publishId,
+        blueprintId: String(blueprintId),
+        workspace,
+        dbPath,
+        ts,
+        expectedRevision: currentRevision,
+        written: writtenDetail,
+        nodeMemory: [...memoryIdOf.entries()].map(([nodeId, memoryId]) => ({ nodeId, memoryId })),
+        created: createdCount,
+        updated: updatedCount,
+        linked: writtenDetail.filter((item) => item.memoryId).length,
+        edges,
+        rows: backups,
+        detail,
       }
-      if (existingId) {
-        const row = target.prepare(`SELECT * FROM ${level} WHERE id = ?`).get(existingId)
-        if (row) {
-          backups.push({ nodeId: node.id, memoryId: existingId, level, adopted: false, created: false, before: row })
-          target
-            .prepare(`UPDATE ${level} SET title = ?, content = ?, importance = ?, keywords = ?, status = ?, updated_at = ? WHERE id = ?`)
-            .run(payload.title, payload.content, payload.importance, payload.keywords, payload.status, payload.updated_at, existingId)
-          updatedCount += 1
-        } else {
-          id = null
+      // 先把「准备写哪一批」落盘，再提交目标库；sidecar 失败时下一次启动
+      // 就能凭这份 journal 判断目标库到底提交没有，并补记发布记录。
+      writePublishJournal(journal)
+      journalWritten = true
+      target.exec('COMMIT')
+      targetCommitted = true
+      journal.phase = 'target-committed'
+      writePublishJournal(journal)
+      db.prepare("UPDATE blueprints SET status = 'published', updated_at = ? WHERE id = ?").run(ts, String(blueprintId))
+      db.prepare(
+        'INSERT INTO blueprint_publishes (id, blueprint_id, published_at, written, created, updated, linked, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      ).run(
+        publishId,
+        String(blueprintId),
+        ts,
+        written.length,
+        createdCount,
+        updatedCount,
+        writtenDetail.filter((item) => item.memoryId).length,
+        JSON.stringify(detail),
+      )
+      // 两个 SQLite 库没法一起原子提交：先提交记忆库，再提交 sidecar。
+      // 并发由上面的 BEGIN IMMEDIATE 串行化；最后一步失败时 journal 留在盘上，
+      // 下一次打开或下一次发布由 recoverPublishJournal() 补记，不再靠人工核对。
+      db.exec('COMMIT')
+      removePublishJournal()
+      return { ok: true, published: written.length, created: createdCount, updated: updatedCount, publishId, written }
+    } catch (err) {
+      // 目标库没提交成功，transaction 会整批回滚，journal 只是空壳，删掉。
+      // 已经提交成功但 sidecar 失败时先当场恢复一次；恢复也失败才保留 journal。
+      if (journalWritten && targetCommitted) {
+        try {
+          db.exec('ROLLBACK')
+        } catch {
+          /* 事务可能已经自己结束了 */
+        }
+        try {
+          const recovered = recoverPublishJournal()
+          if (recovered?.recovered) {
+            return {
+              ok: true,
+              published: written.length,
+              created: createdCount,
+              updated: updatedCount,
+              publishId: recovered.publishId,
+              written,
+              recovered: true,
+            }
+          }
+        } catch {
+          /* 保留 journal，交给下一次启动或下一次发布 */
         }
       }
-      if (!id) {
-        id = newId(ts)
-        createdCount += 1
-        const fields = ['id', 'title', 'content', 'importance', 'keywords', 'status', 'created_at', 'updated_at']
-        const values = [id, payload.title, payload.content, payload.importance, payload.keywords, payload.status, ts, ts]
-        if (level === 'project') {
-          fields.push('project', 'subcategory')
-          values.push(project, node.subcategory || null)
-        } else if (level === 'fact' || level === 'lesson' || level === 'rules') {
-          fields.push('project')
-          values.push(project || null)
-        } else if (level === 'topic') {
-          fields.push('goal', 'project')
-          values.push(node.goal || null, project || null)
-        }
-        if (level === 'lesson') {
-          fields.push('corrected')
-          values.push(0)
-        }
-        const placeholders = fields.map(() => '?').join(', ')
-        target.prepare(`INSERT INTO ${level} (${fields.join(', ')}) VALUES (${placeholders})`).run(...values)
-        backups.push({ nodeId: node.id, memoryId: id, level, adopted: false, created: true, before: null })
+      if (journalWritten && !targetCommitted) removePublishJournal()
+      try {
+        target.exec('ROLLBACK')
+      } catch {
+        /* 事务没开成时回滚也会抛，忽略 */
       }
-      memoryIdOf.set(node.id, id)
-      const parentMemory = node.parentId ? memoryIdOf.get(node.parentId) : null
-      target
-        .prepare('INSERT INTO memory_tree (child_id, parent_id, blueprint_id, created_at) VALUES (?, ?, ?, ?)')
-        .run(id, parentMemory ?? '', String(blueprintId), ts)
-      written.push({ nodeId: node.id, memoryId: id, level })
-      db.prepare('UPDATE blueprint_nodes SET memory_id = ? WHERE id = ?').run(id, node.id)
+      throw err
+    } finally {
+      try {
+        target.close()
+      } catch {
+        /* ignore */
+      }
     }
-    // 树边是这次发布的最终结果；连同上面的 before 快照一起存进发布明细，
-    // 回滚时才有东西可恢复。旧版本发布的明细里没有 backup，退回 409。
-    const edges = target
-      .prepare('SELECT child_id, parent_id, created_at FROM memory_tree WHERE blueprint_id = ?')
-      .all(String(blueprintId))
-    target.exec('COMMIT')
-    db.prepare("UPDATE blueprints SET status = 'published', updated_at = ? WHERE id = ?").run(ts, String(blueprintId))
-    const publishId = `pub_${ts}_${Math.random().toString(36).slice(2, 8)}`
-    db.prepare(
-      'INSERT INTO blueprint_publishes (id, blueprint_id, published_at, written, created, updated, linked, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-    ).run(
-      publishId,
-      String(blueprintId),
-      ts,
-      written.length,
-      createdCount,
-      updatedCount,
-      written.filter((item) => item.memoryId).length,
-      JSON.stringify({
-        written: written.map((item) => ({ nodeId: item.nodeId, memoryId: item.memoryId, level: item.level })),
-        backup: { dbPath, edges, rows: backups },
-      }),
-    )
-    return { ok: true, published: written.length, created: createdCount, updated: updatedCount, publishId, written }
   } catch (err) {
     try {
-      target.exec('ROLLBACK')
+      db.exec('ROLLBACK')
     } catch {
       /* 事务没开成时回滚也会抛，忽略 */
     }
     throw err
-  } finally {
-    try {
-      target.close()
-    } catch {
-      /* ignore */
-    }
   }
 }
 
@@ -915,8 +1877,14 @@ export function rollbackPublish(blueprintId, publishId) {
   if (!backup || !Array.isArray(backup.edges) || !Array.isArray(backup.rows)) {
     throw bad('这次发布没有回滚快照（旧版本发布只记了明细，不能回滚）', 409)
   }
-  const dbPath = String(backup.dbPath || '')
-  if (!dbPath || !existsSync(dbPath)) throw bad(`快照对应的记忆库不在了：${dbPath}`, 409)
+  // 发布明细是 sidecar 里的自由 JSON；回滚写目标库之前必须重新过工作区围栏。
+  // 旧版本没有这条防线，篡改/搬迁后的 dbPath 可以把回滚带到工作区外。
+  const rawDbPath = String(backup.dbPath || '')
+  const dbPath = rawDbPath ? safePublishedDbPath(String(bpRow.workspace || ''), rawDbPath) : ''
+  if (!dbPath) {
+    throw bad(`回滚快照的目标库不在当前工作区，拒绝写入：${rawDbPath || '（空路径）'}`, 409)
+  }
+  if (!existsSync(dbPath)) throw bad(`快照对应的记忆库不在了：${dbPath}`, 409)
 
   const publishedAt = Number(pub.published_at) || 0
   const stamp = now()
@@ -957,7 +1925,14 @@ export function rollbackPublish(blueprintId, publishId) {
         continue
       }
       // 发布之后又改过：回滚不该把后来的改动吞掉。
-      if (Number(current.updated_at) > publishedAt) {
+      const currentStamp = Number(current.updated_at) || 0
+      if (currentStamp > publishedAt) {
+        skipped += 1
+        continue
+      }
+      // 同毫秒内改过时时间戳看不出来，再用发布后的整行指纹分辨；
+      // 老快照没有 afterHash，只能沿用原来的时间戳判断。
+      if (currentStamp === publishedAt && item.afterHash && rowDigest(current) !== item.afterHash) {
         skipped += 1
         continue
       }
@@ -1029,7 +2004,7 @@ export function listPublishes(blueprintId, limit = 20) {
 /** 供面板读取：某工作区里已经发布的树（父 → 子）。 */
 export function publishedTree(workspace, dirName = '.dsh-meow') {
   if (!workspace) return { edges: [] }
-  const dbPath = join(workspace, dirName, 'memory.db')
+  const dbPath = workspaceDbPath(workspace, dirName)
   if (!existsSync(dbPath)) return { edges: [] }
   const src = new DatabaseSync(dbPath, { readOnly: true })
   try {

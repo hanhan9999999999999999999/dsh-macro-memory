@@ -4,6 +4,7 @@
 > 不改数据、不改 IPC、不改入口、不改探针锚点。
 > 配套原型：`docs/proto/nebula-ui-preview.html`（单文件，可直接双击打开）。
 > 上游约束：`docs/PLAN-NEBULA.md`（只读）已定下 P0 的三件事与白色 token 提案，本方案在它的基础上做**视觉与语汇**，不推翻它的功能决策。
+> 实施计划：见 `docs/PLAN-BLUEPRINT-UI.md`（Task 1–15 的逐步落地与验收记录）。
 
 ---
 

@@ -3,9 +3,9 @@
 > 本文件由 `node tools/skeleton.mjs` 从源码扫描生成，**不要手改**。
 > 校验：`node tools/skeleton.mjs --check`（代码与文档不同步时 exit 1）。
 
-- 包名 / 版本：`dsh-macro-memory` @ `0.55.3`
+- 包名 / 版本：`dsh-macro-memory` @ `0.56.0`
 - 入口：`lib/index.js`
-- 规模：lib 79 个 JS 文件 · vendor 45 个 · docs 39 份 · 探针 130 支
+- 规模：lib 79 个 JS 文件 · vendor 52 个 · docs 40 份 · 探针 133 支
 
 ## 1. 发布面
 
@@ -28,7 +28,7 @@
 | `lib/rerank` | 4 | 49.5 KB |
 | `lib/ui` | 2 | 26.4 KB |
 | `vendor/cosmokit` | 1 | 16.8 KB |
-| `vendor/dsh-memory-nebula` | 40 | 1087.7 KB |
+| `vendor/dsh-memory-nebula` | 47 | 1254.7 KB |
 | `vendor/meow-memory` | 2 | 1109.7 KB |
 | `vendor/schemastery` | 2 | 45.9 KB |
 
@@ -124,59 +124,64 @@
 
 | 提供方 | 方法 | 路由 | 注册点 |
 | --- | --- | --- | --- |
-| nebula | POST | `/unlock` | `vendor/dsh-memory-nebula/lib/host/http.js:612` |
-| nebula | GET | `/diagnostics` | `vendor/dsh-memory-nebula/lib/host/http.js:676` |
-| nebula | GET | `/progress` | `vendor/dsh-memory-nebula/lib/host/http.js:709` |
-| nebula | GET | `/ping` | `vendor/dsh-memory-nebula/lib/host/http.js:723` |
-| nebula | GET | `/graph` | `vendor/dsh-memory-nebula/lib/host/http.js:743` |
-| nebula | GET | `/node` | `vendor/dsh-memory-nebula/lib/host/http.js:786` |
-| nebula | GET | `/recall` | `vendor/dsh-memory-nebula/lib/host/http.js:800` |
-| nebula | GET | `/path` | `vendor/dsh-memory-nebula/lib/host/http.js:819` |
-| nebula | GET | `/overview` | `vendor/dsh-memory-nebula/lib/host/http.js:833` |
-| nebula | GET | `/project` | `vendor/dsh-memory-nebula/lib/host/http.js:841` |
-| nebula | GET | `/hygiene` | `vendor/dsh-memory-nebula/lib/host/http.js:849` |
-| nebula | GET | `/mutes` | `vendor/dsh-memory-nebula/lib/host/http.js:856` |
-| nebula | POST | `/link` | `vendor/dsh-memory-nebula/lib/host/http.js:860` |
-| nebula | POST | `/unlink` | `vendor/dsh-memory-nebula/lib/host/http.js:869` |
-| nebula | POST | `/mute` | `vendor/dsh-memory-nebula/lib/host/http.js:877` |
-| nebula | POST | `/unmute` | `vendor/dsh-memory-nebula/lib/host/http.js:886` |
-| nebula | GET | `/bridge` | `vendor/dsh-memory-nebula/lib/host/http.js:897` |
-| nebula | GET | `/sources` | `vendor/dsh-memory-nebula/lib/host/http.js:929` |
-| nebula | POST | `/ingest` | `vendor/dsh-memory-nebula/lib/host/http.js:933` |
-| nebula | GET | `/ledger` | `vendor/dsh-memory-nebula/lib/host/http.js:954` |
-| nebula | GET | `/export` | `vendor/dsh-memory-nebula/lib/host/http.js:961` |
-| nebula | GET | `/share` | `vendor/dsh-memory-nebula/lib/host/http.js:973` |
-| nebula | POST | `/refresh` | `vendor/dsh-memory-nebula/lib/host/http.js:1003` |
-| nebula | POST | `/blueprint/node` | `vendor/dsh-memory-nebula/lib/host/http.js:1052` |
-| nebula | GET | `/blueprint/preview` | `vendor/dsh-memory-nebula/lib/host/http.js:1064` |
-| nebula | GET | `/blueprint/export` | `vendor/dsh-memory-nebula/lib/host/http.js:1070` |
-| nebula | POST | `/blueprint/import` | `vendor/dsh-memory-nebula/lib/host/http.js:1076` |
-| nebula | POST | `/blueprint/duplicate` | `vendor/dsh-memory-nebula/lib/host/http.js:1083` |
-| nebula | POST | `/blueprint/reorder` | `vendor/dsh-memory-nebula/lib/host/http.js:1091` |
-| nebula | GET | `/blueprint/candidates` | `vendor/dsh-memory-nebula/lib/host/http.js:1100` |
-| nebula | POST | `/blueprint/adopt` | `vendor/dsh-memory-nebula/lib/host/http.js:1109` |
-| nebula | GET | `/blueprint/publishes` | `vendor/dsh-memory-nebula/lib/host/http.js:1117` |
-| nebula | POST | `/blueprint/rollback` | `vendor/dsh-memory-nebula/lib/host/http.js:1125` |
-| nebula | POST | `/blueprint/publish` | `vendor/dsh-memory-nebula/lib/host/http.js:1137` |
+| nebula | POST | `/unlock` | `vendor/dsh-memory-nebula/lib/host/http.js:641` |
+| nebula | GET | `/diagnostics` | `vendor/dsh-memory-nebula/lib/host/http.js:705` |
+| nebula | GET | `/progress` | `vendor/dsh-memory-nebula/lib/host/http.js:738` |
+| nebula | GET | `/ping` | `vendor/dsh-memory-nebula/lib/host/http.js:752` |
+| nebula | GET | `/graph` | `vendor/dsh-memory-nebula/lib/host/http.js:772` |
+| nebula | GET | `/node` | `vendor/dsh-memory-nebula/lib/host/http.js:815` |
+| nebula | GET | `/recall` | `vendor/dsh-memory-nebula/lib/host/http.js:829` |
+| nebula | GET | `/path` | `vendor/dsh-memory-nebula/lib/host/http.js:848` |
+| nebula | GET | `/overview` | `vendor/dsh-memory-nebula/lib/host/http.js:862` |
+| nebula | GET | `/project` | `vendor/dsh-memory-nebula/lib/host/http.js:870` |
+| nebula | GET | `/hygiene` | `vendor/dsh-memory-nebula/lib/host/http.js:878` |
+| nebula | GET | `/mutes` | `vendor/dsh-memory-nebula/lib/host/http.js:885` |
+| nebula | GET | `/star/regions` | `vendor/dsh-memory-nebula/lib/host/http.js:891` |
+| nebula | POST | `/link` | `vendor/dsh-memory-nebula/lib/host/http.js:911` |
+| nebula | POST | `/unlink` | `vendor/dsh-memory-nebula/lib/host/http.js:920` |
+| nebula | POST | `/mute` | `vendor/dsh-memory-nebula/lib/host/http.js:928` |
+| nebula | POST | `/unmute` | `vendor/dsh-memory-nebula/lib/host/http.js:937` |
+| nebula | GET | `/bridge` | `vendor/dsh-memory-nebula/lib/host/http.js:948` |
+| nebula | GET | `/sources` | `vendor/dsh-memory-nebula/lib/host/http.js:980` |
+| nebula | POST | `/ingest` | `vendor/dsh-memory-nebula/lib/host/http.js:984` |
+| nebula | GET | `/ledger` | `vendor/dsh-memory-nebula/lib/host/http.js:1005` |
+| nebula | GET | `/export` | `vendor/dsh-memory-nebula/lib/host/http.js:1012` |
+| nebula | GET | `/share` | `vendor/dsh-memory-nebula/lib/host/http.js:1024` |
+| nebula | POST | `/refresh` | `vendor/dsh-memory-nebula/lib/host/http.js:1054` |
+| nebula | GET | `/blueprint/templates` | `vendor/dsh-memory-nebula/lib/host/http.js:1091` |
+| nebula | POST | `/blueprint/from-template` | `vendor/dsh-memory-nebula/lib/host/http.js:1095` |
+| nebula | GET | `/blueprint/trash` | `vendor/dsh-memory-nebula/lib/host/http.js:1102` |
+| nebula | POST | `/blueprint/node` | `vendor/dsh-memory-nebula/lib/host/http.js:1130` |
+| nebula | POST | `/blueprint/restore` | `vendor/dsh-memory-nebula/lib/host/http.js:1142` |
+| nebula | GET | `/blueprint/preview` | `vendor/dsh-memory-nebula/lib/host/http.js:1150` |
+| nebula | GET | `/blueprint/export` | `vendor/dsh-memory-nebula/lib/host/http.js:1156` |
+| nebula | POST | `/blueprint/import` | `vendor/dsh-memory-nebula/lib/host/http.js:1162` |
+| nebula | POST | `/blueprint/duplicate` | `vendor/dsh-memory-nebula/lib/host/http.js:1169` |
+| nebula | POST | `/blueprint/reorder` | `vendor/dsh-memory-nebula/lib/host/http.js:1177` |
+| nebula | GET | `/blueprint/candidates` | `vendor/dsh-memory-nebula/lib/host/http.js:1186` |
+| nebula | POST | `/blueprint/adopt` | `vendor/dsh-memory-nebula/lib/host/http.js:1200` |
+| nebula | GET | `/blueprint/publishes` | `vendor/dsh-memory-nebula/lib/host/http.js:1208` |
+| nebula | POST | `/blueprint/rollback` | `vendor/dsh-memory-nebula/lib/host/http.js:1216` |
+| nebula | POST | `/blueprint/publish` | `vendor/dsh-memory-nebula/lib/host/http.js:1228` |
 
 ## 6. 数据模型（CREATE TABLE 事实）
 
 | 文件 | 角色 | 表（名称:行号） |
 | --- | --- | --- |
 | `vendor/meow-memory/lib/index.js` | meow 七层记忆库与工具实现 | soul:469 · user:470 · project:471 · fact:474 · lesson:476 · topic:479 · rules:482 · dream_log:587 · windows:596 · dream_meta:607 · dream_skip:611 · <REVISION_TABLE>:10273 · <VALIDITY_TABLE>:10343 |
-| `vendor/dsh-memory-nebula/lib/host/store.js` | nebula 只读索引 sidecar | links:33 · meta:41 · cache:45 · events:50 · mutes:57 · blueprints:64 · blueprint_nodes:73 · blueprint_publishes:92 |
+| `vendor/dsh-memory-nebula/lib/host/store.js` | nebula 只读索引 sidecar | links:33 · meta:41 · cache:45 · events:50 · mutes:57 · blueprints:64 · blueprint_nodes:74 · blueprint_publishes:93 · star_regions:104 |
 
 ## 7. 前端与产物
 
 | 文件 | KB | 说明 |
 | --- | --- | --- |
 | `lib/client.js` | 236.2 | 由 `build.mjs` 拼接生成，禁止手改 |
-| `vendor/dsh-memory-nebula/lib/web/app.js` | 195.6 | 星图单页应用（同源 iframe） |
-| `vendor/dsh-memory-nebula/lib/web/api.js` | 16.7 | 前端 API 封装（写操作受 snapshotNo 拦截） |
+| `vendor/dsh-memory-nebula/lib/web/app.js` | 204.2 | 星图单页应用（同源 iframe） |
+| `vendor/dsh-memory-nebula/lib/web/api.js` | 18.2 | 前端 API 封装（写操作受 snapshotNo 拦截） |
 
 ## 8. 验证面
 
-- 探针：`tools/probe-*.mjs` 共 130 支；全量入口 `node tools/check-all.mjs`，判据源 `tools/criteria.mjs`。
+- 探针：`tools/probe-*.mjs` 共 133 支；全量入口 `node tools/check-all.mjs`，判据源 `tools/criteria.mjs`。
 - 构建：`node build.mjs` 生成 `lib/client.js`；`node tools/build-dual.mjs`、`node tools/build-sea.mjs` 负责发行包。
 - 同步：`node tools/sync-trees.mjs`（工作树 ↔ 实装目录，`--apply` 才写）。
 
@@ -186,15 +191,15 @@
 | --- | --- |
 | `docs/ARCHITECTURE.md` | 25.9 |
 | `docs/BENCH-ZH.md` | 19.8 |
-| `docs/BLUEPRINT.md` | 13.3 |
-| `docs/CHANGELOG.md` | 689.7 |
+| `docs/BLUEPRINT.md` | 14.3 |
+| `docs/CHANGELOG.md` | 693.3 |
 | `docs/CLAIMS-MATRIX.md` | 8.1 |
 | `docs/CONTRIBUTING.md` | 7.1 |
 | `docs/DECISIONS.md` | 15.6 |
 | `docs/DEVELOPMENT.md` | 14.0 |
-| `docs/EVAL-CLAIMS.md` | 191.4 |
+| `docs/EVAL-CLAIMS.md` | 193.5 |
 | `docs/GLOSSARY.md` | 14.6 |
-| `docs/INTERNAL.md` | 1977.3 |
+| `docs/INTERNAL.md` | 1978.3 |
 | `docs/INTRO.md` | 9.5 |
 | `docs/MAC.md` | 12.2 |
 | `docs/NEBULA-UI-CONSTRAINTS.md` | 10.9 |
@@ -203,12 +208,13 @@
 | `docs/PLAN-0.4.md` | 60.5 |
 | `docs/PLAN-0.6.md` | 194.1 |
 | `docs/PLAN-AUDIT.md` | 80.4 |
+| `docs/PLAN-BLUEPRINT-UI.md` | 133.1 |
 | `docs/PLAN-COMMERCIAL.md` | 67.9 |
 | `docs/PLAN-HISTORY.md` | 5.6 |
 | `docs/PLAN-LOCOMO.md` | 22.4 |
 | `docs/PLAN-MAC.md` | 9.6 |
 | `docs/PLAN-MULTI-AGENT.md` | 90.9 |
-| `docs/PLAN-NEBULA-UI.md` | 26.8 |
+| `docs/PLAN-NEBULA-UI.md` | 26.9 |
 | `docs/PLAN-NEBULA.md` | 29.8 |
 | `docs/PLAN-RECALL.md` | 27.9 |
 | `docs/PLAN-SCORE.md` | 66.4 |

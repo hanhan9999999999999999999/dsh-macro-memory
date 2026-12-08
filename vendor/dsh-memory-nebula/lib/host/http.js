@@ -12,6 +12,7 @@ import { buildShareHtml, parseShareHide, parseShareHops, parseShareLimit, parseS
 import { buildDiagnostics, formatDiagnostics } from './diagnostics.js'
 import { compressBuffer, isCompressibleType, mergeVary, pickEncoding, MIN_COMPRESS_BYTES } from './compress.js'
 import * as blueprint from './blueprint.js'
+import { deleteRegion, getRegions, putRegion } from './store.js'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const WEB_DIR = join(HERE, '..', 'web')
@@ -174,7 +175,27 @@ const MIME = {
 }
 
 /** 只允许这几个文件，避免路径穿越。 */
-const STATIC = new Set(['index.html', 'style.css', 'app.js', 'api.js', 'render.js', 'space3d.js', 'i18n.js', 'nav.js', 'blueprint.html', 'blueprint.js'])
+const STATIC = new Set([
+  'index.html',
+  'style.css',
+  'app.js',
+  'api.js',
+  'render.js',
+  'star-hull.js',
+  'space3d.js',
+  'i18n.js',
+  'nav.js',
+  'blueprint.html',
+  'blueprint.js',
+  'blueprint.css',
+  'blueprint-state.js',
+  'blueprint-canvas.js',
+  'blueprint-inspector.js',
+  'blueprint-store.js',
+  'tokens.css',
+  'theme.js',
+  'ui.js',
+])
 
 const esc = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
@@ -595,6 +616,14 @@ export function registerRoutes(webServer, nebula, log = () => {}, info = {}) {
   const mode = info.mode === 'standalone' ? 'standalone' : 'host'
   const connection = info.connection && typeof info.connection.requestRejection === 'function' ? info.connection : null
   const token = typeof info.token === 'string' ? info.token : ''
+  // 上一次进程如果在 sidecar 提交前退出，启动时先把发布记录补齐；失败不挡面板启动。
+  try {
+    const recovered = blueprint.recoverPublishJournal()
+    if (recovered?.quarantined) log(`发布 journal 已隔离：${recovered.file}（${recovered.reason}）`)
+    else if (recovered?.recovered) log(`已补记未完成的蓝图发布：${recovered.publishId}`)
+  } catch (err) {
+    log('发布 journal 恢复失败：' + (err?.message || err))
+  }
   const handler = async (req, res) => {
     const url = new URL(req.url || '/', 'http://localhost')
     const route = url.pathname.slice(PREFIX.length) || '/'
@@ -857,6 +886,28 @@ export function registerRoutes(webServer, nebula, log = () => {}, info = {}) {
         return sendJson(req, res, 200, { mutes: src.mutes() })
       }
 
+      // 手动项目轮廓：只覆盖「画出来的那块形状」，不改任何记忆或项目归属。
+      // workspace 省略时返回全部，客户端一次载入即可；写路径必须带 workspace + project。
+      if (method === 'GET' && route === '/star/regions') {
+        if (demoReq) return sendJson(req, res, 200, { ok: true, regions: [] })
+        const workspace = String(url.searchParams.get('workspace') || '').trim()
+        return sendJson(req, res, 200, { ok: true, regions: getRegions(workspace) })
+      }
+
+      if (method === 'PUT' && route === '/star/regions') {
+        const body = await jsonBody(req, res)
+        if (!body) return
+        const region = putRegion(body.workspace, body.project, body.points)
+        return sendJson(req, res, 200, { ok: true, region })
+      }
+
+      if (method === 'DELETE' && route === '/star/regions') {
+        const workspace = String(url.searchParams.get('workspace') || '').trim()
+        const project = String(url.searchParams.get('project') || '').trim()
+        const out = deleteRegion(workspace, project)
+        return sendJson(req, res, 200, { ok: true, ...out })
+      }
+
       if (method === 'POST' && route === '/link') {
         const body = await jsonBody(req, res)
         if (!body) return
@@ -1037,6 +1088,33 @@ export function registerRoutes(webServer, nebula, log = () => {}, info = {}) {
         return sendJson(req, res, 200, { ok: true, ...blueprint.createBlueprint(body) })
       }
 
+      if (method === 'GET' && route === '/blueprint/templates') {
+        return sendJson(req, res, 200, { ok: true, templates: blueprint.TEMPLATES })
+      }
+
+      if (method === 'POST' && route === '/blueprint/from-template') {
+        if (demoReq) return sendJson(req, res, 400, { error: '示例模式是只读的' })
+        const body = await jsonBody(req, res)
+        if (!body) return
+        return sendJson(req, res, 200, { ok: true, ...blueprint.createFromTemplate(body) })
+      }
+
+      if (method === 'GET' && route === '/blueprint/trash') {
+        if (demoReq) return sendJson(req, res, 200, { ok: true, trash: [] })
+        return sendJson(req, res, 200, { ok: true, trash: blueprint.listTrash() })
+      }
+
+      if (method === 'POST' && (route === '/blueprint/trash/restore' || route === '/blueprint/trash/purge')) {
+        if (demoReq) return sendJson(req, res, 400, { error: '示例模式是只读的' })
+        const body = await jsonBody(req, res)
+        if (!body) return
+        if (!body.id) return sendJson(req, res, 400, { error: '需要 id' })
+        if (route.endsWith('/restore')) {
+          return sendJson(req, res, 200, { ok: true, ...blueprint.restoreBlueprintFromTrash(body.id) })
+        }
+        return sendJson(req, res, 200, { ok: true, ...blueprint.purgeBlueprint(body.id) })
+      }
+
       if (route === '/blueprint' && (method === 'GET' || method === 'POST')) {
         if (demoReq) return sendJson(req, res, 400, { error: '示例模式是只读的' })
         const body = method === 'GET' ? {} : await jsonBody(req, res)
@@ -1059,6 +1137,14 @@ export function registerRoutes(webServer, nebula, log = () => {}, info = {}) {
           return sendJson(req, res, 200, { ok: true, ...blueprint.deleteNode(body.blueprintId, body.id) })
         }
         return sendJson(req, res, 200, { ok: true, ...blueprint.upsertNode(body.blueprintId, body) })
+      }
+
+      if (method === 'POST' && route === '/blueprint/restore') {
+        if (demoReq) return sendJson(req, res, 400, { error: '示例模式是只读的' })
+        const body = await jsonBody(req, res)
+        if (!body) return
+        if (!body.blueprintId) return sendJson(req, res, 400, { error: '需要 blueprintId' })
+        return sendJson(req, res, 200, { ok: true, ...blueprint.restoreBlueprint(body.blueprintId, body) })
       }
 
       if (method === 'GET' && route === '/blueprint/preview') {
@@ -1100,9 +1186,14 @@ export function registerRoutes(webServer, nebula, log = () => {}, info = {}) {
       if (method === 'GET' && route === '/blueprint/candidates') {
         if (demoReq) return sendJson(req, res, 200, { candidates: [] })
         const id = url.searchParams.get('id') || ''
-        if (!id) return sendJson(req, res, 400, { error: '需要 id' })
+        const workspace = url.searchParams.get('workspace') || ''
+        if (!id && !workspace) return sendJson(req, res, 400, { error: '需要 id 或 workspace' })
         const q = url.searchParams.get('q') || ''
         const limit = Number(url.searchParams.get('limit') || 20)
+        if (workspace) {
+          const dirName = url.searchParams.get('dirName') || ''
+          return sendJson(req, res, 200, blueprint.candidatesInWorkspace(workspace, q, limit, dirName))
+        }
         return sendJson(req, res, 200, blueprint.candidates(id, q, limit))
       }
 
@@ -1139,7 +1230,13 @@ export function registerRoutes(webServer, nebula, log = () => {}, info = {}) {
         const body = await jsonBody(req, res)
         if (!body) return
         if (!body.id) return sendJson(req, res, 400, { error: '需要 id' })
-        const out = blueprint.publishBlueprint(body.id, { dirName: body.dirName })
+        if (!body.expectedRevision) {
+          return sendJson(req, res, 400, { error: '发布前要先预演，缺少 expectedRevision；请重新打开发布预览。' })
+        }
+        const out = blueprint.publishBlueprint(body.id, {
+          dirName: body.dirName,
+          expectedRevision: body.expectedRevision,
+        })
         // 记忆行已经写进 meow 库：重建一次图，让新节点立刻出现在星图里。
         await src.refresh({ force: true })
         return sendJson(req, res, 200, { ok: true, ...out })
@@ -1151,7 +1248,12 @@ export function registerRoutes(webServer, nebula, log = () => {}, info = {}) {
       // 其余才是真·服务器错误。以前一律 500，前端只能显示「加载失败」。
       const status = Number(err?.status) || 500
       if (status >= 500) log(`接口 ${route} 出错：${err?.stack || err}`)
-      return sendJson(req, res, status, { error: String(err?.message || err) })
+      const payload = { error: String(err?.message || err) }
+      // 只有显式挂上的结构化信息才出网：冲突时前端要拿当前版本，普通 500 不泄露内部对象。
+      if (err?.code) payload.code = String(err.code)
+      if (err?.current) payload.current = err.current
+      if (err?.revision) payload.revision = String(err.revision)
+      return sendJson(req, res, status, payload)
     }
   }
 

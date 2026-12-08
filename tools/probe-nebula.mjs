@@ -32,7 +32,15 @@ const norm = (s) => s.replace(/\r\n/g, '\n')
 const spaceSrc = norm(readFileSync(join(WEB, 'space3d.js'), 'utf8'))
 const appSrc = norm(readFileSync(join(WEB, 'app.js'), 'utf8'))
 const cssSrc = norm(readFileSync(join(WEB, 'style.css'), 'utf8'))
+const htmlSrc = norm(readFileSync(join(WEB, 'index.html'), 'utf8'))
+const renderSrc = norm(readFileSync(join(WEB, 'render.js'), 'utf8'))
 const bpSrc = norm(readFileSync(join(WEB, 'blueprint.js'), 'utf8'))
+const bpHtml = norm(readFileSync(join(WEB, 'blueprint.html'), 'utf8'))
+const bpCss = norm(readFileSync(join(WEB, 'blueprint.css'), 'utf8'))
+const bpStoreSrc = norm(readFileSync(join(WEB, 'blueprint-store.js'), 'utf8'))
+const bpInspSrc = norm(readFileSync(join(WEB, 'blueprint-inspector.js'), 'utf8'))
+const bpCanvasSrc = norm(readFileSync(join(WEB, 'blueprint-canvas.js'), 'utf8'))
+const bpAllSrc = [bpSrc, bpStoreSrc, bpInspSrc, bpCanvasSrc].join('\n')
 const hostBpSrc = norm(readFileSync(join(root, 'vendor', 'dsh-memory-nebula', 'lib', 'host', 'blueprint.js'), 'utf8'))
 
 // ── 1. 在沙箱里把 space3d.js 跑起来，拿出它导出的纯函数 ────────────────────
@@ -180,28 +188,28 @@ check('先读蓝图列表，再按 id 收编（memoryId 必须是当前这条）
 check('收编完给一条去蓝图页的路（不是死路）', /API\.base \+ '\/blueprint\.html/.test(appSrc))
 
 // 复制蓝图：按钮在信息栏，点下去走 /blueprint/duplicate 并把地址换成副本。
-check('复制这张蓝图：按钮 + 调 /blueprint/duplicate + 地址换成副本', /id="btnDup"/.test(bpSrc) && /\/blueprint\/duplicate/.test(bpSrc) && /searchParams\.set\('id',[\s\S]{0,200}history\.replaceState/.test(bpSrc))
+check('复制这张蓝图：按钮 + 调 /blueprint/duplicate + 地址换成副本', /id="btnDup"/.test(bpHtml) && /\/blueprint\/duplicate/.test(bpStoreSrc) && /searchParams\.set\('id',[\s\S]{0,200}history\.replaceState/.test(bpSrc))
 
 // 导出/导入：按钮 + 走 /blueprint/export|import + 导入后换成新地址
-check('导出 JSON：GET /blueprint/export 存成文件', /id="btnExport"/.test(bpSrc) && /\/blueprint\/export\?id=/.test(bpSrc) && /URL\.createObjectURL/.test(bpSrc))
-check('导入 JSON：读文件 → POST /blueprint/import → 打开新图', /id="importFile"/.test(bpSrc) && /\/blueprint\/import/.test(bpSrc) && /JSON\.parse\(raw\)/.test(bpSrc))
+check('导出 JSON：GET /blueprint/export 存成文件', /id="btnExport"/.test(bpHtml) && /\/blueprint\/export\?id=/.test(bpStoreSrc) && /URL\.createObjectURL/.test(bpSrc))
+check('导入 JSON：读文件 → POST /blueprint/import → 打开新图', /id="importFile"/.test(bpHtml) && /\/blueprint\/import/.test(bpStoreSrc) && /JSON\.parse\(raw\)/.test(bpSrc))
 
 // 发布预览：按钮 + GET /blueprint/preview + 把拦路原因写出来
-check('发布预览：按钮 + GET /blueprint/preview + 显示会新建/更新的条数', /id="btnPreview"/.test(bpSrc) && /\/blueprint\/preview\?id=/.test(bpSrc) && /data\.blockers/.test(bpSrc))
+check('发布预览：按钮 + GET /blueprint/preview + 显示会新建/更新的条数', /id="btnPreview"/.test(bpHtml) && /\/blueprint\/preview\?id=/.test(bpStoreSrc) && /data\.blockers/.test(bpSrc))
 
 // 列表里删草稿：✕ 按钮 + 确认 + POST /blueprint?action=delete
-check('列表里删草稿：✕ 按钮 + action=delete + 删完打开下一张', /data-del=/.test(bpSrc) && /action=delete/.test(bpSrc) && /removeBlueprint/.test(bpSrc))
+check('列表里删草稿：菜单删除项 + action=delete + 删完打开下一张', /data-item-act="delete"/.test(bpHtml) && /action=delete/.test(bpStoreSrc) && /removeBlueprint/.test(bpSrc))
 
 // 多父发布后同一条记忆会挂好几处：节点上给「N 处」，检查器里能一处一处跳。
-check('多位置可视化：节点徽标 + 检查器里按位置跳转', /placesOf/.test(bpSrc) && /placesHtml/.test(bpSrc) && /data-goto=/.test(bpSrc) && /gotoPlace/.test(bpSrc) && /同一记忆挂了/.test(bpSrc))
+check('多位置可视化：节点徽标 + 检查器里按位置跳转', /placesOf/.test(bpInspSrc) && /placesHtml/.test(bpInspSrc) && /data-goto=/.test(bpInspSrc) && /gotoPlace/.test(bpSrc) && /同一记忆挂了/.test(bpInspSrc))
 
 // 同一条记忆的几张卡之间要有粉色虚线串起来，画布左下角给出图例，不能只靠徽标猜。
-check('多位置视觉：同记忆虚线 + 画布图例', /same-wire/.test(bpSrc) && /sameHint/.test(bpSrc) && /stroke-dasharray/.test(bpSrc) && /#ff9ed8/.test(bpSrc))
-check('双父编辑：已发布节点选新父再挂一处，服务端拦住成环', /function addPlaceFieldHtml/.test(bpSrc) && /id="btnAddPlace"/.test(bpSrc) && /\/blueprint\/adopt/.test(bpSrc) && /同一记忆不能挂在自己的下面/.test(hostBpSrc))
-check('发布回滚：历史里带回滚按钮 + 服务端恢复 before 快照', /data-rollback/.test(bpSrc) && /function rollbackPublish/.test(bpSrc) && /\/blueprint\/rollback/.test(bpSrc) && /canRollback/.test(hostBpSrc) && /restoredRows/.test(hostBpSrc))
+check('多位置视觉：同记忆虚线 + 画布图例', /same-wire/.test(bpCanvasSrc) && /sameHint/.test(bpHtml) && /stroke-dasharray/.test(bpCss) && /var\(--accent-2\)/.test(bpCss))
+check('双父编辑：已发布节点选新父再挂一处，服务端拦住成环', /function addPlaceFieldHtml/.test(bpInspSrc) && /id="btnAddPlace"/.test(bpInspSrc) && /\/blueprint\/adopt/.test(bpStoreSrc) && /同一记忆不能挂在自己的下面/.test(hostBpSrc))
+check('发布回滚：历史里带回滚按钮 + 服务端恢复 before 快照', /data-rollback/.test(bpSrc) && /function rollbackPublish/.test(bpSrc) && /\/blueprint\/rollback/.test(bpStoreSrc) && /canRollback/.test(hostBpSrc) && /restoredRows/.test(hostBpSrc))
 
 // 「去蓝图页」不是回到第一张：链接带 id，页面按 id 直达。
-check('蓝图深链：链接带 id，页面按 ?id= 打开那一张', /blueprint\.html\?id=/.test(appSrc) && /new URLSearchParams\(location\.search\)\.get\('id'\)/.test(bpSrc) && /state\.list\.find\(\(b\) => b\.id === want\)/.test(bpSrc))
+check('蓝图深链：链接带 id，页面按 ?id= 打开那一张', /blueprint\.html\?id=/.test(appSrc) && /new URLSearchParams\(location\.search\)\.get\('id'\)/.test(bpSrc) && /resolveBlueprintId\(state\.list, want\)/.test(bpSrc))
 
 // ── 4. 示例数据 / 引导层级 / 窄屏顶栏 ─────────────────────────────────────
 // 这三类坏了不会抛错，只会让第一次打开的人看到「待办永远为空」「引导盖住按钮」
@@ -242,6 +250,65 @@ check(
   /@media \(max-width: 1100px\) \{[\s\S]{0,140}html\.lang-en #stats \{ display: none; \}/.test(cssSrc) &&
     /@media \(max-width: 900px\) \{[\s\S]{0,100}#topbar \{ gap: 8px; \}/.test(cssSrc),
 )
+
+// ── 4.5 项目轨与详情底栏（1.11.80） ───────────────────────────────────────
+// 项目轨不是一个装饰块：它必须真的接上筛选、hover 能点亮凹包、点凹包能回到同一个入口。
+check(
+  '项目轨与详情底栏有稳定的 DOM 落点',
+  /id="projectRail"/.test(htmlSrc) && /id="d-acts"/.test(htmlSrc) && /count\.id = 'projectCount'/.test(appSrc),
+)
+check(
+  '左栏项目轨由 renderProjectRail 生成，且不再往 #filters 塞第二份项目列表',
+  /function renderProjectRail\(graph\)/.test(appSrc) &&
+    /renderProjectRail\(g\)/.test(appSrc) &&
+    !/lx-proj/.test(appSrc) &&
+    !/insertBefore\(projBox/.test(appSrc),
+)
+check(
+  '项目行点击走唯一入口 setProjectFilter，hover 走 setProjectHover',
+  /row\.onclick = \(\) => setProjectFilter\(p\)/.test(appSrc) &&
+    /row\.onmouseenter = \(\) => setProjectHover\(p\)/.test(appSrc) &&
+    /function setProjectFilter\(project\)/.test(appSrc) &&
+    /f\.projects/.test(appSrc),
+)
+check(
+  '过滤提示把项目筛选算作 active，重置会同时退掉项目轨高亮',
+  /const active = !!\(f\.ws \|\| f\.levels \|\| f\.types \|\| f\.providers \|\| f\.projects/.test(appSrc) &&
+    /paintProjectRailActive\(\)/.test(appSrc),
+)
+check(
+  '画布凹包与项目轨双向接线：hoverProject + hullselect',
+  /api\.hoverProject = function hoverProject\(project\)/.test(renderSrc) &&
+    /state\.hoverProject/.test(renderSrc) &&
+    /emit\('hullselect'/.test(renderSrc) &&
+    /r\.on\('hullselect'/.test(appSrc),
+)
+check(
+  '选中节点时只加亮所属项目，其他凹包降到 0.03',
+  /const selProject = selNode \? String\(selNode\.project \|\| ''\) : ''/.test(renderSrc) &&
+    /fillAlpha = isSel \? 0\.15 : 0\.03/.test(renderSrc),
+)
+check(
+  '详情操作条固定：复制 / 定位 / 条件式蓝图 / 关闭',
+  /renderDetailActions\(d, n\)/.test(appSrc) &&
+    /const bpId = n\.blueprintId \|\| d\.blueprintId/.test(appSrc) &&
+    /bar\.appendChild\(copyId\)/.test(appSrc) &&
+    /bar\.appendChild\(close\)/.test(appSrc) &&
+    /\.d-acts \{[\s\S]{0,220}flex: none;/.test(cssSrc),
+)
+check(
+  '详情抽屉压在画布悬停提示之上，不被 tip 盖住',
+  /#detail \{[\s\S]{0,220}z-index: 41;/.test(cssSrc) && /#tip \{[\s\S]{0,140}z-index: 40;/.test(cssSrc),
+)
+check(
+  '详情打开时图例真正让位（动画不会把它留在上层）',
+  /body\.has-detail #legend \{ opacity: 0; pointer-events: none; animation: none; \}/.test(cssSrc),
+)
+check(
+  '窄屏详情改成底部 sheet，不再从右侧挤出屏幕',
+  /@media \(max-width: 640px\) \{[\s\S]{0,260}#detail \{[\s\S]{0,180}transform: translateY\(calc\(100% \+ 24px\)\)/.test(cssSrc),
+)
+check('render 的项目分组函数仍由凹包库提供', /window\.NebulaHull/.test(renderSrc) && /buildHulls\(visNodes/.test(renderSrc))
 
 // ── 5. 阴性对照：判据不是纸做的 ────────────────────────────────────────────
 // 在内存里把源码改一处，断言那一条判据真的会红；磁盘上的文件一个字节都不动。
