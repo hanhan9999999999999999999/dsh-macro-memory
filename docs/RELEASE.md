@@ -177,7 +177,8 @@ tag 一旦推出去，不要移动、不要删除重打。发错了就发下一�
    - 打两个 npm 包（同一份代码，两个名字）；
    - 有 `NPM_TOKEN` 就发布，没有就明确说“这次不发 npm”，正常退出；
    - 下载四平台产物，重算合并的 `SHA256SUMS.txt`；
-   - `gh release create` 建 Release；已存在则 `gh release upload --clobber`。
+   - 从 `docs/CHANGELOG.md` 提取当前版本里程碑，写入 `$RUNNER_TEMP/release-notes.md`；
+   - Release 已存在则 `gh release edit --notes-file`，不存在则 `gh release create --notes-file`，最后统一 `gh release upload --clobber`。
 
    如果日志显示没有 `NPM_TOKEN`，这一步会按设计正常退出，但 npm 仍是旧版；Release 与二进制不受影响。补发时在本机已登录 npm 的前提下，用同一份 tag 代码跑 `node tools/build-dual.mjs --apply --pack --out <目录>`，再对两个 `.tgz` 执行 `npm publish <tgz> --access public`，最后用 `check-release` 确认两个包的 `latest`。不要为了补发改版本号。
 
@@ -205,18 +206,23 @@ gh run watch <run-id>
 
 ### 6.2 Release 说明
 
-workflow 默认写的说明只有一句：
+workflow 不再写占位句，而是用 `tools/release-notes.mjs` 从 `docs/CHANGELOG.md` 提取当前版本的完整里程碑：
 
-```text
-见 docs/CHANGELOG.md 同版本号那一节。
+```bash
+node tools/release-notes.mjs 0.56.2 --out release-notes.md   # 生成
+node tools/release-notes.mjs 0.56.2 --check                  # 只验存在且够长
 ```
 
-发完后应把它扩写成完整说明。用 release id，不要用 tag 路径：
+Release 已存在时，workflow 用 `gh release edit --notes-file` 更新正文，不存在才 `gh release create`；两端都走同一份文件，避免“资产传了、正文还是旧的”。
+
+手工补写或修复时，用 release id，不要用 tag 路径：
 
 ```bash
 gh api repos/<owner>/<repo>/releases/tags/vX.Y.Z --jq '.id'
 gh api -X PATCH repos/<owner>/<repo>/releases/<id> -f body="$(cat release-notes.md)"
 ```
+
+Windows 上不要用 PowerShell 直接把 `Get-Content -Raw` 塞进 `-f body`（会被包成对象、写成 `{"value":...}`）；用 Node 生成合法 JSON 文件，再 `curl.exe --http1.1 -X PATCH ... --data-binary @payload.json`。
 
 注意：`PATCH /releases/tags/vX.Y.Z` 会 404；必须用 `/releases/{id}`。
 
@@ -378,6 +384,7 @@ node bin/macro-memory.mjs doctor
 `check-release` 检查：
 
 - `package.json` 与 `lib/index.js` 版本一致；
+- `CHANGELOG` 有当前版本的里程碑，Release 正文与它一致；
 - 本地 tag 存在、是 annotated tag、与远端 tag 指向同一提交，且在 `main` 历史里；
 - 远端 tag 与 Release 存在；Release 不是 draft / prerelease；
 - 四平台产物与 `SHA256SUMS.txt` 齐全，且都已上传完成（`state=uploaded`、大小非 0）；

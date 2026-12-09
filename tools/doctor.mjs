@@ -18,6 +18,7 @@ import { homedir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { makeVerdict } from './doctor-verdict.mjs'
 import * as criteria from './criteria.mjs'
+import { canonicalBytes, sha256 as hashBytes } from './vendor-hash.mjs'
 
 // [0.7.0 · mac 适配] 两棵树的根从 $DSH_HOME 推：Windows 沿用 D:\dsh-home，
 // mac / Linux 落到 `<home>/.dsh`（与宿主同一套规则）。想指到别处（CI、移动过的安装）
@@ -109,7 +110,9 @@ function canonicalMeasuredText(text) {
 const canonicalMeasured = (file) => canonicalMeasuredText(readFileSync(file, 'utf8'))
 function sameContent(aRoot, bRoot, rel) {
   if (rel === GEN_MEASURED) return canonicalMeasured(join(aRoot, rel)) === canonicalMeasured(join(bRoot, rel))
-  return sha(join(aRoot, rel)) === sha(join(bRoot, rel))
+  // 文本文件按 LF 比较：Windows 上仓库是 LF、profile 可能是 CRLF，按字节比会假红。
+  return hashBytes(canonicalBytes(rel, readFileSync(join(aRoot, rel)))) ===
+    hashBytes(canonicalBytes(rel, readFileSync(join(bRoot, rel))))
 }
 
 function treeSync(aRoot, bRoot) {

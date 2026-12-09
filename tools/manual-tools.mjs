@@ -21,7 +21,13 @@ export const MANUAL_TOOLS = [
     file: 'tools/check-release.mjs',
     smoke: true,
     args: ['--offline', '--skip-tag'],
-    why: '发版体检：tag 在不在（本地 + 远端）、是否 annotated、本地与远端是否同一提交、是否在 main 历史里、Release 四份二进制与 SHA256SUMS 是否都已上传、formula 四个哈希是否与之一致、npm 两个包的 latest 是否指到这一版；--offline 只查本地，--version 复查历史版本，--tgz 比对 tarball SHA1 与 registry dist.shasum；--skip-tag 是给 CI 用的（checkout 不带 tag，tag 判据在那里必然红）',
+    why: '发版体检：tag 在不在（本地 + 远端）、是否 annotated、本地与远端是否同一提交、是否在 main 历史里、Release 四份二进制与 SHA256SUMS 是否都已上传、Release 正文是否与 CHANGELOG 一致、formula 四个哈希是否与之一致、npm 两个包的 latest 是否指到这一版；--offline 只查本地，--version 复查历史版本，--tgz 比对 tarball SHA1 与 registry dist.shasum；--skip-tag 是给 CI 用的（checkout 不带 tag，tag 判据在那里必然红）',
+  },
+  {
+    file: 'tools/release-notes.mjs',
+    smoke: true,
+    args: ['--check'],
+    why: '从 docs/CHANGELOG.md 提取当前版本的发版说明，作为 GitHub Release 正文；--check 只读，缺里程碑或正文太短直接红，--out 才写 UTF-8 文件；工作流与 check-release 共用这一份实现',
   },
   {
     file: 'tools/harden-acl.mjs',

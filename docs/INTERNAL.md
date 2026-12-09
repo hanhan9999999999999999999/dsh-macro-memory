@@ -20361,3 +20361,9 @@ Task 15 的全量回归还要求 `check-all` 的 STEPS 同时登记这三支；`
 
 - `tools/probe-reinject.mjs`：压缩后重放账。lean 默认只展开当前项目、其余项目给目录；written 最近 5 条全文、旧条目只给 id 与标题指针；`reinjectMode: "full"` 逐位回退；`injectedIds` 记全，不因省略正文而丢账。
 - `tools/probe-edge-review.mjs`：轻量连接审查。只钉提示词入口与 dream 首轮注入，不启动 DSH、不碰真实记忆库；覆盖入口在位、首轮注入可解析、缺文件时不误报。
+
+## 未发版 · Release 正文与行尾账本（2026-12-10）
+
+- `tools/release-notes.mjs`：从 `docs/CHANGELOG.md` 提取当前版本的 `> **X.Y.Z 里程碑**` 段，生成可直接作为 GitHub Release body 的 Markdown；`--out` 给工作流写文件，`--check` 给 `check-release` 与本地验收共用。找不到版本、正文不足 120 字、标题格式坏都直接失败，不拿上一版顶替。
+- `tools/check-release.mjs` 的 Release 正文判据改为：非空、不含当前版本的连续问号、归一后与 CHANGELOG 提取结果一致；历史版本只查非空，避免旧 Release 因格式演进而误红。
+- `tools/vendor-hash.mjs` 新增 `canonicalBytes(rel, buf)`：文本后缀按 LF 记账，二进制原样。Windows 上仓库是 LF、profile 安装副本可能是 CRLF，按原始字节比会每天假红；`doctor` 的 `sameContent` 同步改用 canonical 字节。`vendor/VENDOR.json` 已按新尺子重记。

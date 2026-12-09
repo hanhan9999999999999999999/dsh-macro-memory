@@ -27,6 +27,17 @@ export function listFiles(dir, base = dir, out = []) {
 export const sha256 = (buf) => createHash('sha256').update(buf).digest('hex')
 
 /**
+ * 文本文件按 LF 记账。Windows 的 `core.autocrlf=true` 会让同一份源码在仓库里是 LF、
+ * 在 profile 安装副本里是 CRLF；若按原始字节记账，账本与 `doctor` 的两棵树比较会天天假红。
+ * 只归一文本后缀，二进制文件一个字节都不碰。
+ */
+const TEXT_EXT = /\.(?:js|mjs|cjs|jsx|ts|tsx|json|css|html|htm|md|markdown|txt|yml|yaml|svg|map)$/i
+export function canonicalBytes(rel, buf) {
+  if (!TEXT_EXT.test(rel) || !buf.includes(13)) return buf
+  return Buffer.from(buf.toString('latin1').replace(/\r\n?/g, '\n'), 'latin1')
+}
+
+/**
  * 一棵目录树的指纹：文件数、总字节、以及「按路径排序后 `rel:sha` 逐行拼接」的 sha256。
  * 聚合指纹只用 16 位前缀写进账本（够防篡改，又不至于让人以为那是可验证签名）。
  */
@@ -35,7 +46,7 @@ export function hashTree(dir) {
   const agg = createHash('sha256')
   let bytes = 0
   for (const rel of files) {
-    const buf = readFileSync(join(dir, rel))
+    const buf = canonicalBytes(rel, readFileSync(join(dir, rel)))
     bytes += buf.length
     agg.update(`${rel}:${sha256(buf)}\n`)
   }

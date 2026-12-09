@@ -140,6 +140,17 @@ jobs:
           ls -l
           cat SHA256SUMS.txt
 
+      # Release 正文只从 CHANGELOG 取，不在 YAML 里手写第二份。0.56.1 手工建 Release
+      # 时正文被写成字面问号；这里让同一支脚本同时服务工作流与 check-release。
+      - name: 从 CHANGELOG 提取发版说明
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME#v}"
+          node tools/release-notes.mjs "$tag" --out "$RUNNER_TEMP/release-notes.md"
+          echo "release notes: $(wc -c < "$RUNNER_TEMP/release-notes.md") bytes"
+
       - name: 附到 Release（二进制 + 合并后的 sha256）
         if: startsWith(github.ref, 'refs/tags/')
         shell: bash
@@ -151,7 +162,11 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/macro-memory-sea"
-          gh release create "$GITHUB_REF_NAME" macro-memory-* SHA256SUMS.txt \
-            --title "$GITHUB_REF_NAME" \
-            --notes "见 docs/CHANGELOG.md 同版本号那一节。" \
-            || gh release upload "$GITHUB_REF_NAME" macro-memory-* SHA256SUMS.txt --clobber
+          notes="$RUNNER_TEMP/release-notes.md"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file "$notes"
+          else
+            gh release create "$GITHUB_REF_NAME" macro-memory-* SHA256SUMS.txt \
+              --title "$GITHUB_REF_NAME" --notes-file "$notes"
+          fi
+          gh release upload "$GITHUB_REF_NAME" macro-memory-* SHA256SUMS.txt --clobber

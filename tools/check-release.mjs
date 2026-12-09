@@ -1,5 +1,5 @@
 /**
- * 发版体检：tag、Release 资产、formula 哈希、npm dist-tag 四样东西对不对得上。
+ * 发版体检：tag、Release 资产/正文、formula 哈希、npm dist-tag 四样东西对不对得上。
  *
  * 为什么要有这支：0.37.0 发完出现过「package.json 是 0.37.0、formula 也指向 v0.37.0，
  * 但 tag 从来没推过」——Release 不存在，formula 里的下载地址直接 404，四个 sha256
@@ -22,6 +22,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { root } from './_root.mjs';
+import { extractNotes } from './release-notes.mjs';
 
 const argv = process.argv.slice(2);
 const offline = argv.includes('--offline');
@@ -50,11 +51,23 @@ function gitOk(cmd) {
   catch { return false; }
 }
 
+const normalize = (text) => String(text ?? '').replace(/\r\n?/g, '\n').trim();
+
 // L1 版本号只有一个来源（查历史版本时这条不适用：那时的 package.json 早改了）
 const libVersion = readFileSync(join(root, 'lib/index.js'), 'utf8').match(/export const version = '([^']+)'/)?.[1];
 if (version !== pkg.version) skip('package.json 与 lib/index.js 版本一致', `查的是历史版本 ${version}`);
 else if (libVersion === version) ok('package.json 与 lib/index.js 版本一致', version);
 else bad('package.json 与 lib/index.js 版本一致', `${version} vs ${libVersion ?? '没找到'}`);
+
+// L1b CHANGELOG 里程碑：Release 正文的唯一来源。缺了它，发版时只能临时手写，
+// 0.56.1 的正文就是这样被写成字面问号的。
+let localNotes = '';
+try {
+  localNotes = extractNotes(version);
+  ok('CHANGELOG 有当前版本里程碑', `${normalize(localNotes).split('\n').length} 行 / ${[...localNotes].length} 字`);
+} catch (err) {
+  bad('CHANGELOG 有当前版本里程碑', err.message);
+}
 
 // L2 本地 tag
 const historical = version !== pkg.version;
@@ -210,7 +223,11 @@ if (offline) {
     if (bins.length === 4 && names.includes('SHA256SUMS.txt') && notReady.length === 0) ok('Release 存在且有四份二进制', `${bins.length} 份 + SHA256SUMS（均已上传）`);
     else bad('Release 存在且有四份二进制', `只有 ${bins.length} 份；未就绪/缺失：${notReady.join(', ') || names.join(', ')}`);
 
+    // 正文不能只看“非空”：0.56.1 的 Release 资产全绿、正文却是字面问号。
+    // 当前版本要求与 CHANGELOG 里程碑逐字一致；历史版本只查有没有正文。
     if (!release.body?.trim()) bad('Release 有发版说明', '正文是空的');
+    else if (!historical && /\?{4,}/.test(release.body)) bad('Release 有发版说明', '正文含连续问号（编码损坏，用 release-notes + gh release edit 重写）');
+    else if (!historical && localNotes && normalize(release.body) !== normalize(localNotes)) bad('Release 有发版说明', `正文与 CHANGELOG 不一致（${normalize(release.body).length} vs ${normalize(localNotes).length} 字符，gh release edit --notes-file 重写）`);
     else ok('Release 有发版说明', `${release.body.trim().length} 字符`);
 
     if (historical) skip('Release 的 SHA256SUMS 与 formula 对齐', '查的是历史版本（formula 只记当前版本）');
