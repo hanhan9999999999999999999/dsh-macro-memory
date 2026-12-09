@@ -1,7 +1,7 @@
 {
   "note": "断言数与耗时基线：counts=每支自检脚本的 PASS 条数，ms=上次实测耗时，budgetMs=超时就杀的上限（约 4×ms，最低 30s），实际耗时超过 ms 的 1.5 倍只提醒不判红。故意增减断言、或确认某支本来就该这么慢之后，跑 node tools/check-all.mjs --update-baselines 重记。",
   "generatedBy": "tools/check-all.mjs --update-baselines",
-  "version": "0.56.2",
+  "version": "0.56.3",
   "counts": {
     "verify.mjs": 2037,
     "tools/probe-fusion.mjs": 794,
@@ -111,7 +111,7 @@
     "tools/probe-fold.mjs": 8,
     "tools/probe-rerank.mjs": 61,
     "tools/probe-date-anchor.mjs": 20,
-    "tools/probe-dense.mjs": 51,
+    "tools/probe-dense.mjs": 53,
     "tools/probe-cache.mjs": 9,
     "tools/probe-tx.mjs": 9,
     "tools/probe-degrade.mjs": 25,

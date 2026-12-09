@@ -314,5 +314,15 @@ ok('D49 provider 在场时中文也让位（判据不再按语种切）',
 ok('D50 两个显式放行口还在：denseWithRerank / denseAll 都能强行并票',
   dhEn.arm !== 'ce' && daEn.arm !== 'ce', `with=${dhEn.arm} all=${daEn.arm}`)
 
+console.log('\n── 稠密文本口径：关键词只是标签，不进向量 ──')
+const denseBase = { id: 'dense-text-1', title: '备份位置', content: '备份文件放在 E 盘。' }
+const denseTagged = { ...denseBase, keywords: ['备份', 'E 盘', '恢复'] }
+ok('D51 同 id/标题/正文，改关键词不改稠密向量键（kw 不进向量）',
+  Meow.denseKeyOf(denseBase) === Meow.denseKeyOf(denseTagged),
+  `bare=${Meow.denseKeyOf(denseBase)} tagged=${Meow.denseKeyOf(denseTagged)}`)
+ok('D52 标题与正文仍进稠密文本：任一改动都会换键',
+  Meow.denseKeyOf(denseBase) !== Meow.denseKeyOf({ ...denseBase, title: '备份路径' }) &&
+  Meow.denseKeyOf(denseBase) !== Meow.denseKeyOf({ ...denseBase, content: '备份文件放在 F 盘。' }))
+
 console.log(`\n${pass} 通过 / ${fail} 失败`)
 process.exit(fail === 0 ? 0 : 1)

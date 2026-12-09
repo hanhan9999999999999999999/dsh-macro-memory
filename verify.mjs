@@ -12061,8 +12061,10 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     ((eng.match(/\.all\([^)]*\)\.map\(\(r\) => this\.fromRow\(level, r\)\)/g) ?? []).length >= 1 ||
       eng.includes('return rows.map((r) => this.fromRow(level, r));')) &&
       eng.includes('keywords = JSON.parse(String(r.keywords ?? "[]"))') &&
-      eng.split('Array.isArray(d.keywords)').length - 1 >= 2 &&
-      eng.split('Array.isArray(d?.keywords)').length - 1 >= 1,
+      // 0.56.3：denseTextOf 只取标题 + 正文，不再读 keywords；旧判据把 denseTextOf 里的
+      // `Array.isArray(d?.keywords)` 当证据，语义改了以后它必然红。关键词通道仍由
+      // fromRow 的 JSON.parse 与词法入口按数组 join 两条证明，不降低要求。
+      eng.split('Array.isArray(d.keywords)').length - 1 >= 2,
   )
   const MeowHC = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
   check(

@@ -496,7 +496,7 @@ W5 架构        可选    分页加载 / L0 注入 / CE 接管排序
 **判据**
 - [ ] **R42**：同一 doc，有 title vs 无 title，`rt.score` 结果不同（证明 title 进了配对）
 - [ ] **R43**（尺度）：英文 LoCoMo rerank on 的 hit@1 从 0.5310 不低于 0.5310（持平即可，涨更好）
-- [ ] **R44**：`denseTextOf` 的实现与注释一致（代码审查项）
+- [x] **R44**：`denseTextOf` 的实现与注释一致（0.56.3：已去掉 `keywords`，`probe-dense` D51/D52 钉住）
 
 **风险/回滚**
 - title 可能过长（真实库最长 title 未知，需查）→ 截断到 120 字

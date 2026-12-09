@@ -20373,3 +20373,12 @@ Task 15 的全量回归还要求 `check-all` 的 STEPS 同时登记这三支；`
 - 0.56.2 发版工具修正：`tools/bump-version.mjs` 的 already 判断改为按规则实际试改一次。`docs/EVAL-CLAIMS.md` 的健康基线长行正文里已经出现 `0.56.2`，旧逻辑拿整行 `includes(target)` 判断，会把版本列仍是 0.56.1 的同一行误判成 already；现在 dry-run 能正确报「命中 1 次」，版本列不再漏改。
 - 0.56.2 `release-notes` 修正：标题正则原来只认「里程碑」，补丁版 `**0.56.2 修复**` 会直接找不到段；现在认 `(里程碑|修复)`，输出标题保留原词。另修 CLI 位置参数：`outIndex = -1` 时旧过滤条件 `index !== outIndex + 1` 会把第一个显式版本号也滤掉，`node tools/release-notes.mjs 0.56.1` 会回退到 package 当前版本；改成 `(outIndex < 0 || index !== outIndex + 1)`。实测 0.56.1 出「里程碑」、0.56.2 出「修复」，`--check` PASS。
 - 0.56.2 发版现场 · mac-arm64 标签：首跑 `macos-15` 从 19:19:14 排队到 19:34:15，整 15 分钟没有 runner 接手，GitHub 以 cancelled 结束；重跑同一 job（attempt 2）仍停在 queued。`ci.yml` 的 `macos-latest` arm64 59 秒跑完，说明不是仓库/权限问题，是 `macos-15` 这一格的容量。`release.yml` 的矩阵改回 `macos-latest`，与 `docs/INTERNAL.md` 19185 行、`docs/CHANGELOG.md` 0.31.0 段的清单一致；发版尚未产出 npm/Release，取消旧 run 后重打 tag。
+
+## 0.56.3 · 稠密文本去掉关键词（2026-12-10）
+
+- `vendor/meow-memory/lib/index.js` 的 `denseTextOf()` 只保留 `title + content`，不再拼 `keywords`。这本来就是注释写明的口径（关键词会把短结论拉向标签，实测换说法池 0.643→0.571），代码却一直与注释相反；`docs/PLAN-AUDIT.md` A6/R44 因此一直挂着「两者选一」。
+- `tools/probe-dense.mjs` 51→53：D51 同 id/标题/正文只改关键词时 `denseKeyOf()` 必须相同（修前红：`a2800b…` vs `dcc447…`），D52 改标题或正文必须换键。修后 **53/53**。
+- `verify.mjs` 的 HC 取数口径原先要求 `d?.keywords` 是数组，等于把「关键词进稠密文本」当硬证据；0.56.3 后这条会必红。改成保留 `fromRow` 的 `JSON.parse(r.keywords)` 与 `Array.isArray(d.keywords)` 两条库侧证据，并写明理由。`node verify.mjs` ALL PASS，MT068 **6,790 / 6,790**。
+- `tools/baselines.json` 的 `probe-dense` 51→53，当前自检规模 **141 支 / 6,790 条**；`bump-version 0.56.3 --apply` 写 6 个文件，`--check` PASS；`skeleton` 232 行，`--check` PASS；`check-release --offline --skip-tag` ALL PASS（formula 版本已跟到 0.56.3，四平台哈希待 Release 回填）。
+- 发版前全量首跑 138/141：`check-market` 是索引仍 0.56.2 的预期红；`probe-load` 与 `doctor` 是装机树仍旧版（加载面报 0.56.2 / 本仓 0.56.3）。两棵装机树各同步 17 个「已存在且有差异」的文件，备份 `D:\备份\20261210-0437-sync-0563`（34 个文件，`MANIFEST.tsv`）；`probe-load` 14/14、加载面 0.56.3。`vendor/VENDOR.json` 因本次改 `vendor/meow-memory` 重记指纹（47 文件 / 2,498,779 B / `d6cb4f9104b555f7`），补同步两棵树后 `doctor` **171/171 ALL PASS**。
+- 发版前全量复跑 **140/141、6,790 条、557.2s、exit 1**：唯一红仍是 `check-market`（索引 0.56.2，发版时同步）；`doctor` 171/171、`probe-load` 14/14。五支耗时偏慢未改基线（verify 2.0×、probe-blueprint 5.9×、probe-delete 4.0×、probe-slots 5.5×、probe-negation 2.3×）。

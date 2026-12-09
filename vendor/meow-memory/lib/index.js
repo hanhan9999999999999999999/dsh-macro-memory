@@ -16442,8 +16442,7 @@ function denseHashOf(str) {
 // 进向量的文本只用「标题 + 正文」：关键词是标签不是正文（0.2.152 刚把它从词法语料里拆出来），
 // 稠密这边同理——把标签拼进去会把一条短结论的向量拉向它的标签，实测换说法池从 0.643 掉到 0.571。
 function denseTextOf(d) {
-  const kw = Array.isArray(d?.keywords) ? d.keywords.filter((x) => typeof x === 'string' && x.length > 0).join(' ') : '';
-  return [String(d?.title ?? ''), kw, String(d?.content ?? '')].filter((x) => x.length > 0).join('\n');
+  return [String(d?.title ?? ''), String(d?.content ?? '')].filter((x) => x.length > 0).join('\n');
 }
 function denseKeyOf(d) {
   return denseHashOf(String(d?.id ?? '') + '\u0001' + denseTextOf(d));
