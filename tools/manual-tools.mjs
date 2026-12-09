@@ -21,7 +21,7 @@ export const MANUAL_TOOLS = [
     file: 'tools/check-release.mjs',
     smoke: true,
     args: ['--offline', '--skip-tag'],
-    why: '发版体检：tag 在不在（本地 + 远端）、Release 四份二进制与 SHA256SUMS 在不在、formula 四个哈希是否与之一致、npm 两个包的 latest 是否指到这一版；--offline 只查本地，--version 复查历史版本，--tgz 比对 tarball SHA1 与 registry dist.shasum；--skip-tag 是给 CI 用的（checkout 不带 tag，两条 tag 判据在那里必然红）',
+    why: '发版体检：tag 在不在（本地 + 远端）、是否 annotated、本地与远端是否同一提交、是否在 main 历史里、Release 四份二进制与 SHA256SUMS 是否都已上传、formula 四个哈希是否与之一致、npm 两个包的 latest 是否指到这一版；--offline 只查本地，--version 复查历史版本，--tgz 比对 tarball SHA1 与 registry dist.shasum；--skip-tag 是给 CI 用的（checkout 不带 tag，tag 判据在那里必然红）',
   },
   {
     file: 'tools/harden-acl.mjs',

@@ -378,9 +378,9 @@ node bin/macro-memory.mjs doctor
 `check-release` 检查：
 
 - `package.json` 与 `lib/index.js` 版本一致；
-- 本地 tag 存在且指向当前提交；
-- 远端 tag 与 Release 存在；
-- 四平台产物齐全；
+- 本地 tag 存在、是 annotated tag、与远端 tag 指向同一提交，且在 `main` 历史里；
+- 远端 tag 与 Release 存在；Release 不是 draft / prerelease；
+- 四平台产物与 `SHA256SUMS.txt` 齐全，且都已上传完成（`state=uploaded`、大小非 0）；
 - formula 四个 sha 与产物一致；
 - npm 两个包的 `latest` 是当前版本。
 
