@@ -197,9 +197,9 @@
 | `docs/CONTRIBUTING.md` | 7.1 |
 | `docs/DECISIONS.md` | 15.6 |
 | `docs/DEVELOPMENT.md` | 14.0 |
-| `docs/EVAL-CLAIMS.md` | 193.6 |
+| `docs/EVAL-CLAIMS.md` | 193.7 |
 | `docs/GLOSSARY.md` | 14.6 |
-| `docs/INTERNAL.md` | 1979.8 |
+| `docs/INTERNAL.md` | 1980.4 |
 | `docs/INTRO.md` | 9.5 |
 | `docs/MAC.md` | 12.2 |
 | `docs/NEBULA-UI-CONSTRAINTS.md` | 10.9 |
