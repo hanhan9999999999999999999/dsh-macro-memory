@@ -20367,3 +20367,4 @@ Task 15 的全量回归还要求 `check-all` 的 STEPS 同时登记这三支；`
 - `tools/release-notes.mjs`：从 `docs/CHANGELOG.md` 提取当前版本的 `> **X.Y.Z 里程碑**` 段，生成可直接作为 GitHub Release body 的 Markdown；`--out` 给工作流写文件，`--check` 给 `check-release` 与本地验收共用。找不到版本、正文不足 120 字、标题格式坏都直接失败，不拿上一版顶替。
 - `tools/check-release.mjs` 的 Release 正文判据改为：非空、不含当前版本的连续问号、归一后与 CHANGELOG 提取结果一致；历史版本只查非空，避免旧 Release 因格式演进而误红。
 - `tools/vendor-hash.mjs` 新增 `canonicalBytes(rel, buf)`：文本后缀按 LF 记账，二进制原样。Windows 上仓库是 LF、profile 安装副本可能是 CRLF，按原始字节比会每天假红；`doctor` 的 `sameContent` 同步改用 canonical 字节。`vendor/VENDOR.json` 已按新尺子重记。
+- `tools/check-release.mjs` 的 npm 查询加有限重试：`npmJson` 4 次、每次 15 秒超时，404 立即返回，其它网络错误退避重试。2026-12-10 实测一次 `fetch failed` 把已发布的 0.56.1 判红、重跑即过，单次抖动不该冒充发布缺失。

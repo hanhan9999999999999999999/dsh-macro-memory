@@ -113,6 +113,33 @@ async function ghJson(url, tries = 4) {
   throw last ?? new Error('查询失败');
 }
 
+// npm registry 偶发 `fetch failed` / `ECONNRESET`：2026-12-10 一次发版体检就因单次抖动
+// 把已经发布的 0.56.1 判红，重跑即过。有限重试 + 15s 超时，别让网络抖动冒充发布缺失。
+async function npmJson(url, tries = 4) {
+  let last = null;
+  for (let i = 0; i < tries; i += 1) {
+    try {
+      const res = await fetch(url, {
+        headers: { 'User-Agent': 'macro-memory-check-release', Accept: 'application/json' },
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (res.status === 404) {
+        const err = new Error('not found');
+        err.status = 404;
+        throw err;
+      }
+      if (res.ok) return await res.json();
+      last = new Error(`HTTP ${res.status}`);
+      last.status = res.status;
+    } catch (err) {
+      if (err.status === 404) throw err;
+      last = err;
+    }
+    await sleep(600 * (i + 1));
+  }
+  throw last ?? new Error('查询失败');
+}
+
 async function ghText(url, tries = 4) {
   let last = null;
   for (let i = 0; i < tries; i += 1) {
@@ -266,7 +293,7 @@ else {
       // 元数据一次读完（本包已过 0.38，整份响应接近 1 MB），而这里只需要一个 latest。
       // 2026-12-04 实测：拉整份时偶发 `ECONNRESET`（`syscall: 'read'`），一次发版体检因此红在
       // 与发版无关的地方；`/-/package/<name>/dist-tags` 是同一台 registry 上的轻端点，几十字节。
-      const tags = await (await fetch(`https://registry.npmjs.org/-/package/${name}/dist-tags`, { headers: { 'User-Agent': 'macro-memory-check-release' } })).json();
+      const tags = await npmJson(`https://registry.npmjs.org/-/package/${name}/dist-tags`);
       const latest = tags?.latest;
       if (latest === version) {
         ok(`npm ${name} latest`, latest);
@@ -276,7 +303,7 @@ else {
           else {
             const sha1 = createHash('sha1').update(readFileSync(tgz)).digest('hex');
             // 同理：哈希只在这一版上，取 `/<name>/<version>` 单版本文档即可。
-            const vdoc = await (await fetch(`https://registry.npmjs.org/${name}/${version}`, { headers: { 'User-Agent': 'macro-memory-check-release' } })).json();
+            const vdoc = await npmJson(`https://registry.npmjs.org/${name}/${version}`);
             const dist = vdoc?.dist?.shasum;
             if (sha1 === dist) ok(`npm ${name} tarball 哈希`, sha1.slice(0, 12));
             else bad(`npm ${name} tarball 哈希`, `本地 ${sha1.slice(0, 12)} vs registry ${String(dist).slice(0, 12)}`);
