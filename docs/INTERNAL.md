@@ -20382,3 +20382,10 @@ Task 15 的全量回归还要求 `check-all` 的 STEPS 同时登记这三支；`
 - `tools/baselines.json` 的 `probe-dense` 51→53，当前自检规模 **141 支 / 6,790 条**；`bump-version 0.56.3 --apply` 写 6 个文件，`--check` PASS；`skeleton` 232 行，`--check` PASS；`check-release --offline --skip-tag` ALL PASS（formula 版本已跟到 0.56.3，四平台哈希待 Release 回填）。
 - 发版前全量首跑 138/141：`check-market` 是索引仍 0.56.2 的预期红；`probe-load` 与 `doctor` 是装机树仍旧版（加载面报 0.56.2 / 本仓 0.56.3）。两棵装机树各同步 17 个「已存在且有差异」的文件，备份 `D:\备份\20261210-0437-sync-0563`（34 个文件，`MANIFEST.tsv`）；`probe-load` 14/14、加载面 0.56.3。`vendor/VENDOR.json` 因本次改 `vendor/meow-memory` 重记指纹（47 文件 / 2,498,779 B / `d6cb4f9104b555f7`），补同步两棵树后 `doctor` **171/171 ALL PASS**。
 - 发版前全量复跑 **140/141、6,790 条、557.2s、exit 1**：唯一红仍是 `check-market`（索引 0.56.2，发版时同步）；`doctor` 171/171、`probe-load` 14/14。五支耗时偏慢未改基线（verify 2.0×、probe-blueprint 5.9×、probe-delete 4.0×、probe-slots 5.5×、probe-negation 2.3×）。
+
+## 0.56.4 · npm staged 卡死与补丁重发（2026-12-10）
+
+- 0.56.3 的 `npm publish` 打印 `+ macro-memory@0.56.3` / `+ dsh-macro-memory@0.56.3`、exit 0，但 registry 的版本与 tarball 一直 404；重试只报 `409 Conflict - Cannot publish over previously staged version "0.56.3"`。
+- 用 npm 11.21.1 查 `npm stage list` 仍为空，没有 stage-id 可批准或拒绝；认证接口 `/-/stage?package=...` 也是 `total: 0`。npm 状态页正常，`whoami`、`owner ls`、`dry-run=false` 都正常；这是 [npm/cli#9889](https://github.com/npm/cli/issues/9889) 记录的 registry 卡死，不是包内容或 token 问题。
+- 处理：代码一行不改，版本升到 0.56.4，重新打 tag / Release / npm；0.56.3 的 GitHub Release 与四平台二进制保留不动，npm 上不存在 0.56.3，用户装到的是 0.56.4。两个包仍同源打包、同一份 tarball 校验。
+- 发版后全量按 0.56.4 复跑，目标 141/141、6,790 条；`check-release` 的 npm latest、formula 哈希、Release 正文全部对齐后收口。
