@@ -42,7 +42,7 @@ const counts = BASE.counts ?? {}
   const n = (CHECK_ALL.match(/\/\^\(\?:PASS\|WARN\)\/gm/g) ?? []).length
   eq(n, 1, 'C1a check-all.mjs 里「行首 PASS|WARN」的正则恰好一处')
   ok(/const countPass = \(text\) => \(text\.match\(\/\^\(\?:PASS\|WARN\)\/gm\)/.test(CHECK_ALL), 'C1b countPass 就是这条正则的直接实现')
-  ok(/多跑一支、少跑一支，合计就该跟着变/.test(CHECK_ALL) || /合计 \$\{/.test(CHECK_ALL), 'C1c 汇总行按 base 累加（读得懂账本的人能看到合计从哪来）')
+  ok(/多跑一支、少跑一支，合计就该跟着变/.test(CHECK_ALL) || /合计 \$\{/.test(CHECK_ALL), 'C1c 一致行按 base 累加（读得懂账本的人能看到合计从哪来）')
 }
 
 // ── C2 两支漏过账的脚本：现在数得出真数，且账本记的是同一个数
@@ -87,6 +87,12 @@ for (const rel of ['tools/check-client-bundle.mjs', 'tools/probe-empty-guard.mjs
   eq(countPass('probe-x：100 通过 / 0 失败\n'), 0, 'C5b 只有汇总行的数不到（probe-empty-guard 的老写法）')
   eq(countPass('PASS a\nWARN b\nFAIL c\n'), 2, 'C5c 行首 PASS/WARN 数得到，FAIL 不算一条判定')
   eq(countPass('ALL PASS  probe-y：8/8\n'), 0, 'C5d 裸 ALL PASS 也不算（要断言就得逐条打）')
+}
+
+// ── C6 汇总口：增长时不许再说「一致」，且要同时报实测与基线
+{
+  ok(/grown\.length === 0 && unreported\.length === 0/.test(CHECK_ALL), 'C6a 只有没有增长、没有漏记账时才说「一致」')
+  ok(/实测合计 \$\{actualTotal\} 条，基线合计 \$\{baseTotal\} 条/.test(CHECK_ALL), 'C6b 增长行同时报实测合计与基线合计')
 }
 
 console.log(`\nprobe-count-account：${pass} 通过 / ${fail} 失败`)

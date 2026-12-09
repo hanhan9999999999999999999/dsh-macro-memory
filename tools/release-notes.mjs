@@ -9,21 +9,22 @@
  * 用法：
  *   node tools/release-notes.mjs 0.56.1              # 打到 stdout
  *   node tools/release-notes.mjs 0.56.1 --out FILE   # 写 UTF-8 文件（工作流用）
- *   node tools/release-notes.mjs --check             # 只读：当前 package.json 版本有没有里程碑
+ *   node tools/release-notes.mjs --check             # 只读：当前 package.json 版本有没有发版说明
  *
- * 判据：找不到版本、正文不足 120 字、标题行不是 `> **X.Y.Z 里程碑**` 都直接失败；
- * 不猜、不拿上一版顶替。
+ * 判据：找不到版本、正文不足 120 字、标题行不是 `> **X.Y.Z 里程碑**` 或
+ * `> **X.Y.Z 修复**` 都直接失败；不猜、不拿上一版顶替。
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { root } from './_root.mjs';
 
-const VERSION_HEADING = /^> \*\*(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?) 里程碑\*\*(.*)$/;
+const VERSION_HEADING = /^> \*\*(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?) (里程碑|修复)\*\*(.*)$/;
 
 /**
- * 提取一个版本的里程碑，返回适合直接作为 GitHub Release body 的 Markdown。
+ * 提取一个版本的发版说明，返回适合直接作为 GitHub Release body 的 Markdown。
  * 第一条 `> **0.56.1 里程碑** · 摘要` 变成 `## 0.56.1 里程碑` + 摘要；
+ * 补丁版写成 `> **0.56.2 修复**` 也认，标题原样变成 `## 0.56.2 修复`；
  * 其余 `> **一、...**` 变成 `- **一、...**`，段落里的引用前缀去掉。
  */
 export function extractNotes(version, changelogPath = join(root, 'docs/CHANGELOG.md')) {
@@ -32,7 +33,7 @@ export function extractNotes(version, changelogPath = join(root, 'docs/CHANGELOG
     const match = line.match(VERSION_HEADING);
     return match && match[1] === version;
   });
-  if (start < 0) throw new Error(`CHANGELOG 里找不到 ${version} 的里程碑`);
+  if (start < 0) throw new Error(`CHANGELOG 里找不到 ${version} 的发版说明`);
 
   let end = start + 1;
   while (end < lines.length && !VERSION_HEADING.test(lines[end])) end++;
@@ -40,9 +41,10 @@ export function extractNotes(version, changelogPath = join(root, 'docs/CHANGELOG
   while (block.length && !block[block.length - 1].trim()) block.pop();
 
   const head = block[0].match(VERSION_HEADING);
-  if (!head) throw new Error(`${version} 的里程碑标题格式不对`);
+  if (!head) throw new Error(`${version} 的发版说明标题格式不对`);
 
-  const subtitle = head[2].replace(/^\s*·\s*/, '').trim();
+  const kind = head[2];
+  const subtitle = head[3].replace(/^\s*·\s*/, '').trim();
   const bodyLines = block.slice(1).map((line) => {
     const stripped = line.replace(/^> ?/, '').trimEnd();
     return /^\*\*[一二三四五六七八九十]+、/.test(stripped) ? `- ${stripped}` : stripped;
@@ -50,7 +52,7 @@ export function extractNotes(version, changelogPath = join(root, 'docs/CHANGELOG
   const body = bodyLines.join('\n').trim();
   if ([...body].length < 120) throw new Error(`${version} 的发版说明太短（${[...body].length} 字）`);
 
-  return `## ${version} 里程碑${subtitle ? '\n\n' + subtitle : ''}\n\n${body}\n`;
+  return `## ${version} ${kind}${subtitle ? '\n\n' + subtitle : ''}\n\n${body}\n`;
 }
 
 function main() {
@@ -58,7 +60,9 @@ function main() {
   const check = argv.includes('--check');
   const outIndex = argv.indexOf('--out');
   const out = outIndex >= 0 ? argv[outIndex + 1] : '';
-  const positional = argv.filter((arg, index) => !arg.startsWith('--') && index !== outIndex + 1);
+  const positional = argv.filter(
+    (arg, index) => !arg.startsWith('--') && (outIndex < 0 || index !== outIndex + 1),
+  );
   const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
   const version = positional[0] || pkg.version;
 

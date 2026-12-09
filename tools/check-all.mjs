@@ -190,7 +190,7 @@ const STEPS = [
   ['tools/probe-diskindex.mjs', '索引落盘（0.23.0 冷启动 · W2-3）：真库首次检索 163.9s，进程一换就得重切一遍。8 条判据——读盘表与现建表命中逐位相同（id 与分数都不许飘）、盘上真落了文件、坏文件当没命中（重建 + 覆盖，绝不参与排序）、代码指纹不符就作废（改过建表逻辑的旧表不许答新问题）、库变了换键（新条目查得到）、`diskCache:false` 一张不写、内存命中不再碰盘、默认不落盘（`MEOW_INDEX_DISK=on` 才开、`=off` 硬关——0.24.0 建库压到 0.4s 后落盘默认退休）'],
   ['tools/probe-tx.mjs', '写入事务（0.22.4 · W2-2）：批量写不进事务就是 N 趟 fsync。9 条判据：2,000 条 `insertMany` 在预算内（实测 29ms，逐条 67,260ms）/ 中途抛错整批回滚 0 条 / 嵌套事务内层不重复 BEGIN（`__txDepth` = 2）/ 空数组不开事务 / `integrity_check=ok` / 单条 `remember` 不包事务（多两趟往返不值得）/ 500 条批量 6ms vs 逐条 392ms'],
   ['tools/probe-degrade.mjs', '降级面（0.22.x）：每一条可选能力消失时都得安静退回词法，而不是抛。25 条判据覆盖稠密 / 重排 / 星图 / 主题页 / 日期锚 / 无上下文 / 坏库 / 无模型 / 无 node_modules 等失件路径，要求「关掉与不装同解」「返回结构与正常时同形」「不写盘、不抛、不留半截状态」'],
-  ['tools/probe-count-account.mjs', '断言账本普查（0.35.0）：账本自己也会漏账——`countPass` 只数行首 `PASS|WARN`，而 `check-client-bundle` 打印时缩进两格（11 条断言记成 0）、`probe-empty-guard` 只在结尾打一行汇总（100 条记成 0），两支的断言删掉一半都不会有人报红。21 条判据：口径只有一条正则且只此一处 / 两支漏过账的脚本现在数得出真数且等于 `tools/baselines.json` / `check-yaml` 仍是 0 条但源码写明「不计入断言账本」且装配不全时真的 exit 1 / 凡是 counts 记 0 的 STEP 描述必须写「不记账」（否则下一个 0 又会被当成正常）/ 四种阴性阳性对照（行首缩进数不到、只有汇总行数不到、裸 ALL PASS 数不到、行首 PASS/WARN 数得到而 FAIL 不算判定）'],
+  ['tools/probe-count-account.mjs', '断言账本普查（0.35.0）：账本自己也会漏账——`countPass` 只数行首 `PASS|WARN`，而 `check-client-bundle` 打印时缩进两格（11 条断言记成 0）、`probe-empty-guard` 只在结尾打一行汇总（100 条记成 0），两支的断言删掉一半都不会有人报红。23 条判据：口径只有一条正则且只此一处 / 两支漏过账的脚本现在数得出真数且等于 `tools/baselines.json` / `check-yaml` 仍是 0 条但源码写明「不计入断言账本」且装配不全时真的 exit 1 / 凡是 counts 记 0 的 STEP 描述必须写「不记账」（否则下一个 0 又会被当成正常）/ 四种阴性阳性对照（行首缩进数不到、只有汇总行数不到、裸 ALL PASS 数不到、行首 PASS/WARN 数得到而 FAIL 不算判定 / 汇总口在断言增长时不再冒充「一致」，且同时报实测与基线合计）'],
   ['tools/probe-question-strip.mjs', '中文疑问框架剥离（0.36.2）：回执说「剥掉了什么」就必须真的剥掉什么——`matched`（报剥了哪些词）用宽表、真正执行 `replace` 的 `QUESTION_FRAME` 用窄表，宽表多出 9 个模式（什么时间 / 多长时间 / 怎么样 / 要不要 / 可不可以 / 需不需要 / 哪一 / 什么叫 / 什么是），于是问句里出现这些词时回执报「疑问框架按虚词处理了」而 `text` 一个字都没动、bigram 照原样进打分；`哪一` 尤其要紧（中文时间题大量用「哪一天 / 哪一个」，窄表只挡「哪个 / 哪些」，`CJK_FUNC_WORDS` 里也没有「哪一」）。6 条判据：26 个框架词逐个灌进问句，`stripped` 报了它 `text` 里就必须真的没有它 / 反过来 26 个一个不漏进 `stripped` / 不含框架词的问句 `text` 逐字不变且 `stripped` 为空 / 剥完不足 4 字符整体回退（`text` 原样、`stripped` 清空）/ 一句多个框架词全部剥掉且 `text` 一个不剩 / 二次剥离幂等。读数（中文纯词法）：hit@1 0.3605→0.3619、MRR 0.4876→0.4885、cat2 时间题 0.4688→0.4719，英文逐位不变（阴性对照）'],
   ['tools/probe-wait.mjs', '等不到的能力（0.39.0）：「没装星图」不等于「每次检索都该等 30 秒」。融合层的 `awaitTool` 轮询等子插件挂工具，星图那一路在非 DSH 宿主里永远挂不上，于是每次 `memory_search`（默认 expand）都白等满 30,000ms——实测 30,072ms，而 `expand:false` 只要 4–8ms。修法是记住「这一次没人挂」（`missing` 集合），有人注册同名工具就当场作废，而不是把上限调小（那会把「晚几百毫秒挂上」误判成没有）。5 条判据：默认上限仍是 30s / 等满一次后第二次 < 50ms 返回 undefined / 注册同名工具后立刻拿得到 / 端到端没有星图时检索 < 5s 且回执说「星图这次没接上」/ 连跑两次第二次 < 1s'],
   ['tools/probe-validity.mjs', '时间有效版本与来源解释（0.44.0）：正文改动才开新版本、读计数不制造版本、as_of 回溯取旧正文且默认行为逐位不变、老库无版本账按 created_at 降级、memory_admin(why) 点名来源/版本链/同题冲突'],
@@ -583,15 +583,19 @@ if (json) {
     for (const r of bad) console.log(`  ${r.timedOut ? '⏱' : '✗'} ${r.file}${r.timedOut ? '（超时被杀）' : `（exit=${r.code}）`}`)
   }
   const counted = results.filter((r) => r.base !== undefined).length
+  const actualTotal = results.reduce((n, r) => n + (r.pass ?? 0), 0)
+  const baseTotal = results.reduce((n, r) => n + (r.base ?? 0), 0)
   if (regressed.length > 0) {
     console.log(`断言数回退 ${regressed.length} 支（基线 ${counted} 支）：`)
     for (const r of regressed) console.log(`  ↓ ${r.file}  ${r.base} → ${r.pass}（少 ${r.base - r.pass} 条）`)
     console.log('  说明：脚本仍是绿的，但断言少了——多半是某段被删/提前 return。确认是有意的再 --update-baselines。')
-  } else if (counted > 0) {
-    console.log(`断言数与基线一致（${counted} 支，合计 ${results.reduce((n, r) => n + (r.base ?? 0), 0)} 条）`)
+  } else if (counted > 0 && grown.length === 0 && unreported.length === 0) {
+    console.log(`断言数与基线一致（${counted} 支，合计 ${baseTotal} 条）`)
   }
   if (grown.length > 0) {
-    console.log(`断言数增加 ${grown.length} 支：${grown.map((r) => `${r.file} ${r.base}→${r.pass}`).join('，')}（确认后 --update-baselines）`)
+    console.log(
+      `断言数增加 ${grown.length} 支：${grown.map((r) => `${r.file} ${r.base}→${r.pass}`).join('，')}（实测合计 ${actualTotal} 条，基线合计 ${baseTotal} 条；确认后 --update-baselines）`,
+    )
   }
   if (unreported.length > 0) {
     console.log(`基线里还没记：${unreported.map((r) => r.file).join('，')}（跑 --update-baselines 记账）`)

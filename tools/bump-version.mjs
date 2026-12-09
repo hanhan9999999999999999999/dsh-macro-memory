@@ -96,9 +96,12 @@ function plan(rules, target) {
     const text = files.get(rule.file)
     const hits = count(text, rule.re)
     if (hits === 1) {
-      // 正则命中不等于「已经对齐」：命中串里那一格仍是旧版本号，就还得改。
+      // 正则命中不等于「已经对齐」：要按这条规则真的试改一次。
+      // 不能只看命中串里有没有目标版本号——EVAL-CLAIMS 的长行正文里可能已经提到 0.56.2，
+      // 但版本列还是 0.56.1；includes(target) 会把这一处误判成 already，版本列就漏改。
       const one = text.match(new RegExp(rule.re.source, rule.re.flags))[0]
-      rows.push({ ...rule, state: one.includes(target) ? 'already' : 'change', hits })
+      const applied = (rule.apply ?? swapDefault)(one, target)
+      rows.push({ ...rule, state: applied === one ? 'already' : 'change', hits })
     } else if (hits === 0 && text.includes(target)) rows.push({ ...rule, state: 'already', hits })
     else rows.push({ ...rule, state: hits === 0 ? 'anchor-gone' : 'ambiguous', hits })
   }
