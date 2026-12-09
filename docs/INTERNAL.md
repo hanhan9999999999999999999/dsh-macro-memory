@@ -20387,5 +20387,5 @@ Task 15 的全量回归还要求 `check-all` 的 STEPS 同时登记这三支；`
 
 - 0.56.3 的 `npm publish` 打印 `+ macro-memory@0.56.3` / `+ dsh-macro-memory@0.56.3`、exit 0，但 registry 的版本与 tarball 一直 404；重试只报 `409 Conflict - Cannot publish over previously staged version "0.56.3"`。
 - 用 npm 11.21.1 查 `npm stage list` 仍为空，没有 stage-id 可批准或拒绝；认证接口 `/-/stage?package=...` 也是 `total: 0`。npm 状态页正常，`whoami`、`owner ls`、`dry-run=false` 都正常；这是 [npm/cli#9889](https://github.com/npm/cli/issues/9889) 记录的 registry 卡死，不是包内容或 token 问题。
-- 处理：代码一行不改，版本升到 0.56.4，重新打 tag / Release / npm；0.56.3 的 GitHub Release 与四平台二进制保留不动，npm 上不存在 0.56.3，用户装到的是 0.56.4。两个包仍同源打包、同一份 tarball 校验。
-- 发版后全量按 0.56.4 复跑，目标 141/141、6,790 条；`check-release` 的 npm latest、formula 哈希、Release 正文全部对齐后收口。
+- 处理：代码一行不改，版本升到 0.56.4，重新打 tag / Release / npm；0.56.3 的 GitHub Release 与四平台二进制保留不动。0.56.3 的 npm 版本在排队约 40 分钟后也公开了，但发布当时取不到，所以 0.56.4 是当时 npm 可用的补丁版本，两者代码相同。两个包仍同源打包、同一份 tarball 校验。
+- 发版后全量按 0.56.4 复跑 **141/141、6,790 条、561.5s、exit 0**；`check-release` 的 npm latest、formula 哈希、Release 正文全部对齐，`check-release` **ALL PASS**。0.56.4 的两个 npm 包在本机 `npm.cmd publish` 后约 5 分钟公开（`macro-memory@0.56.4`、`dsh-macro-memory@0.56.4`）。

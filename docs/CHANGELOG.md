@@ -5,7 +5,7 @@
 
 > **0.56.4 修复** · npm 把 0.56.3 卡在 staged，补丁版本重发同一份代码
 > **一、病在 registry 的异步发布。** 0.56.3 的 `npm publish` 打印 `+` 且 exit 0，但版本与 tarball 一直 404；重试返回 `409 Conflict - Cannot publish over previously staged version "0.56.3"`。`npm stage list`（含 npm 11.21.1）为空，没有 stage-id 可批准或拒绝；这是 [npm/cli#9889](https://github.com/npm/cli/issues/9889) 记录的 registry 卡死，不是包内容、token 或 dry-run 问题。
-> **二、处理。** 代码一行不改，只把版本升到 0.56.4，重新打 tag / Release / npm；0.56.3 的 GitHub Release 与二进制保留不动，npm 上不存在 0.56.3，用户装到的是 0.56.4。两个包继续同源打包、同一份 tarball 校验。
+> **二、处理。** 代码一行不改，只把版本升到 0.56.4，重新打 tag / Release / npm；0.56.3 的 GitHub Release 与二进制保留不动。0.56.3 的 npm 版本在排队约 40 分钟后才公开，发布当时确实取不到，因此 0.56.4 是当时 npm 可用的补丁版本，两者代码相同。两个包继续同源打包、同一份 tarball 校验。
 > **三、判据。** 0.56.4 与 0.56.3 的代码差异只有版本号与本文档；发版后全量 141/141、6,790 条、exit 0；`check-release` 的 npm latest、formula 哈希、Release 正文全绿；`check-market`、`skeleton --check`、`bump-version --check` 通过。
 > **四、影响面。** 无 schema、无工具面、无召回路径变化；0.56.3 已经验证过的稠密关键词修复原样保留。这是发布链路补丁，不是功能版本。
 
