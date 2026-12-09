@@ -55,37 +55,56 @@
     <div class="brand"><b data-zh="宏记忆 · 星图">宏记忆 · 星图</b><small>memory graph</small></div>
     <div class="stat-row" id="stats"></div>
     <div class="spacer"></div>
-    <button class="btn ghost only-narrow" id="btn-left" data-zh="筛选" data-zh-title="筛选面板：工作区 / 层级 / 连接类型 / 强度" title="筛选面板：工作区 / 层级 / 连接类型 / 强度">筛选</button>
-    <button class="btn ghost" id="btn-cards" data-zh="项目" data-zh-title="项目卡片：每个工作区的现状、最近变更、下一步与代表记忆" title="项目卡片：每个工作区的现状、最近变更、下一步与代表记忆">项目</button>
-    <a class="btn ghost" id="btn-blueprint" href="blueprint.html" data-zh="蓝图" data-zh-title="人造记忆蓝图：先画树，确认后发布成真实记忆" title="人造记忆蓝图：先画树，确认后发布成真实记忆" style="text-decoration:none;display:inline-flex;align-items:center">蓝图</a>
-    <button class="btn ghost" id="btn-boards" data-zh="看板" data-zh-title="看板：来源 / 真源 / 体检 / 屏蔽（B）" title="看板：来源 / 真源 / 体检 / 屏蔽（B）">看板</button>
-    <button class="btn ghost" id="btn-mode" data-zh="星云" title="切换布局">星云</button>
-    <button class="btn ghost" id="btn-refresh" data-zh-title="重新提取记忆并重建连接" title="重新提取记忆并重建连接">
-      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 3v6h-6"/></svg>
-      <span data-zh="重建">重建</span>
-    </button>
-    <button class="btn ghost" id="btn-fit" data-zh="聚焦" data-zh-title="回到全图">聚焦</button>
-    <button class="btn ghost" id="btn-keys" data-zh-title="快捷键一览（?）" data-zh-aria="快捷键一览" title="快捷键一览（?）" aria-label="快捷键一览">?</button>
-    <button class="btn ghost" id="btn-lang" data-zh-title="切换中文 / English" title="切换中文 / English"><span data-lang-label>EN</span></button>
-    <button class="btn ghost btn-theme" id="btn-theme" data-mode="dark" data-zh-title="主题：深色（点击切换）" title="主题：深色（点击切换）" aria-label="切换主题">
-      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 0 0 17z" fill="currentColor" stroke="none"/></svg>
-    </button>
-    <div class="menu-wrap">
-      <button class="btn ghost" id="btn-export" data-zh-title="导出：当前视图 PNG / 可见子图 JSON" title="导出：当前视图 PNG / 可见子图 JSON">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 21h16"/></svg>
-        <span data-zh="导出">导出</span>
+
+    <!-- 主视图：打开面板 / 去另一张工作台，不在这里做画布动作。 -->
+    <div class="tb-zone tb-views" role="group" aria-label="主视图" data-zh-aria="主视图">
+      <button class="tb-btn only-narrow" id="btn-left" data-zh="筛选" data-zh-title="筛选面板：工作区 / 层级 / 连接类型 / 强度" title="筛选面板：工作区 / 层级 / 连接类型 / 强度">筛选</button>
+      <button class="tb-btn" id="btn-cards" data-zh="项目" data-zh-title="项目卡片：每个工作区的现状、最近变更、下一步与代表记忆" title="项目卡片：每个工作区的现状、最近变更、下一步与代表记忆">项目</button>
+      <a class="tb-btn" id="btn-blueprint" href="blueprint.html" data-zh="蓝图" data-zh-title="人造记忆蓝图：先画树，确认后发布成真实记忆" title="人造记忆蓝图：先画树，确认后发布成真实记忆">蓝图</a>
+      <button class="tb-btn" id="btn-boards" data-zh="看板" data-zh-title="看板：来源 / 真源 / 体检 / 屏蔽（B）" title="看板：来源 / 真源 / 体检 / 屏蔽（B）">看板</button>
+    </div>
+
+    <!-- 画布控制：同一件事——此刻这张图怎么显示。星云不再是主视图的平级按钮。 -->
+    <div class="tb-zone tb-canvas" role="group" aria-label="画布控制" data-zh-aria="画布控制">
+      <button class="tb-btn" id="btn-mode" data-zh="星云" title="切换布局">星云</button>
+      <button class="tb-switch" id="btn-edges" role="switch" aria-checked="false" aria-label="全部连接" data-zh-aria="全部连接" data-zh-title="默认只显示悬停节点的直接连接；打开后显示全部连接" title="默认只显示悬停节点的直接连接；打开后显示全部连接">
+        <span class="tb-switch-track" aria-hidden="true"><span class="tb-switch-thumb"></span></span>
+        <span class="tb-switch-label" data-zh="全部连接">全部连接</span>
       </button>
-      <div class="menu" id="export-menu" hidden role="menu">
-        <button class="menu-item" data-export="png" data-zh="当前视图 · PNG" role="menuitem">当前视图 · PNG</button>
-        <button class="menu-item" data-export="json" data-zh="可见子图 · JSON" role="menuitem">可见子图 · JSON</button>
-        <button class="menu-item" data-export="html" data-zh="整张星图 · 单文件 HTML" role="menuitem">整张星图 · 单文件 HTML</button>
-        <button class="menu-item" data-export="html-ws" data-zh="当前工作区 · 单文件 HTML" role="menuitem">当前工作区 · 单文件 HTML</button>
-        <button class="menu-item" data-export="html-focus" data-zh="选中节点 2 跳 · 单文件 HTML" role="menuitem">选中节点 2 跳 · 单文件 HTML</button>
-        <label class="menu-check" data-zh-title="只影响导出的快照，不会改动记忆库" title="只影响导出的快照，不会改动记忆库">
-          <input type="checkbox" id="hide-diary" /> <span data-zh="隐去「日记」工作区">隐去「日记」工作区</span>
-        </label>
+      <button class="tb-btn" id="btn-fit" data-zh="聚焦" data-zh-title="回到全图">聚焦</button>
+      <button class="tb-btn" id="btn-refresh" aria-label="重建" data-zh-aria="重建" data-zh-title="重新提取记忆并重建连接" title="重新提取记忆并重建连接">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 3v6h-6"/></svg>
+        <span data-zh="重建">重建</span>
+      </button>
+    </div>
+
+    <!-- 工具：全局设置与导出。窄屏收进 ⋯，不占画布控制的宽度。 -->
+    <div class="tb-zone tb-tools" id="tb-tools" role="group" aria-label="工具" data-zh-aria="工具">
+      <button class="tb-icon" id="btn-keys" data-zh-title="快捷键一览（?）" data-zh-aria="快捷键一览" title="快捷键一览（?）" aria-label="快捷键一览">?</button>
+      <button class="tb-icon" id="btn-lang" data-zh-title="切换中文 / English" title="切换中文 / English"><span data-lang-label>EN</span></button>
+      <button class="tb-icon btn-theme" id="btn-theme" data-mode="dark" data-zh-title="主题：深色（点击切换）" title="主题：深色（点击切换）" aria-label="切换主题">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 0 0 17z" fill="currentColor" stroke="none"/></svg>
+      </button>
+      <div class="menu-wrap">
+        <button class="tb-icon" id="btn-export" aria-label="导出" data-zh-aria="导出" data-zh-title="导出：当前视图 PNG / 可见子图 JSON" title="导出：当前视图 PNG / 可见子图 JSON">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 21h16"/></svg>
+        </button>
+        <div class="menu" id="export-menu" hidden role="menu">
+          <button class="menu-item" data-export="png" data-zh="当前视图 · PNG" role="menuitem">当前视图 · PNG</button>
+          <button class="menu-item" data-export="json" data-zh="可见子图 · JSON" role="menuitem">可见子图 · JSON</button>
+          <button class="menu-item" data-export="html" data-zh="整张星图 · 单文件 HTML" role="menuitem">整张星图 · 单文件 HTML</button>
+          <button class="menu-item" data-export="html-ws" data-zh="当前工作区 · 单文件 HTML" role="menuitem">当前工作区 · 单文件 HTML</button>
+          <button class="menu-item" data-export="html-focus" data-zh="选中节点 2 跳 · 单文件 HTML" role="menuitem">选中节点 2 跳 · 单文件 HTML</button>
+          <label class="menu-check" data-zh-title="只影响导出的快照，不会改动记忆库" title="只影响导出的快照，不会改动记忆库">
+            <input type="checkbox" id="hide-diary" /> <span data-zh="隐去「日记」工作区">隐去「日记」工作区</span>
+          </label>
+        </div>
       </div>
     </div>
+
+    <button class="tb-icon tb-more" id="btn-more" type="button" aria-label="更多工具" data-zh-aria="更多工具" aria-controls="tb-tools" aria-haspopup="true" aria-expanded="false" title="更多工具" data-zh-title="更多工具">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>
+    </button>
   </div>
 
   <div class="hud" id="searchwrap">

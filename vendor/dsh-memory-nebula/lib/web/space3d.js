@@ -232,6 +232,9 @@
       hover: null,
       selected: null,
       highlightSet: null,
+      highlight: null,
+      // 默认不画全部边：只有 hover / selected 节点的直接连接可见；顶栏开关可打开全量。
+      showAllEdges: false,
       // 局部图：null = 全图；Set = 只看这几条（点一颗星、N 跳以内）
       local: null,
       localId: null,
@@ -293,7 +296,7 @@
          gl_Position = clip;
          float px = (aSize * uPxScale) / max(1.0, -mv.z);
          // 来源节点（菱形）给一个更高的最小像素，远远看也能认出它不是记忆
-         gl_PointSize = clamp(px * (aShape > 0.5 ? 1.75 : 1.35), aShape > 0.5 ? 3.5 : 1.5, 18.0);
+         gl_PointSize = clamp(px * (aShape > 0.5 ? 1.7 : 1.45), aShape > 0.5 ? 4.0 : 2.0, 18.0);
          vColor = aColor;
          vAlpha = aAlpha;
          vShape = aShape;
@@ -309,11 +312,14 @@
          float rd = (abs(c.x) + abs(c.y)) * 0.78;
          float r = mix(rc, rd, step(0.5, vShape));
          if (r > 1.0) discard;
-         // 光点：核心一点白热，外面一圈很淡的晕；菱形核心更实，像个小宝石
-         float core = exp(-r * r * 5.5);
-         float halo = pow(max(0.0, 1.0 - r), 2.4) * 0.42;
-         vec3 col = vColor * (1.0 + 0.45 * core);
-         float a = (core * 0.92 + halo * 0.80) * vAlpha * (1.0 - vFog * 0.45);
+         // 光点：亮核 + 贴边淡晕 + 四向细芒。细环在点缩到 18px 以下时像甜甜圈，
+         // 和二维星云的点不是同一族；这里也收掉，只留「星」本身。
+         // 菱形（来源节点）用同一套，只是距离度量换成 L1，看起来像一颗小宝石。
+         float core = smoothstep(0.58, 0.02, r);
+         float halo = pow(max(0.0, 1.0 - r), 3.0) * 0.26;
+         float ray = max(0.0, 1.0 - min(abs(c.x), abs(c.y)) * 15.0) * max(0.0, 1.0 - r);
+         vec3 col = mix(vColor, vec3(1.0), 0.12 * core);
+         float a = (core * 0.94 + ray * 0.10 + halo * 0.78) * vAlpha * (1.0 - vFog * 0.45);
          gl_FragColor = vec4(col, a);
        }`
     )
@@ -843,12 +849,17 @@
       if (!state.cache || state.cacheDirty || state.force.running || pulseAlive) {
         const wp = []
         const wc = []
+        const showAll = !!state.showAllEdges
+        const focus = state.hover || state.selected
         const edgeList = state.force.running ? [] : state.drawEdges || state.edges
         for (const e of edgeList) {
           if (!visibleEdge(e)) continue
+          // 常态只留「当前节点」这一跳的边；没有焦点就一条都不画。
+          if (!showAll && (!focus || (e.a !== focus && e.b !== focus))) continue
           const a = state.byId.get(e.a)
           const b = state.byId.get(e.b)
-          const dim = hl ? (hl.has(e.a) && hl.has(e.b) ? 1 : 0.55) : 1
+          const onFocus = !!focus && (e.a === focus || e.b === focus)
+          const dim = hl ? (hl.has(e.a) && hl.has(e.b) ? 1 : (showAll ? 0.72 : 0.55)) : 1
           const base = TYPE_COLOR[e.t] || [0.6, 0.7, 0.9]
           // 螺旋盘里 3000 条线横穿盘面会把中心糊成一片，压暗一点
           // （0.42 时几乎看不见连线，只剩光点；0.58 能看清"谁连着谁"，又不糊）
@@ -858,7 +869,7 @@
             state.pathEdges.has(e.a < e.b ? e.a + '|' + e.b : e.b + '|' + e.a)
           const alpha = onPath
             ? 0.95
-            : clamp((0.06 + 0.30 * (e.w || 0.3)) * dim * spiralDim, 0.02, 0.62)
+            : clamp((0.06 + 0.30 * (e.w || 0.3)) * (onFocus ? 1 : dim) * spiralDim, 0.02, 0.62)
           // 区块点亮：两端都亮到 85% 才让这条线出现，否则会先有线后有点
           const rMin = Math.min(a.reveal == null ? 1 : a.reveal, b.reveal == null ? 1 : b.reveal)
           if (rMin < 0.85) continue
@@ -1516,6 +1527,15 @@
       }
     })
 
+    canvas.addEventListener('pointerleave', () => {
+      if (state.drag) return
+      if (!state.hover && state.highlight == null) return
+      state.hover = null
+      if (!state.pinnedHighlight) api.highlight(null)
+      state.cacheDirty = true
+      emit('hover', null)
+    })
+
     canvas.addEventListener('pointerup', (ev) => {
       const drag = state.drag
       const [sx, sy] = pos(ev)
@@ -1552,7 +1572,9 @@
         state.nodes = (graph.nodes || []).map((n) => ({ ...n }))
         state.edges = graph.edges || []
         state.byId = new Map(state.nodes.map((n) => [n.id, n]))
+        state.highlight = null
         state.highlightSet = null
+        state.hover = null
         state.cacheDirty = true
         layout()
         startReveal()
@@ -1581,6 +1603,13 @@
         next.minImp = (f && f.minImp) || 0
         state.filter = next
         state.cacheDirty = true
+        return api
+      },
+
+      setShowAllEdges(on) {
+        state.showAllEdges = !!on
+        state.cacheDirty = true
+        state.needDraw = true
         return api
       },
 
@@ -1655,6 +1684,7 @@
       /** pinned=true 表示这次高亮来自搜索/选中，鼠标移开也不该被清掉 */
       highlight(id, pinned) {
         state.pinnedHighlight = !!pinned
+        state.highlight = id
         if (!id) {
           state.highlightSet = null
         } else {
@@ -1690,6 +1720,7 @@
 
       select(id) {
         state.selected = id
+        state.cacheDirty = true
         state.needDraw = true
         return api
       },
@@ -1848,6 +1879,8 @@
           cam: { ...state.cam },
           size: { ...state.size },
           selected: state.selected,
+          showAllEdges: !!state.showAllEdges,
+          edgeFocus: state.hover || state.selected || null,
           sampleId,
           rpx: rs.length ? { min: +rs[0].toFixed(2), med: +rs[Math.floor(rs.length / 2)].toFixed(2), max: +rs[rs.length - 1].toFixed(2) } : null,
           lastDraw: state.lastDraw || null,

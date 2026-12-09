@@ -310,6 +310,57 @@ check(
 )
 check('render 的项目分组函数仍由凹包库提供', /window\.NebulaHull/.test(renderSrc) && /buildHulls\(visNodes/.test(renderSrc))
 
+// ── 4.5 连接可见性：默认只看焦点一跳，顶栏可切全量 ───────────────────────
+// 这是「画面默认长什么样」的判据：边是每帧主循环里画的，没接上不会报错，只会满屏线。
+check(
+  '顶栏分成主视图 / 画布控制 / 工具三段，并有窄屏 ⋯ 入口',
+  /class="tb-zone tb-views"/.test(htmlSrc) &&
+    /class="tb-zone tb-canvas"/.test(htmlSrc) &&
+    /class="tb-zone tb-tools" id="tb-tools"/.test(htmlSrc) &&
+    /id="btn-more"[^>]*aria-controls="tb-tools"/.test(htmlSrc),
+)
+check(
+  '「全部连接」是 switch，初始 aria-checked=false',
+  /id="btn-edges"[^>]*role="switch"[^>]*aria-checked="false"/.test(htmlSrc) &&
+    /id="btn-edges"[^>]*aria-label="全部连接"/.test(htmlSrc),
+)
+check(
+  '窄屏工具组收进 ⋯，展开时复用同一组 DOM',
+  /\.tb-more \{ display: none;/.test(cssSrc) &&
+    /@media \(max-width: 900px\) \{[\s\S]{0,260}\.tb-more \{ display: inline-flex; \}/.test(cssSrc) &&
+    /#topbar \.tb-tools\.open \{ display: flex; \}/.test(cssSrc) &&
+    /toolTray\.classList\.toggle\('open', open\)/.test(appSrc) &&
+    /moreBtn\.setAttribute\('aria-expanded', open \? 'true' : 'false'\)/.test(appSrc) &&
+    /requestAnimationFrame\(\(\) => toolTray\.querySelector\('button, a\[href\]'\)\?\.focus\(\)\)/.test(appSrc),
+)
+check(
+  'app 把连接开关写成 aria-checked，不再写 aria-pressed',
+  /btn\.setAttribute\('aria-checked', state\.showAllEdges \? 'true' : 'false'\)/.test(appSrc) &&
+    !/btn\.setAttribute\('aria-pressed', state\.showAllEdges/.test(appSrc),
+)
+check('2D 默认关闭全量连接', /showAllEdges:\s*false/.test(renderSrc))
+check(
+  '2D 边循环只保留焦点一跳（无焦点则全不画）',
+  /if \(!showAll && \(!focus \|\| \(e\.a !== focus && e\.b !== focus\)\)\) continue/.test(renderSrc),
+)
+check('2D 远景簇级边默认不画', /if \(showClusterEdges\) drawClusterLinks\(state\.grids\.links\)/.test(renderSrc))
+check('2D 暴露 setShowAllEdges', /api\.setShowAllEdges = function setShowAllEdges/.test(renderSrc))
+check('3D 默认关闭全量连接', /showAllEdges:\s*false/.test(spaceSrc))
+check(
+  '3D 边循环只保留焦点一跳（无焦点则全不画）',
+  /if \(!showAll && \(!focus \|\| \(e\.a !== focus && e\.b !== focus\)\)\) continue/.test(spaceSrc),
+)
+check('3D 离开画布会清 hover', /canvas\.addEventListener\('pointerleave'/.test(spaceSrc) && /state\.hover = null/.test(spaceSrc))
+check('3D 暴露 setShowAllEdges', /setShowAllEdges\(on\) \{/.test(spaceSrc))
+check(
+  'app 切换时同时写 2D 与 3D',
+  /\[state\.stage2d, state\.space3d\]/.test(appSrc) && /setShowAllEdges\(state\.showAllEdges\)/.test(appSrc),
+)
+check(
+  'app 把开关持久化到 localStorage',
+  /EDGE_ALL_KEY = 'nebula\.edges\.all'/.test(appSrc) && /localStorage\.setItem\(EDGE_ALL_KEY/.test(appSrc),
+)
+
 // ── 5. 阴性对照：判据不是纸做的 ────────────────────────────────────────────
 // 在内存里把源码改一处，断言那一条判据真的会红；磁盘上的文件一个字节都不动。
 const forceJudge = (s) => {

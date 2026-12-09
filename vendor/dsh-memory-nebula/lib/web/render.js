@@ -65,12 +65,12 @@
     return rgba(projectColor(project), a)
   }
 
-  // 光点贴图缓存：同一个层级色只渲染一次发光球，之后靠 drawImage 缩放复用。
-  // 900+ 节点每帧各建两个径向渐变太贵，这是缩放卡顿的主因。
+  // 光点贴图缓存：同一个层级色只渲染一次星点，之后靠 drawImage 缩放复用。
+  // 900+ 节点每帧各建径向渐变太贵，这是缩放卡顿的主因。
   const SPRITE_CACHE = new Map()
   const SPRITE_SIZE = 128
   // 交互期用的整帧快照按半分辨率抓，贴回去时放大 —— 软件渲染下省一半像素填充
-  const NODE_MIN_R = 1.3
+  const NODE_MIN_R = 2.4
   function nodeSprite(color) {
     const key = color || '#9fb6cc'
     const hit = SPRITE_CACHE.get(key)
@@ -81,26 +81,51 @@
     const g2 = cv.getContext('2d')
     const [r, g, b] = hexToRgb(key)
     const mid = SPRITE_SIZE / 2
-    // 外发光（占满整张图）
-    const gr = g2.createRadialGradient(mid, mid, 0, mid, mid, mid)
-    gr.addColorStop(0, `rgba(${r},${g},${b},0.5)`)
-    gr.addColorStop(0.22, `rgba(${r},${g},${b},0.2)`)
-    gr.addColorStop(0.6, `rgba(${r},${g},${b},0.045)`)
+    // 核心里掺一点白作为高光，但不打到纯白：一堆点叠在一起时才不会糊成一堵白墙。
+    const lift = (v) => Math.round(v + (255 - v) * 0.14)
+    const cr = lift(r)
+    const cg = lift(g)
+    const cb = lift(b)
+    // 外晕收成一层又紧又淡的呼吸光。原来的 0.5 中心透明度会向四周铺开一大团，
+    // 几十颗挨在一起就像发霉的光斑；现在只留贴边的微光，把「点」还给核心。
+    const haloR = mid * 0.94
+    const gr = g2.createRadialGradient(mid, mid, 0, mid, mid, haloR)
+    gr.addColorStop(0, `rgba(${r},${g},${b},0.18)`)
+    gr.addColorStop(0.34, `rgba(${r},${g},${b},0.06)`)
+    gr.addColorStop(0.72, `rgba(${r},${g},${b},0.014)`)
     gr.addColorStop(1, `rgba(${r},${g},${b},0)`)
     g2.fillStyle = gr
     g2.beginPath()
-    g2.arc(mid, mid, mid, 0, 6.2832)
+    g2.arc(mid, mid, haloR, 0, 6.2832)
     g2.fill()
-    // 核心用「本色」不加白：一堆光点叠在一起时才不会被叠成一片白
-    const core = mid * 0.2
+    // 实心核：中心近白，向外快速衰减。不要硬边圆环——缩放后那会像一枚硬币，
+    // 密集时满屏「甜甜圈」比原来的模糊光斑更吵。
+    const core = mid * 0.30
     const gc = g2.createRadialGradient(mid, mid, 0, mid, mid, core)
-    gc.addColorStop(0, `rgba(${r},${g},${b},0.98)`)
-    gc.addColorStop(0.6, `rgba(${r},${g},${b},0.7)`)
+    gc.addColorStop(0, `rgba(${cr},${cg},${cb},1)`)
+    gc.addColorStop(0.22, `rgba(${cr},${cg},${cb},0.96)`)
+    gc.addColorStop(0.55, `rgba(${r},${g},${b},0.66)`)
+    gc.addColorStop(0.82, `rgba(${r},${g},${b},0.22)`)
     gc.addColorStop(1, `rgba(${r},${g},${b},0)`)
     g2.fillStyle = gc
     g2.beginPath()
     g2.arc(mid, mid, core, 0, 6.2832)
     g2.fill()
+    // 针尖白心 + 四向星芒：缩小时只剩一颗亮点，放大后才长成星，而不是一圈光斑。
+    g2.fillStyle = 'rgba(255,255,255,0.62)'
+    g2.beginPath()
+    g2.arc(mid, mid, mid * 0.046, 0, 6.2832)
+    g2.fill()
+    g2.globalCompositeOperation = 'lighter'
+    g2.strokeStyle = `rgba(${cr},${cg},${cb},0.38)`
+    g2.lineWidth = mid * 0.012
+    g2.beginPath()
+    g2.moveTo(mid - core * 1.85, mid)
+    g2.lineTo(mid + core * 1.85, mid)
+    g2.moveTo(mid, mid - core * 1.85)
+    g2.lineTo(mid, mid + core * 1.85)
+    g2.stroke()
+    g2.globalCompositeOperation = 'source-over'
     SPRITE_CACHE.set(key, cv)
     return cv
   }
@@ -140,6 +165,8 @@
       aggHullKeys: null,
       selected: null,
       highlight: null,
+      // 默认不画全部边：只有 hover / selected 节点的直接连接可见；顶栏开关可打开全量。
+      showAllEdges: false,
       pathSeq: null,
       pathIds: null,
       pathEdges: null,
@@ -691,7 +718,8 @@
       let bestD = Infinity
       for (const [ws, a] of agg) {
         const d = Math.hypot(sx - a.cx, sy - a.cy)
-        if (d <= a.rad * 0.95 && d < bestD) {
+        const hitR = a.badgeR || a.rad
+        if (d <= hitR && d < bestD) {
           bestD = d
           best = ws
         }
@@ -704,7 +732,7 @@
       const agg = state.lodAgg || new Map()
       return {
         k: Number(state.cam.k.toFixed(3)),
-        clusters: [...agg.entries()].map(([ws, a]) => ({ ws, n: a.n, r: Math.round(a.rad), x: Math.round(a.cx), y: Math.round(a.cy) })),
+        clusters: [...agg.entries()].map(([ws, a]) => ({ ws, n: a.n, r: Math.round(a.badgeR || a.rad), x: Math.round(a.cx), y: Math.round(a.cy) })),
       }
     }
 
@@ -1107,18 +1135,22 @@
             if (span < 18) continue
             const col = projectColor(hull.project)
             if (span < LOD_MIN_R) {
-              const clusterId = clusterOfKey.get(hull.key) || 'hull:' + hull.key
-              const rad = Math.max(24, span * 0.58)
-              const old = agg.get(clusterId)
-              agg.set(clusterId, {
-                cx: (minX + maxX) / 2,
-                cy: (minY + maxY) / 2,
-                rad: old ? Math.max(old.rad, rad) : rad,
-                n: (old ? old.n : 0) + hull.count,
-                color: col,
-                title: String(hull.project || '未分组'),
-              })
-              aggKeys.add(hull.key)
+              // 只有「一团」才值得做成计数章。单颗来源节点也套一个「1」的圆章，
+              // 看起来像界面漏了个角标；让它退回菱形本体，画面更干净。
+              if (hull.count > 1) {
+                const clusterId = clusterOfKey.get(hull.key) || 'hull:' + hull.key
+                const rad = Math.max(24, span * 0.58)
+                const old = agg.get(clusterId)
+                agg.set(clusterId, {
+                  cx: (minX + maxX) / 2,
+                  cy: (minY + maxY) / 2,
+                  rad: old ? Math.max(old.rad, rad) : rad,
+                  n: (old ? old.n : 0) + hull.count,
+                  color: col,
+                  title: String(hull.project || '未分组'),
+                })
+                aggKeys.add(hull.key)
+              }
               continue
             }
             ctx.beginPath()
@@ -1171,6 +1203,8 @@
         state.boxVersion || 0,
         state.pump ? 'p' + state.pump.ticks : 'idle',
         hl || '',
+        state.showAllEdges ? 'all' : 'hover',
+        state.hover || '',
         hset ? hset.size + ':' + (hset.size ? Array.from(hset).slice(0, 3).join(',') : '') : '',
         sel || '',
         f.minW || 0,
@@ -1193,8 +1227,15 @@
       if (bigLod) {
         edgeBuckets = new Map()
         state.edgeCache = null
-        state.cull = { edges: state.edges.length, considered: 0, mode: 'cluster', links: state.grids.links.size }
-        drawClusterLinks(state.grids.links)
+        // 远景只有簇级网络，没有「某个节点」可 hover；默认宁可不画，也不把整张网糊在脸上。
+        const showClusterEdges = !!state.showAllEdges
+        state.cull = {
+          edges: state.edges.length,
+          considered: 0,
+          mode: showClusterEdges ? 'cluster' : 'hidden',
+          links: state.grids.links.size,
+        }
+        if (showClusterEdges) drawClusterLinks(state.grids.links)
       } else if (state.edgeCache && state.edgeCache.key === edgeKey) {
         edgeBuckets = state.edgeCache.buckets
       } else {
@@ -1217,12 +1258,16 @@
         const cand = state.drag && state.drag.type === 'node' ? null : visibleEdgeIndices(viewRect(220))
         const candN = cand ? cand.length : state.edges.length
         state.cull = { edges: state.edges.length, considered: candN, mode: 'edges', full: !cand }
+        const focus = state.hover || state.selected
+        const showAll = !!state.showAllEdges
         // 浅色画布上，同一条 rgba 边的对比度只有深底的四分之一左右——不放大，
         // 白档打开就是「有节点、没结构」。每帧读一次 dataset，别塞进几万次的循环里。
         const lightEdges = document.documentElement.dataset.theme === 'light'
         for (let ci = 0; ci < candN; ci++) {
           const e = cand ? state.edges[cand[ci]] : state.edges[ci]
           if (!visibleEdge(e)) continue
+          // 常态只留「当前节点」这一跳的边；没有焦点就一条都不画。
+          if (!showAll && (!focus || (e.a !== focus && e.b !== focus))) continue
           const a = e._a
           const b = e._b
           // 端点被筛掉了，这条线就没有归属：留着会变成画面中央的「孤儿细线」
@@ -1244,9 +1289,8 @@
           if (ax < -200 || ay < -200 || bx < -200 || by < -200) continue
           if (ax > state.w + 200 || bx > state.w + 200) continue
           let alpha = 0.1 + 0.32 * (e.w || 0.4)
-          // 有命中集时，边分两类：两端都命中的留下（按强度再亮一档），其余几乎掐掉。
-          // 原来是 0.28——比常态边还亮，等于「压暗」压了个寂寞，焦点反而被无关连接糊住。
-          if (hset) alpha = hset.has(e.a) && hset.has(e.b) ? 0.12 + 0.5 * (e.w || 0.4) : 0.028
+          // 直接连到焦点的边亮一档；全量模式下其余边保持原亮度，不靠「压暗」假装隐藏。
+          if (focus && (e.a === focus || e.b === focus)) alpha = 0.12 + 0.5 * (e.w || 0.4)
           if (e.dim) alpha *= 0.4
           // 万条图的边是主要亮度来源：几万条半透明线叠在一起会变成一整片白。
           if (state.nodes.length > 3000) alpha *= 0.16
@@ -1267,33 +1311,51 @@
         ctx.stroke(p)
       }
 
-      // LOD 聚合光斑：一团一个，亮度和大小按条数走，旁边写条数
+      // LOD 聚合：不是 UI 角标，而是一颗「聚光星」——中心亮结 + 色晕 + 细星芒，
+      // 条数写进下面的标签。大圆章在 1440 宽下会变成一排孤立的数字泡泡，比星图还抢眼。
       if (agg.size) {
+        const light = document.documentElement.dataset.theme === 'light'
         for (const [, a] of agg) {
-          const g = ctx.createRadialGradient(a.cx, a.cy, 0, a.cx, a.cy, a.rad)
-          g.addColorStop(0, rgba(a.color, 0.5))
-          g.addColorStop(0.35, rgba(a.color, 0.16))
-          g.addColorStop(1, rgba(a.color, 0))
-          ctx.fillStyle = g
+          const br = Math.max(6.5, Math.min(13, 5.2 + Math.sqrt(a.n) * 0.72))
+          a.badgeR = Math.max(18, br * 2.2)
+          // 色晕：只给一点点体积感，不画硬边。
+          const hg = ctx.createRadialGradient(a.cx, a.cy, 0, a.cx, a.cy, br * 3.1)
+          hg.addColorStop(0, rgba(a.color, light ? 0.12 : 0.18))
+          hg.addColorStop(0.45, rgba(a.color, light ? 0.05 : 0.07))
+          hg.addColorStop(1, rgba(a.color, 0))
+          ctx.fillStyle = hg
           ctx.beginPath()
-          ctx.arc(a.cx, a.cy, a.rad, 0, 6.2832)
+          ctx.arc(a.cx, a.cy, br * 3.1, 0, 6.2832)
           ctx.fill()
-          ctx.strokeStyle = rgba(a.color, 0.34)
-          ctx.lineWidth = 1
+          // 亮结：中心近白，向外收成本色。
+          const cg = ctx.createRadialGradient(a.cx, a.cy, 0, a.cx, a.cy, br)
+          cg.addColorStop(0, light ? rgba(a.color, 0.98) : 'rgba(255,255,255,0.94)')
+          cg.addColorStop(0.3, rgba(a.color, 0.9))
+          cg.addColorStop(0.7, rgba(a.color, 0.42))
+          cg.addColorStop(1, rgba(a.color, 0))
+          ctx.fillStyle = cg
           ctx.beginPath()
-          ctx.arc(a.cx, a.cy, a.rad * 0.62, 0, 6.2832)
+          ctx.arc(a.cx, a.cy, br, 0, 6.2832)
+          ctx.fill()
+          // 四向细芒：让聚光星和普通点同族，而不是另一套控件。
+          ctx.strokeStyle = rgba(a.color, light ? 0.18 : 0.26)
+          ctx.lineWidth = 0.9
+          ctx.beginPath()
+          ctx.moveTo(a.cx - br * 2.0, a.cy)
+          ctx.lineTo(a.cx + br * 2.0, a.cy)
+          ctx.moveTo(a.cx, a.cy - br * 2.0)
+          ctx.lineTo(a.cx, a.cy + br * 2.0)
           ctx.stroke()
-          const fs = Math.max(10, Math.min(13, a.rad * 0.34))
-          ctx.font = `600 ${Math.round(fs)}px ui-monospace, Menlo, Consolas, monospace`
+          ctx.save()
           ctx.textAlign = 'center'
-          ctx.fillStyle = rgba(a.color, 0.95)
-          ctx.fillText(String(a.n), a.cx, a.cy + fs * 0.36)
-          ctx.font = `500 ${Math.round(fs * 0.82)}px system-ui, "Noto Sans SC", sans-serif`
-          ctx.fillStyle = document.documentElement.dataset.theme === 'light'
-            ? 'rgba(58, 70, 86, 0.9)'   // 浅底上的浅青等于隐形，换成能读的深灰
+          ctx.textBaseline = 'middle'
+          ctx.font = '500 10.5px system-ui, "Noto Sans SC", sans-serif'
+          ctx.fillStyle = light
+            ? 'rgba(58, 70, 86, 0.9)'
             : 'rgba(214, 232, 248, 0.82)'
-          ctx.fillText(String(a.title || '').slice(0, 18), a.cx, a.cy + a.rad * 0.62 + fs + 4)
-          ctx.textAlign = 'left'
+          const label = String(a.title || '聚合').slice(0, 16) + ' · ' + a.n
+          ctx.fillText(label, a.cx, a.cy + br + 13)
+          ctx.restore()
         }
       }
 
@@ -1329,10 +1391,14 @@
 
       // 节点
       const labelQueue = []
+      const aggHullKeys = state.aggHullKeys
       for (const n of state.nodes) {
         if (n.hidden) continue
-        // LOD 聚合掉的簇，个体不再画（整团由一个光斑代表）
-        if (agg.size && agg.has(n.cluster)) continue
+        // LOD 聚合掉的是「某一块项目凹包」，不是整个 cluster。
+        // 按 cluster 整团跳过会把同一 cluster 里没被聚合的几十颗点一起吞掉：
+        // 画面上只剩一个「插件 1」的计数章，星团中央空空荡荡。
+        const hullKey = String(n.ws || '') + '\u0000' + String(n.project || '')
+        if (aggHullKeys && aggHullKeys.has(hullKey)) continue
         const [px, py] = toScreen(n.x, n.y)
         if (px < -60 || py < -60 || px > state.w + 60 || py > state.h + 60) continue
         const isSel = sel === n.id
@@ -1343,7 +1409,7 @@
         const rev = n.reveal == null ? 1 : n.reveal
         if (rev <= 0.02) continue
         const grow = 0.55 + 0.45 * rev
-        const r = Math.max(1.4, (n.r || nodeRadius(n)) * Math.min(1.6, 0.55 + k * 0.75) * grow)
+        const r = Math.max(NODE_MIN_R, (n.r || nodeRadius(n)) * Math.min(1.6, 0.55 + k * 0.75) * grow)
         const colKey = n.color || LEVEL_COLOR[n.level] || '#9fb6cc'
         // 万条图：一万个光点叠在一起会把整片烧成白色。按密度压低单点亮度，
         // 让「一团」看起来是颗粒，而不是一块发光的墙。
@@ -1351,9 +1417,9 @@
         // 四档不透明度：命中 1.0 / 一跳 0.45 / 其余 0.14；没有命中集时普通点仍是 0.82。
         // 原来这里是 0.62（压暗）/ 1 / 0.9（一跳）/ 0.82（常态）——「压暗」和「一跳」之间
         // 只差 0.28，四千个点时看不出焦点在哪。三级衰减要一眼能分出来，中间必须留大空档。
-        const intensity = (dim ? 0.14 : isSel || isHl ? 1 : nearHl ? 0.45 : 0.82) * rev * (0.72 + 0.28 * Math.min(1, k)) * dense
+        const intensity = (dim ? 0.14 : isSel || isHl ? 1 : nearHl ? 0.45 : 0.86) * rev * (0.72 + 0.28 * Math.min(1, k)) * dense
         // 光晕别随 k 无限放大：拉远时一堆光晕叠起来会把整片烧成白的
-        const glow = r * (1.35 + 1.65 * Math.min(1, k)) * (isSel || isHl ? 1.5 : nearHl ? 1.25 : 1) * (state.nodes.length > 3000 ? 0.62 : 1)
+        const glow = r * (1.7 + 1.5 * Math.min(1, k)) * (isSel || isHl ? 1.5 : nearHl ? 1.25 : 1) * (state.nodes.length > 3000 ? 0.62 : 1)
         // 光点贴图缓存：同一层级色的发光小球只画一次，之后全是 drawImage
         // （原来每帧给 900+ 个节点各建两个径向渐变，缩放时明显卡）
         const bigGraph = state.nodes.length > 3000
@@ -1774,6 +1840,8 @@
         bad: state.nodes.filter((n) => !isFinite(n.x) || !isFinite(n.y)).length,
         // 「连接消失」排查三件套
         edges: state.edges.length,
+        showAllEdges: !!state.showAllEdges,
+        edgeFocus: state.hover || state.selected || null,
         edgesPassFilter: passFilter,
         edgesPassReveal: passReveal,
         nodesRevealed: state.nodes.filter((n) => (n.reveal == null ? 1 : n.reveal) >= 0.85).length,
@@ -1837,6 +1905,12 @@
         n.visible = vis
       }
       state.hiddenVersion = (state.hiddenVersion || 0) + 1
+      api.redraw()
+    }
+
+    api.setShowAllEdges = function setShowAllEdges(on) {
+      state.showAllEdges = !!on
+      state.edgeCache = null
       api.redraw()
     }
 
@@ -2323,6 +2397,8 @@
       if (state.drag) return
       const hadHull = !!state.hoverHull
       state.hoverHull = null
+      // hover 不清掉，焦点边会永远停在最后经过的那颗星上。
+      state.hover = null
       api.highlight(null)
       if (hadHull) api.redraw()
     })

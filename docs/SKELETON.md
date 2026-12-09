@@ -3,9 +3,9 @@
 > 本文件由 `node tools/skeleton.mjs` 从源码扫描生成，**不要手改**。
 > 校验：`node tools/skeleton.mjs --check`（代码与文档不同步时 exit 1）。
 
-- 包名 / 版本：`dsh-macro-memory` @ `0.56.0`
+- 包名 / 版本：`dsh-macro-memory` @ `0.56.1`
 - 入口：`lib/index.js`
-- 规模：lib 79 个 JS 文件 · vendor 52 个 · docs 40 份 · 探针 133 支
+- 规模：lib 79 个 JS 文件 · vendor 52 个 · docs 40 份 · 探针 135 支
 
 ## 1. 发布面
 
@@ -28,8 +28,8 @@
 | `lib/rerank` | 4 | 49.5 KB |
 | `lib/ui` | 2 | 26.4 KB |
 | `vendor/cosmokit` | 1 | 16.8 KB |
-| `vendor/dsh-memory-nebula` | 47 | 1254.7 KB |
-| `vendor/meow-memory` | 2 | 1109.7 KB |
+| `vendor/dsh-memory-nebula` | 47 | 1266.1 KB |
+| `vendor/meow-memory` | 2 | 1114.6 KB |
 | `vendor/schemastery` | 2 | 45.9 KB |
 
 ## 3. 模块清单（lib/**，导出名:行号）
@@ -168,7 +168,7 @@
 
 | 文件 | 角色 | 表（名称:行号） |
 | --- | --- | --- |
-| `vendor/meow-memory/lib/index.js` | meow 七层记忆库与工具实现 | soul:469 · user:470 · project:471 · fact:474 · lesson:476 · topic:479 · rules:482 · dream_log:587 · windows:596 · dream_meta:607 · dream_skip:611 · <REVISION_TABLE>:10273 · <VALIDITY_TABLE>:10343 |
+| `vendor/meow-memory/lib/index.js` | meow 七层记忆库与工具实现 | soul:470 · user:471 · project:472 · fact:475 · lesson:477 · topic:480 · rules:483 · dream_log:588 · windows:597 · dream_meta:608 · dream_skip:612 · <REVISION_TABLE>:10349 · <VALIDITY_TABLE>:10419 |
 | `vendor/dsh-memory-nebula/lib/host/store.js` | nebula 只读索引 sidecar | links:33 · meta:41 · cache:45 · events:50 · mutes:57 · blueprints:64 · blueprint_nodes:74 · blueprint_publishes:93 · star_regions:104 |
 
 ## 7. 前端与产物
@@ -176,12 +176,12 @@
 | 文件 | KB | 说明 |
 | --- | --- | --- |
 | `lib/client.js` | 236.2 | 由 `build.mjs` 拼接生成，禁止手改 |
-| `vendor/dsh-memory-nebula/lib/web/app.js` | 204.2 | 星图单页应用（同源 iframe） |
+| `vendor/dsh-memory-nebula/lib/web/app.js` | 207.5 | 星图单页应用（同源 iframe） |
 | `vendor/dsh-memory-nebula/lib/web/api.js` | 18.2 | 前端 API 封装（写操作受 snapshotNo 拦截） |
 
 ## 8. 验证面
 
-- 探针：`tools/probe-*.mjs` 共 133 支；全量入口 `node tools/check-all.mjs`，判据源 `tools/criteria.mjs`。
+- 探针：`tools/probe-*.mjs` 共 135 支；全量入口 `node tools/check-all.mjs`，判据源 `tools/criteria.mjs`。
 - 构建：`node build.mjs` 生成 `lib/client.js`；`node tools/build-dual.mjs`、`node tools/build-sea.mjs` 负责发行包。
 - 同步：`node tools/sync-trees.mjs`（工作树 ↔ 实装目录，`--apply` 才写）。
 
@@ -192,14 +192,14 @@
 | `docs/ARCHITECTURE.md` | 25.9 |
 | `docs/BENCH-ZH.md` | 19.8 |
 | `docs/BLUEPRINT.md` | 14.3 |
-| `docs/CHANGELOG.md` | 693.3 |
+| `docs/CHANGELOG.md` | 696.4 |
 | `docs/CLAIMS-MATRIX.md` | 8.1 |
 | `docs/CONTRIBUTING.md` | 7.1 |
 | `docs/DECISIONS.md` | 15.6 |
 | `docs/DEVELOPMENT.md` | 14.0 |
-| `docs/EVAL-CLAIMS.md` | 193.5 |
+| `docs/EVAL-CLAIMS.md` | 193.6 |
 | `docs/GLOSSARY.md` | 14.6 |
-| `docs/INTERNAL.md` | 1978.3 |
+| `docs/INTERNAL.md` | 1978.9 |
 | `docs/INTRO.md` | 9.5 |
 | `docs/MAC.md` | 12.2 |
 | `docs/NEBULA-UI-CONSTRAINTS.md` | 10.9 |

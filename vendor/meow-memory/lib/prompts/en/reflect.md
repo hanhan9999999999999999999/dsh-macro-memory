@@ -3,10 +3,11 @@ Look back over your chat history.
 
 [1] Since the last [Memory reflection task], across all those turns, is there anything new worth remembering across sessions? Use memory_remember to add it.
 1. Projects already in the memory store: {projectList}. Do you think a new project should be added? -> Add a memory for the new project.
-2. Were you corrected by the user? Were you praised? Did you hit any pitfalls, and how did you solve them in the end? Store these as lesson memories.
+2. [Connection spot-check | lightweight] Only look at neighbors injected this turn, or neighbors you just read; do not scan the whole graph. If a neighbor is marked " · 未沾词" or its body clearly contradicts the current topic, cut that wrong edge with memory_link(action="mute", a=<source id>, b=<neighbor id>); at most one. If it is merely irrelevant this turn, merely similar, or the evidence is thin, leave it alone — cut the edge, not the memory.
+3. Were you corrected by the user? Were you praised? Did you hit any pitfalls, and how did you solve them in the end? Store these as lesson memories.
 - Record your mistakes, but also your own excellent performances, the pitfalls you hit, and how you cleverly solved the problems in the end.
 - If it is something the user corrected, keep the corrected flag;
-3. Add entries at your discretion when any of these apply:
+4. Add entries at your discretion when any of these apply:
 - Did the user state a communication / working / coding preference? -> Global preferences go in user; project-specific ones go in project.
 - Did the user lay down a design principle or a rule of behavior? -> Record it in rules.
 - Did the user say anything while explaining the project's design thinking, framework, or reasoning? -> Preserve their own words, at the right level.

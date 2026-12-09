@@ -91,9 +91,13 @@
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;')
 
+  const EDGE_ALL_KEY = 'nebula.edges.all'
+
   const state = {
     graph: null,
     stage: null,
+    // 默认只画悬停/选中节点的直接连接；这个开关由顶栏「全部连接」控制，2D/3D 共用。
+    showAllEdges: false,
     // 图数据的快速索引：键盘走位要频繁查标题、算枢纽度，不能在几千条里线性找
     nodeById: null,
     degree: null,
@@ -4215,6 +4219,39 @@
     }
   }
 
+  function readShowAllEdges() {
+    try {
+      return localStorage.getItem(EDGE_ALL_KEY) === '1'
+    } catch {
+      return false
+    }
+  }
+
+  /** 开关同时写 2D/3D：两个渲染器各有独立状态，只写当前那个会让切视图后行为反转。 */
+  function applyShowAllEdges(on, persist) {
+    state.showAllEdges = !!on
+    for (const r of [state.stage2d, state.space3d]) {
+      if (r && typeof r.setShowAllEdges === 'function') r.setShowAllEdges(state.showAllEdges)
+    }
+    const btn = $('#btn-edges')
+    if (btn) {
+      btn.classList.toggle('on', state.showAllEdges)
+      // 它是 switch，不是 toggle button：状态必须落在 aria-checked 上，
+      // 读屏才会读「全部连接，已打开 / 已关闭」。长句说明留在 title。
+      btn.setAttribute('aria-checked', state.showAllEdges ? 'true' : 'false')
+      btn.setAttribute('aria-label', T('全部连接'))
+      const tip = state.showAllEdges
+        ? T('已显示全部连接；点击恢复只显示悬停节点的直接连接')
+        : T('默认只显示悬停节点的直接连接；点击显示全部连接')
+      btn.title = tip
+    }
+    if (persist) {
+      try {
+        localStorage.setItem(EDGE_ALL_KEY, state.showAllEdges ? '1' : '0')
+      } catch {}
+    }
+  }
+
   async function boot() {
     const canvas = $('#sky')
     state.stage2d = window.Nebula.stage(canvas, {})
@@ -4236,6 +4273,15 @@
         },
       }
     )
+    state.showAllEdges = readShowAllEdges()
+    applyShowAllEdges(state.showAllEdges, false)
+    const edgeBtn = $('#btn-edges')
+    if (edgeBtn) {
+      edgeBtn.onclick = () => {
+        applyShowAllEdges(!state.showAllEdges, true)
+        toast(T(state.showAllEdges ? '已显示全部连接' : '只显示悬停节点的直接连接'))
+      }
+    }
     for (const r of [state.stage2d, state.space3d].filter(Boolean)) {
       r.on('select', (id) => {
         showDetail(id)
@@ -4984,6 +5030,43 @@
       if (ev.key === 'Escape' && !exportMenu.hidden) closeMenu()
     })
   }
+  // 窄屏工具组：<=900px 时 CSS 把四个工具收进 ⋯。桌面端按钮仍在原位，
+  // 这里只负责把同一组 DOM 当 popover 打开；不复制按钮，就不会有两套状态。
+  const moreBtn = $('#btn-more')
+  const toolTray = $('#tb-tools')
+  if (moreBtn && toolTray) {
+    const closeTray = (restoreFocus) => {
+      toolTray.classList.remove('open')
+      moreBtn.setAttribute('aria-expanded', 'false')
+      const em = $('#export-menu')
+      if (em) em.hidden = true
+      if (restoreFocus) moreBtn.focus()
+    }
+    moreBtn.onclick = (ev) => {
+      ev.stopPropagation()
+      const open = !toolTray.classList.contains('open')
+      toolTray.classList.toggle('open', open)
+      moreBtn.setAttribute('aria-expanded', open ? 'true' : 'false')
+      if (open) {
+        // DOM 里工具组在 ⋯ 之前；不主动移焦，Tab 会从 ⋯ 直接跳到搜索，
+        // 键盘用户以为菜单是空的。打开后把焦点交给第一项，Esc 再还回来。
+        requestAnimationFrame(() => toolTray.querySelector('button, a[href]')?.focus())
+      } else {
+        const em = $('#export-menu')
+        if (em) em.hidden = true
+      }
+    }
+    document.addEventListener('click', (ev) => {
+      if (!toolTray.classList.contains('open')) return
+      if (toolTray.contains(ev.target) || moreBtn.contains(ev.target)) return
+      closeTray(false)
+    })
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Escape' || !toolTray.classList.contains('open')) return
+      closeTray(true)
+    })
+  }
+
   $('#btn-cards').onclick = () => {
     if ($('#cards').hidden) openCards()
     else closeCards()

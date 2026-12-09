@@ -173,6 +173,7 @@ var SLOTS = [
   "system-guide",
   "reflect",
   "dream-header",
+  "dream-edge-audit",
   "dream-atomic",
   "dream-topic",
   "dream-project-summary",
@@ -1467,6 +1468,9 @@ var CONFIG_DEFAULTS = {
   hitTopK: 2,
   titleMax: 40,
   injectMaxChars: 0,
+  // [macro-fusion 0.6.74] 压缩后重放的模式。lean（默认）：当前项目完整展开，其余项目只给目录；
+  // full：逐位回到旧行为，把 readProjectQueried 里的每个项目都整段重灌。旧配置可显式设 full 回退。
+  reinjectMode: "lean",
   // [macro-fusion 0.6.40] 命中闸门：低于此分的命中不注入（0 = 关，逐位等同旧行为）。
   // [macro-fusion 0.6.45] 0.45 → 0.35，标定见 INJECT_FLOOR_DEF 那一段（真库读数逐位相同、gold 召回 +2.9 点）。
   // 这里写死字面值而不是引 INJECT_FLOOR_DEF：本对象在模块求值时先于那一行执行。
@@ -8206,13 +8210,16 @@ var INJECT_INDEX_HARD = 24;
 // （+3.3%）、整轮空 3 轮、只给 1 条 0 轮。12 轮大致是一个话题的来回长度：过了它再被问到，
 // 宁可再给一遍，也不要空着——旧条目还在历史里，重复一遍只是多花字，不给是直接丢能力。
 var INJECT_REINJECT_TURNS_DEF = 12;
-var DEFAULT_OPTS = { hitTopK: 2, titleMax: 40, injectMaxChars: 0, injectFloor: INJECT_FLOOR_DEF, injectBodyMax: INJECT_BODY_MAX_DEF, injectIndexLineCap: INJECT_INDEX_LINE_CAP_DEF, injectIndexByteCap: INJECT_INDEX_BYTE_CAP_DEF, injectSessionBudget: 0, injectRepeatSim: INJECT_REPEAT_SIM_DEF, injectReinjectTurns: INJECT_REINJECT_TURNS_DEF, injectQuestionFloor: INJECT_QUESTION_FLOOR_RATIO, injectMarginRatio: INJECT_MARGIN_RATIO_DEF };
+var DEFAULT_OPTS = { hitTopK: 2, titleMax: 40, injectMaxChars: 0, injectFloor: INJECT_FLOOR_DEF, injectBodyMax: INJECT_BODY_MAX_DEF, injectIndexLineCap: INJECT_INDEX_LINE_CAP_DEF, injectIndexByteCap: INJECT_INDEX_BYTE_CAP_DEF, injectSessionBudget: 0, injectRepeatSim: INJECT_REPEAT_SIM_DEF, injectReinjectTurns: INJECT_REINJECT_TURNS_DEF, injectQuestionFloor: INJECT_QUESTION_FLOOR_RATIO, injectMarginRatio: INJECT_MARGIN_RATIO_DEF, reinjectMode: "lean" };
 function sessionsFile(workspace, sessionId, dir = ".dsh-meow") {
   const safe = sessionId.replace(/[^A-Za-z0-9._-]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`);
   return join6(workspace, dir, "sessions", `${safe}.json`);
 }
 var MAX_REINJECT_PROJECTS = 8;
 var MAX_REINJECT_WRITTEN = 20;
+// lean 重放里本会话写入段保留全文的条数；更旧的只留 id + 标题，全文由 memory_read 按需取。
+// full 模式不使用这个窗口，逐位回退旧的 20 条整段回放。
+var REINJECT_WRITTEN_FULL = 5;
 function readSeenFile(workspace, sessionId, dir) {
   try {
     const text = readFileSync5(sessionsFile(workspace, sessionId, dir), "utf8");
@@ -8714,7 +8721,13 @@ ${render(list)}`);
 function buildProjectSectionText(db, workspace, project, dir = ".dsh-meow", opts = {}) {
   return buildProjectSection(db, workspace, project, dir, opts)?.text ?? null;
 }
-function buildWrittenSection(db, workspace, sessionId, dir, exclude, hidden) {
+function fmtWrittenPointer(r, titleMax) {
+  const raw = String(r.title || r.content || "").replace(/\s+/g, " ").trim();
+  const max = Number.isFinite(titleMax) ? Math.max(1, Math.floor(titleMax)) : 40;
+  const short = raw.length > max ? `${raw.slice(0, max)}…` : raw;
+  return `- [${r.level}] [${r.id}] ${short}`;
+}
+function buildWrittenSection(db, workspace, sessionId, dir, exclude, hidden, opts = {}) {
   const ordered = [...readWritten(workspace, sessionId, dir)];
   for (const { id } of db.idsBySession(sessionId)) {
     if (!ordered.includes(id)) ordered.push(id);
@@ -8728,40 +8741,103 @@ function buildWrittenSection(db, workspace, sessionId, dir, exclude, hidden) {
   }
   const kept = rows.slice(-MAX_REINJECT_WRITTEN);
   if (kept.length === 0) return null;
-  return {
-    text: [
-      lbl2("inject.sectionFormat", { label: lbl2("inject.writtenSection") }),
-      lbl2("inject.writtenIntro"),
-      ...kept.map(fmtProjectRow)
-    ].join("\n"),
-    ids: kept.map((r) => r.id)
-  };
+  const mode = opts.reinjectMode === "full" ? "full" : "lean";
+  const fullCount = mode === "full" ? kept.length : Math.min(REINJECT_WRITTEN_FULL, kept.length);
+  const recent = kept.slice(kept.length - fullCount);
+  const older = kept.slice(0, kept.length - fullCount);
+  const lines = [
+    lbl2("inject.sectionFormat", { label: lbl2("inject.writtenSection") }),
+    lbl2("inject.writtenIntro")
+  ];
+  if (older.length > 0) {
+    const note = lblSoft("inject.writtenOlder");
+    if (note) lines.push(note);
+    lines.push(...older.map((r) => fmtWrittenPointer(r, opts.titleMax)));
+  }
+  lines.push(...recent.map(fmtProjectRow));
+  return { text: lines.join("\n"), ids: kept.map((r) => r.id) };
+}
+function buildProjectManifest(db, projects, opts = {}) {
+  const rows = db.list("project").filter((r) => r.status === "active" && !isHidden(opts.hidden, r.id));
+  const byProject = /* @__PURE__ */ new Map();
+  for (const r of rows) {
+    for (const name of projectList(r.project)) {
+      const list = byProject.get(name) ?? [];
+      list.push(r);
+      byProject.set(name, list);
+    }
+  }
+  const titleMax = Number.isFinite(opts.titleMax) ? Math.max(1, Math.floor(opts.titleMax)) : 40;
+  const lines = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const project of projects) {
+    if (seen.has(project)) continue;
+    seen.add(project);
+    const list = byProject.get(project);
+    if (list === void 0 || list.length === 0) continue;
+    const latest = [...list].sort((a, b) => (b.updated_at ?? 0) - (a.updated_at ?? 0) || (b.created_at ?? 0) - (a.created_at ?? 0))[0];
+    const raw = String(latest.title ?? latest.content ?? "").replace(/\s+/g, " ").trim();
+    const title = raw.length > titleMax ? raw.slice(0, titleMax) + "\u2026" : raw;
+    lines.push(`- ${project} \xB7 ${list.length}${title ? " \xB7 " + title : ""}`);
+  }
+  if (lines.length === 0) return null;
+  const heading = lblSoft("inject.reinjectManifest") || lbl2("inject.guide");
+  return { text: [heading, ...lines].join("\n"), projects: lines.length };
 }
 function buildReinjection(db, workspace, sessionId, projects, opts = {}, dir = ".dsh-meow") {
   const o = { ...DEFAULT_OPTS, ...opts };
   const snapshot = buildInjectionBody(db, o);
   const projectTexts = [];
   const projectIds = /* @__PURE__ */ new Set();
-  for (const project of projects) {
-    const built = buildProjectSection(db, workspace, project, dir, o);
+  let manifest = null;
+  const mode = o.reinjectMode === "full" ? "full" : "lean";
+  if (mode === "full") {
+    for (const project of projects) {
+      const built = buildProjectSection(db, workspace, project, dir, o);
+      if (built !== null) {
+        projectTexts.push(built.text);
+        for (const id of built.ids) projectIds.add(id);
+      }
+    }
+  } else {
+    const queried = Array.isArray(projects) ? projects.filter((p) => typeof p === "string" && p.length > 0) : [];
+    const stored = getCurrentProject(workspace, sessionId, dir);
+    const current = typeof o.currentProject === "string" && o.currentProject.length > 0 ? o.currentProject : stored;
+    const primary = current || queried[queried.length - 1] || null;
+    const ordered = [...new Set([primary, ...queried].filter(Boolean))];
+    let chosen = null;
+    let built = null;
+    for (const project of ordered) {
+      const candidate = buildProjectSection(db, workspace, project, dir, o);
+      if (candidate !== null) {
+        chosen = project;
+        built = candidate;
+        break;
+      }
+    }
     if (built !== null) {
       projectTexts.push(built.text);
       for (const id of built.ids) projectIds.add(id);
     }
+    manifest = buildProjectManifest(db, ordered.filter((p) => p !== chosen).reverse(), o);
   }
-  const written = buildWrittenSection(db, workspace, sessionId, dir, /* @__PURE__ */ new Set([...snapshot?.injectedIds ?? [], ...projectIds]), o.hidden);
-  if (snapshot === null && projectTexts.length === 0 && written === null) return null;
+  const written = buildWrittenSection(db, workspace, sessionId, dir, /* @__PURE__ */ new Set([...snapshot?.injectedIds ?? [], ...projectIds]), o.hidden, o);
+  if (snapshot === null && projectTexts.length === 0 && manifest === null && written === null) return null;
   const lines = [];
   if (snapshot !== null) {
     lines.push(snapshot.body);
     lines.push("");
   }
-  if (projectTexts.length > 0 || written !== null) {
+  if (projectTexts.length > 0 || manifest !== null || written !== null) {
     lines.push(lbl2("inject.sectionFormat", { label: lbl2("inject.reinjectSection") }));
     lines.push(lbl2("inject.reinjectIntro"));
     lines.push("");
     if (projectTexts.length > 0) {
       lines.push(projectTexts.join("\n\n"));
+      lines.push("");
+    }
+    if (manifest !== null) {
+      lines.push(manifest.text);
       lines.push("");
     }
   }
@@ -8771,7 +8847,7 @@ function buildReinjection(db, workspace, sessionId, projects, opts = {}, dir = "
   }
   lines.push(lbl2("inject.boundary"));
   const text = budgetText(lines.join("\n").trimEnd(), o.injectMaxChars ?? 0, "重放注入").text;
-  const replayedIds = [...snapshot?.injectedIds ?? [], ...written?.ids ?? []];
+  const replayedIds = [...new Set([...snapshot?.injectedIds ?? [], ...projectIds, ...written?.ids ?? []])];
   if (replayedIds.length > 0) markInjected(workspace, sessionId, replayedIds, dir);
   return { text, injectedIds: replayedIds };
 }
@@ -13048,6 +13124,10 @@ function buildDreamMessage(db, sessionId, T2, rounds, idx) {
     }).split("\n"),
     ""
   ];
+  // 只在本轮 dream 的第一组做一次轻量连接抽检：后续分组不再重复付这份提示词。
+  if (idx === 0) {
+    lines.push(...resolveSlotText("dream-edge-audit", {}).split("\n"), "");
+  }
   if (round.kind === "project-summary") {
     lines.push(...resolveSlotText("dream-project-summary", { projects: (round.projects ?? []).join("\u3001"), groupMarker }).split("\n"));
   } else {
@@ -14729,6 +14809,11 @@ var config = z.object({
    *  标定（45 问连跑、k=2、bodyMax 240）：永久拉黑 78 条 / 22,247 字 / 5 轮空、2 轮只给 1 条；
    *  窗口 12 轮 → 84 条 / 22,989 字（+3.3%）/ 3 轮空、只给 1 条 0 轮。 */
   injectReinjectTurns: z.number().min(0).default(INJECT_REINJECT_TURNS_DEF),
+  /** [macro-fusion 0.6.74] 压缩后重放模式。
+   *  lean（默认）= 当前项目完整展开，其余查过的项目只给「项目名 · 条数 · 最近标题」目录；
+   *  full = 逐位回到旧行为，把 readProjectQueried 里的每个项目都整段重灌。
+   *  目录不是丢失：要用别的项目时照旧 memory_project 取全景。 */
+  reinjectMode: z.union(["lean", "full"]).default("lean"),
   /** 导引标题截断长度。 */
   titleMax: z.number().min(10).max(200).default(40),
   /** 是否在 ReAct 任务结束后自动注入反思。 */
@@ -14821,6 +14906,9 @@ function validateConfigUserLayer(value) {
   reqNum("injectRepeatSim");
   reqNum("injectMarginRatio");
   reqNum("injectReinjectTurns");
+  if (v.reinjectMode !== void 0 && v.reinjectMode !== "lean" && v.reinjectMode !== "full") {
+    throw new Error("reinjectMode \u5FC5\u987B\u662F lean \u6216 full");
+  }
   reqNum("injectQuestionFloor");
   reqBool("reflect");
   reqNum("reflectTurns");
@@ -14924,6 +15012,9 @@ function resolveConfig(config2) {
     // [macro-fusion 0.6.49] 重放窗口是整数轮数：非数字回默认 12（配置读坏了不许变成「永久拉黑」），
     // 数字取整夹到非负，0 = 显式回到「永不重放」。
     injectReinjectTurns: Number.isFinite(c.injectReinjectTurns) ? Math.max(0, Math.floor(c.injectReinjectTurns)) : INJECT_REINJECT_TURNS_DEF,
+    // [macro-fusion 0.6.74] 重放模式只有两档：读坏了/旧配置缺省一律回 lean（省 token 的默认），
+    // 只有显式写 full 才回旧的全量重灌。
+    reinjectMode: c.reinjectMode === "full" ? "full" : "lean",
     // [macro-fusion 0.6.60] 问句分档是 0–1 的比例：非数字回默认 0.6（配置读坏了不许变成「问句不设防」，
     // 也不许变成「问句全挡」），数字夹到 [0,1]，1 = 关（问句与祈使句同一个 floor）。
     injectQuestionFloor: Number.isFinite(c.injectQuestionFloor) ? Math.min(1, Math.max(0, c.injectQuestionFloor)) : INJECT_QUESTION_FLOOR_RATIO,
@@ -15104,7 +15195,7 @@ function settingsDiag(line) {
   } catch {
   }
 }
-var LIVE_CONFIG_KEYS = ["hitTopK", "titleMax", "injectMaxChars", "injectFloor", "injectQuestionFloor", "injectBodyMax", "injectIndexLineCap", "injectIndexByteCap", "injectSessionBudget", "injectRepeatSim", "injectMarginRatio", "injectReinjectTurns", "reflect", "reflectTurns", "autoMigrate", "promptLang", "disabledWorkspaces"];
+var LIVE_CONFIG_KEYS = ["hitTopK", "titleMax", "injectMaxChars", "injectFloor", "injectQuestionFloor", "injectBodyMax", "injectIndexLineCap", "injectIndexByteCap", "injectSessionBudget", "injectRepeatSim", "injectMarginRatio", "injectReinjectTurns", "reinjectMode", "reflect", "reflectTurns", "autoMigrate", "promptLang", "disabledWorkspaces"];
 var LIVE_DREAM_KEYS = ["enabled", "idleMinutes", "suppressWindows", "suppressLeadMinutes", "checkMinutes", "timeZone", "rulesReviewDays"];
 function workspaceDisabledMatch(list, ws) {
   const n = normalizeWorkspacePath(ws);
@@ -15655,6 +15746,7 @@ ${e.stack ?? ""}` : String(e)}
         hitTopK: resolved.hitTopK,
         titleMax: resolved.titleMax,
         injectMaxChars: resolved.injectMaxChars,
+        reinjectMode: resolved.reinjectMode,
         hidden: injectionHidden
       }, resolved.projectDir);
       clearReinjectPending(ws, sid, resolved.projectDir);

@@ -20356,3 +20356,8 @@ C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
 - `tools/probe-regions.mjs`：手动星图区域（`star_regions` 表与 `GET/PUT/DELETE /star/regions`、3–64 点边界、坏点/越界/坏 JSON 全拒、UPSERT 覆盖、DELETE 幂等、demo 只读、重开库仍在）。
 
 Task 15 的全量回归还要求 `check-all` 的 STEPS 同时登记这三支；`probe-tools` 的「每个脚本都有归属」会盯着漏登记。
+
+## 未发版 · 0.56.1 验收探针（2026-12-09）
+
+- `tools/probe-reinject.mjs`：压缩后重放账。lean 默认只展开当前项目、其余项目给目录；written 最近 5 条全文、旧条目只给 id 与标题指针；`reinjectMode: "full"` 逐位回退；`injectedIds` 记全，不因省略正文而丢账。
+- `tools/probe-edge-review.mjs`：轻量连接审查。只钉提示词入口与 dream 首轮注入，不启动 DSH、不碰真实记忆库；覆盖入口在位、首轮注入可解析、缺文件时不误报。

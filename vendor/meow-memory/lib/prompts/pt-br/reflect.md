@@ -3,10 +3,11 @@ Reveja seu histórico de conversa.
 
 [1] Desde a última [Tarefa de reflexão de memória], ao longo de todos aqueles turnos, há algo novo que valha a pena lembrar entre sessões? Use memory_remember para adicioná-lo.
 1. Projetos já no armazenamento de memória: {projectList}. Você acha que um novo projeto deveria ser adicionado? -> Adicione uma memória para o novo projeto.
-2. Você foi corrigido pelo usuário? Foi elogiado? Caiu em alguma armadilha, e como a resolveu no fim? Guarde isso como memórias lesson.
+2. [Checagem de conexão | leve] Olhe apenas os vizinhos injetados neste turno, ou vizinhos que você acabou de ler; não varra o grafo inteiro. Se um vizinho vier marcado com " · 未沾词" ou o corpo claramente não tiver relação com o tópico atual, corte essa aresta errada com memory_link(action="mute", a=<id de origem>, b=<id do vizinho>); no máximo uma. Se for apenas inútil neste turno, apenas parecido, ou a evidência for fraca, deixe como está — corte a aresta, não a memória.
+3. Você foi corrigido pelo usuário? Foi elogiado? Caiu em alguma armadilha, e como a resolveu no fim? Guarde isso como memórias lesson.
 - Registre seus erros, mas também seus próprios desempenhos excelentes, as armadilhas em que caiu e como você resolveu os problemas com esperteza no fim.
 - Se for algo que o usuário corrigiu, mantenha a flag corrected;
-3. Adicione entradas a seu critério quando qualquer um destes casos se aplicar:
+4. Adicione entradas a seu critério quando qualquer um destes casos se aplicar:
 - O usuário declarou uma preferência de comunicação / de trabalho / de código? -> Preferências globais vão em user; as específicas de projeto vão em project.
 - O usuário estabeleceu um princípio de design ou uma regra de comportamento? -> Registre em rules.
 - O usuário disse algo ao explicar o pensamento de design do projeto, o framework ou o raciocínio? -> Preserve as palavras dele, no level certo.

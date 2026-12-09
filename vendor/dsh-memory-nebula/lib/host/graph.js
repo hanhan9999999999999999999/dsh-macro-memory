@@ -42,6 +42,79 @@ export const EDGE_META = {
   hebbian: { label: '共激活', zh: '同会话点亮', rank: 5, hue: 20 },
 }
 
+/**
+ * 星图圆圈（cluster）的标签只看一个「主项目」，不再把 `a,b` 原样端上去。
+ *
+ * 为什么要这一步：cluster 是按边连通分量分的，不是按 project 分的；一个簇里
+ * 可能同时有 `dsh-macro-memory` 和 `全局`，旧逻辑取到出现最多的完整 project
+ * 串就画成 `dsh-macro-memory,全局`。主人看到的就是「项目合起来用旧圆圈框住」。
+ * 这里统一拆开、去重、按固定顺序取第一个；真正的多项目归属仍保留在节点的
+ * project 字段里，tooltip / 检索不受影响。
+ */
+const PROJECT_ALIASES = new Map([
+  ['meow-memory', 'dsh-macro-memory'],
+  ['dafeiyu', 'dsh-live2d'],
+  ['dafeiyu-desk', 'dsh-live2d'],
+  ['大肥鱼', 'dsh-live2d'],
+  ['memory-nebula', 'dsh-memory-nebula'],
+])
+const PROJECT_ORDER = [
+  'dsh-macro-memory',
+  'dsh-live2d',
+  'dsh-memory-nebula',
+  '全局',
+  'OmniMemEval',
+  'aaaagent',
+  'dsh-workflow-canvas',
+]
+const PROJECT_RANK = new Map(PROJECT_ORDER.map((name, i) => [name.toLowerCase(), i]))
+
+/** 把单个项目名折到当前 canonical 名；未知名字原样保留。 */
+export function canonicalProjectName(name) {
+  const raw = String(name || '').trim()
+  if (!raw) return ''
+  const low = raw.toLowerCase()
+  if (PROJECT_ALIASES.has(low)) return PROJECT_ALIASES.get(low)
+  for (const known of PROJECT_ORDER) if (low === known.toLowerCase()) return known
+  return raw
+}
+
+/** 拆 project 串 → 去重 → 固定顺序；用于显示，不写回记忆库。 */
+export function splitProjects(project) {
+  const raw = String(project || '')
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean)
+  const out = []
+  const seen = new Set()
+  for (const part of raw) {
+    const name = canonicalProjectName(part)
+    const key = name.toLowerCase()
+    if (!seen.has(key)) {
+      seen.add(key)
+      out.push(name)
+    }
+  }
+  out.sort((a, b) => {
+    const ra = PROJECT_RANK.has(a.toLowerCase()) ? PROJECT_RANK.get(a.toLowerCase()) : 999
+    const rb = PROJECT_RANK.has(b.toLowerCase()) ? PROJECT_RANK.get(b.toLowerCase()) : 999
+    return ra - rb || a.localeCompare(b)
+  })
+  return out
+}
+
+/**
+ * cluster 的显示标签：有项目取主项目，没项目用「工作区 · 名称」。
+ * 圆圈本身仍是连通分量，不可能因为改标签就把成员拆开；这里只保证不再把
+ * 旧项目名 / 复合 project 串当成一个项目名画在圆圈上。
+ */
+export function clusterProjectLabel(project, wsTitle) {
+  const projects = splitProjects(project)
+  if (projects.length) return projects[0]
+  const ws = String(wsTitle || '').trim()
+  return ws ? `工作区 · ${ws}` : '未归属'
+}
+
 /** 单条边最低权重（低于它的候选直接丢）。 */
 const MIN_EDGE_WEIGHT = 0.3
 /** 每个节点保留的最大边数（保留最强的）。 */
@@ -1130,7 +1203,8 @@ export function* buildGraphSteps(input) {
     if (members.length < 3) continue
     const projectCount = new Map()
     for (const i of members) {
-      const p = nodes[i].project || nodes[i].wsTitle
+      // 圆圈只显示主项目；复合 project 串的其余成员仍在节点字段里保留。
+      const p = clusterProjectLabel(nodes[i].project, nodes[i].wsTitle)
       projectCount.set(p, (projectCount.get(p) || 0) + 1)
       if (budgetSpent(1023)) {
         sliceAt = Date.now()

@@ -132,6 +132,8 @@ const STEPS = [
   ['tools/check-market.mjs', '市场索引：宿主校验器真读一遍 + commit 是真提交'],
   ['tools/probe-load.mjs', 'DSH 自己的加载器判据说能不能加载（含装配后的条目）'],
   ['tools/probe-nebula.mjs', '星图面板层：引力换算、局部图 N 跳、标签淡出与面板接线'],
+  ['tools/probe-reinject.mjs', '压缩后重放账：lean 默认只展开当前项目、其余项目给目录；written 最近 5 条全文 + 旧条目指针；full 逐位回退；injectedIds 记全'],
+  ['tools/probe-edge-review.mjs', '轻量连接审查：提示词入口与 dream 首轮注入都在位，不启动 DSH、不碰真实库'],
   ['tools/probe-budget.mjs', '注入预算账：默认不限与旧拼法逐位相同、设上限后九档一律不超、压缩留查询句与首句、条目头不丢、压了必自述、极小上限只给骨架、段级预算保头尾、两档省 55%/65% 钉基线'],
   ['tools/probe-floor.mjs', '命中闸门账：默认 0.35 线下（0.6.45 从 0.45 下调，真库读数逐位相同、gold 召回更好）弱命中被挡而强命中照旧注入、关闸逐字回到 0.6.39、被挡的条目不进 seen 也不加 hit_count（下一轮还能来）、门槛可调且方向单调、非数字回默认/负数夹成 0、回执与日志都看得见 floor 与挡了几条'],
   ['tools/probe-digest.mjs', '条内摘要账：默认 240 只压超长条目、短条目逐字不动、首句必留且与问句重合的中段句能被选出来（中文按 2-gram 切词，不再是「只留首句」）、硬信息句保底、0＝不限时逐位回到 0.6.40 且无指路行、与 injectMaxChars 叠加取较小者、坏值非数字回 240/负数夹成 0'],

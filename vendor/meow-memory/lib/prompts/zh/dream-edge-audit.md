@@ -1,0 +1,1 @@
+【连接抽检｜本轮一次】只在第一轮做一次，不扫全图。先调用 memory_admin(action="suspect", limit=3)；没有记录就跳过。有记录时最多挑 1 条：用 memory_read(neighbors=0) 只看两端正文，只有标题/正文/关键词明显对不上才用 memory_link(action="mute", a=<id>, b=<id>) 断掉；只是这轮用不上、或证据不足，保持原样。断的是错边，不是记忆——不要归档条目。处理完再进入本轮整理。
