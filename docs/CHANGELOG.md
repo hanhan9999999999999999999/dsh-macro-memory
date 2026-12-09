@@ -8,6 +8,7 @@
 > **二、把一致与增长分开。** 一致行只在没有回退、没有增长、没有漏记账时出现；增长行同时打印「实测合计 X 条，基线合计 Y 条」。`tools/probe-count-account.mjs` 21→23 条（C6a/C6b 钉住这两个条件），基线合计 6,788。
 > **三、发布链路一起收口。** Release 正文改由 `tools/release-notes.mjs` 从 CHANGELOG 提取，同时认「里程碑」与「修复」两种标题，显式版本参数不会再被 `--out` 解析吞掉；workflow 已有 Release 用 `gh release edit`、没有才 `create`，最后统一上传资产；`check-release` 校验正文与 CHANGELOG 归一后一致；`vendor-hash` 对文本按 LF 记账，消除 Windows 安装副本 CRLF 假红；npm 查询对瞬时网络错误有限重试；`bump-version` 判断「已经是目标版本」时按规则实际试改一次，避免长行别处出现目标版本号就跳过版本列。
 > **四、影响面。** 只改自检报表、发布工作流与工具脚本，不改 8 个 `memory_*` 工具、七层表、召回路径和面板；运行中的 DSH 不需要重启。全量 141/141、6,788 条、exit 0；`doctor` 两树 424 文件字节一致；`check-market`、`skeleton --check` 通过。
+> **五、发版矩阵标签。** `mac-arm64` 的 runner 从 `macos-15` 改回 `macos-latest`：0.56.2 首跑在 `macos-15` 上排队 15 分钟没有分配到机器，被 GitHub 取消；重跑仍卡同一队列。CI 的 `macos-latest` arm64 一分钟内正常跑完，标签与 `actions/runner-images` 清单及 `docs/INTERNAL.md` 的记录一致。
 
 > **0.56.1 里程碑** · 压缩重放先省成本，星图先看重点；需要全文时仍能一层层展开
 > **一、项目重放默认 lean。** 压缩后的注入不再把每个项目整段重放：当前项目保留完整正文，其余项目只给名称与条目数目录；`reinjectMode:"full"` 可逐位回退旧行为。项目正文、项目规则、普通命中注入和快照都不动，改的只是“压缩后还要不要再灌一遍”的那一层。
