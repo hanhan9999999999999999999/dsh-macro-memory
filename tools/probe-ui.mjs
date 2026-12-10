@@ -152,6 +152,11 @@ const state2 = await api2('/api/state')
 // 所以这条断言的明细必须把发现结果一起印出来——否则 CI 上只能看到「upstream local」五个字。
 const disc2 = await client.discover(dataDir)
 check(
+  'U8a 发现文件里写的路必须是能走通的路（UDS 只许答我们自己的令牌）',
+  String(filed?.socketPath ? byUds : byTcp).startsWith('200'),
+  `socket ${filed?.socketPath ? '有' : '无'}${filed?.socketSkipped ? '/' + filed.socketSkipped : ''} · UDS ${byUds.slice(0, 56)} · TCP ${byTcp.slice(0, 40)}`,
+)
+check(
   'U8 探到现成 serve 就借它（且关界面不停别人的服务）',
   state2.upstream.mode === 'shared',
   `upstream ${state2.upstream.mode} · discover ${disc2.mode}/${disc2.reason ?? '-'} · 刚起服务时 ${first.mode}/${first.reason ?? '-'} · serve.json ${existsSync(join(dataDir, 'serve.json'))}` +

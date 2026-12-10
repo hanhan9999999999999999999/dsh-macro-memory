@@ -21,7 +21,7 @@
 | 目录 | 文件数 | 体量 |
 | --- | --- | --- |
 | `lib` | 2 | 284.5 KB |
-| `lib/core` | 15 | 129.5 KB |
+| `lib/core` | 15 | 131.3 KB |
 | `lib/dense` | 1 | 5.5 KB |
 | `lib/macro` | 56 | 916.4 KB |
 | `lib/mcp` | 2 | 13.1 KB |
@@ -39,7 +39,7 @@
 | `lib/client.js` | 236.1 | — |
 | `lib/core/agents-file.js` | 3.7 | `DEFAULT_TARGETS:15` `resolveTargets:18` `applyBlock:52` `removeBlock:75` `inspectBlock:90` |
 | `lib/core/breadcrumb.js` | 6.6 | `BREADCRUMB_REL:25` `BREADCRUMB_CAP:26` `HEARTBEAT_MS:27` `breadcrumbFile:36` `makeBreadcrumbs:55` |
-| `lib/core/client.js` | 12.8 | `SERVE_FILE:26` `PENDING_FILE:28` `DEDUP_WINDOW:34` `serveFilePath:36` `pendingFilePath:40` `readServeInfo:45` `writeServeInfo:58` `removeServeInfo:88` `makeRequestId:100` `request:137` `discover:166` `enqueuePending:181` `readPending:191` `rewritePending:200` `pendingCount:215` `flushPending:224` `modeNote:257` `offlineText:262` `sharedCall:279` |
+| `lib/core/client.js` | 13.3 | `SERVE_FILE:26` `PENDING_FILE:28` `DEDUP_WINDOW:34` `serveFilePath:36` `pendingFilePath:40` `readServeInfo:45` `writeServeInfo:58` `removeServeInfo:88` `makeRequestId:100` `request:137` `discover:171` `enqueuePending:186` `readPending:196` `rewritePending:205` `pendingCount:220` `flushPending:229` `modeNote:262` `offlineText:267` `sharedCall:284` |
 | `lib/core/config.js` | 5.1 | `CONFIG_VERSION:21` `defaultConfig:24` `loadConfig:64` `mergeConfig:83` `writeConfigFile:102` `saveConfig:119` |
 | `lib/core/daemon.js` | 12.2 | `MAC_LABEL:19` `LINUX_SERVICE:20` `WIN_TASK_NAME:21` `daemonSpec:130` `installDaemon:225` `uninstallDaemon:271` `daemonStatus:317` |
 | `lib/core/engine.js` | 24.3 | `DEFAULT_TOOL_WAIT_MS:36` `CORE_NAME:39` `makeExec:48` `createMacroEngine:99` |
@@ -49,7 +49,7 @@
 | `lib/core/mini-host.js` | 10.3 | `createMiniHost:62` |
 | `lib/core/owner.js` | 15.6 | `SCOPES:17` `DEFAULT_SCOPE_BY_LEVEL:20` `defaultScopeOf:51` `normalizeScope:56` `createOwnerStore:65` `tagOwners:284` `labelOf:326` `buildVisibility:347` |
 | `lib/core/paths.js` | 3.9 | `APP_DIR_NAME:20` `defaultDataDir:32` `resolveDataDir:54` `dbDirOf:61` `detectHomeDir:82` `CONFIG_FILE:95` |
-| `lib/core/serve.js` | 14.8 | `startServe:75` `serveStats:391` |
+| `lib/core/serve.js` | 16.1 | `startServe:75` `serveStats:420` |
 | `lib/core/trust.js` | 7.1 | `CREATION_IGNORE:34` `CREATION_PREFIX:51` `isCreationArtifact:54` `normalizeWorkspacePath:65` `markersDirOf:69` `markerPathOf:73` `readTrustMarker:79` `isTrusted:89` `trustWorkspace:95` `untrustWorkspace:109` `listTrusted:119` `ensureTrust:151` |
 | `lib/dense/provision.js` | 5.5 | `DENSE_REPO:24` `DENSE_FILES:31` `denseModelReady:40` `pickDenseDir:58` `provisionDense:95` |
 | `lib/index.js` | 48.4 | `name:45` `version:46` `inject:47` `parseCjkWeight:50` `MACRO_DEFAULTS:59` `isVolatileRef:300` `readConfigRoot:308` `Config:331` `resolveConfig:420` `apply:447` |
@@ -195,7 +195,7 @@
 | `docs/ARCHITECTURE.md` | 25.9 |
 | `docs/BENCH-ZH.md` | 19.8 |
 | `docs/BLUEPRINT.md` | 14.3 |
-| `docs/CHANGELOG.md` | 722.5 |
+| `docs/CHANGELOG.md` | 724.3 |
 | `docs/CLAIMS-MATRIX.md` | 8.1 |
 | `docs/CONTRIBUTING.md` | 7.1 |
 | `docs/DECISIONS.md` | 15.8 |

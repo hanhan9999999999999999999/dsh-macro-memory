@@ -81,25 +81,33 @@ ok('R52.2  条数与内容都对', () => {
   db.close()
 })
 
-// ── R52.3 批量比逐条快至少 3×（同一条机器，同 N） ──────────────
+// ── R52.3 批量比逐条快至少 3×（同一条机器，同 N，两边各取三轮最快） ──────────
+// 12-11 CI 上这条红过一次：逐条 16ms / 批量 6ms = 2.6×。别的探针挤着跑，一次读数就能把
+// 3× 读成 2.6×——这条量的是「批量省不省事务」，不是这台机器今天多快，所以两边各跑三轮
+// 取最快的一次（三次里最小的那个噪声源），阈值仍然是 3×。
 ok('R52.3  批量比逐条快 ≥3×', () => {
-  const db = new MemoryDb(FILES.one)
   const M = 500
-  const t0 = performance.now()
-  for (let i = 0; i < M; i += 1) db.insert(item(i))
-  const singleMs = performance.now() - t0
-  db.close()
-
-  const db2 = new MemoryDb(FILES.one + '.b')
-  const t1 = performance.now()
-  db2.insertMany(Array.from({ length: M }, (_, i) => item(i)))
-  const batchMs = performance.now() - t1
-  db2.close()
-  for (const ext of ['', '-wal', '-shm']) if (existsSync(FILES.one + '.b' + ext)) rmSync(FILES.one + '.b' + ext)
+  const bestOf = (file, fn) => {
+    let best = Infinity
+    for (let round = 0; round < 3; round += 1) {
+      const f = `${file}.t${round}`
+      const db = new MemoryDb(f)
+      const t = performance.now()
+      fn(db)
+      best = Math.min(best, performance.now() - t)
+      db.close()
+      for (const ext of ['', '-wal', '-shm']) if (existsSync(f + ext)) rmSync(f + ext)
+    }
+    return best
+  }
+  const singleMs = bestOf(FILES.one, (db) => {
+    for (let i = 0; i < M; i += 1) db.insert(item(i))
+  })
+  const batchMs = bestOf(`${FILES.one}.b`, (db) => db.insertMany(Array.from({ length: M }, (_, i) => item(i))))
 
   const ratio = singleMs / Math.max(batchMs, 0.001)
-  truthy(ratio >= 3, `逐条 ${singleMs.toFixed(0)}ms / 批量 ${batchMs.toFixed(0)}ms = ${ratio.toFixed(1)}×，不到 3×`)
-  console.log(`       （逐条 ${singleMs.toFixed(0)}ms vs 批量 ${batchMs.toFixed(0)}ms = ${ratio.toFixed(1)}×）`)
+  truthy(ratio >= 3, `逐条 ${singleMs.toFixed(0)}ms / 批量 ${batchMs.toFixed(0)}ms = ${ratio.toFixed(1)}×，不到 3×（各取三轮最快）`)
+  console.log(`       （逐条 ${singleMs.toFixed(0)}ms vs 批量 ${batchMs.toFixed(0)}ms = ${ratio.toFixed(1)}×，各取三轮最快）`)
 })
 
 // ── R53.1 / R53.2 失败整批回滚，且连接还能用 ──────────────────
