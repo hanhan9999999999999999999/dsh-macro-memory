@@ -207,7 +207,27 @@ ok(docB.every((r) => r.docId === 'doc-b' && r.docTitle === 'Alpha Doc'), 'D2 第
   ok(/文档视图（2 篇 \/ 7 条）/.test(text), 'D9 项目文档视图按 doc 聚合篇数与条数', text.split('\n')[0])
   ok(text.includes('长文甲（doc-a） 5 条') && text.includes('Alpha Doc（doc-b） 2 条'), 'D9 每篇有标题、id、条数')
   ok(/最近 \d{4}-\d{2}-\d{2}/.test(text) && text.includes('memory_search({docScope:"doc-a"})'), 'D9 每篇有最近日期与整篇读出口')
-  ok(text.includes('第 1 条主题') && text.includes('另 3 条'), 'D9 每篇给前两条摘要，余下条数说清楚')
+  // 不许钉「最新两条一定是哪两条」：同一毫秒写进来的几条 updated_at 一模一样，靠不靠 id 兜底是产品的事，
+  // 这条判的是「每篇只给两条、给的确实是本篇的、余下条数说清楚」。
+  const rows = text.split('\n')
+  // 篇的先后按「最近」排，doc-b 是后写的、可能排在前面——所以按当前所在的篇逐行归位，不靠段落顺序。
+  const subByDoc = { 'doc-a': [], 'doc-b': [] }
+  let cur = ''
+  for (const l of rows) {
+    const m = l.startsWith('- ') ? l.match(/（(doc-[a-z])）/) : null
+    if (m) {
+      cur = m[1]
+      continue
+    }
+    if (cur !== '' && l.startsWith('  · [') && !l.includes('另 ')) subByDoc[cur].push(l)
+  }
+  const subA = subByDoc['doc-a']
+  const subB = subByDoc['doc-b']
+  ok(
+    subA.length === 2 && subB.length === 2 && subA.every((l) => l.includes('长文甲')) && text.includes('另 3 条'),
+    'D9 每篇给前两条摘要，余下条数说清楚',
+    `doc-a ${subA.length} 条 / doc-b ${subB.length} 条；doc-a 首条「${subA[0]?.slice(6, 28) ?? '-'}」`,
+  )
 
   const limited = String(await projectTool.execute({ project: PROJECT, group: 'docs', limit: 1 }, projExec))
   ok((limited.match(/^- .+（doc-/gm) ?? []).length === 1 && limited.includes('还有 1 篇没列'), 'D9 limit 只列一篇，并自报还有几篇')

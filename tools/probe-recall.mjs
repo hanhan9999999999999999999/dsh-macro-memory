@@ -730,7 +730,9 @@ const R8_SEED = [
   { content: '发版前把基线更新两轮，第二轮才作数。', keywords: ['基线', '发版'], importance: 2, level: 'lesson', project: 'r8-闸门' },
 ]
 const r8ids = []
-for (const s of R8_SEED) r8ids.push(String((await c8('memory_remember', s, 'w')).id).slice(0, 9))
+// 整条 id 都留着：id 的前 9 位就是毫秒时间戳（vendor 的 newId），同一毫秒里连播几条种子会撞，
+// 撞上之后 memory_update 会以「短 id 命中 2 条」拒绝——那红的是探针，不是插件。startsWith 用整条也一样成立。
+for (const s of R8_SEED) r8ids.push(String((await c8('memory_remember', s, 'w')).id))
 const db8 = V.getDb(ws8, '.dsh-meow')
 const docs8 = ['soul', 'user', 'rules', 'fact', 'lesson', 'topic', 'project'].flatMap((lv) => {
   try {
@@ -778,7 +780,7 @@ const R9_SEED = [
   { content: '数据库迁移要挑低峰期做，先备份再动。', keywords: ['数据库', '迁移'], importance: 2, level: 'lesson', project: 'r9-历史' },
 ]
 const r9ids = []
-for (const s of R9_SEED) r9ids.push(String((await c9('memory_remember', s, 'w')).id).slice(0, 9))
+for (const s of R9_SEED) r9ids.push(String((await c9('memory_remember', s, 'w')).id))
 await c9('memory_update', { id: r9ids[0], status: 'stale' }, 'up-a')
 await c9('memory_update', { id: r9ids[3], status: 'stale' }, 'up-b')
 const q9 = '0.2.148 改了哪些东西'

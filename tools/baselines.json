@@ -266,7 +266,7 @@
     "tools/probe-date-anchor.mjs": 128,
     "tools/probe-dense.mjs": 133,
     "tools/probe-cache.mjs": 743,
-    "tools/probe-tx.mjs": 2396,
+    "tools/probe-tx.mjs": 5171,
     "tools/probe-degrade.mjs": 111,
     "tools/probe-diskindex.mjs": 142,
     "tools/probe-zh-sem.mjs": 134,

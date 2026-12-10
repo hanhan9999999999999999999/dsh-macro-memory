@@ -23,7 +23,7 @@
 | `lib` | 2 | 284.5 KB |
 | `lib/core` | 15 | 131.3 KB |
 | `lib/dense` | 1 | 5.5 KB |
-| `lib/macro` | 56 | 916.4 KB |
+| `lib/macro` | 56 | 916.8 KB |
 | `lib/mcp` | 2 | 13.1 KB |
 | `lib/rerank` | 4 | 49.5 KB |
 | `lib/ui` | 2 | 26.4 KB |
@@ -117,7 +117,7 @@
 | `memory_audit` | `lib/macro/defs/audit.js:297` |
 | `memory_dream` | `lib/macro/defs/dream.js:21` |
 | `memory_link` | `lib/macro/defs/link.js:216` |
-| `memory_project` | `lib/macro/defs/project.js:260` |
+| `memory_project` | `lib/macro/defs/project.js:266` |
 | `memory_read` | `lib/macro/defs/read.js:42` |
 | `memory_remember` | `lib/macro/defs/remember.js:388` |
 | `memory_search` | `lib/macro/defs/search.js:1253` |
@@ -195,14 +195,14 @@
 | `docs/ARCHITECTURE.md` | 25.9 |
 | `docs/BENCH-ZH.md` | 19.8 |
 | `docs/BLUEPRINT.md` | 14.3 |
-| `docs/CHANGELOG.md` | 725.2 |
+| `docs/CHANGELOG.md` | 726.9 |
 | `docs/CLAIMS-MATRIX.md` | 8.1 |
 | `docs/CONTRIBUTING.md` | 7.1 |
 | `docs/DECISIONS.md` | 15.8 |
 | `docs/DEVELOPMENT.md` | 14.0 |
 | `docs/EVAL-CLAIMS.md` | 194.2 |
 | `docs/GLOSSARY.md` | 14.6 |
-| `docs/INTERNAL.md` | 2016.3 |
+| `docs/INTERNAL.md` | 2018.2 |
 | `docs/INTRO.md` | 9.5 |
 | `docs/MAC.md` | 12.2 |
 | `docs/NEBULA-UI-CONSTRAINTS.md` | 10.9 |
