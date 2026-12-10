@@ -20496,3 +20496,16 @@ Task 15 的全量回归还要求 `check-all` 的 STEPS 同时登记这三支；`
 **八、第二轮才看清的那件事：看不见的失败不算数。** SKIP 上线后 deep 仍然红，红在五支别的地方（`probe-fusion` / `probe-graph` / `probe-breadcrumb` / `probe-delete` / `probe-evidence`），而这一轮不可能在本机复现：这台机器没有 WSL 发行版、没有 Docker，Linux 的路径/行尾/权限差异只能靠 CI。按说这时候该去看日志，可公开仓库的 Actions 日志同样要凭据（`/actions/jobs/<id>/logs` 匿名 403）——「deep 红了」在仓库外只剩一个红叉。八分钟一轮、每轮靠猜，这不是在修东西，是在掷骰子。
 
 处方是给失败修一条匿名出口：`tools/check-all.mjs --json` 的每一支多带 `firstFail`（第一条 FAIL 原文）与 `failCount`；新增 `tools/deep-status.mjs` 读这份汇总，把「哪一支 + exit 码 + 第一条 FAIL」写成 commit status（140 字一条、最多 12 条；全绿时写 `deep-ok`，因为「没写 status」和「全绿」必须分得开）。deep job 改成 `--json > deep.json`、进度另走 `deep.log`，并且退出码必须留住——原来那版用 `|| true` 配 `if: failure()`，红了也不红，发版前那条 `needs` 等于摆设。判据在 `probe-ci` 的 C21/C21b：六条接线逐条在位，删掉写 status 那一步必须被点名。
+
+**九、干净机器上的两层：JSON 被日志污染、裸说明符没有落点。** 把结局写成 commit status 之后，第一句读回来的话是「全量判据红了但没有 ✗ 行：（check-all 没有产出 JSON）」。我照着它去怀疑 runner 环境，白查一轮——真因在本机：`check-all` 红的时候会往 **stdout** 补一行「日志目录（这一趟红了，留着排查）：…」，于是 `--json > deep.json` 收到的不是 JSON，机器解析器看到的第一个字符就不是 `{`。日志给人看、JSON 给机器看，共用一个口就必然互相污染；而且这种错**只在红的时候出现**——绿的那条路根本没机会暴露它。
+
+处方是把两个口分开：所有人类可读的收尾行走 `say()`，json 模式改道 stderr；`check-all` 自己崩了也要留下 JSON（`uncaughtException` / `unhandledRejection` → `{ok:false, crash:<栈帧>}`、退 1，正常出口前置 `jsonWritten = true`）；`deep-status.mjs` 解析失败先按最后一个 `}` 截断抢救，再读同目录 `deep.log` 的尾巴，把「崩在哪一行」「为什么没有 JSON」分别写成 `deep-crash-N` 与 `deep-why-N`。**看不见的失败不算数**这条，另一半是：**看见了却读不懂的失败，同样不算数。**
+
+JSON 通了之后，剩下一层：干净 checkout 里 8 支探针红在同一行。`probe-fusion` / `probe-graph` / `probe-delete` / `probe-evidence` / `probe-slots` / `probe-expiry` / `probe-settings` / `probe-negation` 全报 `Cannot find package '@deepseek-ai/schemastery' imported from lib/index.js`——那是 `lib/index.js` 第 16 行，包由宿主提供，仓库里没有。`verify.mjs` 早有同款钩子，但探针是子进程，拿不到父进程的注册。
+
+处方不给每支探针各写一份：新增 `tools/_resolve.mjs`，`registerHooks` 注册同步解析钩子，**先 `nextResolve`**（装了宿主的机器上仍是宿主那份，行为不变），解不出来才回落 `vendor/schemastery/lib/index.mjs` 与本包 `exports` 自引用；`check-all` 给每支子进程加 `--import`，`probe-negation` 自己起的那个子进程也带同一条。这里有个**只有 CI 才会踩的坑**：`.gitignore` 第 21 行是 `_*.mjs`，钩子文件默认不入库——本机全绿，推上去 146 支会一起因为 `--import` 指向不存在的文件而启动失败。所以 `git add -f`，并加两条判据：`check-all` 里 `join(root, 'tools', '…')` 拼出来的每个路径都必须在 git 索引里（C22），假钩子必须被点名（C22b）。
+
+**干净副本的账要说清。** `E:\Temp\ci-lf` 是 `git archive HEAD` 解出来的 1,033 个文件、无 `node_modules`、全 LF；它没有 `.git`，所以 `check-market` 的「commit 在本仓里真实存在」和 `probe-ci` 的 C19（相对 import 必须入库）在它里面天然红——那是副本的处境，不是 CI 的处境。为分清这两件事，我在副本里临时 `git init` + 单 commit：C19 转绿、8 支探针转绿，只剩 `check-market` 的 3 条（副本只有 1 个 commit、没有市场索引点名的历史）。**一个红要能说清是「代码坏了」还是「这台机器没有那个东西」，否则修红就是瞎改。**
+
+**浅克隆是同一类红。** 全量里 `check-market` 读 git 历史：市场索引点名的 commit 必须真实存在、是 HEAD 的祖先、里面的 `package.json` 就是索引写的版本。`actions/checkout` 默认 `fetch-depth: 1`，这些 commit 一个都不在，于是它红成「commit 在本仓里真实存在 9ccbb09…」。**红的话里没有一个字提到浅克隆**——这条我在 LF 副本里先撞见（副本只有 1 个 commit，与 CI 同一种处境），才没在 CI 上把它当成索引坏了。处方是 deep job 的 checkout 加 `fetch-depth: 0`，并用 `C23`/`C23b` 钉住它：判据要能指出「少了什么」，而不是只报一个红。
+

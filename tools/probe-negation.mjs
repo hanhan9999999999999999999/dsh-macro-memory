@@ -185,7 +185,9 @@ check(
 check('N9b CONFIG_DEFAULTS.hitWords 也在（F5 的开关同样有默认值）', Meow.CONFIG_DEFAULTS.hitWords === true, String(Meow.CONFIG_DEFAULTS.hitWords))
 
 // ── N7' 关掉开关那一档交给子进程（注册期配置，不能在同一个进程里重注册） ──
-const child = spawnSync(process.execPath, [import.meta.filename], {
+// [0.59.3 · 第六病] 子进程也要带解析钩子：这棵树上没有 node_modules，`lib/index.js` 的
+// `import '@deepseek-ai/schemastery'` 只有 `tools/_resolve.mjs` 能落回 vendor。
+const child = spawnSync(process.execPath, ['--import', pathToFileURL(join(root, 'tools', '_resolve.mjs')).href, import.meta.filename], {
   cwd: root,
   env: { ...process.env, PROBE_NEG_MODE: 'off' },
   encoding: 'utf8',

@@ -22,10 +22,14 @@
  *   C18 重跑必须留名：输出点名第一次的码，第二次的日志单独一份
  *   C19 探针 import 的每个 tools/*.mjs 都在 git 索引里（本地有、CI 上没有的那类红）
  *   C19b 阴性对照：清单里少一个文件必须被点名（判据不许恒绿）
+ *   C22 check-all 拼出来的 tools 路径也在 git 索引里（`--import` 钩子不许被 `_*.mjs` 吞掉）
+ *   C22b 阴性对照：假钩子必须被点名
  *   C20 三支可移植判据与全量 job 必须真的在 ci.yml 里
  *   C20b 阴性对照：改名一支必须被点名
  *   C21 deep 的结局写成匿名可读的 commit status（--json → deep-status），退出码不被吞
  *   C21b 阴性对照：删掉写 status 那一步必须被点名
+ *   C23 全量 job 的 checkout 必须是完整历史（fetch-depth: 0）——check-market 要读老 commit
+ *   C23b 阴性对照：改成浅克隆必须被点名
  *
  * 诚实说明：这一支是**静态判据**——它证「文件里该有的都在」，证不了「GitHub 上跑得过」。
  * 第一次 push 之后的真实运行记录才算数（与 build-sea 那次同样的教训：静态判据证材料对）。
@@ -285,6 +289,33 @@ check(
   ghost.length === 1 ? '点名了假文件（判据不是恒绿）' : `没收住：${JSON.stringify(ghost)}`,
 )
 
+// C22 check-all 自己拼出来的 tools 路径也必须入库
+//
+// 0.59.3 的踩点：干净 checkout 靠 `--import <钩子>` 补裸说明符的落点，而钩子文件叫
+// `tools/_resolve.mjs`——`.gitignore` 第 21 行是 `_*.mjs`，于是它只在本机存在。
+// C19 只扫源码里那种相对 import 的写法，钩子是命令行参数、扫不到，CI 上 146 支会一起因为
+// 「--import 指向的文件不存在」启动失败。所以这里把 check-all 里 `join(root, 'tools', '...')`
+// 这种拼出来的路径也逐个对一遍索引。
+function untrackedToolRefs(src, tracked) {
+  const missing = []
+  for (const m of src.matchAll(/join\(\s*root\s*,\s*'tools'\s*,\s*'([A-Za-z0-9_.-]+\.mjs)'\s*\)/g)) {
+    if (!tracked.has('tools/' + m[1])) missing.push('tools/' + m[1])
+  }
+  return missing
+}
+const hookMissing = untrackedToolRefs(checkAllSrc, trackedTools)
+check(
+  'C22 check-all 拼出来的 tools 路径都在 git 索引里（--import 钩子不许被 .gitignore 吞掉）',
+  lsFiles.status === 0 && hookMissing.length === 0,
+  hookMissing.length > 0 ? `没入库：${hookMissing.join(' · ')}` : '钩子文件已入库',
+)
+const ghostHook = untrackedToolRefs("join(root, 'tools', '" + '__ghost_hook.mjs' + "')", trackedTools)
+check(
+  'C22b 阴性对照：假钩子必须被点名',
+  ghostHook.length === 1 && ghostHook[0].includes('__ghost_hook.mjs'),
+  ghostHook.length === 1 ? '点名了假文件（判据不是恒绿）' : `没收住：${JSON.stringify(ghostHook)}`,
+)
+
 // C20 那三支「不装依赖、不连宿主」的判据必须真的在 CI 里跑，外加一份全量
 //
 // 0.59.3 的来路：这三支以前一条都不在 CI 里。理由写在注释里——「verify 要宿主契约」
@@ -331,6 +362,7 @@ check(
 // 另外退出码要留住，否则「红了也没红」，`needs` 就成了摆设。
 const deepBlock = (text) => text.match(/\n {2}deep:\n([\s\S]*?)(?=\n {2}[A-Za-z0-9_-]+:\n|$)/)?.[1] ?? ''
 const statusSrc = existsSync(join(root, 'tools', 'deep-status.mjs')) ? readFileSync(join(root, 'tools', 'deep-status.mjs'), 'utf8') : ''
+
 const c21Missing = (text) => {
   const d = deepBlock(text)
   return [
@@ -340,6 +372,9 @@ const c21Missing = (text) => {
     ['工具真的会写 status（POST /statuses/<sha>）', /\/statuses\/\$\{sha\}/.test(statusSrc)],
     ['绿也留痕（deep-ok），不是只在红的时候说话', statusSrc.includes("context: 'deep-ok'") && /state: 'success'/.test(statusSrc)],
     ['红的时候带第一条 FAIL 原文', statusSrc.includes('s.firstFail') && statusSrc.includes('DESC_LIMIT')],
+    ['崩了也留栈（crash 分条写）', statusSrc.includes('deep-crash-') && statusSrc.includes('report.crash')],
+    ['连 JSON 都没有时去读 stderr 尾巴', statusSrc.includes('deep.log') && statusSrc.includes('diagnoseNoJson')],
+    ['check-all 崩了也走同一份 schema', checkAllSrc.includes("process.on('uncaughtException', crashReport)") && checkAllSrc.includes('crash: frames') && checkAllSrc.includes('jsonWritten = true')],
   ]
     .filter(([, ok]) => !ok)
     .map(([label]) => label)
@@ -348,13 +383,37 @@ const c21Bad = c21Missing(ci)
 check(
   'C21 deep 的结局写成匿名可读的 commit status，且退出码不被吞',
   c21Bad.length === 0,
-  c21Bad.length ? `缺：${c21Bad.join(' · ')}` : '6 条接线到位',
+  c21Bad.length ? `缺：${c21Bad.join(' · ')}` : '8 条接线到位（含崩溃留栈与 stderr 尾巴）',
 )
 const cut21 = c21Missing(ci.replace(/node tools\/deep-status\.mjs deep\.json/, 'true'))
 check(
   'C21b 阴性对照：删掉写 status 那一步必须被点名',
   c21Bad.length === 0 && cut21.length === 1 && cut21[0] === '结局交给 deep-status 写',
   cut21.length === 1 ? `点名了「${cut21[0]}」（判据不是恒绿）` : `没收住：${JSON.stringify(cut21)}`,
+)
+
+// C23 全量 job 必须拿完整历史：浅克隆会让读历史的探针红得莫名其妙
+//
+// 来路：`check-market` 要证明市场索引点名的 commit 真实存在、是 HEAD 的祖先、且那些
+// commit 里的 package.json 就是索引写的版本。`actions/checkout` 默认 fetch-depth: 1，
+// 这些 commit 一个都不在——在 LF 副本里我第一次跑全量时，它红成
+// 「commit 在本仓里真实存在 9ccbb09…」，红的话里没有一个字提到浅克隆。
+// 判据只认 deep 这一段里的 `fetch-depth: 0`：矩阵那三支不读历史，不需要为它多花时间。
+const shallowMissing = (text) => {
+  const d = deepBlock(text)
+  return /actions\/checkout@v4\s*\n\s*with:\s*\n\s*fetch-depth:\s*0/.test(d) ? [] : ['全量 job 的 checkout 没有 fetch-depth: 0']
+}
+const shallowBad = shallowMissing(ci)
+check(
+  'C23 全量 job 拿完整历史（check-market 要读老 commit，浅克隆必红）',
+  shallowBad.length === 0,
+  shallowBad.length ? `缺：${shallowBad.join(' · ')}` : 'fetch-depth: 0 在位',
+)
+const cutShallow = shallowMissing(ci.replace(/fetch-depth:\s*0/, 'fetch-depth: 1'))
+check(
+  'C23b 阴性对照：改成浅克隆必须被点名',
+  shallowBad.length === 0 && cutShallow.length === 1,
+  cutShallow.length === 1 ? '点名了浅克隆（判据不是恒绿）' : `没收住：${JSON.stringify(cutShallow)}`,
 )
 
 

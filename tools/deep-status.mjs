@@ -20,7 +20,7 @@
  * `ok / code / firstFail / failCount / skip` 结构化好了，日志是给人看的，
  * 解析它要靠缩进和箭头，改一次格式就崩一次。
  */
-import { readFileSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
 
 const MAX_STATUSES = 12
 const DESC_LIMIT = 140
@@ -34,13 +34,65 @@ const clip = (s, n) => {
   return chars.length <= n ? chars.join('') : `${chars.slice(0, n - 1).join('')}…`
 }
 
+/** 把一段长文按字符切成 n 字一片（status 一条只有 140 字，诊断要分几条写）。 */
+const chunk = (s, n) => {
+  const chars = Array.from(String(s ?? ''))
+  const out = []
+  for (let i = 0; i < chars.length; i += n) out.push(chars.slice(i, i + n).join(''))
+  return out.length > 0 ? out : ['']
+}
+
+/**
+ * 连汇总 JSON 都没产出时，光写「没有产出 JSON」等于没说：上一轮就是这么瞎了八分钟。
+ * 去读同一目录的 stderr 尾巴（job 里 `2> deep.log`），挑带错误字样的行，
+ * 再附上 deep.json 的实际字节数——「0 B」和「写到一半被杀」是两种病。
+ */
+const diagnoseNoJson = (file, err) => {
+  const parts = []
+  try {
+    const { size } = statSync(file)
+    parts.push(`${file} ${size} B（${err.message}）`)
+  } catch {
+    parts.push(`${file} 不存在（${err.message}）`)
+  }
+  const dir = file.includes('/') || file.includes('\\') ? file.slice(0, Math.max(file.lastIndexOf('/'), file.lastIndexOf('\\'))) : '.'
+  const logPath = `${dir === '' ? '.' : dir}/deep.log`
+  try {
+    const log = readFileSync(logPath, 'utf8').split(/\r?\n/).filter((l) => l.trim() !== '')
+    const noisy = log.filter((l) => /\b(?:error|Error|ERROR|ENOENT|Cannot find|SyntaxError|TypeError|ERR_)/.test(l))
+    const tail = (noisy.length > 0 ? noisy : log).slice(-3).join(' ⏎ ')
+    parts.push(`stderr 末：${tail}`)
+  } catch {
+    parts.push('deep.log 也读不到')
+  }
+  return parts.join('；')
+}
+
 let report
 try {
-  report = JSON.parse(readFileSync(file, 'utf8'))
+  const text = readFileSync(file, 'utf8')
+  try {
+    report = JSON.parse(text)
+  } catch (e) {
+    // 上一轮就是这么瞎的：JSON 后面跟着一行正文（check-all 红了会打「日志目录…」），
+    // 整份解析失败 → 外面只看到「没有产出 JSON」。截到最后一个 `}` 再试一次，
+    // 能救回来的绝不丢（救不回来才走诊断）。
+    const cut = text.lastIndexOf('}')
+    if (cut > 0) {
+      try {
+        report = JSON.parse(text.slice(0, cut + 1))
+        console.log(`注意：${file} 的 JSON 后面跟着别的正文，已截到最后一个 } 解析（第 ${text.slice(cut + 1).trim().length} 字被丢掉）`)
+      } catch {
+        /* 截了也不成，落到下面的诊断 */
+      }
+    }
+    if (!report) throw e
+  }
 } catch (e) {
   // 连 JSON 都没写出来（整支崩在更早的地方）：这条本身就是要人看见的信息
-  console.log(`读不到 ${file}（${e.message}）——把「连汇总都没产出」写进 status`)
-  report = { ok: false, total: 0, failed: ['（check-all 没有产出 JSON）'], steps: [] }
+  const why = diagnoseNoJson(file, e)
+  console.log(`读不到 ${file}（${e.message}）——把诊断写进 status：${why}`)
+  report = { ok: false, total: 0, failed: ['（check-all 没有产出 JSON）'], steps: [], _why: why }
 }
 
 const steps = Array.isArray(report.steps) ? report.steps : []
@@ -57,6 +109,20 @@ if (report.ok) {
 } else {
   if (red.length === 0) {
     entries.push({ context: 'deep-fail-1', state: 'failure', description: clip(`全量判据红了但没有 ✗ 行：${report.failed?.join(',') ?? '不知道'}`, DESC_LIMIT) })
+  }
+  // check-all 自己崩了：栈是唯一能定位的东西，一条 140 字装不下就分几条
+  if (report.crash) {
+    chunk(`check-all 崩了：${report.crash}`, DESC_LIMIT - 1)
+      .slice(0, 4)
+      .forEach((c, i) => entries.push({ context: `deep-crash-${i + 1}`, state: 'failure', description: clip(c, DESC_LIMIT) }))
+  }
+  // 连汇总都没产出时，把诊断分成几条写出去（一条只有 140 字，一条装不完）
+  if (report._why) {
+    const parts = Array.isArray(report._why) ? report._why : [report._why]
+    const chunks = parts.flatMap((p) => chunk(p, DESC_LIMIT - 1)).slice(0, 4)
+    chunks.forEach((c, i) => {
+      entries.push({ context: `deep-why-${i + 1}`, state: 'failure', description: clip(c, DESC_LIMIT) })
+    })
   }
   red.slice(0, MAX_STATUSES).forEach((s, i) => {
     const head = `${s.file} exit=${s.code}${s.failCount > 1 ? ` ×${s.failCount}` : ''}`

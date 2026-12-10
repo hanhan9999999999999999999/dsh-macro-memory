@@ -136,7 +136,12 @@ jobs:
     timeout-minutes: 45
     if: github.event_name != 'pull_request'
     steps:
+      # 全量里有一支读 git 历史：check-market 要确认市场索引点名的 commit 真实存在、
+      # 是 HEAD 的祖先、且那些 commit 里的 package.json 就是它写的版本。默认 fetch-depth: 1
+      # 是浅克隆，这些 commit 一个都不在——一支探针会红在「历史不在」，红的原因却看不出来。
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:

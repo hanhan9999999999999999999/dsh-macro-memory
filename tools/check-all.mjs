@@ -33,7 +33,13 @@ import { spawnSync } from 'node:child_process'
 import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { isNativeCrash } from './native-crash.mjs'
+
+// [0.59.3 · 第六病] 干净 checkout（CI runner / 解出来的 zip）没有 node_modules，探针一 import
+// `lib/index.js` 就撞 `import z from '@deepseek-ai/schemastery'`，8 支一起红在同一行。
+// 钩子只补「裸说明符往哪落」，不改探针逻辑；装了宿主的机器上仍走宿主那一份。
+const RESOLVE_HOOK = pathToFileURL(join(root, 'tools', '_resolve.mjs')).href
 
 const version = (() => {
   try {
@@ -226,6 +232,33 @@ if (steps.length === 0) {
 const say = (line) => (json ? process.stderr.write(`${line}\n`) : console.log(line))
 
 /**
+ * 崩了也要留下结构化证据（0.59.3 · CI 第三轮）。
+ *
+ * 病：CI 上这一趟跑了五分钟、stdout 一个字节都没有——`--json` 只在最后一行写汇总，
+ * 中间任何一处 throw 都会让「机器读的那份」彻底不存在，于是仓库外能看到的只有
+ * 「deep 红了」，连崩在哪都不知道（日志要凭据）。本地看不到 Linux，这么修等于猜。
+ *
+ * 处方：抓未捕获异常与未处理的 rejection，把栈的前几帧按同一份 schema 写出去
+ * （`ok:false`、`steps:[]`、`crash`），再退 1。代价是 30 行，换来的是
+ * 「每一趟红都有一条匿名可读的 firstFail / crash」。
+ * 注意：只在 JSON 还没写出去时补写；正常收尾走的是下面 `if (json)` 那一段。
+ */
+let jsonWritten = false
+const crashReport = (e) => {
+  const frames = String(e?.stack ?? e ?? '不知道').split('\n').slice(0, 6).join(' ⏎ ')
+  process.stderr.write(`${e?.stack ?? e}\n`)
+  if (json && !jsonWritten) {
+    jsonWritten = true
+    process.stdout.write(
+      `${JSON.stringify({ version, ok: false, total: steps.length, steps: [], failed: ['（check-all 自己崩了）'], crash: frames })}\n`,
+    )
+  }
+  process.exit(1)
+}
+process.on('uncaughtException', crashReport)
+process.on('unhandledRejection', crashReport)
+
+/**
  * 数一支脚本的断言条数：统一数行首 `PASS` 与 `WARN`（十支里有八支这么打，另两支只打 ALL PASS）。
  *
  * 为什么 `WARN` 也算一条（0.17.0 · W3 收口）：
@@ -339,7 +372,7 @@ const measure = (file, what, bl) => {
     const stepCwd = newCwd()
     const budget = budgetFor(bl, file)
     const started = Date.now()
-    const run = spawnSync(process.execPath, [join(root, file)], {
+    const run = spawnSync(process.execPath, ['--import', RESOLVE_HOOK, join(root, file)], {
       cwd: stepCwd,
       // 关键：不用 'pipe'（沙箱下 EPERM）；stdout 与 stderr 各一个文件 fd。
       // 0.6.68 修：两者共用同一个 fd 时，子进程的 stderr（引擎告警、`[macro-memory]` 日志）
@@ -568,6 +601,7 @@ const secs = ((Date.now() - t0) / 1000).toFixed(1)
 const verdict = bad.length === 0 && regressed.length === 0
 
 if (json) {
+  jsonWritten = true
   console.log(
     JSON.stringify(
       {
@@ -668,7 +702,9 @@ try { rmSync(runTmp, { recursive: true, force: true, maxRetries: 2, retryDelay: 
 if (verdict) {
   try { rmSync(home, { recursive: true, force: true, maxRetries: 2, retryDelay: 50 }) } catch {}
 } else {
-  console.log(`\n日志目录（这一趟红了，留着排查）：${home}`)
+  // 这一行走 say 而不是 console.log：--json 模式下 stdout 只能有那一个 JSON，
+  // 多一行正文就整份解析失败（CI 上表现成「check-all 没有产出 JSON」，查了两轮才看见）。
+  say(`\n日志目录（这一趟红了，留着排查）：${home}`)
 }
 
 process.exit(verdict ? 0 : 1)
