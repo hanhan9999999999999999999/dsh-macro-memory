@@ -18,6 +18,10 @@ on:
 
 permissions:
   contents: write
+  # ci.yml 这一份是被 `uses:` 复用的：它顶部写了 `statuses: write`（deep 红了要把失败清单
+  # 写到 commit status 上，不然日志要凭据才读得到）。reusable workflow 只能**降低**权限，
+  # 调用方不给就是 startup_failure——整条 release 一个 job 都起不来。
+  statuses: write
 
 concurrency:
   group: release-${{ github.ref }}
