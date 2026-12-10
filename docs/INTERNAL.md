@@ -1,3 +1,14 @@
+## 0.59.4 · 库里的旧密钥有人问了（2026-12-11）
+
+入库检测（`lib/macro/secret.js` → `remember` 里那一步）只在写的那一刻提示一句，正文照原样存——这是对的，记忆的价值就在原话。但 `memory_audit` 原有五个域（budget/links/graph/snapshot）全都只往现在看：0.37 之前写进去的、从别处导入进来的、蓝图发布写进去的密钥，一直在库里躺着，没有任何只读面板会说出来。0.59.4 补第六域：
+
+- **`scope=secret`**：`lib/macro/defs/audit.js` 新增 `secretFindings()`，用**同一张**规则表（`redact.js` 的 `RULES`，不另立一份）扫还在用的条目正文，每层 `LIMIT 2000`、每行最多 3 处命中；`archived` 不扫（审计只查还在用的）。
+- **只提示，不回显**：findings 是 `secret_in_memory`（high），evidence 只写 `id · 层级 · 命中 N 处`，不给原文片段；`suggestedTool: memory_read` + `neighbors: 0`，`verifyBy` 明说「读出来确认是真密钥后，用 memory_update 换成占位符；审计只提示，不动正文」。
+- **不把「读不出来」说成「很干净」**：库存在但 `openReadOnly` 失败时出 `secret_scan_unavailable`（low，带 `probe.error ?? probe.status`），而不是静默 0 条；`scope=all` 也并入这一域。
+- **判据**：`tools/probe-audit.mjs` 38→**45** 条（L1–L7：active 与 stale 都算、归档不报、回执不含原文、带完整 id、等级 high、干净条不误报、`scope=all` 也带这一域）。全量断言 6,996→**7,003**。
+
+教训：①「写入时刻的检查」与「库内状态的检查」是两件事，前者挡不住存量——凡是带提醒性质的检查，都要问一句「已经写进去的那些谁在看」；②探针里要播种就别拉整条写路径：`memory_remember` 在统一工具里走 `flow.call`，桩里没有 vendor 工具就会报「这项能力还没就绪」，直接建一张最小表（`node:sqlite` 的 `DatabaseSync`）反而把判据钉在「审计看见什么」上；③`probe-blueprint` 本机实测 77.3s 已超 60s 预算，`doctor` 要求「预算至少是实测两倍」，所以预算得提到 180s——调预算不是调判据，但要在提交信息里写清为什么。
+
 ## 0.54.3 · 树上的位置能改了（2026-12-08）
 
 0.54.2 的蓝图能换父、能收编，但画布上不能拖，同层先后也没有入口：`ord` 只在新建时取最大值 +1，新节点永远排最后，删中间节点还留空洞。0.54.3 补两条路：
