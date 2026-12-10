@@ -7,6 +7,7 @@
 - **为什么不写「记得在每个出口关」**：调用方有早退、抛错、循环里 return 三条路，每条都要记得关一次；`finally` 让「关」只有一处。
 - **判据 `probe-audit` 50→54**：N1 静态——`audit.js` 里 0 处裸 `openReadOnly(`、必有 `withReadOnly(`（防止以后有人又直接开库）；N2 静态——`withReadOnly` 函数体里 `try…finally` 且 `finally` 里 `.close()`（阴性对照：删掉 `finally` 这段正则立刻读不到）；N3/N4 动态——连跑两次 `scope=secret` 后，把 `nebula.db`、`memory.db` 各自改名再改回，成功才算句柄真的释放了。非 Windows 上「打开着的文件也能改名」，这两条在那边恒过，但**照样各记一条**——断言数不随平台变（0.59.2 的教训）。
 - **反向验证**：`.tmp-review/leak-proof.cjs` 复制一份侧车、裸 `new DatabaseSync(file, { readOnly: true })` 读一次后直接改名 → `EBUSY`；`close()` 之后 → 成功。没有这一步，N3/N4 的绿只能证明「现在能改名」，证明不了「这条判据抓得住泄漏」。
+- **发版顺序也踩了一次**：先把 formula 提交推上去、再本机 `npm publish`，那次 main 的 CI 红在「npm latest 指到这一版」——tag 已在，`--if-released` 就照查 npm。顺序改成「tag → Release → npm 两个包 → formula 提交」，`docs/RELEASE.md` 已写明。
 - **教训**：「已经关掉了」和「读到了」是两件事，只读面板也要验句柄生命周期；静态判据（不许裸开）比动态判据（能改名）更早发现回归，两条都要。
 
 ## 0.59.5 · 密钥域补上第二个落点：蓝图草稿（2026-12-11）

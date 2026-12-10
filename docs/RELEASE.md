@@ -186,6 +186,8 @@ tag 一旦推出去，不要移动、不要删除重打。发错了就发下一�
 
    **formula 的四个 sha256 只能在 Release 出来之后才有真值。** 二进制由 CI 现打，每次 postject 注入都会改变字节，所以发版后要多做一步：`node tools/gen-formula.mjs --apply --from-release`（读 Release 资产的 `digest`，与下载真产物算 sha256 逐字节等价，不必下几百 MB），然后按「改代码不动版本号」的方式提交 `packaging/homebrew/macro-memory.rb`。`check-release` 里那条「Release 的 SHA256SUMS 与 formula 对齐」就是守这一步的——它红的时候不是 CI 坏了，是 formula 还挂着上一个版本的哈希，`brew install` 会装到校验不过的包。
 
+   **顺序：npm 要在 formula 提交之前发完。** main 上每次 push 都会跑 `check-release --if-released`，而此刻 tag 已经在——它会照查 npm 的 `latest`。0.59.6 就是先把 formula 提交推上去、再本机 `npm publish`，于是那次 CI 红在「npm latest 指到这一版」（run 48673298514；本机随后不带开关跑 `check-release` 已 ALL PASS，重跑失败 job 即绿）。所以发版顺序固定为：**tag → 等 Release 出来 → 本机 `npm publish` 两个包、等两个 `latest` 都读到新版本 → `gen-formula --apply --from-release` → 提交 formula → 推 main → `check-release`（不带开关）ALL PASS**。
+
 两个 npm 包：
 
 - `macro-memory`
