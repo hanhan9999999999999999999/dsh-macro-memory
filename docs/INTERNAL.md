@@ -1,3 +1,14 @@
+## 0.59.6 · 审计扫完不关库：长驻进程里每查一次密钥就漏一个句柄（2026-12-11）
+
+`scope=secret` 的两个域（`secretFindings` 查 `memory.db`、0.59.5 的 `draftSecretFindings` 查 `nebula.db`）都调 `openReadOnly`，**两处都没有 `close()`**。单跑一次探针看不出来：库能读、回执正确、进程退出时句柄被系统收走。可 DSH 是长驻进程——每调一次 `memory_audit scope=secret` 就漏一个句柄，Windows 上这两个库从此改不了名、删不掉，WAL 也回收不了。这个缺陷是 0.59.4、0.59.5 各带进来一处，两版都过了全量判据。
+
+- **为什么探针没抓到**：判据一直在验「读到什么」，没验「读完之后库还是不是自由的」。只读 ≠ 无状态。
+- **处方**：`lib/macro/snapshot.js` 新增 `withReadOnly(file, fn)`——打开后 `try { return { status: 'ok', error: undefined, value: fn(probe.db) } } finally { probe.db.close() }`；打不开时原样交回 `{ status, error, value: undefined }`。`close()` 外再包一层 `try/catch`：关不上也不能改掉这次读数。`audit.js` 的 import 从 `openReadOnly` 换成 `withReadOnly`，两处调用改成「传一个取 rows 的闭包」，`read.status !== 'ok'` 时照旧出 `secret_scan_unavailable`。
+- **为什么不写「记得在每个出口关」**：调用方有早退、抛错、循环里 return 三条路，每条都要记得关一次；`finally` 让「关」只有一处。
+- **判据 `probe-audit` 50→54**：N1 静态——`audit.js` 里 0 处裸 `openReadOnly(`、必有 `withReadOnly(`（防止以后有人又直接开库）；N2 静态——`withReadOnly` 函数体里 `try…finally` 且 `finally` 里 `.close()`（阴性对照：删掉 `finally` 这段正则立刻读不到）；N3/N4 动态——连跑两次 `scope=secret` 后，把 `nebula.db`、`memory.db` 各自改名再改回，成功才算句柄真的释放了。非 Windows 上「打开着的文件也能改名」，这两条在那边恒过，但**照样各记一条**——断言数不随平台变（0.59.2 的教训）。
+- **反向验证**：`.tmp-review/leak-proof.cjs` 复制一份侧车、裸 `new DatabaseSync(file, { readOnly: true })` 读一次后直接改名 → `EBUSY`；`close()` 之后 → 成功。没有这一步，N3/N4 的绿只能证明「现在能改名」，证明不了「这条判据抓得住泄漏」。
+- **教训**：「已经关掉了」和「读到了」是两件事，只读面板也要验句柄生命周期；静态判据（不许裸开）比动态判据（能改名）更早发现回归，两条都要。
+
 ## 0.59.5 · 密钥域补上第二个落点：蓝图草稿（2026-12-11）
 
 0.59.4 把 `memory_audit` 的 `scope=secret` 加上了，但它只看工作区 `.dsh-meow/memory.db`。蓝图草稿是**第二处持久化正文**：`$DSH_HOME/memory-nebula/nebula.db` 的 `blueprint_nodes.title` / `.content`。它绕过了入库检测（写草稿不经过 `memory_remember`），发布那一刻才整段写进记忆库——也就是说，发布之前没有任何一道闸会看它。

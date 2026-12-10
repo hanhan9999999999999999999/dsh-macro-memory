@@ -10,7 +10,7 @@
  *
  * 全部在临时目录里做，不碰真实库。用法：node tools/probe-audit.mjs
  */
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -288,8 +288,10 @@ function cleanState({ hygiene = '记忆体检：共 0 项（只诊断，不动�
 // ── 十、草稿里的密钥（0.59.5）：第二个落点也要盖住 ───────────────────────────
 // 蓝图草稿不在记忆库里（`$DSH_HOME/memory-nebula/nebula.db`），但发布那一刻会写进去；
 // 0.59.4 只扫了 memory.db，这一节钉住「侧车也扫、只扫本工作区、已删不扫、不回显」。
+// wsD 提到块外：第十一节要拿同一个工作区再扫两轮，验证句柄真的关了。
+const wsD = join(tmp, 'ws-draft')
 {
-  const wsD = join(tmp, 'ws-draft')
+  
   mkdirSync(join(wsD, '.dsh-meow'), { recursive: true })
   const execD = { agent: { session: { header: { cwd: wsD } } } }
   const KEY2 = 'ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
@@ -341,6 +343,67 @@ function cleanState({ hygiene = '记忆体检：共 0 项（只诊断，不动�
     drafts.every((x) => x.severity === 'medium') && /发布/.test(String(drafts[0]?.detail)),
     `${drafts[0]?.severity} / ${drafts[0]?.detail}`,
   )
+}
+
+// ── 十一、扫完要关句柄（0.59.6）：句柄留到进程死，Windows 上文件就改不了名 ──────
+// 两个 secret 域都是 openReadOnly 直接开库；漏一次 close 不会当场报错，只会让这个库在
+// 插件整个生命周期里被钉住（改不了名、删不掉、WAL 回收不了）。这一节钉三件事：
+// ① 代码里只许走 withReadOnly（它自带 finally）；② 那条 finally 真的 close；
+// ③ 跑完两次后文件能改名——Windows 是唯一能证明这件事的平台，其它平台这条恒过（条数才不随机器变）。
+{
+  const src = readFileSync(join(root, 'lib/macro/defs/audit.js'), 'utf8')
+  check(
+    'N1 审计不再裸开只读库：一律走 withReadOnly',
+    !/openReadOnly\s*\(/.test(src) && /withReadOnly\s*\(/.test(src),
+    (src.match(/openReadOnly\s*\(/g) || []).length + ' 处裸调用',
+  )
+  const snap = readFileSync(join(root, 'lib/macro/snapshot.js'), 'utf8')
+  const body = snap.slice(snap.indexOf('export function withReadOnly'))
+  check(
+    'N2 withReadOnly 用 finally 关库（不是"记得在每个出口关"）',
+    /try\s*\{[\s\S]*?\}\s*finally\s*\{[\s\S]*?\.close\(\)/.test(body.slice(0, body.indexOf('\n}\n') + 3)),
+    'finally 缺失时这里读不到 close()',
+  )
+
+  const nebFile = join(process.env.DSH_HOME, 'memory-nebula', 'nebula.db')
+  // N3 要一个**真的存在** memory.db 的工作区：草稿那一节（wsD）没有建库。
+  const wsH = join(tmp, 'ws-handle')
+  mkdirSync(join(wsH, '.dsh-meow'), { recursive: true })
+  const wsFile = join(wsH, '.dsh-meow', 'memory.db')
+  const hdb = new (await import('node:sqlite')).DatabaseSync(wsFile)
+  hdb.exec('CREATE TABLE fact (id TEXT PRIMARY KEY, status TEXT, content TEXT)')
+  hdb.prepare('INSERT INTO fact (id, status, content) VALUES (?, ?, ?)').run('facthandle001', 'active', '普通正文')
+  hdb.close()
+
+  const execH = { agent: { session: { header: { cwd: wsH } } } }
+  const run = async () => String(await cleanState().audit.execute({ scope: 'secret' }, execH))
+  await run()
+  await run()
+
+  const renameBack = (file) => {
+    renameSync(file, `${file}.moved`)
+    renameSync(`${file}.moved`, file)
+  }
+  let nebOk = true
+  let memOk = true
+  let why = ''
+  try {
+    renameBack(nebFile)
+  } catch (err) {
+    nebOk = false
+    why += `侧车：${String(err?.message ?? err)}`
+  }
+  try {
+    renameBack(wsFile)
+  } catch (err) {
+    memOk = false
+    why += ` 记忆库：${String(err?.message ?? err)}`
+  }
+  // 非 win32 上「打开着的文件也能改名」，这条判据在那边恒过——但照样跑、照样记一条，
+  // 断言数才不随机器变（0.59.2 的教训）。
+  const platformNote = process.platform === 'win32' ? 'win32 实测' : '非 win32 恒过（POSIX 允许改名）'
+  check('N3 扫两轮后侧车库能改名（句柄已释放）', nebOk, nebOk ? platformNote : why)
+  check('N4 扫两轮后记忆库能改名（句柄已释放）', memOk, memOk ? platformNote : why)
 }
 
 console.log(`\n${pass} pass / ${fail} fail`)

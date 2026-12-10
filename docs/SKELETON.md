@@ -3,7 +3,7 @@
 > 本文件由 `node tools/skeleton.mjs` 从源码扫描生成，**不要手改**。
 > 校验：`node tools/skeleton.mjs --check`（代码与文档不同步时 exit 1）。
 
-- 包名 / 版本：`dsh-macro-memory` @ `0.59.5`
+- 包名 / 版本：`dsh-macro-memory` @ `0.59.6`
 - 入口：`lib/index.js`
 - 规模：lib 82 个 JS 文件 · vendor 52 个 · docs 41 份 · 探针 143 支
 
@@ -23,7 +23,7 @@
 | `lib` | 2 | 284.5 KB |
 | `lib/core` | 15 | 131.3 KB |
 | `lib/dense` | 1 | 5.5 KB |
-| `lib/macro` | 56 | 924.4 KB |
+| `lib/macro` | 56 | 925.5 KB |
 | `lib/mcp` | 2 | 13.1 KB |
 | `lib/rerank` | 4 | 49.5 KB |
 | `lib/ui` | 2 | 26.4 KB |
@@ -89,7 +89,7 @@
 | `lib/macro/shared.js` | 5.2 | `LEVELS:10` `PROJECT_SUBCATEGORIES:15` `TEXT_OUT:21` `safeJson:28` `pick:37` `countParam:59` `neighborSection:88` `neighborGapNote:102` |
 | `lib/macro/shortid.js` | 5.2 | `SHORT_ID_MIN:28` `shortIdsOf:39` `shortenId:85` |
 | `lib/macro/slots.js` | 11.8 | `clausesOf:64` `timeOnlyOf:72` `timeInOf:80` `conclusionOf:86` `slotsOf:100` `SLOT_LABELS:152` `slotsLineOf:160` `saveSlots:187` `deleteSlots:216` `readSlots:232` `slotsNote:271` |
-| `lib/macro/snapshot.js` | 43.5 | `sqliteAvailable:70` `sqliteReason:75` `SNAPSHOT_KEEP:88` `SNAPSHOT_GAP_MS:90` `stampOf:97` `snapshotDir:113` `listSnapshots:121` `pruneSnapshots:148` `takeSnapshot:183` `VERSION_KEEP:259` `versionDir:262` `listVersionArchives:267` `pluginVersion:313` `archiveVersion:328` `humanBytes:391` `restoreHint:407` `SNAPSHOT_LEVELS:443` `openReadOnly:446` `readShape:484` `shapeDiff:513` `pickSnapshot:532` `compareWithLive:561` `pickByStamp:649` `restorePlan:676` `levelTally:755` `compareLines:774` `snapshotScope:817` `humanStamp:826` `readSnapshotPanel:846` `createSnapshotGuard:960` |
+| `lib/macro/snapshot.js` | 44.5 | `sqliteAvailable:70` `sqliteReason:75` `SNAPSHOT_KEEP:88` `SNAPSHOT_GAP_MS:90` `stampOf:97` `snapshotDir:113` `listSnapshots:121` `pruneSnapshots:148` `takeSnapshot:183` `VERSION_KEEP:259` `versionDir:262` `listVersionArchives:267` `pluginVersion:313` `archiveVersion:328` `humanBytes:391` `restoreHint:407` `SNAPSHOT_LEVELS:443` `openReadOnly:446` `withReadOnly:489` `readShape:507` `shapeDiff:536` `pickSnapshot:555` `compareWithLive:584` `pickByStamp:672` `restorePlan:699` `levelTally:778` `compareLines:797` `snapshotScope:840` `humanStamp:849` `readSnapshotPanel:869` `createSnapshotGuard:983` |
 | `lib/macro/spend.js` | 13.9 | `WASTE_MIN_HITS:33` `readSpend:84` `readSpendPanel:159` |
 | `lib/macro/store.js` | 11.8 | `macroHome:30` `dirKeyOf:49` `ledgerPath:60` `pendingPath:65` `neighborSeenPath:79` `neighborSuspectPath:95` `neighborFixesPath:109` `NEIGHBOR_SEEN_MAX_IDS:121` `pruneNeighborSeen:138` `readJsonlDetail:202` `readJsonl:237` `appendJsonlDetail:246` `appendJsonl:257` |
 | `lib/macro/supersede.js` | 18.1 | `SUPERSEDE_ROWS:15` `SUPERSEDE_MAX:16` `SUPERSEDE_SIM:17` `SUPERSEDE_REPEAT:18` `tokensOf:40` `conflictOf:186` `supersedeMode:230` `conflictCandidatesOf:238` `supersedeSuggestNote:279` `supersedeApplyLead:290` `DUP_HEAD:307` `DUP_TITLE:310` `duplicateCandidatesOf:320` `supersedeAdvice:358` |
@@ -114,7 +114,7 @@
 | 工具 | 位置 |
 | --- | --- |
 | `memory_admin` | `lib/macro/defs/admin.js:505` |
-| `memory_audit` | `lib/macro/defs/audit.js:451` |
+| `memory_audit` | `lib/macro/defs/audit.js:455` |
 | `memory_dream` | `lib/macro/defs/dream.js:21` |
 | `memory_link` | `lib/macro/defs/link.js:216` |
 | `memory_project` | `lib/macro/defs/project.js:266` |
@@ -195,14 +195,14 @@
 | `docs/ARCHITECTURE.md` | 25.9 |
 | `docs/BENCH-ZH.md` | 19.8 |
 | `docs/BLUEPRINT.md` | 14.3 |
-| `docs/CHANGELOG.md` | 733.3 |
+| `docs/CHANGELOG.md` | 735.5 |
 | `docs/CLAIMS-MATRIX.md` | 8.1 |
 | `docs/CONTRIBUTING.md` | 7.1 |
 | `docs/DECISIONS.md` | 15.8 |
 | `docs/DEVELOPMENT.md` | 14.0 |
-| `docs/EVAL-CLAIMS.md` | 195.1 |
+| `docs/EVAL-CLAIMS.md` | 195.3 |
 | `docs/GLOSSARY.md` | 14.6 |
-| `docs/INTERNAL.md` | 2025.2 |
+| `docs/INTERNAL.md` | 2027.8 |
 | `docs/INTRO.md` | 9.5 |
 | `docs/MAC.md` | 12.2 |
 | `docs/NEBULA-UI-CONSTRAINTS.md` | 10.9 |

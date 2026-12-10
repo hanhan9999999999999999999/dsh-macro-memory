@@ -3,6 +3,13 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.59.6 修复** · 审计扫完不关库：长驻进程里每查一次密钥就漏一个句柄
+> **一、病：一个只读面板，把两个库钉在了进程生命周期里。** `scope=secret` 的两条扫法（0.59.4 的 `secretFindings` 查 `memory.db`、0.59.5 的 `draftSecretFindings` 查 `nebula.db`）都调 `openReadOnly` 打开库，**两处都没有 `close()`**。单跑一次探针看不出来：库能读、回执正确、进程退出时句柄被系统收走——可 DSH 是长驻进程，每调一次 `memory_audit scope=secret` 就漏一个句柄，Windows 上这两个库从此改不了名、删不掉，WAL 也回收不了。两版都带着这个缺陷过了全量判据。
+> **二、处方：把「关」收进 `finally`。** `lib/macro/snapshot.js` 新增 `withReadOnly(file, fn)`：`openReadOnly` 打开后 `try { return { status: 'ok', value: fn(probe.db) } } finally { probe.db.close() }`；打不开时原样交回 `{ status, error, value: undefined }`（语义与 `openReadOnly` 一致）。`audit.js` 两处调用改成「传一个取 rows 的闭包」。不写「记得在每个出口 close」——调用方有早退、抛错、循环里 return 三条路，`finally` 让「关」只有一处。
+> **三、判据：`probe-audit` 50→54。** N1 静态：`audit.js` 里 0 处裸 `openReadOnly(`、必有 `withReadOnly(`；N2 静态：`withReadOnly` 函数体里 `try…finally` 且 `finally` 里 `.close()`；N3/N4 动态：连跑两次 `scope=secret` 后把 `nebula.db`、`memory.db` 各自改名再改回，成功才算句柄真的释放。非 Windows 上「打开着的文件也能改名」，N3/N4 在那边恒过但照样各记一条，断言数不随平台变。全量断言 7,011→**7,015**。
+> **四、反向验证：判据得先证明自己抓得住。** 复制一份侧车，裸 `new DatabaseSync(file, { readOnly: true })` 读一次直接改名 → `EBUSY`；`close()` 之后 → 成功。没有这一步，N3/N4 的绿只能证明「现在能改名」，证明不了「这条判据抓得住泄漏」。
+> **五、影响面。** 回执、等级、`suggestedTool`、schema 体积一个字没动（描述没改），只改句柄的生命周期；`scope=secret` 之外的域本来就走 `withReadOnly` 之外的路径，未受影响。
+
 > **0.59.5 里程碑** · 密钥域补上第二个落点：蓝图草稿
 > **一、病：审计只盖住了记忆库这一个落点。** 0.59.4 给 `memory_audit` 加了 `scope=secret`，但它扫的是工作区 `.dsh-meow/memory.db`。星图的蓝图草稿存在另一处——`$DSH_HOME/memory-nebula/nebula.db` 的 `blueprint_nodes`（`title` + `content`）——写草稿不经过 `memory_remember`，所以入库检测那一道也拦不到；发布那一刻它才整段写进记忆库。两个落点、一张规则表，原来只管了前一个。
 > **二、处方：同一张表扫第二个库。** `lib/macro/defs/audit.js` 新增 `draftSecretFindings()`：复用 `nebulaDbPath()` 找侧车，`openReadOnly` 只读打开，`SELECT … FROM blueprint_nodes n JOIN blueprints b ON b.id = n.blueprint_id WHERE COALESCE(b.deleted_at,0)=0 AND b.workspace=?`（只认本工作区，别人的草稿不归这次管），`title` 与 `content` 拼起来扫——行号按「标题第 1 行、正文接在后面」算，因为草稿没有单一正文字段。
