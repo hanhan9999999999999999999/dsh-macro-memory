@@ -1,3 +1,15 @@
+## 0.59.5 · 密钥域补上第二个落点：蓝图草稿（2026-12-11）
+
+0.59.4 把 `memory_audit` 的 `scope=secret` 加上了，但它只看工作区 `.dsh-meow/memory.db`。蓝图草稿是**第二处持久化正文**：`$DSH_HOME/memory-nebula/nebula.db` 的 `blueprint_nodes.title` / `.content`。它绕过了入库检测（写草稿不经过 `memory_remember`），发布那一刻才整段写进记忆库——也就是说，发布之前没有任何一道闸会看它。
+
+- **扫哪张表、扫哪些行**：`lib/macro/defs/audit.js` 新增 `draftSecretFindings()`，复用 `portability.js` 的 `nebulaDbPath()` 找侧车（不自己拼 `$DSH_HOME`，否则会撞 `verify.mjs:734` 那条「只有 platform.js 读 DSH_HOME」），`openReadOnly` 只读打开，`SELECT n.id, n.blueprint_id, n.title, n.content, n.memory_id FROM blueprint_nodes n JOIN blueprints b ON b.id = n.blueprint_id WHERE COALESCE(b.deleted_at,0)=0 AND b.workspace=? LIMIT 2000`。`workspace` 精确匹配当前工作区：别人的草稿不归这次审计管；已删草稿不扫——它们不会再发布，报了只是噪声。
+- **行号怎么算**：草稿没有单一正文字段，`title` 与 `content` 用换行拼起来扫，所以「标题第 1 行、正文从第 2 行起」——detail 里的行号按这个口径读。
+- **建议怎么写**：finding 是 `secret_in_draft`（medium，因为还没进记忆库），`memory_*` 工具看不见草稿，所以未采纳（`memory_id` 为空）的节点**不给工具建议**，`verifyBy` 直接写「去星图面板的蓝图编辑页改」；已采纳的指向 `memory_read` 并带那个 id。回执同样只报 id 与命中数，不回显原文。
+- **侧车读不出来**：与记忆库同口径，出 `secret_scan_unavailable`（low），不许用 0 条冒充干净；侧车不存在时静默跳过（新机器还没开过星图是正常态）。
+- **判据**：`tools/probe-audit.mjs` 45→**50**（M1–M5：正文两条 + 标题一条都点名、回执不含原文与前 10 位、已删与别的工作区不报、未采纳不给工具而已采纳指向 `memory_read`、等级 medium 且说明「发布后才进库」）。全量断言 7,006→**7,011**（README 三处、EVAL-CLAIMS 一处、健康基线一行）。
+
+教训：**「已经写进去的那些谁在看」要问两遍。** 同一个数据形态常有第二个落点（草稿/暂存/导入队列），而每一个落点都有自己的写入路径；把检查挂在「写记忆」那条链上，就永远盖不到别的链。判据也一样：只测主库时，探针全绿也不代表这个域真的盖完了。
+
 ## 0.59.4 · 库里的旧密钥有人问了（2026-12-11）
 
 入库检测（`lib/macro/secret.js` → `remember` 里那一步）只在写的那一刻提示一句，正文照原样存——这是对的，记忆的价值就在原话。但 `memory_audit` 原有五个域（budget/links/graph/snapshot）全都只往现在看：0.37 之前写进去的、从别处导入进来的、蓝图发布写进去的密钥，一直在库里躺着，没有任何只读面板会说出来。0.59.4 补第六域：

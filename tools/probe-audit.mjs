@@ -285,5 +285,63 @@ function cleanState({ hygiene = '记忆体检：共 0 项（只诊断，不动�
   check('L7 scope=all 也带密钥域（不再有旧的脏库）', !(jsonOf(all3)?.findings ?? []).some((x) => x.code === 'secret_in_memory'), JSON.stringify(codesOf(all3)))
 }
 
+// ── 十、草稿里的密钥（0.59.5）：第二个落点也要盖住 ───────────────────────────
+// 蓝图草稿不在记忆库里（`$DSH_HOME/memory-nebula/nebula.db`），但发布那一刻会写进去；
+// 0.59.4 只扫了 memory.db，这一节钉住「侧车也扫、只扫本工作区、已删不扫、不回显」。
+{
+  const wsD = join(tmp, 'ws-draft')
+  mkdirSync(join(wsD, '.dsh-meow'), { recursive: true })
+  const execD = { agent: { session: { header: { cwd: wsD } } } }
+  const KEY2 = 'ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
+  const nebDir = join(process.env.DSH_HOME, 'memory-nebula')
+  mkdirSync(nebDir, { recursive: true })
+  const { DatabaseSync } = await import('node:sqlite')
+  const nb = new DatabaseSync(join(nebDir, 'nebula.db'))
+  nb.exec(`CREATE TABLE blueprints (id TEXT PRIMARY KEY, title TEXT, project TEXT, workspace TEXT, status TEXT, deleted_at INTEGER, created_at INTEGER, updated_at INTEGER);
+    CREATE TABLE blueprint_nodes (id TEXT PRIMARY KEY, blueprint_id TEXT, parent_id TEXT, ord INTEGER, title TEXT, content TEXT, level TEXT, importance INTEGER, keywords TEXT, project TEXT, subcategory TEXT, goal TEXT, memory_id TEXT, adopt INTEGER, created_at INTEGER, updated_at INTEGER);`)
+  const insBp = nb.prepare(
+    'INSERT INTO blueprints (id,title,project,workspace,status,deleted_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)',
+  )
+  const insNode = nb.prepare(
+    'INSERT INTO blueprint_nodes (id,blueprint_id,title,content,memory_id) VALUES (?,?,?,?,?)',
+  )
+  insBp.run('bp-live', '草稿甲', '', wsD, 'draft', 0, 1, 1)
+  insNode.run('node-live-1', 'bp-live', '部署笔记', `里面粘了 token：${KEY2}`, '')
+  insBp.run('bp-gone', '已删草稿', '', wsD, 'draft', 17, 1, 1)
+  insNode.run('node-gone-1', 'bp-gone', '删掉的', KEY2, '')
+  insBp.run('bp-other', '别人的草稿', '', join(tmp, 'ws-other'), 'draft', 0, 1, 1)
+  insNode.run('node-other-1', 'bp-other', '别的', KEY2, '')
+  insBp.run('bp-title', '标题藏 key', '', wsD, 'draft', 0, 1, 1)
+  insNode.run('node-title-1', 'bp-title', `key ${KEY2}`, '正文干净', '')
+  insBp.run('bp-adopt', '已采纳', '', wsD, 'draft', 0, 1, 1)
+  insNode.run('node-adopt-1', 'bp-adopt', '采纳后的', `token ${KEY2}`, 'factfromdraft01')
+  nb.close()
+
+  const { audit } = cleanState()
+  const out = String(await audit.execute({ scope: 'secret' }, execD))
+  const f = jsonOf(out)?.findings ?? []
+  const drafts = f.filter((x) => x.code === 'secret_in_draft')
+  const ev = drafts.map((x) => x.evidence)
+  check('M1 草稿里的密钥被点名：正文两条 + 标题一条', drafts.length === 3, JSON.stringify(ev))
+  check('M2 审计不回显草稿里的密钥', !out.includes(KEY2) && !out.includes('ABCDEFGHIJ'), out.split('\n')[0])
+  check(
+    'M3 已删草稿与别的工作区不报',
+    !ev.some((x) => x.includes('node-gone-1') || x.includes('node-other-1')),
+    JSON.stringify(ev),
+  )
+  check(
+    'M4 草稿建议不改正文：未采纳的不给工具、已采纳的指向 memory_read',
+    drafts.find((x) => x.evidence.includes('node-live-1'))?.suggestedTool === '' &&
+      drafts.find((x) => x.evidence.includes('node-adopt-1'))?.suggestedTool === 'memory_read' &&
+      drafts.find((x) => x.evidence.includes('node-adopt-1'))?.suggestedArgs?.id === 'factfromdraft01',
+    JSON.stringify(drafts.map((x) => `${x.evidence} → ${x.suggestedTool ?? '无'}`)),
+  )
+  check(
+    'M5 等级 medium，且说明「发布后才进记忆库」',
+    drafts.every((x) => x.severity === 'medium') && /发布/.test(String(drafts[0]?.detail)),
+    `${drafts[0]?.severity} / ${drafts[0]?.detail}`,
+  )
+}
+
 console.log(`\n${pass} pass / ${fail} fail`)
 if (fail > 0) process.exitCode = 1

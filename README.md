@@ -10,7 +10,7 @@
 
 ![version](https://img.shields.io/npm/v/dsh-macro-memory?color=3BAEF0) ![license](https://img.shields.io/npm/l/dsh-macro-memory?color=2BD9C3) ![node](https://img.shields.io/badge/node-%E2%89%A524-0B1B2B) ![mcp](https://img.shields.io/badge/MCP-2025--06--18-3BAEF0) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2BD9C3)
 
-当前版本 **0.59.4** · 每一版的改动、读数与回滚在 [CHANGELOG](docs/CHANGELOG.md) · 一条命令试：`npx -y dsh-macro-memory mcp`
+当前版本 **0.59.5** · 每一版的改动、读数与回滚在 [CHANGELOG](docs/CHANGELOG.md) · 一条命令试：`npx -y dsh-macro-memory mcp`
 
 ![宏记忆](docs/images/hero.png)
 
@@ -161,7 +161,7 @@ memory_read({ id: '0mww…', neighbors: 6, budget: 1200 })
 
 **`memory_admin`** — 运维面板：`home|stats|hygiene|sources|why|ingest|cost|inject|inject_budget|budget|suspect|snapshot|dream|links|guide`。库位置、星图体检、记忆体检（含「同题旧账」）、来源、成本、注入账、额度、错边、快照与占地、待补连线都在这里；`why` 解释一条记忆从哪来、改过几版、有没有同题冲突。
 
-**`memory_audit`** — 只读审计：`scope=all|budget|links|graph|snapshot|secret`，一次最多报 `limit` 条。它不修任何东西，只把问题列成结构化 findings（`code / severity / evidence / suggestedTool / suggestedArgs / requiresConfirmation / verifyBy`），末尾固定给一段 `{readonly:true, findings:[…]}` 的 JSON；零条也照给。预算 JSON 坏了、注入连续贴顶、待补连线堆积、错边账压着、星图体检非零、该有快照却没有，都会各自变成一条带建议的 finding。`scope=secret` 是唯一往回看的一域：它按入库检测同一张规则表扫**已经写进库里的**正文，把「哪条记忆里躺着密钥」按 id 列出来（只报行号与类别，一个字都不回显），建议先去 `memory_read` 看一眼再决定要不要打码——写入那一刻的提示挡不住早先写进去的那些。执行仍归 `memory_admin` / `memory_link` / `memory_dream`，改完再审计一次即可对账。
+**`memory_audit`** — 只读审计：`scope=all|budget|links|graph|snapshot|secret`，一次最多报 `limit` 条。它不修任何东西，只把问题列成结构化 findings（`code / severity / evidence / suggestedTool / suggestedArgs / requiresConfirmation / verifyBy`），末尾固定给一段 `{readonly:true, findings:[…]}` 的 JSON；零条也照给。预算 JSON 坏了、注入连续贴顶、待补连线堆积、错边账压着、星图体检非零、该有快照却没有，都会各自变成一条带建议的 finding。`scope=secret` 是唯一往回看的一域：它按入库检测同一张规则表扫**已经写进库里的**正文，把「哪条记忆里躺着密钥」按 id 列出来（只报行号与类别，一个字都不回显），建议先去 `memory_read` 看一眼再决定要不要打码——写入那一刻的提示挡不住早先写进去的那些。同一域还看**第二个落点**：星图的蓝图草稿存在 `$DSH_HOME/memory-nebula/nebula.db`，发布那一刻才会写进记忆库，所以草稿里的密钥现在也会被点名（`secret_in_draft`，等级 medium；只扫本工作区、已删草稿不扫；未采纳的节点没有 `memory_read` 可读，建议里直接写「去面板改」）。执行仍归 `memory_admin` / `memory_link` / `memory_dream`，改完再审计一次即可对账。
 
 `action="inject_budget"` 是运行时注入预算的调口：不给 `inject` 只读，给 `{"replay":4800,"reason":"…"}` 就写工作区 `.dsh-meow/inject-budget.json`，下一次构建立即生效，不用重挂 meow；`{"reset":true}` 只删这份文件，不碰库和配置。可调 `initial` / `replay` / `snapshot` / `project` / `written` 五段，子段不能大于 `replay`。`memory_dream` 在存在这份文件时会顺手念最近一次注入水位，但不自动改预算。
 
@@ -285,12 +285,12 @@ npx -y dsh-macro-memory trust "/你的/项目目录"
 | 项 | 数值 | 说明 |
 | --- | --- | --- |
 | 常驻注入 | **1,277 字符** | 模型每轮看到的全部手册（0.2.x 为 4,085 字符） |
-| 工具 schema | **17,712 B** 宿主投影（9 个统一工具）；vendor 的 17 个原工具合计 28,644 B | 宿主投影按 `projectToolSchema` 序列化计字节；vendor 合计是两套原工具的静态 schema 下界（0.2.x 宿主投影为 56,759 B） |
+| 工具 schema | **17,776 B** 宿主投影（9 个统一工具）；vendor 的 17 个原工具合计 28,644 B | 宿主投影按 `projectToolSchema` 序列化计字节；vendor 合计是两套原工具的静态 schema 下界（0.2.x 宿主投影为 56,759 B） |
 | 每轮固定开销 | **约 0.4K token** | 按字符数折算 |
 | 检索延迟 | **2.9 ms**（p50） | 1,200 条库，Windows 11 本机 |
 | 冷启动首问 | **3.2 s** | 真库 2,660 条，含建表 0.4 s |
 | 批量写入 | **29 ms / 2,000 条** | 事务包裹（逐条写入为 64 s） |
-| 自检规模 | **147 支 / 7,006 条断言** | `node tools/check-all.mjs` |
+| 自检规模 | **147 支 / 7,011 条断言** | `node tools/check-all.mjs` |
 
 LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分）：
 
@@ -330,7 +330,7 @@ LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分
 - **隐私**：其他 agent 的 `private` 条目不会进入检索候选池，`memory_read` 也读不到，回执会说明这是他人的 private 记忆；`memory_project` 的项目全景、`memory_admin({action:"why"})` 的来源解释、星图的 `nebula_recall` / `nebula_bridge` / `nebula_inspect` / `nebula_path` / `nebula_stats` / `nebula_hygiene` 走同一道滤——正文、id、种子、邻居、路径标题、枢纽和体检名单都不带出别人的私事；`nebula_link` 也不许替别人改私事连线。CLI/MCP 由 core 在每次调用前算好 `exec.visibility`；DSH 桌面端 0.47.0 起由 `lib/macro/visibility.js` 的 `withVisibility` 包住 9 个统一工具与兼容别名，按 `exec.agent.id` 和当前工作区现算 hidden，写入时把 owner/scope 记进 `mem_owner`；`memory_update` 只改 `last_editor`，不碰边界；合并写入未传 scope 时保留原边界，也不接管原 owner。0.48.0 起 `preStepInject` 的三条注入路径（首轮快照 / 每轮命中 / 压缩重放）与 `memory_admin({action:"dream"})` 的整理账也走同一份 hidden：private 正文、项目名、配对短 id 和分页 / 总数 / 项目分布一起按可见行算。`nebula_stats` 的节点/连接/工作区/会话总数仍是整张图的口径（含 private），回执会写明；`nebula_hygiene` 在有 private 时只按可见名单报数。
 - **出口脱敏**：记忆回执里「确认形态」的密钥（`sk-…` / `AKIA…` / `AIza…` / `ghp_…` / JWT / `Bearer …` / 连接串口令 / 私钥整块，共 14 类）在三档 `redactMode` 下打码，默认 `off`；`mark` 留前三位与 `[redacted:kind:tail4]` 指纹，`mask` 只留标签。只作用于**回执文本**——写库、导出、CLI 走原样，正文里已经落库的密钥它管不到。
 - **入库检测**：`memory_remember` / `memory_update` / `macro-memory import` 三条写路落库时拿同一张 14 类规则表扫一遍，命中就在回执里报「第几行像什么」，**正文一个字不改**（改了就毁了你的原话）；同时在 `.dsh-meow/secret-hits.jsonl` 留一行 `{ts,id,kinds,lines}` 当账，不记正文、不记密钥；没有 `memory.db` 的工作区不新建任何文件。整批导入只给一行汇总（这批几条命中、哪几类），逐条命中仍各记一笔账。`MACRO_SECRET_SCAN=off` 关掉。
-- **自证**：147 支探针、7,006 条可执行断言；每条判据都验证过「能被打红」，断言数下降即判红。
+- **自证**：147 支探针、7,011 条可执行断言；每条判据都验证过「能被打红」，断言数下降即判红。
 
 ## 边界与口径
 
@@ -364,10 +364,10 @@ LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分
 
 | 项 | 当前 |
 | --- | --- |
-| 版本 | 0.59.4 |
-| 自证规模 | **147 支自检 / 7,006 条可执行断言** |
+| 版本 | 0.59.5 |
+| 自证规模 | **147 支自检 / 7,011 条可执行断言** |
 | 手册 | 1,277 字符 |
-| 工具 schema | 9 个统一工具，宿主投影后 17,712 B；vendor 的 17 个原工具合计 28,644 B |
+| 工具 schema | 9 个统一工具，宿主投影后 17,776 B；vendor 的 17 个原工具合计 28,644 B |
 | 检索 | 2.9 ms（p50，1,200 条库） |
 | 排序取页 | 10,000 条 `ORDER BY created_at DESC LIMIT 10`：p95 0.02 ms（建索引前 0.50 ms，`SCAN` + 临时 B 树）；代价是库体积 +44% |
 | 冷启动 | 3.2 s（真库 2,660 条）；建表 0.4 s；落盘索引默认关（`MEOW_INDEX_DISK=on` 开启） |

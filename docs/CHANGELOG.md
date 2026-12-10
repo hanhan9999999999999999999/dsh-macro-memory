@@ -3,6 +3,13 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.59.5 里程碑** · 密钥域补上第二个落点：蓝图草稿
+> **一、病：审计只盖住了记忆库这一个落点。** 0.59.4 给 `memory_audit` 加了 `scope=secret`，但它扫的是工作区 `.dsh-meow/memory.db`。星图的蓝图草稿存在另一处——`$DSH_HOME/memory-nebula/nebula.db` 的 `blueprint_nodes`（`title` + `content`）——写草稿不经过 `memory_remember`，所以入库检测那一道也拦不到；发布那一刻它才整段写进记忆库。两个落点、一张规则表，原来只管了前一个。
+> **二、处方：同一张表扫第二个库。** `lib/macro/defs/audit.js` 新增 `draftSecretFindings()`：复用 `nebulaDbPath()` 找侧车，`openReadOnly` 只读打开，`SELECT … FROM blueprint_nodes n JOIN blueprints b ON b.id = n.blueprint_id WHERE COALESCE(b.deleted_at,0)=0 AND b.workspace=?`（只认本工作区，别人的草稿不归这次管），`title` 与 `content` 拼起来扫——行号按「标题第 1 行、正文接在后面」算，因为草稿没有单一正文字段。
+> **三、判据：`probe-audit` 45→50。** M1–M5 钉住五件事：正文两条 + 标题一条都被点名；回执里既没有密钥原文、也没有它的前 10 位；已删草稿与别的工作区的草稿不报；未采纳的节点不给工具建议（`memory_*` 读不到草稿，建议里直接写「去面板改」），已采纳（`memory_id` 非空）的指向 `memory_read` 并带那个 id；等级 medium，且 detail 明说「发布后就会写进记忆库」。全量断言 7,006→**7,011**。
+> **四、边界：草稿只能人去改。** 审计零写入，这一域也一样：它不删草稿、不改正文、不发布；侧车库读不出来时照旧报 `secret_scan_unavailable`——「0 条」不许冒充「很干净」。已删草稿（`deleted_at<>0`）不扫：它们不会再发布，报了只是噪声。
+> **五、影响面。** 不改任何默认行为（只读面板多盖一个库），不写侧车，不动蓝图发布链路；草稿的增删改仍只在面板里发生。
+
 > **0.59.4 里程碑** · 发布面体检从「人想起来才跑」变成 CI 的一步
 > **一、病十二：唯一能发现发版错位的探针，没有任何东西保证它会跑。** 0.59.3 发完，tag / Release / 四个 npm 之外的东西全绿，`check-release` 却红在 formula 的四个 sha256 还是上一次构建的值——这批事实（tag 指哪、Release 资产全不全、formula 哈希对不对、npm 的 `latest` 走没走）全在仓库之外，本地 `verify` 与 `doctor` 一个都看不见，deep 的 143 支也一个都看不见。它一直是「人记得就跑一次」的脚本，而人是会忘的。
 > **二、处方：把它钉进 ci.yml，并让开发期安静。** deep job 在 checkout（`fetch-depth: 0`，带 tag）之后先跑 `node tools/check-release.mjs --if-released`：`--if-released` 在「本地与远端都没有当前版本的 tag」时打印 `SKIP` 并退 0——版本号往前走了、tag 还没打的开发期不该被判红；而 tag 一旦存在（本地或远端）就逐条照判。这一步带 `GITHUB_TOKEN`，只因为 runner 的出口 IP 是共用的，匿名 60 次/小时的额度很容易被别人用光，带 token 只是把限额换成 5000，判据本身一条没松。
