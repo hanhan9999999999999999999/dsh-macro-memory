@@ -5,7 +5,7 @@
     "zh": "宏记忆 · 插件市场"
   },
   "description": {
-    "en": "Memory plugins for DeepSeek Harness: one unified surface, eight tools, one short standing injection.",
+    "en": "Memory plugins for DeepSeek Harness: one unified surface, nine tools, one short standing injection.",
     "zh": "DeepSeek Harness 的记忆插件索引：一套统一工具面、一段最短常驻注入。"
   },
   "metadata": {
@@ -52,7 +52,7 @@
         "order": "desc"
       }
     },
-    "publishTimestamp": 1796894016
+    "publishTimestamp": 1796899591
   },
   "plugins": [
     {
@@ -95,6 +95,16 @@
         "publishTimestamp": 1796850557
       },
       "versions": [
+        {
+          "version": "0.59.0",
+          "publishTimestamp": 1796899591,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/hanhan9999999999999999999/dsh-macro-memory",
+            "commit": "6fac8788893b52eb4082ebeed756c180bdac2899"
+          },
+          "commit": "6fac8788893b52eb4082ebeed756c180bdac2899"
+        },
         {
           "version": "0.58.0",
           "publishTimestamp": 1796894016,
@@ -1999,15 +2009,15 @@
           }
         }
       ],
-      "version": "0.58.0",
+      "version": "0.59.0",
       "source": {
         "type": "git",
         "url": "https://github.com/hanhan9999999999999999999/dsh-macro-memory",
         "commit": "4f545122f5f48e43401e19f075abf8d99431f17c"
       },
       "publishTimestamp": 1796894016,
-      "commit": "83ccc62e89ad73998c59fbfed6353268c355a98f"
+      "commit": "6fac8788893b52eb4082ebeed756c180bdac2899"
     }
   ],
-  "publishTimestamp": 1796894016
+  "publishTimestamp": 1796899591
 }
