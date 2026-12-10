@@ -185,12 +185,16 @@ function findFreeVars(raw) {
   const bad = []
   const wordRe = (n) => new RegExp('(?<![\\w.$])' + n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b')
   for (const name of rootExports) {
+    // 对象字面量的键名不是「用到了这个变量」：`{ at: NOW }` 里的 at 是属性名，不是自由变量。
+    // 只抹「前面紧挨 `{` 或 `,` 的 name:」——简写属性 `{ at }` 与三元 `cond ? at : x` 不匹配，
+    // 仍然按真使用判（前者确实读了变量，后者那个 at 也不是键）。
+    const bodyNoKeys = bodyCode.replace(new RegExp('([{,]\\s*)' + name + '\\s*:', 'g'), '$1')
     // 自己声明过同名局部（`const at = hay.indexOf(…)`）—— wire-profile 一堆，不算白用。
     const ownDecl = new RegExp('(?:const|let|var|function|class)\\s+' + name + '\\b').test(bodyCode)
     if (imported.has(name)) continue // 本名被直接导入：正常，走人
     const aliasNames = [...aliased.keys()].filter((k) => aliased.get(k) === name)
-    const usedAlias = aliasNames.some((k) => wordRe(k).test(bodyCode))
-    const usedPlain = wordRe(name).test(bodyCode)
+    const usedAlias = aliasNames.some((k) => wordRe(k).test(bodyNoKeys))
+    const usedPlain = wordRe(name).test(bodyNoKeys)
     if (usedAlias && !usedPlain) continue
     if (usedPlain && !ownDecl) bad.push(name)
   }
@@ -217,6 +221,8 @@ ok(findFreeVars("import { root as ROOT } from './_root.mjs'\nconst a = ROOT + '/
 ok(findFreeVars("const at = hay.indexOf(x)\nwhile (at !== -1) at++").length === 0, '对照：自有同名局部变量不误报（wire-profile 的 at）', 'clean')
 ok(findFreeVars("const s = 'root vendorDir at'\nconsole.log(s)").length === 0, '对照：字符串里的名字不误报（doctor 的 what 文案）', 'clean')
 ok(findFreeVars('const s = `x ${root} y`').includes('root'), '对照：模板字面量里的插值按代码算', 'caught')
+ok(findFreeVars("const s = { at: Date.now() }\nconsole.log(s)").length === 0, '对照：对象字面量的键名不误报（probe-project 的 sample.at）', 'clean')
+ok(findFreeVars("const s = { id: 1, at: Date.now() }\nconsole.log(at())").includes('at'), '对照：撇开键名后真的调用了 at 仍算白用', 'caught')
 
 const classify = (name) =>
   orchestrated.has(name) ? 'step' : manual.has(name) ? 'manual' : importedBy.has(name) ? 'import' : 'orphan'

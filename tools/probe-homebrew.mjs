@@ -155,11 +155,14 @@ check(
   before === after ? '字节未变' : '被写了'
 )
 
-// H11 README 里找得到那条命令
+// H11 README 里找得到那条 brew 安装命令
+// 只验 brew 这一条：npx 的包名口径由 probe-core 的 C12 按实体校验（认「会发布的包名集合」，
+// 不认字面），这里再写一份字面判据就会两处宽严不一——2026-12-10 README 把 npx 例子统一成
+// dsh-macro-memory 后，H11 当场变红，而同一时刻 C12 是绿的。检查项只写一份实现。
 const readme = readFileSync(join(root, 'README.md'), 'utf8')
 check(
   'H11 README 里有那条 brew 安装命令',
-  /brew install \S+\/tap\/macro-memory/.test(readme) && /npx -y macro-memory mcp/.test(readme),
+  /brew install \S+\/tap\/macro-memory/.test(readme),
   '用户视角：三条路都写在同一张表里'
 )
 

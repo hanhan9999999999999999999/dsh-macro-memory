@@ -1,19 +1,46 @@
 # 宏记忆 · Macro Memory
 
-**给 agent 用的本地记忆层。**
+**让 agent 不再每次开新会话就失忆。**
 
-一套引擎管住一个 agent 的记忆：9 个工具、常驻注入 1,277 字符、检索 2.9 ms。它记住该记的，也说明为什么记、为什么没记。
+对话一关，上下文清零：昨天定下的发布流程、上周踩过的坑、你说过「别再问第二遍」的偏好，下一轮全要重讲一遍。宏记忆把值得留下的写进本地 SQLite，下一轮按需召回——**9 个工具、常驻注入 1,277 字符、检索 2.9 ms**；每一次「记了没、为什么没记」都留账。
 
-可接 DSH、Codex、Claude Code、Cursor，以及任何支持 MCP 的宿主。同一个宿主下，插件、MCP 与 CLI 读同一份本地 SQLite；DSH 用宿主库，独立 CLI / MCP 用平台数据目录，可用 `MACRO_MEMORY_HOME` 指到同一处。
+可接 DSH、Codex、Claude Code、Cursor 与任何 MCP 宿主。npm 包名 `dsh-macro-memory`（DSH 市场同名），装好后的命令与 Homebrew formula 仍叫 `macro-memory`；插件、MCP 与 CLI 读同一份本地 SQLite，可用 `MACRO_MEMORY_HOME` 指到同一处。
 
-![version](https://img.shields.io/npm/v/macro-memory?color=3BAEF0) ![license](https://img.shields.io/npm/l/macro-memory?color=2BD9C3) ![node](https://img.shields.io/badge/node-%E2%89%A524-0B1B2B) ![mcp](https://img.shields.io/badge/MCP-2025--06--18-3BAEF0) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2BD9C3)
+> **如果它替你省下过一次「再讲一遍」，点个 ⭐ 让下一个人也能找到它。**
 
-当前版本 **0.58.0**。每一版的改动、读数与回滚记在 [CHANGELOG](docs/CHANGELOG.md)。
+![version](https://img.shields.io/npm/v/dsh-macro-memory?color=3BAEF0) ![license](https://img.shields.io/npm/l/dsh-macro-memory?color=2BD9C3) ![node](https://img.shields.io/badge/node-%E2%89%A524-0B1B2B) ![mcp](https://img.shields.io/badge/MCP-2025--06--18-3BAEF0) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2BD9C3)
+
+当前版本 **0.59.0** · 每一版的改动、读数与回滚在 [CHANGELOG](docs/CHANGELOG.md) · 一条命令试：`npx -y dsh-macro-memory mcp`
 
 ![宏记忆](docs/images/hero.png)
 
+## 30 秒看懂
+
+| | 没有记忆层 | 装上之后 |
+| --- | --- | --- |
+| 新会话开场 | 「我们上次说到哪了？」把背景再讲一遍 | 上次的约束、决定、踩过的坑自动召回，直接接着干 |
+| 你说过的偏好 | 每次重新交代 | 写进 `user` 层，跨会话生效，越用越少解释 |
+| 三个月前的决定 | 翻聊天记录 | 一条 `memory_search` 命中，并说明它为什么被选中 |
+| 记岔了 / 记脏了 | 不知道它到底记了什么 | 注入账、落选原因、版本沿革、同题旧账都能查 |
+
+## 和你可能在用的方案差在哪
+
+只写形态差异，各家版本迭代都很快，具体能力以官方文档为准：
+
+| 方案 | 形态 | 数据落在哪 | 要额外跑服务吗 |
+| --- | --- | --- | --- |
+| **宏记忆** | DSH 插件 / MCP 服务器 / CLI，同一份 core | 本地 SQLite，每个工作区一份 | 不要，零必需依赖（语义向量为可选插件） |
+| mem0 | 记忆抽取层 + 向量库，SDK 或云 API | 向量库或云端 | 要 |
+| Letta（MemGPT） | 自带运行时的有状态 agent | agent server 的状态里 | 要 |
+| Zep | 时序知识图谱记忆服务 | 服务端 / Cloud | 要 |
+| Basic Memory | Markdown 笔记 + MCP | 本地 Markdown 文件 | 不要 |
+
+三句实话：它只记 **agent 写下的记忆条目**，不索引你的代码库；它是**单机单写者**，不做多人实时共享；它**不替用户决定什么值得记**——写入仍由 agent 或你发起，它负责约束、合并、检索和解释。
+
 ## 目录
 
+- [30 秒看懂](#30-秒看懂)
+- [和你可能在用的方案差在哪](#和你可能在用的方案差在哪)
 - [60 秒上手](#60-秒上手)
 - [它适合谁](#它适合谁)
 - [它解决的四件事](#它解决的四件事)
@@ -36,12 +63,12 @@
 
 ## 60 秒上手
 
-**DSH 用户**：在市场安装 `macro-memory`（或执行 `npm i dsh-macro-memory`），重启 DSH。无需配置，插件即开始记录、检索和落账。
+**DSH 用户**：在市场安装 `dsh-macro-memory`（或执行 `npm i dsh-macro-memory`），重启 DSH。无需配置，插件即开始记录、检索和落账。
 
 **MCP 宿主**：
 
 ```bash
-npx -y macro-memory mcp
+npx -y dsh-macro-memory mcp
 ```
 
 第一次写入、检索和读取：
@@ -199,9 +226,9 @@ memory_project({ project: 'my-plugins' })
 
 | 接法 | 命令 | 适合 |
 | --- | --- | --- |
-| DSH 插件 | 市场安装 `macro-memory`，重启生效 | DSH 用户，面板与命令齐全 |
-| MCP 服务器 | `npx -y macro-memory mcp` | Codex / Claude Code / Cursor 等支持 MCP 的宿主 |
-| CLI | `npx -y macro-memory search "…"` | 脚本、CI、临时查询 |
+| DSH 插件 | 市场安装 `dsh-macro-memory`，重启生效 | DSH 用户，面板与命令齐全 |
+| MCP 服务器 | `npx -y dsh-macro-memory mcp` | Codex / Claude Code / Cursor 等支持 MCP 的宿主 |
+| CLI | `npx -y dsh-macro-memory search "…"` | 脚本、CI、临时查询 |
 | Homebrew | `brew install hanhan9999999999999999999/tap/macro-memory` | macOS / Linux，不希望记忆层依赖 Node |
 | 单文件二进制 | 从 [Releases](https://github.com/hanhan9999999999999999999/dsh-macro-memory/releases) 下载 `macro-memory-<平台>` | 无 Node、无网络的机器 |
 
@@ -230,12 +257,12 @@ CLI 的 `search` 与 `memory_search` 同参：支持 `--mode`、`--id`、`--proj
 信任目录两边共用一份名单，任一侧信任过，另一侧立即认可：
 
 ```bash
-npx -y macro-memory trust "/你的/项目目录"
+npx -y dsh-macro-memory trust "/你的/项目目录"
 ```
 
 ## 安装
 
-1. 在 DSH 市场安装 `macro-memory`（或 `npm i dsh-macro-memory`），重启 DSH 生效。
+1. 在 DSH 市场安装 `dsh-macro-memory`（或 `npm i dsh-macro-memory`），重启 DSH 生效。
 2. 无需配置：默认即会记录、检索、落账。
 3. 如需调整注入量，可分别设置每轮总额、单条上限与会话预算。
 
@@ -337,7 +364,7 @@ LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分
 
 | 项 | 当前 |
 | --- | --- |
-| 版本 | 0.58.0 |
+| 版本 | 0.59.0 |
 | 自证规模 | **147 支自检 / 6,948 条可执行断言** |
 | 手册 | 1,277 字符 |
 | 工具 schema | 9 个统一工具，宿主投影后 17,675 B；vendor 的 17 个原工具合计 28,644 B |

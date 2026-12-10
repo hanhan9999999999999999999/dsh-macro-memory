@@ -274,5 +274,42 @@ const small = await run(LONG, { budget: 400 })
 ok(small.startsWith('【项目画像：探针项目】') && small.includes('明细被预算收掉'), 'P22 小预算保留画像并明说明细被收掉')
 ok(small.length <= 400, 'P22 小预算不超上限', `${small.length} 字`)
 
+// P23 写入口的提示不能只说「名字像」：要附一条正文例句 + 库锚点，读者才判断得了是不是同一个项目。
+const dbFile = Meow.memoryDbPath(WS, DIR)
+ok(aliasWrite.includes('例：'), 'P23 写入侧近义提示附一条正文例句', aliasWrite.split('\n').slice(-2).join(' | ').slice(0, 160))
+ok(aliasWrite.includes(`库：${dbFile}`), 'P23 写入侧提示带库锚点（名字只在这个工作区有效）')
+ok(!exactWrite.includes('例：'), 'P23 精确项目名既不提示也不塞例句')
+
+// P24 索引：撞车的近义名才附例句，不撞车不添噪音；锚点可关。
+ok(star.includes(`库：${dbFile}`), 'P24 项目索引头带库锚点')
+const soloIndex = [{
+  name: '独名项目',
+  count: 2,
+  active: 2,
+  stale: 0,
+  other: 0,
+  levels: ['fact'],
+  lastAt: NOW,
+  sample: { id: '0msample01', level: 'fact', text: '独名项目的首句。', at: NOW },
+}]
+const soloText = Projects.projectIndexText(soloIndex, { anchor: '' })
+ok(!soloText.includes('例：') && !soloText.includes('库：'), 'P24 没有近义名冲突时不塞例句、无锚点不写库行', soloText)
+const twinText = Projects.projectIndexText(
+  [
+    { ...soloIndex[0], name: '宏记忆' },
+    { ...soloIndex[0], name: 'dsh-macro-memory', sample: { id: '0msample02', level: 'fact', text: '英文名的首句。', at: NOW } },
+  ],
+  {},
+)
+ok(twinText.includes('例：') && twinText.includes('近义名'), 'P24 归一化撞车的两个名字都附例句并说明没有合并', twinText.split('\n').slice(-1)[0])
+
+// P25 读侧零命中：候选要能自证，也要说清「名字像不等于内容对上」。
+ok(hint.includes('例：'), 'P25 零命中候选附例句')
+ok(hint.includes('只是名字接近'), 'P25 零命中候选明说名字像不代表内容对得上')
+ok(hint.includes(`库：${dbFile}`), 'P25 零命中提示带库锚点')
+
+// P26 画像第一行之后就是库锚点：这个项目名属于哪个库，一眼可见。
+ok(profile.startsWith(`【项目画像：探针项目】\n库：${dbFile}`), 'P26 画像紧跟标题给出库锚点', profile.split('\n').slice(0, 2).join(' | '))
+
 console.log(failures === 0 ? 'ALL PASS' : `FAILURES: ${failures}`)
 if (failures !== 0) process.exitCode = 1

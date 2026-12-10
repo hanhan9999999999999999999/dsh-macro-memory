@@ -23,7 +23,7 @@
 | `lib` | 2 | 284.6 KB |
 | `lib/core` | 15 | 130.0 KB |
 | `lib/dense` | 1 | 5.5 KB |
-| `lib/macro` | 56 | 907.5 KB |
+| `lib/macro` | 56 | 912.5 KB |
 | `lib/mcp` | 2 | 13.1 KB |
 | `lib/rerank` | 4 | 49.5 KB |
 | `lib/ui` | 2 | 26.4 KB |
@@ -77,8 +77,8 @@
 | `lib/macro/platform.js` | 8.6 | `PLATFORMS:27` `currentPlatform:35` `pathFor:44` `isWindows:48` `isMac:53` `isLinux:58` `currentArch:63` `udsMaxPathBytes:71` `normalizePathNFC:80` `browserOpenSpec:88` `macGuiPath:99` `platformName:124` `SAMPLE_HOME:135` `homeFor:145` `defaultDshHome:158` `resolveMacroHome:169` `resolveMemoryHome:181` `HOME_HINT:186` `hostFacts:192` |
 | `lib/macro/portability.js` | 28.4 | `LEVELS:32` `portableDbPath:79` `nebulaDbPath:90` `collectEntries:99` `normalizeEntry:126` `readLinkRows:153` `parseNodeId:188` `workspaceKeyOf:198` `attachLinks:232` `entryToLine:256` `toJsonl:266` `humanTime:273` `toMarkdown:284` `cardIinOk:341` `luhnOk:356` `cnIdOk:374` `scanSensitive:399` `sensitiveReport:429` `importStamp:443` `parseJsonl:451` `importJsonl:547` `restoreLinks:651` `exportMemories:700` `writeExportFile:728` `readImportFile:739` |
 | `lib/macro/precomputed.js` | 9.5 | `precomputedMode:33` `precomputedFile:38` `precomputedKey:82` `precomputedWatermark:114` `precomputedValid:128` `precomputedLookup:157` `precomputedBump:175` `precomputedStore:201` `PRECOMPUTED_HIT_THRESHOLD:244` `PRECOMPUTED_WINDOW_MS:245` |
-| `lib/macro/projectprofile.js` | 9.6 | `PROFILE_MAX_CHARS:16` `PROFILE_GROUP_ORDER:19` `profileHead:42` `versionsIn:86` `releaseVersions:103` `buildProjectProfile:134` |
-| `lib/macro/projects.js` | 13.5 | `PROJECT_INDEX_LEVELS:22` `PROJECT_INDEX_LIMIT:25` `splitProjectNames:28` `canonicalProjectName:70` `projectIndex:85` `suggestProjects:162` `projectIndexText:186` `projectAliasNote:225` `projectSuggestionText:252` `projectSearchMissText:275` |
+| `lib/macro/projectprofile.js` | 9.9 | `PROFILE_MAX_CHARS:16` `PROFILE_GROUP_ORDER:19` `profileHead:42` `versionsIn:86` `releaseVersions:103` `buildProjectProfile:134` |
+| `lib/macro/projects.js` | 17.5 | `PROJECT_INDEX_LEVELS:22` `PROJECT_INDEX_LIMIT:25` `splitProjectNames:28` `projectAnchor:77` `projectAnchorLine:88` `canonicalProjectName:120` `projectIndex:135` `suggestProjects:219` `projectIndexText:243` `projectAliasNote:295` `projectSuggestionText:324` `projectSearchMissText:349` |
 | `lib/macro/prompt.js` | 8.7 | `GUIDE_NAME:9` `GUIDE_ORDER:10` `GUIDE_MAX_CHARS:20` `GUIDE_MIN_HEADROOM:22` `GUIDE_TAIL_MARK:24` `GUIDE_TEXT:26` `NAV_TEXT:47` `guideBudget:73` `clampGuide:104` `buildFullGuide:121` |
 | `lib/macro/provenance.js` | 6.8 | `provenanceOf:59` `provenanceNote:116` |
 | `lib/macro/reclaim.js` | 11.5 | `SESSIONS_DIR:25` `SESSIONS_ARCHIVE_DIR:27` `SESSIONS_KEEP_DAYS:29` `SESSIONS_MAX_FILES:31` `SESSIONS_PROTECT_MS:33` `sessionsRoot:42` `stampText:50` `sessionsArchiveRoot:62` `planSessionPrune:88` `applySessionPrune:168` `reclaimText:233` |
@@ -120,7 +120,7 @@
 | `memory_project` | `lib/macro/defs/project.js:260` |
 | `memory_read` | `lib/macro/defs/read.js:42` |
 | `memory_remember` | `lib/macro/defs/remember.js:388` |
-| `memory_search` | `lib/macro/defs/search.js:1251` |
+| `memory_search` | `lib/macro/defs/search.js:1253` |
 | `memory_update` | `lib/macro/defs/update.js:52` |
 
 ## 5. HTTP 路由面

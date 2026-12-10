@@ -703,7 +703,7 @@ function stripQuestionFrame(text) {
     probe: 'tools/probe-expiry.mjs',
     // 过滤后 0 条只解释「这是硬过滤」，不告诉用户库里真正叫什么——用户还是只能自己猜。
     why: '项目零命中不再列真实项目名（候选提示被静默删掉）',
-    find: "  return projectSearchMissText(project, projectIndex({ workspace, dir, hidden }), 5)",
+    find: "  return projectSearchMissText(project, projectIndex({ workspace, dir, hidden }), 5, {\n    anchor: projectAnchor({ workspace, dir }),\n  })",
     repl: "  return ''",
   },
   {

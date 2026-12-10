@@ -20431,3 +20431,19 @@ Task 15 的全量回归还要求 `check-all` 的 STEPS 同时登记这三支；`
 实现落在 `lib/macro/defs/audit.js`，注册在 `lib/macro/tools.js` 末尾；`lib/macro/defs/admin.js` 的 `inject` 预算字段与审计的 `limit` 都去掉了宿主不支持的 `minimum/maximum`，范围改写在 description，运行时仍由 `setInjectionBudget` 夹取。常驻手册 `lib/macro/prompt.js` 改成 9 个 `memory_*`、1,277 字符，余量 123；宿主投影后的工具 schema 合计 17,477 B，vendor 17 个原工具仍是 28,644 B。
 
 判据：`tools/probe-audit.mjs` **38/38**（工具面/schema、干净状态零 findings、预算坏 JSON 与贴顶、待补队列、错边账、星图非零/空图、快照缺失/存在、scope/limit、无工作区；全部临时目录，不碰真实库）；`tools/probe-host.mjs` 29/29；`tools/probe-words.mjs` ALL PASS；`tools/param-audit.mjs` 15/15；`tools/coverage-audit.mjs` 7/7；`verify.mjs` ALL PASS（MT068 6,862 / 6,862）。全量 `check-all` 143 支 / 6,862 条断言。
+
+## 0.59.0 · 项目名提示有了证据与锚点（2026-12-10）
+
+这一版只动「项目名」这条线，不动检索、不动打分、不动七层表。起因是两个真症状：同一个项目在不同工作区里叫了不同的名字，以及名字相近的项目在提示里被说成「归一化后同名」，而调用方没有任何办法核对这句话——提示只报「像」，不给证据，也不说这个判断是在哪个库上做的。
+
+**一、名字要带一句正文。** `projectIndex()` 给每个项目名留一条样本：active 优先、同状态取最新，只摘正文首句（压平换行，≤42 字）。`memory_project` 的索引、`project=` 零命中、写入侧近义名提示都改成「名字 + 条数 + 例：<首句> [<id 前 8 位>]」。例句只加在**归一化后真的撞车**的那几行（`canonicalProjectName` 计数），名字不撞时不塞——提示一旦变成每次都念一遍，下一次就没人读了。
+
+**二、名字要带落点。** 上述四处回执与项目画像第一行都写 `库：<工作区>/.dsh-meow/memory.db`，并直说「项目名只在这个工作区的库里有效；别处同名不代表同一条记忆」。全机 48 个 `memory.db`，同名不同库是常态；不写落点，读者无法判断自己看到的是不是同一批记忆。
+
+**三、空画像给写法。** 没记 overview 时不再只说「画像是空的」，而是说清该补什么：写清仓库路径与入口文档，别的会话才认得它。
+
+**四、README 首屏重写。** 钩子换成「让 agent 不再每次开新会话就失忆」，加 30 秒对照表与「和你可能在用的方案差在哪」（宏记忆 / mem0 / Letta / Zep / Basic Memory × 形态 / 数据落点 / 要不要额外服务），并写明三条边界：项目名不自动合并、语义向量是可选插件、不替人改记忆。包名口径统一到 npm `dsh-macro-memory`（命令与 Homebrew 仍叫 `macro-memory`）。常驻注入 1,277 字符、9 个工具，`package.json` 与 hero 图同步改正。
+
+**五、判据。** `tools/probe-project.mjs` 新增 P23–P26：写入侧含例句与锚点、索引只在撞车时附例（另造一个不撞车的名字做阴性对照）、零命中带证据、画像首行锚点。三条都做过定向变异证红（把 `sampleText` / `projectAnchorLine` 改成返回空串、只改画像那一行），确认判据不是恒绿。`tools/probe-tools.mjs` 的自由变量探测器补一条：对象字面量的键名不算「用到变量」（`{ at: NOW }` 里的 `at` 是属性名），并加两条对照——键名不误报、撇开键名后真调用仍被抓。`tools/mutate-probe.mjs` 的 M64 靶点随 `projectSearchMissText` 新签名更新。
+
+**六、影响面。** `memory_project` 输出多两行（锚点、例句），按整段文本逐字解析的调用方需放宽；运行中的 DSH 仍是旧代码，重启宿主后新文案才生效。
