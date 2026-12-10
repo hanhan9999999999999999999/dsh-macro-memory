@@ -22,6 +22,10 @@
  *   C18 重跑必须留名：输出点名第一次的码，第二次的日志单独一份
  *   C19 探针 import 的每个 tools/*.mjs 都在 git 索引里（本地有、CI 上没有的那类红）
  *   C19b 阴性对照：清单里少一个文件必须被点名（判据不许恒绿）
+ *   C20 三支可移植判据与全量 job 必须真的在 ci.yml 里
+ *   C20b 阴性对照：改名一支必须被点名
+ *   C21 deep 的结局写成匿名可读的 commit status（--json → deep-status），退出码不被吞
+ *   C21b 阴性对照：删掉写 status 那一步必须被点名
  *
  * 诚实说明：这一支是**静态判据**——它证「文件里该有的都在」，证不了「GitHub 上跑得过」。
  * 第一次 push 之后的真实运行记录才算数（与 build-sea 那次同样的教训：静态判据证材料对）。
@@ -316,6 +320,43 @@ check(
   cutMissing.includes(CI_REQUIRED[0][1]) && cutMissing.length === 1,
   cutMissing.length === 1 ? `点名了「${cutMissing[0]}」（判据不是恒绿）` : `没收住：${JSON.stringify(cutMissing)}`,
 )
+
+// C21 失败清单必须能被「不在登录态的人」读到
+//
+// 来路：公开仓库的 Actions 日志同样要凭据才读得到（`/actions/jobs/<id>/logs` 匿名 403），
+// 于是「deep 红了」在仓库外只有一个红叉：哪一支红的、红在哪一句，全得登录去看。
+// Linux 上的失败只有 CI 能复现（本机没 WSL、没 Docker），看不到细节就只能一轮一轮瞎猜——
+// 每一轮八分钟。处方是让 job 自己把结局写成 commit status（匿名可读、140 字一条）。
+// 这一条钉住两件事：deep 得产出结构化汇总（`--json`），且必须交给 deep-status 去写；
+// 另外退出码要留住，否则「红了也没红」，`needs` 就成了摆设。
+const deepBlock = (text) => text.match(/\n {2}deep:\n([\s\S]*?)(?=\n {2}[A-Za-z0-9_-]+:\n|$)/)?.[1] ?? ''
+const statusSrc = existsSync(join(root, 'tools', 'deep-status.mjs')) ? readFileSync(join(root, 'tools', 'deep-status.mjs'), 'utf8') : ''
+const c21Missing = (text) => {
+  const d = deepBlock(text)
+  return [
+    ['deep 产出结构化汇总', /node tools\/check-all\.mjs --json > deep\.json/.test(d)],
+    ['退出码留住（红了 job 就得红）', /exit "\$code"/.test(d)],
+    ['结局交给 deep-status 写', /node tools\/deep-status\.mjs deep\.json/.test(d)],
+    ['工具真的会写 status（POST /statuses/<sha>）', /\/statuses\/\$\{sha\}/.test(statusSrc)],
+    ['绿也留痕（deep-ok），不是只在红的时候说话', statusSrc.includes("context: 'deep-ok'") && /state: 'success'/.test(statusSrc)],
+    ['红的时候带第一条 FAIL 原文', statusSrc.includes('s.firstFail') && statusSrc.includes('DESC_LIMIT')],
+  ]
+    .filter(([, ok]) => !ok)
+    .map(([label]) => label)
+}
+const c21Bad = c21Missing(ci)
+check(
+  'C21 deep 的结局写成匿名可读的 commit status，且退出码不被吞',
+  c21Bad.length === 0,
+  c21Bad.length ? `缺：${c21Bad.join(' · ')}` : '6 条接线到位',
+)
+const cut21 = c21Missing(ci.replace(/node tools\/deep-status\.mjs deep\.json/, 'true'))
+check(
+  'C21b 阴性对照：删掉写 status 那一步必须被点名',
+  c21Bad.length === 0 && cut21.length === 1 && cut21[0] === '结局交给 deep-status 写',
+  cut21.length === 1 ? `点名了「${cut21[0]}」（判据不是恒绿）` : `没收住：${JSON.stringify(cut21)}`,
+)
+
 
 console.log('')
 if (fail === 0) {

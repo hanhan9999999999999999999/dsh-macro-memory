@@ -20491,3 +20491,8 @@ Task 15 的全量回归还要求 `check-all` 的 STEPS 同时登记这三支；`
 **七、deep 首跑真的红了：两支判据要宿主（补记，同一天）。** 矩阵三个平台全绿，只有 `deep` 红。日志读不到（公开仓库的 job 日志同样要凭据，`/actions/jobs/<id>/logs` 回 403），所以定位靠复现：把 `DSH_HOME` 指到一个空目录再跑全量，**只有两支红**——`tools/probe-load.mjs`（要 `profiles/desktop/package.json` 才问得了 DSH 自己的加载器，读不到直接抛 ENOENT）与 `tools/doctor.mjs`（要按字节比「源码树 ↔ 装好的 profile 树」，两棵都不在就抛栈）。它们量的不是代码，是**这一台机器的装配**；干净 runner 上必然红。
 
 处方是给账本加第三种结局：一支**退 0 + 打印一行 `SKIP  <差什么>` + 一行 `FAIL` 都没有**，即算「跳过」。不判红（一条永远红的判据不是信号，是噪声，久了所有人都会学会忽略红）、不判绿（假装查过比不查更坏）、条数不进基线比对（0 条会被读成「断言数回退」）、不进收敛轮，但行首打 `–`、汇总单独点名「N 支跳过（这一台缺宿主；共 M 支）」，并印一句「跳过既不是通过也不是失败」。两支的出口都排在第一条 `PASS` 之前（跳过的那一趟该是 0 条，不是「来了两条又走了」）。`probe-load` 只把「文件不在」当跳过，清单在但读不出来（坏 JSON / 坏补丁）仍是 `FAIL`；`doctor --strict` 下跳过仍算没过（退 2）。判据落在 `probe-count-account` C7a–C7o：三条同时成立（不许拿 SKIP 盖住 FAIL）、四处过滤都排除跳过的支、真跑一遍空 `DSH_HOME` 必须退 0 且两支都是 `–`、有宿主的机器上一支都不许跳。
+
+
+**八、第二轮才看清的那件事：看不见的失败不算数。** SKIP 上线后 deep 仍然红，红在五支别的地方（`probe-fusion` / `probe-graph` / `probe-breadcrumb` / `probe-delete` / `probe-evidence`），而这一轮不可能在本机复现：这台机器没有 WSL 发行版、没有 Docker，Linux 的路径/行尾/权限差异只能靠 CI。按说这时候该去看日志，可公开仓库的 Actions 日志同样要凭据（`/actions/jobs/<id>/logs` 匿名 403）——「deep 红了」在仓库外只剩一个红叉。八分钟一轮、每轮靠猜，这不是在修东西，是在掷骰子。
+
+处方是给失败修一条匿名出口：`tools/check-all.mjs --json` 的每一支多带 `firstFail`（第一条 FAIL 原文）与 `failCount`；新增 `tools/deep-status.mjs` 读这份汇总，把「哪一支 + exit 码 + 第一条 FAIL」写成 commit status（140 字一条、最多 12 条；全绿时写 `deep-ok`，因为「没写 status」和「全绿」必须分得开）。deep job 改成 `--json > deep.json`、进度另走 `deep.log`，并且退出码必须留住——原来那版用 `|| true` 配 `if: failure()`，红了也不红，发版前那条 `needs` 等于摆设。判据在 `probe-ci` 的 C21/C21b：六条接线逐条在位，删掉写 status 那一步必须被点名。

@@ -147,24 +147,22 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          node tools/check-all.mjs 2>&1 | tee deep.log
+          # 进度进 deep.log（人看），汇总进 deep.json（机器看：每支的 ok / exit / firstFail）。
+          # 退出码要留住：这一支红了，job 就得红，否则「全绿才发版」的 needs 成了摆设。
+          code=0
+          node tools/check-all.mjs --json > deep.json 2> >(tee deep.log >&2) || code=$?
+          test -s deep.json || echo '{}' > deep.json
+          exit "$code"
 
       # 日志本身要凭据才读得到（公开仓库的 /actions/jobs/<id>/logs 也是 403），
-      # 所以红了就把失败清单写成 commit status——那是匿名可读的，能直接看到是哪几支。
-      - name: 失败清单写成 commit status（不认识日志也要能读）
-        if: failure()
+      # 所以把「哪几支红了、红在哪一句」写成 commit status——那是匿名可读的。
+      # 工具在 tools/deep-status.mjs，判据在 tools/probe-ci.mjs 的 C21。
+      - name: 结局写成 commit status（不认识日志也要能读）
+        if: always()
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          mapfile -t bad < <(grep -aE '^  ✗ ' deep.log | sed -E 's/（exit=[0-9]+）//' | tr -d ' ')
-          if [ "${#bad[@]}" -eq 0 ]; then bad=('全量判据失败但日志里没有 ✗ 行'); fi
-          for i in "${!bad[@]}"; do
-            [ "$i" -ge 5 ] && break
-            gh api "repos/${{ github.repository }}/statuses/${{ github.sha }}" \
-              -f state=failure -f context="deep-fail-$((i+1))" \
-              -f description="${bad[$i]:0:139}" > /dev/null || true
-          done
+        run: node tools/deep-status.mjs deep.json
 
       - name: 失败时把日志带走
         if: failure()
@@ -172,6 +170,7 @@ jobs:
         with:
           name: logs-deep
           path: |
+            deep.json
             **/*.log
             tools/baselines.json
           if-no-files-found: ignore

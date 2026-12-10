@@ -595,6 +595,9 @@ if (json) {
           baseline: r.base ?? null,
           retried: r.retried ?? false,
           firstCode: r.firstCode ?? null,
+          // 红的那一支到底红了哪一句：CI 上日志要凭据才读得到，只有这条能匿名带出来
+          firstFail: (r.output.match(/^FAIL\b.*$/m) ?? [''])[0].replace(/^FAIL\s*/, '') || null,
+          failCount: (r.output.match(/^FAIL\b/gm) ?? []).length,
         })),
 
       },
