@@ -92,7 +92,7 @@ const STEPS = [
   ['tools/probe-project.mjs', '项目全景预算账：短回执原样 / 超上限给目录 / budget=0 全量 / group·limit 出口 / 空回答不压'],
   ['tools/probe-doc.mjs', '长文文档账：docId/docTitle 写得进、同篇合并与只给标题的提醒、docScope 按 id/标题取整篇且不被 k/min_rel/band_keep/dedupe 裁剪、无 query 按写入时间、插件层透传、项目 group:"docs" 视图、老库自动补列'],
   ['tools/probe-words.mjs', '口径总账：手册、schema、常量、对外文案说的是不是同一件事'],
-  ['tools/probe-audit.mjs', '第九工具 memory_audit：只读诊断预算/连线/星图/快照，findings 带 suggestedTool/suggestedArgs，零写入'],
+  ['tools/probe-audit.mjs', '第九工具 memory_audit：只读诊断预算/连线/星图/快照/已入库密钥，findings 带 suggestedTool/suggestedArgs，零写入'],
   ['tools/probe-recall.mjs', '召回校准：相关度优先、重要度进分数、死条目/层过滤/长句召回'],
   ['tools/probe-merge.mjs', '合并账本：关键词并集、归属不搬、变短默认不换、overwrite 才换'],
   ['tools/probe-dup.mjs', '跨层重复：写时点名另一层、检索折叠逐字级重复、dedupe:false 看全量'],

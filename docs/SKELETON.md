@@ -23,7 +23,7 @@
 | `lib` | 2 | 284.5 KB |
 | `lib/core` | 15 | 131.3 KB |
 | `lib/dense` | 1 | 5.5 KB |
-| `lib/macro` | 56 | 916.8 KB |
+| `lib/macro` | 56 | 920.7 KB |
 | `lib/mcp` | 2 | 13.1 KB |
 | `lib/rerank` | 4 | 49.5 KB |
 | `lib/ui` | 2 | 26.4 KB |
@@ -85,7 +85,7 @@
 | `lib/macro/redact.js` | 7.6 | `REDACT_MODES:17` `REDACT_TOOLS:23` `REDACT_RULE_COUNT:65` `scanSecrets:78` `redactText:110` `maybeRedact:147` |
 | `lib/macro/render.js` | 1.1 | `errText:9` `renderToolText:15` |
 | `lib/macro/revisions.js` | 11.9 | `currentRow:60` `applyPatches:98` `appendTo:123` `shrinkGuard:135` `REWRITE_MIN:154` `rewriteGuard:156` `saveRevision:169` `revisionCount:198` `listRevisions:210` `revisionContent:231` `revisionNote:247` |
-| `lib/macro/secret.js` | 5.2 | `recordSecretHits:52` `secretNote:77` `importSecretNote:100` |
+| `lib/macro/secret.js` | 5.5 | `secretKindLabel:44` `recordSecretHits:60` `secretNote:85` `importSecretNote:108` |
 | `lib/macro/shared.js` | 5.2 | `LEVELS:10` `PROJECT_SUBCATEGORIES:15` `TEXT_OUT:21` `safeJson:28` `pick:37` `countParam:59` `neighborSection:88` `neighborGapNote:102` |
 | `lib/macro/shortid.js` | 5.2 | `SHORT_ID_MIN:28` `shortIdsOf:39` `shortenId:85` |
 | `lib/macro/slots.js` | 11.8 | `clausesOf:64` `timeOnlyOf:72` `timeInOf:80` `conclusionOf:86` `slotsOf:100` `SLOT_LABELS:152` `slotsLineOf:160` `saveSlots:187` `deleteSlots:216` `readSlots:232` `slotsNote:271` |
@@ -114,7 +114,7 @@
 | 工具 | 位置 |
 | --- | --- |
 | `memory_admin` | `lib/macro/defs/admin.js:505` |
-| `memory_audit` | `lib/macro/defs/audit.js:297` |
+| `memory_audit` | `lib/macro/defs/audit.js:373` |
 | `memory_dream` | `lib/macro/defs/dream.js:21` |
 | `memory_link` | `lib/macro/defs/link.js:216` |
 | `memory_project` | `lib/macro/defs/project.js:266` |
@@ -195,12 +195,12 @@
 | `docs/ARCHITECTURE.md` | 25.9 |
 | `docs/BENCH-ZH.md` | 19.8 |
 | `docs/BLUEPRINT.md` | 14.3 |
-| `docs/CHANGELOG.md` | 728.7 |
+| `docs/CHANGELOG.md` | 729.7 |
 | `docs/CLAIMS-MATRIX.md` | 8.1 |
 | `docs/CONTRIBUTING.md` | 7.1 |
 | `docs/DECISIONS.md` | 15.8 |
 | `docs/DEVELOPMENT.md` | 14.0 |
-| `docs/EVAL-CLAIMS.md` | 194.4 |
+| `docs/EVAL-CLAIMS.md` | 194.5 |
 | `docs/GLOSSARY.md` | 14.6 |
 | `docs/INTERNAL.md` | 2019.4 |
 | `docs/INTRO.md` | 9.5 |

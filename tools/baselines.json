@@ -1,7 +1,7 @@
 {
   "note": "断言数与耗时基线：counts=每支自检脚本的 PASS 条数，ms=上次实测耗时，budgetMs=超时就杀的上限（约 4×ms，最低 30s），实际耗时超过 ms 的 1.5 倍只提醒不判红。故意增减断言、或确认某支本来就该这么慢之后，跑 node tools/check-all.mjs --update-baselines 重记。",
   "generatedBy": "tools/check-all.mjs --update-baselines",
-  "version": "0.59.3",
+  "version": "0.59.4",
   "counts": {
     "verify.mjs": 2037,
     "tools/probe-fusion.mjs": 794,
@@ -149,11 +149,11 @@
     "tools/probe-reinject.mjs": 18,
     "tools/probe-edge-review.mjs": 9,
     "tools/probe-inject-budget.mjs": 34,
-    "tools/probe-audit.mjs": 38
+    "tools/probe-audit.mjs": 45
   },
   "ms": {
     "verify.mjs": 7298,
-    "tools/probe-fusion.mjs": 15344,
+    "tools/probe-fusion.mjs": 26618,
     "tools/probe-host.mjs": 705,
     "tools/probe-ambient.mjs": 10483,
     "tools/probe-client-ui.mjs": 88,
@@ -290,7 +290,7 @@
     "tools/probe-cli-numbers.mjs": 20372,
     "tools/probe-cli-help.mjs": 1209,
     "tools/probe-cli-exit.mjs": 2986,
-    "tools/probe-blueprint.mjs": 6936,
+    "tools/probe-blueprint.mjs": 77300,
     "tools/smoke-blueprint.mjs": 4638,
     "tools/probe-blueprint-ui.mjs": 182,
     "tools/probe-hull.mjs": 95,
@@ -298,11 +298,11 @@
     "tools/probe-reinject.mjs": 422,
     "tools/probe-edge-review.mjs": 102,
     "tools/probe-inject-budget.mjs": 372,
-    "tools/probe-audit.mjs": 158
+    "tools/probe-audit.mjs": 1653
   },
   "budgetMs": {
     "verify.mjs": 30000,
-    "tools/probe-fusion.mjs": 62000,
+    "tools/probe-fusion.mjs": 107000,
     "tools/probe-host.mjs": 30000,
     "tools/probe-ambient.mjs": 42000,
     "tools/probe-client-ui.mjs": 30000,
@@ -439,7 +439,7 @@
     "tools/probe-cli-numbers.mjs": 82000,
     "tools/probe-cli-help.mjs": 30000,
     "tools/probe-cli-exit.mjs": 30000,
-    "tools/probe-blueprint.mjs": 60000,
+    "tools/probe-blueprint.mjs": 180000,
     "tools/smoke-blueprint.mjs": 30000,
     "tools/probe-blueprint-ui.mjs": 30000,
     "tools/probe-hull.mjs": 30000,

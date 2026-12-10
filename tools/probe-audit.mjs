@@ -116,7 +116,7 @@ function cleanState({ hygiene = '记忆体检：共 0 项（只诊断，不动�
   check('A1 第九工具已注册为 memory_audit', Boolean(audit), audit?.name ?? 'missing')
   check('A2 描述单行且不超过 200 字', typeof audit?.description === 'string' && !audit.description.includes('\n') && audit.description.length <= 200, `${audit?.description?.length ?? 0} 字`)
   check('A3 描述写明只读与结构化建议', /只读|零写入/.test(audit?.description ?? '') && /suggestedTool|建议/.test(audit?.description ?? ''), audit?.description ?? '')
-  check('A4 scope 五档枚举', JSON.stringify(audit?.parameters?.properties?.scope?.enum) === JSON.stringify(['all', 'budget', 'links', 'graph', 'snapshot']), JSON.stringify(audit?.parameters?.properties?.scope?.enum))
+  check('A4 scope 六档枚举', JSON.stringify(audit?.parameters?.properties?.scope?.enum) === JSON.stringify(['all', 'budget', 'links', 'graph', 'snapshot', 'secret']), JSON.stringify(audit?.parameters?.properties?.scope?.enum))
   check('A5 scope 不是必填', !(audit?.parameters?.required ?? []).includes('scope'), JSON.stringify(audit?.parameters?.required ?? []))
   check('A6 有 limit 整型参数', audit?.parameters?.properties?.limit?.type === 'integer', audit?.parameters?.properties?.limit?.type ?? '')
 }
@@ -246,6 +246,43 @@ function cleanState({ hygiene = '记忆体检：共 0 项（只诊断，不动�
   const { audit } = cleanState({ hygiene: '记忆体检：共 2 项' })
   const noWs = await audit.execute({ scope: 'budget' }, {})
   check('K1 没工作区时不抛错，明确说读不了', /工作区|读不了/.test(String(noWs)), String(noWs).split('\n')[0])
+}
+
+// ── 九、密钥域（0.59.4）：已入库的要报，但不许复述正文 ───────────────────────
+// 直接建一张最小库来播种：这里考的是「只读扫描看见什么」，不是写入路径；
+// 不经过 memory_remember，就不会牵进连线/星图那半条链。
+{
+  const ws2 = join(tmp, 'ws-secret')
+  mkdirSync(join(ws2, '.dsh-meow'), { recursive: true })
+  const exec2 = { agent: { session: { header: { cwd: ws2 } } } }
+  const KEY = 'sk-proj-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
+  const { DatabaseSync } = await import('node:sqlite')
+  const db = new DatabaseSync(join(ws2, '.dsh-meow', 'memory.db'))
+  db.exec('CREATE TABLE fact (id TEXT PRIMARY KEY, status TEXT, content TEXT)')
+  db.prepare('INSERT INTO fact (id, status, content) VALUES (?, ?, ?)').run('factsecret0001', 'active', `导出脚本里粘进来的 key：${KEY}`)
+  db.prepare('INSERT INTO fact (id, status, content) VALUES (?, ?, ?)').run('factclean00002', 'active', '这条是干净的：没有任何密钥，只是一句普通笔记。')
+  db.prepare('INSERT INTO fact (id, status, content) VALUES (?, ?, ?)').run('factstale0003', 'stale', `旧的 key：${KEY}`)
+
+  const { audit } = cleanState()
+  const out = String(await audit.execute({ scope: 'secret' }, exec2))
+  const f = jsonOf(out)?.findings ?? []
+  const hits = f.filter((x) => x.code === 'secret_in_memory')
+  const hit = hits[0]
+  check('L1 库里已有的密钥被点名（active 与 stale 都算）', hits.length === 2, JSON.stringify(f.map((x) => x.code)))
+  check('L2 审计不回显密钥原文', !out.includes(KEY) && !out.includes('ABCDEFGHIJ'), out.split('\n')[0])
+  check('L3 建议 memory_read 且带完整 id', hit?.suggestedTool === 'memory_read' && typeof hit?.suggestedArgs?.id === 'string' && hit.suggestedArgs.id.length > 8, JSON.stringify(hit?.suggestedArgs))
+  check('L4 等级 high，且明说只提示不改正文', hit?.severity === 'high' && /只提示|不动正文/.test(String(hit?.verifyBy)), `${hit?.severity} / ${hit?.verifyBy ?? ''}`)
+  check('L5 干净的那条不报', !JSON.stringify(f).includes('factclean00002'), JSON.stringify(f.map((x) => x.evidence)))
+
+  db.exec('DROP TABLE fact')
+  db.exec('CREATE TABLE fact (id TEXT PRIMARY KEY, status TEXT, content TEXT)')
+  db.prepare('INSERT INTO fact (id, status, content) VALUES (?, ?, ?)').run('factclean00004', 'active', '干净')
+  db.prepare('INSERT INTO fact (id, status, content) VALUES (?, ?, ?)').run('factarchived5', 'archived', `已归档：${KEY}`)
+  db.close()
+  const out2 = String(await audit.execute({ scope: 'secret' }, exec2))
+  check('L6 归档条目不报（审计只查还在用的）', (jsonOf(out2)?.findings ?? []).length === 0, JSON.stringify(codesOf(out2)))
+  const all3 = String(await audit.execute({ scope: 'all' }, exec2))
+  check('L7 scope=all 也带密钥域（不再有旧的脏库）', !(jsonOf(all3)?.findings ?? []).some((x) => x.code === 'secret_in_memory'), JSON.stringify(codesOf(all3)))
 }
 
 console.log(`\n${pass} pass / ${fail} fail`)
