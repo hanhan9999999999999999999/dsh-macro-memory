@@ -17,7 +17,7 @@
  * 全部在临时目录里做，不碰真实库。
  * 用法：node tools/probe-ui.mjs
  */
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -121,7 +121,18 @@ check('U7 界面自己起的服务不写发现文件', !existsSync(join(dataDir,
 // 借现成 serve：起一个真服务，界面应切成 shared；关界面不许把别人的服务带走
 const { startServe } = await mod('lib/core/serve.js')
 const client = await mod('lib/core/client.js')
+// 12-11 CI（Linux）上这一条红成 `discover standalone/unauthorized`：401 只可能来自
+// 「发现文件里的 token 与服务自己认的 token 对不上」。所以先把残留的发现文件清掉，
+// 再把「刚起完服务时」的第一次发现记下来——它和界面启动之后的第二次发现分成两个读数，
+// 就能看出是「一开始就探不到」还是「界面一动就换了人」。
+try {
+  rmSync(join(dataDir, 'serve.json'), { force: true })
+} catch {
+  // 清不掉不影响后面的断言，只是少一层防御
+}
 const shared = await startServe({ dataDir, cwd: ws, port: 0 })
+const filed = client.readServeInfo(dataDir)
+const first = await client.discover(dataDir)
 const ui2 = await startUi({ dataDir, cwd: ws })
 const api2 = async (p) => (await fetch(`http://127.0.0.1:${ui2.port}${p}`, { headers: { 'x-mm-token': ui2.token } })).json()
 const state2 = await api2('/api/state')
@@ -131,7 +142,8 @@ const disc2 = await client.discover(dataDir)
 check(
   'U8 探到现成 serve 就借它（且关界面不停别人的服务）',
   state2.upstream.mode === 'shared',
-  `upstream ${state2.upstream.mode} · discover ${disc2.mode}/${disc2.reason ?? '-'} · serve.json ${existsSync(join(dataDir, 'serve.json'))}`,
+  `upstream ${state2.upstream.mode} · discover ${disc2.mode}/${disc2.reason ?? '-'} · 刚起服务时 ${first.mode}/${first.reason ?? '-'} · serve.json ${existsSync(join(dataDir, 'serve.json'))}` +
+    ` · 文件 ${filed?.url ?? '无'} token ${filed && filed.token === shared.token ? '一致' : '不一致'} pid ${filed?.pid === process.pid ? '本进程' : String(filed?.pid)} · 服务 ${shared.url}`,
 )
 await ui2.close('probe-ui')
 const alive = await client.discover(dataDir)
