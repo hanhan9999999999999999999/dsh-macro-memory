@@ -164,8 +164,9 @@ ok(
   'M2 客户端先 UDS 再回退 TCP：回退码表覆盖 7 个「路不通」码，业务错不吞',
   fallbackList.length === 7 &&
     ['ENOENT', 'ECONNREFUSED', 'EACCES', 'ENOTSOCK', 'EPERM', 'EINVAL', 'ENAMETOOLONG'].every((c) => fallbackList.includes(c)) &&
-    /return requestOnce\(\{ \.\.\.base, socketPath: info\.socketPath \}, payload\)\.catch\(\(err\) => \{/.test(clientSrc) &&
-    /UDS_FALLBACK_CODES\.has\(err\?\.code\)/.test(clientSrc),
+    /return requestOnce\(\{ \.\.\.base, socketPath: info\.socketPath \}, payload\)/u.test(clientSrc) &&
+    /if \(!hasTcp \|\| !UDS_FALLBACK_CODES\.has\(err\?\.code\)\) throw err/u.test(clientSrc) &&
+    /return requestOnce\(tcpOptions\(\), payload\)[\s\S]{0,500}?status === 401 && hasTcp/u.test(clientSrc),
   fallbackList.join('/'),
 )
 
