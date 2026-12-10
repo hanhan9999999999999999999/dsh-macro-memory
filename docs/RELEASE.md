@@ -182,6 +182,8 @@ tag 一旦推出去，不要移动、不要删除重打。发错了就发下一�
 
    如果日志显示没有 `NPM_TOKEN`，这一步会按设计正常退出，但 npm 仍是旧版；Release 与二进制不受影响。补发时在本机已登录 npm 的前提下，用同一份 tag 代码跑 `node tools/build-dual.mjs --apply --pack --out <目录>`，再对两个 `.tgz` 执行 `npm publish <tgz> --access public`，最后用 `check-release` 确认两个包的 `latest`。不要为了补发改版本号。
 
+   **formula 的四个 sha256 只能在 Release 出来之后才有真值。** 二进制由 CI 现打，每次 postject 注入都会改变字节，所以发版后要多做一步：`node tools/gen-formula.mjs --apply --from-release`（读 Release 资产的 `digest`，与下载真产物算 sha256 逐字节等价，不必下几百 MB），然后按「改代码不动版本号」的方式提交 `packaging/homebrew/macro-memory.rb`。`check-release` 里那条「Release 的 SHA256SUMS 与 formula 对齐」就是守这一步的——它红的时候不是 CI 坏了，是 formula 还挂着上一个版本的哈希，`brew install` 会装到校验不过的包。
+
 两个 npm 包：
 
 - `macro-memory`

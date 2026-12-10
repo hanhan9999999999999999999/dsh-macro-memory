@@ -202,7 +202,7 @@
 | `docs/DEVELOPMENT.md` | 14.0 |
 | `docs/EVAL-CLAIMS.md` | 194.2 |
 | `docs/GLOSSARY.md` | 14.6 |
-| `docs/INTERNAL.md` | 2018.2 |
+| `docs/INTERNAL.md` | 2019.4 |
 | `docs/INTRO.md` | 9.5 |
 | `docs/MAC.md` | 12.2 |
 | `docs/NEBULA-UI-CONSTRAINTS.md` | 10.9 |
@@ -230,6 +230,6 @@
 | `docs/README.md` | 6.6 |
 | `docs/RECALL-SCHEMA.md` | 10.7 |
 | `docs/REJECTED.md` | 11.1 |
-| `docs/RELEASE.md` | 13.8 |
+| `docs/RELEASE.md` | 14.4 |
 | `docs/SECURITY.md` | 9.6 |
 | `docs/TESTING.md` | 9.6 |

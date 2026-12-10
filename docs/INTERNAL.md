@@ -20531,3 +20531,7 @@ JSON 通了之后，剩下一层：干净 checkout 里 8 支探针红在同一�
 
 三条都只改判法、没改条数：全量仍是 **147 支 / 6,994 条断言**。
 
+**十四、formula 的哈希只能在 Release 之后才有真值。** 四个 job 全绿（deep 143/143、4 份二进制、发版步骤 success）、npm 两包也补发到 0.59.3 之后，`check-release` 仍红一条：「Release 的 SHA256SUMS 与 formula 对齐 · formula 里没有：macro-memory-linux-arm64 …」。不是 CI 坏了，是 formula 里那四个 sha256 挂着**上一次构建**的值：二进制由 CI 现打，postject 每次注入都会改字节，tag 之前没人能算对。
+
+两处改：`tools/gen-formula.mjs` 增加 `--from-release`——直接读 Release 资产的 `digest` 当 sha256（GitHub API 里它就是文件字节的 sha256，与下载 500 MB 再算逐字节等价），读不到 Release 就退 2，绝不填猜的值；`docs/RELEASE.md` 把「发版后 `--apply --from-release` 再提交 formula」写成固定步骤。这条错还有一个教训：**加进 CHANGELOG 0.59.3 里程碑的文字会进 Release 正文**，而正文与里程碑是逐字比对的——发布之后再往这一版里补段落，就等于把 Release 正文改成「与 CHANGELOG 不一致」。所以这类「发布流程本身」的账写在本页，不写进已发版的那一节。
+

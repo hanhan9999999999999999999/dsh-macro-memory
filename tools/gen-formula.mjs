@@ -40,6 +40,8 @@ const opt = (name) => {
 
 const apply = flag('apply')
 const sumsDir = opt('sums')
+const fromRelease = flag('from-release')
+const tag = opt('tag')
 
 function readJson(file) {
   return JSON.parse(fs.readFileSync(file, 'utf8'))
@@ -66,11 +68,36 @@ function readSums(dir) {
   return map
 }
 
-function main() {
+/**
+ * 从 Release 的资产 digest 取四个 sha256（GitHub API 里 `assets[].digest` 就是文件字节的 sha256）。
+ * 存在的理由：发版是 CI 打二进制、`publish` 步骤才把 SHA256SUMS 重算并上传，本机手里没有产物；
+ * 为了灌 formula 去下 500MB 是冤的，而 digest 与真产物逐字节等价。
+ */
+async function releaseSumsOf(ref) {
+  const { owner, repo } = repoInfo()
+  const url = `https://api.github.com/repos/${owner}/${repo}/releases/tags/${ref}`
+  const res = await fetch(url, { headers: { 'User-Agent': 'gen-formula' } })
+  if (!res.ok) throw new Error(`读不到 Release ${ref}（HTTP ${res.status}）：产物还没发出来时不许灌哈希`)
+  const rel = await res.json()
+  const map = new Map()
+  for (const a of rel.assets ?? []) {
+    const digest = String(a.digest ?? '').replace('sha256:', '')
+    if (/^[0-9a-f]{64}$/.test(digest)) map.set(a.name, digest)
+  }
+  return map
+}
+
+async function main() {
   if (!fs.existsSync(FORMULA)) throw new Error(`formula 不在：${FORMULA}`)
   const src = fs.readFileSync(FORMULA, 'utf8')
   const { owner, repo } = repoInfo()
-  const sums = sumsDir ? readSums(sumsDir) : null
+  // 三选一：`--sums` 读本地目录；`--from-release` 读 Release 资产的 digest（不必下几百 MB）；
+  // 都不给就只体检 formula 自身。
+  const sums = sumsDir
+    ? readSums(sumsDir)
+    : fromRelease
+      ? await releaseSumsOf(tag ?? `v${pkg.version}`)
+      : null
 
   const notes = []
   let next = src
@@ -127,7 +154,7 @@ function main() {
 }
 
 try {
-  const r = main()
+  const r = await main()
   const changed = r.next !== fs.readFileSync(FORMULA, 'utf8')
   console.log('formula：' + path.relative(ROOT, FORMULA))
   console.log('  仓库：' + r.owner + '/' + r.repo + ' · 版本：' + pkg.version)
