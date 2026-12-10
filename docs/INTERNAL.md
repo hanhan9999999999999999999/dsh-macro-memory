@@ -1,4 +1,4 @@
-﻿## 0.54.3 · 树上的位置能改了（2026-12-08）
+## 0.54.3 · 树上的位置能改了（2026-12-08）
 
 0.54.2 的蓝图能换父、能收编，但画布上不能拖，同层先后也没有入口：`ord` 只在新建时取最大值 +1，新节点永远排最后，删中间节点还留空洞。0.54.3 补两条路：
 
@@ -20422,7 +20422,7 @@ Task 15 的全量回归还要求 `check-all` 的 STEPS 同时登记这三支；`
 
 **五、lesson 重写闸。** `memory_update` 对 **≥120 字的 lesson** 只给 `patch`/`append`，`content` 整段替换默认拒写，回执给两条可走的路与 `rewrite: true` 逃生舱；别的层与短 lesson 完全不受影响。CLI 同步 `--rewrite`。判据在 `lib/macro/revisions.js` 的 `rewriteGuard()`（纯函数，不碰库），`update.js` 与 `bin/macro-memory.mjs` 各接一次。
 
-判据：新增 `tools/probe-leverage.mjs` **20/20**、`tools/probe-lesson-section.mjs` **28/28**、`tools/probe-length-penalty.mjs` **20/20**、`tools/probe-update-guard.mjs` **14/14**；`probe-hygiene` 28→**32**（H28–H31 死路夹具）；连带改过仍全绿的有 `probe-picks` 25/25、`probe-inject` 17/17、`probe-margin` 30/30、`probe-salience` 26/26、`probe-floor` 37/37、`probe-words`、`probe-tools`、`param-audit`、`probe-monotone` 9/9、`probe-host` 29/29（README schema 17,675 B）。全量 `check-all` 147 支 / 6,948 条断言。装机树已用 `sync-trees --apply` 同步、运行时 `.dsh-meow` 未动；新注入形状要重启宿主才生效。
+判据：新增 `tools/probe-leverage.mjs` **20/20**、`tools/probe-lesson-section.mjs` **28/28**、`tools/probe-length-penalty.mjs` **20/20**、`tools/probe-update-guard.mjs` **14/14**；`probe-hygiene` 28→**32**（H28–H31 死路夹具）；连带改过仍全绿的有 `probe-picks` 25/25、`probe-inject` 17/17、`probe-margin` 30/30、`probe-salience` 26/26、`probe-floor` 37/37、`probe-words`、`probe-tools`、`param-audit`、`probe-monotone` 9/9、`probe-host` 29/29（README schema 17,675 B）。全量 `check-all` 147 支 / 6,960 条断言。装机树已用 `sync-trees --apply` 同步、运行时 `.dsh-meow` 未动；新注入形状要重启宿主才生效。
 
 ## 0.57.2 · 第九工具 memory_audit：只读诊断，修正仍交给别的工具（2026-12-10）
 
@@ -20447,3 +20447,11 @@ Task 15 的全量回归还要求 `check-all` 的 STEPS 同时登记这三支；`
 **五、判据。** `tools/probe-project.mjs` 新增 P23–P26：写入侧含例句与锚点、索引只在撞车时附例（另造一个不撞车的名字做阴性对照）、零命中带证据、画像首行锚点。三条都做过定向变异证红（把 `sampleText` / `projectAnchorLine` 改成返回空串、只改画像那一行），确认判据不是恒绿。`tools/probe-tools.mjs` 的自由变量探测器补一条：对象字面量的键名不算「用到变量」（`{ at: NOW }` 里的 `at` 是属性名），并加两条对照——键名不误报、撇开键名后真调用仍被抓。`tools/mutate-probe.mjs` 的 M64 靶点随 `projectSearchMissText` 新签名更新。
 
 **六、影响面。** `memory_project` 输出多两行（锚点、例句），按整段文本逐字解析的调用方需放宽；运行中的 DSH 仍是旧代码，重启宿主后新文案才生效。
+
+## 0.59.1 · 自检数字对齐（2026-12-10）
+
+**一、事故。** 0.59.0 的 tag 推出去之后，release run `48528640758` 九十秒就红：三平台 `test` 全挂在「不需要宿主的那批自检」，`binaries` 与 `发版` 被 skipped，没有 npm 包、没有 Release。本机复现只有 `probe-monotone` 一支红，M4/M4b 报「README 147 支 / 6,948 条 · 基线 147 支 / 6,960 条」——`bump-version` 只改版本号，README 与 `docs/EVAL-CLAIMS.md` 的自证条数没跟着基线走。数字是文档里唯一能被机器校验的承诺，偏一条就是空发布。
+
+**二、处置。** `docs/RELEASE.md` 写明 tag 不移动、不删除，发错了发下一个补丁版本，所以 v0.59.0 原样留在 `6fac878`，改发 0.59.1：README 三处、`docs/EVAL-CLAIMS.md` 健康基线行、本文 0.59.0 段各改 6,948→6,960，EVAL-CLAIMS 补记 `probe-project` 22→26，`docs/SKELETON.md` 重生成（探针 143→147），代码一行未动。
+
+**三、判据。** `probe-monotone` 9/9、`probe-platform` 23/23、`probe-homebrew` 11/11、`probe-mac` 27/27、`probe-tools` ALL PASS、`skeleton --check` 同步、`bump-version --check` 七处一致（0.59.1）、`doctor` ALL PASS。
