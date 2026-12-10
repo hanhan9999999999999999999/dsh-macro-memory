@@ -10,6 +10,7 @@
  *   node tools/check-release.mjs --offline      # 只查本地能查的（tag 在不在、formula 自洽）
  *   node tools/check-release.mjs --tgz <目录>    # 额外比对本地 tgz 的 SHA1 与 registry dist.shasum
  *   node tools/check-release.mjs --skip-tag      # 跳过 tag 判据（CI 的 checkout 不带 tag）
+ *   node tools/check-release.mjs --await-publish # tag 触发的 CI：Release/npm 由本工作流与发版后本机产出，先记 SKIP
  *
  * --skip-tag 存在的理由：probe-tools 的烟雾测试会在 CI 里跑这支，而 actions/checkout
  * 默认不取 tag，tag 判据在那里必然红——红得没有信息量，还会把真问题埋掉。
@@ -30,6 +31,11 @@ const skipTag = argv.includes('--skip-tag');
 // CI 用：开发期版本号已经往前走、tag 还没打，这时不该把「还没发」判成红。
 // 但 tag 一旦真的存在（本地或远端），就照常逐条查——「没 tag」与「查不动」不能混为一谈。
 const ifReleased = argv.includes('--if-released');
+// tag 触发的 CI（release.yml 复用 ci.yml）里，Release 与 npm 都还没产出：
+// Release 由本工作流后面的 job 产出，npm 因为环境没有 NPM_TOKEN 由发版后本机 publish。
+// 这时把「还没到」判成红，等于让发版永远卡在第一步；但也不能让本机复跑时跟着闭眼，
+// 所以只认显式开关（参数或 MACRO_AWAIT_PUBLISH=1），且只跳这两项，其余照查。
+const awaitPublish = argv.includes('--await-publish') || process.env.MACRO_AWAIT_PUBLISH === '1';
 const tgzDir = argv.includes('--tgz') ? argv[argv.indexOf('--tgz') + 1] : null;
 
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
@@ -255,10 +261,16 @@ if (offline) {
     if (err.status !== 404) bad('Release 存在且有四份二进制', `查询失败：${err.message}`);
   }
   if (!release) {
-    if (!results.some((r) => r.name === 'Release 存在且有四份二进制' && !r.ok)) {
-      bad('Release 存在且有四份二进制', `没有 ${tag} 的 Release（推了 tag 才会产）`);
+    if (awaitPublish) {
+      skip('Release 存在且有四份二进制', `${tag} 的 Release 由本工作流后面的 job 产出，发完在工程机复跑`);
+      skip('Release 已发布（非草稿/预发布）', '同上');
+      skip('Release 的 SHA256SUMS 与 formula 对齐', '同上');
+    } else {
+      if (!results.some((r) => r.name === 'Release 存在且有四份二进制' && !r.ok)) {
+        bad('Release 存在且有四份二进制', `没有 ${tag} 的 Release（推了 tag 才会产）`);
+      }
+      skip('Release 已发布（非草稿/预发布）', `没有 ${tag} 的 Release`);
     }
-    skip('Release 已发布（非草稿/预发布）', `没有 ${tag} 的 Release`);
   } else {
     if (release.draft || release.prerelease) {
       bad('Release 已发布（非草稿/预发布）', release.draft ? '还是 draft' : '标成了 prerelease');
@@ -312,6 +324,7 @@ if (offline) {
 const NPM_PKGS = ['macro-memory', 'dsh-macro-memory'];
 if (offline) skip('npm latest 指到这一版', '--offline');
 else if (historical) skip('npm latest 指到这一版', '查的是历史版本（latest 只跟当前版本比）');
+else if (awaitPublish) skip('npm latest 指到这一版', `CI 不发 npm（环境没有 NPM_TOKEN），发版后本机 publish 再复跑`);
 else {
   for (const name of NPM_PKGS) {
     try {

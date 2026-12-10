@@ -156,10 +156,14 @@ jobs:
       # 0.59.3 发完，formula 那四个 sha256 还挂着上一次构建的值，是本机 check-release 红了一轮
       # 才发现的——而这批事实全在仓库之外，本地 verify / doctor 一个都看不见。
       # `--if-released`：开发期（版本号往前走了、tag 还没打）安静跳过；tag 一旦存在就逐条判红。
+      # tag 触发的这一趟（release.yml 复用本文件）有个先后问题：Release 由后面的 job 产出、
+      # npm 由发版后本机 publish，此刻两者都还不存在。`MACRO_AWAIT_PUBLISH=1` 让这两项记 SKIP
+      # 并写明「发完复跑」，其余判据（annotated tag / CHANGELOG 正文 / formula 版本与哈希数）照查。
       # 带 GITHUB_TOKEN 只是为了避免 runner 共享出口 IP 把匿名 60 次/小时的额度用光。
       - name: 发布面体检（tag 不在就跳过）
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          MACRO_AWAIT_PUBLISH: ${{ startsWith(github.ref, 'refs/tags/') && '1' || '0' }}
         run: node tools/check-release.mjs --if-released
 
       - name: 全量（147 支探针 + 账本核对 + 重跑纪律）

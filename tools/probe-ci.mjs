@@ -450,6 +450,32 @@ check(
 )
 
 
+// C25 tag 触发的 CI：Release 与 npm 在那一趟里都还没产出（前者由后面的 job 产出、
+// 后者由发版后本机 publish），发布面体检不能把这件「还没到」判成红，否则发版永远卡在第一步。
+// 判据分两半：ci.yml 真的把开关递进去；check-release 真的认这个开关，而且只跳这两项。
+const awaitWired =
+  /name:\s*发布面体检[\s\S]{0,500}?MACRO_AWAIT_PUBLISH:\s*\$\{\{\s*startsWith\(github\.ref, 'refs\/tags\/'\)\s*&&\s*'1'\s*\|\|\s*'0'\s*\}\}/.test(
+    ci,
+  )
+check(
+  'C25 tag 触发的 CI 给发布面体检传 MACRO_AWAIT_PUBLISH',
+  awaitWired,
+  awaitWired ? 'ci.yml 的发布面体检步骤带了这个 env' : 'ci.yml 没把「tag 触发」这件事告诉 check-release',
+)
+const crPath = join(root, 'tools', 'check-release.mjs')
+const cr = existsSync(crPath) ? readFileSync(crPath, 'utf8') : ''
+const awaitHonored =
+  /argv\.includes\('--await-publish'\)/.test(cr) &&
+  /process\.env\.MACRO_AWAIT_PUBLISH\s*===\s*'1'/.test(cr) &&
+  (cr.match(/if \(awaitPublish\)/g) || []).length === 2
+check(
+  'C25b check-release 认这个开关，且只跳 Release 与 npm 两项',
+  awaitHonored,
+  awaitHonored
+    ? '参数 + env 两条入口，两处 if (awaitPublish)'
+    : '要么没认开关，要么跳的项不止 Release/npm（判据会被放大成免检）',
+)
+
 console.log('')
 if (fail === 0) {
   console.log(`ALL PASS  probe-ci：${pass}/${pass}`)
