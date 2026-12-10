@@ -152,6 +152,16 @@ jobs:
         with:
           node-version: '24'
 
+      # 发布面（tag / Release 资产 / formula 哈希 / npm latest）以前只在发版之后由人本机跑：
+      # 0.59.3 发完，formula 那四个 sha256 还挂着上一次构建的值，是本机 check-release 红了一轮
+      # 才发现的——而这批事实全在仓库之外，本地 verify / doctor 一个都看不见。
+      # `--if-released`：开发期（版本号往前走了、tag 还没打）安静跳过；tag 一旦存在就逐条判红。
+      # 带 GITHUB_TOKEN 只是为了避免 runner 共享出口 IP 把匿名 60 次/小时的额度用光。
+      - name: 发布面体检（tag 不在就跳过）
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node tools/check-release.mjs --if-released
+
       - name: 全量（147 支探针 + 账本核对 + 重跑纪律）
         id: deep
         shell: bash

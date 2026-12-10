@@ -27,6 +27,9 @@ import { extractNotes } from './release-notes.mjs';
 const argv = process.argv.slice(2);
 const offline = argv.includes('--offline');
 const skipTag = argv.includes('--skip-tag');
+// CI 用：开发期版本号已经往前走、tag 还没打，这时不该把「还没发」判成红。
+// 但 tag 一旦真的存在（本地或远端），就照常逐条查——「没 tag」与「查不动」不能混为一谈。
+const ifReleased = argv.includes('--if-released');
 const tgzDir = argv.includes('--tgz') ? argv[argv.indexOf('--tgz') + 1] : null;
 
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
@@ -73,6 +76,22 @@ try {
 const historical = version !== pkg.version;
 const tag = `v${version}`;
 const localTag = git('tag -l ' + tag);
+if (ifReleased && !skipTag && localTag !== tag) {
+  // 本地没有就再问一次远端（CI 可能只 checkout 了单支；本机也可能刚清过 tag）。
+  let onRemote = false;
+  if (!offline) {
+    try {
+      await ghJson(`${apiBase}/git/ref/tags/${tag}`, 2);
+      onRemote = true;
+    } catch {
+      onRemote = false;
+    }
+  }
+  if (!onRemote) {
+    console.log(`SKIP  这一版还没打 tag（${tag}）：发布面体检只在 tag 存在时做`);
+    process.exit(0);
+  }
+}
 if (skipTag) skip('本地有 tag', '--skip-tag（CI 的 checkout 不带 tag）');
 else if (localTag === tag) ok('本地有 tag', tag);
 else bad('本地有 tag', `缺 ${tag}（git tag -a ${tag} -m "…"）`);
@@ -89,7 +108,14 @@ else bad('tag 是 annotated tag', `${tag} 是 lightweight（git tag -d ${tag} &&
 // 「已经推了 tag / 已经发了 Release」误报成缺失。API 稳定，且 refs 与资产摘要
 // 是同一份事实；404 才是真的没有，超时则明说是查询失败。
 const apiBase = `https://api.github.com/repos/${slug}`;
-const ghHeaders = { 'User-Agent': 'macro-memory-check-release', Accept: 'application/vnd.github+json' };
+// 匿名调用每小时只有 60 次，而 CI 的出口 IP 是共用的——本机够用，runner 上可能已经被别人用光。
+// 有 GITHUB_TOKEN 就带上（只读查询），没有就照旧匿名：两种都要能跑，区别只在限额。
+const ghToken = String(process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '');
+const ghHeaders = {
+  'User-Agent': 'macro-memory-check-release',
+  Accept: 'application/vnd.github+json',
+  ...(ghToken ? { Authorization: `Bearer ${ghToken}` } : {}),
+};
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function ghJson(url, tries = 4) {
   let last = null;

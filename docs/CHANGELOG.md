@@ -3,7 +3,13 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.59.4 里程碑（开发中）** · 发布面体检从「人想起来才跑」变成 CI 的一步
+> **一、病十二：唯一能发现发版错位的探针，没有任何东西保证它会跑。** 0.59.3 发完，tag / Release / 四个 npm 之外的东西全绿，`check-release` 却红在 formula 的四个 sha256 还是上一次构建的值——这批事实（tag 指哪、Release 资产全不全、formula 哈希对不对、npm 的 `latest` 走没走）全在仓库之外，本地 `verify` 与 `doctor` 一个都看不见，deep 的 143 支也一个都看不见。它一直是「人记得就跑一次」的脚本，而人是会忘的。
+> **二、处方：把它钉进 ci.yml，并让开发期安静。** deep job 在 checkout（`fetch-depth: 0`，带 tag）之后先跑 `node tools/check-release.mjs --if-released`：`--if-released` 在「本地与远端都没有当前版本的 tag」时打印 `SKIP` 并退 0——版本号往前走了、tag 还没打的开发期不该被判红；而 tag 一旦存在（本地或远端）就逐条照判。这一步带 `GITHUB_TOKEN`，只因为 runner 的出口 IP 是共用的，匿名 60 次/小时的额度很容易被别人用光，带 token 只是把限额换成 5000，判据本身一条没松。
+> **三、判据自己也会恒绿，这次抓到一次。** `probe-ci` 新增 C24（这一步必须在 ci.yml 里、必须带 `--if-released` 与 token）与 C24b（阴性对照：抽掉旗标必须被点名）。C24b 第一版写的是 `ci.replace('--if-released','')`，结果**注释里那处字样先被替换掉**，run 行没动，阴性对照照样绿——一个阴性对照自己恒绿，比没有还坏。改成只替换 `node tools/check-release.mjs --if-released` 这一整段之后才真的红得起来。
+
 > **0.59.3 修复** · 把 CI 那条 P1 结账：三支判据修成可移植，然后真的搬进 CI
+
 > **一、病一：`skeleton --check` 只在 Windows 上绿。** 生成器算体积用的是 `statSync(p).size`，而仓库的 `.gitattributes` 是 `eol=lf`、本机又开着 `core.autocrlf=true`——工作树里每个换行是 CRLF，Linux runner 检出的是 LF。同一个提交，Windows 上算出来的数字比干净检出大 0.5 KB 上下，于是 `--check` 在工程机全绿、在任何一台 CI 上必红。这就是它一直「知道该进 CI 却没进」的真正原因（注释里写的「本机的事」是后人补的理由，不是原因）。
 > **二、病二：`verify.mjs` 在干净 checkout 里跑不起来。** 报的是 `Cannot find package '@deepseek-ai/schemastery'`。它早就自己 stub 了 `@deepseek-ai/dsh-llm`，缺的是另外两条落点：`vendor/schemastery` 是个完整的包（有同名 `package.json`），但 Node 不认「目录里有 package.json」；`macro-memory/core|mcp|ui` 是 `exports` 自引用，而包名是 `dsh-macro-memory`，自引用本身就解析不到。于是这一支只能在装过依赖的工程机上跑。
 > **三、处方：让两支都不需要装、不需要宿主。** `tools/skeleton.mjs` 的 `size()` 改成读字节后减掉 CRLF 的 `\r`——按「行尾归一后的字节数」算，两棵树算的是同一串字节。`verify.mjs` 的 `registerHooks` 补两条：vendor 别名（`@deepseek-ai/schemastery` → `vendor/schemastery/lib/index.mjs`）与 exports 自引用（按 `package.json` 的 `exports` 表还原路径）。两处都只加解析，不改任何被测行为。

@@ -352,6 +352,39 @@ check(
   cutMissing.length === 1 ? `点名了「${cutMissing[0]}」（判据不是恒绿）` : `没收住：${JSON.stringify(cutMissing)}`,
 )
 
+// C24 发布面体检必须真的在 CI 里跑，而且必须「tag 不在就跳过」
+//
+// 来路：0.59.3 发完，tag / Release / npm 全绿，唯独 formula 那四个 sha256 还是上一次构建的值。
+// 这批事实全在仓库之外——本地 verify 与 doctor 看不见，deep 的 143 支也看不见；唯一的探针
+// `tools/check-release.mjs` 只有人想起来才会跑。判据把这一步钉进 ci.yml，并且钉住它的两半：
+// `--if-released`（否则版本号一往前、tag 还没打，每次推 main 都红）与 GITHUB_TOKEN
+// （runner 的出口 IP 是共用的，匿名 60 次/小时很容易被别人用光）。
+const releaseProblem = (text) => {
+  const step = text.match(/\n {6}- name: 发布面体检[^\n]*\n([\s\S]*?)(?=\n {6}- |\n {2}[A-Za-z0-9_-]+:\n|$)/)
+  if (!step) return 'ci.yml 里没有「发布面体检」这一步'
+  const body = step[1]
+  if (!/run: node tools\/check-release\.mjs/.test(body)) return '这一步没跑 check-release'
+  if (!/--if-released/.test(body)) return '少了 --if-released（开发期会把「还没发」判成红）'
+  if (!/GITHUB_TOKEN: \$\{\{ github\.token \}\}/.test(body)) return '没带 GITHUB_TOKEN（匿名额度会被共用出口 IP 用光）'
+  return null
+}
+const releaseIssue = releaseProblem(ci)
+check(
+  'C24 ci.yml 真的跑发布面体检（check-release --if-released + token）',
+  releaseIssue === null,
+  releaseIssue ?? '在位：tag 不在就跳过，tag 在就逐条判',
+)
+
+// 阴性对照：把 run 行里的 --if-released 抽掉，判据必须点名这一条（不许只认「有这一步」）。
+// 注意别改注释里那处字样——第一版就是这么写的，注释里的 `--if-released` 先被替换掉，
+// run 行没动，判据照样绿，阴性对照自己成了恒绿。
+const releaseCut = releaseProblem(ci.replace('node tools/check-release.mjs --if-released', 'node tools/check-release.mjs'))
+check(
+  'C24b 阴性对照：抽掉 --if-released 必须被点名',
+  releaseCut === '少了 --if-released（开发期会把「还没发」判成红）',
+  releaseCut ? `点名了「${releaseCut}」` : '没收住：判据恒绿',
+)
+
 // C21 失败清单必须能被「不在登录态的人」读到
 //
 // 来路：公开仓库的 Actions 日志同样要凭据才读得到（`/actions/jobs/<id>/logs` 匿名 403），
