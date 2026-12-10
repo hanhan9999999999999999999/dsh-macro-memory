@@ -140,4 +140,14 @@ export const MANUAL_TOOLS = [
     smoke: true,
     why: '阴性对照：不存在的 id 一条都命中不了、错配金标后读数必须掉一半；纯本地毫秒级，默认吃 bench/zh-local.json',
   },
+  {
+    file: 'tools/probe-inject-compiler.mjs',
+    smoke: true,
+    why: '注入编译器（0.57.0）的 19 条契约探针：临时目录造 soul / user / rules / 项目 / written，断言首轮 6000、重放 4200 上限、摘要与 id、legacy 回退；零真实库，毫秒级，可随时手动跑',
+  },
+  {
+    file: 'tools/probe-inject-compiler-db.mjs',
+    smoke: false,
+    why: '拿真实 memory.db 的临时副本对拍 legacy / compiler 体积；必须显式给 MEMORY_DB，真实库路径因人而异，不能进自动冒烟',
+  },
 ]

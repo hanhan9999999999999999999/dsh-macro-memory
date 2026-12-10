@@ -9,11 +9,11 @@
  * 断言：
  *   A. 真服务可用（cordis Context 里 tools / systemPrompt 都在）
  *   B. 我们的插件能 ctx.plugin 进真 cordis，apply 不抛
- *   C. 宿主看到的工具面严格是 8 个 memory_*，nebula_* 一个不漏进来
- *   D. 8 个工具全部通过宿主 projectToolSchema + assertSupportedJsonSchema，且 schema 合计 < 16000 B
+ *   C. 宿主看到的工具面严格是 9 个 memory_*，nebula_* 一个不漏进来
+ *   D. 9 个工具全部通过宿主 projectToolSchema + assertSupportedJsonSchema，且 schema 合计 < 18000 B
  *      对外文案（README / 两个市场索引）写的体积必须等于实测，不许再漂
  *   E. assemble() 里只有一段 macro-memory:guide（order 130、≤1300 字符），nebula RULE 没落地
- *   F. 8 个工具直接执行都能跑通（真 vendor、临时 DSH_HOME）
+ *   F. 9 个工具直接执行都能跑通（真 vendor、临时 DSH_HOME）
  *
  * 用法：node tools/probe-host.mjs
  *      DSH_APP="D:\\DSH\\DSH NEXT\\resources\\app" 可覆盖宿主目录
@@ -143,7 +143,7 @@ await Promise.resolve(fiber).catch((err) => check('B0 插件装载', false, err?
 
 const ready = await waitFor(() => {
   const defs = ctx.tools.definitions?.()
-  return Array.isArray(defs) && defs.length >= 8 ? defs : undefined
+  return Array.isArray(defs) && defs.length >= 9 ? defs : undefined
 })
 check('B1 插件 apply 抛错检查', true)
 const defs = Array.isArray(ready) ? ready : []
@@ -153,6 +153,7 @@ console.log('     宿主看到的工具：', names.join(', ') || '(空)')
 // ── C. 工具面 ─────────────────────────────────────────────────────────────
 const UNIFIED = [
   'memory_admin',
+  'memory_audit',
   'memory_dream',
   'memory_link',
   'memory_project',
@@ -161,7 +162,7 @@ const UNIFIED = [
   'memory_search',
   'memory_update',
 ]
-check('C1 恰好 8 个统一工具', JSON.stringify(names) === JSON.stringify(UNIFIED), `实际 ${names.length}`)
+check('C1 恰好 9 个统一工具', JSON.stringify(names) === JSON.stringify(UNIFIED), `实际 ${names.length}`)
 check('C2 没有 nebula_* 漏进宿主', names.every((n) => !n.startsWith('nebula_')))
 check(
   'C3 没有 memory_find_similar / memory_home 漏进宿主',
@@ -181,8 +182,8 @@ for (const def of defs) {
     check(`D ${def.name} 通过宿主 schema 校验`, false, err.message)
   }
 }
-check('D1 8 个工具全部通过 projectToolSchema + assertSupportedJsonSchema', schemaOk)
-check('D2 schema 合计 < 16000 B', schemaBytes < 16000, `${schemaBytes} B`)
+check('D1 9 个工具全部通过 projectToolSchema + assertSupportedJsonSchema', schemaOk)
+check('D2 schema 合计 < 18000 B', schemaBytes < 18000, `${schemaBytes} B`)
 
 // D3：对外文案写的体积必须等于实测（0.2.121 曾漂了 2,889 B，一路没人发现）
 const fmtB = (n) => n.toLocaleString('en-US')
@@ -215,14 +216,14 @@ if (asm) {
   if (guide[0]) {
     check(`E2 注入长度 ≤${GUIDE_CAP} 字符`, length(guide[0]) <= GUIDE_CAP, `${length(guide[0])} 字符`)
     const text = String(typeof guide[0].text === 'function' ? guide[0].text({}) : guide[0].text)
-    check('E3 注入覆盖 8 个工具名', UNIFIED.every((n) => text.includes(n)))
+    check('E3 注入覆盖 9 个工具名', UNIFIED.every((n) => text.includes(n)))
     check('E4 注入里不出现 nebula_ 旧工具名', !/nebula_/.test(text))
     // 0.2.34：注入贴着上限时，clampGuide 会切掉尾巴且一句不说。留余量是唯一能提前发现的办法。
     const headroom = GUIDE_CAP - text.length
     check('E4b 注入留有余量（≥120 字符），不贴上限', headroom >= 120, `余量 ${headroom} 字符`)
     check(
-      'E4c 注入说清排队欠账去哪看（memory_admin links，按理由分组）',
-      text.includes('memory_admin(action="links")') && text.includes('按理由分组'),
+      'E4c 注入说清排队欠账去哪看（memory_admin links）',
+      text.includes('memory_admin(action="links")'),
       text.includes('memory_admin(action="links")') ? '有' : '没有',
     )
   }

@@ -1,6 +1,6 @@
 # AGENTS.md · 给接手者的第一页
 
-这个仓库是 DSH 的宏记忆插件：**meow-memory 提供七层记忆库与工具实现，dsh-memory-nebula 提供只读星图与面板，根插件把两者融成 8 个 `memory_*` 工具 + 一段注入**。读完这一页，再按 `docs/SKELETON.md` 的索引跳转，不需要先读 196 KB 的 INTERNAL.md。
+这个仓库是 DSH 的宏记忆插件：**meow-memory 提供七层记忆库与工具实现，dsh-memory-nebula 提供只读星图与面板，根插件把两者融成 9 个 `memory_*` 工具 + 一段注入**。读完这一页，再按 `docs/SKELETON.md` 的索引跳转，不需要先读 196 KB 的 INTERNAL.md。
 
 ## 1. 权威顺序
 
@@ -15,7 +15,7 @@
 | --- | --- |
 | `lib/index.js` | 插件入口：导出 `name` / `version` / `inject` / `Config` / `apply` |
 | `lib/macro/` | 融合层：工具定义、召回、注入、画像、快照、可移植性 |
-| `lib/macro/defs/` | 8 个 `memory_*` 工具，一个工具一个文件 |
+| `lib/macro/defs/` | 9 个 `memory_*` 工具，一个工具一个文件 |
 | `lib/core/` | 与 DSH 解耦的通用层：配置、路径、daemon、MCP、UI、权限 |
 | `vendor/meow-memory/` | 记忆库真相：七层 SQLite + 工具实现 + 客户端 bundle 源 |
 | `vendor/dsh-memory-nebula/` | 星图：只读索引 sidecar + HTTP 路由 + 单页面板 |
@@ -29,7 +29,7 @@
 
 1. **写记忆只有一个真相**：meow 的 SQLite。nebula 的 `store.js` 明确写着“绝不写别的插件的记忆库”，它只建 `links` / `mutes` / `meta` / `cache` / `events` / `blueprints` / `blueprint_nodes` 七张辅助表。唯一例外是**蓝图发布**：人在编辑页点过确认之后，`host/blueprint.js` 会按 meow 的表结构把节点写进工作区 `memory.db`，并建 `memory_tree` 旁表记父子边（见 `docs/BLUEPRINT.md`）。除此之外任何新功能要落记忆，走 meow（或融合层复用它），不要往 nebula sidecar 里塞正文。
 2. **`lib/client.js` 是生成物**：由 `build.mjs` 读取 `vendor/meow-memory/lib/client.js` 与 `vendor/dsh-memory-nebula/lib/client.js` 拼接。改了任一 vendor 的 client 源码，必须 `node build.mjs` 重建，并在产物里 grep 到改动标记；直接改 `lib/client.js` 会在下次构建被覆盖。
-3. **工具面只有 8 个 `memory_*`**：由 `lib/macro/tools.js` 的 `createUnifiedTools` 组装（remember / update / search / read / project / link / dream / admin）。写路径一律复用子插件自己的工具定义，融合层只做参数路由与结果拼接，不重写记忆逻辑。
+3. **工具面只有 9 个 `memory_*`**：由 `lib/macro/tools.js` 的 `createUnifiedTools` 组装（remember / update / search / read / project / link / dream / admin / audit）。写路径一律复用子插件自己的工具定义，融合层只做参数路由与结果拼接，不重写记忆逻辑。`memory_audit` 只读诊断，不执行写入。
 4. **面板是同源 iframe**：侧边栏入口在 `vendor/dsh-memory-nebula/lib/client.js`，页面地址 `/api/memory-nebula/app`；后端前缀 `/api/memory-nebula`。前端写操作统一经过 `snapshotNo()` 拦截，新增写接口必须同时处理快照模式，否则演示/快照视图会被写穿。
 5. **发版前跑发布检查，不全量跑回归**：日常改动用对应 `tools/probe-*.mjs` 局部探针；只有里程碑才 `node tools/check-all.mjs`。发布面用 `node tools/check-release.mjs` 校验，构建产物用 `node tools/check-client-bundle.mjs`。
 

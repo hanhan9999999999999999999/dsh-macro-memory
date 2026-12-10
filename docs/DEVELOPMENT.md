@@ -58,7 +58,7 @@ node tools/probe-core.mjs
 
 三条命令分别验证：
 
-- `verify.mjs`：插件入口形状、8 个工具、L0 注入、客户端 bundle 的三个模块 id。
+- `verify.mjs`：插件入口形状、9 个工具、L0 注入、客户端 bundle 的三个模块 id。
 - `probe-core.mjs`：内核能在没有 DSH 的临时目录里完成“写入 → 检索 → 读回”，并检查信任门、版本门、MCP、CLI、平台路径。
 - 如果这两条都过，说明运行时地基是好的；后面失败大概率是某支专项探针或环境路径问题。
 
@@ -70,7 +70,7 @@ node tools/probe-core.mjs
 lib/index.js          插件入口；改配置字段、装配顺序、注入时先看这里
 lib/core/             与宿主无关的内核；改路径、信任、版本、共享、CLI 时看这里
 lib/macro/            融合层；改工具、排序、注入、脱敏、面板时看这里
-lib/macro/defs/       8 个工具的参数与说明；加工具从这里开始
+lib/macro/defs/       9 个工具的参数与说明；加工具从这里开始
 lib/mcp/              MCP 协议实现；改协议版本或工具暴露时看这里
 lib/ui/               本地界面；改面板时看这里
 lib/rerank/           重排；改模型、权重、池大小时看这里

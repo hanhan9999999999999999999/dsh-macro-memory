@@ -1,7 +1,7 @@
 {
   "note": "断言数与耗时基线：counts=每支自检脚本的 PASS 条数，ms=上次实测耗时，budgetMs=超时就杀的上限（约 4×ms，最低 30s），实际耗时超过 ms 的 1.5 倍只提醒不判红。故意增减断言、或确认某支本来就该这么慢之后，跑 node tools/check-all.mjs --update-baselines 重记。",
   "generatedBy": "tools/check-all.mjs --update-baselines",
-  "version": "0.56.4",
+  "version": "0.57.2",
   "counts": {
     "verify.mjs": 2037,
     "tools/probe-fusion.mjs": 794,
@@ -143,7 +143,9 @@
     "tools/probe-hull.mjs": 18,
     "tools/probe-regions.mjs": 35,
     "tools/probe-reinject.mjs": 18,
-    "tools/probe-edge-review.mjs": 9
+    "tools/probe-edge-review.mjs": 9,
+    "tools/probe-inject-budget.mjs": 34,
+    "tools/probe-audit.mjs": 38
   },
   "ms": {
     "verify.mjs": 7023,
@@ -157,7 +159,7 @@
     "tools/check-yaml.mjs": 75,
     "tools/doctor.mjs": 447,
     "tools/probe-graph.mjs": 17749,
-    "tools/param-audit.mjs": 21578,
+    "tools/param-audit.mjs": 21771,
     "tools/probe-load.mjs": 181,
     "tools/check-market.mjs": 422,
     "tools/probe-toolsize.mjs": 72,
@@ -286,7 +288,9 @@
     "tools/probe-hull.mjs": 78,
     "tools/probe-regions.mjs": 759,
     "tools/probe-reinject.mjs": 447,
-    "tools/probe-edge-review.mjs": 87
+    "tools/probe-edge-review.mjs": 87,
+    "tools/probe-inject-budget.mjs": 355,
+    "tools/probe-audit.mjs": 135
   },
   "budgetMs": {
     "verify.mjs": 30000,
@@ -300,7 +304,7 @@
     "tools/check-yaml.mjs": 30000,
     "tools/doctor.mjs": 30000,
     "tools/probe-graph.mjs": 71000,
-    "tools/param-audit.mjs": 87000,
+    "tools/param-audit.mjs": 88000,
     "tools/probe-load.mjs": 30000,
     "tools/check-market.mjs": 30000,
     "tools/probe-toolsize.mjs": 30000,
@@ -429,6 +433,8 @@
     "tools/probe-hull.mjs": 30000,
     "tools/probe-regions.mjs": 30000,
     "tools/probe-reinject.mjs": 30000,
-    "tools/probe-edge-review.mjs": 30000
+    "tools/probe-edge-review.mjs": 30000,
+    "tools/probe-inject-budget.mjs": 30000,
+    "tools/probe-audit.mjs": 30000
   }
 }

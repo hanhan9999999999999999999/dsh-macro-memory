@@ -1471,6 +1471,9 @@ var CONFIG_DEFAULTS = {
   // [macro-fusion 0.6.74] 压缩后重放的模式。lean（默认）：当前项目完整展开，其余项目只给目录；
   // full：逐位回到旧行为，把 readProjectQueried 里的每个项目都整段重灌。旧配置可显式设 full 回退。
   reinjectMode: "lean",
+  // [macro-fusion 0.57.0] 注入编译器：legacy 逐位保留旧快照/全量项目段；compiler 只给宪法、目录和工作集，
+  // 正文用 memory_read(id) 取。默认 legacy，避免升级即改变现有行为。
+  injectMode: "legacy",
   // [macro-fusion 0.6.40] 命中闸门：低于此分的命中不注入（0 = 关，逐位等同旧行为）。
   // [macro-fusion 0.6.45] 0.45 → 0.35，标定见 INJECT_FLOOR_DEF 那一段（真库读数逐位相同、gold 召回 +2.9 点）。
   // 这里写死字面值而不是引 INJECT_FLOOR_DEF：本对象在模块求值时先于那一行执行。
@@ -8210,7 +8213,7 @@ var INJECT_INDEX_HARD = 24;
 // （+3.3%）、整轮空 3 轮、只给 1 条 0 轮。12 轮大致是一个话题的来回长度：过了它再被问到，
 // 宁可再给一遍，也不要空着——旧条目还在历史里，重复一遍只是多花字，不给是直接丢能力。
 var INJECT_REINJECT_TURNS_DEF = 12;
-var DEFAULT_OPTS = { hitTopK: 2, titleMax: 40, injectMaxChars: 0, injectFloor: INJECT_FLOOR_DEF, injectBodyMax: INJECT_BODY_MAX_DEF, injectIndexLineCap: INJECT_INDEX_LINE_CAP_DEF, injectIndexByteCap: INJECT_INDEX_BYTE_CAP_DEF, injectSessionBudget: 0, injectRepeatSim: INJECT_REPEAT_SIM_DEF, injectReinjectTurns: INJECT_REINJECT_TURNS_DEF, injectQuestionFloor: INJECT_QUESTION_FLOOR_RATIO, injectMarginRatio: INJECT_MARGIN_RATIO_DEF, reinjectMode: "lean" };
+var DEFAULT_OPTS = { hitTopK: 2, titleMax: 40, injectMaxChars: 0, injectFloor: INJECT_FLOOR_DEF, injectBodyMax: INJECT_BODY_MAX_DEF, injectIndexLineCap: INJECT_INDEX_LINE_CAP_DEF, injectIndexByteCap: INJECT_INDEX_BYTE_CAP_DEF, injectSessionBudget: 0, injectRepeatSim: INJECT_REPEAT_SIM_DEF, injectReinjectTurns: INJECT_REINJECT_TURNS_DEF, injectQuestionFloor: INJECT_QUESTION_FLOOR_RATIO, injectMarginRatio: INJECT_MARGIN_RATIO_DEF, reinjectMode: "lean", injectMode: "legacy" };
 function sessionsFile(workspace, sessionId, dir = ".dsh-meow") {
   const safe = sessionId.replace(/[^A-Za-z0-9._-]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`);
   return join6(workspace, dir, "sessions", `${safe}.json`);
@@ -8577,7 +8580,445 @@ function visibleProjectNames(db, hidden) {
   }
   return [...names].sort((a, b) => a.localeCompare(b));
 }
+// ── 注入编译器（0.57.0）───────────────────────────────────────────────────────
+// 旧快照/项目段/重放段都是「把正文整段搬进上下文」，条目一多就 8–20K。
+// compiler 模式把注入拆成三层：常驻宪法（soul/user/rules 摘要）、项目目录（一行一条）、
+// 本会话工作集（最近两条给摘要，其余只给 id）。正文一律留在库里，模型用 memory_read(id) 取。
+// legacy 仍是默认，逐位保留旧行为；compiler 必须显式打开，回滚只需把 injectMode 改回 legacy。
+var COMPILER_INITIAL_CAP = 6000;
+var COMPILER_REPLAY_CAP = 4200;
+var COMPILER_REPLAY_SNAPSHOT_CAP = 2800;
+var COMPILER_PROJECT_CAP = 2200;
+var COMPILER_WRITTEN_CAP = 900;
+// ── 运行时注入预算（0.57.1）──────────────────────────────────────────────────
+// 配置里的 injectMaxChars 只能整只重挂 meow 才生效；而注入水位是随会话变化的，
+// 每次改配置都重启插件不现实。这个文件是工作区级的「运行时覆盖」：
+//   - 有它：五个上限按它走，下一次构建立即生效；
+//   - 没它 / 坏了：逐位退回配置与编译期默认（fail-open，注入不会因为一个坏 JSON 消失）；
+//   - reset 只删文件，不碰库、不碰配置。
+// 写入的唯一入口是 memory_admin(action="inject_budget")，不让设置页和工具各写一套。
+var INJECT_BUDGET_FILE = "inject-budget.json";
+var INJECT_BUDGET_DEFAULTS = {
+  initial: COMPILER_INITIAL_CAP,
+  replay: COMPILER_REPLAY_CAP,
+  snapshot: COMPILER_REPLAY_SNAPSHOT_CAP,
+  project: COMPILER_PROJECT_CAP,
+  written: COMPILER_WRITTEN_CAP
+};
+var INJECT_BUDGET_LIMITS = {
+  initial: [2000, 20000],
+  replay: [1200, 12000],
+  snapshot: [600, 8000],
+  project: [600, 6000],
+  written: [300, 3000]
+};
+function runtimeInjectBudgetPath(workspace, dir) {
+  if (typeof workspace !== "string" || workspace.length === 0) return null;
+  return join9(workspace, dir || ".dsh-meow", INJECT_BUDGET_FILE);
+}
+function normalizeInjectBudget(source) {
+  const values = {};
+  const adjustments = [];
+  const present = [];
+  const src = source && typeof source === "object" ? source : {};
+  for (const key of Object.keys(INJECT_BUDGET_DEFAULTS)) {
+    const fallback = INJECT_BUDGET_DEFAULTS[key];
+    const raw = src[key];
+    if (raw === void 0 || raw === null || raw === "") {
+      values[key] = fallback;
+      continue;
+    }
+    present.push(key);
+    const n = Number(raw);
+    if (!Number.isFinite(n)) {
+      values[key] = fallback;
+      adjustments.push(`${key} 不是数字，按默认 ${fallback} 算`);
+      continue;
+    }
+    const [min, max] = INJECT_BUDGET_LIMITS[key];
+    const whole = Math.round(n);
+    const clamped = Math.min(max, Math.max(min, whole));
+    if (clamped !== whole) {
+      adjustments.push(`${key} 从 ${whole} 夹到 ${clamped}（允许 ${min}–${max}）`);
+    }
+    values[key] = clamped;
+  }
+  // 只有两段都显式给了，才在写入时比较；只改 project、不改 replay 时，
+  // replay 可能还在配置里（比 4200 大），这时不能拿默认值把 project 砍掉。
+  if (present.includes("replay")) {
+    for (const key of ["snapshot", "project", "written"]) {
+      if (present.includes(key) && values[key] > values.replay) {
+        adjustments.push(`${key} 不能大于 replay，按 ${values.replay} 算`);
+        values[key] = values.replay;
+      }
+    }
+  }
+  return { values, adjustments, present };
+}
+function readRuntimeInjectBudget(workspace, dir) {
+  const path = runtimeInjectBudgetPath(workspace, dir);
+  if (path === null) return null;
+  if (!existsSync4(path)) return null;
+  try {
+    const raw = JSON.parse(readFileSync8(path, "utf8"));
+    const norm = normalizeInjectBudget(raw);
+    return {
+      ...norm.values,
+      present: norm.present,
+      path,
+      reason: typeof raw.reason === "string" ? raw.reason : "",
+      source: typeof raw.source === "string" ? raw.source : "runtime",
+      updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : "",
+      adjustments: norm.adjustments
+    };
+  } catch (err) {
+    return {
+      invalid: true,
+      path,
+      error: err instanceof Error ? err.message : String(err)
+    };
+  }
+}
+function writeRuntimeInjectBudget(workspace, dir, patch = {}, meta = {}) {
+  const path = runtimeInjectBudgetPath(workspace, dir);
+  if (path === null) throw new Error("inject_budget: 拿不到工作区，预算文件无处可写");
+  const current = readRuntimeInjectBudget(workspace, dir);
+  const base = current !== null && current.invalid !== true ? current : {};
+  const norm = normalizeInjectBudget(patch);
+  // 只写这次真正给了的字段：文件里没写的段继续继承配置/编译默认。
+  // 以前把五段默认值一起写进去，结果「只调 replay」也会顺手把 initial 从配置值改成 6000。
+  const record = {
+    version: 1,
+    ...(current !== null && current.invalid !== true
+      ? Object.fromEntries((current.present ?? []).map((key) => [key, current[key]]))
+      : {}),
+    ...Object.fromEntries(norm.present.map((key) => [key, norm.values[key]])),
+    reason: String(meta.reason ?? base.reason ?? "").slice(0, 240),
+    source: String(meta.source ?? "runtime"),
+    updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+  };
+  mkdirSync6(dirname6(path), { recursive: true });
+  const tmp = `${path}.tmp-${process.pid}-${Date.now()}`;
+  writeFileSync5(tmp, `${JSON.stringify(record, null, 2)}\n`, "utf8");
+  try {
+    renameSync6(tmp, path);
+  } catch (err) {
+    try {
+      unlinkSync(tmp);
+    } catch {
+    }
+    throw err;
+  }
+  return { ...record, path, adjustments: norm.adjustments };
+}
+function clearRuntimeInjectBudget(workspace, dir) {
+  const path = runtimeInjectBudgetPath(workspace, dir);
+  if (path === null || !existsSync4(path)) return false;
+  unlinkSync(path);
+  return true;
+}
+function resolveRuntimeInjectOpts(workspace, dir, base, kind) {
+  const rb = readRuntimeInjectBudget(workspace, dir);
+  if (rb === null) return { ...base, injectBudgetSource: "config", injectBudgetPath: null };
+  if (rb.invalid === true) {
+    return { ...base, injectBudgetSource: "runtime-invalid", injectBudgetPath: rb.path };
+  }
+  const picked = (key) => rb.present.includes(key) && Number.isFinite(rb[key]) ? rb[key] : null;
+  const configTotal = Number.isFinite(base.injectMaxChars) && base.injectMaxChars > 0 ? base.injectMaxChars : null;
+  const initial = picked("initial") ?? configTotal ?? COMPILER_INITIAL_CAP;
+  const replay = picked("replay") ?? configTotal ?? COMPILER_REPLAY_CAP;
+  const pickChild = (budgetKey, optKey, fallback) => Math.min(picked(budgetKey) ?? base[optKey] ?? fallback, replay);
+  return {
+    ...base,
+    injectMaxChars: kind === "replay" ? replay : initial,
+    injectSnapshotMaxChars: pickChild("snapshot", "injectSnapshotMaxChars", COMPILER_REPLAY_SNAPSHOT_CAP),
+    injectProjectMaxChars: pickChild("project", "injectProjectMaxChars", COMPILER_PROJECT_CAP),
+    injectWrittenMaxChars: pickChild("written", "injectWrittenMaxChars", COMPILER_WRITTEN_CAP),
+    injectBudgetSource: rb.present.length > 0 ? "runtime" : "config",
+    injectBudgetPath: rb.path
+  };
+}
+var COMPILER_STABLE_MAX = 240;
+var COMPILER_RULE_MAX = 160;
+var COMPILER_PROJECT_HEAD_MAX = 40;
+var COMPILER_PROJECT_BODY_MAX = 96;
+var COMPILER_WRITTEN_BODY_MAX = 260;
+function fitCompilerText(text, cap, label) {
+  const s = String(text ?? "");
+  if (!(cap > 0) || s.length <= cap) return s;
+  // 不用 budgetText：它按空行分块，遇到一个超大块会直接 break，后面的块全丢；
+  // 真实库里 soul/user/rules 合起来一大块，正好会触发「只剩导引」的退化。
+  // 这里按行前缀保留，尾部（结束语/边界）单独留住，最后再硬切一次保证 ≤ cap。
+  const lines = s.split("\n");
+  const tail = lines.slice(-2);
+  const tailText = tail.join("\n");
+  const note = `…（「${label}」已按上限 ${cap} 字截断，其余用 memory_read / memory_project 取。）`;
+  const budget = Math.max(1, cap - tailText.length - note.length - 2);
+  const kept = [];
+  let used = 0;
+  for (const line of lines.slice(0, -2)) {
+    const cost = line.length + (kept.length > 0 ? 1 : 0);
+    if (used + cost > budget) break;
+    kept.push(line);
+    used += cost;
+  }
+  let out = [...kept, ...tail].join("\n");
+  if (out.length + 1 + note.length <= cap) out = `${out}\n${note}`;
+  return out.length <= cap ? out : clipChars(out, cap);
+}
+function compilerOneLine(value, max) {
+  const raw = String(value ?? "").replace(/\s+/g, " ").trim();
+  if (!raw) return "";
+  const cut = raw.search(/[。！？!?\.](?:\s|$)/);
+  const sentence = cut >= 0 ? raw.slice(0, cut + 1) : raw;
+  const n = Number.isFinite(max) ? Math.max(8, Math.floor(max)) : 96;
+  return sentence.length > n ? `${sentence.slice(0, n - 1)}…` : sentence;
+}
+function compilerStableEntry(r, max) {
+  return `- [${r.id}] ${compilerOneLine(r.content, max)}`;
+}
+function compilerProjectHead(r) {
+  const title = compilerOneLine(r.title, COMPILER_PROJECT_HEAD_MAX);
+  const body = compilerOneLine(r.content, COMPILER_PROJECT_BODY_MAX);
+  if (!title) return `- [${r.id}] ${body}`;
+  return `- [${r.id}] ${title}${body && body !== title ? ` — ${body}` : ""}`;
+}
+function buildCompilerSnapshot(db, o) {
+  const lbl3 = (key, params) => fillTemplate(keyedValue("labels", key), params);
+  const visible = (rows) => rows.filter((r) => !isHidden(o.hidden, r.id));
+  const soul = visible(db.list("soul", { status: "active" }));
+  const user = visible(db.list("user", { status: "active" }));
+  const globalRules = visible(db.list("rules", { status: "active" }))
+    .filter((r) => isGlobalScope(r.project) && r.importance >= 2)
+    .sort((a, b) => (b.importance ?? 0) - (a.importance ?? 0) || (b.updated_at ?? 0) - (a.updated_at ?? 0));
+  const cap = Number.isFinite(o.injectMaxChars) && o.injectMaxChars > 0
+    ? o.injectMaxChars
+    : COMPILER_INITIAL_CAP;
+  // rules 是行为宪法，必须优先于 user 事实；否则真实库 42 条 user 会把 31 条 rules 全挤掉。
+  // 三段各给独立配额，剩余空间再按 6:4 分给 rules / user；soul 很少，单独留 400。
+  const stableBudget = Math.max(1200, cap - 700);
+  const soulCap = soul.length > 0 ? Math.min(400, stableBudget) : 0;
+  const rest = Math.max(600, stableBudget - soulCap);
+  const ruleCap = Math.max(600, Math.round(rest * 0.6));
+  const userCap = Math.max(300, rest - ruleCap);
+  const lines = [lbl3("inject.title"), ""];
+  const injected = [];
+  const push = (label, rows, max, charCap) => {
+    if (rows.length === 0) return;
+    const header = lbl3("inject.sectionFormat", { label });
+    let used = header.length + 1;
+    const kept = [];
+    for (const r of rows) {
+      const line = compilerStableEntry(r, max);
+      if (kept.length > 0 && used + line.length + 1 > charCap) break;
+      kept.push(line);
+      used += line.length + 1;
+      injected.push(r.id);
+    }
+    if (kept.length === 0) return;
+    lines.push(header, ...kept, "");
+  };
+  push(lbl3("inject.aboutYou"), soul, COMPILER_STABLE_MAX, soulCap);
+  push(lbl3("inject.rules"), globalRules, COMPILER_RULE_MAX, ruleCap);
+  push(lbl3("inject.aboutUser"), user, COMPILER_STABLE_MAX, userCap);
+  const projectNames = o.hidden && typeof o.hidden.has === "function" && o.hidden.size > 0
+    ? visibleProjectNames(db, o.hidden)
+    : db.listProjectNames();
+  if (projectNames.length > 0) {
+    const max = Number.isFinite(o.titleMax) ? o.titleMax : 40;
+    const shown = projectNames.map((n) => n.length > max ? n.slice(0, max) + "\u2026" : n);
+    lines.push(lbl3("inject.sectionFormat", { label: lbl3("inject.guide") }));
+    lines.push(lbl3("inject.guideSearchLine"));
+    lines.push(lbl3("inject.guideProjectLine"));
+    lines.push(lbl3("inject.guideProjects", { list: shown.join(" / ") }));
+    lines.push("");
+  }
+  if (lines.length <= 2) return null;
+  lines.push(lbl3("inject.end"));
+  lines.push(lbl3("inject.boundary"));
+  return { body: fitCompilerText(lines.join("\n").trimEnd(), cap, "长期记忆"), injectedIds: injected };
+}
+function buildCompilerProjectSection(db, workspace, project, dir, opts = {}) {
+  const rows = db.list("project").filter((r) => projectList(r.project).includes(project) && !isHidden(opts.hidden, r.id));
+  const ids = [];
+  const active2 = rows.filter((r) => r.status === "active");
+  const done = sortByUpdatedAt(
+    rows.filter((r) => r.subcategory === "todo" && r.status === "stale" && r.updated_at !== null)
+      .sort((a, b) => (b.updated_at ?? 0) - (a.updated_at ?? 0)).slice(0, 5)
+  );
+  const bySub = /* @__PURE__ */ new Map();
+  for (const r of active2) {
+    const sub = r.subcategory ?? "overview";
+    const list = bySub.get(sub) ?? [];
+    list.push(r);
+    bySub.set(sub, list);
+  }
+  const sections = [];
+  const pushGroup = (heading, list) => {
+    if (list.length === 0) return;
+    const group = [heading];
+    for (const r of list) {
+      ids.push(r.id);
+      group.push(compilerProjectHead(r));
+    }
+    sections.push(group.join("\n"));
+  };
+  const projectRules = sortByUpdatedAt(
+    db.list("rules").filter((r) => projectList(r.project).includes(project) && r.status === "active" && !isHidden(opts.hidden, r.id))
+  );
+  pushGroup(lbl2("inject.rules"), projectRules);
+  for (const sub of PROJECT_SUBCATEGORIES) {
+    if (sub === "todo") {
+      const todos = sortByUpdatedAt(bySub.get("todo") ?? []);
+      if (todos.length === 0 && done.length === 0) continue;
+      const group = [sectionTitle("todo")];
+      if (done.length > 0) {
+        group.push(lbl2("project.todoDone"));
+        for (const r of done) {
+          ids.push(r.id);
+          group.push(compilerProjectHead(r));
+        }
+      }
+      if (todos.length > 0) {
+        group.push(lbl2("project.todoOpen"));
+        for (const r of todos) {
+          ids.push(r.id);
+          group.push(compilerProjectHead(r));
+        }
+      }
+      sections.push(group.join("\n"));
+    } else {
+      pushGroup(sectionTitle(sub), sortByUpdatedAt(bySub.get(sub) ?? []));
+    }
+  }
+  if (sections.length === 0) return null;
+  const dbPath = memoryDbPath(workspace, dir);
+  const text = [
+    lbl2("project.header", { name: project }),
+    "",
+    sections.join("\n\n"),
+    "",
+    "\u2014\u2014",
+    `\u4EE5\u4E0A\u4E3A\u9879\u76EE\u7D22\u5F15\uFF1B\u9700\u8981\u6B63\u6587\u7528 memory_read(id) \u53D6\u3002\u5E93\uFF1A${dbPath}`
+  ].join("\n");
+  const projectCap = Number.isFinite(opts.injectProjectMaxChars) ? opts.injectProjectMaxChars : COMPILER_PROJECT_CAP;
+  const cap = Number.isFinite(opts.injectMaxChars) && opts.injectMaxChars > 0
+    ? Math.min(opts.injectMaxChars, projectCap)
+    : projectCap;
+  return { text: fitCompilerText(text, cap, project), ids };
+}
+function buildCompilerWrittenSection(db, workspace, sessionId, dir, exclude, hidden, opts = {}) {
+  const ordered = [...readWritten(workspace, sessionId, dir)];
+  for (const { id } of db.idsBySession(sessionId)) {
+    if (!ordered.includes(id)) ordered.push(id);
+  }
+  const rows = [];
+  for (const id of ordered) {
+    if (exclude.has(id) || isHidden(hidden, id)) continue;
+    const found = db.findById(id);
+    if (!found || found.row.status !== "active") continue;
+    rows.push(found.row);
+  }
+  const kept = rows.slice(-MAX_REINJECT_WRITTEN);
+  if (kept.length === 0) return null;
+  const fullCount = Math.min(2, kept.length);
+  const recent = kept.slice(kept.length - fullCount);
+  const older = kept.slice(0, kept.length - fullCount);
+  const lines = [
+    lbl2("inject.sectionFormat", { label: lbl2("inject.writtenSection") }),
+    lbl2("inject.writtenIntro")
+  ];
+  if (older.length > 0) {
+    const note = lblSoft("inject.writtenOlder");
+    if (note) lines.push(note);
+    lines.push(...older.map((r) => fmtWrittenPointer(r, opts.titleMax)));
+  }
+  for (const r of recent) {
+    lines.push(`- [${r.level}] [${r.id}] ${compilerOneLine(r.title, COMPILER_PROJECT_HEAD_MAX)}`);
+    const body = compilerOneLine(r.content, COMPILER_WRITTEN_BODY_MAX);
+    if (body) lines.push(`  ${body}`);
+  }
+  if (recent.length > 0) lines.push("\u9700\u8981\u5168\u6587\u7528 memory_read(id) \u53D6\u3002");
+  const writtenCap = Number.isFinite(opts.injectWrittenMaxChars) ? opts.injectWrittenMaxChars : COMPILER_WRITTEN_CAP;
+  const cap = Number.isFinite(opts.injectMaxChars) && opts.injectMaxChars > 0
+    ? Math.min(opts.injectMaxChars, writtenCap)
+    : writtenCap;
+  return { text: fitCompilerText(lines.join("\n"), cap, "本会话写入"), ids: kept.map((r) => r.id) };
+}
+function buildCompilerReinjection(db, workspace, sessionId, projects, o, dir) {
+  const snapshotLimit = Number.isFinite(o.injectSnapshotMaxChars) ? o.injectSnapshotMaxChars : COMPILER_REPLAY_SNAPSHOT_CAP;
+  const snapshotCap = Number.isFinite(o.injectMaxChars) && o.injectMaxChars > 0
+    ? Math.min(o.injectMaxChars, snapshotLimit)
+    : snapshotLimit;
+  const snapshot = buildInjectionBody(db, { ...o, injectMaxChars: snapshotCap });
+  const queried = Array.isArray(projects) ? projects.filter((p) => typeof p === "string" && p.length > 0) : [];
+  const stored = getCurrentProject(workspace, sessionId, dir);
+  const current = typeof o.currentProject === "string" && o.currentProject.length > 0 ? o.currentProject : stored;
+  const primary = current || queried[queried.length - 1] || null;
+  const ordered = [...new Set([primary, ...queried].filter(Boolean))];
+  let chosen = null;
+  let built = null;
+  for (const project of ordered) {
+    const candidate = buildCompilerProjectSection(db, workspace, project, dir, o);
+    if (candidate !== null) {
+      chosen = project;
+      built = candidate;
+      break;
+    }
+  }
+  const manifest = buildProjectManifest(db, ordered.filter((p) => p !== chosen).reverse(), o);
+  const projectIds = new Set(built?.ids ?? []);
+  const written = buildCompilerWrittenSection(
+    db, workspace, sessionId, dir,
+    new Set([...snapshot?.injectedIds ?? [], ...projectIds]),
+    o.hidden, o
+  );
+  if (snapshot === null && built === null && manifest === null && written === null) return null;
+  const lines = [];
+  if (snapshot !== null) {
+    lines.push(snapshot.body);
+    lines.push("");
+  }
+  if (built !== null || manifest !== null || written !== null) {
+    lines.push(lbl2("inject.sectionFormat", { label: lbl2("inject.reinjectSection") }));
+    lines.push(lbl2("inject.reinjectIntro"));
+    lines.push("");
+    if (built !== null) {
+      lines.push(built.text);
+      lines.push("");
+    }
+    if (manifest !== null) {
+      lines.push(manifest.text);
+      lines.push("");
+    }
+  }
+  if (written !== null) {
+    lines.push(written.text);
+    lines.push("");
+  }
+  lines.push(lbl2("inject.boundary"));
+  const cap = Number.isFinite(o.injectMaxChars) && o.injectMaxChars > 0
+    ? o.injectMaxChars
+    : COMPILER_REPLAY_CAP;
+  const text = fitCompilerText(lines.join("\n").trimEnd(), cap, "重放注入");
+  const replayedIds = [...new Set([...snapshot?.injectedIds ?? [], ...projectIds, ...written?.ids ?? []])];
+  if (replayedIds.length > 0) markInjected(workspace, sessionId, replayedIds, dir);
+  try {
+    dreamLog(
+      workspace,
+      dir,
+      `inject-snapshot kind=replay chars=${text.length} cap=${cap} source=${o.injectBudgetSource} mode=${o.injectMode} ids=${replayedIds.length}`
+    );
+  } catch {
+  }
+  return {
+    text,
+    injectedIds: replayedIds,
+    budget: { cap, source: o.injectBudgetSource, mode: o.injectMode, path: o.injectBudgetPath ?? null }
+  };
+}
 function buildInjectionBody(db, o) {
+  if (o.injectMode === "compiler") return buildCompilerSnapshot(db, o);
   const lbl3 = (key, params) => fillTemplate(keyedValue("labels", key), params);
   // [macro-memory 0.48.0] 快照也是「读」：别人的 private 不能从这里整段搬进上下文。
   const visible = (rows) => rows.filter((r) => !isHidden(o.hidden, r.id));
@@ -8619,12 +9060,24 @@ function buildInjectionBody(db, o) {
   return { body: fitted.text, injectedIds: injected };
 }
 function buildInjection(db, workspace, sessionId, _firstUserText = "", opts = {}, dir = ".dsh-meow") {
-  const o = { ...DEFAULT_OPTS, ...opts };
+  const o = resolveRuntimeInjectOpts(workspace, dir, { ...DEFAULT_OPTS, ...opts }, "initial");
   const built = buildInjectionBody(db, o);
   if (built === null) return null;
   const text = built.body;
   if (built.injectedIds.length > 0) markInjected(workspace, sessionId, built.injectedIds, dir);
-  return { text, injectedIds: built.injectedIds };
+  try {
+    dreamLog(
+      workspace,
+      dir,
+      `inject-snapshot kind=initial chars=${text.length} cap=${o.injectMaxChars} source=${o.injectBudgetSource} mode=${o.injectMode} ids=${built.injectedIds.length}`
+    );
+  } catch {
+  }
+  return {
+    text,
+    injectedIds: built.injectedIds,
+    budget: { cap: o.injectMaxChars, source: o.injectBudgetSource, mode: o.injectMode, path: o.injectBudgetPath ?? null }
+  };
 }
 var lbl2 = (key, params) => fillTemplate(keyedValue("labels", key), params);
 // [macro-fusion 0.6.59] 可选文案：缺了就用 ''，让调用方退回旧文案。
@@ -8785,7 +9238,8 @@ function buildProjectManifest(db, projects, opts = {}) {
   return { text: [heading, ...lines].join("\n"), projects: lines.length };
 }
 function buildReinjection(db, workspace, sessionId, projects, opts = {}, dir = ".dsh-meow") {
-  const o = { ...DEFAULT_OPTS, ...opts };
+  const o = resolveRuntimeInjectOpts(workspace, dir, { ...DEFAULT_OPTS, ...opts }, "replay");
+  if (o.injectMode === "compiler") return buildCompilerReinjection(db, workspace, sessionId, projects, o, dir);
   const snapshot = buildInjectionBody(db, o);
   const projectTexts = [];
   const projectIds = /* @__PURE__ */ new Set();
@@ -8849,7 +9303,19 @@ function buildReinjection(db, workspace, sessionId, projects, opts = {}, dir = "
   const text = budgetText(lines.join("\n").trimEnd(), o.injectMaxChars ?? 0, "重放注入").text;
   const replayedIds = [...new Set([...snapshot?.injectedIds ?? [], ...projectIds, ...written?.ids ?? []])];
   if (replayedIds.length > 0) markInjected(workspace, sessionId, replayedIds, dir);
-  return { text, injectedIds: replayedIds };
+  try {
+    dreamLog(
+      workspace,
+      dir,
+      `inject-snapshot kind=replay chars=${text.length} cap=${o.injectMaxChars ?? 0} source=${o.injectBudgetSource} mode=${o.injectMode} ids=${replayedIds.length}`
+    );
+  } catch {
+  }
+  return {
+    text,
+    injectedIds: replayedIds,
+    budget: { cap: o.injectMaxChars ?? 0, source: o.injectBudgetSource, mode: o.injectMode, path: o.injectBudgetPath ?? null }
+  };
 }
 // ── 注入预算（0.6.38）────────────────────────────────────────────────────────
 //
@@ -14814,6 +15280,7 @@ var config = z.object({
    *  full = 逐位回到旧行为，把 readProjectQueried 里的每个项目都整段重灌。
    *  目录不是丢失：要用别的项目时照旧 memory_project 取全景。 */
   reinjectMode: z.union(["lean", "full"]).default("lean"),
+  injectMode: z.union(["legacy", "compiler"]).default("legacy"),
   /** 导引标题截断长度。 */
   titleMax: z.number().min(10).max(200).default(40),
   /** 是否在 ReAct 任务结束后自动注入反思。 */
@@ -14908,6 +15375,9 @@ function validateConfigUserLayer(value) {
   reqNum("injectReinjectTurns");
   if (v.reinjectMode !== void 0 && v.reinjectMode !== "lean" && v.reinjectMode !== "full") {
     throw new Error("reinjectMode \u5FC5\u987B\u662F lean \u6216 full");
+  }
+  if (v.injectMode !== void 0 && v.injectMode !== "legacy" && v.injectMode !== "compiler") {
+    throw new Error("injectMode \u5FC5\u987B\u662F legacy \u6216 compiler");
   }
   reqNum("injectQuestionFloor");
   reqBool("reflect");
@@ -15015,6 +15485,7 @@ function resolveConfig(config2) {
     // [macro-fusion 0.6.74] 重放模式只有两档：读坏了/旧配置缺省一律回 lean（省 token 的默认），
     // 只有显式写 full 才回旧的全量重灌。
     reinjectMode: c.reinjectMode === "full" ? "full" : "lean",
+    injectMode: c.injectMode === "compiler" ? "compiler" : "legacy",
     // [macro-fusion 0.6.60] 问句分档是 0–1 的比例：非数字回默认 0.6（配置读坏了不许变成「问句不设防」，
     // 也不许变成「问句全挡」），数字夹到 [0,1]，1 = 关（问句与祈使句同一个 floor）。
     injectQuestionFloor: Number.isFinite(c.injectQuestionFloor) ? Math.min(1, Math.max(0, c.injectQuestionFloor)) : INJECT_QUESTION_FLOOR_RATIO,
@@ -15195,7 +15666,7 @@ function settingsDiag(line) {
   } catch {
   }
 }
-var LIVE_CONFIG_KEYS = ["hitTopK", "titleMax", "injectMaxChars", "injectFloor", "injectQuestionFloor", "injectBodyMax", "injectIndexLineCap", "injectIndexByteCap", "injectSessionBudget", "injectRepeatSim", "injectMarginRatio", "injectReinjectTurns", "reinjectMode", "reflect", "reflectTurns", "autoMigrate", "promptLang", "disabledWorkspaces"];
+var LIVE_CONFIG_KEYS = ["hitTopK", "titleMax", "injectMaxChars", "injectFloor", "injectQuestionFloor", "injectBodyMax", "injectIndexLineCap", "injectIndexByteCap", "injectSessionBudget", "injectRepeatSim", "injectMarginRatio", "injectReinjectTurns", "reinjectMode", "injectMode", "reflect", "reflectTurns", "autoMigrate", "promptLang", "disabledWorkspaces"];
 var LIVE_DREAM_KEYS = ["enabled", "idleMinutes", "suppressWindows", "suppressLeadMinutes", "checkMinutes", "timeZone", "rulesReviewDays"];
 function workspaceDisabledMatch(list, ws) {
   const n = normalizeWorkspacePath(ws);
@@ -15747,6 +16218,7 @@ ${e.stack ?? ""}` : String(e)}
         titleMax: resolved.titleMax,
         injectMaxChars: resolved.injectMaxChars,
         reinjectMode: resolved.reinjectMode,
+        injectMode: resolved.injectMode,
         hidden: injectionHidden
       }, resolved.projectDir);
       clearReinjectPending(ws, sid, resolved.projectDir);
@@ -15785,6 +16257,7 @@ ${e.stack ?? ""}` : String(e)}
             hitTopK: resolved.hitTopK,
             titleMax: resolved.titleMax,
             injectMaxChars: resolved.injectMaxChars,
+            injectMode: resolved.injectMode,
             hidden: injectionHidden
           }, resolved.projectDir);
           if (injected) {
@@ -16987,6 +17460,18 @@ async function denseGate(query, docs, opts = {}) {
   const info = { fired: false, cos: null, th, why: '', nearest: null, covered: 0, total: 0 };
   if (th <= 0) { info.why = '闸门关着（MEOW_DENSE_ABSTAIN=0）'; denseGateLast = info; return info; }
   if (denseDisabled()) { info.why = '稠密被 MEOW_DENSE=0 关掉，不判'; denseGateLast = info; return info; }
+  // [macro-fusion 0.6.20] 关键词是人工标签，不是正文的近义改写：问句与某条 keywords 精确相同时，
+  // 词法已经给出了明确来路，不能让「正文向量不够近」把这条真命中判成空手。反过来，问句只是
+  // 长句里包含某个关键词时仍照常走闸门——那才可能是「沾了一个词、问的却是别的事」。
+  const exactQ = String(query ?? '').trim().toLowerCase();
+  const exactKeyword = exactQ.length > 0 && (Array.isArray(docs) ? docs : []).some((d) =>
+    (Array.isArray(d?.keywords) ? d.keywords : []).some((k) => String(k ?? '').trim().toLowerCase() === exactQ),
+  );
+  if (exactKeyword) {
+    info.why = '问句与某条 keywords 精确相同，按词法命中处理，不判空手';
+    denseGateLast = info;
+    return info;
+  }
   const near = await denseNearest(query, docs, opts);
   if (near === null) { info.why = '稠密没就绪，不判'; denseGateLast = info; return info; }
   info.covered = near.covered;
@@ -17445,6 +17930,12 @@ export {
   buildProjectSectionText,
   buildReflectMessage,
   buildReinjection,
+  INJECT_BUDGET_DEFAULTS,
+  INJECT_BUDGET_LIMITS,
+  readRuntimeInjectBudget,
+  writeRuntimeInjectBudget,
+  clearRuntimeInjectBudget,
+  resolveRuntimeInjectOpts,
   clearReinjectPending,
   closeAllDbs,
   collectDreamRounds,

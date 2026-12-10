@@ -3,6 +3,12 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.57.2 里程碑** · 第九个工具：只读审计先诊断，修正仍交给既有工具
+> **一、为什么加。** 预算、待补连线、错边账、星图体检和快照分散在几个工具的回执里，模型察觉到“哪里不对”却不知道该先查哪一面。`memory_audit` 把这些检查收成一个只读入口。
+> **二、怎么用。** `scope=all|budget|links|graph|snapshot`，`limit` 1–50；输出 findings，每条带 `code/domain/severity/evidence/suggestedTool/suggestedArgs/requiresConfirmation/verifyBy`，末尾固定一段 `{readonly:true,findings:[...]}` JSON。它不写库、不改队列、不拍快照。
+> **三、边界。** 执行仍归 `memory_admin`（预算/库/快照）、`memory_link`（连线/错边）、`memory_dream`（整理）；审计只给建议，执行后再审。工具面从 8 个变 9 个，注入 1,277 字符。
+> **四、判据。** 新增 `tools/probe-audit.mjs` 38 条；宿主 9 个工具 schema 合计 17,477 B；全量 143 支 / 6,862 条断言。
+
 > **0.56.4 修复** · npm 把 0.56.3 卡在 staged，补丁版本重发同一份代码
 > **一、病在 registry 的异步发布。** 0.56.3 的 `npm publish` 打印 `+` 且 exit 0，但版本与 tarball 一直 404；重试返回 `409 Conflict - Cannot publish over previously staged version "0.56.3"`。`npm stage list`（含 npm 11.21.1）为空，没有 stage-id 可批准或拒绝；这是 [npm/cli#9889](https://github.com/npm/cli/issues/9889) 记录的 registry 卡死，不是包内容、token 或 dry-run 问题。
 > **二、处理。** 代码一行不改，只把版本升到 0.56.4，重新打 tag / Release / npm；0.56.3 的 GitHub Release 与二进制保留不动。0.56.3 的 npm 版本在排队约 40 分钟后才公开，发布当时确实取不到，因此 0.56.4 是当时 npm 可用的补丁版本，两者代码相同。两个包继续同源打包、同一份 tarball 校验。

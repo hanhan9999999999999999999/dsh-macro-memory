@@ -20389,3 +20389,29 @@ Task 15 的全量回归还要求 `check-all` 的 STEPS 同时登记这三支；`
 - 用 npm 11.21.1 查 `npm stage list` 仍为空，没有 stage-id 可批准或拒绝；认证接口 `/-/stage?package=...` 也是 `total: 0`。npm 状态页正常，`whoami`、`owner ls`、`dry-run=false` 都正常；这是 [npm/cli#9889](https://github.com/npm/cli/issues/9889) 记录的 registry 卡死，不是包内容或 token 问题。
 - 处理：代码一行不改，版本升到 0.56.4，重新打 tag / Release / npm；0.56.3 的 GitHub Release 与四平台二进制保留不动。0.56.3 的 npm 版本在排队约 40 分钟后也公开了，但发布当时取不到，所以 0.56.4 是当时 npm 可用的补丁版本，两者代码相同。两个包仍同源打包、同一份 tarball 校验。
 - 发版后全量按 0.56.4 复跑 **141/141、6,790 条、561.5s、exit 0**；`check-release` 的 npm latest、formula 哈希、Release 正文全部对齐，`check-release` **ALL PASS**。0.56.4 的两个 npm 包在本机 `npm.cmd publish` 后约 5 分钟公开（`macro-memory@0.56.4`、`dsh-macro-memory@0.56.4`）。
+
+## 未发版 · 注入编译器（0.57.0 候选，2026-12-10）
+
+首轮注入在真实库上约 13K、压缩后重放约 15K，原因是 `buildInjectionBody` / `buildProjectSection` / `buildWrittenSection` 都把正文整段搬进上下文。新增 `injectMode: "legacy" | "compiler"`，默认仍是 `legacy`；desktop profile 的 `cordis.patch.yml` 显式设 `injectMode: compiler`。compiler 把注入拆成「常驻宪法 + 项目目录 + 工作集」：soul/user/rules 每条压成 `- [id] 首句`（user/soul 240 字、rules 160 字），rules 先占 60% 配额，避免被 user 挤掉；项目一条一行标题+96 字摘要；written 最近 2 条给 260 字摘要、更旧只留标题指针。首轮上限 6000、重放 4200（重放里的 snapshot 另限 2800），所有路径仍记 `injectedIds`，下一轮不重复灌。
+
+判据：`tools/probe-inject-compiler.mjs` **19/19**（C1/C2 配置校验；I1–I8 首轮上限、id/头部、长尾巴不出现、项目名、injectedIds、legacy 回退、显式 cap、非法 mode；R1–R9 重放上限、当前项目摘要、其余项目目录、hidden、ids、written 摘要/指针、legacy 回退、显式 cap 压低）。`tools/probe-inject-compiler-db.mjs` 把真实 `memory.db` 复制到临时目录对拍，只读不写：实测 user 42 条 / 9,314 字、rules 31 条 / 6,589 字；首轮 legacy 13,282 → compiler 4,714，重放 legacy 14,797 → compiler 2,982，compiler 首轮头部已出现「设计原则」段。`tools/probe-reinject.mjs` 18/18 仍绿。
+
+## 未发版 · 注入预算的运行时调口（0.57.1 候选，2026-12-10）
+
+14,147 字的注入日志里，8 个会话有 7 个贴着 100%（6 个精确 4,147 字、1 个 4,148 字），只有首轮 4,711/4,714 字未触顶。结论不是「上限太死」，而是「封顶函数」：项目一多、首轮先吃满 6,000，重放必然贴着 4,200；真正缺的是「预算 → 保留规则 → 实测水位 → 再调」的闭环。若只是把常数调大，下一次项目增长会再次贴顶，而且调大后没有任何读口能告诉调用方「这一轮为什么少了一段」。
+
+现在每次 `buildInjection` / `buildReinjection` 先读工作区 `.dsh-meow/inject-budget.json`，有则覆盖编译器的五个常量：`initial`（出厂 6000，允许 2000–20000）、`replay`（4200，1200–12000）、`snapshot`（2800，600–8000）、`project`（2200，600–6000）、`written`（900，300–3000）。子段不得大于 `replay`；文件坏掉时按出厂值 fail-open，不让一次手滑把注入变成空串。没有文件时行为与旧版逐字一致，`injectMaxChars` 仍是最后一道总上限。
+
+调口只有一处：`memory_admin(action="inject_budget")`。不给 `inject` 是只读报告（当前值、来源、最近水位）；给 `inject` 就写盘，`reason` 一并落进文件，回执告诉你怎么回滚；`reset` 只删这份预算文件，不碰记忆库、不碰 profile 配置。AI 不需要重启 DSH，也不需要改 YAML。`tools/probe-inject-budget.mjs` **34/34** 覆盖读写、越界、子段大于 replay、坏 JSON、导入参数归一化、面板与工具两条路、写后 dream 水位立即出现；临时目录 `E:\Temp\macro-inject-budget-F9a240`。`inject-snapshot` 账本记录每次注入的预算来源与实测水位。dream 面板只在存在预算文件时追加「注入水位」段；没有文件时旧回执一个字不变，不污染无数据的工作区。
+
+刻意不做无监督自动调参：水位只给读数和建议，改不改由调用方看完再决定。自动改预算会把一次偶发的项目膨胀写成长期配额，下一次真正需要上下文时反而被自己压死。
+
+判据：`tools/probe-inject-budget.mjs` **34/34**；`tools/probe-inject-compiler.mjs` **19/19**、`tools/probe-reinject.mjs` **18/18**、`tools/probe-tools.mjs` **ALL PASS**、`tools/probe-words.mjs` **ALL PASS**、`tools/doctor.mjs` **PASS**（1 条 WARN 是本段补记前的文档出处，补记后消失）。
+
+## 0.57.2 · 第九工具 memory_audit：只读诊断，修正仍交给别的工具（2026-12-10）
+
+工具面从 8 个增到 9 个。新增的 `memory_audit` 不是第二个 `memory_admin`：它零写入，只把「注入预算坏 JSON / 连续贴顶、待补连线、错边账、星图体检、快照缺失」查成结构化 findings，每条带 `severity`、`evidence`、`suggestedTool`、`suggestedArgs`、`requiresConfirmation`、`verifyBy`；执行仍归 `memory_admin`（配置与库）、`memory_link`（连线）、`memory_dream`（整理），执行完再审计。`scope` 五档 `all|budget|links|graph|snapshot`，`limit` 默认 12、范围 1–50，输出尾部永远带一段只读 JSON，零条 findings 也带。
+
+实现落在 `lib/macro/defs/audit.js`，注册在 `lib/macro/tools.js` 末尾；`lib/macro/defs/admin.js` 的 `inject` 预算字段与审计的 `limit` 都去掉了宿主不支持的 `minimum/maximum`，范围改写在 description，运行时仍由 `setInjectionBudget` 夹取。常驻手册 `lib/macro/prompt.js` 改成 9 个 `memory_*`、1,277 字符，余量 123；宿主投影后的工具 schema 合计 17,477 B，vendor 17 个原工具仍是 28,644 B。
+
+判据：`tools/probe-audit.mjs` **38/38**（工具面/schema、干净状态零 findings、预算坏 JSON 与贴顶、待补队列、错边账、星图非零/空图、快照缺失/存在、scope/limit、无工作区；全部临时目录，不碰真实库）；`tools/probe-host.mjs` 29/29；`tools/probe-words.mjs` ALL PASS；`tools/param-audit.mjs` 15/15；`tools/coverage-audit.mjs` 7/7；`verify.mjs` ALL PASS（MT068 6,862 / 6,862）。全量 `check-all` 143 支 / 6,862 条断言。

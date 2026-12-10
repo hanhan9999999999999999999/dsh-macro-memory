@@ -2,7 +2,7 @@
  * 融合探针：真 vendor + 假 ctx，不启动 DSH、不碰真记忆库。
  *
  *   A. 插件形状：name / inject / 无 Config
- *   B. 装配结果：宿主只看到 8 个 memory_*；nebula_*、memory_find_similar、memory_home 不进宿主
+ *   B. 装配结果：宿主只看到 9 个 memory_*；nebula_*、memory_find_similar、memory_home 不进宿主
  *   C. 注入单点：只有 macro-memory:guide 一段（order 130、≤1300 字符），nebula 的 RULE 被吞掉
  *   D. 端到端联动：remember → search(本地) → read(带邻居) → link → admin(cost/guide/stats)
  *
@@ -175,6 +175,7 @@ check('装配：两个子插件都被挂上', pluginCalls.length === 2, pluginCa
 const hostTools = [...tools.keys()].sort()
 const expected = [
   'memory_admin',
+  'memory_audit',
   'memory_dream',
   'memory_link',
   'memory_project',
@@ -183,7 +184,7 @@ const expected = [
   'memory_search',
   'memory_update',
 ]
-check('宿主工具面 = 8 个 memory_*', JSON.stringify(hostTools) === JSON.stringify(expected), hostTools.join(','))
+check('宿主工具面 = 9 个 memory_*', JSON.stringify(hostTools) === JSON.stringify(expected), hostTools.join(','))
 check('nebula_* 未进宿主', !hostTools.some((n) => n.startsWith('nebula_')), hostTools.filter((n) => n.startsWith('nebula_')).join(','))
 check('memory_find_similar 未进宿主', !hostTools.includes('memory_find_similar'))
 check('memory_home 未进宿主', !hostTools.includes('memory_home'))
@@ -4429,7 +4430,7 @@ try {
     if (!t || typeof t.presentCall !== 'function') throw new Error(`找不到 ${name} 的 presentCall`)
     return t.presentCall(args ?? {})
   }
-  const eight = [
+  const nine = [
     ['memory_remember', { project: '探针项目' }],
     ['memory_update', { id: '0m1abc' }],
     ['memory_search', { query: '探针' }],
@@ -4438,11 +4439,12 @@ try {
     ['memory_link', { action: 'link', a: '0m1abc', b: '0m2def' }],
     ['memory_dream', {}],
     ['memory_admin', { action: 'cost' }],
+    ['memory_audit', {}],
   ]
-  const cards = eight.map(([n, a]) => [n, card(n, a)])
+  const cards = nine.map(([n, a]) => [n, card(n, a)])
 
   check(
-    'AQ1 八个工具都有卡片标题，且都没有 undefined / null 这类裸值',
+    'AQ1 九个工具都有卡片标题，且都没有 undefined / null 这类裸值',
     cards.every(([, c]) => typeof c.title === 'string' && c.title.length > 0) &&
       !cards.some(([, c]) => /undefined|null|NaN/.test(c.title)),
     cards.map(([n, c]) => `${n}=${c.title}`).join(' | ').slice(0, 120),
@@ -4607,8 +4609,8 @@ const adminMod = await import(pathToFileURL(join(root, 'lib', 'macro', 'defs', '
 const adminEnum = tools.get('memory_admin').parameters.properties.action.enum
 const tableKeys = Object.keys(adminMod.ACTIONS)
 check('K1 枚举就是动作表本身（同一份数据）', JSON.stringify(adminEnum) === JSON.stringify(tableKeys), adminEnum.join('/'))
-// 0.2.97：多了 dream 一行（整理留痕），八行变九行。
-check('K2 动作表十四行，一个不多一个不少', tableKeys.length === 14 && ['home', 'stats', 'hygiene', 'sources', 'why', 'ingest', 'cost', 'inject', 'budget', 'suspect', 'snapshot', 'dream', 'links', 'guide'].every((k) => tableKeys.includes(k)), tableKeys.join('/'))
+// 动作表每加一行都要在这里点名：数量对了但换了名字同样算坏。
+check('K2 动作表十五行，一个不多一个不少', tableKeys.length === 15 && ['home', 'stats', 'hygiene', 'sources', 'why', 'ingest', 'cost', 'inject', 'inject_budget', 'budget', 'suspect', 'snapshot', 'dream', 'links', 'guide'].every((k) => tableKeys.includes(k)), tableKeys.join('/'))
 check('K3 每个动作恰好一种实现', tableKeys.every((k) => ['call', 'graph', 'local'].filter((kind) => adminMod.ACTIONS[k].kind === kind).length === 1) && tableKeys.every((k) => adminMod.ACTIONS[k].kind), tableKeys.map((k) => `${k}:${adminMod.ACTIONS[k].kind}`).join(' '))
 const deadEnds = []
 for (const action of adminEnum) {
@@ -4647,8 +4649,8 @@ for (const action of adminEnum) {
 const headPanels = panels.filter((p) => p.action !== 'guide')
 const badHead = headPanels.filter((p) => !p.first.startsWith(panelMod.panelHead(adminMod.ACTIONS[p.action].label)))
 check(
-  'L1 十三个统计面板的抬头同一个样（名字取自动作表）',
-  badHead.length === 0 && headPanels.length === 13,
+  'L1 十四个统计面板的抬头同一个样（名字取自动作表）',
+  badHead.length === 0 && headPanels.length === adminEnum.length - 1,
   badHead.map((p) => `${p.action}: ${p.first.slice(0, 40)}`).join(' | ') || `${headPanels.length} 个一致`,
 )
 check(
@@ -5952,9 +5954,10 @@ check(
     ['memory_link', { action: 'link', a: '0m1abc', b: '0m2def' }],
     ['memory_dream', {}],
     ['memory_admin', { action: 'cost' }],
+    ['memory_audit', {}],
   ].map(([n, a]) => tools.get(n).presentCall(a).title)
   check(
-    'BA8 八个工具的卡片口径一致：没有一个把品牌写进标题',
+    'BA8 九个工具的卡片口径一致：没有一个把品牌写进标题',
     allCards.every((t) => !t.includes('宏记忆')) && allCards.every((t) => typeof t === 'string' && t.length > 0),
     allCards.join(' | ').slice(0, 140),
   )

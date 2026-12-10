@@ -4,7 +4,7 @@
  * 检的是「别的宿主接进来，能不能真的读写同一份库」，而不是「文件里有没有 export」：
  *   M1  握手：`serverInfo` 的名字与版本跟根 package.json 同一个号；协议版本在支持列表里
  *   M2  握手就带手册：`instructions` 就是引擎那份注入正文，宿主不必再去翻文档
- *   M3  工具清单：8 个 `memory_*`，名字与 schema 跟引擎的 IR 逐字段一致（不是另抄一份）
+ *   M3  工具清单：9 个 `memory_*`，名字与 schema 跟引擎的 IR 逐字段一致（不是另抄一份）
  *   M4  **真写**：子进程 `tools/call memory_remember` 之后，另一个引擎实例立刻检索得到
  *   M5  归属：库里记下的 owner 是客户端自报的名字（`clientInfo.name`），不是猜的
  *   M6  **协议纯净**：stdout 每一行都是 JSON-RPC 报文，日志只走 stderr
@@ -144,8 +144,8 @@ const list = await client.call('tools/list', {})
 const listed = Array.isArray(list?.result?.tools) ? list.result.tools : []
 const irNames = eng.tools.map((t) => t.name).sort()
 check(
-  'M3 工具清单：8 个 memory_*，schema 与引擎 IR 逐字段一致',
-  listed.length === 8 &&
+  'M3 工具清单：9 个 memory_*，schema 与引擎 IR 逐字段一致',
+  listed.length === 9 &&
     listed.every((t) => /^memory_/.test(t.name) && typeof t.description === 'string' && t.inputSchema?.type === 'object') &&
     JSON.stringify(listed.map((t) => t.name).sort()) === JSON.stringify(irNames),
   `${listed.length} 个：${listed.map((t) => t.name).join(' ')}`,
@@ -193,7 +193,7 @@ check(
     noMethod?.error?.code === -32601 &&
     noTool?.error?.code === -32602 &&
     Array.isArray(noTool?.error?.data?.available) &&
-    noTool.error.data.available.length === 8,
+    noTool.error.data.available.length === 9,
   `${parseErr?.error?.code} / ${noMethod?.error?.code} / ${noTool?.error?.code}（可选 ${noTool?.error?.data?.available?.length ?? 0} 个）`,
 )
 

@@ -1,0 +1,252 @@
+/**
+ * 探针：第九工具 memory_audit（只读诊断器）。
+ *
+ * 守五条底线：
+ *  ① 只读：不调用 memory_admin / memory_link / memory_dream，不写预算、队列、错边账、快照；
+ *  ② 结构化：正文里有可解析的 findings JSON，每条都带下一步工具与参数；
+ *  ③ 不误报：预算没贴顶、队列空、错边账空、体检 0 项时，不硬造问题；
+ *  ④ 分域：scope 能只查一段，limit 能收口；
+ *  ⑤ 星图缺席时明确说「这次没算」，不把失败写成「干净」。
+ *
+ * 全部在临时目录里做，不碰真实库。用法：node tools/probe-audit.mjs
+ */
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { root } from './_root.mjs'
+import { writeHomePointer } from './_home-pointer.mjs'
+
+const mod = (p) => import(pathToFileURL(join(root, p)).href)
+
+let pass = 0
+let fail = 0
+function check(name, cond, detail = '') {
+  if (cond) {
+    pass += 1
+    console.log(`PASS  ${name}  ${detail}`)
+  } else {
+    fail += 1
+    console.log(`FAIL  ${name}  ${detail}`)
+  }
+}
+
+const tmp = mkdtempSync(join(tmpdir(), 'macro-audit-'))
+const ws = join(tmp, 'ws')
+const home = join(tmp, 'home')
+for (const d of [ws, home, join(ws, '.dsh-meow')]) mkdirSync(d, { recursive: true })
+process.env.DSH_HOME = join(tmp, 'dsh-home')
+mkdirSync(join(process.env.DSH_HOME, 'storages'), { recursive: true })
+writeHomePointer(home)
+
+const { createUnifiedTools } = await mod('lib/macro/tools.js')
+const Store = await mod('lib/macro/store.js')
+const Snapshot = await mod('lib/macro/snapshot.js')
+const exec = { agent: { session: { header: { cwd: ws } } } }
+const config = { injectMaxChars: 4800, injectMode: 'compiler', toolWaitMs: 20 }
+
+/** 星图侧的极简桥：只挂 nebula_hygiene，并记录所有调用。 */
+function starBridge(hygieneText = '记忆体检：共 0 项（只诊断，不动任何记忆）') {
+  const calls = []
+  const entries = new Map()
+  const add = (name, fn) =>
+    entries.set(name, {
+      name,
+      vendor: 'stub',
+      def: { name, execute: fn },
+      options: {},
+    })
+  add('nebula_hygiene', async (args) => {
+    calls.push({ name: 'nebula_hygiene', args })
+    return hygieneText
+  })
+  const bridge = {
+    has: (n) => entries.has(n),
+    get: (n) => entries.get(n),
+    names: () => [...entries.keys()],
+    awaitTool: async (n) => entries.get(n),
+    async call(name, args) {
+      const e = entries.get(name)
+      if (!e) throw new Error('macro-memory：这项能力还没就绪')
+      const value = await e.def.execute(args)
+      return { entry: e, def: e.def, value, text: typeof value === 'string' ? value : value.text }
+    },
+    async tryCall(name, args) {
+      try {
+        return await bridge.call(name, args)
+      } catch (err) {
+        return { entry: undefined, def: undefined, value: undefined, text: `未完成：${String(err?.message ?? err)}` }
+      }
+    },
+    promptDeclarations: () => [],
+  }
+  return { bridge, calls }
+}
+
+const toolsOf = (bridge) =>
+  createUnifiedTools({ bridge, config }).reduce((acc, def) => {
+    acc.set(def.name, def)
+    return acc
+  }, new Map())
+
+function jsonOf(text) {
+  const m = /```json\n([\s\S]*?)\n```/.exec(String(text))
+  if (!m) return null
+  try {
+    return JSON.parse(m[1])
+  } catch {
+    return null
+  }
+}
+
+function codesOf(text) {
+  const parsed = jsonOf(text)
+  return Array.isArray(parsed?.findings) ? parsed.findings.map((f) => f.code) : []
+}
+
+function cleanState({ hygiene = '记忆体检：共 0 项（只诊断，不动任何记忆）' } = {}) {
+  const { bridge, calls } = starBridge(hygiene)
+  const tools = toolsOf(bridge)
+  return { tools, calls, audit: tools.get('memory_audit') }
+}
+
+// ── 一、工具面与 schema ───────────────────────────────────────────────────────
+{
+  const { audit } = cleanState()
+  check('A1 第九工具已注册为 memory_audit', Boolean(audit), audit?.name ?? 'missing')
+  check('A2 描述单行且不超过 200 字', typeof audit?.description === 'string' && !audit.description.includes('\n') && audit.description.length <= 200, `${audit?.description?.length ?? 0} 字`)
+  check('A3 描述写明只读与结构化建议', /只读|零写入/.test(audit?.description ?? '') && /suggestedTool|建议/.test(audit?.description ?? ''), audit?.description ?? '')
+  check('A4 scope 五档枚举', JSON.stringify(audit?.parameters?.properties?.scope?.enum) === JSON.stringify(['all', 'budget', 'links', 'graph', 'snapshot']), JSON.stringify(audit?.parameters?.properties?.scope?.enum))
+  check('A5 scope 不是必填', !(audit?.parameters?.required ?? []).includes('scope'), JSON.stringify(audit?.parameters?.required ?? []))
+  check('A6 有 limit 整型参数', audit?.parameters?.properties?.limit?.type === 'integer', audit?.parameters?.properties?.limit?.type ?? '')
+}
+
+// ── 二、干净状态：不许硬造问题，也不许偷偷写 ───────────────────────────────────
+{
+  const { audit, calls } = cleanState()
+  const out = String(await audit.execute({ scope: 'all' }, exec))
+  const findings = jsonOf(out)?.findings
+  check('B1 干净状态 findings 是空数组', Array.isArray(findings) && findings.length === 0, JSON.stringify(codesOf(out)))
+  check('B2 干净状态仍然说明「没发现问题」', /没发现|没有需要处理/.test(out), out.split('\n')[0])
+  check('B3 只读星图调用一次', calls.length === 1 && calls[0].name === 'nebula_hygiene', JSON.stringify(calls))
+  check('B4 没有调用任何写工具', !calls.some((c) => /memory_(remember|update|link|dream|admin)/.test(c.name)), JSON.stringify(calls.map((c) => c.name)))
+}
+
+// ── 三、预算：坏 JSON 与连续贴顶 ───────────────────────────────────────────────
+{
+  const budgetPath = join(ws, '.dsh-meow', 'inject-budget.json')
+  writeFileSync(budgetPath, '{坏掉的 JSON', 'utf8')
+  const { audit } = cleanState()
+  const out = String(await audit.execute({ scope: 'budget' }, exec))
+  const f = jsonOf(out)?.findings ?? []
+  const hit = f.find((x) => x.code === 'inject_budget_invalid')
+  check('C1 坏预算 JSON 被点名', Boolean(hit), JSON.stringify(f.map((x) => x.code)))
+  check('C2 坏预算建议 reset，且是 memory_admin', hit?.suggestedTool === 'memory_admin' && hit?.suggestedArgs?.action === 'inject_budget' && hit?.suggestedArgs?.inject?.reset === true, JSON.stringify(hit?.suggestedArgs))
+  check('C3 坏预算需要确认', hit?.requiresConfirmation === true, String(hit?.requiresConfirmation))
+  check('C4 坏预算不写文件', readFileSync(budgetPath, 'utf8') === '{坏掉的 JSON', readFileSync(budgetPath, 'utf8'))
+}
+{
+  const budgetPath = join(ws, '.dsh-meow', 'inject-budget.json')
+  writeFileSync(budgetPath, JSON.stringify({ replay: 2000, snapshot: 1200, project: 900, written: 400 }), 'utf8')
+  const log = join(ws, '.dsh-meow', 'dream-debug.log')
+  appendFileSync(log, [
+    '[2026-12-10T12:00:00.000Z] inject-snapshot kind=replay chars=1990 cap=2000 source=runtime mode=compiler ids=9',
+    '[2026-12-10T12:01:00.000Z] inject-snapshot kind=replay chars=1955 cap=2000 source=runtime mode=compiler ids=8',
+  ].join('\n') + '\n', 'utf8')
+  const { audit } = cleanState()
+  const out = String(await audit.execute({ scope: 'budget' }, exec))
+  const hit = (jsonOf(out)?.findings ?? []).find((x) => x.code === 'inject_budget_saturated')
+  check('D1 连续两次重放 ≥95% 被点名', Boolean(hit), JSON.stringify(codesOf(out)))
+  check('D2 建议抬 replay 且只给建议', hit?.suggestedTool === 'memory_admin' && Number(hit?.suggestedArgs?.inject?.replay) > 2000, JSON.stringify(hit?.suggestedArgs))
+  check('D3 贴顶建议必须确认', hit?.requiresConfirmation === true, String(hit?.requiresConfirmation))
+}
+
+// ── 四、待补连线：报数量、给 fixDebt，不改队列 ────────────────────────────────
+{
+  const p = Store.pendingPath()
+  mkdirSync(join(p, '..'), { recursive: true })
+  const entries = [
+    { a: 'aaaaaaaa-1111', b: 'bbbbbbbb-2222', note: '重复', ts: Date.now() - 1000, reason: '节点待入图' },
+    { a: 'cccccccc-3333', b: 'dddddddd-4444', note: '', ts: Date.now() - 2000, reason: '星图太慢待重试' },
+  ]
+  const raw = entries.map((e) => JSON.stringify(e)).join('\n') + '\n'
+  writeFileSync(p, raw, 'utf8')
+  const before = readFileSync(p, 'utf8')
+  const { audit } = cleanState()
+  const out = String(await audit.execute({ scope: 'links' }, exec))
+  const hit = (jsonOf(out)?.findings ?? []).find((x) => x.code === 'pending_links')
+  check('E1 队列两条被点名', hit?.evidence?.includes('2') || hit?.detail?.includes('2'), JSON.stringify(hit))
+  check('E2 建议 memory_link fixDebt', hit?.suggestedTool === 'memory_link' && hit?.suggestedArgs?.action === 'fixDebt', JSON.stringify(hit?.suggestedArgs))
+  check('E3 队列文件一个字节没动', readFileSync(p, 'utf8') === before, `${before.length} 字节`)
+  check('E4 建议执行后要复审计', String(hit?.verifyBy ?? '').includes('memory_audit'), hit?.verifyBy ?? '')
+}
+
+// ── 五、错边账：压着的跳给出 mute，不替你断 ───────────────────────────────────
+{
+  const file = Store.neighborSuspectPath(ws)
+  mkdirSync(join(file, '..'), { recursive: true })
+  writeFileSync(file, JSON.stringify({ v: 1, round: 5, edges: { 'aaaaaaaa|bbbbbbbb': { n: 3, first: 2, last: 5 } } }), 'utf8')
+  const before = readFileSync(file, 'utf8')
+  const { audit, calls } = cleanState()
+  const out = String(await audit.execute({ scope: 'links' }, exec))
+  const hit = (jsonOf(out)?.findings ?? []).find((x) => x.code === 'suspect_edges')
+  check('F1 连标三轮的错边被点名', Boolean(hit), JSON.stringify(codesOf(out)))
+  check('F2 建议 mute 并带成对 id', hit?.suggestedTool === 'memory_link' && hit?.suggestedArgs?.action === 'mute' && Array.isArray(hit?.suggestedArgs?.pairs) && hit.suggestedArgs.pairs.length === 1, JSON.stringify(hit?.suggestedArgs))
+  check('F3 错边账文件一个字节没动', readFileSync(file, 'utf8') === before, `${before.length} 字节`)
+  check('F4 审计没有顺手调星图连线', !calls.some((c) => c.name === 'nebula_link'), JSON.stringify(calls.map((c) => c.name)))
+}
+
+// ── 六、星图体检：非零才报，空图不报「干净」 ──────────────────────────────────
+{
+  const { audit } = cleanState({ hygiene: '记忆体检：共 3 项（只诊断，不动任何记忆）\n\n疑似重复（2）\n- [fact] A ↔ B\n\n孤立（1）\n- [fact] C' })
+  const out = String(await audit.execute({ scope: 'graph' }, exec))
+  const hit = (jsonOf(out)?.findings ?? []).find((x) => x.code === 'graph_hygiene')
+  check('G1 体检 3 项被点名', Boolean(hit) && /3/.test(JSON.stringify(hit)), JSON.stringify(hit))
+  check('G2 建议 memory_admin hygiene', hit?.suggestedTool === 'memory_admin' && hit?.suggestedArgs?.action === 'hygiene', JSON.stringify(hit?.suggestedArgs))
+  check('G3 报的是只诊断、不改记忆', /只诊断|不改/.test(JSON.stringify(hit)), JSON.stringify(hit))
+}
+{
+  const EMPTY = '记忆体检：星图里还没有节点（图是空的），这次体检等于没算——「0 项」不是「很干净」。等星图建起来（约 12s 一轮巡检）再查一次；记忆本身没受影响。'
+  const { audit } = cleanState({ hygiene: EMPTY })
+  const out = String(await audit.execute({ scope: 'graph' }, exec))
+  const hit = (jsonOf(out)?.findings ?? []).find((x) => x.code === 'graph_unavailable')
+  check('H1 空图被归成「没算」而不是「干净」', Boolean(hit) && /没算/.test(JSON.stringify(hit)), JSON.stringify(jsonOf(out)?.findings ?? []))
+  check('H2 空图建议稍后重试而不是动手修', hit?.requiresConfirmation === false && hit?.suggestedArgs?.action === 'hygiene', JSON.stringify(hit?.suggestedArgs))
+}
+
+// ── 七、快照：没有快照是风险，不是错误 ────────────────────────────────────────
+{
+  writeFileSync(join(ws, '.dsh-meow', 'memory.db'), 'fake-db', 'utf8')
+  const { audit } = cleanState()
+  const out = String(await audit.execute({ scope: 'snapshot' }, exec))
+  const hit = (jsonOf(out)?.findings ?? []).find((x) => x.code === 'snapshot_missing')
+  check('I1 无快照时点名风险', Boolean(hit), JSON.stringify(codesOf(out)))
+  check('I2 建议 memory_admin snapshot', hit?.suggestedTool === 'memory_admin' && hit?.suggestedArgs?.action === 'snapshot' && hit?.suggestedArgs?.apply === false, JSON.stringify(hit?.suggestedArgs))
+  check('I3 轻等级、不需要确认', hit?.severity === 'low' && hit?.requiresConfirmation === false, `${hit?.severity}/${hit?.requiresConfirmation}`)
+
+  const dir = Snapshot.snapshotDir(ws)
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'memory-20261210-120000.db'), 'fake', 'utf8')
+  const out2 = String(await audit.execute({ scope: 'snapshot' }, exec))
+  const still = (jsonOf(out2)?.findings ?? []).some((x) => x.code === 'snapshot_missing')
+  check('I4 有快照后不再报缺失', !still, JSON.stringify(codesOf(out2)))
+}
+
+// ── 八、scope 与 limit ───────────────────────────────────────────────────────
+{
+  const { audit, calls } = cleanState({ hygiene: '记忆体检：共 2 项' })
+  const out = String(await audit.execute({ scope: 'snapshot' }, exec))
+  check('J1 scope=snapshot 不查星图', calls.length === 0, JSON.stringify(calls))
+  check('J2 scope=snapshot 不报预算类', !codesOf(out).includes('inject_budget_invalid'), JSON.stringify(codesOf(out)))
+  const limited = String(await audit.execute({ scope: 'all', limit: 1 }, exec))
+  const f = jsonOf(limited)?.findings
+  check('J3 limit=1 最多一条', Array.isArray(f) && f.length <= 1, `${f?.length ?? 'null'} 条`)
+}
+{
+  const { audit } = cleanState({ hygiene: '记忆体检：共 2 项' })
+  const noWs = await audit.execute({ scope: 'budget' }, {})
+  check('K1 没工作区时不抛错，明确说读不了', /工作区|读不了/.test(String(noWs)), String(noWs).split('\n')[0])
+}
+
+console.log(`\n${pass} pass / ${fail} fail`)
+if (fail > 0) process.exitCode = 1

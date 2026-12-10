@@ -110,6 +110,7 @@ check('host: MACRO_DEFAULTS 有默认值', host.MACRO_DEFAULTS?.compatAliases ==
 
 const UNIFIED = [
   'memory_admin',
+  'memory_audit',
   'memory_dream',
   'memory_link',
   'memory_project',
@@ -158,7 +159,7 @@ function makeHostCtx() {
   check('装配: meow 配置原样透传', h.plugins[0]?.cfg?.promptLang === 'zh')
 
   const names = [...h.tools.keys()].sort()
-  check('装配: 宿主工具 = 8 个 memory_*', JSON.stringify(names) === JSON.stringify(UNIFIED), names.join(','))
+  check('装配: 宿主工具 = 9 个 memory_*', JSON.stringify(names) === JSON.stringify(UNIFIED), names.join(','))
   check('装配: 没有 nebula_* 漏进宿主', !names.some((n) => n.startsWith('nebula_')))
   check('装配: 没有 memory_find_similar / memory_home 漏进宿主', !names.includes('memory_find_similar') && !names.includes('memory_home'))
 
@@ -171,7 +172,7 @@ function makeHostCtx() {
   check('注入: 文本是字符串', typeof guide?.text === 'string')
   check('注入: ≤1300 字符', typeof guide?.text === 'string' && guide.text.length <= 1300, String(guide.text?.length))
   check('注入: 宏口吻（提到 macro-memory）', String(guide?.text).includes('macro-memory'))
-  check('注入: 覆盖 8 个工具名', UNIFIED.every((n) => String(guide?.text).includes(n)))
+  check('注入: 覆盖 9 个工具名', UNIFIED.every((n) => String(guide?.text).includes(n)))
 
   const schemaSizes = [...h.tools.values()]
     .map((d) => JSON.stringify(d.parameters ?? {}).length)
@@ -265,15 +266,15 @@ function makeHostCtx() {
   const defsDir = join(macroDir, 'defs')
   const toolsSrc = readFileSync(join(macroDir, 'tools.js'), 'utf8')
   const defFiles = readdirSync(defsDir).filter((f) => f.endsWith('.js')).sort()
-  check('结构: defs 恰好 8 个工具文件', defFiles.length === 8, defFiles.join(','))
+  check('结构: defs 恰好 9 个工具文件', defFiles.length === 9, defFiles.join(','))
   check(
     '结构: 文件名与工具名对齐',
-    defFiles.join(',') === 'admin.js,dream.js,link.js,project.js,read.js,remember.js,search.js,update.js',
+    defFiles.join(',') === 'admin.js,audit.js,dream.js,link.js,project.js,read.js,remember.js,search.js,update.js',
     defFiles.join(','),
   )
   check('结构: tools.js 不再肥大（<6 KB）', toolsSrc.length < 6144, `${toolsSrc.length} B`)
   check('结构: tools.js 不直接写工具 schema', !toolsSrc.includes('additionalProperties: false'), 'schema 应留在 defs')
-  check('结构: 装配器恰好装配 8 个', (toolsSrc.match(/create[A-Z][A-Za-z]+\(\{ flow/g) ?? []).length === 8)
+  check('结构: 装配器恰好装配 9 个', (toolsSrc.match(/create[A-Z][A-Za-z]+\(\{ flow/g) ?? []).length === 9)
   const badDeps = defFiles.filter((f) => {
     const src = readFileSync(join(defsDir, f), 'utf8')
     return src.includes("from '../tools.js'") || src.includes('from "../tools.js"')
@@ -794,7 +795,7 @@ function makeHostCtx() {
   check('动作表: 每行都有名字（call/graph 或 local 分支）', (() => {
     const body = adminSrc.slice(adminSrc.indexOf('export const ACTIONS'), adminSrc.indexOf('function guardIngest'))
     const rows = [...body.matchAll(/^\s{2}(\w+): \{([^}]*)\}/gm)]
-    return rows.length === 14 && rows.every(([, , spec]) => /kind: '(call|graph|local)'/.test(spec))
+    return rows.length === 15 && rows.every(([, , spec]) => /kind: '(call|graph|local)'/.test(spec))
   })())
   // ingest 的运行时守卫还在（schema 收不住必填）
   check('动作表: ingest 仍守 provider/items', adminSrc.includes('action="ingest" 需要 provider') && adminSrc.includes('action="ingest" 需要 items'))
@@ -885,10 +886,10 @@ function makeHostCtx() {
   // 1) 抬头只有一个出处：panel.js
   check('口径: 抬头只由 panel.js 产（panelHead / panelText / PANEL_BRAND）', /export function panelHead/.test(panelSrc) && /export function panelText/.test(panelSrc) && /export const PANEL_BRAND = '宏记忆'/.test(panelSrc))
   check('口径: 其它文件里没有第二份抬头字面量', !adminSrc.includes('【宏记忆') && !costSrc.includes('【宏记忆'))
-  // 2) 名字只有一份：动作表的 label，八行都要有且两两不同
+  // 2) 名字只有一份：动作表的 label，十五行都要有且两两不同
   const table = adminSrc.slice(adminSrc.indexOf('export const ACTIONS'), adminSrc.indexOf('export const PANEL_SUMMARY'))
   const rowLabels = [...table.matchAll(/label: '([^']+)'/g)].map((m) => m[1])
-  check('口径: 十四个面板名都在动作表里', rowLabels.length === 14 && new Set(rowLabels).size === 14, rowLabels.join('/'))
+  check('口径: 十五个面板名都在动作表里', rowLabels.length === 15 && new Set(rowLabels).size === 15, rowLabels.join('/'))
   // 3) 三种 kind 走同一个 wrap：正文原样、抬头统一
   check('口径: 三种 kind 都过同一个 wrap', /const wrap = \(spec, \{ body, note \}\) => \{[\s\S]{0,400}?return panelText\(spec\.label, body, note\)\n      \}/.test(adminSrc) && (adminSrc.match(/wrap\(spec, /g) ?? []).length === 3)
   check('口径: 手册那行明确豁免（wrap: false + 理由）', /guide: \{ kind: 'local', label: '完整手册'[^}]*wrap: false \}/.test(adminSrc) && adminSrc.includes('唯一豁免'))
@@ -908,7 +909,7 @@ function makeHostCtx() {
   check('口径: 成本账本的正文没被抬头顶掉', !costSrc.includes('# macro-memory 成本账本') && costSrc.includes('合计：入参'))
   // 9) 证据 + 文档出处
   const probe = read(join('tools', 'probe-fusion.mjs'))
-  check('口径: 探针实测十三个抬头一致、手册豁免', probe.includes('L1 十三个统计面板的抬头同一个样') && probe.includes('L3 手册不加抬头') && probe.includes('L5 条数上限有口径说明'))
+  check('口径: 探针实测十四个抬头一致、手册豁免', probe.includes('L1 十四个统计面板的抬头同一个样') && probe.includes('L3 手册不加抬头') && probe.includes('L5 条数上限有口径说明'))
   check('口径: README 有出处与 0.2.25', readme.includes('panel.js') && readme.includes('0.2.25'))
   check('口径: DESIGN 记了抬头与豁免', design.includes('抬头') && design.includes('为什么手册不加抬头') && design.includes('wrap: false'))
 }
@@ -6359,7 +6360,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   let snap = { compatAliases: false, guideMaxChars: 1300, homeDir: 'dsh-storage', nebula: {} }
   const root = { get: () => snap, [WRITE]: (value) => { snap = value } }
   host.apply(h.ctx, root)
-  check('设置: 平铺配置下工具面 8 个', h.tools.size === 8, String(h.tools.size))
+  check('设置: 平铺配置下工具面 9 个', h.tools.size === 9, String(h.tools.size))
   check('设置: 注入只有一段', h.prompts.length === 1, String(h.prompts.length))
   check('设置: 订阅了 loader/volatile-update', (h.handlers.get('loader/volatile-update') ?? []).length === 1)
   check(
@@ -6660,7 +6661,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   check(
     '口径: 判死指针（工具说明与注入手册都不许再出现旧工具名）',
     wordsSrc.includes("const OLD = ['nebula_', 'memory_find_similar', 'memory_home', 'meow-memory']") &&
-      wordsSrc.includes("'死指针：8 个工具的说明里没有旧工具名/旧插件名'"),
+      wordsSrc.includes("'死指针：9 个工具的说明里没有旧工具名/旧插件名'"),
   )
   // 阴性对照：解析器与检测器必须证明自己抓得住坏输入（教训 59）。
   check(
@@ -7957,7 +7958,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
       adminSrc.includes('const until = String(args.until ?? \'\').trim()') &&
       adminSrc.includes('        since,\n        until,') &&
       adminSrc.includes('写 "2026-11-18"') &&
-      auditSrc.includes("'page', 'since', 'until', 'compare']"),
+      auditSrc.includes("'page', 'since', 'until', 'compare', 'inject']"),
   )
   check(
     'dream 日期筛: 探针进线（probe-ruler L15–L17 验闭区间与覆盖范围、probe-fusion D43–D45 验面板真念）',
