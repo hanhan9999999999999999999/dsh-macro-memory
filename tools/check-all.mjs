@@ -632,6 +632,10 @@ if (json) {
           // 红的那一支到底红了哪一句：CI 上日志要凭据才读得到，只有这条能匿名带出来
           firstFail: (r.output.match(/^FAIL\b.*$/m) ?? [''])[0].replace(/^FAIL\s*/, '') || null,
           failCount: (r.output.match(/^FAIL\b/gm) ?? []).length,
+          // [0.59.3] 一条 firstFail 常常只剩半句（明细另起一行），匿名通道里等于又瞎一半：
+          // 把这一支的 FAIL 行原文（最多 8 条）与末尾 3 行一起带出去，供 deep-status 分条写 status。
+          failLines: (r.output.match(/^FAIL\b.*$/gm) ?? []).slice(0, 8).map((l) => l.replace(/^FAIL\s*/, '')),
+          tail: r.output.split(/\r?\n/).filter((l) => l.trim() !== '').slice(-3),
         })),
 
       },

@@ -140,6 +140,14 @@ ok('R10 buildHitInjection 把 drops 一起交出去（hook 才拿得到）', /in
 
 // ── 日志那层：三种写法各归各位 ───────────────────────────────────────────
 const at = (min) => new Date(Date.UTC(2026, 10, 25, 10, min, 0)).toISOString()
+// 面板把时间戳按**本机时区**印成 MM-DD HH:MM，所以期望值不能手写「18:03」：
+// 那是 Asia/Shanghai 的读数，CI 的 runner 是 UTC，同一份 fixture 会印成 10:03。
+// 判据要钉的是「哪一条排前面、用的哪个时间戳」，不是这台机器的时区偏移。
+const stamp = (min) => {
+  const d = new Date(Date.UTC(2026, 10, 25, 10, min, 0))
+  const p = (n) => String(n).padStart(2, '0')
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
 const CHAIN = (min, sid, len, picks, drops) =>
   `[${at(min)}] hit-chain sid=${sid} textLen=${len} hit=yes floor=0.35 qfloor=0.6 gated=1 body=240 bodyCut=0 sim=0.6 repeated=0 released=0 reinject=8 picks=${picks}${drops === null ? '' : ` drops=${drops}`} spent=0`
 const MIXED = [
@@ -178,7 +186,7 @@ function panelOn(logText, limit = 12) {
   const body = panel.body
   const line = (prefix) => body.split('\n').find((l) => l.startsWith(prefix)) ?? `（没有以「${prefix}」开头的行）`
   ok('R16 落选名单摘要：轮数 / 条次 / 去重 / 原因分布', body.includes('落选名单：3 轮记下 5 条次，去重 4 条（floor 2 · cap 1 · literal 1 · repeat 1）'), line('落选名单：'))
-  ok('R17 按次数排：2 次的排第一，同次数按最近时间倒序', body.includes('- cccccccc 挡了 2 次（floor 2），最近 11-25 18:03，最近分数 0.20') && body.includes('- ffffffff 挡了 1 次（literal 1），最近 11-25 18:04，最近分数 0.10'), body.split('\n').filter((l) => l.startsWith('- ') && l.includes('挡了')).join(' | ') || '（没有条目行）')
+  ok('R17 按次数排：2 次的排第一，同次数按最近时间倒序', body.includes(`- cccccccc 挡了 2 次（floor 2），最近 ${stamp(3)}，最近分数 0.20`) && body.includes(`- ffffffff 挡了 1 次（literal 1），最近 ${stamp(4)}，最近分数 0.10`), body.split('\n').filter((l) => l.startsWith('- ') && l.includes('挡了')).join(' | ') || '（没有条目行）')
   ok('R18 前三条之外报「另有 N 条」，不装作全列了', body.includes('- 另有 1 条落选（按次数排在后面）'), line('- 另有 1 条落选'))
   ok('R19 floor 的条目给的是「补 keywords」这条对策（不是让你调额度）', body.includes('分数不到门槛（词面对上了但不够）：要它进来就把你真正会问它的说法补进 keywords'))
   ok('R20 literal 的条目给的是「补两字以上的词」这条对策', body.includes('只对上一个字（单字兜底不算证据）：keywords 里补一个两字以上的词'))

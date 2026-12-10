@@ -22,13 +22,23 @@ import { root } from './_root.mjs'
 
 const { GUIDE_MAX_CHARS: GUIDE_CAP } = await import(pathToFileURL(join(root, 'lib/macro/prompt.js')).href)
 import { registerHooks } from 'node:module'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const APP = process.env.DSH_APP || 'D:\\DSH\\DSH NEXT\\resources\\app'
 const NM = join(APP, 'node_modules', '@deepseek-ai')
+
+// 这一支量的是「宿主装配起来之后接线对不对」，要的是宿主自己的 cordis /
+// dsh-tools / dsh-system-prompt。没有装 DSH 的机器（干净 checkout、CI runner）上
+// 它连 import 都过不去——那不是代码坏了，是这一台没有宿主可查。
+// 与 probe-load / doctor 同一口径：打一行 SKIP、退 0，不判红也不假装绿。
+if (!existsSync(NM)) {
+  console.log(`SKIP  这一台没有宿主：${NM} 不存在（DSH_APP 可指过去）`)
+  console.log('整支跳过（宿主装配的 12 条判据一条没跑）：装 DSH 的机器上照旧全跑。')
+  process.exit(0)
+}
 
 const home = mkdtempSync(join(tmpdir(), 'macro-host-home-'))
 process.env.DSH_HOME = home

@@ -70,6 +70,21 @@ if (!TARGETS.length) {
 const RUNTIME_DIRS = ['.dsh-meow', '.analysis', 'sessions', 'attachments', 'logs']
 const SKIP_DIRS = new Set(['node_modules', '.git', ...RUNTIME_DIRS])
 const SKIP_FILES = new Set(['.DS_Store', 'Thumbs.db'])
+
+// 2026-12-11：一棵**健康**的树也会被判成「没同步干净」——`Set.has()` 区分大小写，
+// Windows 上 Edge 探针留下的 `.tmp-edge-profile*/Default/Sessions/Session_…` 与
+// `…/Sync Data/Logs/cv_debug.log` 既不是 `sessions` 也不是 `logs`，于是被 walk() 当成
+// 该同步的源码，robocopy 那边又按 Windows 的大小写不敏感把它们跳过了——两边规则一分叉，
+// 报「对方缺 12」并退 1。判红的不是隐患，是记账口径；而**假红和真红一样有代价**：
+// 之后每一轮都得先解释一次「这个 12 是什么」。
+// 所以：目录过滤改成大小写不敏感的正则，并把 `.tmp-*`（浏览器/CDP 临时配置、构建临时目录）
+// 整类排除；robocopy 那边同样补 `.tmp-*`（Windows 匹配本就不分大小写）。
+const ESCAPE_RE = /[.*+?^${}()|[\]\\]/g
+const SKIP_DIR_RE = new RegExp(
+  `^(${[...SKIP_DIRS].map((s) => s.replace(ESCAPE_RE, '\\$&')).join('|')}|\\.tmp-.*)$`,
+  'i',
+)
+const isSkippedDir = (name) => SKIP_DIR_RE.test(name)
 // 兜底：只要长得像数据库（含 SQLite 的 -wal/-shm 伴生文件），无论躺在哪个目录里都不复制。
 const RUNTIME_FILE_RE = /(\.(db|db-wal|db-shm|db-journal|sqlite|sqlite3|s3db))$/i
 const RUNTIME_FILE_GLOBS = ['*.db', '*.db-wal', '*.db-shm', '*.db-journal', '*.sqlite', '*.sqlite3']
@@ -84,7 +99,7 @@ function walk(dir, out = [], prefix = '') {
   for (const e of ents) {
     const rel = prefix ? prefix + '/' + e.name : e.name
     if (e.isDirectory()) {
-      if (SKIP_DIRS.has(e.name)) continue
+      if (isSkippedDir(e.name)) continue
       walk(path.join(dir, e.name), out, rel)
     } else if (e.isFile()) {
       if (SKIP_FILES.has(e.name)) continue
@@ -131,7 +146,7 @@ function robocopy(src, dst) {
     'robocopy',
     [
       src, dst, '/E',
-      '/XD', ...SKIP_DIRS,
+      '/XD', ...SKIP_DIRS, '.tmp-*',
       '/XF', ...RUNTIME_FILE_GLOBS,
       '/NFL', '/NDL', '/NJH', '/NJS', '/R:1', '/W:1',
     ],
@@ -166,7 +181,7 @@ function cpTree(src, dst) {
         const rel = path.relative(src, from)
         if (rel === '') return true
         const parts = rel.split(path.sep)
-        if (parts.some((p) => SKIP_DIRS.has(p))) return false
+        if (parts.some(isSkippedDir)) return false
         const base = parts[parts.length - 1]
         if (SKIP_FILES.has(base)) return false
         if (RUNTIME_FILE_RE.test(base)) return false

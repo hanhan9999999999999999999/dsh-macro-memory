@@ -21,7 +21,7 @@
  * 用法：node tools/probe-breadcrumb.mjs（挂进 check-all；只写临时目录）
  */
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, statSync, utimesSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
@@ -451,7 +451,9 @@ const sandboxHome = join(tmp, 'sandbox-home')
 // ══ D 家目录指针护栏 ═══════════════════════════════════════════════════════
 {
   ok('D1 looksProductionDshHome 认 D:\\dsh-home', looksProductionDshHome('D:\\dsh-home'))
-  ok('D2 looksProductionDshHome 认 ~/.dsh', looksProductionDshHome(join(process.env.USERPROFILE || 'C:\\Users\\x', '.dsh')))
+  // 家目录直接问 os.homedir()：USERPROFILE 只在 Windows 有，Linux 上这个断言会
+  // 拿 'C:\Users\x/.dsh' 去比真实家目录，红得与护栏无关（0.59.3 CI 首红之一）。
+  ok('D2 looksProductionDshHome 认 ~/.dsh', looksProductionDshHome(join(homedir(), '.dsh')))
 
   let refused = ''
   try {

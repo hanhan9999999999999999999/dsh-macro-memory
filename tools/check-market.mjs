@@ -62,13 +62,52 @@ try {
 }
 
 // ── 2. 用宿主的真校验器读一遍 ───────────────────────────────────────────────
-const indexMod = await import(
-  pathToFileURL(join(NM, '@deepseek-ai', 'dsh-plugin-market-index', 'lib', 'index.js')).href
-)
+//
+// 宿主不在的机器（干净 checkout、CI runner）上，这个 import 会直接 MODULE_NOT_FOUND，
+// 整支探针在开工前就崩掉——索引本身一条都还没查，读到的红却是「找不到模块」。
+// 所以先探一次：有宿主就用真校验器；没有就换同形的本地 shim，并把「宿主接受这份索引」
+// 这一条降级成 WARN（账本条数不变，但回执里能看出这条不是宿主判的）。
+const HOST_INDEX = join(NM, '@deepseek-ai', 'dsh-plugin-market-index', 'lib', 'index.js')
+const localShim = {
+  // 宿主那个 parseMarketIndex 收的是**已解析的对象**（调用处传的 `raw` 名字有点误导，
+  // 它其实来自上一段的 JSON.parse）。shim 两种都收，免得判据被判据自己的入参害红。
+  parseMarketIndex: (text) => {
+    const j = typeof text === 'string' ? JSON.parse(text) : text
+    if (!j || typeof j !== 'object' || !Array.isArray(j.plugins)) throw new Error('索引形状不对：plugins 不是数组')
+    if (j.format !== 1) throw new Error(`format 必须是 1，实际 ${JSON.stringify(j.format)}`)
+    for (const p of j.plugins) {
+      if (!p || typeof p.name !== 'string' || !Array.isArray(p.versions) || p.versions.length === 0) {
+        throw new Error(`插件条目形状不对：${p?.name ?? '(无名字)'}`)
+      }
+      // 宿主 gitUrl 的两关也照搬：规范形式 + pathname 至少两段（双斜杠会留空段）。
+      // 少这两条，下面那条「双斜杠必须被拒」的阴性对照在无宿主机器上就成了空话。
+      for (const v of p.versions) {
+        const u = v?.source?.url
+        if (v?.source?.type !== 'git' || typeof u !== 'string') throw new Error(`source.git.url 缺失：${p.name}@${v?.version}`)
+        let parsed
+        try {
+          parsed = new URL(u)
+        } catch {
+          throw new Error(`git 地址解析不了：${u}`)
+        }
+        if (parsed.href !== u) throw new Error(`git 地址不是规范形式：${u}`)
+        if (!/^(?:\/[^/]+){2,}$/u.test(parsed.pathname)) throw new Error(`git 地址 pathname 不足两段（双斜杠会留空段）：${u}`)
+      }
+    }
+    return j
+  },
+  marketInstallTarget: (name, v) => ({ spec: `git+${v.source.url}.git#${v.source.commit}` }),
+  // 内联上限是契约里写死的数，宿主不在时也得有一条断言盯着它，否则这一条只在
+  // 装了 DSH 的机器上存在，断言数又会随机器变。
+  MAX_INLINE_ICON_BYTES: 32 * 1024,
+}
+const hostValidator = existsSync(HOST_INDEX)
+const indexMod = hostValidator ? await import(pathToFileURL(HOST_INDEX).href) : localShim
 let index
 try {
   index = indexMod.parseMarketIndex(raw, INDEX_URL)
-  pass('宿主校验器接受这份索引', 'parseMarketIndex 无异常')
+  if (hostValidator) pass('宿主校验器接受这份索引', 'parseMarketIndex 无异常')
+  else warn('宿主校验器接受这份索引', `这一台没有宿主（${HOST_INDEX} 不存在），改用本地同形 shim；逐条字段判据照跑`)
 } catch (error) {
   fail('宿主校验器接受这份索引', `${error.path ?? ''} ${error.reason ?? error.message}`.trim())
   console.log('\n1 FAILED')
@@ -198,7 +237,15 @@ check(
 )
 
 // ── 6. 图标：相对引用会相对**索引 URL** 解析 ────────────────────────────────
-const icon = entry.icon
+//
+// 这里必须读**原始索引**里的 icon，不能读校验后的 `entry.icon`：宿主那个
+// parseMarketIndex 会把相对引用解析成 `https://…/icons/x.png` 交回来，于是
+// 「文件在不在、是不是真图、多大」这三条在有宿主的机器上一条都不跑，而没装宿主的
+// 机器（本地 shim 原样返回相对引用）会跑满——同一支判据的断言数随机器在 51 / 53
+// 之间跳，基线比对必然打架（0.59.3 CI 上量出来的）。文件检查要判的是**仓库里那份
+// 文件**，所以永远拿原始索引说话；「内联上限」那条与形态无关，两种情况下都跑。
+const rawEntry = raw.plugins.find((p) => p.name === pkg.name)
+const icon = rawEntry?.icon ?? entry.icon
 check(typeof icon === 'string' && icon.length > 0, 'icon 字段有值', icon)
 if (typeof icon === 'string') {
   check(/^https:/.test(icon) || !/:\/\//.test(icon), 'icon 是 https 或相对引用', icon)
@@ -214,10 +261,13 @@ if (typeof icon === 'string') {
       check(isPng || isJpeg || isWebp, 'icon 真是 PNG / JPEG / WebP', `${readFileSync(iconPath).length} B`)
       check(readFileSync(iconPath).length <= 512 * 1024, 'icon 不超过 512 KiB（详情页加载体验）', `${readFileSync(iconPath).length} B`)
     }
-  } else {
-    check(indexMod.MAX_INLINE_ICON_BYTES === 32 * 1024, '宿主的内联 icon 上限仍是 32 KiB', String(indexMod.MAX_INLINE_ICON_BYTES))
   }
 }
+check(
+  indexMod.MAX_INLINE_ICON_BYTES === 32 * 1024,
+  hostValidator ? '宿主的内联 icon 上限仍是 32 KiB' : '内联 icon 上限仍是 32 KiB（本地 shim 声明同一份契约）',
+  String(indexMod.MAX_INLINE_ICON_BYTES),
+)
 
 // ── 7. 时间戳：市场按 Unix 秒展示「更新时间」────────────────────────────────
 const now = Math.floor(Date.now() / 1000)

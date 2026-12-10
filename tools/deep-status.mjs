@@ -124,10 +124,22 @@ if (report.ok) {
       entries.push({ context: `deep-why-${i + 1}`, state: 'failure', description: clip(c, DESC_LIMIT) })
     })
   }
+  // [0.59.3] 只写一条 firstFail 不够：探针的 FAIL 往往「标签一行、明细另一行」，
+  // 于是 status 里只剩「exit=1」，下一轮还得猜。把 failLines 全文分段写出去。
+  const DETAIL_STEPS = 6
+  const DETAIL_CHUNKS = 3
   red.slice(0, MAX_STATUSES).forEach((s, i) => {
     const head = `${s.file} exit=${s.code}${s.failCount > 1 ? ` ×${s.failCount}` : ''}`
     const why = s.firstFail ? ` · ${s.firstFail}` : ''
     entries.push({ context: `deep-fail-${i + 1}`, state: 'failure', description: clip(`${head}${why}`, DESC_LIMIT) })
+    if (i >= DETAIL_STEPS) return
+    const lines = Array.isArray(s.failLines) && s.failLines.length > 0 ? s.failLines : []
+    const tail = Array.isArray(s.tail) && s.tail.length > 0 ? s.tail : []
+    const body = [...lines, ...(lines.length === 0 ? tail : [])].join(' ⏎ ')
+    if (body === '') return
+    chunk(`${s.file.split('/').pop()}：${body}`, DESC_LIMIT - 1)
+      .slice(0, DETAIL_CHUNKS)
+      .forEach((c, k) => entries.push({ context: `deep-d${i + 1}-${k + 1}`, state: 'failure', description: clip(c, DESC_LIMIT) }))
   })
   const rest = red.length - Math.min(red.length, MAX_STATUSES)
   if (rest > 0) console.log(`还有 ${rest} 支红的没写进 status（一条 140 字，先放前 ${MAX_STATUSES} 支）`)

@@ -120,13 +120,20 @@ check('U7 界面自己起的服务不写发现文件', !existsSync(join(dataDir,
 
 // 借现成 serve：起一个真服务，界面应切成 shared；关界面不许把别人的服务带走
 const { startServe } = await mod('lib/core/serve.js')
+const client = await mod('lib/core/client.js')
 const shared = await startServe({ dataDir, cwd: ws, port: 0 })
 const ui2 = await startUi({ dataDir, cwd: ws })
 const api2 = async (p) => (await fetch(`http://127.0.0.1:${ui2.port}${p}`, { headers: { 'x-mm-token': ui2.token } })).json()
 const state2 = await api2('/api/state')
-check('U8 探到现成 serve 就借它（且关界面不停别人的服务）', state2.upstream.mode === 'shared', `upstream ${state2.upstream.mode}`)
+// 界面报 local 时，真正的答案在 discover 的 reason 里（no-serve-json / stale / unauthorized），
+// 所以这条断言的明细必须把发现结果一起印出来——否则 CI 上只能看到「upstream local」五个字。
+const disc2 = await client.discover(dataDir)
+check(
+  'U8 探到现成 serve 就借它（且关界面不停别人的服务）',
+  state2.upstream.mode === 'shared',
+  `upstream ${state2.upstream.mode} · discover ${disc2.mode}/${disc2.reason ?? '-'} · serve.json ${existsSync(join(dataDir, 'serve.json'))}`,
+)
 await ui2.close('probe-ui')
-const client = await mod('lib/core/client.js')
 const alive = await client.discover(dataDir)
 check('U8b 关掉界面后共享服务还在跑', alive.mode === 'shared', `discover → ${alive.mode}`)
 await shared.close('probe-ui')
