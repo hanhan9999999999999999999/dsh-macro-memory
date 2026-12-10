@@ -606,13 +606,18 @@ const verdict = bad.length === 0 && regressed.length === 0
  * 于是 CI 上永远只看到「exit=1」，看不出是断言红了还是它自己崩了。
  * @param {string} output 探针的原始输出
  * @param {boolean} pass 这一支算不算过
+ * @param {string} [errText] 这一支的 stderr（断言不进这一半，但崩的栈在这里）
  * @returns {string[]} 最多 8 条 FAIL 行原文
  */
-function failLinesOf(output, pass) {
+function failLinesOf(output, pass, errText) {
   const lines = (output.match(/^FAIL\b.*$/gm) ?? []).slice(0, 8).map((l) => l.replace(/^FAIL\s*/, ''))
   if (!pass && lines.length === 0) {
     const last = output.split(/\r?\n/).filter((l) => l.trim() !== '').pop() ?? '（输出是空的）'
     lines.push(`没有任何 FAIL 行却退了非零：末行「${last}」`)
+  }
+  if (!pass && String(errText ?? '').trim()) {
+    const tailErr = String(errText).trimEnd().split(/\r?\n/).filter((l) => l.trim() !== '').slice(-3)
+    if (tailErr.length > 0) lines.push(`stderr：${tailErr.join(' ⏎ ')}`)
   }
   return lines
 }
@@ -651,7 +656,7 @@ if (json) {
           failCount: (r.output.match(/^FAIL\b/gm) ?? []).length,
           // [0.59.3] 一条 firstFail 常常只剩半句（明细另起一行），匿名通道里等于又瞎一半：
           // 把这一支的 FAIL 行原文（最多 8 条）与末尾 3 行一起带出去，供 deep-status 分条写 status。
-          failLines: failLinesOf(r.output, r.pass),
+          failLines: failLinesOf(r.output, r.pass, r.errText),
           tail: r.output.split(/\r?\n/).filter((l) => l.trim() !== '').slice(-3),
         })),
 

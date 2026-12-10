@@ -23,6 +23,18 @@ import { pathToFileURL } from 'node:url'
 const home = mkdtempSync(join(tmpdir(), 'macro-recall-home-'))
 process.env.DSH_HOME = home
 
+// [0.59.3] 这支在 CI 上「退 1 却一条 FAIL 行都没有」过一次：那意味着它是**自己崩的**，
+// 而匿名通道只读得到 FAIL 行，于是那种红只剩一个 exit=1。把崩溃改成一条明说的 FAIL。
+const crashLine = (kind, e) => `FAIL  探针自己崩了（${kind}）：${String(e?.stack ?? e).split(/\r?\n/).slice(0, 3).join(' ⏎ ')}`
+process.on('unhandledRejection', (e) => {
+  console.log(crashLine('unhandledRejection', e))
+  process.exit(1)
+})
+process.on('uncaughtException', (e) => {
+  console.log(crashLine('uncaughtException', e))
+  process.exit(1)
+})
+
 // dsh-llm stub（真实运行时由 profile 提供，本机没有实体）
 const stubDir = mkdtempSync(join(tmpdir(), 'macro-recall-stub-'))
 const stubFile = join(stubDir, 'dsh-llm.mjs')
