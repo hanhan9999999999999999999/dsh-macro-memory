@@ -227,6 +227,22 @@ const r4 = text(await run('memory_read', { id: idA, budget: 400 }))
 check('S9 neighbors=0 也印槽位', lineOfSlots(r3) !== '')
 check('S9b 给了 budget 也留在正文里（砍邻居不砍它）', lineOfSlots(r4) !== '')
 
+// ── S11–S12 改正文：槽位跟着改，切不出来就删（0.59.2 · P1）───────────────
+const NEW1 = '2026 年 12 月 10 日 晚上，我们把快照目录加了 hash 后缀，所以两个中文工作区不再撞名'
+text(await run('memory_update', { id: idA, content: NEW1 }))
+const rowsNew = slotRows().filter((r) => r.memory_id === idA)
+check(
+  'S11 改正文后槽位按新正文重算',
+  rowsNew.length === 1 && rowsNew[0].conclusion === '两个中文工作区不再撞名',
+  JSON.stringify(rowsNew[0] ?? null),
+)
+const r11 = text(await run('memory_read', { id: idA, neighbors: 0 }))
+check('S11b memory_read 印的是新槽位（不是旧的那组）', lineOfSlots(r11).includes('两个中文工作区不再撞名'), lineOfSlots(r11))
+text(await run('memory_update', { id: idA, content: '天是蓝的', allowShrink: true }))
+check('S12 改到切不出来 → 槽位行被删掉（不许留旧解读）', slotRows().filter((r) => r.memory_id === idA).length === 0, JSON.stringify(slotRows().filter((r) => r.memory_id === idA)))
+const r12 = text(await run('memory_read', { id: idA, neighbors: 0 }))
+check('S12b 读出来也不再带槽位', lineOfSlots(r12) === '', lineOfSlots(r12))
+
 // ── S10 切分纯函数面 ────────────────────────────────────────
 const sA = slots.slotsOf(A)
 const sB = slots.slotsOf('天是蓝的')

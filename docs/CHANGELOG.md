@@ -3,6 +3,13 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.59.2 修复** · 只审不改那一轮翻出的两条 P1：跨工作区删快照、改正文槽位不动
+> **一、病一：中文工作区共用一个快照目录。** `lib/macro/snapshot.js` 的目录名与 `lib/macro/store.js` 的邻域账本名原来是同一个式子：非 ASCII 全换成 `_` 再取尾 96 字。`D:\项目\甲` 与 `D:\项目\乙` 都退化成 `D____`，两份快照落进同一个目录；`pruneSnapshots(keep=3)` 只数文件，甲存三次，乙的快照就按「最老的」被删掉。这不是名字难看，是跨工作区删数据。
+> **二、处方：可读段照旧 + 8 位 sha1。** 新增 `store.js` 的 `dirKeyOf(raw, {keep, max})`：保留可读部分（排障还得靠它），尾部钉 `sha1(raw)` 前 8 位；`snapshotDir` / `versionDir` / `neighborSeenPath` / `neighborSuspectPath` / `neighborFixesPath` 五处统一走它。撞名从「必然」降到 2^-32。老目录不删也不认——升级后第一份快照会落到新目录，旧的那几份还在盘上，要退照样能手动退。代价只有一处：邻域账本（`neighbor-seen` / `neighbor-suspect` / `neighbor-fixes`）跟着换了名，旧文件不再被读到，升级后第一次会把看过的邻居再提一遍——那是去重账，不是记忆本体。
+> **三、病二：改正文后槽位还是旧的。** `saveSlots` 只在 `memory_remember` 里调，`memory_update` 一个字都不写 `memory_slots`；而读出侧只认表、不认正文——正文改了，`memory_read` 仍原样印旧的一组「主体/事件/时间/结论」，它挂着这条记忆的 id，读者没有理由怀疑它。
+> **四、处方：改完按库里那一行重算，切不出来就删行。** `defs/update.js` 新增 `slotsAfterContent()`：改完重读一次库，正文与这次要写的不一致就什么都不做（上游没写进去就别拿旧槽位冒充）；能切就 `saveSlots` 并把新槽位印在回执最后一行；切不出来就 `deleteSlots` 让旧解读消失。前六段回执的位置与 0.59.1 逐字节一致，只多这一行。
+> **五、判据。** `probe-snapshot` 36/36（新增 S28/S28b：两个中文工作区目录必须不同、甲按 `keep=1` 轮转后乙那份必须还在）、`probe-slots` 29/29（新增 S11/S11b/S12/S12b：改正文后槽位跟着变、切不出来槽位行消失）。两条都做了反向验证：`git stash` 掉 `lib/macro` 后 S28、S28b、S11、S11b、S12、S12b 全红，恢复后全绿。`skeleton --check` 同步、`bump-version --check` 七处一致。
+
 > **0.59.1 修复** · 自检数字对齐，补 v0.59.0 那次空发布
 > **一、病在数字，不在代码。** 0.59.0 的 `bump-version` 只改版本号，README 与 `docs/EVAL-CLAIMS.md` 里的「147 支 / 6,948 条」没跟着基线（实测 6,960）走。`probe-monotone` 的 M4/M4b 当场点名这两处，三平台 CI 在「不需要宿主的那批自检」全红，`binaries` 与 `发版` 被 skipped——v0.59.0 没有 Release、没有 npm 包。
 > **二、为什么不重打 tag。** `docs/RELEASE.md` 的规矩是 tag 推出去就不移动、不删除，发错了发下一个补丁版本。所以 v0.59.0 保留指向 `6fac878`，0.59.1 只改文档与版本号，代码逐字相同。

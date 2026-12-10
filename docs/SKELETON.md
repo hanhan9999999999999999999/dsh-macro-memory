@@ -3,7 +3,7 @@
 > 本文件由 `node tools/skeleton.mjs` 从源码扫描生成，**不要手改**。
 > 校验：`node tools/skeleton.mjs --check`（代码与文档不同步时 exit 1）。
 
-- 包名 / 版本：`dsh-macro-memory` @ `0.59.1`
+- 包名 / 版本：`dsh-macro-memory` @ `0.59.2`
 - 入口：`lib/index.js`
 - 规模：lib 82 个 JS 文件 · vendor 52 个 · docs 41 份 · 探针 143 支
 
@@ -23,7 +23,7 @@
 | `lib` | 2 | 284.6 KB |
 | `lib/core` | 15 | 130.0 KB |
 | `lib/dense` | 1 | 5.5 KB |
-| `lib/macro` | 56 | 912.5 KB |
+| `lib/macro` | 56 | 916.4 KB |
 | `lib/mcp` | 2 | 13.1 KB |
 | `lib/rerank` | 4 | 49.5 KB |
 | `lib/ui` | 2 | 26.4 KB |
@@ -88,10 +88,10 @@
 | `lib/macro/secret.js` | 5.2 | `recordSecretHits:52` `secretNote:77` `importSecretNote:100` |
 | `lib/macro/shared.js` | 5.2 | `LEVELS:10` `PROJECT_SUBCATEGORIES:15` `TEXT_OUT:21` `safeJson:28` `pick:37` `countParam:59` `neighborSection:88` `neighborGapNote:102` |
 | `lib/macro/shortid.js` | 5.2 | `SHORT_ID_MIN:28` `shortIdsOf:39` `shortenId:85` |
-| `lib/macro/slots.js` | 10.8 | `clausesOf:64` `timeOnlyOf:72` `timeInOf:80` `conclusionOf:86` `slotsOf:100` `SLOT_LABELS:152` `slotsLineOf:160` `saveSlots:187` `readSlots:210` `slotsNote:249` |
-| `lib/macro/snapshot.js` | 43.8 | `sqliteAvailable:70` `sqliteReason:75` `SNAPSHOT_KEEP:88` `SNAPSHOT_GAP_MS:90` `stampOf:97` `snapshotDir:113` `listSnapshots:123` `pruneSnapshots:150` `takeSnapshot:185` `VERSION_KEEP:261` `versionDir:270` `listVersionArchives:275` `pluginVersion:321` `archiveVersion:336` `humanBytes:399` `restoreHint:415` `SNAPSHOT_LEVELS:451` `openReadOnly:454` `readShape:492` `shapeDiff:521` `pickSnapshot:540` `compareWithLive:569` `pickByStamp:657` `restorePlan:684` `levelTally:763` `compareLines:782` `snapshotScope:825` `humanStamp:834` `readSnapshotPanel:854` `createSnapshotGuard:968` |
+| `lib/macro/slots.js` | 11.8 | `clausesOf:64` `timeOnlyOf:72` `timeInOf:80` `conclusionOf:86` `slotsOf:100` `SLOT_LABELS:152` `slotsLineOf:160` `saveSlots:187` `deleteSlots:216` `readSlots:232` `slotsNote:271` |
+| `lib/macro/snapshot.js` | 43.5 | `sqliteAvailable:70` `sqliteReason:75` `SNAPSHOT_KEEP:88` `SNAPSHOT_GAP_MS:90` `stampOf:97` `snapshotDir:113` `listSnapshots:121` `pruneSnapshots:148` `takeSnapshot:183` `VERSION_KEEP:259` `versionDir:262` `listVersionArchives:267` `pluginVersion:313` `archiveVersion:328` `humanBytes:391` `restoreHint:407` `SNAPSHOT_LEVELS:443` `openReadOnly:446` `readShape:484` `shapeDiff:513` `pickSnapshot:532` `compareWithLive:561` `pickByStamp:649` `restorePlan:676` `levelTally:755` `compareLines:774` `snapshotScope:817` `humanStamp:826` `readSnapshotPanel:846` `createSnapshotGuard:960` |
 | `lib/macro/spend.js` | 13.9 | `WASTE_MIN_HITS:33` `readSpend:84` `readSpendPanel:159` |
-| `lib/macro/store.js` | 10.6 | `macroHome:29` `ledgerPath:34` `pendingPath:39` `neighborSeenPath:53` `neighborSuspectPath:70` `neighborFixesPath:86` `NEIGHBOR_SEEN_MAX_IDS:100` `pruneNeighborSeen:117` `readJsonlDetail:181` `readJsonl:216` `appendJsonlDetail:225` `appendJsonl:236` |
+| `lib/macro/store.js` | 11.8 | `macroHome:30` `dirKeyOf:49` `ledgerPath:60` `pendingPath:65` `neighborSeenPath:79` `neighborSuspectPath:95` `neighborFixesPath:109` `NEIGHBOR_SEEN_MAX_IDS:121` `pruneNeighborSeen:138` `readJsonlDetail:202` `readJsonl:237` `appendJsonlDetail:246` `appendJsonl:257` |
 | `lib/macro/supersede.js` | 18.1 | `SUPERSEDE_ROWS:15` `SUPERSEDE_MAX:16` `SUPERSEDE_SIM:17` `SUPERSEDE_REPEAT:18` `tokensOf:40` `conflictOf:186` `supersedeMode:230` `conflictCandidatesOf:238` `supersedeSuggestNote:279` `supersedeApplyLead:290` `DUP_HEAD:307` `DUP_TITLE:310` `duplicateCandidatesOf:320` `supersedeAdvice:358` |
 | `lib/macro/tokencost.js` | 4.5 | `COST_SHOW_MIN:22` `COST_HINT_MIN:25` `BUDGET_MIN:28` `estTokens:31` `fmtTokens:39` `budgetOf:54` `costSentence:75` `readCostTail:84` |
 | `lib/macro/tools.js` | 4.8 | `createUnifiedTools:71` `createAliasTools:91` |
@@ -121,7 +121,7 @@
 | `memory_read` | `lib/macro/defs/read.js:42` |
 | `memory_remember` | `lib/macro/defs/remember.js:388` |
 | `memory_search` | `lib/macro/defs/search.js:1253` |
-| `memory_update` | `lib/macro/defs/update.js:52` |
+| `memory_update` | `lib/macro/defs/update.js:81` |
 
 ## 5. HTTP 路由面
 
@@ -195,14 +195,14 @@
 | `docs/ARCHITECTURE.md` | 25.9 |
 | `docs/BENCH-ZH.md` | 19.8 |
 | `docs/BLUEPRINT.md` | 14.3 |
-| `docs/CHANGELOG.md` | 707.7 |
+| `docs/CHANGELOG.md` | 710.1 |
 | `docs/CLAIMS-MATRIX.md` | 8.1 |
 | `docs/CONTRIBUTING.md` | 7.1 |
 | `docs/DECISIONS.md` | 15.8 |
 | `docs/DEVELOPMENT.md` | 14.0 |
 | `docs/EVAL-CLAIMS.md` | 194.0 |
 | `docs/GLOSSARY.md` | 14.6 |
-| `docs/INTERNAL.md` | 1997.6 |
+| `docs/INTERNAL.md` | 2002.2 |
 | `docs/INTRO.md` | 9.5 |
 | `docs/MAC.md` | 12.2 |
 | `docs/NEBULA-UI-CONSTRAINTS.md` | 10.9 |

@@ -20455,3 +20455,18 @@ Task 15 的全量回归还要求 `check-all` 的 STEPS 同时登记这三支；`
 **二、处置。** `docs/RELEASE.md` 写明 tag 不移动、不删除，发错了发下一个补丁版本，所以 v0.59.0 原样留在 `6fac878`，改发 0.59.1：README 三处、`docs/EVAL-CLAIMS.md` 健康基线行、本文 0.59.0 段各改 6,948→6,960，EVAL-CLAIMS 补记 `probe-project` 22→26，`docs/SKELETON.md` 重生成（探针 143→147），代码一行未动。
 
 **三、判据。** `probe-monotone` 9/9、`probe-platform` 23/23、`probe-homebrew` 11/11、`probe-mac` 27/27、`probe-tools` ALL PASS、`skeleton --check` 同步、`bump-version --check` 七处一致（0.59.1）、`doctor` ALL PASS。
+
+## 0.59.2 · 审查翻出的两条 P1：跨库删快照、改正文槽位不动（2026-12-10）
+
+**一、来路。** 这一版不是新功能，是「仅审查」那一轮的产物。审查给了三条 P1，两条是代码缺陷、一条是流程缺陷（CI 只跑 143 支探针里的 15 支，`verify.mjs` 与 `skeleton --check` 结构性不在 CI）。这一版只修前两条代码缺陷，第三条是流程问题，单独处置，不在这一版里顺手改。
+
+**二、病一：非 ASCII 工作区共用一个快照目录。** `lib/macro/snapshot.js` 的 `snapshotDir`、`versionDir` 与 `lib/macro/store.js` 的三处邻域账本名，用的是同一个式子：`raw.replace(/[^A-Za-z0-9_.-]+/g, '_').slice(-96)`。中文路径每个字都被换成 `_`，`D:\项目\甲` 与 `D:\项目\乙` 都退化成 `D____` 形状的同一个键。后果不是「名字难看」：`pruneSnapshots(keep=3)` 按目录里的文件数轮转，甲存三次快照，乙的那份就按「最老的」被删掉——**跨工作区删数据**，而且删的是事故时唯一能退的那一份。
+
+**三、处方。** `store.js` 新增 `dirKeyOf(raw, {keep, max})`：可读段照旧（排障时还得靠它认人），尾部钉 `sha1(raw)` 前 8 位。五处调用点统一走它：`snapshotDir` / `versionDir` / `neighborSeenPath` / `neighborSuspectPath` / `neighborFixesPath`。撞名概率从「必然」降到 2^-32。**老目录一个都不删、也不认**：升级后第一份快照落到新目录，旧快照原样留在盘上，要退照样手动退——这里唯一的取舍是「面板上看不到升级前那几份」，换来的是「不再互相删」。
+
+**四、病二：改正文之后槽位还是旧的。** `saveSlots` 只有 `memory_remember` 一处调用（`defs/remember.js:378-384` 的 `slotsAfterWrite`），`memory_update` 一个字都不写 `memory_slots`。而读出侧 `slotsNote`（`slots.js:249`）只认表、不认正文，于是正文改完，`memory_read` 仍原样印旧的一组「主体/事件/时间/结论」。它挂着这条记忆的 id、排在正文上面，读者没有任何理由怀疑它——这比没有槽位更坏。
+
+**五、处方。** `defs/update.js` 新增 `slotsAfterContent()`，排在回执最后一段（前六段位置与 0.59.1 逐字节一致）。三条纪律：① **只认库里现在那一行**——改完重读一次，正文与这次要写的不一致就什么都不做（上游没写进去，别拿旧槽位冒充）；② 能切就 `saveSlots` 并把新槽位印出来；③ 切不出来就 `deleteSlots`（`slots.js` 新增导出）让旧解读消失，不留一组描述旧正文的错数据。
+
+**六、判据与反向验证。** `probe-snapshot` 34→36（S28：两个中文工作区必须拿到不同目录；S28b：甲按 `keep=1` 轮转后乙那份必须还在，比对的是文件名而不是份数——用份数判断在旧代码下会假绿，因为两边读的是同一个目录）；`probe-slots` 25→29（S11/S11b：改正文后槽位按新正文重算、`memory_read` 印的是新的；S12/S12b：改到切不出来时槽位行消失）。六条新断言都做了反向验证：`git stash push -- lib/macro` 后 S28、S28b、S11、S11b、S12、S12b 全红，`git stash pop` 后全绿。`verify.mjs` 的 FD 那条从「回执六条」改成「回执七条」（`slotsLine` 进同一句 `return [...]`），`verify` ALL PASS、`skeleton --check` 同步、`bump-version --check` 七处一致（0.59.2）。
+

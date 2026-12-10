@@ -138,6 +138,37 @@ ok('S11 拿不到工作区 → no-ws', S.takeSnapshot({ workspace: '   ' }).stat
   )
 }
 
+// ── S28 非 ASCII 工作区不许撞目录：撞了就是跨库删快照（0.59.2 · P1）────
+{
+  const wsAt = (name) => {
+    const base = join(tmpRoot, name)
+    mkdirSync(base, { recursive: true })
+    const db = Meow.getDb(base, '.dsh-meow')
+    db.insert({ level: 'fact', content: `跨库样本：${'正文'.repeat(30)}`, project: '全局' })
+    return base
+  }
+  const wA = wsAt('项目-甲')
+  const wB = wsAt('项目-乙')
+  ok(
+    'S28 两个中文工作区拿到不同快照目录',
+    S.snapshotDir(wA) !== S.snapshotDir(wB),
+    `${S.snapshotDir(wA)} | ${S.snapshotDir(wB)}`,
+  )
+  const t0 = Date.now() + 10 * HOUR
+  S.takeSnapshot({ workspace: wA, dir: '.dsh-meow', now: t0, force: true })
+  const bTake = S.takeSnapshot({ workspace: wB, dir: '.dsh-meow', now: t0 + 1, force: true })
+  // takeSnapshot 的回执里没有文件名（只有 status/bytes），要按目录读回这一份叫什么。
+  const bName = S.listSnapshots(wB)[0]?.name ?? ''
+  // 甲按 keep=1 轮转：只该删甲自己的那份。乙那份必须一个字节都没动。
+  S.takeSnapshot({ workspace: wA, dir: '.dsh-meow', now: t0 + 2, force: true, keep: 1 })
+  const stillThere = bName !== '' && S.listSnapshots(wB).some((x) => x.name === bName)
+  ok(
+    'S28b 甲轮转后乙的快照还在（旧代码会被甲当最老的删掉）',
+    bTake.status === 'taken' && stillThere,
+    JSON.stringify({ b: bName, leftA: S.listSnapshots(wA).map((x) => x.name), leftB: S.listSnapshots(wB).map((x) => x.name) }),
+  )
+}
+
 // ── S13–S15 守卫：透传 decision、按 payload 的工作区干活 ──────────────────
 {
   let handler = null
