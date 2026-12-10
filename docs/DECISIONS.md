@@ -34,13 +34,13 @@
 - 融合层不能假设引擎内部一定成功；所有调用都要处理失败与空结果。
 - 想改召回质量，先判断是引擎问题还是融合问题，不要一上来改 RRF。
 
-## D-02 对外只留 8 个工具，旧名默认关闭
+## D-02 对外只留 9 个工具，旧名默认关闭
 
-状态：生效（0.50.0）
+状态：生效（0.57.2）
 
 背景：早期有 17 个原工具，模型经常选错；参数面也过大。
 
-决定：统一成 8 个 `memory_*`，旧名（`memory_find_similar`、`memory_home`、`nebula_*` 等 11 个）只在 `compatAliases` 打开时注册。
+决定：统一成 9 个 `memory_*`，旧名（`memory_find_similar`、`memory_home`、`nebula_*` 等 11 个）只在 `compatAliases` 打开时注册。第九个 `memory_audit` 是只读诊断器：发现预算、连线、星图或快照问题后给出 `suggestedTool/suggestedArgs`，修正仍交给 `memory_admin` / `memory_link` / `memory_dream`。
 
 替代方案与代价：
 
@@ -49,7 +49,7 @@
 
 后果：
 
-- 新能力优先并入 8 个工具，不要轻易加第 9 个。
+- 新能力优先并入现有工具，不要轻易加第 10 个。
 - 旧名只是兼容层，不应在文档里当主路径。
 - 加工具必须同步 `coverage-audit`、`param-audit`、`CONTENT_TOOLS`、L0 手册。
 

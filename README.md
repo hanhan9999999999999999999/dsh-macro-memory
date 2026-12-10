@@ -2,13 +2,13 @@
 
 **给 agent 用的本地记忆层。**
 
-一套引擎管住一个 agent 的记忆：8 个工具、常驻注入 1,265 字符、检索 2.9 ms。它记住该记的，也说明为什么记、为什么没记。
+一套引擎管住一个 agent 的记忆：9 个工具、常驻注入 1,277 字符、检索 2.9 ms。它记住该记的，也说明为什么记、为什么没记。
 
 可接 DSH、Codex、Claude Code、Cursor，以及任何支持 MCP 的宿主。同一个宿主下，插件、MCP 与 CLI 读同一份本地 SQLite；DSH 用宿主库，独立 CLI / MCP 用平台数据目录，可用 `MACRO_MEMORY_HOME` 指到同一处。
 
 ![version](https://img.shields.io/npm/v/macro-memory?color=3BAEF0) ![license](https://img.shields.io/npm/l/macro-memory?color=2BD9C3) ![node](https://img.shields.io/badge/node-%E2%89%A524-0B1B2B) ![mcp](https://img.shields.io/badge/MCP-2025--06--18-3BAEF0) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2BD9C3)
 
-当前版本 **0.56.4**。每一版的改动、读数与回滚记在 [CHANGELOG](docs/CHANGELOG.md)。
+当前版本 **0.58.0**。每一版的改动、读数与回滚记在 [CHANGELOG](docs/CHANGELOG.md)。
 
 ![宏记忆](docs/images/hero.png)
 
@@ -18,7 +18,7 @@
 - [它适合谁](#它适合谁)
 - [它解决的四件事](#它解决的四件事)
 - [工作方式](#工作方式)
-- [八个工具](#八个工具)
+- [九个工具](#九个工具)
 - [项目与文档记忆](#项目与文档记忆)
 - [三张对外面](#三张对外面)
 - [接入任意 agent](#接入任意-agent)
@@ -83,7 +83,7 @@ memory_read({ id: '0mww…', neighbors: 6, budget: 1200 })
 | 上下文窗口有限，聊到后面忘了前面 | 七层库 + 本地检索 + 星图邻域；按关键词、重要度、时间打分 | 够格的条目进上下文，久未命中的条目仍可被重新召回 |
 | 记忆会过期、会冲突、会越写越脏 | 层级与项目约束；逐字重复合并；整段包含时就地换代；`expires_hint` 到期提醒；体检列同题旧账 | 旧版留底但不删除；过期只降权、不伪装成现状 |
 | 记忆是黑盒，不知道它为什么进、为什么没进 | 每轮落账：进了哪几条、各多少字、被哪道闸挡下、最近分数多少 | 用 `memory_admin` 和面板能复盘的判断过程 |
-| 多个宿主、多个记忆插件各说各话 | 8 个统一工具、一份常驻手册、MCP / CLI / DSH 同一份 core | 旧工具名不进入宿主；换宿主不换库、不换 schema |
+| 多个宿主、多个记忆插件各说各话 | 9 个统一工具、一份常驻手册、MCP / CLI / DSH 同一份 core | 旧工具名不进入宿主；换宿主不换库、不换 schema |
 
 ## 工作方式
 
@@ -106,9 +106,9 @@ memory_read({ id: '0mww…', neighbors: 6, budget: 1200 })
 
 ![注入账](docs/images/token-budget.png)
 
-## 八个工具
+## 九个工具
 
-工具面固定为 8 个 `memory_*`。写入、检索、读取、组织、整理各有入口；参数写错不会静默变成「库里没有」，枚举不识别、数字越界、id 冲突都会当场说明。
+工具面固定为 9 个 `memory_*`。写入、检索、读取、组织、整理、审计各有入口；参数写错不会静默变成「库里没有」，枚举不识别、数字越界、id 冲突都会当场说明。
 
 ### 写入与修改
 
@@ -132,7 +132,11 @@ memory_read({ id: '0mww…', neighbors: 6, budget: 1200 })
 
 **`memory_dream`** — 整理本窗口：把这一轮建立与提取的记忆封存为跨会话记忆。配置 `relinkPass=on` 后，若待补连线队列非空，会在整理回执末尾自动跑一次死链修复（能改指的改指、该摘的摘）；默认关，队列为空不跑，修复失败不会覆盖整理结果。
 
-**`memory_admin`** — 运维面板：`home|stats|hygiene|sources|why|ingest|cost|inject|budget|suspect|snapshot|dream|links|guide`。库位置、星图体检、记忆体检（含「同题旧账」）、来源、成本、注入账、额度、错边、快照与占地、待补连线都在这里；`why` 解释一条记忆从哪来、改过几版、有没有同题冲突。
+**`memory_admin`** — 运维面板：`home|stats|hygiene|sources|why|ingest|cost|inject|inject_budget|budget|suspect|snapshot|dream|links|guide`。库位置、星图体检、记忆体检（含「同题旧账」）、来源、成本、注入账、额度、错边、快照与占地、待补连线都在这里；`why` 解释一条记忆从哪来、改过几版、有没有同题冲突。
+
+**`memory_audit`** — 只读审计：`scope=all|budget|links|graph|snapshot`，一次最多报 `limit` 条。它不修任何东西，只把问题列成结构化 findings（`code / severity / evidence / suggestedTool / suggestedArgs / requiresConfirmation / verifyBy`），末尾固定给一段 `{readonly:true, findings:[…]}` 的 JSON；零条也照给。预算 JSON 坏了、注入连续贴顶、待补连线堆积、错边账压着、星图体检非零、该有快照却没有，都会各自变成一条带建议的 finding。执行仍归 `memory_admin` / `memory_link` / `memory_dream`，改完再审计一次即可对账。
+
+`action="inject_budget"` 是运行时注入预算的调口：不给 `inject` 只读，给 `{"replay":4800,"reason":"…"}` 就写工作区 `.dsh-meow/inject-budget.json`，下一次构建立即生效，不用重挂 meow；`{"reset":true}` 只删这份文件，不碰库和配置。可调 `initial` / `replay` / `snapshot` / `project` / `written` 五段，子段不能大于 `replay`。`memory_dream` 在存在这份文件时会顺手念最近一次注入水位，但不自动改预算。
 
 ## 项目与文档记忆
 
@@ -183,7 +187,7 @@ memory_project({ project: 'my-plugins' })
 
 | 面 | 名字 | 用途 |
 | --- | --- | --- |
-| 工具 | `memory_*` 八个 | 模型侧唯一的记忆入口 |
+| 工具 | `memory_*` 九个 | 模型侧唯一的记忆入口 |
 | 命令 | `/dream`、`/meow-trust` | 立刻整理本窗口 / 查看改写信任名单 |
 | 面板 | 「宏记忆」、「宏记忆 · 星图」 | 体检、来源、成本、注入账、快照、待补连线；星图可视化与证据链 |
 
@@ -213,7 +217,7 @@ CLI 的 `search` 与 `memory_search` 同参：支持 `--mode`、`--id`、`--proj
 
 每条接法的降级路径见下表：
 
-| 宿主 | 8 个工具 | 常驻注入 | 面板 / 命令 | 证据 |
+| 宿主 | 9 个工具 | 常驻注入 | 面板 / 命令 | 证据 |
 | --- | --- | --- | --- | --- |
 | DSH 插件 | 全部 | L0 常驻 | 两块面板 + `/dream`、`/meow-trust` | `probe-share` 23 / `probe-ui` 12 |
 | DSH 走 MCP | 全部 | `instructions` | 浏览器 `macro-memory ui` | `probe-mcp` 11 |
@@ -253,13 +257,13 @@ npx -y macro-memory trust "/你的/项目目录"
 
 | 项 | 数值 | 说明 |
 | --- | --- | --- |
-| 常驻注入 | **1,265 字符** | 模型每轮看到的全部手册（0.2.x 为 4,085 字符） |
-| 8 个工具 schema | **28,644 B**（宿主投影后 15,986 B） | 引擎侧序列化计字节；宿主实际投影另有 15,986 B 口径（0.2.x 为 56,759 B） |
+| 常驻注入 | **1,277 字符** | 模型每轮看到的全部手册（0.2.x 为 4,085 字符） |
+| 工具 schema | **17,675 B** 宿主投影（9 个统一工具）；vendor 的 17 个原工具合计 28,644 B | 宿主投影按 `projectToolSchema` 序列化计字节；vendor 合计是两套原工具的静态 schema 下界（0.2.x 宿主投影为 56,759 B） |
 | 每轮固定开销 | **约 0.4K token** | 按字符数折算 |
 | 检索延迟 | **2.9 ms**（p50） | 1,200 条库，Windows 11 本机 |
 | 冷启动首问 | **3.2 s** | 真库 2,660 条，含建表 0.4 s |
 | 批量写入 | **29 ms / 2,000 条** | 事务包裹（逐条写入为 64 s） |
-| 自检规模 | **141 支 / 6,790 条断言** | `node tools/check-all.mjs` |
+| 自检规模 | **147 支 / 6,948 条断言** | `node tools/check-all.mjs` |
 
 LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分）：
 
@@ -296,10 +300,10 @@ LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分
 - **时间与来源**：语义字段改动才开新版本，读计数不制造版本；`memory_search({as_of})` 可回溯某一刻的正文，`memory_admin({action:"why"})` 给出首次写入、召回次数、版本沿革、取代链与同题冲突。旧库无需迁移，按 `created_at` 合成虚拟首版。
 - **账本口径**：只有真走到「要不要带」那一步的轮次才算一次尝试——没有消息的回合不记行、不进分母、不进明细，面板另起一行单列（0.28.0 起）。
 - **降级**：模型缺失、依赖缺失、图损坏、库损坏都退回词法并说明原因，不抛错、不留半截状态。可选能力「等不到」只等一次——没装星图时第一次检索就把这件事记住，之后不再每次重付等待（0.39.0 前这条路每次白等 30 秒，一次检索 30,072ms；现在 7ms）。
-- **隐私**：其他 agent 的 `private` 条目不会进入检索候选池，`memory_read` 也读不到，回执会说明这是他人的 private 记忆；`memory_project` 的项目全景、`memory_admin({action:"why"})` 的来源解释、星图的 `nebula_recall` / `nebula_bridge` / `nebula_inspect` / `nebula_path` / `nebula_stats` / `nebula_hygiene` 走同一道滤——正文、id、种子、邻居、路径标题、枢纽和体检名单都不带出别人的私事；`nebula_link` 也不许替别人改私事连线。CLI/MCP 由 core 在每次调用前算好 `exec.visibility`；DSH 桌面端 0.47.0 起由 `lib/macro/visibility.js` 的 `withVisibility` 包住 8 个统一工具与兼容别名，按 `exec.agent.id` 和当前工作区现算 hidden，写入时把 owner/scope 记进 `mem_owner`；`memory_update` 只改 `last_editor`，不碰边界；合并写入未传 scope 时保留原边界，也不接管原 owner。0.48.0 起 `preStepInject` 的三条注入路径（首轮快照 / 每轮命中 / 压缩重放）与 `memory_admin({action:"dream"})` 的整理账也走同一份 hidden：private 正文、项目名、配对短 id 和分页 / 总数 / 项目分布一起按可见行算。`nebula_stats` 的节点/连接/工作区/会话总数仍是整张图的口径（含 private），回执会写明；`nebula_hygiene` 在有 private 时只按可见名单报数。
+- **隐私**：其他 agent 的 `private` 条目不会进入检索候选池，`memory_read` 也读不到，回执会说明这是他人的 private 记忆；`memory_project` 的项目全景、`memory_admin({action:"why"})` 的来源解释、星图的 `nebula_recall` / `nebula_bridge` / `nebula_inspect` / `nebula_path` / `nebula_stats` / `nebula_hygiene` 走同一道滤——正文、id、种子、邻居、路径标题、枢纽和体检名单都不带出别人的私事；`nebula_link` 也不许替别人改私事连线。CLI/MCP 由 core 在每次调用前算好 `exec.visibility`；DSH 桌面端 0.47.0 起由 `lib/macro/visibility.js` 的 `withVisibility` 包住 9 个统一工具与兼容别名，按 `exec.agent.id` 和当前工作区现算 hidden，写入时把 owner/scope 记进 `mem_owner`；`memory_update` 只改 `last_editor`，不碰边界；合并写入未传 scope 时保留原边界，也不接管原 owner。0.48.0 起 `preStepInject` 的三条注入路径（首轮快照 / 每轮命中 / 压缩重放）与 `memory_admin({action:"dream"})` 的整理账也走同一份 hidden：private 正文、项目名、配对短 id 和分页 / 总数 / 项目分布一起按可见行算。`nebula_stats` 的节点/连接/工作区/会话总数仍是整张图的口径（含 private），回执会写明；`nebula_hygiene` 在有 private 时只按可见名单报数。
 - **出口脱敏**：记忆回执里「确认形态」的密钥（`sk-…` / `AKIA…` / `AIza…` / `ghp_…` / JWT / `Bearer …` / 连接串口令 / 私钥整块，共 14 类）在三档 `redactMode` 下打码，默认 `off`；`mark` 留前三位与 `[redacted:kind:tail4]` 指纹，`mask` 只留标签。只作用于**回执文本**——写库、导出、CLI 走原样，正文里已经落库的密钥它管不到。
 - **入库检测**：`memory_remember` / `memory_update` / `macro-memory import` 三条写路落库时拿同一张 14 类规则表扫一遍，命中就在回执里报「第几行像什么」，**正文一个字不改**（改了就毁了你的原话）；同时在 `.dsh-meow/secret-hits.jsonl` 留一行 `{ts,id,kinds,lines}` 当账，不记正文、不记密钥；没有 `memory.db` 的工作区不新建任何文件。整批导入只给一行汇总（这批几条命中、哪几类），逐条命中仍各记一笔账。`MACRO_SECRET_SCAN=off` 关掉。
-- **自证**：141 支探针、6,790 条可执行断言；每条判据都验证过「能被打红」，断言数下降即判红。
+- **自证**：147 支探针、6,948 条可执行断言；每条判据都验证过「能被打红」，断言数下降即判红。
 
 ## 边界与口径
 
@@ -319,7 +323,7 @@ LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分
 
 **会不会记脏？** 写入有层级与项目约束；逐字重复合并，同一件事的旧版被新版整段包含时不再另存一条（旧正文进留底表，被取代的标 stale 但不删除）；更早写下的同类旧账由体检的「同题旧账」列出（标明可合并 / 版本不同 / 跨项目三档，不会替你合并）；体检面板覆盖上述十一类问题。
 
-**会不会与其他记忆插件冲突？** 它接管记忆面：旧工具名与旧插件名不进入宿主，8 个工具的单行说明均 ≤200 字。
+**会不会与其他记忆插件冲突？** 它接管记忆面：旧工具名与旧插件名不进入宿主，9 个工具的单行说明均 ≤200 字。
 
 **稠密检索和重排能一起开吗？** 能。两者各自带一份 ONNX Runtime，此前同时打开会因加载顺序不同而报 `requested API version [31]`；现在插件启动时先点亮自己要用的那份，两个通道可以共存。英文侧 0.40.1 起引擎自己就只开重排：CE 在场时稠密直接让位（同一批 1,531 题生产口径 0.5265 vs 并票 0.5140），要强行并票得显式传 `denseWithRerank:true` 或 `denseAll:true`。中文侧稠密单独就把打包口径的 hit@1 从 0.5069 抬到 0.5696（全量 1,531 题、无重排）；中文 CE 单独在未打包全量上是 0.3605 → 0.4886，CE 在场时稠密同样不并票，但 union20 会把稠密 top-20 只当**候选**送进 CE 池（不改词法分），hit@20 再从 0.8491 抬到 0.8805。中文重排模型在长尾上不是负收益；负的是稠密与 CE 同开打分。
 
@@ -333,10 +337,10 @@ LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分
 
 | 项 | 当前 |
 | --- | --- |
-| 版本 | 0.56.4 |
-| 自证规模 | **141 支自检 / 6,790 条可执行断言** |
-| 手册 | 1,265 字符 |
-| 工具 schema | 8 个，引擎侧合计 28,644 B；宿主投影后 15,986 B |
+| 版本 | 0.58.0 |
+| 自证规模 | **147 支自检 / 6,948 条可执行断言** |
+| 手册 | 1,277 字符 |
+| 工具 schema | 9 个统一工具，宿主投影后 17,675 B；vendor 的 17 个原工具合计 28,644 B |
 | 检索 | 2.9 ms（p50，1,200 条库） |
 | 排序取页 | 10,000 条 `ORDER BY created_at DESC LIMIT 10`：p95 0.02 ms（建索引前 0.50 ms，`SCAN` + 临时 B 树）；代价是库体积 +44% |
 | 冷启动 | 3.2 s（真库 2,660 条）；建表 0.4 s；落盘索引默认关（`MEOW_INDEX_DISK=on` 开启） |
@@ -349,7 +353,7 @@ LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分
 ## 参与开发
 
 ```bash
-node tools/check-all.mjs      # 128 支自检，全绿才算改完
+node tools/check-all.mjs      # 147 支自检，全绿才算改完
 node tools/doctor.mjs         # 交付物体检：版本、字节数、图、市场索引
 node tools/check-market.mjs   # 市场索引能否被宿主接受
 ```
@@ -373,7 +377,7 @@ node tools/check-market.mjs   # 市场索引能否被宿主接受
 **改代码 / 发版**
 
 - [开发](docs/DEVELOPMENT.md)：三棵树、编码规则、加工具、提交前检查。
-- [测试](docs/TESTING.md)：128 支探针、基线账本、怎么证明检查能红。
+- [测试](docs/TESTING.md)：147 支探针、基线账本、怎么证明检查能红。
 - [发版](docs/RELEASE.md)：版本、tag、四平台产物、formula、市场、npm。
 - [运维](docs/OPERATIONS.md)：数据在哪、故障怎么查、快照与恢复。
 - [安全](docs/SECURITY.md)：信任门、归属、可见性、脱敏、网络面。

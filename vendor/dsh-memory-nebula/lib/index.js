@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 宏记忆 · 星图 · 宿主插件 [macro-fusion 0.2.11]
  *
  * 干三件事：
@@ -589,13 +589,13 @@ export function apply(ctx) {
     ctx.tools.register({
       name: 'nebula_hygiene',
       description:
-        '记忆体检：把十一类失效模式查出来给你——疑似重复、同题旧账、该更新了、关系是凑的、超重、没人读过、孤立、关键词自证、召回过没人读、写得多收得少、关键词夹泛词。只诊断不改任何记忆；要不要合并、删掉、补连接由你或主人决定。',
+        '记忆体检：把十三类失效模式查出来给你——疑似重复、同题旧账、跨工作区副本、该更新了、关系是凑的、超重、没人读过、孤立、关键词自证、召回过没人读、写得多收得少、关键词夹泛词、死路缺要素。只诊断不改任何记忆；要不要合并、删掉、补连接由你或主人决定。',
       parameters: {
         type: 'object',
         properties: {
           kind: {
             type: 'string',
-            enum: ['dup', 'contain', 'stale', 'thin', 'oversize', 'unread', 'orphan', 'selfecho', 'unused', 'inflate', 'plainkw'],
+            enum: ['dup', 'contain', 'mirror', 'stale', 'thin', 'oversize', 'unread', 'orphan', 'selfecho', 'unused', 'inflate', 'plainkw', 'deadend'],
             description: '只看某一类；不传就返回全部概览。',
           },
           limit: { type: 'number', description: '每类最多列多少条，默认 6。' },

@@ -7,7 +7,7 @@
 
 ## 一句话
 
-**给任何 agent 的本地记忆层。** 一套引擎管住一个 agent 的全部记忆：8 个工具、常驻注入只占 1,266 字符、检索 2.9 毫秒。
+**给任何 agent 的本地记忆层。** 一套引擎管住一个 agent 的全部记忆：9 个工具、常驻注入只占 1,277 字符、检索 2.9 毫秒。
 
 接得上 DSH、Codex、Claude Code、Cursor，以及任何说 MCP 的宿主——**库只有一份，谁接进来读的都是它**。
 
@@ -38,7 +38,7 @@
 
 | 宿主 | 工具面 | 常驻注入 | 归一化 | 星图 | 归属 | 证据 |
 | --- | --- | --- | --- | --- | --- | --- |
-| **DSH**（插件 / desktop / web / headless） | ✅ 8 个 `memory_*` | ✅ 全套 | ✅ | ✅ | ✅ | `probe-dual`、`probe-monotone`、`doctor` |
+| **DSH**（插件 / desktop / web / headless） | ✅ 9 个 `memory_*` | ✅ 全套 | ✅ | ✅ | ✅ | `probe-dual`、`probe-monotone`、`doctor` |
 | **任何 MCP 宿主** | ✅ `npx -y macro-memory mcp` | ✅ `instructions` 里就是那段 L0 | ✅ 按 scope 三档 | ◐ 用 `ui` | ✅ 取 `initialize` 的客户端名 | `probe-mcp` 11 条 |
 | **Codex CLI** | ✅ 同上 | ✅ 同 `AGENTS.md` 围栏 | ✅ | ◐ 用 `ui` | ✅ `[agent:codex]` | `probe-mcp` + `probe-fence` 11 |
 | **Claude Code** | ✅ 同上 | ✅ 围栏换 `CLAUDE.md` | ✅ | ◐ 用 `ui` | ✅ | 同上 |
@@ -65,7 +65,7 @@
 | 自检支数 | **79 支** |
 | 可执行断言 | **4,812 条** |
 | 三平台 CI | ubuntu / macos / windows × Node 24，**全绿** |
-| 常驻注入 | **1,266 字符** |
+| 常驻注入 | **1,277 字符** |
 | 检索耗时 | **2.9 毫秒** |
 | 归属覆盖 | 每条写入都记 owner/scope/visibility；检索行直接印标签 |
 
@@ -85,7 +85,7 @@
 dsh plugin install dsh-macro-memory@0.9.0
 ```
 
-装完在会话里直接说「记住这个」，`memory_*` 八个工具就在。
+装完在会话里直接说「记住这个」，`memory_*` 九个工具就在。
 
 ### 任何 MCP 宿主（Codex / Claude Code / Cursor）
 
@@ -93,7 +93,7 @@ dsh plugin install dsh-macro-memory@0.9.0
 npx -y macro-memory mcp
 ```
 
-挂进宿主配置即可。`initialize` 阶段会自己把那段 1,266 字符的 L0 手册塞进 `instructions`，客户端不用拼提示词；`tools/list` 给八个工具与完整 schema。
+挂进宿主配置即可。`initialize` 阶段会自己把那段 1,277 字符的 L0 手册塞进 `instructions`，客户端不用拼提示词；`tools/list` 给九个工具与完整 schema。
 
 顺手把注入写进项目文件（想让它常驻）：
 

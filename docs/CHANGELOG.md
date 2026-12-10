@@ -3,6 +3,21 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.58.0 里程碑** · 给注入装上收益读数，再给写入端加三道闸
+> **一、先有读数，再谈调参。** `hit-chain` 的 `picks` 从三段扩到五段，多记注入那一刻的 `read_count` 基线（`rc0`）与层级；`lib/macro/leverage.js` 用窗口内的 `chars / reads` 算 η（次每千字），并点名「最划算」「白花」「一次读都没发生」。老日志的三段式明说「没有基线」，`rc0=-1`（读不到库）与 id 查不到都不进分母——没有数就不编数。
+> **二、lesson 只留能用的部分。** `lessonSection` 打开后，lesson 命中按 `## 何时用 / ## 步骤 / ## 坑` 重组：何时用 ≤60 字、步骤前两条、坑全部；超预算按 坑→步骤→何时用 丢弃。没有这三段标题的老 lesson 逐字不变，`remember` 对 lesson 追加一段「写法建议（不强制）」。
+> **三、长度惩罚不改默认次序。** `applyLengthPenalty` 只在 `injectLengthPenalty > 0` 时生效（0–0.1），罚分按超出 `injectBodyMax` 的字数算；排序键 `adj → base → 原下标`，同分同长一个位置都不动，也不回写 `h.score`。放在 margin 之后，避免换掉 `kept[0]` 锚点。
+> **四、死路要有落点。** 体检新增第 12 类 `deadend`：正文以 `[死路]` 开头、缺「任务/上下文/判据/重试」任一项就列出来，缺得多的先吵。纯只读诊断，常开、无开关——开关会造成 hint 与 schema 不一致，这正是 `probe-words` 的契约要防的事。
+> **五、lesson 不许被悄悄整段换掉。** `memory_update` 的 `content` 对 ≥120 字的 lesson 默认拒写，回执给 patch / append 两条路与 `rewrite: true` 逃生舱；判据与坑是 lesson 最值钱的部分，整段替换最容易把它们一起冲掉。CLI 同步 `--rewrite`。
+> **六、判据。** 新增 `probe-leverage` 20、`probe-lesson-section` 28、`probe-length-penalty` 20、`probe-update-guard` 14；`probe-hygiene` 28→32、`probe-floor`/`probe-words`/`probe-picks`/`probe-inject` 同步新键后仍全绿；`skeleton --check` 通过。五条线里三条默认关（`injectLeverage` / `lessonSection` / `injectLengthPenalty`），两条按设计常开（`deadend`、lesson 重写闸），偏离原计划的理由写在 `docs/PLAN-GAIN.md` §4 与 §13。
+> **七、影响面。** 不改七层表、不改检索路径；运行中的 DSH 仍是旧代码，重启宿主后新注入形状与读数才生效。
+
+> **0.57.2 里程碑** · 第九个工具：只读审计先诊断，修正仍交给既有工具
+> **一、为什么加。** 预算、待补连线、错边账、星图体检和快照分散在几个工具的回执里，模型察觉到“哪里不对”却不知道该先查哪一面。`memory_audit` 把这些检查收成一个只读入口。
+> **二、怎么用。** `scope=all|budget|links|graph|snapshot`，`limit` 1–50；输出 findings，每条带 `code/domain/severity/evidence/suggestedTool/suggestedArgs/requiresConfirmation/verifyBy`，末尾固定一段 `{readonly:true,findings:[...]}` JSON。它不写库、不改队列、不拍快照。
+> **三、边界。** 执行仍归 `memory_admin`（预算/库/快照）、`memory_link`（连线/错边）、`memory_dream`（整理）；审计只给建议，执行后再审。工具面从 8 个变 9 个，注入 1,277 字符。
+> **四、判据。** 新增 `tools/probe-audit.mjs` 38 条；宿主 9 个工具 schema 合计 17,477 B；全量 143 支 / 6,862 条断言。
+
 > **0.56.4 修复** · npm 把 0.56.3 卡在 staged，补丁版本重发同一份代码
 > **一、病在 registry 的异步发布。** 0.56.3 的 `npm publish` 打印 `+` 且 exit 0，但版本与 tarball 一直 404；重试返回 `409 Conflict - Cannot publish over previously staged version "0.56.3"`。`npm stage list`（含 npm 11.21.1）为空，没有 stage-id 可批准或拒绝；这是 [npm/cli#9889](https://github.com/npm/cli/issues/9889) 记录的 registry 卡死，不是包内容、token 或 dry-run 问题。
 > **二、处理。** 代码一行不改，只把版本升到 0.56.4，重新打 tag / Release / npm；0.56.3 的 GitHub Release 与二进制保留不动。0.56.3 的 npm 版本在排队约 40 分钟后才公开，发布当时确实取不到，因此 0.56.4 是当时 npm 可用的补丁版本，两者代码相同。两个包继续同源打包、同一份 tarball 校验。

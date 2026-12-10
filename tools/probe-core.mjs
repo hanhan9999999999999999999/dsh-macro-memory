@@ -130,7 +130,7 @@ const eng = await createMacroEngine({ dataDir, homeDir: home, projectDir: '.dsh-
 
 check('C1 装配就绪：meow 与 nebula 两边都挂上', eng.ready.meow === true && eng.ready.nebula === true, JSON.stringify(eng.ready))
 check('C1 融合层收下 17 个子工具（nebula 9 + meow 8）', eng.stats().captured === 17, String(eng.stats().captured))
-check('C1 对外只有 8 个 memory_* 工具', eng.tools.length === 8 && eng.tools.every((t) => t.name.startsWith('memory_')), eng.tools.map((t) => t.name).join(','))
+check('C1 对外只有 9 个 memory_* 工具', eng.tools.length === 9 && eng.tools.every((t) => t.name.startsWith('memory_')), eng.tools.map((t) => t.name).join(','))
 
 const exec = { cwd: wsA, agentId: 'probe', sessionId: 'probe-1' }
 
@@ -439,7 +439,7 @@ check('C5 L0 里点了 memory_remember 的名字（模型得知道有这工具�
   const list = byId.get(2)
   const tools = list?.result?.tools ?? []
   check('C6 initialize 回协议版本与 serverInfo', init?.result?.protocolVersion === '2025-06-18' && init?.result?.serverInfo?.name === 'macro-memory', init?.result?.protocolVersion)
-  check('C6 tools/list 列出 8 个工具且每个都有 inputSchema', tools.length === 8 && tools.every((t) => t.inputSchema && t.inputSchema.type === 'object'), String(tools.length))
+  check('C6 tools/list 列出 9 个工具且每个都有 inputSchema', tools.length === 9 && tools.every((t) => t.inputSchema && t.inputSchema.type === 'object'), String(tools.length))
   check('C6 未知方法回 -32601', byId.get(3)?.error?.code === -32601, String(byId.get(3)?.error?.code))
   check('C6 坏 JSON 回 -32700（连接不断）', lines.some((m) => m.error?.code === -32700), '')
 }

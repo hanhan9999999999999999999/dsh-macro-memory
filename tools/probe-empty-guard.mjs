@@ -42,6 +42,8 @@ const ok = (cond, msg, extra) => {
 }
 const eq = (a, b, msg) => ok(a === b, msg, `实际 ${JSON.stringify(a)} / 期望 ${JSON.stringify(b)}`)
 
+// 本探针只量纯词法空手判定：环境里是否有稠密模型不该改变判据。
+process.env.MEOW_DENSE = '0'
 const Meow = await import('../vendor/meow-memory/lib/index.js')
 
 const home = mkdtempSync(join(tmpdir(), 'probe-empty-guard-'))

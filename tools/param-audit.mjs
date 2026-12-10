@@ -7,7 +7,7 @@
  *
  * 做法：
  *   1. 用假 ctx 真跑两个 vendor 的 apply，把 17 个工具定义原样捕获（含 parameters）
- *   2. 调 createUnifiedTools 拿到 8 个统一工具的 parameters
+ *   2. 调 createUnifiedTools 拿到 9 个统一工具的 parameters
  *   3. 按 ROUTE 表逐条比对参数字典（默认同名，需要改名就写在 paramMap 里）
  *
  * 只在「读 schema」，不写库、不联网、不碰运行中的 DSH。
@@ -140,7 +140,9 @@ const EXTRA = {
   // 这件事（sessions/ 与 snapshots/ 都在插件侧），默认 dry-run 只列清单，登记在这里才算「有出处」。
   // [0.44.0 · why] compare：来源解释里的「和谁比」——vendor 的 admin 原来没有这个动作，
   // 同题冲突的对照对象由融合层自己挑，登记在这里才算「有出处」。
-  'memory_admin': ['action', 'target', 'limit', 'kind', 'hubs', 'verbose', 'apply', 'provider', 'items', 'page', 'since', 'until', 'compare'],
+  'memory_admin': ['action', 'target', 'limit', 'kind', 'hubs', 'verbose', 'apply', 'provider', 'items', 'page', 'since', 'until', 'compare', 'inject'],
+  // [0.57.2] scope：第九工具只读审计自己选检查面；vendor 没有这个工具，登记在这里才算「有出处」。
+  'memory_audit': ['scope', 'limit'],
   // [macro-fusion 0.2.117] supersedes：写新的同时把被顶掉的旧条目降格并留取代句，是统一工具自己加的能力
   // （vendor 的 remember 只做重复合并，没有「取代」这个概念），登记在这里才算「有出处」。
   // [0.49.0 · W6 F9] expires_hint：到期提示落在插件侧旁表，vendor 没有这个字段；只提醒、不删除。
@@ -148,7 +150,7 @@ const EXTRA = {
   // [macro-fusion 0.2.157] patch / append / restore / allowShrink：可更新性的两半（按句改 + 改前留一版），
   // vendor 的 update 口只收整段 content，这四个参数由融合层自己算成最终正文，登记在这里才算「有出处」。
   // [0.49.0 · W6 F9] expires_hint：同 remember，只在插件侧旁表记账。
-  'memory_update': ['links', 'patch', 'append', 'restore', 'allowShrink', 'expires_hint'],
+  'memory_update': ['links', 'patch', 'append', 'restore', 'allowShrink', 'expires_hint', 'rewrite'],
   // [macro-fusion 0.6.63] group / limit / budget：项目全景的目录视图是统一工具自己加的能力
   // （vendor 的 project 口只有 project 一个参数，一次吐全文，实测中位数 7,554 字、最大 27,319 字）。
   // [0.51.0] profile：默认在顶部加确定性项目画像；false 退回纯全景。
@@ -180,7 +182,7 @@ function check(ok, name, detail) {
 }
 
 check(vendorDefs.size === 17, '0.1 捕获到 17 个原工具', `实际 ${vendorDefs.size}`)
-check(unified.length === 8, '0.2 统一工具 8 个', `实际 ${unified.length}`)
+check(unified.length === 9, '0.2 统一工具 9 个', `实际 ${unified.length}`)
 
 const missing = []
 const requiredLost = []
@@ -323,8 +325,9 @@ check(unexplained.length === 0, '1.3 没有来路不明的新参数', unexplaine
 
 // 每个统一工具至少要接到一个原工具（或明确是组合入口）
 const reached = new Set(Object.values(ROUTE).map((r) => r.to))
-const orphans = unified.map((t) => t.name).filter((n) => !reached.has(n))
-check(orphans.length === 0, '1.4 8 个统一工具都在承接原能力', orphans.join('；') || '无孤立工具')
+const COMPOSED = new Set(['memory_audit']) // 只读诊断，原生能力横跨预算/连线/星图/快照，不承接单一 vendor 工具
+const orphans = unified.map((t) => t.name).filter((n) => !reached.has(n) && !COMPOSED.has(n))
+check(orphans.length === 0, '1.4 9 个统一工具都在承接原能力', orphans.join('；') || '无孤立工具')
 
 // 动作枚举完整性：原来能做的事，统一工具的枚举里都得有
 const cases = [

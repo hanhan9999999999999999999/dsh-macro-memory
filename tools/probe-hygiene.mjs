@@ -15,10 +15,11 @@
 import { root } from './_root.mjs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 
 const hy = await import(pathToFileURL(join(root, 'vendor', 'dsh-memory-nebula', 'lib', 'host', 'graph.js')).href)
+const graphSrc = readFileSync(join(root, 'vendor', 'dsh-memory-nebula', 'lib', 'host', 'graph.js'), 'utf8')
 const meow = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
 const rd = await import(pathToFileURL(join(root, 'lib', 'macro', 'defs', 'read.js')).href)
 
@@ -69,10 +70,10 @@ function audit(nodes, edges = []) {
 // 0.26.2：mirror（跨工作区副本）进元数据表——它是「同一份被复制过去」，处置与
 // 「疑似重复」相反，hint 必须说清这件事，不能只给一句标签。
 check(
-  'H1 体检十二类都有 label 与 hint，且六新类的 hint 要说清「为什么这是病」（不是一句标签）',
-  Object.keys(hy.HYGIENE_META).length === 12 &&
+  'H1 体检十三类都有 label 与 hint，且新类的 hint 要说清「为什么这是病」（不是一句标签）',
+  Object.keys(hy.HYGIENE_META).length === 13 &&
     ['dup', 'stale', 'thin', 'oversize', 'unread', 'orphan'].every((k) => hy.HYGIENE_META[k]?.hint.length > 10) &&
-    ['contain', 'mirror', 'selfecho', 'unused', 'inflate', 'plainkw'].every((k) => hy.HYGIENE_META[k]?.label.length > 0 && hy.HYGIENE_META[k]?.hint.length > 30),
+    ['contain', 'mirror', 'selfecho', 'unused', 'inflate', 'plainkw', 'deadend'].every((k) => hy.HYGIENE_META[k]?.label.length > 0 && hy.HYGIENE_META[k]?.hint.length > 30),
   Object.keys(hy.HYGIENE_META).length + ' 类',
 )
 
@@ -308,6 +309,43 @@ check(
   'H27 计数用全量、列表只留前 40 条：counts.contain 与 items 条数是两本账，不能混',
   typeof containR.counts.contain === 'number' && containR.counts.contain >= containR.items.contain.length,
   `${String(containR.counts.contain)} vs ${String(containR.items.contain.length)}`,
+)
+
+// ── 3. 死路台账（0.58.0 · P0-3）：四要素缺哪个报哪个 ────────────────────────────
+// 判据要能红：把 graph.js 里「判据」那一行删掉，H28 必须从 1 条变成 0 条（四要素表少一项，
+// 缺判据的死路就被当成齐的），H31 也会跟着红——它不是文案检查，是「表里有这一项」。
+const deadFull = '[死路]\n任务：改 X 的注入闸\n上下文：0.58 分支、真库\n判据：probe 仍红\n重试：等读完账再改'
+const deadMissPit = '[死路]\n任务：改 Z\n上下文：W 会话里那个 bug\n重试：先看日志'
+const deadFull2 = '[死路]\n- 任务：a\n- 上下文：b\n- 判据：c\n- 重试：d'
+const deadNotPrefixed = '这条讲判据，但正文不是以 [死路] 开头，不算。'
+const deadR = audit([
+  node('d-full', 'lesson', [], deadFull),
+  node('d-miss', 'lesson', [], deadMissPit),
+  node('d-full2', 'topic', [], deadFull2),
+  node('d-plain', 'lesson', [], deadNotPrefixed),
+])
+check(
+  'H28 死路只认 [死路] 前缀：四条里只有缺判据那条被点名',
+  deadR.counts.deadend === 1 && deadR.items.deadend[0]?.id === 'd-miss',
+  `${String(deadR.counts.deadend)} 条 / ${deadR.items.deadend.map((x) => x.id).join(',')}`,
+)
+check(
+  'H29 缺的正是「判据」：不把齐的报成缺的，也不漏项',
+  (deadR.items.deadend[0]?.missing ?? []).join(',') === '判据',
+  (deadR.items.deadend[0]?.missing ?? []).join(','),
+)
+check(
+  'H30 四要素齐的那条不进列表（它不是病，不吵）',
+  !deadR.items.deadend.some((x) => x.id === 'd-full' || x.id === 'd-full2'),
+  deadR.items.deadend.map((x) => x.id).join(','),
+)
+const deadMissTwo = audit([node('d-two', 'lesson', [], '[死路]\n任务：只写了任务')])
+check(
+  'H31 四要素表就在源码里（判据这一项删掉，H28/H31 一起红）',
+  /\[\s*'判据'\s*,\s*\/\(\?:\^\|\\n\)/.test(graphSrc) &&
+    deadMissTwo.items.deadend[0].missing.includes('上下文') &&
+    deadMissTwo.items.deadend[0].missing.includes('判据'),
+  (deadMissTwo.items.deadend[0].missing ?? []).join(','),
 )
 
 console.log('')

@@ -167,7 +167,7 @@ await (async () => {
 
   send({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} })
   const list = await waitFor((m) => m.id === 2)
-  ok(Array.isArray(list?.result?.tools) && list.result.tools.length === 8, 'S7b 工具面在单文件里也是 8 个', `${list?.result?.tools?.length ?? 0} 个`)
+  ok(Array.isArray(list?.result?.tools) && list.result.tools.length === 9, 'S7b 工具面在单文件里也是 9 个', `${list?.result?.tools?.length ?? 0} 个`)
 
   const noise = messages.filter((m) => m.broken)
   ok(noise.length === 0, 'S7c stdout 只有协议报文（噪声会写进 stderr）', noise.length ? noise[0].broken.slice(0, 80) : '零噪声')

@@ -1,4 +1,4 @@
-/* 宏记忆 · 星图 —— 界面逻辑
+﻿/* 宏记忆 · 星图 —— 界面逻辑
    数据：/api/memory-nebula/*（同源）。渲染交给 render.js。 */
 ;(function () {
   // 0.36.5 前这里写着「和 package.json 同步（release-check 会核对）」——两处都是假话：
@@ -1054,8 +1054,8 @@
     if (hy && hy.total) {
       // [macro-fusion 0.4.0] 后三项是写入端通胀（P2.5）：前六项看「这条记忆本身」，
       // 后三项看「写入与检索被同一批词反复喂」——同一张卡片里放，但门槛比前六项高，免得噪声常驻。
-      const HORDER = ['dup', 'stale', 'thin', 'oversize', 'unread', 'orphan', 'selfecho', 'unused', 'inflate']
-      const HMIN = { dup: 1, stale: 1, thin: 1, oversize: 2, unread: 6, orphan: 6, selfecho: 3, unused: 3, inflate: 1 }
+      const HORDER = ['dup', 'stale', 'thin', 'oversize', 'unread', 'orphan', 'selfecho', 'unused', 'inflate', 'deadend']
+      const HMIN = { dup: 1, stale: 1, thin: 1, oversize: 2, unread: 6, orphan: 6, selfecho: 3, unused: 3, inflate: 1, deadend: 1 }
       const kinds = HORDER.filter((k) => (hy.counts?.[k] || 0) >= (HMIN[k] || 1))
       if (kinds.length) {
         const head = el('div', 'src src-click')

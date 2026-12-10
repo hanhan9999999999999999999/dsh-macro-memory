@@ -304,6 +304,8 @@ const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
   const { mkdtempSync, mkdirSync, rmSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
+  // 本段只量词法分档/空手：外部稠密模型不该改变这一段的判据。
+  process.env.MEOW_DENSE = '0';
   const Meow = await import('../vendor/meow-memory/lib/index.js');
 
   const home = mkdtempSync(join(tmpdir(), 'probe-band-out-'));

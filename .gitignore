@@ -33,6 +33,13 @@ _*.mjs
 *.db-shm
 coverage/
 
+# 检查输出与临时脚本/浏览器快照（2026-12-10 发版时误提交过一次，挡在这里）
+check-all*.out.txt
+verify.out.txt
+.analysis/
+.tmp*
+tools/_tmp-*.cjs
+
 # 仓库外评测数据与产物（身份说明见 _bench/locomo/README.md）
 # 例外：zh/ 是自己写的题库（30 KB，可复现），必须入库；里面的 rows*.json 是跑出来的产物，不入。
 _bench/*

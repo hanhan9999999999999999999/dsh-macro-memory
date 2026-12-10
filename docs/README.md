@@ -13,7 +13,7 @@
 
 ### 我是第一次用，只想装起来
 
-1. 仓库根目录的 [README.md](../README.md)：安装、八个工具、三张对外面、常见问题。
+1. 仓库根目录的 [README.md](../README.md)：安装、九个工具、三张对外面、常见问题。
 2. [MAC.md](MAC.md)：macOS 的路径、签名、后台常驻与真机检查清单。
 3. 遇到“为什么它没记住/没召回”，看 [OPERATIONS.md](OPERATIONS.md) 的排查顺序。
 

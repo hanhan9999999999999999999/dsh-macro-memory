@@ -18,6 +18,11 @@
 
 export const MANUAL_TOOLS = [
   {
+    file: 'tools/probe-update-guard.mjs',
+    smoke: false,
+    why: 'lesson 整段重写闸：每次真起 CLI 子进程并建临时工作区，单跑约 150 秒；进 check-all 会把日常自检从 8 分钟拉到 11 分钟，故手动跑（改 update/revisions 或发版前必跑，14 条）',
+  },
+  {
     file: 'tools/check-release.mjs',
     smoke: true,
     args: ['--offline', '--skip-tag'],
@@ -139,5 +144,15 @@ export const MANUAL_TOOLS = [
     file: 'tools/probe-nullreject.mjs',
     smoke: true,
     why: '阴性对照：不存在的 id 一条都命中不了、错配金标后读数必须掉一半；纯本地毫秒级，默认吃 bench/zh-local.json',
+  },
+  {
+    file: 'tools/probe-inject-compiler.mjs',
+    smoke: true,
+    why: '注入编译器（0.57.0）的 19 条契约探针：临时目录造 soul / user / rules / 项目 / written，断言首轮 6000、重放 4200 上限、摘要与 id、legacy 回退；零真实库，毫秒级，可随时手动跑',
+  },
+  {
+    file: 'tools/probe-inject-compiler-db.mjs',
+    smoke: false,
+    why: '拿真实 memory.db 的临时副本对拍 legacy / compiler 体积；必须显式给 MEMORY_DB，真实库路径因人而异，不能进自动冒烟',
   },
 ]

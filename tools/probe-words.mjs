@@ -75,8 +75,8 @@ const defNames = defFiles.map((f) => {
 })
 ok(defFiles.length === names.length, '工具面：defs 一个文件一个工具（文件数 = 装配数）', defFiles.length + ' = ' + names.length)
 ok(defNames.every(Boolean) && new Set(defNames).size === defNames.length, '工具面：每个 defs 文件都声明了唯一的名字', defNames.length + ' 个')
-ok(defNames.slice().sort().join() === names.slice().sort().join(), '工具面：defs 里声明的名字与装配出来的名字一致', '8/8')
-ok(names.length === 8 && new Set(names).size === 8, '工具面：对外正好 8 个 memory_* 工具', names.length + ' 个')
+ok(defNames.slice().sort().join() === names.slice().sort().join(), '工具面：defs 里声明的名字与装配出来的名字一致', `${defNames.length}/${names.length}`)
+ok(names.length === 9 && new Set(names).size === 9, '工具面：对外正好 9 个 memory_* 工具', names.length + ' 个')
 
 const brandLeft = BRAND_MAP.map(([from]) => from)
 const brandRightNames = [...new Set(BRAND_MAP.flatMap(([, to]) => [...String(to).matchAll(/memory_[a-z_]+/g)].map((m) => m[0])))]
@@ -87,7 +87,9 @@ const brandToolLeft = brandLeft.filter((n) => n.startsWith('nebula_') || n === '
 ok(brandToolLeft.slice().sort().join() === aliasNames.slice().sort().join(), '品牌映射：旧工具名清单 = 兼容别名清单（改一处必须改另一处）', brandToolLeft.length + ' vs ' + aliasNames.length)
 
 // ── 二、手册口径：注入里说的动作 / 模式 / 层级，必须和 schema 与常量一模一样 ──────
-const actionsInGuide = (GUIDE_TEXT.match(/memory_admin（action=([a-z|]+)）/) ?? [])[1] ?? ''
+// 动作名允许下划线：0.57.1 的 inject_budget 是第一个带 `_` 的面板动作，
+// 原来的 [a-z|] 会在下划线处停下、把整条判据误报成「手册少写了动作」。
+const actionsInGuide = (GUIDE_TEXT.match(/memory_admin（action=([a-z_|]+)）/) ?? [])[1] ?? ''
 const actionKeys = Object.keys(ACTIONS).join('|')
 ok(actionsInGuide === actionKeys, '手册：memory_admin 的 action 枚举与动作表顺序一致', actionsInGuide === actionKeys ? actionsInGuide : '手册=' + actionsInGuide + ' 代码=' + actionKeys)
 ok(Object.values(ACTIONS).every((a) => typeof a.label === 'string' && a.label.length > 0) && new Set(Object.values(ACTIONS).map((a) => a.label)).size === Object.keys(ACTIONS).length, '手册：动作表的中文标签唯一且非空（面板抬头只有一套名字）', Object.keys(ACTIONS).length + ' 个')
@@ -120,8 +122,8 @@ const kindEnum = byName.memory_admin.parameters.properties.kind.enum
 const kindWords = (ACTIONS.hygiene.hint.match(/（([^）]+)）/) ?? [])[1] ?? ''
 // 类目数是契约：schema 的 enum 与提示词括号里的中文类目必须一样多。写死数字是有意的——
 // 两边同时漏掉一类时，靠这两条一起红才能发现（`plainkw` 落地时从 9 升到 10，`contain` 从 10 升到 11）。
-const HY_KINDS = 11
-ok(kindEnum.length === HY_KINDS && kindWords.split('/').length === HY_KINDS, '手册：体检十一类（schema 枚举 = 提示词里的十一个中文类目）', kindEnum.length + ' vs ' + kindWords.split('/').length)
+const HY_KINDS = 12
+ok(kindEnum.length === HY_KINDS && kindWords.split('/').length === HY_KINDS, '手册：体检十二类（schema 枚举 = 提示词里的十二个中文类目）', kindEnum.length + ' vs ' + kindWords.split('/').length)
 
 // ── 三、对外数字：README 与两份市场索引里写的常驻注入字符数，必须等于实测 ────────
 const guideLen = GUIDE_TEXT.length
@@ -138,13 +140,13 @@ ok(wrong.length === 0, '对外数字：注入字符数每处都是实测值（�
 const OLD = ['nebula_', 'memory_find_similar', 'memory_home', 'meow-memory']
 const descText = tools.map((t) => t.description).join('\n')
 const deadDesc = OLD.filter((k) => descText.includes(k))
-ok(deadDesc.length === 0, '死指针：8 个工具的说明里没有旧工具名/旧插件名', deadDesc.length ? deadDesc.join(',') : '干净')
+ok(deadDesc.length === 0, '死指针：9 个工具的说明里没有旧工具名/旧插件名', deadDesc.length ? deadDesc.join(',') : '干净')
 const deadGuide = OLD.filter((k) => GUIDE_TEXT.includes(k) || NAV_TEXT.includes(k))
 ok(deadGuide.length === 0, '死指针：注入手册里没有旧名字（模型照着调会拿到「工具不存在」）', deadGuide.length ? deadGuide.join(',') : '干净')
 
 // 说明只许一行、不许膨胀：卡片title/面板都是一行的地方，多行说明会被折叠成看不懂的碎片。
 const longDesc = tools.filter((t) => typeof t.description !== 'string' || t.description.length === 0 || t.description.length > 200 || /[\r\n]/.test(t.description))
-ok(longDesc.length === 0, '可读性：每个工具说明都是单行、非空、≤200 字', longDesc.length ? longDesc.map((t) => t.name).join(',') : '8/8')
+ok(longDesc.length === 0, '可读性：每个工具说明都是单行、非空、≤200 字', longDesc.length ? longDesc.map((t) => t.name).join(',') : `${tools.length}/${tools.length}`)
 
 const navCount = Number((NAV_TEXT.match(/①工具——(\d+)\s*个 memory_\*/) ?? [])[1] ?? -1)
 ok(navCount === names.length, '手册：导航里的「N 个 memory_*」= 实际装配数', 'nav=' + navCount + ' 实际=' + names.length)

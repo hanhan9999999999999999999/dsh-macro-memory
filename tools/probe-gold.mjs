@@ -40,6 +40,8 @@ function check(label, ok, extra) {
 }
 
 const fx = JSON.parse(readFileSync(join(root, 'tools', 'fixtures', 'gold-recall.json'), 'utf8'))
+// gold 的固定读数按“没有稠密模型”的基线验收；机器上碰巧装了模型不该改变命中数。
+process.env.MEOW_DENSE = '0'
 const V = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
 
 const docs = fx.docs

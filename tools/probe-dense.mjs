@@ -229,7 +229,9 @@ ok('D40 借依赖只借 DSH_HOME 里那几处，仓库里跑时一条都不借�
   (() => {
     const got = Meow.denseModuleCandidates({})
     const borrowed = got.some((s) => /\/vendor\/dsh-macro-memory\/|\/macro-memory\/node_modules\//.test(s.replace(/\\/g, '/')))
-    const selfUnderHome = Meow.underDir(process.cwd(), Meow.dshHomeDir())
+    // 判据看引擎自己的落点，不看 cwd：check-all 会给每支探针换独立 cwd，
+    // 用 cwd 会把「引擎就在 DSH_HOME 下」误判成「仓库里跑」。
+    const selfUnderHome = Meow.underDir(ENGINE.replace(/^\//, ''), Meow.dshHomeDir())
     return selfUnderHome ? borrowed : borrowed === false
   })(), JSON.stringify(Meow.denseModuleCandidates({})))
 ok('D41 DSH 根能从自己的路径倒推（宿主不传 DSH_HOME 时，装机树也能找到模型）',

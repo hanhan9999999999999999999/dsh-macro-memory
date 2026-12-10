@@ -1409,6 +1409,13 @@ export const HYGIENE_META = {
     label: '召回过没人读',
     hint: '被检索命中过、却一次都没被 memory_read 打开过：排进了候选，但没人真去读。注意记账从 0.4.0 起，更早的读没有被记（老库这一格会偏大）',
   },
+  // [macro-gain 0.58.0] 死路台账：只认正文以 `[死路]` 开头的条目，查四要素齐不齐。
+  // 它不是「写错了」，是「试过、走不通」这件事本身没有落点——没有落点，同一条死路
+  // 换个会话就会被重走一遍，而且没人知道自己上次卡在哪。只诊断，不改正文。
+  deadend: {
+    label: '死路缺要素',
+    hint: '正文以 [死路] 开头、但缺「任务 / 上下文 / 判据 / 重试」里的某一项：缺判据的死路等于没走过——下次还会重试，且不知道上次为什么不行',
+  },
   inflate: {
     label: '写得多收得少',
     hint: '近 30 天 fact 层条数增速是结论层（rules / lesson）的 3 倍以上：原子事实在堆，没人把它收成结论',
@@ -2066,7 +2073,30 @@ export function* auditHygieneSteps({ nodes, edges, nodeIds = null, tokensById = 
       ]
     : []
 
-  const items = { dup, contain, mirror, oversize, stale, unread, thin, orphan, selfecho, unused, inflate, plainkw }
+  // [macro-gain 0.58.0] 死路台账（P0-3）：只认正文以 `[死路]` 开头的条目，查四要素。
+  // 为什么用「行首标记 + 段名」而不是让模型自由写：四要素是**可检查**的，检查不了
+  // 就不是台账，只是一段散文。四条里「判据」最常被漏——漏了它，这条死路下次会被
+  // 原样重试一遍，而且没人知道上次卡在哪。只列缺项，四要素齐的不吵（它们是好条目）。
+  const DEADEND_NEEDS = [
+    ['任务', /(?:^|\n)\s*(?:[-*>]\s*)?任务\s*[：:]/],
+    ['上下文', /(?:^|\n)\s*(?:[-*>]\s*)?上下文\s*[：:]/],
+    ['判据', /(?:^|\n)\s*(?:[-*>]\s*)?判据\s*[：:]/],
+    ['重试', /(?:^|\n)\s*(?:[-*>]\s*)?(?:重试|重试条件)\s*[：:]/],
+  ]
+  const deadendAll = []
+  for (const n of memories) {
+    const body = String(n.content || '')
+    if (!/^\s*\[死路\]/.test(body)) continue
+    const missing = DEADEND_NEEDS.filter(([, re]) => !re.test(body)).map(([k]) => k)
+    if (missing.length === 0) continue
+    deadendAll.push({ id: n.id, label: n.label, ws: n.wsTitle, level: n.level, missing })
+  }
+  // 缺得多的先吵：四项全缺 > 只缺一项；同为缺一项时按 id 稳定排序，面板不会每次刷新换位置。
+  deadendAll.sort((a, b) => b.missing.length - a.missing.length || String(a.id).localeCompare(String(b.id)))
+  const deadendTotal = deadendAll.length
+  const deadend = deadendAll.slice(0, HY_MAX)
+
+  const items = { dup, contain, mirror, oversize, stale, unread, thin, orphan, selfecho, unused, inflate, plainkw, deadend }
   // 计数用「全部命中」，列表只留前 HY_MAX 条：payload 有上限，数字不失真。
   const full = {
     dup: dupOnly.length,
@@ -2081,6 +2111,7 @@ export function* auditHygieneSteps({ nodes, edges, nodeIds = null, tokensById = 
     unused: unusedTotal,
     inflate: inflateTotal,
     plainkw: plainkwTotal,
+    deadend: deadendTotal,
   }
   const counts = {}
   const shown = {}

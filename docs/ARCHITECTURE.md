@@ -5,7 +5,7 @@
 先给结论：
 
 - 它是一个**融合层**，不是又一个记忆引擎。底层是 meow-memory（记忆库）与 nebula（星图），本仓库负责把两者拼成一个对 agent 友好的工具面。
-- 它有三张对外面：8 个 `memory_*` 工具、`/dream` 与 `/meow-trust` 命令、两个界面面板。
+- 它有三张对外面：9 个 `memory_*` 工具、`/dream` 与 `/meow-trust` 命令、两个界面面板。
 - 它有一个不依赖 DSH 的内核 `lib/core`，同一个内核同时服务 DSH 插件、MCP 服务、CLI 与独立 UI。
 - 它的写路径只有一条：所有写操作最终落到同一个 SQLite 库；读路径有本地检索、星图扩散、融合排序三层。
 - 它的注入分四层：常驻的 L0 手册（固定 1,277 字符）、L0.5 现状快照（每轮一行库存，走消息尾部）、命中注入（本轮检索结果）、每轮可选的星图邻域块（默认开，可关）。
@@ -22,7 +22,7 @@ flowchart TB
   end
 
   subgraph Surface["对外面"]
-    T["8 个 memory_* 工具"]
+    T["9 个 memory_* 工具"]
     C["/dream · /meow-trust"]
     P["宏记忆 · 星图面板"]
   end
@@ -110,7 +110,7 @@ lib/
   macro/                融合层
     bridge.js           工具调用桥：执行、渲染、改口、脱敏
     facade.js           只改写 tools/systemPrompt/get/inject/plugin 的 ctx 代理
-    tools.js            8 个统一工具与旧名别名
+    tools.js            9 个统一工具与旧名别名
     defs/               每个工具的参数 schema 与说明
     prompt.js           L0 常驻手册与预算
     fusion.js           本地榜 + 星图榜 + RRF 融合
@@ -412,11 +412,11 @@ ctx.systemPrompt.context({ name: 'macro-memory:ambient', order: 940, text })
 
 ### 10.1 工具面
 
-8 个工具，顺序固定：
+9 个工具，顺序固定：
 
 ```text
 memory_remember → memory_update → memory_search → memory_read
-→ memory_project → memory_link → memory_dream → memory_admin
+→ memory_project → memory_link → memory_dream → memory_admin → memory_audit
 ```
 
 顺序影响两件事：模型看到的工具列表顺序，以及 `withRequiredArgs` 的报错优先级。不要随意重排。
@@ -514,7 +514,7 @@ uninstall migrate serve attach detach share ui snapshot export import doctor sta
 ```text
 用户/Agent
    │
-   ├─ 工具 8 个 ── bridge ── engine ── trust/version/serve ── meow + nebula
+   ├─ 工具 9 个 ── bridge ── engine ── trust/version/serve ── meow + nebula
    ├─ 命令 2 个 ── 同一引擎
    └─ 面板 2 个 ── serve/临时 serve ── 只读
 

@@ -129,9 +129,10 @@ for (const [from, route] of Object.entries(COVERAGE)) {
 }
 check('2.1 17 条去向全部落在真实入口上', routeOk)
 
-// ── 3. 8 个统一工具本身 ───────────────────────────────────────────────────
+// ── 3. 9 个统一工具本身 ───────────────────────────────────────────────────
 const EXPECT = [
   'memory_admin',
+  'memory_audit',
   'memory_dream',
   'memory_link',
   'memory_project',
@@ -140,7 +141,7 @@ const EXPECT = [
   'memory_search',
   'memory_update',
 ]
-check('3.1 统一工具正好 8 个', JSON.stringify(unified.map((d) => d.name).sort()) === JSON.stringify(EXPECT))
+check('3.1 统一工具正好 9 个', JSON.stringify(unified.map((d) => d.name).sort()) === JSON.stringify(EXPECT))
 check(
   '3.2 兼容别名含全部 11 个原名',
   ['memory_find_similar', 'memory_home', ...[...vendorTools].filter((n) => n.startsWith('nebula_'))].every((n) =>

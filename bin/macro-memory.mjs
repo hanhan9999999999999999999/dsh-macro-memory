@@ -295,7 +295,7 @@ function editDistance(a, b) {
 // 于是「命令为空」→ 打帮助退 1，看起来像命令不存在。
 const BOOLEAN = new Set([
   'json', 'no-nebula', 'verbose', 'help', 'version',
-  'allow-shrink', 'stale',
+  'allow-shrink', 'rewrite', 'stale',
   'expand', 'no-expand', 'pack', 'dedupe', 'no-dedupe', 'rrf', 'no-rrf', 'explain',
   'band-keep', 'no-band-keep', 'no-profile', 'no-links', 'overwrite',
 ])
@@ -824,6 +824,8 @@ async function cmdUpdate(args) {
   put('append', typeof args.append === 'string' ? args.append : undefined)
   put('restore', cliNumber(args, 'restore', 'restore', { integer: true, min: 1, max: 3 }))
   put('allowShrink', cliBool(args, 'allow-shrink'))
+  // 0.58.0：lesson 超过 120 字的整段替换要显式说「我是要重写」，否则退回 patch/append。
+  put('rewrite', cliBool(args, 'rewrite'))
 
   const status = typeof args.status === 'string' ? args.status.trim() : undefined
   if (status !== undefined && !['active', 'stale', 'archived'].includes(status)) {

@@ -711,9 +711,9 @@ export function contractChecklist({
     },
     {
       id: 'admin-hygiene-kind',
-      label: '体检的类别是枚举：给错要挡住并列出全部十一个键（不许照跑一遍、把「没查」打成「这一类是 0」）',
+      label: '体检的类别是枚举：给错要挡住并列出全部十二个键（不许照跑一遍、把「没查」打成「这一类是 0」）',
       ok:
-        adminSrcP.includes("const HYGIENE_KINDS = ['dup', 'contain', 'stale', 'thin', 'oversize', 'unread', 'orphan', 'selfecho', 'unused', 'inflate', 'plainkw']") &&
+        adminSrcP.includes("const HYGIENE_KINDS = ['dup', 'contain', 'stale', 'thin', 'oversize', 'unread', 'orphan', 'selfecho', 'unused', 'inflate', 'plainkw', 'deadend']") &&
         /function guardHygiene\(args\)/.test(adminSrcP) &&
         /const name = raw\.trim\(\)\.toLowerCase\(\)/.test(adminSrcP) &&
         adminSrcP.includes('if (!HYGIENE_KINDS.includes(name))') &&
@@ -1083,7 +1083,7 @@ export function readAnswerKind(text) { return 'ok' }`,
         '[c.scope, lim.note].filter(Boolean).join',
         'const budget = guideBudget(config.guideMaxChars)',
         'L0 注入：现在',
-        "const HYGIENE_KINDS = ['dup', 'contain', 'stale', 'thin', 'oversize', 'unread', 'orphan', 'selfecho', 'unused', 'inflate', 'plainkw']",
+        "const HYGIENE_KINDS = ['dup', 'contain', 'stale', 'thin', 'oversize', 'unread', 'orphan', 'selfecho', 'unused', 'inflate', 'plainkw', 'deadend']",
         'function guardHygiene(args) {',
         'const name = raw.trim().toLowerCase()',
         'if (!HYGIENE_KINDS.includes(name)) {',
