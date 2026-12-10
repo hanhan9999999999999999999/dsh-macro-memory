@@ -127,7 +127,7 @@ jobs:
   #
   # 为什么敢把「本机才跑得动的那批」放进 CI：0.59.2 之前这里写着「verify.mjs 要宿主」，
   # 那句话是错的——它 stub 了 dsh-llm，缺的只是裸说明符解析；骨架检查缺的只是行尾归一。
-  # 两处补完之后，147 支里没有一支真的需要宿主或安装。
+  # 两处补完之后，先按「不需要宿主」跑全量；真红了就按日志修，不许把红解释成环境差异。
   deep:
     name: ubuntu / 全量判据
     runs-on: ubuntu-latest
@@ -141,8 +141,28 @@ jobs:
           node-version: '24'
 
       - name: 全量（147 支探针 + 账本核对 + 重跑纪律）
+        id: deep
         shell: bash
-        run: node tools/check-all.mjs
+        run: |
+          set -o pipefail
+          node tools/check-all.mjs 2>&1 | tee deep.log
+
+      # 日志本身要凭据才读得到（公开仓库的 /actions/jobs/<id>/logs 也是 403），
+      # 所以红了就把失败清单写成 commit status——那是匿名可读的，能直接看到是哪几支。
+      - name: 失败清单写成 commit status（不认识日志也要能读）
+        if: failure()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mapfile -t bad < <(grep -aE '^  ✗ ' deep.log | sed -E 's/（exit=[0-9]+）//' | tr -d ' ')
+          if [ "${#bad[@]}" -eq 0 ]; then bad=('全量判据失败但日志里没有 ✗ 行'); fi
+          for i in "${!bad[@]}"; do
+            [ "$i" -ge 5 ] && break
+            gh api "repos/${{ github.repository }}/statuses/${{ github.sha }}" \
+              -f state=failure -f context="deep-fail-$((i+1))" \
+              -f description="${bad[$i]:0:139}" > /dev/null || true
+          done
 
       - name: 失败时把日志带走
         if: failure()

@@ -295,7 +295,10 @@ const CI_REQUIRED = [
 ]
 const missingInCi = (text) => {
   const out = CI_REQUIRED.filter(([needle]) => !text.includes(needle)).map(([, label]) => label)
-  if (!/^\s*run:\s*node tools\/check-all\.mjs\s*$/m.test(text)) out.push('全量 check-all')
+  // 全量那行现在是 `run: |` 里的多行脚本（要 tee 出日志），不能只认单行形态：
+  // 钉住「deep job 这一段里出现了 node tools/check-all.mjs」，别处出现不算。
+  const deep = text.match(/\n {2}deep:\n([\s\S]*?)(?=\n {2}[A-Za-z0-9_-]+:\n|$)/)
+  if (!deep || !/node tools\/check-all\.mjs/.test(deep[1])) out.push('全量 check-all')
   return out
 }
 const ciMissing = missingInCi(ci)
