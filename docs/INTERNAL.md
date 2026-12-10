@@ -8,6 +8,12 @@
 - **判据**：`tools/probe-audit.mjs` 38→**45** 条（L1–L7：active 与 stale 都算、归档不报、回执不含原文、带完整 id、等级 high、干净条不误报、`scope=all` 也带这一域）。全量断言 6,996→**7,003**。
 
 教训：①「写入时刻的检查」与「库内状态的检查」是两件事，前者挡不住存量——凡是带提醒性质的检查，都要问一句「已经写进去的那些谁在看」；②探针里要播种就别拉整条写路径：`memory_remember` 在统一工具里走 `flow.call`，桩里没有 vendor 工具就会报「这项能力还没就绪」，直接建一张最小表（`node:sqlite` 的 `DatabaseSync`）反而把判据钉在「审计看见什么」上；③`probe-blueprint` 本机实测 77.3s 已超 60s 预算，`doctor` 要求「预算至少是实测两倍」，所以预算得提到 180s——调预算不是调判据，但要在提交信息里写清为什么。
+发版当天又踩了两处，都不在插件里，但都值得记：
+
+- **`actions/checkout` 把 annotated tag 拉成轻量 ref。** 本机 `git cat-file -t v0.59.4` 是 `tag`，runner 上只看到 `commit`——它的 refspec 是 `+<sha>:refs/tags/<tag>`，tag 对象留在远端。判定 annotated 的判据因此改成「本地说不是，再问一次 API 的 `git/ref/tags/<tag>.object.type`」，离线才回落本地；`probe-ci` C26 钉住这个回落方向。
+- **npm 的 E409「Cannot publish over previously staged version」在异步处理期是假红。** `npm publish` 已经收下并进入 processing，重发一次就撞这条，而 `npm stage list` 此刻也是空的。真相只能看 registry：`/<pkg>/0.59.4` 与 `dist-tags.latest`——两边都指过来，就什么都不用做。
+
+教训：①凡判据同时用到「本地事实」与「远端事实」，先问哪一侧才是权威——CI 的 checkout 是加工过的副本；②看到 409/429 先查目标状态再决定要不要重试，重试本身会造出新状态。
 
 ## 0.54.3 · 树上的位置能改了（2026-12-08）
 
