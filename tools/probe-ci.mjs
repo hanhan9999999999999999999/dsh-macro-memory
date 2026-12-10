@@ -476,6 +476,18 @@ check(
     : '要么没认开关，要么跳的项不止 Release/npm（判据会被放大成免检）',
 )
 
+// C26 CI 检出的是**轻量 ref**：v0.59.4 的 tag 明明是 annotated，runner 上 `cat-file -t`
+// 却只看到 commit，发版第一关就被判红。判据钉住「本地说不是就问远端」。
+const peeledSafe =
+  /async function tagKind\(\)/.test(cr) &&
+  /git\/ref\/tags\/\$\{tag\}/.test(cr) &&
+  /if \(local === 'tag'\) return 'tag'/.test(cr)
+check(
+  'C26 轻量检出下 annotated 判据会问远端（v0.59.4 就卡在这）',
+  peeledSafe,
+  peeledSafe ? '本地判 commit 时回落 API 的 git/ref/tags' : 'check-release 只看本地 cat-file：CI 上永远判 lightweight',
+)
+
 console.log('')
 if (fail === 0) {
   console.log(`ALL PASS  probe-ci：${pass}/${pass}`)

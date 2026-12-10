@@ -102,12 +102,6 @@ if (skipTag) skip('本地有 tag', '--skip-tag（CI 的 checkout 不带 tag）')
 else if (localTag === tag) ok('本地有 tag', tag);
 else bad('本地有 tag', `缺 ${tag}（git tag -a ${tag} -m "…"）`);
 
-// L2b annotated tag：轻量 tag 没有 tagger / 说明，Release 与 check-release 都按 annotated
-// 解析；这里直接看对象类型，避免“tag 存在但其实是 lightweight”混过去。
-if (skipTag) skip('tag 是 annotated tag', '--skip-tag（CI 的 checkout 不带 tag）');
-else if (localTag !== tag) skip('tag 是 annotated tag', `缺 ${tag}`);
-else if (git(`cat-file -t ${tag}`) === 'tag') ok('tag 是 annotated tag', tag);
-else bad('tag 是 annotated tag', `${tag} 是 lightweight（git tag -d ${tag} && git tag -a ${tag} -m "…"）`);
 
 // 网络查询统一走 api.github.com：本机到 github.com 的 HTTPS 会间歇性超时，
 // 而 `git ls-remote` 与 Release 资产下载都落在 github.com 上——一次抖动就会把
@@ -144,6 +138,34 @@ async function ghJson(url, tries = 4) {
   }
   throw last ?? new Error('查询失败');
 }
+
+// L2b annotated tag：轻量 tag 没有 tagger / 说明，Release 与 check-release 都按 annotated 解析。
+// 坑：CI 上 `actions/checkout` 把 tag 拉成**轻量 ref**（`+<sha>:refs/tags/<tag>`），本地
+// `cat-file -t` 只能看到 commit——2026-12-11 的 v0.59.4 就这样被判成 lightweight，发版卡在
+// 第一步。真正的 tag 对象只在远端，所以本地说不是，就问一次 API 的 `git/ref/tags/<tag>`：
+// 那是 GitHub 判 annotated 用的同一份事实；只有拿不到（离线/没限额）才回落本地结论。
+async function tagKind() {
+  const local = git(`cat-file -t ${tag}`).trim();
+  if (local === 'tag') return 'tag';
+  if (offline) return local;
+  try {
+    const ref = await ghJson(`${apiBase}/git/ref/tags/${tag}`, 2);
+    const type = ref?.object?.type;
+    if (type === 'tag' || type === 'commit') return type;
+  } catch {
+    // 远端问不到就按本地那半句判；下面会明说是哪一种
+  }
+  return local;
+}
+const kind = skipTag ? '' : await tagKind();
+if (skipTag) skip('tag 是 annotated tag', '--skip-tag（CI 的 checkout 不带 tag）');
+else if (localTag !== tag) skip('tag 是 annotated tag', `缺 ${tag}`);
+else if (kind === 'tag') ok('tag 是 annotated tag', tag);
+else
+  bad(
+    'tag 是 annotated tag',
+    `${tag} 是 lightweight（git tag -d ${tag} && git tag -a ${tag} -m "…"）${kind === '' ? '：本地与远端都没解析出类型' : ''}`,
+  );
 
 // npm registry 偶发 `fetch failed` / `ECONNRESET`：2026-12-10 一次发版体检就因单次抖动
 // 把已经发布的 0.56.1 判红，重跑即过。有限重试 + 15s 超时，别让网络抖动冒充发布缺失。
