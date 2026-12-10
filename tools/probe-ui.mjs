@@ -133,6 +133,18 @@ try {
 const shared = await startServe({ dataDir, cwd: ws, port: 0 })
 const filed = client.readServeInfo(dataDir)
 const first = await client.discover(dataDir)
+// 同一份发现文件走两条路各探一次：UDS（Unix 默认）和强制 TCP。401 到底是哪条路给的、
+// 正文是「token 不对」还是别人的 404，一行就能分开——本机是 Windows，UDS 那条永远跑不到。
+const peek = async (info) => {
+  try {
+    const r = await client.request(info, 'GET', '/stats', undefined, { timeout: 2000 })
+    return `${r.status} ${String(r.text ?? '').replace(/\s+/g, ' ').slice(0, 48)}`
+  } catch (err) {
+    return `ERR ${err?.code ?? err?.message ?? err}`
+  }
+}
+const byUds = await peek(filed)
+const byTcp = await peek({ ...filed, socketPath: undefined })
 const ui2 = await startUi({ dataDir, cwd: ws })
 const api2 = async (p) => (await fetch(`http://127.0.0.1:${ui2.port}${p}`, { headers: { 'x-mm-token': ui2.token } })).json()
 const state2 = await api2('/api/state')
@@ -143,7 +155,8 @@ check(
   'U8 探到现成 serve 就借它（且关界面不停别人的服务）',
   state2.upstream.mode === 'shared',
   `upstream ${state2.upstream.mode} · discover ${disc2.mode}/${disc2.reason ?? '-'} · 刚起服务时 ${first.mode}/${first.reason ?? '-'} · serve.json ${existsSync(join(dataDir, 'serve.json'))}` +
-    ` · 文件 ${filed?.url ?? '无'} token ${filed && filed.token === shared.token ? '一致' : '不一致'} pid ${filed?.pid === process.pid ? '本进程' : String(filed?.pid)} · 服务 ${shared.url}`,
+    ` · 文件 ${filed?.url ?? '无'} token ${filed && filed.token === shared.token ? '一致' : '不一致'} pid ${filed?.pid === process.pid ? '本进程' : String(filed?.pid)} · 服务 ${shared.url}` +
+    ` · 直探 UDS ${byUds} / TCP ${byTcp} · socket ${filed?.socketPath ? '有' : '无'}${filed?.socketSkipped ? '/' + filed.socketSkipped : ''}`,
 )
 await ui2.close('probe-ui')
 const alive = await client.discover(dataDir)
