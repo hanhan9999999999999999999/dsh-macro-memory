@@ -13,7 +13,9 @@
 //   loadOverlayPatches / pluginCompatibilityWarning / getDshRuntimeVersion
 // 全程只读：不写 profile 清单、不 apply 补丁、不启动插件、不碰运行中的 DSH。
 //
-// 找不到 DSH 安装 → FAIL（这一条查不了，不能假装绿；用 DSH_APP_DIR 指过去）。
+// 找不到 DSH 安装、或装了但没有这个 profile → **SKIP**（这一台没有对象可查）：
+// 既不许报红（干净 runner 上必然红 = 假信号），也不许报绿（假装查过）。见 skipAll 上头那段。
+// 清单存在但读不出来（坏 JSON / 坏补丁）仍然是 FAIL——那是真坏，不是「这一台没有」。
 // profile 用 DSH_PROFILE 覆盖，默认 desktop。
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
@@ -56,11 +58,31 @@ function findAppRoot() {
 }
 
 const appRoot = findAppRoot()
-if (appRoot === undefined) {
-  fail('找得到 DSH 安装', '没有找到含 @deepseek-ai/dsh-app-boot 的 resources/app（用 DSH_APP_DIR 指过去）')
-  console.log(`\n结果：1/1 条失败 —— 加载面这一条查不了，不许当绿`)
-  process.exit(1)
+
+/**
+ * 这一台没有可查的对象（没装 DSH，或装了但没有这个 profile）→ 整支跳过。
+ *
+ * 为什么不是 FAIL：CI 的干净 runner 上没有 DSH，这一条必然红——一条永远红的判据不是信号，
+ * 是噪声，久了所有人就学会忽略红。为什么也不是 PASS：假装查过比不查更坏。
+ * 所以打一行 `SKIP  <差什么>`、退 0；`tools/check-all.mjs` 认得这一行（条数不进基线比对，
+ * 汇总里单独点名，并明说「跳过既不是通过也不是失败」）。装着 DSH 的机器上照旧全跑。
+ */
+const skipAll = (why) => {
+  console.log(`SKIP  ${why}`)
+  console.log('\n结果：整支跳过（这一台没有可查的宿主，14 条判据一条没跑）')
+  process.exit(0)
 }
+
+if (appRoot === undefined) {
+  skipAll(`没有 DSH 安装：找不到含 @deepseek-ai/dsh-app-boot 的 resources/app（用 DSH_APP_DIR 指过去）`)
+}
+
+// 先判「有没有对象」，再开始打 PASS：跳过的那一趟该是 0 条，而不是「来了两条又走了」
+const profileManifestPath = join(profileDir, 'package.json')
+if (!existsSync(profileManifestPath)) {
+  skipAll(`没有 profile 清单：${profileManifestPath} 不存在（DSH_HOME=${home}，profile=${profileName}）——加载面没有对象可查`)
+}
+
 pass('找得到 DSH 安装', appRoot)
 
 const mod = await import(pathToFileURL(join(appRoot, 'node_modules/@deepseek-ai/dsh-app-boot/lib/index.js')).href)
@@ -95,7 +117,15 @@ function loadIssue(dir, exemptions) {
   return undefined
 }
 
-const installed = mod.readProfileManifest(BIN, profileDir)
+let installed
+try {
+  installed = mod.readProfileManifest(BIN, profileDir)
+} catch (error) {
+  // 文件在、但读不出来（坏 JSON、坏补丁）＝ 真坏，不是「这一台没有」——不许悄悄退化成跳过
+  fail('profile 清单读得出', String(error))
+  console.log(`\n结果：${fails} 条失败 —— 清单读不出来，后面查什么都没意义`)
+  process.exit(1)
+}
 const bundles = installed.dsh?.profile?.bundles ?? []
 if (bundles.includes(PACKAGE)) pass('profile 清单里列了本插件', `${profileName}：${bundles.length} 个 bundle`)
 else {

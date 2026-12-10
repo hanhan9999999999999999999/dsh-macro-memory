@@ -195,7 +195,7 @@ const STEPS = [
   ['tools/probe-diskindex.mjs', '索引落盘（0.23.0 冷启动 · W2-3）：真库首次检索 163.9s，进程一换就得重切一遍。8 条判据——读盘表与现建表命中逐位相同（id 与分数都不许飘）、盘上真落了文件、坏文件当没命中（重建 + 覆盖，绝不参与排序）、代码指纹不符就作废（改过建表逻辑的旧表不许答新问题）、库变了换键（新条目查得到）、`diskCache:false` 一张不写、内存命中不再碰盘、默认不落盘（`MEOW_INDEX_DISK=on` 才开、`=off` 硬关——0.24.0 建库压到 0.4s 后落盘默认退休）'],
   ['tools/probe-tx.mjs', '写入事务（0.22.4 · W2-2）：批量写不进事务就是 N 趟 fsync。9 条判据：2,000 条 `insertMany` 在预算内（实测 29ms，逐条 67,260ms）/ 中途抛错整批回滚 0 条 / 嵌套事务内层不重复 BEGIN（`__txDepth` = 2）/ 空数组不开事务 / `integrity_check=ok` / 单条 `remember` 不包事务（多两趟往返不值得）/ 500 条批量 6ms vs 逐条 392ms'],
   ['tools/probe-degrade.mjs', '降级面（0.22.x）：每一条可选能力消失时都得安静退回词法，而不是抛。25 条判据覆盖稠密 / 重排 / 星图 / 主题页 / 日期锚 / 无上下文 / 坏库 / 无模型 / 无 node_modules 等失件路径，要求「关掉与不装同解」「返回结构与正常时同形」「不写盘、不抛、不留半截状态」'],
-  ['tools/probe-count-account.mjs', '断言账本普查（0.35.0）：账本自己也会漏账——`countPass` 只数行首 `PASS|WARN`，而 `check-client-bundle` 打印时缩进两格（11 条断言记成 0）、`probe-empty-guard` 只在结尾打一行汇总（100 条记成 0），两支的断言删掉一半都不会有人报红。23 条判据：口径只有一条正则且只此一处 / 两支漏过账的脚本现在数得出真数且等于 `tools/baselines.json` / `check-yaml` 仍是 0 条但源码写明「不计入断言账本」且装配不全时真的 exit 1 / 凡是 counts 记 0 的 STEP 描述必须写「不记账」（否则下一个 0 又会被当成正常）/ 四种阴性阳性对照（行首缩进数不到、只有汇总行数不到、裸 ALL PASS 数不到、行首 PASS/WARN 数得到而 FAIL 不算判定 / 汇总口在断言增长时不再冒充「一致」，且同时报实测与基线合计）'],
+  ['tools/probe-count-account.mjs', '断言账本普查（0.35.0）：账本自己也会漏账——`countPass` 只数行首 `PASS|WARN`，而 `check-client-bundle` 打印时缩进两格（11 条断言记成 0）、`probe-empty-guard` 只在结尾打一行汇总（100 条记成 0），两支的断言删掉一半都不会有人报红。38 条判据：口径只有一条正则且只此一处 / 两支漏过账的脚本现在数得出真数且等于 `tools/baselines.json` / `check-yaml` 仍是 0 条但源码写明「不计入断言账本」且装配不全时真的 exit 1 / 凡是 counts 记 0 的 STEP 描述必须写「不记账」（否则下一个 0 又会被当成正常）/ 四种阴性阳性对照（行首缩进数不到、只有汇总行数不到、裸 ALL PASS 数不到、行首 PASS/WARN 数得到而 FAIL 不算判定 / 汇总口在断言增长时不再冒充「一致」，且同时报实测与基线合计 / 0.59.4 的跳过语义：判据三条同时成立（退 0 + 行首 SKIP + 一行 FAIL 都没有）、跳过的支不进账不进比对也不进收敛、汇总里点名几句跳过、有宿主的机器上一支都不许跳）'],
   ['tools/probe-question-strip.mjs', '中文疑问框架剥离（0.36.2）：回执说「剥掉了什么」就必须真的剥掉什么——`matched`（报剥了哪些词）用宽表、真正执行 `replace` 的 `QUESTION_FRAME` 用窄表，宽表多出 9 个模式（什么时间 / 多长时间 / 怎么样 / 要不要 / 可不可以 / 需不需要 / 哪一 / 什么叫 / 什么是），于是问句里出现这些词时回执报「疑问框架按虚词处理了」而 `text` 一个字都没动、bigram 照原样进打分；`哪一` 尤其要紧（中文时间题大量用「哪一天 / 哪一个」，窄表只挡「哪个 / 哪些」，`CJK_FUNC_WORDS` 里也没有「哪一」）。6 条判据：26 个框架词逐个灌进问句，`stripped` 报了它 `text` 里就必须真的没有它 / 反过来 26 个一个不漏进 `stripped` / 不含框架词的问句 `text` 逐字不变且 `stripped` 为空 / 剥完不足 4 字符整体回退（`text` 原样、`stripped` 清空）/ 一句多个框架词全部剥掉且 `text` 一个不剩 / 二次剥离幂等。读数（中文纯词法）：hit@1 0.3605→0.3619、MRR 0.4876→0.4885、cat2 时间题 0.4688→0.4719，英文逐位不变（阴性对照）'],
   ['tools/probe-wait.mjs', '等不到的能力（0.39.0）：「没装星图」不等于「每次检索都该等 30 秒」。融合层的 `awaitTool` 轮询等子插件挂工具，星图那一路在非 DSH 宿主里永远挂不上，于是每次 `memory_search`（默认 expand）都白等满 30,000ms——实测 30,072ms，而 `expand:false` 只要 4–8ms。修法是记住「这一次没人挂」（`missing` 集合），有人注册同名工具就当场作废，而不是把上限调小（那会把「晚几百毫秒挂上」误判成没有）。5 条判据：默认上限仍是 30s / 等满一次后第二次 < 50ms 返回 undefined / 注册同名工具后立刻拿得到 / 端到端没有星图时检索 < 5s 且回执说「星图这次没接上」/ 连跑两次第二次 < 1s'],
   ['tools/probe-validity.mjs', '时间有效版本与来源解释（0.44.0）：正文改动才开新版本、读计数不制造版本、as_of 回溯取旧正文且默认行为逐位不变、老库无版本账按 created_at 降级、memory_admin(why) 点名来源/版本链/同题冲突'],
@@ -366,12 +366,18 @@ const measure = (file, what, bl) => {
     const timedOut = run.error?.code === 'ETIMEDOUT' || (run.signal !== null && run.signal !== undefined)
     const failed = run.status !== 0 && !timedOut
     const pass = countPass(output)
+    // [0.59.4] 缺宿主的那几支（probe-load / doctor）在没装 DSH 的机器上跑不了：它们打印
+    // `SKIP …` 并退 0。这既不是「通过」（假装绿）也不是「失败」（拿一条必然红当信号灯——红绿灯
+    // 常亮就等于没有灯），而是一条**明说的跳过**：条数不进基线比对（否则会读成「断言数回退」），
+    // 但在汇总里单独点名，让「这一台少查了什么」看得见。
+    // 判据三条：退 0、有一行以 SKIP 开头、一行 FAIL 都没有——留着 FAIL 还想跳就是掩耳盗铃。
+    const skip = run.status === 0 && /^SKIP\b/m.test(output) && !/^FAIL\b/m.test(output)
     const base = bl.counts?.[file]
     const lastMs = bl.ms?.[file]
     // 被杀掉的那次耗时不参与漂移判定：它只是「至少这么久」，不是真实用时
     const slow =
       !timedOut && Number.isInteger(lastMs) && lastMs > 0 && ms >= SLOW_FLOOR_MS && ms > lastMs * SLOW_FACTOR
-    return { file, what, ok: !failed && !timedOut, code: run.status, ms, pass, base, budget, timedOut, lastMs, slow, output, errText }
+    return { file, what, ok: !failed && !timedOut, code: run.status, ms, pass, base, budget, timedOut, lastMs, slow, skip, output, errText }
   }
   const first = once(1)
   // 超时不重跑（预算是墙，重跑只会再撞一次）；普通 FAIL 也不重跑（那是代码真红）
@@ -387,14 +393,25 @@ const measure = (file, what, bl) => {
 const showStep = (r) => {
   const { file, what, ms, pass, base, budget, timedOut, lastMs, slow, output, errText, retried, firstCode, firstMs } = r
   const failed = !r.ok && !timedOut
-  const mark = timedOut ? '⏱' : failed ? '✗' : '✓'
+  const mark = r.skip ? '–' : timedOut ? '⏱' : failed ? '✗' : '✓'
   const secs = (ms / 1000).toFixed(1)
-  // 断言数变化用单独符号，避免和「这支跑挂了」混成一种红
-  const drift =
-    base === undefined ? (pass > 0 ? ' !' : '  ') : pass === base ? '  ' : pass < base ? ' ↓' : ' ↑'
+  // 断言数变化用单独符号，避免和「这支跑挂了」混成一种红；跳过的那支不比条数（它这一台根本没跑）
+  const drift = r.skip
+    ? ' ⤵'
+    : base === undefined
+      ? pass > 0
+        ? ' !'
+        : '  '
+      : pass === base
+        ? '  '
+        : pass < base
+          ? ' ↓'
+          : ' ↑'
   say(
     `${mark} ${file.padEnd(30)} ${secs.padStart(5)}s/${String(Math.round(budget / 1000)).padStart(3)}s ${String(pass).padStart(4)} 条${drift}  ${what}`,
   )
+  // 跳过要念出来它跳的是什么：一行 `SKIP …` 是这支自己写的原因，不另造一份说法
+  if (r.skip) for (const line of output.split('\n').filter((l) => /^SKIP\b/.test(l))) say(`    ${line}`)
   if (timedOut)
     say(
       `    ⏱ 超过 ${Math.round(budget / 1000)}s 预算，已杀掉${
@@ -431,9 +448,11 @@ for (const [file, what] of steps) {
 }
 
 let bad = results.filter((r) => !r.ok)
-let regressed = results.filter((r) => r.base !== undefined && r.pass < r.base)
-let grown = results.filter((r) => r.base !== undefined && r.pass > r.base)
-const unreported = results.filter((r) => r.base === undefined && r.pass > 0)
+// 跳过的支不参与条数比对：它这一台没跑，条数天然是 0，拿 0 去比基线只会造出假回退
+let regressed = results.filter((r) => !r.skip && r.base !== undefined && r.pass < r.base)
+let grown = results.filter((r) => !r.skip && r.base !== undefined && r.pass > r.base)
+const unreported = results.filter((r) => !r.skip && r.base === undefined && r.pass > 0)
+let skipSteps = results.filter((r) => r.skip)
 const timedOutSteps = results.filter((r) => r.timedOut)
 const slowSteps = results.filter((r) => r.slow)
 const retriedSteps = results.filter((r) => r.retried)
@@ -450,8 +469,9 @@ const record = (rs) => {
   for (const r of rs) {
     // 红的那一支不记账：它 FAIL 那一路会少走一段，条数比它正常时少，
     // 记进去等于把「坏状态」当新尺子（doctor 因为三棵树不同步而 FAIL 时正是这样少 1 条）。
-    if (!r.ok) {
-      skipped.push(r.file)
+    // 跳过的更不记：这一台根本没跑，0 条不是「这支只有 0 条断言」（旧账原样留着，回来还能比）。
+    if (!r.ok || r.skip) {
+      skipped.push(r.skip ? `${r.file}（跳过）` : r.file)
       continue
     }
     counts[r.file] = r.pass
@@ -481,7 +501,7 @@ const record = (rs) => {
 }
 
 /** 这一轮「数出来与手里那份基线不同」的那几支：最可能自己被基线影响（版本对不上时少走一段）。 */
-const unstable = () => results.filter((r) => r.ok && r.base !== undefined && r.pass !== r.base)
+const unstable = () => results.filter((r) => r.ok && !r.skip && r.base !== undefined && r.pass !== r.base)
 
 if (updateBaselines) {
   const written = record(results)
@@ -537,8 +557,9 @@ if (updateBaselines) {
 
 // 收敛轮会换掉个别条目，报表与判决都按最终结果重算一遍（用收敛前的数去下结论是另一种假绿）
 bad = results.filter((r) => !r.ok)
-regressed = results.filter((r) => r.base !== undefined && r.pass < r.base)
-grown = results.filter((r) => r.base !== undefined && r.pass > r.base)
+regressed = results.filter((r) => !r.skip && r.base !== undefined && r.pass < r.base)
+grown = results.filter((r) => !r.skip && r.base !== undefined && r.pass > r.base)
+skipSteps = results.filter((r) => r.skip)
 
 // 日志目录的处置挪到末尾（跟着 verdict 走）：原来这里无条件删，红了也说「留着排查」但目录早没了
 
@@ -554,6 +575,7 @@ if (json) {
         ok: verdict,
         total: results.length,
         failed: bad.map((r) => r.file),
+        skipped: skipSteps.map((r) => ({ file: r.file, reason: (r.output.match(/^SKIP\b.*$/m) ?? [''])[0].replace(/^SKIP\s*/, '') })),
         regressed: regressed.map((r) => ({ file: r.file, from: r.base, to: r.pass })),
         grown: grown.map((r) => ({ file: r.file, from: r.base, to: r.pass })),
         timedOut: timedOutSteps.map((r) => ({ file: r.file, budgetMs: r.budget, ms: r.ms })),
@@ -563,6 +585,7 @@ if (json) {
         steps: results.map((r) => ({
           file: r.file,
           ok: r.ok,
+          skip: r.skip,
           code: r.code,
           ms: r.ms,
           budgetMs: r.budget,
@@ -581,15 +604,25 @@ if (json) {
   )
 } else {
   console.log('')
+  // 通过率只在「真的跑过」的那几支里算：跳过的支既不算过也不算失败，另起一句说清楚总共有几支
+  const ran = results.length - skipSteps.length
+  const skipNote = skipSteps.length > 0 ? `，${skipSteps.length} 支跳过（这一台缺宿主；共 ${results.length} 支）` : ''
   if (bad.length === 0) {
-    console.log(`汇总：${results.length}/${results.length} 通过（macro-memory ${version}，用时 ${secs}s）`)
+    console.log(`汇总：${ran}/${ran} 通过${skipNote}（macro-memory ${version}，用时 ${secs}s）`)
   } else {
-    console.log(`汇总：${results.length - bad.length}/${results.length} 通过，${bad.length} 支失败（用时 ${secs}s）`)
+    console.log(`汇总：${ran - bad.length}/${ran} 通过，${bad.length} 支失败${skipNote}（用时 ${secs}s）`)
     for (const r of bad) console.log(`  ${r.timedOut ? '⏱' : '✗'} ${r.file}${r.timedOut ? '（超时被杀）' : `（exit=${r.code}）`}`)
   }
-  const counted = results.filter((r) => r.base !== undefined).length
-  const actualTotal = results.reduce((n, r) => n + (r.pass ?? 0), 0)
-  const baseTotal = results.reduce((n, r) => n + (r.base ?? 0), 0)
+  // 跳过的那几支要念出来：它们在这一台查不了什么，是覆盖面的真实缺口，不是「都绿了」
+  if (skipSteps.length > 0) {
+    console.log(`跳过 ${skipSteps.length} 支（判据没有对象可查，条数不进基线比对）：`)
+    for (const r of skipSteps) console.log(`  – ${r.file}  ${(r.output.match(/^SKIP\b.*$/m) ?? [''])[0].replace(/^SKIP\s*/, '')}`)
+    console.log('  说明：跳过既不是通过也不是失败——装着 DSH 的机器上照旧全跑；干净 checkout / CI 上它们没有宿主可查，')
+    console.log('        所以不许报红（红绿灯常亮等于没灯）也不许报绿（那就是假装查过了）。')
+  }
+  const counted = results.filter((r) => !r.skip && r.base !== undefined).length
+  const actualTotal = results.reduce((n, r) => (r.skip ? n : n + (r.pass ?? 0)), 0)
+  const baseTotal = results.reduce((n, r) => (r.skip ? n : n + (r.base ?? 0)), 0)
   if (regressed.length > 0) {
     console.log(`断言数回退 ${regressed.length} 支（基线 ${counted} 支）：`)
     for (const r of regressed) console.log(`  ↓ ${r.file}  ${r.base} → ${r.pass}（少 ${r.base - r.pass} 条）`)

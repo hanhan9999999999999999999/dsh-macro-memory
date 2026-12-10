@@ -20484,6 +20484,10 @@ Task 15 的全量回归还要求 `check-all` 的 STEPS 同时登记这三支；`
 
 **四、CI 真的开始跑。** 三平台矩阵新增 `node verify.mjs`、`node tools/skeleton.mjs --check`、`node tools/check-client-bundle.mjs`；新增 `deep` job（ubuntu、push 到 main 与手动触发，PR 不跑）跑全量 `check-all`。`probe-ci` 补 C20/C20b：这三行与那份全量必须逐条出现在 `ci.yml`，删掉一条必须被点名——判据不许恒绿。
 
-**五、判据（照 CI 的处境验，不是照工程机验）。** 用 `git archive HEAD` 解出 1,032 个文件、无 `node_modules`、全 LF 的干净副本，在里面实测：`verify.mjs` ALL PASS、`skeleton --check` 同步、`check-client-bundle` ALL PASS。修复前在同一个副本里，前两支分别是 `ERR_MODULE_NOT_FOUND` 与「SKELETON.md 与源码不同步」。`probe-ci` 20→22、全量 `check-all` 147/147、断言 6,967→6,969。
+**五、判据（照 CI 的处境验，不是照工程机验）。** 用 `git archive HEAD` 解出 1,032 个文件、无 `node_modules`、全 LF 的干净副本，在里面实测：`verify.mjs` ALL PASS、`skeleton --check` 同步、`check-client-bundle` ALL PASS。修复前在同一个副本里，前两支分别是 `ERR_MODULE_NOT_FOUND` 与「SKELETON.md 与源码不同步」。`probe-ci` 20→22、全量 `check-all` 146/146（另有 `verify.mjs` 单独记账，合计 147 支）、断言 6,969→6,984（`probe-count-account` 23→38，见第七条）。
 
 **六、诚实缺口。** `deep` job 是本轮新加的，第一次真实运行记录在 push 之后才有——静态判据只能证「文件里该有的都在」，证不了「Linux 上真跑得过」。红了就修，不把红解释成「环境差异」。
+
+**七、deep 首跑真的红了：两支判据要宿主（补记，同一天）。** 矩阵三个平台全绿，只有 `deep` 红。日志读不到（公开仓库的 job 日志同样要凭据，`/actions/jobs/<id>/logs` 回 403），所以定位靠复现：把 `DSH_HOME` 指到一个空目录再跑全量，**只有两支红**——`tools/probe-load.mjs`（要 `profiles/desktop/package.json` 才问得了 DSH 自己的加载器，读不到直接抛 ENOENT）与 `tools/doctor.mjs`（要按字节比「源码树 ↔ 装好的 profile 树」，两棵都不在就抛栈）。它们量的不是代码，是**这一台机器的装配**；干净 runner 上必然红。
+
+处方是给账本加第三种结局：一支**退 0 + 打印一行 `SKIP  <差什么>` + 一行 `FAIL` 都没有**，即算「跳过」。不判红（一条永远红的判据不是信号，是噪声，久了所有人都会学会忽略红）、不判绿（假装查过比不查更坏）、条数不进基线比对（0 条会被读成「断言数回退」）、不进收敛轮，但行首打 `–`、汇总单独点名「N 支跳过（这一台缺宿主；共 M 支）」，并印一句「跳过既不是通过也不是失败」。两支的出口都排在第一条 `PASS` 之前（跳过的那一趟该是 0 条，不是「来了两条又走了」）。`probe-load` 只把「文件不在」当跳过，清单在但读不出来（坏 JSON / 坏补丁）仍是 `FAIL`；`doctor --strict` 下跳过仍算没过（退 2）。判据落在 `probe-count-account` C7a–C7o：三条同时成立（不许拿 SKIP 盖住 FAIL）、四处过滤都排除跳过的支、真跑一遍空 `DSH_HOME` 必须退 0 且两支都是 `–`、有宿主的机器上一支都不许跳。

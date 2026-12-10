@@ -1,8 +1,8 @@
 name: ci
 
-# 三平台 × Node 24 × 零依赖。这一份只管「不需要宿主的那批自检」——
-# DSH 宿主契约（verify.mjs）与本机流程备份（doctor.mjs 的备份段）在 runner 上不存在，
-# 硬跑只会把「环境没有」当成「代码坏了」。那两支由工程机上的 check-all 管。
+# 三平台 × Node 24 × 零依赖，外加一个 Linux 全量 job。
+# 矩阵那三支跑「不装依赖、不连宿主」的一组；deep 那支跑全量，红了就把失败清单写成
+# commit status（日志要凭据才读得到，status 匿名可读）。
 #
 # 复用：release.yml 用 `uses: ./.github/workflows/ci.yml` 等这一份跑完才发版
 # （「全绿才发版」就是这个 needs）。
@@ -16,6 +16,8 @@ on:
 
 permissions:
   contents: read
+  # deep 红了要写 commit status（失败清单的匿名出口）。不给这个就只有登录才看得到日志。
+  statuses: write
 
 concurrency:
   group: ci-${{ github.ref }}

@@ -57,6 +57,25 @@ function walk(dir, base = dir, out = []) {
   return out
 }
 
+// ── 0. 这一台有没有体检对象 ─────────────────────────────────────────────────
+/*
+ * [0.59.4] 干净 checkout / CI runner 上既没有 profile 拷贝、也没有 vendor 目录：
+ * `sha(join(PROFILE, 'package.json'))` 直接 ENOENT 抛栈，整支退出码 1。
+ * 那个红不是「交付物不一致」，是「这一台没有可比的两棵树」——一条永远红的判据等于没有判据。
+ * 但也不许报绿：那等于宣称按字节比过了。
+ * 所以：打一行 `SKIP  <缺什么>`、退 0；`tools/check-all.mjs` 认得这一行（条数不进基线比对，
+ * 汇总里单独点名）。`--strict`（发版前人工体检）例外：跳过也算没验，退 2。
+ */
+const PROFILE_PKG = join(PROFILE, 'package.json')
+const VENDOR_PKG = join(VENDOR, 'package.json')
+const missingTrees = [PROFILE_PKG, VENDOR_PKG].filter((p) => !existsSync(p))
+if (missingTrees.length > 0) {
+  console.log(`SKIP  这一台没有体检对象：缺 ${missingTrees.join(' 与 ')}（DSH_HOME=${DSH_HOME}）`)
+  console.log('      两棵树按字节比要两边都在；干净 checkout / CI runner 上本来就没有装好的那一份。')
+  console.log(STRICT ? '结果：跳过——但 --strict 下「没验」也算不过（退 2）' : '结果：整支跳过（这不是失败，也不是通过）')
+  process.exit(STRICT ? 2 : 0)
+}
+
 // ── 1. 版本与身份 ───────────────────────────────────────────────────────────
 console.log('== 版本与身份 ==')
 const pkg = readJson(join(root, 'package.json'))

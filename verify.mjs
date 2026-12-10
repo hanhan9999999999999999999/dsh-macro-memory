@@ -660,7 +660,7 @@ function makeHostCtx() {
   )
   check(
     '基线: 红的那一支不记账（FAIL 那一路少走一段，条数不可信）',
-    /if \(!r\.ok\) \{\s*\n\s*skipped\.push\(r\.file\)/.test(checkAll) && checkAll.includes('条数不可信，保留旧账'),
+    /if \(!r\.ok \|\| r\.skip\) \{\s*\n\s*skipped\.push\(/.test(checkAll) && checkAll.includes('条数不可信，保留旧账'),
   )
 
   const basePath = join(root, 'tools', 'baselines.json')
@@ -857,8 +857,20 @@ function makeHostCtx() {
   check('加载面: 装配后恰好 1 条且不是 disabled: true', loadSrc.includes('装配后条目里恰好 1 条 macro-memory') && loadSrc.includes('装配后它不是被禁用的'))
   // 5) 只读：不写清单、不 apply 补丁、不启动插件
   check('加载面: 探针全程只读（不写文件、不 apply）', !/writeFileSync|appendFileSync|applyEntryPatches\(/.test(loadSrc))
-  // 6) 查不了就红，不许当绿
-  check('加载面: 找不到 DSH 直接 FAIL，不假装绿', loadSrc.includes('DSH_APP_DIR') && loadSrc.includes('加载面这一条查不了，不许当绿'))
+  // 6) 查不了就 SKIP：不许当绿，也不许当红（0.59.3 · 干净 runner 上必然红 = 假信号）
+  {
+    const firstPass = loadSrc.indexOf('\npass(')
+    const skipCalls = [...loadSrc.matchAll(/skipAll\(`([^`]{0,48})/g)].map((m) => ({ at: m.index ?? -1, why: m[1] }))
+    check(
+      '加载面: 找不到 DSH / 没有 profile 清单就 SKIP，且两条出口都在第一条 PASS 之前（0.59.3）',
+      loadSrc.includes('DSH_APP_DIR') &&
+        loadSrc.includes('SKIP  ${why}') &&
+        skipCalls.length === 2 &&
+        firstPass > 0 &&
+        skipCalls.every((s) => s.at > 0 && s.at < firstPass),
+      skipCalls.map((s) => `${s.at}:${s.why}`).join(' | '),
+    )
+  }
   // 7) 接线与文档出处
   check('加载面: check-all 里有这一支', checkAllSrc.includes("'tools/probe-load.mjs'"))
   check('加载面: doctor 的加载面指向探针', doctorSrc.includes("'加载面还有 probe-load 去问 DSH 自己'"))

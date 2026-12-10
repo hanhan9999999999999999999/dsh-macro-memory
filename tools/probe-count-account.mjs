@@ -14,7 +14,8 @@
 //   ③ 「0 条」不许再蒙混：凡是 counts 记 0 的条目，STEP 描述里必须写明「不记账」；
 //   ④ 两种数不到的格式真的数不到（行首缩进、只有汇总行），而有 PASS 行的确实数得到。
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 // 根只从 _root.mjs 取（仓规：verify.mjs 的「根」那条钉着这一条）。
 import { root as ROOT } from './_root.mjs'
@@ -93,6 +94,67 @@ for (const rel of ['tools/check-client-bundle.mjs', 'tools/probe-empty-guard.mjs
 {
   ok(/grown\.length === 0 && unreported\.length === 0/.test(CHECK_ALL), 'C6a 只有没有增长、没有漏记账时才说「一致」')
   ok(/实测合计 \$\{actualTotal\} 条，基线合计 \$\{baseTotal\} 条/.test(CHECK_ALL), 'C6b 增长行同时报实测合计与基线合计')
+}
+
+// ── C7 跳过（SKIP）语义（0.59.4）：缺宿主的机器上不许报红，也不许报绿
+//
+// 病根：`probe-load` 与 `doctor` 要读装好的 DSH / profile 树，干净 checkout 与 CI runner 上
+// 没有那个对象 → 一支 FAIL、一支直接 ENOENT 抛栈。两条永远红的判据不是信号，是噪声。
+// 但反过来「没跑也说 ALL PASS」更坏。所以引入第三种结局：退 0 + 行首 `SKIP  <差什么>`。
+// 这一组钉住它不许变成遮羞布：判据三条同时成立、条数不进账、汇总里必须点名。
+{
+  const gateAt = CHECK_ALL.indexOf('const skip =')
+  const gate = CHECK_ALL.slice(gateAt, gateAt + 400)
+  ok(gateAt > 0 && /run\.status === 0/.test(gate), 'C7a 跳过的前提是这支自己退 0（挂了就还是失败）')
+  ok(/\^SKIP/.test(gate) && /\^FAIL/.test(gate), 'C7b 且要有一行 SKIP、**一行 FAIL 都不许有**——留着失败还想跳就是掩耳盗铃')
+
+  ok(/if \(!r\.ok \|\| r\.skip\) \{\s*\n\s*skipped\.push\(r\.skip \?/.test(CHECK_ALL), 'C7c 跳过的支不记账（旧基线原样留着，宿主回来还能比）')
+  const cmpLines = CHECK_ALL.split('\n').filter((l) => /results\.filter\(/.test(l) && /\.base !== undefined/.test(l))
+  ok(
+    cmpLines.length >= 2 && cmpLines.every((l) => /!r\.skip/.test(l)),
+    'C7d 每一处「拿实测比基线」的过滤都排除了跳过的支',
+    `${cmpLines.length} 处里有 ${cmpLines.filter((l) => !/!r\.skip/.test(l)).length} 处漏了`,
+  )
+  ok(/const unreported = results\.filter\(\(r\) => !r\.skip && r\.base === undefined && r\.pass > 0\)/.test(CHECK_ALL), 'C7e 「基线里还没记」也不点跳过的支')
+  ok(/const unstable = \(\) => results\.filter\(\(r\) => r\.ok && !r\.skip &&/.test(CHECK_ALL), 'C7f 收敛轮不拿跳过的支去重跑（它不会因为重跑就有数）')
+
+  const loadSrc = readFileSync(join(ROOT, 'tools', 'probe-load.mjs'), 'utf8')
+  ok(/skipAll\(`没有 profile 清单/.test(loadSrc) && /skipAll\(`没有 DSH 安装/.test(loadSrc), 'C7g probe-load 的两条跳过出口（没装 DSH / 没这个 profile）都在')
+  ok(
+    loadSrc.indexOf('skipAll(`没有 profile 清单') < loadSrc.indexOf("pass('找得到 DSH 安装'"),
+    'C7h 跳过发生在第一条 PASS 之前（跳过的那一趟该是 0 条，不是「来了两条又走了」）',
+  )
+  ok(/process\.exit\(STRICT \? 2 : 0\)/.test(readFileSync(join(ROOT, 'tools', 'doctor.mjs'), 'utf8')), 'C7i doctor 的 --strict 下跳过仍算没过（退 2）')
+
+  // 真跑一遍：把 DSH_HOME 指到一个空目录，两支都该是「跳过」，整条命令仍是绿的
+  const noHost = mkdtempSync(join(tmpdir(), 'count-account-nohost-'))
+  const inner = spawnSync(process.execPath, [join(ROOT, 'tools', 'check-all.mjs'), '--only=probe-load,doctor'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+    timeout: 180000,
+    env: { ...process.env, DSH_HOME: noHost },
+  })
+  const out = String(inner.stdout || '')
+  eq(inner.status, 0, 'C7j 缺宿主时整条验收命令仍退 0（红绿灯不许常亮）')
+  eq((out.match(/^– tools\/probe-load\.mjs/gm) ?? []).length, 1, 'C7k probe-load 打的是「跳过」这个符号，不是失败')
+  eq((out.match(/^– tools\/doctor\.mjs/gm) ?? []).length, 1, 'C7l doctor 同样跳过')
+  ok(/跳过 2 支/.test(out) && /跳过既不是通过也不是失败/.test(out), 'C7m 汇总里点名跳过几支，并说清这不等于验过')
+  ok(!/断言数回退|断言数增加/.test(out), 'C7n 跳过的 0 条不许被读成断言数回退/增加')
+  try { rmSync(noHost, { recursive: true, force: true }) } catch {}
+
+  // 阳性对照：本来有宿主的那台机器上，同一条命令不许跳过（跳过是条件出口，不是常开）
+  const hostHome = process.env.DSH_HOME || join(homedir(), '.dsh')
+  const hostProfile = join(hostHome, 'profiles', 'desktop', 'package.json')
+  if (existsSync(hostProfile)) {
+    const real = spawnSync(process.execPath, [join(ROOT, 'tools', 'check-all.mjs'), '--only=probe-load,doctor'], {
+      cwd: ROOT,
+      encoding: 'utf8',
+      timeout: 180000,
+    })
+    ok(!/跳到|跳过 /.test(String(real.stdout || '')) && /^✓ tools\/probe-load\.mjs/m.test(String(real.stdout || '')), 'C7o 有宿主的机器上照旧全跑、一支都不跳')
+  } else {
+    ok(true, 'C7o 这一台没有宿主，阳性对照不适用（跳过是条件出口，不是常开）')
+  }
 }
 
 console.log(`\nprobe-count-account：${pass} 通过 / ${fail} 失败`)
