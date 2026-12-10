@@ -1,7 +1,7 @@
 {
   "note": "断言数与耗时基线：counts=每支自检脚本的 PASS 条数，ms=上次实测耗时，budgetMs=超时就杀的上限（约 4×ms，最低 30s），实际耗时超过 ms 的 1.5 倍只提醒不判红。故意增减断言、或确认某支本来就该这么慢之后，跑 node tools/check-all.mjs --update-baselines 重记。",
   "generatedBy": "tools/check-all.mjs --update-baselines",
-  "version": "0.59.2",
+  "version": "0.59.3",
   "counts": {
     "verify.mjs": 2037,
     "tools/probe-fusion.mjs": 794,
@@ -90,7 +90,7 @@
     "tools/probe-mcp.mjs": 12,
     "tools/probe-sea.mjs": 20,
     "tools/probe-homebrew.mjs": 11,
-    "tools/probe-ci.mjs": 20,
+    "tools/probe-ci.mjs": 22,
     "tools/probe-verdict.mjs": 39,
     "tools/probe-inject-index.mjs": 32,
     "tools/probe-dream-slim.mjs": 16,
@@ -239,7 +239,7 @@
     "tools/probe-mcp.mjs": 5658,
     "tools/probe-sea.mjs": 15493,
     "tools/probe-homebrew.mjs": 237,
-    "tools/probe-ci.mjs": 136,
+    "tools/probe-ci.mjs": 138,
     "tools/probe-verdict.mjs": 345,
     "tools/probe-inject-index.mjs": 396,
     "tools/probe-dream-slim.mjs": 105,

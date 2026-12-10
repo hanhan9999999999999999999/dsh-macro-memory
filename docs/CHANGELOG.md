@@ -3,6 +3,14 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.59.3 修复** · 把 CI 那条 P1 结账：三支判据修成可移植，然后真的搬进 CI
+> **一、病一：`skeleton --check` 只在 Windows 上绿。** 生成器算体积用的是 `statSync(p).size`，而仓库的 `.gitattributes` 是 `eol=lf`、本机又开着 `core.autocrlf=true`——工作树里每个换行是 CRLF，Linux runner 检出的是 LF。同一个提交，Windows 上算出来的数字比干净检出大 0.5 KB 上下，于是 `--check` 在工程机全绿、在任何一台 CI 上必红。这就是它一直「知道该进 CI 却没进」的真正原因（注释里写的「本机的事」是后人补的理由，不是原因）。
+> **二、病二：`verify.mjs` 在干净 checkout 里跑不起来。** 报的是 `Cannot find package '@deepseek-ai/schemastery'`。它早就自己 stub 了 `@deepseek-ai/dsh-llm`，缺的是另外两条落点：`vendor/schemastery` 是个完整的包（有同名 `package.json`），但 Node 不认「目录里有 package.json」；`macro-memory/core|mcp|ui` 是 `exports` 自引用，而包名是 `dsh-macro-memory`，自引用本身就解析不到。于是这一支只能在装过依赖的工程机上跑。
+> **三、处方：让两支都不需要装、不需要宿主。** `tools/skeleton.mjs` 的 `size()` 改成读字节后减掉 CRLF 的 `\r`——按「行尾归一后的字节数」算，两棵树算的是同一串字节。`verify.mjs` 的 `registerHooks` 补两条：vendor 别名（`@deepseek-ai/schemastery` → `vendor/schemastery/lib/index.mjs`）与 exports 自引用（按 `package.json` 的 `exports` 表还原路径）。两处都只加解析，不改任何被测行为。
+> **四、CI 真的开始跑它们。** 三平台矩阵新增三步：`node verify.mjs`、`node tools/skeleton.mjs --check`、`node tools/check-client-bundle.mjs`；新增 `deep` job（ubuntu，push 到 main 与手动触发，PR 不跑）跑 `node tools/check-all.mjs` 全量。`tools/probe-ci.mjs` 补 C20/C20b：这三步与那份全量必须逐条出现在 `ci.yml` 里，且删掉一条必须被点名——判据不许恒绿。
+> **五、判据。** 干净副本（`git archive HEAD` 解出来的 1,032 个文件，无 `node_modules`、全 LF）里实测：`verify.mjs` ALL PASS、`skeleton --check` 同步、`check-client-bundle` ALL PASS——这三条是照 CI 的处境验的，不是照工程机。`probe-ci` 22/22（20→22）、全量 `check-all` 147/147、断言 6,967→6,969。
+> **六、影响面。** 不改插件行为：只动生成器的一处体积算法、自检脚本的两条模块解析、workflow 与判据。发版产物与 0.59.2 的差别就在这些文件里。
+
 > **0.59.2 修复** · 只审不改那一轮翻出的两条 P1：跨工作区删快照、改正文槽位不动
 > **一、病一：中文工作区共用一个快照目录。** `lib/macro/snapshot.js` 的目录名与 `lib/macro/store.js` 的邻域账本名原来是同一个式子：非 ASCII 全换成 `_` 再取尾 96 字。`D:\项目\甲` 与 `D:\项目\乙` 都退化成 `D____`，两份快照落进同一个目录；`pruneSnapshots(keep=3)` 只数文件，甲存三次，乙的快照就按「最老的」被删掉。这不是名字难看，是跨工作区删数据。
 > **二、处方：可读段照旧 + 8 位 sha1。** 新增 `store.js` 的 `dirKeyOf(raw, {keep, max})`：保留可读部分（排障还得靠它），尾部钉 `sha1(raw)` 前 8 位；`snapshotDir` / `versionDir` / `neighborSeenPath` / `neighborSuspectPath` / `neighborFixesPath` 五处统一走它。撞名从「必然」降到 2^-32。老目录不删也不认——升级后第一份快照会落到新目录，旧的那几份还在盘上，要退照样能手动退。代价只有一处：邻域账本（`neighbor-seen` / `neighbor-suspect` / `neighbor-fixes`）跟着换了名，旧文件不再被读到，升级后第一次会把看过的邻居再提一遍——那是去重账，不是记忆本体。

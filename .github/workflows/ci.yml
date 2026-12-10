@@ -88,6 +88,23 @@ jobs:
         run: |
           node tools/check-all.mjs --only=probe-core,probe-fence,probe-rrf,probe-share,probe-mcp,probe-dual,probe-homebrew,probe-platform,probe-mac,probe-tools,probe-monotone,probe-sigseal,probe-count-account,probe-db-index
 
+      # [0.59.3] 这三支以前只在工程机上跑：verify.mjs 被注释成「要宿主契约」，
+      # 实际它自己在 registerHooks 里 stub 了 dsh-llm，真正缺的是干净 checkout 里
+      # 没有 node_modules 时的裸说明符解析（已在 verify.mjs 里补上 vendor/自引用两条落点）；
+      # skeleton --check 则是被 CRLF 骗了（体积按 statSync 算，Linux 上必然小 0.5 KB）。
+      # 两支都修成「不需要装、不需要宿主」，于是三平台都跑得起，也就没有理由再放在 CI 外面。
+      - name: 宿主侧装配契约（不装依赖、不连宿主）
+        shell: bash
+        run: node verify.mjs
+
+      - name: 骨架文档与源码同步
+        shell: bash
+        run: node tools/skeleton.mjs --check
+
+      - name: 客户端产物没被手改（lib/client.js 与两个 vendor 源一致）
+        shell: bash
+        run: node tools/check-client-bundle.mjs
+
       - name: 单文件二进制（mac 上要先 codesign --remove-signature，见 docs/INTERNAL.md 9.289）
         if: runner.os != 'macOS'
         shell: bash
@@ -98,6 +115,40 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: logs-${{ matrix.os }}-node${{ matrix.node }}
+          path: |
+            **/*.log
+            tools/baselines.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # [0.59.3] 全量判据只在一台 Linux runner 上跑一份：Windows/macOS 的矩阵跑的是同一批
+  # 代码，重复跑全量既不出新信息，又把三倍的时间烧掉。PR 上不跑（作者自己的机器上有
+  # `node tools/check-all.mjs`，PR 要的是快），push 到 main 与手动触发跑，红了就是红了。
+  #
+  # 为什么敢把「本机才跑得动的那批」放进 CI：0.59.2 之前这里写着「verify.mjs 要宿主」，
+  # 那句话是错的——它 stub 了 dsh-llm，缺的只是裸说明符解析；骨架检查缺的只是行尾归一。
+  # 两处补完之后，147 支里没有一支真的需要宿主或安装。
+  deep:
+    name: ubuntu / 全量判据
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    if: github.event_name != 'pull_request'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: 全量（147 支探针 + 账本核对 + 重跑纪律）
+        shell: bash
+        run: node tools/check-all.mjs
+
+      - name: 失败时把日志带走
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-deep
           path: |
             **/*.log
             tools/baselines.json

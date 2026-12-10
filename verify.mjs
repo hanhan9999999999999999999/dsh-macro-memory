@@ -73,9 +73,30 @@ export default { createUserMessage, boundContextSummary }
   'utf8',
 )
 
+// [0.59.3] 裸说明符在「没有 node_modules 的干净 checkout」里的两条落点：
+// ① vendor 下的完整包（仓库自己就是它的唯一来源）；② 本包 exports 里的自引用。
+const PKG = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
+const VENDOR_ALIAS = {
+  '@deepseek-ai/schemastery': join(root, 'vendor', 'schemastery', 'lib', 'index.mjs'),
+}
+const selfExport = (specifier) => {
+  if (specifier === PKG.name) return PKG.main ?? ''
+  if (!specifier.startsWith(PKG.name + '/')) return ''
+  const hit = PKG.exports?.['./' + specifier.slice(PKG.name.length + 1)]
+  return typeof hit === 'string' ? hit : ''
+}
+
 registerHooks({
   resolve(specifier, context, nextResolve) {
     if (specifier === '@deepseek-ai/dsh-llm') return { url: pathToFileURL(stubFile).href, shortCircuit: true }
+    // [0.59.3] 干净 checkout（CI runner / 解压出来的 zip）里没有 node_modules：
+    // vendor 目录虽然是完整的包源码，但 Node 不认「目录里有个同名 package.json」，
+    // 裸说明符照样 ERR_MODULE_NOT_FOUND。这里按「仓库里本来就有的实体」就地解析，
+    // 让这一支不依赖宿主、不依赖安装，任何一台机器上 `node verify.mjs` 都能跑。
+    const alias = VENDOR_ALIAS[specifier]
+    if (alias) return { url: pathToFileURL(alias).href, shortCircuit: true }
+    const own = selfExport(specifier)
+    if (own) return { url: pathToFileURL(join(root, own)).href, shortCircuit: true }
     return nextResolve(specifier, context)
   },
 })

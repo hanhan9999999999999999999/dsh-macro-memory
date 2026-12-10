@@ -20470,3 +20470,20 @@ Task 15 的全量回归还要求 `check-all` 的 STEPS 同时登记这三支；`
 
 **六、判据与反向验证。** `probe-snapshot` 34→36（S28：两个中文工作区必须拿到不同目录；S28b：甲按 `keep=1` 轮转后乙那份必须还在，比对的是文件名而不是份数——用份数判断在旧代码下会假绿，因为两边读的是同一个目录）；`probe-slots` 25→29（S11/S11b：改正文后槽位按新正文重算、`memory_read` 印的是新的；S12/S12b：改到切不出来时槽位行消失）。六条新断言都做了反向验证：`git stash push -- lib/macro` 后 S28、S28b、S11、S11b、S12、S12b 全红，`git stash pop` 后全绿。`verify.mjs` 的 FD 那条从「回执六条」改成「回执七条」（`slotsLine` 进同一句 `return [...]`），`verify` ALL PASS、`skeleton --check` 同步、`bump-version --check` 七处一致（0.59.2）。
 
+
+## 0.59.3 · 把 CI 那条 P1 结账：三支判据修成可移植，然后真的搬进 CI（2026-12-10）
+
+**一、来路。** 审查翻出的三条 P1 里，前两条（跨工作区删快照、改正文槽位不动）在 0.59.2 修掉了；第三条是流程缺陷——143 支探针 CI 只点 15 支，`verify.mjs` 与 `skeleton --check` 结构性不在 CI。当时写的是「这条单独处置」。这一版就是那一轮。
+
+**二、为什么它们以前没进 CI。** 注释里给的答案是「verify 要宿主契约、骨架检查是本机的事」。两句都不是原因：`verify.mjs` 早就自己 stub 了 `@deepseek-ai/dsh-llm`，`skeleton` 是纯文件扫描。真正拦住它们的是两个可移植性缺陷：
+
+1. **`skeleton --check` 只在 Windows 上绿。** 体积用 `statSync(p).size`，而 `.gitattributes` 是 `eol=lf`、本机 `core.autocrlf=true`：工作树里换行是 CRLF，Linux runner 检出的是 LF。同一个提交，Windows 算出来的数字比干净检出大 0.5 KB 上下——`--check` 在工程机全绿、在任何一台 CI 上必红。这恰好违反生成器自己写在头部的第 2 条约束（「同一版本在两棵树里生成结果必须逐字相同」）。
+2. **`verify.mjs` 在干净 checkout 里起不来。** 报 `Cannot find package '@deepseek-ai/schemastery'`。缺两条落点：`vendor/schemastery` 是完整包（有同名 `package.json`），但 Node 不认「目录里有 package.json」；`macro-memory/core|mcp|ui` 是 `exports` 自引用，而包名是 `dsh-macro-memory`，自引用本身解析不到。
+
+**三、处方。** `tools/skeleton.mjs` 的 `size()` 改成读字节、减掉每个 CRLF 的 `\r`——按「行尾归一后的字节数」算，两棵树算同一串字节。`verify.mjs` 的 `registerHooks` 补两条解析：vendor 别名表（`@deepseek-ai/schemastery` → `vendor/schemastery/lib/index.mjs`）与 `exports` 自引用（照 `package.json` 的 `exports` 表还原）。两处只加解析，不改被测行为。
+
+**四、CI 真的开始跑。** 三平台矩阵新增 `node verify.mjs`、`node tools/skeleton.mjs --check`、`node tools/check-client-bundle.mjs`；新增 `deep` job（ubuntu、push 到 main 与手动触发，PR 不跑）跑全量 `check-all`。`probe-ci` 补 C20/C20b：这三行与那份全量必须逐条出现在 `ci.yml`，删掉一条必须被点名——判据不许恒绿。
+
+**五、判据（照 CI 的处境验，不是照工程机验）。** 用 `git archive HEAD` 解出 1,032 个文件、无 `node_modules`、全 LF 的干净副本，在里面实测：`verify.mjs` ALL PASS、`skeleton --check` 同步、`check-client-bundle` ALL PASS。修复前在同一个副本里，前两支分别是 `ERR_MODULE_NOT_FOUND` 与「SKELETON.md 与源码不同步」。`probe-ci` 20→22、全量 `check-all` 147/147、断言 6,967→6,969。
+
+**六、诚实缺口。** `deep` job 是本轮新加的，第一次真实运行记录在 push 之后才有——静态判据只能证「文件里该有的都在」，证不了「Linux 上真跑得过」。红了就修，不把红解释成「环境差异」。

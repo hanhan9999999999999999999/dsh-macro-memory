@@ -3,7 +3,7 @@
 > 本文件由 `node tools/skeleton.mjs` 从源码扫描生成，**不要手改**。
 > 校验：`node tools/skeleton.mjs --check`（代码与文档不同步时 exit 1）。
 
-- 包名 / 版本：`dsh-macro-memory` @ `0.59.2`
+- 包名 / 版本：`dsh-macro-memory` @ `0.59.3`
 - 入口：`lib/index.js`
 - 规模：lib 82 个 JS 文件 · vendor 52 个 · docs 41 份 · 探针 143 支
 
@@ -20,15 +20,15 @@
 
 | 目录 | 文件数 | 体量 |
 | --- | --- | --- |
-| `lib` | 2 | 284.6 KB |
-| `lib/core` | 15 | 130.0 KB |
+| `lib` | 2 | 284.5 KB |
+| `lib/core` | 15 | 129.5 KB |
 | `lib/dense` | 1 | 5.5 KB |
 | `lib/macro` | 56 | 916.4 KB |
 | `lib/mcp` | 2 | 13.1 KB |
 | `lib/rerank` | 4 | 49.5 KB |
 | `lib/ui` | 2 | 26.4 KB |
 | `vendor/cosmokit` | 1 | 16.8 KB |
-| `vendor/dsh-memory-nebula` | 47 | 1257.0 KB |
+| `vendor/dsh-memory-nebula` | 47 | 1247.6 KB |
 | `vendor/meow-memory` | 2 | 1144.6 KB |
 | `vendor/schemastery` | 2 | 45.9 KB |
 
@@ -36,13 +36,13 @@
 
 | 文件 | KB | 导出 |
 | --- | --- | --- |
-| `lib/client.js` | 236.2 | — |
+| `lib/client.js` | 236.1 | — |
 | `lib/core/agents-file.js` | 3.7 | `DEFAULT_TARGETS:15` `resolveTargets:18` `applyBlock:52` `removeBlock:75` `inspectBlock:90` |
 | `lib/core/breadcrumb.js` | 6.6 | `BREADCRUMB_REL:25` `BREADCRUMB_CAP:26` `HEARTBEAT_MS:27` `breadcrumbFile:36` `makeBreadcrumbs:55` |
 | `lib/core/client.js` | 12.8 | `SERVE_FILE:26` `PENDING_FILE:28` `DEDUP_WINDOW:34` `serveFilePath:36` `pendingFilePath:40` `readServeInfo:45` `writeServeInfo:58` `removeServeInfo:88` `makeRequestId:100` `request:137` `discover:166` `enqueuePending:181` `readPending:191` `rewritePending:200` `pendingCount:215` `flushPending:224` `modeNote:257` `offlineText:262` `sharedCall:279` |
 | `lib/core/config.js` | 5.1 | `CONFIG_VERSION:21` `defaultConfig:24` `loadConfig:64` `mergeConfig:83` `writeConfigFile:102` `saveConfig:119` |
 | `lib/core/daemon.js` | 12.2 | `MAC_LABEL:19` `LINUX_SERVICE:20` `WIN_TASK_NAME:21` `daemonSpec:130` `installDaemon:225` `uninstallDaemon:271` `daemonStatus:317` |
-| `lib/core/engine.js` | 24.8 | `DEFAULT_TOOL_WAIT_MS:36` `CORE_NAME:39` `makeExec:48` `createMacroEngine:99` |
+| `lib/core/engine.js` | 24.3 | `DEFAULT_TOOL_WAIT_MS:36` `CORE_NAME:39` `makeExec:48` `createMacroEngine:99` |
 | `lib/core/fence.js` | 4.7 | `FENCE_BEGIN:14` `FENCE_END:15` `FENCE_VERSION:16` `detectEol:22` `renderBlock:31` `locate:44` `spliceBlock:63` `stripBlock:90` `looksEmpty:107` |
 | `lib/core/index.js` | 2.6 | — |
 | `lib/core/migrate.js` | 3.3 | `SCHEMA_VERSION:16` `readSchemaVersion:26` `stampSchema:40` `checkSchema:53` `schemaRefusalText:62` |
@@ -178,9 +178,9 @@
 
 | 文件 | KB | 说明 |
 | --- | --- | --- |
-| `lib/client.js` | 236.2 | 由 `build.mjs` 拼接生成，禁止手改 |
+| `lib/client.js` | 236.1 | 由 `build.mjs` 拼接生成，禁止手改 |
 | `vendor/dsh-memory-nebula/lib/web/app.js` | 202.5 | 星图单页应用（同源 iframe） |
-| `vendor/dsh-memory-nebula/lib/web/api.js` | 18.2 | 前端 API 封装（写操作受 snapshotNo 拦截） |
+| `vendor/dsh-memory-nebula/lib/web/api.js` | 17.7 | 前端 API 封装（写操作受 snapshotNo 拦截） |
 
 ## 8. 验证面
 
@@ -195,14 +195,14 @@
 | `docs/ARCHITECTURE.md` | 25.9 |
 | `docs/BENCH-ZH.md` | 19.8 |
 | `docs/BLUEPRINT.md` | 14.3 |
-| `docs/CHANGELOG.md` | 710.1 |
+| `docs/CHANGELOG.md` | 712.7 |
 | `docs/CLAIMS-MATRIX.md` | 8.1 |
 | `docs/CONTRIBUTING.md` | 7.1 |
 | `docs/DECISIONS.md` | 15.8 |
 | `docs/DEVELOPMENT.md` | 14.0 |
 | `docs/EVAL-CLAIMS.md` | 194.0 |
 | `docs/GLOSSARY.md` | 14.6 |
-| `docs/INTERNAL.md` | 2002.2 |
+| `docs/INTERNAL.md` | 2005.2 |
 | `docs/INTRO.md` | 9.5 |
 | `docs/MAC.md` | 12.2 |
 | `docs/NEBULA-UI-CONSTRAINTS.md` | 10.9 |

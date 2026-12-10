@@ -281,6 +281,39 @@ check(
   ghost.length === 1 ? '点名了假文件（判据不是恒绿）' : `没收住：${JSON.stringify(ghost)}`,
 )
 
+// C20 那三支「不装依赖、不连宿主」的判据必须真的在 CI 里跑，外加一份全量
+//
+// 0.59.3 的来路：这三支以前一条都不在 CI 里。理由写在注释里——「verify 要宿主契约」
+// 「骨架检查是本机的事」——两条都不成立：verify 自己 stub 了 dsh-llm，真正卡住它的是
+// 干净 checkout 里没有 node_modules 时的裸说明符；骨架检查卡住它的是 CRLF 让体积大
+// 0.5 KB。两支修成可移植之后，判据也得跟着钉住「CI 里必须出现这三行」，
+// 否则下一次重构 workflow 时它们又会悄悄消失，而没人会注意到红不红。
+const CI_REQUIRED = [
+  ['node verify.mjs', '宿主侧装配契约'],
+  ['node tools/skeleton.mjs --check', '骨架文档同步'],
+  ['node tools/check-client-bundle.mjs', '客户端产物没被手改'],
+]
+const missingInCi = (text) => {
+  const out = CI_REQUIRED.filter(([needle]) => !text.includes(needle)).map(([, label]) => label)
+  if (!/^\s*run:\s*node tools\/check-all\.mjs\s*$/m.test(text)) out.push('全量 check-all')
+  return out
+}
+const ciMissing = missingInCi(ci)
+check(
+  'C20 ci.yml 里真的跑 verify / 骨架检查 / 客户端产物检查，并有一份全量 check-all',
+  ciMissing.length === 0,
+  ciMissing.length ? `缺：${ciMissing.join(' · ')}` : `${CI_REQUIRED.length} 支逐条在位 + 全量 job`,
+)
+
+// 阴性对照：把 verify 那行改名，判据必须点名它（不许恒绿）
+const cutCi = ci.replace('node verify.mjs', 'node verify.disabled.mjs')
+const cutMissing = missingInCi(cutCi)
+check(
+  'C20b 阴性对照：删掉/改名一支必须被点名',
+  cutMissing.includes(CI_REQUIRED[0][1]) && cutMissing.length === 1,
+  cutMissing.length === 1 ? `点名了「${cutMissing[0]}」（判据不是恒绿）` : `没收住：${JSON.stringify(cutMissing)}`,
+)
+
 console.log('')
 if (fail === 0) {
   console.log(`ALL PASS  probe-ci：${pass}/${pass}`)

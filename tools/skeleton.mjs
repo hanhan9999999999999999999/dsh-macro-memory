@@ -41,7 +41,18 @@ function walk(dir, out = []) {
 }
 
 const lines = (p) => readFileSync(p, 'utf8').split(/\r?\n/)
-const size = (p) => statSync(p).size
+// [0.59.3] 体积按「行尾归一后的字节数」算，不按 statSync。
+// 上面第 2 条约束说的是「同一版本在两棵树里结果逐字相同」，但 `.gitattributes` 是
+// `eol=lf`，而 Windows 工作树里检出的是 CRLF（`core.autocrlf=true` 的老克隆 / 编辑器
+// 存回），statSync 会把每个 CRLF 多算一个字节：同一个提交在 Linux runner 上生成的
+// 数字比 Windows 工作树小 0.5 KB 上下，`--check` 于是只在 Windows 上绿——这正是它
+// 一直没进 CI 的原因。归一后两棵树算的是同一串字节。
+const size = (p) => {
+  const buf = readFileSync(p)
+  let crlf = 0
+  for (let i = 1; i < buf.length; i++) if (buf[i] === 0x0a && buf[i - 1] === 0x0d) crlf++
+  return buf.length - crlf
+}
 
 function exportsOf(p) {
   const src = readFileSync(p, 'utf8')
