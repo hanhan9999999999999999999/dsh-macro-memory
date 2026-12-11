@@ -58,7 +58,7 @@ node tools/check-all.mjs --tag=recall --jobs=8   # 全量并发：按上次耗�
 - 分类跑必须打印「跳过了哪几支」与「这不是验收：CI 与里程碑仍跑全量」，不许静默少跑。
 - 并发池 `--jobs=N` 按上次耗时降序贪心分桶，每桶一个子进程、桶内串行（探针各自的 `mkdtemp` 与随机端口互不相干），跑完报墙钟与串行基线。
 - `--jobs` 与 `--json`、`--update-baselines` 互斥（stdout 只有一份；并发记账会互相覆盖）；`--exact` 是并发池内部通道，不与人挑参数混用。
-- 这套机制自己由 `tools/probe-regress.mjs`（19 条）钉住：分区表每支都有归属、无幽灵支、别名只指真组、未知分类退 2。它上线第一次就抓到 `probe-update-guard` 只在分组表里、`STEPS` 里没有（全量一直少跑一支 121 s 的重支）。
+- 这套机制自己由 `tools/probe-regress.mjs`（20 条）钉住：分区表每支都有归属、无幽灵支、别名只指真组、未知分类退 2、并发池每桶有超时墙（R14d）。它上线第一次就抓到 `probe-update-guard` 只在分组表里、`STEPS` 里没有（全量一直少跑一支 121 s 的重支）。
 
 `--json` 把汇总写到 stdout，进度写到 stderr；脚本化时只读 stdout。
 

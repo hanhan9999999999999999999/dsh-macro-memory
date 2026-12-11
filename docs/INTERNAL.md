@@ -20705,7 +20705,7 @@ nebula / cli / docs / release` 十组，一支可属多组（`probe-delete` 既�
 `--tag=write --jobs=4` 185 s → 69 s；`--tag=nebula --jobs=4` 126 s → 60.8 s。
 瓶颈是桶内最长的那一支，所以 jobs 取 4–8 收益最好。
 
-### 三、`tools/probe-regress.mjs`（19 条）：给加速器自己上量尺
+### 三、`tools/probe-regress.mjs`（20 条）：给加速器自己上量尺
 
 R1 分区表存在且 `STEPS` 找得到 / R1b 每支都有归属（并集覆盖，少一支等于「改这块永远跑不到」）/
 R1c 没有幽灵支（组里点名了 `STEPS` 没有——拼错名字就会静默少跑）/ R2 地基五支都在 `STEPS` /
@@ -20713,7 +20713,8 @@ R3 每组非空 / R4 别名只指真组 / R5 未知分类退 2 并列出可选 /
 R7 `--exact` 不与人挑参数混用 / R8 `--jobs` 与 `--update-baselines` 互斥 / R9 `--jobs` 与 `--json`
 互斥 / R10 分类跑必须报跳过与「这不是验收」/ R11 真并发（`spawn` + `Promise.all` + 每桶 `--exact`）/
 R11b 报墙钟与串行基线 / R12 JSON 同步写 fd 1 / R13 不写死 `cwd: root` / R14 `--exact` 精确匹配 /
-R14b `--jobs` 默认 1（不写这个参数时行为与上一版完全一样）/ R14c 没回来的支当红。
+R14b `--jobs` 默认 1（不写这个参数时行为与上一版完全一样）/ R14c 没回来的支当红 /
+R14d 并发池每桶有超时墙（串行每支都有 `timeout: budget`，并发少了这道墙，一支卡死就把整条命令永久挂住）。
 
 **上线第一次跑就抓到一件旧账**：`probe-update-guard.mjs`（121 s / 14 条，`write` 组）
 只在 `GROUPS` 里被点名，`STEPS` 里没有 → 全量一直只跑 149 支，`--tag=write` 会把
