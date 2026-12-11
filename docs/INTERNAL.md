@@ -20625,3 +20625,40 @@ JSON 通了之后，剩下一层：干净 checkout 里 8 支探针红在同一�
 
 两处改：`tools/gen-formula.mjs` 增加 `--from-release`——直接读 Release 资产的 `digest` 当 sha256（GitHub API 里它就是文件字节的 sha256，与下载 500 MB 再算逐字节等价），读不到 Release 就退 2，绝不填猜的值；`docs/RELEASE.md` 把「发版后 `--apply --from-release` 再提交 formula」写成固定步骤。这条错还有一个教训：**加进 CHANGELOG 0.59.3 里程碑的文字会进 Release 正文**，而正文与里程碑是逐字比对的——发布之后再往这一版里补段落，就等于把 Release 正文改成「与 CHANGELOG 不一致」。所以这类「发布流程本身」的账写在本页，不写进已发版的那一节。
 
+
+
+## 0.59.10 之后（未发版）· CLI 参数面静态自洽（2026-12-11）
+
+**判据。** 新增 `tools/probe-cli-surface.mjs` **4 条**（S0–S3）：源码里每个 `function cli*` 辅助都在扫描名单里（S0，否则 S1 会漏扫）；代码读到的键（`args.x` / `args['x']` / `cliNumber|cliBool(args,'x'`）全部在 `KNOWN` 里（S1，漏登记 = 用户传 `--新参数 值` 被判未知、值被吞、退 2）；`KNOWN` 每个键在剔除两张表定义后仍被引用（S2，死键收下不办事）；`HELP` 里提到的 `--x` 都认（S3，`systemd --user` 走 ALLOW_HELP_ONLY 白名单）。纯静态扫描，不 spawn 子进程。
+
+**踩到的坑。** 第一版把 `f(args, 'x')` 泛化匹配，把 `writeAgentsFiles(args, 'init')` 这类「第二个参数是命令名」的分发调用当成参数，误报 `init` / `refresh` 漏登记；收窄到 `cliNumber` / `cliBool` 后干净，S0 就是为「以后加 cliStr 忘同步」设的哨。
+
+**验收。** 单跑 **4/4**，实测 65–74 ms；红态验证：临时删掉 `KNOWN` 里的 `force` → S1 **FAIL 并点名 force**，`Copy-Item` 还原后 **ALL PASS**；`baselines` 加 `counts 4 / ms 70 / budgetMs 30000`（`tools/baselines.json` 三张表各加一条，148 条）；`check-all` 在 `probe-cli-exit` 之后接进这一支；`node tools/skeleton.mjs` 重生成，顺带补齐 `http.js` Host 闸与 `agents-file` / `trust` / `fence` 原子写造成的一批行号漂移（101 行 diff，只有尺寸与行号，无索引丢失）。改动前的 `bin/macro-memory.mjs` 临时副本在 `.audit-tmp/macro-memory.redtest.bak`。
+
+
+## 0.59.10 之后（未发版）· 文档里「可以照着敲」的引用（2026-12-11）
+
+`tools/probe-doc-refs.mjs` 补的是一个此前没人管的面：**文档里写下的命令，读者会复制粘贴**。
+
+- 只扫围栏代码块。文档里的路径有两种性质——围栏里一行 `node tools/…` 是可执行指引；「这一轮删掉了某支探针」「那条命令其实在仓根、不在 tools 目录下」是叙述与反例，那些名字本来就不该存在。全量一把抓会得到 20 处缺失，20 处都合理，真正该管的 195 处反而被淹。
+- 判据四条：R1 围栏块里的 `tools/*.mjs` 都存在；R2 裸根脚本（`node build.mjs` / `node verify.mjs`）同判；R3 引用数地板 100（正则写坏或 `docs/` 没读到会让缺口静默归零）；R4 判别力自测——把一段假围栏块喂给同一个解析函数，必须报出两条缺失。R4 是这条探针的自我担保：没有它，R1 的绿只说明扫描器没崩。
+- 现状：44 份文档 / 195 处引用全落地；往 `docs/TESTING.md` 临时塞一条不存在的引用可让它红（R1 点名那份文档与那个假名字，R3 计数涨到 196 仍过，证明两条判据独立）。
+- 接入：`tools/check-all.mjs` 排在 `probe-cli-surface` 之后（同为静态面，不起引擎，124ms）；基线 counts 4 / budgetMs 30000。
+
+## 0.59.11 · 星图面板的前后端路由对齐（2026-12-11）
+
+星图的 HTTP 路由在 `lib/host/http.js` 里是一串字面 if（`method === 'GET' && route === '/graph'`），
+面板经 `lib/web/api.js` 的方法表调 `get('/graph')`。两边各写各的，没人核对。
+
+扫出来的真问题：`lib/web/app.js` 里「挂进蓝图」第一步读蓝图列表，打的是 `/blueprint/blueprints`；
+后端只有 `/blueprints`（`:1155`，GET 回 `{blueprints, levels, workspaces}`）。前端于是 404，
+面板上这个入口第一步就断。改成 `/blueprints` 后与后端契约对上。
+
+新判据 `tools/probe-nebula-routes.mjs`（纯静态、不起服务）：R1 后端路由表能认出 ≥40 条；
+R2 前端每个调用在后端都有落点、方法也对（`del` 记作 DELETE）；R3 调用点数量地板 ≥15；
+R4 判别力自测——假路径与「路径对方法错」各一条，必须都报出来。
+探针自己先误报过两处：把页面地址 `/blueprint.html?id=` 当成 API；把 `fetch(url, { method: 'POST' })`
+一律当 GET。分别用 `.html` 过滤与解析第二参修掉。
+
+红态验过：把路径改回坏的那个 → R2 点名 `app.js GET /blueprint/blueprints`、exit 1；还原 → 4/4。
+接线后全仓 150 支 / 7,047 条。

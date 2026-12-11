@@ -24,6 +24,7 @@
 | `build.mjs` | 把两个 vendor 的 client bundle 拼成 `lib/client.js` |
 | `tools/` | 探针与构建脚本；`tools/check-all.mjs` 是全量入口 |
 | `docs/SKELETON.md` | 生成的项目骨架索引（导出、工具、路由、表、文档清单） |
+| `reports/` | 审查与加固报告，按日期命名：`AUDIT-*` 是缺陷清单（含严重度与复现），`FIX-*` 是逐条改法、验证证据与还原办法。改代码前先看当天有没有同类报告，别重复踩 |
 
 ## 3. 五条不变量
 

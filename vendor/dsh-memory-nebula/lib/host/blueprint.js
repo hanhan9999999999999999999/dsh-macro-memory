@@ -12,7 +12,7 @@
  */
 import { DatabaseSync } from 'node:sqlite'
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
-import { dirname, basename, isAbsolute, join, relative, resolve } from 'node:path'
+import { dirname, basename, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { openStore } from './store.js'
 import { nebulaHome } from './sources.js'
@@ -431,6 +431,9 @@ export function createBlueprint(input = {}) {
   const title = text(input.title, MAX_TITLE) || '未命名蓝图'
   const project = text(input.project, 80)
   const workspace = text(input.workspace, 400)
+  // [local-patch 2026-12-11 P2-3] 建草稿时先挡掉不可用的工作区，免得到发布才发现
+  // 目标在盘根或系统目录（发布时 workspaceDbPath 还会再挡一次）。
+  if (workspace) assertUsableWorkspace(workspace)
   const id = newId()
   const ts = now()
   openStore()
@@ -1342,14 +1345,45 @@ function safeDirName(value) {
 }
 
 function workspaceDbPath(workspace, dirName) {
-  const ws = String(workspace || '').trim()
-  if (!ws) throw bad('蓝图没有指定工作区：先在设置里选一个')
+  // [local-patch 2026-12-11 P2-3] workspace 来自请求体，以前只挡 dirName 跑出工作区，
+  // 工作区本身可以是盘根或系统目录。发布是要往里写 memory.db 的，目标必须先过一道。
+  const ws = assertUsableWorkspace(workspace)
   const dbPath = join(ws, safeDirName(dirName), 'memory.db')
   const rel = relative(ws, dbPath)
   if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
     throw bad('记忆目录名不合法：解析后跑出了工作区', 400)
   }
   return dbPath
+}
+
+/** Windows 系统目录（含其子目录）：绝不允许当记忆库落点。 */
+const SYSTEM_DIR_ENV = ['SystemRoot', 'windir', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramData']
+
+function systemDirBlocked(abs) {
+  if (process.platform !== 'win32') return false
+  const low = abs.toLowerCase()
+  for (const key of SYSTEM_DIR_ENV) {
+    const raw = process.env[key]
+    if (!raw) continue
+    const root = resolve(raw).toLowerCase().replace(/[\\/]+$/, '')
+    if (!root) continue
+    if (low === root || low.startsWith(root + sep)) return true
+  }
+  return false
+}
+
+/**
+ * 校验「蓝图要写入哪个工作区」。返回解析后的绝对路径：
+ * - 空 → 报错（原行为）
+ * - 盘根 / Windows 系统目录 → 报错；其余保持原样放行，不改变正常用法
+ */
+function assertUsableWorkspace(workspace) {
+  const raw = String(workspace || '').trim()
+  if (!raw) throw bad('蓝图没有指定工作区：先在设置里选一个')
+  const abs = resolve(raw)
+  if (abs === parse(abs).root) throw bad('记忆库不能直接放在盘根：请选一个具体工作区', 400)
+  if (systemDirBlocked(abs)) throw bad(`记忆库不能放在系统目录：${abs}`, 400)
+  return abs
 }
 
 function memoryDbPath(bpRow, dirName) {

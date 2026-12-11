@@ -18,7 +18,7 @@
  * 冷却的意义：一条高价值邻居不该每个新会话都占一次预算。默认 7 天内不再主动推同一条，
  * 除非它被显式检索（那是用户/模型自己要点，不冷却）。
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync, statSync, readdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync, statSync, readdirSync, renameSync, unlinkSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { nebulaHome } from './adapters/util.js'
 
@@ -50,13 +50,31 @@ function readJson(file) {
   }
 }
 
+// [local-patch 2026-12-11] 原实现直接 writeFileSync 到目标文件：进程在写入中途被杀、或磁盘满，
+// 文件会被截断成半截 JSON，而 readJson 把它 catch 成 null —— 本会话的「已见」与跨会话冷却
+// 就整份归零（表现为同一批邻居重复注入、冷却失效），且没有任何报错。改成先写 .tmp 再 rename：
+// 要么是旧的完整文件，要么是新的完整文件，不存在半截状态。
 function writeJson(file, value) {
+  const body = JSON.stringify(value)
+  const tmp = `${file}.${process.pid}.tmp`
   try {
     mkdirSync(dirname(file), { recursive: true })
-    writeFileSync(file, JSON.stringify(value), 'utf8')
+    writeFileSync(tmp, body, 'utf8')
+    renameSync(tmp, file)
     return true
   } catch {
-    return false
+    try {
+      if (existsSync(tmp)) unlinkSync(tmp)
+    } catch {
+      /* 清理失败不影响下面兜底 */
+    }
+    // 兜底：rename 失败（跨盘、权限、目标被占）时退回直接写，至少别把这次的账丢了
+    try {
+      writeFileSync(file, body, 'utf8')
+      return true
+    } catch {
+      return false
+    }
   }
 }
 

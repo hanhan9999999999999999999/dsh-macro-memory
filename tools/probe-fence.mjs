@@ -12,6 +12,7 @@
  *   4. CRLF 仓库里塞进 LF 块，git diff 整文件翻红。
  */
 import { spliceBlock, stripBlock, locate, looksEmpty, detectEol } from '../lib/core/fence.js'
+import { applyBlock, removeBlock } from '../lib/core/agents-file.js'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -122,6 +123,40 @@ for (const [name, src] of [
   const help = r.stdout ?? ''
   check('F10 --help 里有 refresh / uninstall / --file（发现不了的功能等于不存在）',
     r.status === 0 && help.includes('refresh') && help.includes('uninstall') && help.includes('--file'))
+}
+
+// ── F11 用户手删块前空行：不许把正文末尾的换行一起切走（P3-3） ──
+{
+  const src = 'USER TEXT\n'
+  const a = spliceBlock(src, L0)                                   // USER TEXT\n + \n + 块 + \n
+  const broken = a.text.replace('USER TEXT\n\n', 'USER TEXT\n')    // 用户手工删掉块前空行
+  const s = stripBlock(broken)
+  check('F11 块前空行被手删：摘完保留用户末尾换行，不吃正文',
+    s.text === src && s.removed, `sep=${a.sep} 实际=${JSON.stringify(s.text)}`)
+}
+
+// ── F12 落盘是原子的：不留 .tmp，BOM 保留，摘完逐字节回到原文（2026-12-11 加固） ──
+// 反例：writeFileSync 直接写目标文件，进程在写入中途被杀 → 用户 AGENTS.md 被截断。
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fence-atomic-'))
+  const p = path.join(dir, 'AGENTS.md')
+  const user = '\uFEFF# 用户的规矩\n\n- 不许动我的文件\n'
+  fs.writeFileSync(p, user, 'utf8')
+
+  const a = applyBlock(p, L0)
+  const onDisk = fs.readFileSync(p, 'utf8')
+  const expect = spliceBlock(user, L0).text
+  const leftovers = fs.readdirSync(dir).filter((n) => n.endsWith('.tmp'))
+  check('F12a 注入后磁盘内容与 spliceBlock 逐字节一致（含 BOM）',
+    onDisk === expect && onDisk.startsWith('\uFEFF'), `action=${a.action}`)
+  check('F12b 注入后没有 .tmp 残留', leftovers.length === 0, JSON.stringify(leftovers))
+
+  const r = removeBlock(p)
+  const back = fs.readFileSync(p, 'utf8')
+  const left2 = fs.readdirSync(dir).filter((n) => n.endsWith('.tmp'))
+  check('F12c 摘块后逐字节回到原文', back === user && r.status === 'removed', `status=${r.status}`)
+  check('F12d 摘块后没有 .tmp 残留', left2.length === 0, JSON.stringify(left2))
+  fs.rmSync(dir, { recursive: true, force: true })
 }
 
 console.log(`\n${pass} PASS / ${fail} FAIL`)

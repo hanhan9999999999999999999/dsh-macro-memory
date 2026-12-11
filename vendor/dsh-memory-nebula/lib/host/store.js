@@ -226,6 +226,13 @@ export function listLinks() {
   }))
 }
 
+// [local-patch 2026-12-11 P3-6] link/mute 的 note 直接来自 HTTP body，原来不限长：
+// 一条几 MB 的 note 会同时进 links/mutes 与 events 三张表。策展备注用不着那么长，统一截到 2000 字。
+const NOTE_MAX = 2000
+function noteText(note) {
+  return String(note ?? '').slice(0, NOTE_MAX)
+}
+
 /**
  * 建立（或更新）一条人工策展边。
  * @param {string} a
@@ -236,12 +243,13 @@ export function addLink(a, b, note = '') {
   const [x, y] = a < b ? [a, b] : [b, a]
   const d = openStore()
   const now = Date.now()
+  const text = noteText(note)
   d.prepare(
     `INSERT INTO links (id, a, b, note, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET note = excluded.note, updated_at = excluded.updated_at`,
-  ).run(x + '\u0000' + y, x, y, String(note || ''), now, now)
-  logEvent('link.add', { a: x, b: y, note })
-  return { a: x, b: y, note }
+  ).run(x + '\u0000' + y, x, y, text, now, now)
+  logEvent('link.add', { a: x, b: y, note: text })
+  return { a: x, b: y, note: text }
 }
 
 /**
@@ -282,11 +290,12 @@ export function listMutes() {
 export function addMute(a, b, note = '') {
   const [x, y] = a < b ? [a, b] : [b, a]
   const d = openStore()
+  const text = noteText(note)
   d.prepare(
     'INSERT INTO mutes (id, a, b, note, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET note = excluded.note',
-  ).run(x + '\u0000' + y, x, y, String(note || ''), Date.now())
-  logEvent('mute.add', { a: x, b: y, note })
-  return { a: x, b: y, note }
+  ).run(x + '\u0000' + y, x, y, text, Date.now())
+  logEvent('mute.add', { a: x, b: y, note: text })
+  return { a: x, b: y, note: text }
 }
 
 /**

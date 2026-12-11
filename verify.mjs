@@ -198,7 +198,7 @@ function makeHostCtx() {
   const schemaSizes = [...h.tools.values()]
     .map((d) => JSON.stringify(d.parameters ?? {}).length)
     .reduce((a, b) => a + b, 0)
-  check('成本: 8 个工具 schema 合计 < 16000 B', schemaSizes < 16000, `${schemaSizes} B`)
+  check('成本: 9 个工具 schema 合计 < 16000 B', schemaSizes < 16000, `${schemaSizes} B`)
 }
 
 {

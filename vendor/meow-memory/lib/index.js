@@ -69,21 +69,71 @@ function homeDirPresets() {
     "plugin-root": join(pluginRootDir(), "storage")
   };
 }
+/** [local-patch 2026-12-11 P1-2] 最近一次 resolveHomeDir 被拒的原因，供诊断与提示使用。 */
+var homeDirRejectReason = "";
+/**
+ * [local-patch 2026-12-11 P1-2] 系统目录拦截。
+ * switchHomeDir 会 mkdirSync + rename/cpSync 整个记忆家目录；原先 resolveHomeDir 只拒绝
+ * 盘根与 homedir() 本身，其余绝对路径原样接受，一次误调用（memory_admin home target）
+ * 就能把家目录搬进 Windows / Program Files / ProgramData。这里把系统敏感前缀挡在门外。
+ */
+function systemDirBlocked(r) {
+  if (process.platform !== "win32") return false;
+  const roots = [
+    process.env.SystemRoot,
+    process.env.ProgramFiles,
+    process.env["ProgramFiles(x86)"],
+    process.env.ProgramData,
+  ]
+    .filter((one) => typeof one === "string" && one.trim() !== "")
+    .map((one) => resolve(one).replace(/[\\/]+$/, "").toLowerCase());
+  const low = r.toLowerCase();
+  return roots.some((root) => low === root || low.startsWith(root + "\\"));
+}
 function resolveHomeDir(value) {
+  homeDirRejectReason = "";
   if (typeof value !== "string") return fallbackHomeDir();
   const v = value.trim();
   if (v === "" || v === "default") return fallbackHomeDir();
   if (v === "dsh-storage" || v === "plugin-root") return homeDirPresets()[v];
-  if (!isAbsolute(v)) return fallbackHomeDir();
+  if (!isAbsolute(v)) {
+    homeDirRejectReason = "不是绝对路径";
+    return fallbackHomeDir();
+  }
   const r = resolve(v);
-  if (r === dirname(r)) return fallbackHomeDir();
-  if (r === resolve(homedir())) return fallbackHomeDir();
+  if (r === dirname(r)) {
+    homeDirRejectReason = "不能是盘符根目录";
+    return fallbackHomeDir();
+  }
+  if (r === resolve(homedir())) {
+    homeDirRejectReason = "不能是用户主目录本身";
+    return fallbackHomeDir();
+  }
+  if (systemDirBlocked(r)) {
+    homeDirRejectReason = "不能是 Windows / Program Files / ProgramData 等系统目录";
+    try {
+      process.emitWarning(`meow-memory: 家目录不能指向系统目录 ${r}，已保持当前目录`);
+    } catch {
+    }
+    return fallbackHomeDir();
+  }
   return r;
 }
-function countFiles(dir) {
+// [local-patch 2026-12-11 P3-13] 递归原来无界：家目录误指到大目录（node_modules、C:\Users）时
+// switchHomeDir 会在这里长时间阻塞，而这个数只用于「迁移了多少文件」的展示。
+// 加深度上限 8 层、总数上限 20 万；到顶就提前返回，宁可少报也不卡死。
+function countFiles(dir, depth = 0, budget = 200000) {
+  if (depth > 8 || budget <= 0) return 0;
   let n = 0;
-  for (const e of readdirSync(dir, { withFileTypes: true })) {
-    if (e.isDirectory()) n += countFiles(join(dir, e.name));
+  let entries;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  for (const e of entries) {
+    if (budget <= 0) break;
+    if (e.isDirectory()) n += countFiles(join(dir, e.name), depth + 1, budget - n);
     else n++;
   }
   return n;
@@ -658,11 +708,25 @@ var MemoryDb = class {
         this.db.exec(`ALTER TABLE ${level} ADD COLUMN doc_title TEXT`);
       }
       const legacy = this.p(`SELECT id FROM ${level}`).all();
+      const renames = [];
       for (const { id } of legacy) {
         if (/^[0-9a-z]{9}-/.test(id)) continue;
-        const created = this.p(`SELECT created_at FROM ${level} WHERE id = ?`).get(id).created_at;
-        this.p(`UPDATE ${level} SET id = ? WHERE id = ?`).run(newId(created), id);
+        const row = this.p(`SELECT created_at FROM ${level} WHERE id = ?`).get(id);
+        if (row) renames.push([id, newId(row.created_at)]);
       }
+      if (renames.length === 0) continue;
+      // [local-patch 2026-12-11 P2-5] 老 id 改名原来逐行执行、没有事务，而且只改 level 表，
+      // memory_validity / memory_revisions 里指向旧 id 的行留在原地 —— 版本账和留底从此对不上。
+      // 现在整批包一个事务，并把两张引用表一起搬；两表可能还没建（老库），先探一次再搬。
+      const hasValidity = !!this.p("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'memory_validity'").get();
+      const hasRevisions = !!this.p("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'memory_revisions'").get();
+      this.tx(() => {
+        for (const [oldId, nextId] of renames) {
+          this.p(`UPDATE ${level} SET id = ? WHERE id = ?`).run(nextId, oldId);
+          if (hasValidity) this.p("UPDATE memory_validity SET memory_id = ? WHERE memory_id = ?").run(nextId, oldId);
+          if (hasRevisions) this.p("UPDATE memory_revisions SET memory_id = ? WHERE memory_id = ?").run(nextId, oldId);
+        }
+      });
     }
     const wCols = new Set(
       this.p("PRAGMA table_info(windows)").all().map((c) => c.name)
@@ -780,8 +844,11 @@ var MemoryDb = class {
     // 注意 p() 返回的是 {run,get,all} 包装对象，不是执行结果 —— 必须显式 .run()。
     // 少了这个 .run() 会「prepare 了但没执行」，isTransaction 仍是 false：
     // 既不回滚也不提速，而所有判据看起来都像「事务生效了但没用」，极难查。
-    if (depth === 1) this.p("BEGIN IMMEDIATE").run();
+    // [local-patch 2026-12-11 P1-1] BEGIN 必须放在 try 内：原先它在 try 之外，BEGIN 抛错时
+    // __txDepth 停在 1 且没有分支归零，之后所有 tx() 都走内层分支（不 BEGIN / 不 COMMIT /
+    // 出错也不 ROLLBACK），静默退化成逐条自动提交，只有下一次 p() 重连才自愈。
     try {
+      if (depth === 1) this.p("BEGIN IMMEDIATE").run();
       const out = fn();
       this.__txDepth -= 1;
       if (this.__txDepth === 0) this.p("COMMIT").run();
@@ -802,8 +869,11 @@ var MemoryDb = class {
   findById(id) {
     const prefix = id.length < 36;
     for (const level of LEVELS) {
-      const sql = prefix ? `SELECT * FROM ${level} WHERE id LIKE ?` : `SELECT * FROM ${level} WHERE id = ?`;
-      const r = this.p(sql).get(prefix ? `${id}%` : id);
+      // [local-patch 2026-12-11 P3-1] 前缀匹配原来用 `id LIKE '<id>%'`：入参里的 `%` / `_` 会被当成通配符，
+      // 传一个 `%` 就能命中整层。改按长度截断比较，语义就是纯前缀，也不需要 ESCAPE。
+      const r = prefix
+        ? this.p(`SELECT * FROM ${level} WHERE substr(id, 1, ?) = ?`).get(id.length, id)
+        : this.p(`SELECT * FROM ${level} WHERE id = ?`).get(id);
       if (r) return { row: this.fromRow(level, r), level };
     }
     return void 0;
@@ -815,8 +885,9 @@ var MemoryDb = class {
     const prefix = id.length < 36;
     const out = [];
     for (const level of LEVELS) {
-      const sql = prefix ? `SELECT * FROM ${level} WHERE id LIKE ?` : `SELECT * FROM ${level} WHERE id = ?`;
-      const rows = this.p(sql).all(prefix ? `${id}%` : id);
+      const rows = prefix
+        ? this.p(`SELECT * FROM ${level} WHERE substr(id, 1, ?) = ?`).all(id.length, id)
+        : this.p(`SELECT * FROM ${level} WHERE id = ?`).all(id);
       for (const r of rows) out.push({ row: this.fromRow(level, r), level });
     }
     return out;
@@ -847,7 +918,7 @@ var MemoryDb = class {
     push("updated_at", Date.now());
     let targetId = id;
     if (id.length < 36) {
-      const matches = this.p(`SELECT id FROM ${level} WHERE id LIKE ?`).all(`${id}%`);
+      const matches = this.p(`SELECT id FROM ${level} WHERE substr(id, 1, ?) = ?`).all(id.length, id);
       if (matches.length > 1) {
         console.warn(`[meow-memory] update \u62D2\u7EDD\u6B67\u4E49\u77ED id\uFF1A${level} \u524D\u7F00 "${id}" \u547D\u4E2D ${matches.length} \u884C\uFF0C\u8BF7\u7528\u5B8C\u6574 id`);
         return false;
@@ -1434,10 +1505,16 @@ function backupMemoryDb(workspace, dir = ".dsh-meow") {
     if (existsSync4(walPath)) dataMtime = Math.max(dataMtime, statSync(walPath).mtimeMs);
     if (existsSync4(bakPath) && statSync(bakPath).mtimeMs >= dataMtime) return false;
     const tmp = `${bakPath}.tmp`;
+    // [local-patch 2026-12-11 P2-1] VACUUM INTO 要求目标文件不存在；上一次失败留下的
+    // .tmp 残留会让之后每次备份都在同一处静默失败，所以先清掉再试。
+    try { unlinkSync(tmp); } catch { /* 不存在或删不掉：交给 vacuumInto 报错 */ }
     getDb(workspace, dir).vacuumInto(tmp);
     renameSync3(tmp, bakPath);
     return true;
-  } catch {
+  } catch (err) {
+    // [local-patch 2026-12-11 P2-1] 备份失败原来完全无声，只返回 false，
+    // 调用方因此看不出「备份连续几天没成功」。留一条可被日志抓到的警告。
+    try { process.emitWarning(`meow-memory: backup failed for ${dir}: ${err && err.message || err}`); } catch { /* 警告发不出去也不影响主流程 */ }
     return false;
   }
 }
@@ -8256,7 +8333,7 @@ function readSeenFile(workspace, sessionId, dir) {
 function writeSeenFile(workspace, sessionId, seen, dir) {
   const file = sessionsFile(workspace, sessionId, dir);
   mkdirSync5(dirname5(file), { recursive: true });
-  writeFileSync4(file, JSON.stringify({
+  const body = JSON.stringify({
     injected: seen.injected,
     searched: seen.searched,
     accessed: seen.accessed,
@@ -8269,7 +8346,18 @@ function writeSeenFile(workspace, sessionId, seen, dir) {
     lastTopScore: seen.lastTopScore,
     injectRound: seen.injectRound ?? 0,
     injectSeenAt: seen.injectSeenAt ?? {}
-  }), "utf8");
+  });
+  // [local-patch 2026-12-11 P2-2] 原来直接截断写：进程崩在写到一半，文件里是坏 JSON，
+  // readSeenFile 会把整份状态退回默认值（等于忘掉「注入过哪些」）。改成 tmp + rename 原子替换。
+  // 极端情况下 rename 失败（目标被别的进程占用），退回原来的直接写，不比如前更差。
+  const tmp = `${file}.${process.pid}.tmp`;
+  try {
+    writeFileSync4(tmp, body, "utf8");
+    renameSync3(tmp, file);
+  } catch {
+    try { unlinkSync(tmp); } catch { /* 清不掉就留着，下次写入会覆盖 */ }
+    writeFileSync4(file, body, "utf8");
+  }
 }
 function readInjected(workspace, sessionId, dir = ".dsh-meow") {
   return readSeenFile(workspace, sessionId, dir).injected;
@@ -10648,7 +10736,7 @@ function uniqueShortId(db, level, id, min = 8) {
   if (full.length <= min) return full;
   for (let n = min; n < full.length; n++) {
     const p = full.slice(0, n);
-    const hits = db.p(`SELECT id FROM ${level} WHERE id LIKE ?`).all(`${p}%`);
+    const hits = db.p(`SELECT id FROM ${level} WHERE substr(id, 1, ?) = ?`).all(p.length, p);
     if (hits.length <= 1) return p;
   }
   return full;
@@ -11061,18 +11149,23 @@ function saveValidityChange(db, prior, next, now = Date.now()) {
   const want = String(prior.id ?? "").trim();
   if (want === "") return false;
   ensureValidityTable(db);
-  const existing = db.p(`SELECT id FROM ${VALIDITY_TABLE} WHERE memory_id = ? LIMIT 1`).get(want);
-  if (!existing) {
-    const from = Math.min(Number(prior.created_at) || now, now);
+  // [local-patch 2026-12-11 P1-3] 三条语句必须在同一个事务里：原先 update() 的正文 UPDATE
+  // 与这里各自自动提交，中途失败会留下「旧版 valid_until 已闭合、新版行没插进去」的版本区间
+  // 断裂，validityAt() 在改动时刻返回 null，as_of 永远读不到那一版且不可自愈。
+  db.tx(() => {
+    const existing = db.p(`SELECT id FROM ${VALIDITY_TABLE} WHERE memory_id = ? LIMIT 1`).get(want);
+    if (!existing) {
+      const from = Math.min(Number(prior.created_at) || now, now);
+      db.p(
+        `INSERT INTO ${VALIDITY_TABLE} (memory_id, level, valid_from, valid_until, doc, reason, saved_at) VALUES (?,?,?,?,?,?,?)`,
+      ).run(want, String(prior.level ?? ""), from, now, validityDocOf(prior), "baseline", now);
+    } else {
+      db.p(`UPDATE ${VALIDITY_TABLE} SET valid_until = ? WHERE memory_id = ? AND valid_until IS NULL`).run(now, want);
+    }
     db.p(
       `INSERT INTO ${VALIDITY_TABLE} (memory_id, level, valid_from, valid_until, doc, reason, saved_at) VALUES (?,?,?,?,?,?,?)`,
-    ).run(want, String(prior.level ?? ""), from, now, validityDocOf(prior), "baseline", now);
-  } else {
-    db.p(`UPDATE ${VALIDITY_TABLE} SET valid_until = ? WHERE memory_id = ? AND valid_until IS NULL`).run(now, want);
-  }
-  db.p(
-    `INSERT INTO ${VALIDITY_TABLE} (memory_id, level, valid_from, valid_until, doc, reason, saved_at) VALUES (?,?,?,?,?,?,?)`,
-  ).run(want, String(next.level ?? prior.level ?? ""), now, null, validityDocOf(next), "update", now);
+    ).run(want, String(next.level ?? prior.level ?? ""), now, null, validityDocOf(next), "update", now);
+  });
   return true;
 }
 
@@ -13906,7 +13999,18 @@ function advanceDream(agent, dir = ".dsh-meow", onDreamState, rulesReviewDays = 
     return;
   }
   const storedPlan = db.getDreamMeta(`dreamplan:${sessionId}`);
-  const rounds = storedPlan !== void 0 ? JSON.parse(storedPlan) : collectDreamRounds(db, sessionId, ws, dir, rulesReviewDays);
+  let rounds;
+  if (storedPlan !== void 0) {
+    try {
+      rounds = JSON.parse(storedPlan);
+    } catch {
+      // [local-patch 2026-12-11 P3-2] 计划快照是 JSON 文本，写坏（手工改库、磁盘截断）时原来会让
+      // advanceDream 整轮抛错、心跳就此停摆。解析失败就按现有记忆重算，下一次 setDreamMeta 覆盖坏值。
+      rounds = collectDreamRounds(db, sessionId, ws, dir, rulesReviewDays);
+    }
+  } else {
+    rounds = collectDreamRounds(db, sessionId, ws, dir, rulesReviewDays);
+  }
   const nextIdx = lease.group_idx + 1;
   if (nextIdx < rounds.length) {
     if (db.advanceDreamLease(sessionId, lease.group_idx, DREAM_LEASE_MS)) {
@@ -16838,16 +16942,30 @@ function readJsonBody(req, maxBytes = 65536) {
     const r = req;
     const chunks = [];
     let size = 0;
+    let settled = false;
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
     r.on?.("data", (chunk) => {
+      if (settled) return;
       const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
       size += buf.length;
       if (size > maxBytes) {
-        reject(new Error("request body too large"));
+        // [local-patch 2026-12-11 P3-14] 超限只 reject 的话，慢速大 body 仍会把字节全灌进来，
+        // 一条连接能长时间占住 socket 与内存。这里立刻断链（写侧收到 RST），后续 data 直接丢。
+        fail(new Error("request body too large"));
+        try {
+          r.destroy?.();
+        } catch {}
         return;
       }
       chunks.push(buf);
     });
     r.on?.("end", () => {
+      if (settled) return;
+      settled = true;
       if (chunks.length === 0) {
         resolve2({});
         return;
@@ -16858,7 +16976,7 @@ function readJsonBody(req, maxBytes = 65536) {
         reject(e instanceof Error ? e : new Error(String(e)));
       }
     });
-    r.on?.("error", (e) => reject(e instanceof Error ? e : new Error(String(e))));
+    r.on?.("error", (e) => fail(e instanceof Error ? e : new Error(String(e))));
   });
 }
 async function resolveWorkspaceForSession(ctx, sessionId) {

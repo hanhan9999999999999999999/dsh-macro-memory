@@ -184,7 +184,7 @@ node tools/restore-live-db.mjs --source ~/.dsh/macro-memory/restore/20261125-res
 
 在一台 mac（Apple Silicon 优先）上，按顺序做完这六步，把结果贴回 CHANGELOG：
 
-1. **装**：市场装或手动放进 `~/.dsh/profiles/desktop/node_modules/dsh-macro-memory`，重启 DSH，确认进程没报错、工具列表里出现 8 个 `memory_*`。
+1. **装**：市场装或手动放进 `~/.dsh/profiles/desktop/node_modules/dsh-macro-memory`，重启 DSH，确认进程没报错、工具列表里出现 9 个 `memory_*`。
 2. **建库**：随便聊两轮让它写一条，确认 `~/.dsh/macro-memory/memory.db` 出现且 > 4 KB；`node tools/probe-platform.mjs` 应 23/23、`node tools/probe-mac.mjs` 应 27/27。
 3. **检索**：问一个刚记过的事，确认注入块里有那一条（账上 `picks=` 有它）。
 4. **常驻**：`macro-memory serve --install-agent --dry-run` 看 plist 内容（`PATH` 里应有 `/opt/homebrew/bin`），再真装；`launchctl print gui/$(id -u)/io.macro-memory.serve` 应能查到；`macro-memory share` 应显示 shared；最后 `--uninstall-agent` 卸掉。

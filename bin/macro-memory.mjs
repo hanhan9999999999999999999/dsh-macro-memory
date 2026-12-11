@@ -91,6 +91,7 @@ const HELP = `macro-memory —— 一套记忆，所有 agent
   --home-dir <目录>   全局库目录（默认跟随 meow：装了 DSH 就是 DSH 的 storages）
   --json              机器可读输出
   --no-nebula         不挂星图引擎（更快、更省内存）
+  --verbose           打印引擎诊断：哪一步慢、为什么降级
   （不认识的参数会直接报错并提示最接近的写法，不会被静默忽略；要把以 - 开头的内容当值，写在 -- 后面）
   （数字参数会校验缺值、非数字与越界：--k 1–50、--context 0–3、--importance 1–4、--port 0–65535，写错直接报错）
 
@@ -124,6 +125,7 @@ project 选项：
   --group <组>        只看一组（rules/overview/structure/decisions/quotes/ops/todo）
   --limit <条数>      每组最多几条
   --budget <字>       回执上限；0 = 全量
+  --profile           带项目画像（默认开；--no-profile 关）
   --no-profile        不带项目画像，只看原来的分组全景
 
 ambient 选项：
@@ -145,9 +147,11 @@ update / forget 选项：
   --goal <一句话>     topic 层换目标句
   --expires <提示>    换到期提示；none 清除
   --allow-shrink      允许改完比原文短三成以上（默认拦，防「改一句」变成「整段删」）
+  --rewrite           改 lesson 时允许整段替换（>120 字默认拦，防把判据一起冲掉）
 
 其他选项：
   --file <路径>       改哪个文件（默认 AGENTS.md；可给多次或逗号分隔）
+  --agents            init 时顺手把 L0 写进 AGENTS.md（宿主没装 MCP 也能看见）
   --format <格式>     export 用：jsonl（可导回）/ md（给人读），默认 jsonl
   --to <文件>         export 写到哪；不给就打屏幕（配合 > 重定向也行）
   --from <文件>       import 从哪读（也可以直接写在命令后面）
@@ -163,6 +167,8 @@ update / forget 选项：
   --uninstall-agent   serve：卸掉后台服务（只删服务定义，不碰记忆库）
   --open              ui：打开系统默认浏览器
   --agent <名字>      attach 时自报的名字（同一份库靠它区分谁写的）
+  --label <名字>      init / trust 时写进配置的 agent 标签
+  --force             snapshot now：库没变也打一份
   --version           只打版本号就退出（脚本里判断装的是哪一版）
   -h, --help          看这个
 
@@ -509,7 +515,7 @@ async function cmdInit(args) {
   out('    }')
   out('  }')
   out('')
-  out('接上之后，agent 会看到 8 个 memory_* 工具；第一次在某个工作区写入前若提示未信任，')
+  out('接上之后，agent 会看到 9 个 memory_* 工具；第一次在某个工作区写入前若提示未信任，')
   out(`跑一次：macro-memory trust "${cwd}"`)
   // 顺手把默认配置写全，免得下次 loadConfig 又是一份 patch
   if (!loaded.exists) writeConfigFile({ dir: opts.dataDir }, defaultConfig(next))

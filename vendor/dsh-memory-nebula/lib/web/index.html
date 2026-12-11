@@ -201,20 +201,8 @@
   </div>
 </div>
 </main>
-<script>
-// 三维视图脚本可能还没被宿主进程认识（宿主跑旧代码时 404）→ 回落到本机独立引擎。
-// 静态文件由服务端 no-store 发出，不需要再拼时间戳。
-(function () {
-  var s = document.createElement('script')
-  s.src = 'space3d.js'
-  s.onerror = function () {
-    var t = document.createElement('script')
-    t.src = 'http://127.0.0.1:7890/api/memory-nebula/space3d.js'
-    document.head.appendChild(t)
-  }
-  document.head.appendChild(s)
-})()
-</script>
+<!-- [local-patch 2026-12-11 P3-8] 原内联脚本已抽到 boot-space3d.js：CSP 不再需要 unsafe-inline。 -->
+<script src="boot-space3d.js"></script>
 <script src="i18n.js"></script>
 <script src="nav.js"></script>
 <script src="api.js"></script>

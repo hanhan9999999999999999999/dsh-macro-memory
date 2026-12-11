@@ -129,6 +129,25 @@ function allowWrite(req) {
   return true
 }
 
+/**
+ * [local-patch 2026-12-11 P3-5] 写接口只收 JSON 体。
+ *
+ * `text/plain` / `application/x-www-form-urlencoded` 属于「简单请求」，跨站页面
+ * 不经过预检就能把它们发到 127.0.0.1 的端口上——这是绕过 Origin 闸最省事的一条路。
+ * 前端所有写请求本来就带 `content-type: application/json`，所以这条只挡外部脚本。
+ * 没有请求体的请求（例如 DELETE /star/regions）放过，别把合法的空体也拦了。
+ */
+function hasJsonContentType(req) {
+  const hasBody =
+    Number(req.headers['content-length'] || 0) > 0 || Boolean(req.headers['transfer-encoding'])
+  if (!hasBody) return true
+  const type = String(req.headers['content-type'] || '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase()
+  return type === 'application/json' || type.endsWith('+json')
+}
+
 /** 可选的本机口令：常量时间比较，不把 token 写进日志。 */
 function sameSecret(a, b) {
   const left = Buffer.from(String(a || ''))
@@ -192,6 +211,7 @@ const STATIC = new Set([
   'blueprint-canvas.js',
   'blueprint-inspector.js',
   'blueprint-store.js',
+  'boot-space3d.js',
   'tokens.css',
   'theme.js',
   'ui.js',
@@ -350,9 +370,13 @@ async function sendJson(req, res, status, payload, headers = {}) {
 }
 
 /** 页面自身只加载同源脚本、只连本机接口；导出图走 data:/blob:。 */
+// [local-patch 2026-12-11 P3-8] script-src 去掉了 'unsafe-inline'：index.html 里那段
+// 内联引导脚本已抽到 boot-space3d.js。style-src 仍留 'unsafe-inline'——界面有 7 处
+// `style="…"` 是几何定位（启动条百分比宽度、蓝图节点坐标），改完得人工看渲染，
+// 留到有浏览器验收机会时再收。
 const CSP = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline' http://127.0.0.1:*",
+  "script-src 'self' http://127.0.0.1:*",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "connect-src 'self' http://127.0.0.1:*",
@@ -624,6 +648,15 @@ export function registerRoutes(webServer, nebula, log = () => {}, info = {}) {
   } catch (err) {
     log('发布 journal 恢复失败：' + (err?.message || err))
   }
+  // [local-patch 2026-12-11 P2-4] /unlock 是唯一在宿主围栏之前的入口：它必须先于
+  // 认证存在（否则没人能登录），所以补两道自己的闸——只接受本机页面提交，
+  // 连续猜错按指数退避，避免本地脚本无限次试。
+  let unlockFailures = 0
+  let unlockBlockedUntil = 0
+  // [local-patch 2026-12-11 P3-7] /refresh?force=1 要白烧几秒 CPU，/share 会把整库
+  // 拼成几十 MB 的 HTML。两个都只该由人点一次：同一路由在最小间隔内再打进来就 429。
+  const GAP_LIMITS = { '/refresh': 1200, '/share': 2500 }
+  const gapLastHit = new Map()
   const handler = async (req, res) => {
     const url = new URL(req.url || '/', 'http://localhost')
     const route = url.pathname.slice(PREFIX.length) || '/'
@@ -633,17 +666,40 @@ export function registerRoutes(webServer, nebula, log = () => {}, info = {}) {
     try {
       // DNS rebinding：GET 不带 Origin，但 Host 会带着攻击者的域名。
       if (!isLoopbackHost(req.headers.host)) {
-        return sendJson(req, res, 403, { error: '只接受来自本机的请求：请通过 127.0.0.1 或 localhost 打开' })
+        // [local-patch 2026-12-11 P3-12] 两种原因原来共用一句「请通过 127.0.0.1 打开」：
+        // 缺少 Host（HTTP/1.0、反代剥掉 Host）与「Host 不是回环名」是两回事，分开说才好排查。
+        const hasHost = Boolean(req.headers.host)
+        return sendJson(req, res, 403, {
+          error: hasHost
+            ? '只接受来自本机的请求：Host 不是 127.0.0.1 / localhost，请改用本机地址打开'
+            : '请求没有带 Host 头（HTTP/1.0 或反向代理剥掉了 Host）：请直连 127.0.0.1，或在反代上保留 Host',
+        })
       }
       // 口令登录：表单只能从本机页面提交；正确时种 cookie，再 302 回页面。
       // 有些浏览器对 401 页上的表单会发 `Origin: null`，所以这里不套用写接口的
       // Origin 规则——口令本身就是凭据，猜不中就没有副作用。
       if (token && method === 'POST' && route === '/unlock') {
+        // [local-patch 2026-12-11 P2-4] 口令页只能从本机页面提交：跨站表单的
+        // Origin 会是别的站点，直接拒；`null` 放行（部分浏览器在 401 页会这么发）。
+        const origin = req.headers.origin
+        if (origin && origin !== 'null' && !isLoopbackOrigin(origin)) {
+          return sendJson(req, res, 403, { error: '跨站口令提交被拒绝：只接受本机页面' })
+        }
+        const wait = unlockBlockedUntil - Date.now()
+        if (wait > 0) {
+          return sendUnlockPage(res, `尝试过于频繁，请 ${Math.ceil(wait / 1000)} 秒后再试`, 429)
+        }
         const form = await readForm(req)
         if (!form) return sendUnlockPage(res, '表单读取失败，再试一次', 400)
         if (!sameSecret(form.get('token') || '', token)) {
+          unlockFailures += 1
+          if (unlockFailures >= 5) {
+            unlockBlockedUntil = Date.now() + Math.min(60_000, 1_000 * 2 ** Math.min(unlockFailures - 5, 6))
+          }
           return sendUnlockPage(res, '口令不对，再试一次')
         }
+        unlockFailures = 0
+        unlockBlockedUntil = 0
         res.setHeader(
           'set-cookie',
           `nb_token=${encodeURIComponent(token)}; Path=${PREFIX}; HttpOnly; SameSite=Strict`,
@@ -685,6 +741,28 @@ export function registerRoutes(webServer, nebula, log = () => {}, info = {}) {
       // 写接口只接受本机页面 / 本机脚本：挡掉「任意网页向 127.0.0.1 发 POST」的 CSRF。
       if (method !== 'GET' && method !== 'HEAD' && !allowWrite(req)) {
         return sendJson(req, res, 403, { error: '跨站写入被拒绝：写接口只接受本机页面或本机脚本' })
+      }
+      // [local-patch 2026-12-11 P3-5] 简单请求（text/plain、form-urlencoded）不经预检，
+      // 光靠 Origin 闸挡不干净：写接口统一要求 JSON 体。
+      if (method !== 'GET' && method !== 'HEAD' && !hasJsonContentType(req)) {
+        return sendJson(req, res, 415, { error: '写接口只接受 application/json 请求体' })
+      }
+      // [local-patch 2026-12-11 P3-7] 贵的接口按最小间隔限速，避免连点或脚本刷。
+      const minGap = GAP_LIMITS[route]
+      if (minGap) {
+        const nowMs = Date.now()
+        const prevAt = gapLastHit.get(route) || 0
+        if (nowMs - prevAt < minGap) {
+          const wait = minGap - (nowMs - prevAt)
+          return sendJson(
+            req,
+            res,
+            429,
+            { error: '请求太频繁，请稍后再试', retryAfterMs: wait },
+            { 'retry-after': String(Math.max(1, Math.ceil(wait / 1000))) },
+          )
+        }
+        gapLastHit.set(route, nowMs)
       }
       // ---------- 静态页面 ----------
       if (method === 'GET' && (route === '/' || route === '/app' || route === '/index.html')) {

@@ -7,7 +7,7 @@
  *
  * 做法：临时 DSH_HOME + 临时工作区，按生产布局建 `.dsh-meow/memory.db`，
  * 把工作区登记进 `storages/workspace.json`，让 nebula 的 meow 适配器真的扫到它；
- * 然后只通过 macro 的 8 个工具操作，最后去问星图「现在几条记忆、几条连接」。
+ * 然后只通过 macro 的 9 个工具操作，最后去问星图「现在几条记忆、几条连接」。
  *
  * 只读断言、不碰真实 DSH_HOME，跑完删临时目录。
  */

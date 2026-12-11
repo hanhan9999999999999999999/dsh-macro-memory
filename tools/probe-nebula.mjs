@@ -184,7 +184,7 @@ check('滑杆前的名字有样式（不然四个数字看不出是什么）', /
 // ── 3b. 星图详情 → 蓝图（反向长树）────────────────────────────────────────
 // 写入口只该在真库上出现：快照与示例星系都没有后端可写，按钮露出来就是骗人。
 check('只在可写的星图上给「挂进蓝图」入口（快照 / 示例不露）', /if \(!API\.snapshot && !API\.demo\) \{[\s\S]{0,400}挂进蓝图/.test(appSrc))
-check('先读蓝图列表，再按 id 收编（memoryId 必须是当前这条）', /\/blueprint\/blueprints/.test(appSrc) && /\/blueprint\/adopt[\s\S]{0,300}memoryId: n\.id/.test(appSrc))
+check('先读蓝图列表，再按 id 收编（memoryId 必须是当前这条）', /API\.base \+ '\/blueprints'/.test(appSrc) && /\/blueprint\/adopt[\s\S]{0,300}memoryId: n\.id/.test(appSrc))
 check('收编完给一条去蓝图页的路（不是死路）', /API\.base \+ '\/blueprint\.html/.test(appSrc))
 
 // 复制蓝图：按钮在信息栏，点下去走 /blueprint/duplicate 并把地址换成副本。

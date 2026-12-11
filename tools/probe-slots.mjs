@@ -17,7 +17,7 @@
  * → S4 红；给存量补一次迁移 → S5 红；把槽位塞进 vendor 表加列 → S6 红；
  * 用 INSERT OR REPLACE 之外的非主键写法 → S7 红；`readSlots` 撞车时取第一条 → S8 红。
  *
- * 真引擎端到端：临时 DSH_HOME + 临时工作区 + 真 meow 库，只通过 macro 的 8 个工具操作。
+ * 真引擎端到端：临时 DSH_HOME + 临时工作区 + 真 meow 库，只通过 macro 的 9 个工具操作。
  */
 import { root } from './_root.mjs'
 import { registerHooks } from 'node:module'

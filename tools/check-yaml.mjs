@@ -31,7 +31,21 @@ const appRequire = createRequire('D:/DSH/DSH NEXT/resources/app/package.json')
 let doc
 try {
   const yaml = appRequire('js-yaml')
-  doc = yaml.load(readFileSync(patchPath, 'utf8'))
+  // DSH 的 cordis.patch.yml 允许 `!!js <表达式>`（宿主在装配时求值，例如
+  // `command: !!js process.execPath`），js-yaml 默认 schema 不认这个 tag，
+  // 整份文件会在解析这一步就失败——体检要看的是「条目齐不齐」，不是「表达式怎么算」。
+  // 这里把它收成一个 { js: "<表达式>" } 的标量，不求值，也不放宽其它未知 tag。
+  const JsTag = new yaml.Type('tag:yaml.org,2002:js', {
+    kind: 'scalar',
+    construct: (data) => ({ js: String(data) }),
+  })
+  let schema
+  try {
+    schema = yaml.DEFAULT_SCHEMA.extend([JsTag])
+  } catch {
+    schema = undefined
+  }
+  doc = yaml.load(readFileSync(patchPath, 'utf8'), schema ? { schema } : undefined)
 } catch (e) {
   console.log('yaml 解析失败：' + (e?.message || e))
   process.exit(1)

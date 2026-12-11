@@ -183,5 +183,25 @@ check(
   `${scanned.length} 个脚本 = tools ${toolFiles.length} - 自己 1 + verify 1`,
 )
 
+// ── M9：INTERNAL 的版本标题不许超前于 package.json ────────────────────────────
+// `## 9.184.1` 是章节号（第 9 章第 184 节），不是版本；只认 `## 0.x.y`。
+// 提前写未来版本号 = 文档在描述一件还没发生的事，发布时最容易忘 bump，读者也查不到那个版本。
+const internalSrc = read('docs/INTERNAL.md')
+const pkgVersion = JSON.parse(read('package.json')).version
+const verTitles = [...internalSrc.matchAll(/^## (0\.\d+\.\d+)/gm)].map((m) => m[1])
+const cmpVer = (a, b) => {
+  const pa = a.split('.').map(Number)
+  const pb = b.split('.').map(Number)
+  for (let i = 0; i < 3; i += 1) if (pa[i] !== pb[i]) return pa[i] - pb[i]
+  return 0
+}
+const ahead = verTitles.filter((v) => cmpVer(v, pkgVersion) > 0)
+const newest = [...verTitles].sort(cmpVer).at(-1) ?? '(无)'
+check(
+  'M9 docs/INTERNAL.md 的版本标题不超前于 package.json（提前写未来版本 = 文档在说没发生的事）',
+  verTitles.length > 0 && ahead.length === 0,
+  ahead.length ? `超前：${ahead.join(',')}（包 ${pkgVersion}）` : `${verTitles.length} 个版本标题，最新 ${newest} / 包 ${pkgVersion}`,
+)
+
 console.log(failures === 0 ? `\nALL PASS  probe-monotone：${total}/${total}` : `\n${failures} 条失败（共 ${total}）`)
 process.exit(failures === 0 ? 0 : 1)

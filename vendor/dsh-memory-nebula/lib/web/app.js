@@ -1,4 +1,4 @@
-﻿/* 宏记忆 · 星图 —— 界面逻辑
+/* 宏记忆 · 星图 —— 界面逻辑
    数据：/api/memory-nebula/*（同源）。渲染交给 render.js。 */
 ;(function () {
   // 0.36.5 前这里写着「和 package.json 同步（release-check 会核对）」——两处都是假话：
@@ -90,6 +90,9 @@
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;')
+      // [local-patch 2026-12-11 P3-4] 补单引号：目前没有 attr='${esc()}' 的写法，
+      // 但拼 HTML 的字符串里只要有人写成单引号属性就会破口，四个符号补齐才是完整的文本转义。
+      .replace(/'/g, '&#39;')
 
   const EDGE_ALL_KEY = 'nebula.edges.all'
 
@@ -3046,7 +3049,7 @@
 
     let bps = []
     try {
-      const res = await fetch(API.base + '/blueprint/blueprints', { headers: { accept: 'application/json' } })
+      const res = await fetch(API.base + '/blueprints', { headers: { accept: 'application/json' } })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || 'HTTP ' + res.status)
       bps = data.blueprints || []

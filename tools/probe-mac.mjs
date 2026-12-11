@@ -86,15 +86,23 @@ ok(
   `${JSON.stringify(P.normalizePathNFC(NFD))}`,
 )
 
-const openWin = P.browserOpenSpec('http://127.0.0.1:1/?t=a', 'win32')
-const openMac = P.browserOpenSpec('http://127.0.0.1:1/?t=a', 'darwin')
-const openLin = P.browserOpenSpec('http://127.0.0.1:1/?t=a', 'linux')
+const openWin = P.browserOpenSpec('http://127.0.0.1:1/?t=a&b=c', 'win32')
+const openMac = P.browserOpenSpec('http://127.0.0.1:1/?t=a&b=c', 'darwin')
+const openLin = P.browserOpenSpec('http://127.0.0.1:1/?t=a&b=c', 'linux')
 ok(
-  'M1 打开浏览器：win32 走 cmd /c start、darwin 走 open、linux 走 xdg-open',
-  openWin.command === 'cmd' && openWin.args.join(' ') === '/c start  http://127.0.0.1:1/?t=a' &&
-    openMac.command === 'open' && openMac.args.length === 1 && openMac.args[0].endsWith('/?t=a') &&
+  'M1 打开浏览器：win32 走 cmd /c start 且 URL 整体加引号、darwin 走 open、linux 走 xdg-open',
+  openWin.command === 'cmd' && openWin.args.join(' ') === '/c start "" "http://127.0.0.1:1/?t=a&b=c"' &&
+    openMac.command === 'open' && openMac.args.length === 1 && openMac.args[0].endsWith('/?t=a&b=c') &&
     openLin.command === 'xdg-open' && openLin.args.length === 1,
   `${openWin.command} / ${openMac.command} / ${openLin.command}`,
+)
+ok(
+  'M1 打开浏览器：非 http(s) 与含引号的 URL 一律拒绝',
+  P.browserOpenSpec('file:///etc/passwd', 'win32') === null &&
+    P.browserOpenSpec('javascript:alert(1)', 'win32') === null &&
+    P.browserOpenSpec('http://x/?a="b"', 'win32') === null &&
+    P.browserOpenSpec('https://ok.example/?a=1') !== null,
+  'file/javascript/quote → null',
 )
 
 const gui = P.macGuiPath('/custom/bin:/opt/homebrew/bin')

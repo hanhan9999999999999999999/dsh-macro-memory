@@ -17,7 +17,7 @@
  * degreeFor 把「查不到」当 0 → E8 红；拿度数去算分 → E7 红。
  *
  * 真引擎端到端：临时 DSH_HOME + 临时工作区 + 真 meow 库 + 真 nebula 引擎，
- * 只通过 macro 的 8 个工具操作。跑完删临时目录（Windows 上 sqlite 句柄可能没放开，忽略）。
+ * 只通过 macro 的 9 个工具操作。跑完删临时目录（Windows 上 sqlite 句柄可能没放开，忽略）。
  */
 import { root } from './_root.mjs'
 import { registerHooks } from 'node:module'
