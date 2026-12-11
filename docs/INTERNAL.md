@@ -20663,6 +20663,19 @@ R4 判别力自测——假路径与「路径对方法错」各一条，必须�
 红态验过：把路径改回坏的那个 → R2 点名 `app.js GET /blueprint/blueprints`、exit 1；还原 → 4/4。
 接线后全仓 150 支 / 7,047 条。
 
+## 0.60.2 · 补交队列先来后到、死链二次 pass 不再必抛（2026-12-11）
+
+> 审计报告见 `reports/AUDIT-2026-12-11-macro-0.60.1.md`，逐条改法与证据见 `reports/FIX-2026-12-11-macro-0.60.2.md`。这一版不改七层表、不改 schema、不改召回打分路径。
+
+0.60.1 复审确认的两条缺陷，都藏在「本地探针全绿」之外：
+
+- **P1 当前写抢在旧账前面**。`sharedCall` 先发当前请求、成功后才 `flushPending`，服务恢复后新值会被旧队列覆盖，`append/patch` 倒序；同一笔写反复离线还会各带新 `requestId` 排成多条。现在有 backlog 先补交；重试的那笔直接复用刚补交的回执；旧账没清完时新写只入队并回执「这次没有执行」；入队按 `[cwd, tool, args, agent, session]` 稳定指纹合并，保留最早 `requestId`。
+- **P2 fixDebt 必抛 TypeError**。`runFixDebt` 把 async `resolveKnownId` / `supersededBy` 的 Promise 塞进同步 `planFixDebts`，且两处都漏传 `exec`。现在先逐条 `await`（带 `exec`）落成同步查表；`supersededBy` 抛错按「没查成」处理，绝不误摘队列；目标活着或没查成时不再多问接手者。
+
+**判据**：新增 `tools/probe-offline-queue.mjs` 13 条、`tools/probe-fixdebt-real-flow.mjs` 10 条（真实 `createLinkFlow` + 假 bridge）；`tools/probe-relink-pass.mjs` 20 → 21 条，改为 async 假 flow 并断言 `exec` 下传。相关 5 支共 97 条全绿（offline-queue 13、fixdebt-real-flow 10、relink-pass 21、debt-fix 33、serve 20）；本次未跑全量。
+
+**实装状态**：只改工作树，未 `sync-trees --apply`；`probe-load` 因此报「装的是 0.60.1，本仓是 0.60.2」，运行中的 DSH 要同步并重启后才用上新代码。备份在 `D:\备份\20261211-223216-fix-p1-p2`。
+
 ## 0.60.1 · 七处静默失效：探针全绿时，坏掉的地方没人喊（2026-12-11）
 
 > 审计报告见 `reports/AUDIT-2026-12-11-macro-0.60.0.md`，逐条改法与证据见 `reports/FIX-2026-12-11-macro-0.60.0.md`。这一版不改七层表、不改 schema、不改召回打分路径。

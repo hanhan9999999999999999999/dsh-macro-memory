@@ -18,7 +18,7 @@
  *
  * 判据只读不写：它不改 tag、不改 formula、不发包。
  */
-import { execSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -67,6 +67,26 @@ const libVersion = readFileSync(join(root, 'lib/index.js'), 'utf8').match(/expor
 if (version !== pkg.version) skip('package.json 与 lib/index.js 版本一致', `查的是历史版本 ${version}`);
 else if (libVersion === version) ok('package.json 与 lib/index.js 版本一致', version);
 else bad('package.json 与 lib/index.js 版本一致', `${version} vs ${libVersion ?? '没找到'}`);
+
+// L1a 七处版本号一起对：README 门面、formula、baselines、EVAL 健康基线行都可能单独漂移，
+// 只比 package.json 与 lib/index.js 会漏。直接复用 bump-version 的同一套规则，别再维护第二份名单。
+if (version !== pkg.version) skip('七处版本号一致', `查的是历史版本 ${version}`);
+else {
+  try {
+    execFileSync(process.execPath, [join(root, 'tools/bump-version.mjs'), '--check'], {
+      cwd: root,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    ok('七处版本号一致', version);
+  } catch (err) {
+    const failed = String(`${err.stdout ?? ''}${err.stderr ?? ''}`)
+      .split('\n')
+      .filter((line) => line.startsWith('FAIL'))
+      .join('；');
+    bad('七处版本号一致', failed || 'bump-version --check 失败');
+  }
+}
 
 // L1b CHANGELOG 里程碑：Release 正文的唯一来源。缺了它，发版时只能临时手写，
 // 0.56.1 的正文就是这样被写成字面问号的。

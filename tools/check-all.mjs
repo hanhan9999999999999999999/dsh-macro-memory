@@ -172,6 +172,7 @@ const STEPS = [
   ['tools/probe-fence.mjs', '文件围栏（AGENTS.md 注入，PLAN §8.3 / U10）：纯函数一秒跑完——空文件建块、重复写不叠加、三种结尾（无换行/一个/两个空行）摘完逐字节还原、CRLF 文件块也是 CRLF、坏块原样不动只报错、块在中间只碰自己、CLI uninstall 不装引擎也能摘干净、--help 里有这三条命令'],
   ['tools/probe-rrf.mjs', '三段召回 + RRF（PLAN §9 / P1-3）：只有一段时逐字节退回单池、三段齐了顺序真的变了、偏置把本 agent 的 private 从末位抬到首位、关掉偏置就回原位、分数仍是词法量级、别人的 private 不进任何一段、归属表没了退化成单池'],
   ['tools/probe-serve.mjs', '单写者服务（PLAN §5、§6 / P1-1 / U7、U9）：没装服务时一次连接都不建、serve.json 落在数据目录、经服务写真的进库、requestId 重发只算一次、两个独立进程各写 200 条不丢不重、令牌不对一律 401、服务被 kill 后这次写不进库且落待补交队列、服务回来自动补交、正常关闭后发现文件自己消失端口不再接受连接、noServe 的调用不被自己的服务截走、/events 是 SSE'],
+  ['tools/probe-offline-queue.mjs', '待补交队列的顺序与去重（0.60.2 · P1）：同一 cwd + 工具 + 参数（键序无关）只排一条并沿用最早 requestId，cwd 或工具不同不合并；服务回来后先补旧账再执行当前写；用户重试的那笔正好在队列里时复用补交回执、不再发第二遍；旧账没清完时新写只排队不抢跑、回执照实说「这次没有执行」，只读检索不被写闸拦住；反复离线调用队列仍只一条'],
   ['tools/probe-ui.mjs', '管理界面（PLAN §10 / P2-1）：只听 127.0.0.1、令牌不对连首页都不给、首屏 ≤200 KB、七页都在、分布账与注入体积一起给出、注入预览与引擎同一份字、界面改一条宿主下次检索立刻读到、自己起的服务不写发现文件、探到现成 serve 就借且关界面不停别人的服务、关掉后端口不再接受连接、空库只报空账不建目录'],
   ['tools/probe-mcp.mjs', 'MCP 面（PLAN §11 / P0-2、P2-3）：握手自报的名字与版本跟根 package.json 同一个号、instructions 就是引擎那份注入正文、9 个工具 schema 与引擎 IR 逐字段一致、MCP 写一条另一个引擎实例当场检索得到、owner 是客户端自报的名字、stdout 只有协议报文、坏报文回 -32700 与未知方法 -32601 与未知工具 -32602 且带可选清单、工具自己出错走 result.isError 不炸协议、ping 与 resources/prompts 明确回空、关 stdin 后进程自己退 0、工作区三条优先级各认一次'],
   ['tools/probe-dual.mjs', '双包（PLAN §11.1、§11.2 / P2-2）：core 面把装配/归属/共享三组都摆到门口、MCP 入口自报的版本与根 package.json 一致、通用包 exports 六条且目标文件都在、dsh 字段只在 DSH 包那一边、两包的 lib/bin/vendor 逐字节同源、版本映射由脚本灌而不是手填、装上去 core/mcp/ui 三个子路径 import 得了解析、两份 tarball 都出得来且不带自检家底、构建产物不许落在仓库里、脚本里没有 publish 调用'],
@@ -187,6 +188,7 @@ const STEPS = [
   ['tools/probe-dream-slim.mjs', '整理不许涨（0.9.3 · W7 / F17）：dream 收尾要能点数「这一轮把库变重了还是变轻了」——条数与字数两个量纲都在同一刻取、只数 active、差额写进留痕与回执（净增与净减各一句，三语齐），压掉的字能看见'],
   ['tools/probe-debt-fix.mjs', '死链二次 pass（0.9.3 · W7 / F18）：queue 里指向不存在目标的连线要能自己收拾——活着的进「再等」、查不出来的进「没查成」一条都不动（读没读成 ≠ 目标没了）、唯一接手者就改指并留着用户原话、没接手者或两个接手者才摘除；改指与摘除都幂等、落盘返回真条数；fixDebt 是独立动作（不需要 a/b、不进 runLink 的四参签名）、坏动作提示里也教它'],
   ['tools/probe-relink-pass.mjs', 'dream 收尾自动修死链（0.51.11 · W7 / F18）：relinkPass 默认关——队列有死链也不碰、连星图都不问；开启但空队列不白跑；开启后唯一接手者改指并保留用户原话、无接手者摘除；修图抛错时 dream 主回执完整保留、队列原样；空回执仍走原来的提示；只认 on（大小写/空格不敏感），yes 一律当关'],
+  ['tools/probe-fixdebt-real-flow.mjs', '死链二次 pass 的真实 async 链路（0.60.2 · P2）：用 createLinkFlow + 假 bridge 而不是同步假 flow——目标在库进「再等」且不再多问接手者、目标不存在才摘除、读库抛错记「没查成」不误摘、读到没有但问接手者抛错也留成没查成、flow 缺席整份不动；exec 真的传进 memory_read'],
   ['tools/probe-negation.mjs', 'W5 · F4 否定识别：命中词前挂着「不/没/别/未/无」或西文 not/never/n\'t 的那条降权 0.6 并打「含否定」，顺序必须真的翻过来（不是标了不降权）、降权不是过滤（双方都还在榜上）、否定在另一个小句里不误伤、`不错` 不误伤、一个命中词都没有就不打标；开关 negationBoost 关掉后标记消失、顺序退回、命中词照旧（子进程真跑一档）；`resolveConfig` 里两个开关必须显式带出来——漏键的开关等于恒开（F5 的 hitWords 就栽在这里）；系数只在一处且等于 0.6'],
   ['tools/probe-context.mjs', 'W5 · F21 会话上下文两段式：金标那一轮字面上没有说话里的词时，靠同 session ±2 邻居拼出来的宽榜补召回，再与原榜按 0.5 融合——关掉时金标进不了前 5、打开后进前 3；融合不是替换（两条都还在榜上）、底榜空就返回空（宽榜不许凑数）、没 session 字段或库小于 20 条时两档逐位相同、`contextWindow:0` 等同关、缓存按窗隔离不串味；开关 `contextExpand`/`contextWindow` 必须在 `resolveConfig` 里显式带出来（漏键=恒开，F5/F4 都栽过），权重绑到共用强度 PRIOR_STRONG_W（0.5 只写一处）；F25 陈述句先验（问句答案不该是另一个问句，×1.1 只乘陈述条）；F26 罕见词/相邻词组只在前 20 条内部重排（0.08/0.30、df≤2、中文整段跳过、池深保底 80）；F28 顺序意图（问「先/后」时正文在陈述顺序的那条 += 0.7×榜首分，加而不乘，无意图整段跳过）；F30 枚举意图（问「哪些/分别」时正文真的枚举了多条的那条 += 0.25×榜首分×强度/4，强度看排版：反引号标识符与顿号分句各 ≥2 才算、封顶 4，无意图整段跳过）；F52 参数绑定（六个先验强度槽位全指向 PRIOR_STRONG_W / PRIOR_WEAK_W，0.5 与 0.25 各只写一处）+ 八道先验各带 `opts.<name> === false` 硬关（statement 是补上的第八道，硬关优先于数值，S4b 钉住这一条）'],
   ['tools/probe-local-bench.mjs', '本地中文题库（0.19.0 · F27）的闸：LoCoMo 量不到的四件事——版本历史并存（0.18 那版改了什么 vs F25 那时候池保底多少）、项目隔离（宏记忆的备份 vs DSH 大改动的备份）、偏好层（soul 与 rules 两条同名不同域）、标识符/数值更新（0mx0piqob 是什么、probe-context 现在几条）——写进 bench/zh-local.json（v14：25 组 72 题 + 24 条全局噪声）本地跑分，不花 key。二十六条判据：数据集头与规模（25 组 72 题、known 2 组、noise ≥ 20）/ id 全局唯一且每个 gold 在自己组（含 noise）里可达（题写错时永远满分、什么都没量到）/ 读数地板（核心 hit@1 ≥ 0.80、每组 hit@5 全中；钉地板不钉逐位，题库会长）/ known 段不计分且每组都写了 note / bench-local.mjs 真的混了 noise（只一处）且 k 默认 5 / check-all 挂上这一步 / 组内可答（摘掉噪声后每题金标仍是 #1——题或金标含糊就红，先怀疑题不要先改引擎；F29 靠它发现 ORDER_W 在两文档小库上翻不过来）/ 文档在位（bench/README.md 有跑法与读数、EVAL-CLAIMS 与 CHANGELOG 都提到 zh-local）/ 相对时间三档（F47）：N 周前 / N 个月前 / N 年前 / N 天前各命中自己那条、「两个星期前」与「2 周前」同一条、关掉 relTime 后回落 / 留一审计的行口（F53）：`bench-local --rows=` 吐 72 条计分题、字段与 bench-fold 同形、params 十项 / 审计接线（F53）：十档开关都在 bench-local 上，`tools/audit-priors.mjs` 复用 compareRows 且被 manual-tools 登记 / 0.24.1 L10b：`最近一次` 只抬时间戳最新的那批，且按 `(该条分/榜首分)²` 缩放——同一时间戳的弱命中不许拿满额（夹具要与 `SEARCH` 里冻结的 `now` 同尺）'],
@@ -244,6 +246,7 @@ const GROUPS = {
     "tools/probe-core.mjs",
     "tools/probe-fence.mjs",
     "tools/probe-serve.mjs",
+    "tools/probe-offline-queue.mjs",
     "tools/probe-ui.mjs",
     "tools/probe-mcp.mjs",
     "tools/probe-share.mjs",
@@ -355,7 +358,8 @@ const GROUPS = {
     "tools/probe-inject-index.mjs",
     "tools/probe-dream-slim.mjs",
     "tools/probe-debt-fix.mjs",
-    "tools/probe-relink-pass.mjs"
+    "tools/probe-relink-pass.mjs",
+    "tools/probe-fixdebt-real-flow.mjs"
   ],
   "nebula": [
     "tools/probe-graph.mjs",

@@ -41,17 +41,21 @@ const dreamSrc = read('lib/macro/defs/dream.js')
 
 function flowOf({ known = {}, heirs = {}, throwOnResolve = false, text = 'dream-ok' } = {}) {
   const calls = []
+  const execs = []
   return {
     calls,
+    execs,
     async call(name) {
       calls.push(name)
       return { text }
     },
-    resolveKnownId(id) {
+    async resolveKnownId(id, exec) {
+      execs.push(exec)
       if (throwOnResolve) throw new Error('graph offline')
       return known[id] ?? 'no'
     },
-    supersededBy(id) {
+    async supersededBy(id, exec) {
+      execs.push(exec)
       return heirs[id] ?? []
     },
   }
@@ -59,7 +63,7 @@ function flowOf({ known = {}, heirs = {}, throwOnResolve = false, text = 'dream-
 
 async function run(flow, config) {
   const def = createDream({ flow, config })
-  return def.execute({}, {})
+  return def.execute({}, { execMarker: 'probe' })
 }
 
 function reset() {
@@ -117,6 +121,11 @@ ok(
   JSON.stringify(q4.map((e) => [e.a, e.b])),
 )
 ok('F4c 用户原话还在 note 里', (q4.find((e) => e.a === 'A2')?.note ?? '').includes('原注'))
+ok(
+  'F4d exec 一路传进判据（不能按进程 cwd 查库）',
+  f4.execs.length > 0 && f4.execs.every((e) => e?.execMarker === 'probe'),
+  JSON.stringify(f4.execs),
+)
 
 // ── F5 开启 + 无接手者：摘除 --------------------------------------------------
 reset()
@@ -130,17 +139,17 @@ ok(
 )
 ok('F5b 队列被清空', L.readPending().length === 0, JSON.stringify(L.readPending()))
 
-// ── F6 修图失败：主回执不能被吞 ------------------------------------------------
+// ── F6 单条查询抛错：记「没查成」，不拖垮整轮、不误摘 ────────────────────────
 reset()
 L.queuePending('A4', 'GONE4', '原注', L.PENDING_REASONS.failed)
 const f6 = flowOf({ throwOnResolve: true })
 const r6 = await run(f6, { relinkPass: 'on' })
 ok(
-  'F6a dream 原文完整保留，并追加一行“没跑成”',
-  r6.startsWith('dream-ok') && r6.includes('这次没跑成') && r6.includes('graph offline'),
+  'F6a dream 原文完整保留，回执把这一条记成「没查成」',
+  r6.startsWith('dream-ok') && r6.includes('死链二次 pass') && r6.includes('没查成 1 条'),
   JSON.stringify(r6),
 )
-ok('F6b 修图失败时队列原样保留', L.readPending().some((e) => e.a === 'A4' && e.b === 'GONE4'))
+ok('F6b 查询失败时队列原样保留', L.readPending().some((e) => e.a === 'A4' && e.b === 'GONE4'))
 
 // ── F7 dream 本身没回执：先按既有约定报错，不拿修图掩盖 ----------------------
 reset()

@@ -3,9 +3,9 @@
 > 本文件由 `node tools/skeleton.mjs` 从源码扫描生成，**不要手改**。
 > 校验：`node tools/skeleton.mjs --check`（代码与文档不同步时 exit 1）。
 
-- 包名 / 版本：`dsh-macro-memory` @ `0.60.1`
+- 包名 / 版本：`dsh-macro-memory` @ `0.60.2`
 - 入口：`lib/index.js`
-- 规模：lib 82 个 JS 文件 · vendor 53 个 · docs 41 份 · 探针 147 支
+- 规模：lib 82 个 JS 文件 · vendor 53 个 · docs 41 份 · 探针 149 支
 
 ## 1. 发布面
 
@@ -21,9 +21,9 @@
 | 目录 | 文件数 | 体量 |
 | --- | --- | --- |
 | `lib` | 2 | 285.1 KB |
-| `lib/core` | 15 | 137.1 KB |
+| `lib/core` | 15 | 140.5 KB |
 | `lib/dense` | 1 | 5.5 KB |
-| `lib/macro` | 56 | 935.1 KB |
+| `lib/macro` | 56 | 936.4 KB |
 | `lib/mcp` | 2 | 13.1 KB |
 | `lib/rerank` | 4 | 49.5 KB |
 | `lib/ui` | 2 | 26.4 KB |
@@ -39,7 +39,7 @@
 | `lib/client.js` | 236.1 | — |
 | `lib/core/agents-file.js` | 4.8 | `DEFAULT_TARGETS:15` `resolveTargets:18` `applyBlock:76` `removeBlock:99` `inspectBlock:114` |
 | `lib/core/breadcrumb.js` | 6.6 | `BREADCRUMB_REL:25` `BREADCRUMB_CAP:26` `HEARTBEAT_MS:27` `breadcrumbFile:36` `makeBreadcrumbs:55` |
-| `lib/core/client.js` | 16.3 | `SERVE_FILE:26` `PENDING_FILE:28` `DEDUP_WINDOW:34` `DEAD_FILE:38` `serveFilePath:45` `pendingFilePath:49` `readServeInfo:54` `writeServeInfo:67` `removeServeInfo:97` `makeRequestId:109` `request:146` `discover:180` `enqueuePending:195` `readPending:205` `rewritePending:214` `pendingCount:229` `appendDeadLetter:237` `readOnlyOfflineText:251` `flushPending:269` `modeNote:329` `offlineText:334` `sharedCall:351` |
+| `lib/core/client.js` | 19.8 | `SERVE_FILE:26` `PENDING_FILE:28` `DEDUP_WINDOW:34` `DEAD_FILE:38` `serveFilePath:45` `pendingFilePath:49` `readServeInfo:54` `writeServeInfo:67` `removeServeInfo:97` `makeRequestId:109` `request:146` `discover:180` `enqueuePending:212` `readPending:227` `rewritePending:236` `pendingCount:251` `appendDeadLetter:259` `readOnlyOfflineText:273` `flushPending:291` `modeNote:354` `offlineText:359` `backlogText:373` `sharedCall:387` |
 | `lib/core/config.js` | 5.1 | `CONFIG_VERSION:21` `defaultConfig:24` `loadConfig:64` `mergeConfig:83` `writeConfigFile:102` `saveConfig:119` |
 | `lib/core/daemon.js` | 12.2 | `MAC_LABEL:19` `LINUX_SERVICE:20` `WIN_TASK_NAME:21` `daemonSpec:130` `installDaemon:225` `uninstallDaemon:271` `daemonStatus:317` |
 | `lib/core/engine.js` | 24.3 | `DEFAULT_TOOL_WAIT_MS:36` `CORE_NAME:39` `makeExec:48` `createMacroEngine:99` |
@@ -184,7 +184,7 @@
 
 ## 8. 验证面
 
-- 探针：`tools/probe-*.mjs` 共 147 支；全量入口 `node tools/check-all.mjs`，判据源 `tools/criteria.mjs`。
+- 探针：`tools/probe-*.mjs` 共 149 支；全量入口 `node tools/check-all.mjs`，判据源 `tools/criteria.mjs`。
 - 构建：`node build.mjs` 生成 `lib/client.js`；`node tools/build-dual.mjs`、`node tools/build-sea.mjs` 负责发行包。
 - 同步：`node tools/sync-trees.mjs`（工作树 ↔ 实装目录，`--apply` 才写）。
 
@@ -195,14 +195,14 @@
 | `docs/ARCHITECTURE.md` | 25.9 |
 | `docs/BENCH-ZH.md` | 19.8 |
 | `docs/BLUEPRINT.md` | 14.3 |
-| `docs/CHANGELOG.md` | 751.7 |
+| `docs/CHANGELOG.md` | 754.2 |
 | `docs/CLAIMS-MATRIX.md` | 8.1 |
 | `docs/CONTRIBUTING.md` | 7.1 |
 | `docs/DECISIONS.md` | 15.8 |
 | `docs/DEVELOPMENT.md` | 14.0 |
-| `docs/EVAL-CLAIMS.md` | 197.0 |
+| `docs/EVAL-CLAIMS.md` | 197.1 |
 | `docs/GLOSSARY.md` | 14.6 |
-| `docs/INTERNAL.md` | 2049.5 |
+| `docs/INTERNAL.md` | 2051.3 |
 | `docs/INTRO.md` | 9.5 |
 | `docs/MAC.md` | 12.2 |
 | `docs/NEBULA-UI-CONSTRAINTS.md` | 10.9 |
@@ -230,6 +230,6 @@
 | `docs/README.md` | 6.6 |
 | `docs/RECALL-SCHEMA.md` | 10.7 |
 | `docs/REJECTED.md` | 11.1 |
-| `docs/RELEASE.md` | 15.5 |
+| `docs/RELEASE.md` | 15.7 |
 | `docs/SECURITY.md` | 9.6 |
 | `docs/TESTING.md` | 10.9 |

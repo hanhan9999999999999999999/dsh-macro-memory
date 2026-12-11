@@ -3,6 +3,14 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.60.2 修复** · 补交队列先来后到、死链二次 pass 不再必抛
+> **一、病：当前写抢在旧账前面。** `lib/core/client.js` 的 `sharedCall` 先发当前请求，成功了才 `flushPending`；而离线回执却承诺「服务在的话先补交再执行」。服务恢复后一次 `memory_update` 会先落新内容、再补旧内容，旧值把新值盖回去；`append` 也会倒序。同一笔写反复离线还会各带一个新 `requestId` 排成多条，服务端去重帮不上忙。
+> **二、处方一：先补旧账，再执行当前写。** 有 backlog 时先 `flushPending`；刚补交的若正是用户重试的那一笔（同 cwd + 工具 + 参数 + agent + session），直接复用它的回执、不再发第二遍。旧账没清完时，新写只入队并回执「这次没有执行」，不许抢跑；只读检索不受这条写闸影响。
+> **三、处方二：入队按内容合并。** `enqueuePending` 先按稳定指纹查重（对象键序无关、数组顺序保留、归属参与），同一笔只留最早那条并沿用其 `requestId`；服务端原有的 requestId 去重因此真正生效。
+> **四、处方三：死链判据先 await 再同步。** `runFixDebt` 原来把 async `flow.resolveKnownId` / `supersededBy` 的 Promise 直接塞进同步 `planFixDebts`，`supersededBy(...).filter` 必抛 `TypeError: ... .filter is not a function`，且两个调用都漏传 `exec`。现在先逐条 `await`（带 `exec`）落成同步查表：目标活着或没查成时不再多问接手者；`supersededBy` 抛错按「没查成」处理，绝不误摘队列。
+> **五、判据。** 新增 `probe-offline-queue`（13 条：顺序 / 去重 / 重试复用回执 / 旧账闸门 / 只读不误伤 / 离线反复调用只一条）、`probe-fixdebt-real-flow`（10 条：真实 `createLinkFlow` + 假 bridge，`exec` 下传、在库再等、缺失摘除、读库抛错不摘、接手者查询抛错不摘、flow 缺席整份不动）；`probe-relink-pass` 21 条改为 async 假 flow 并断言 `exec`；`probe-debt-fix` 33 条、`probe-serve` 20 条保持全绿。本次只跑相关 5 支共 97 条，未跑全量。
+> **六、影响面与回滚。** 不改七层表、不改 schema、不改召回打分；改动集中在客户端补交与 `memory_link(fixDebt)`。备份在 `D:\备份\20261211-223216-fix-p1-p2`，还原即覆盖 `lib/core/client.js`、`lib/macro/defs/link.js` 与对应探针；运行中的 DSH 需重启后才用上新代码。
+
 > **0.60.1 修复** · 七处静默失效：写完被吞、只读被排队、设置改了不生效、重排整条链默认不跑
 > **一、病：探针全绿，坏掉的地方没人喊。** 151 支 7,071 条一直全绿，但七处都落在「catch 吞掉」或「HTTP 200 之外」的路径上：客户端只认 `status === 200`（服务端执行失败也回 200）、只读检索在服务失联时照样进补交队列、`buildSurface` 是模块级函数却引用 apply 的局部量（`rerank` / `macroCfg`）→ `ReferenceError` 被 ambient 的 try/catch 吞掉、语义重排池并集分支引用不在作用域的 `opts` → 每次检索抛错后静默退回词法、修订计数被留底上限冒充、前缀相同的两个 id 被合并。
 > **二、客户端不再把失败当成功（P1）。** `lib/core/client.js` 的 `flushPending` 判据从 `status === 200` 改成「200 + 响应体 `ok !== false` + 非 `refused`」：`refused` 直接进死信 `pending.dead.jsonl`，执行失败按次记 `attempts`、满 5 次也进死信，其余留队下次再补；返回 `{sent,left,failed,refused,dead}`。此前 serve 掉线期间排队的写，在库 schema 变新 / 信任门拒写 / DB 出错时重放会被当成已交（实测 `BEFORE=2 → sent=2 → AFTER=0`，失败的两条直接从队列消失）。
