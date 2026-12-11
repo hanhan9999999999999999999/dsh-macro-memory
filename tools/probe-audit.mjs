@@ -406,5 +406,76 @@ const wsD = join(tmp, 'ws-draft')
   check('N4 扫两轮后记忆库能改名（句柄已释放）', memOk, memOk ? platformNote : why)
 }
 
+// ── 十二、上限要出声（0.59.7）：库比上限大时，「0 条」不能冒充「全库干净」 ─────
+// 两个 secret 域都是 `LIMIT 2000`。超限时后面的条目根本没看，回执却跟「扫干净了」
+// 长得一样。这一节钉四件事：① 超限补 secret_scan_truncated 并写清没看几条；
+// ② 截断不吞命中（前 2000 条里的密钥照样报）；③ 没超限时不许出现这条；
+// ④ 草稿侧也出声，且说清那是草稿。
+{
+  const wsCap = join(tmp, 'ws-cap')
+  mkdirSync(join(wsCap, '.dsh-meow'), { recursive: true })
+  const { DatabaseSync } = await import('node:sqlite')
+  const CAP_KEY = 'ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
+  const cap = new DatabaseSync(join(wsCap, '.dsh-meow', 'memory.db'))
+  cap.exec('CREATE TABLE fact (id TEXT PRIMARY KEY, status TEXT, content TEXT)')
+  const insCap = cap.prepare('INSERT INTO fact (id, status, content) VALUES (?, ?, ?)')
+  cap.exec('BEGIN')
+  insCap.run('factcaptured0', 'active', `第一行就有 key：${CAP_KEY}`)
+  for (let i = 0; i < 2005; i += 1) insCap.run(`factcap${String(i).padStart(6, '0')}`, 'active', '干净的正文')
+  cap.exec('COMMIT')
+  cap.close()
+
+  const neb = new DatabaseSync(join(process.env.DSH_HOME, 'memory-nebula', 'nebula.db'))
+  neb
+    .prepare(
+      'INSERT INTO blueprints (id,title,project,workspace,status,deleted_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)',
+    )
+    .run('bp-cap', '超限草稿', '', wsCap, 'draft', 0, 1, 1)
+  const insNodeCap = neb.prepare(
+    'INSERT INTO blueprint_nodes (id,blueprint_id,title,content,memory_id) VALUES (?,?,?,?,?)',
+  )
+  neb.exec('BEGIN')
+  for (let i = 0; i < 2003; i += 1) insNodeCap.run(`nodecap${String(i).padStart(6, '0')}`, 'bp-cap', '', '干净草稿', '')
+  neb.exec('COMMIT')
+  neb.close()
+
+  const execCap = { agent: { session: { header: { cwd: wsCap } } } }
+  const { audit } = cleanState()
+  const outCap = String(await audit.execute({ scope: 'secret' }, execCap))
+  const fc = jsonOf(outCap)?.findings ?? []
+  const memCap = fc.find((x) => x.code === 'secret_scan_truncated' && /记忆库/.test(String(x.detail)))
+  const draftCap = fc.find((x) => x.code === 'secret_scan_truncated' && /草稿/.test(String(x.detail)))
+  check(
+    'O1 记忆库超上限时补一条「没看完」，并写清没看几条',
+    Boolean(memCap) && /未看 6 条/.test(String(memCap?.evidence)),
+    JSON.stringify(fc.map((x) => `${x.code}·${x.evidence}`)),
+  )
+  check(
+    'O2 截断不吞命中：上限内的密钥照样报',
+    fc.some((x) => x.code === 'secret_in_memory' && x.evidence.startsWith('factcaptured0 ')),
+    JSON.stringify(fc.map((x) => x.code)),
+  )
+  check(
+    'O3 草稿侧也出声，且说清是蓝图草稿（未看 3 条）',
+    Boolean(draftCap) && /未看 3 条/.test(String(draftCap?.evidence)) && draftCap?.severity === 'low',
+    `${draftCap?.detail ?? '缺'}`,
+  )
+
+  const wsSmall = join(tmp, 'ws-small')
+  mkdirSync(join(wsSmall, '.dsh-meow'), { recursive: true })
+  const small = new DatabaseSync(join(wsSmall, '.dsh-meow', 'memory.db'))
+  small.exec('CREATE TABLE fact (id TEXT PRIMARY KEY, status TEXT, content TEXT)')
+  small.prepare('INSERT INTO fact (id, status, content) VALUES (?, ?, ?)').run('factsmall0001', 'active', '干净')
+  small.close()
+  const outSmall = String(
+    await audit.execute({ scope: 'secret' }, { agent: { session: { header: { cwd: wsSmall } } } }),
+  )
+  check(
+    'O4 没超上限时不许出现截断提示',
+    !(jsonOf(outSmall)?.findings ?? []).some((x) => x.code === 'secret_scan_truncated'),
+    JSON.stringify((jsonOf(outSmall)?.findings ?? []).map((x) => x.code)),
+  )
+}
+
 console.log(`\n${pass} pass / ${fail} fail`)
 if (fail > 0) process.exitCode = 1

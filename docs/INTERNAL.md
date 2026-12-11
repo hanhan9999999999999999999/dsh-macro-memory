@@ -1,3 +1,14 @@
+## 0.59.7 · 上限要出声：库比 2000 条大时，审计不能只说「0 条」（2026-12-11）
+
+`scope=secret` 的两个域都是 `LIMIT ${SECRET_ROWS_PER_LEVEL}`（2000）：`secretFindings` 每层取 2000 条、`draftSecretFindings` 每个工作区取 2000 个节点。上限本身是对的——一次只读面板不该把整库拉进内存——但它**安静**：库比上限大时，后面的条目根本没被看过，而回执只列「命中的那几条」，和「全库扫干净了」长得一模一样。这和 0.59.4 的 `secret_scan_unavailable` 是同一种假绿：那次防的是「打不开却说 0 条」，这次防的是「没看完却说 0 条」。
+
+- **处方**：两处开库都先 `SELECT count(*) AS n FROM … WHERE …`（条件与取行那条完全一致：记忆库 `COALESCE(status,'') <> 'archived'`，草稿 `COALESCE(b.deleted_at,0)=0 AND b.workspace=?`），总数减去实际取到的行数就是「没看几条」。非零时补一条 `secret_scan_truncated`（low），detail 写「最多看 2000 条，这次还有 N 条没轮到；『0 条』只说明看过的那部分干净」，evidence 写 `上限 2000；未看 N 条`。
+- **别让提示被命中挤掉**：命中多到把 `limit` 占满时，截断提示会排到最后被 `slice` 切掉——那就等于没报。所以先给它留一个位置：`const room = Math.max(1, limit - (unseen > 0 ? 1 : 0))`，命中最多占 `room` 条，截断提示压尾。
+- **两个域共用一条 builder**：`secretTruncatedFinding({ unseen, where })`，`where` 分别是「记忆库每层」与「蓝图草稿每个工作区」，让人一眼看出是哪一侧没看完。
+- **判据 `probe-audit` 54→58（O1–O4）**：O1 播 2006 条事实（第一条带 key），断言出现截断提示且 evidence 恰是「未看 6 条」；O2 断言截断不吞命中——前 2000 条里那条 key 照样报 `secret_in_memory`；O3 草稿侧播 2003 个节点，断言提示写明是蓝图草稿、未看 3 条、等级 low；O4 阴性对照——没超上限的小库不许出现这条（否则每条回执都在喊狼来了）。
+- **真机读数**：当前库 2,455 条、分散在七层，每层都远不到 2000，所以这条在真机上现在不会响——它是给「某一层或某个工作区的草稿堆过 2000」那天准备的，判据用播种把那天提前到今天。
+- **教训**：「0 条」这句话里藏着两个问题——「扫了吗」和「扫完了吗」。前者靠 `secret_scan_unavailable` 答，后者只能靠计数对比答；只报命中不报覆盖面，面板越安静越可疑。
+
 ## 0.59.6 · 审计扫完不关库：长驻进程里每查一次密钥就漏一个句柄（2026-12-11）
 
 `scope=secret` 的两个域（`secretFindings` 查 `memory.db`、0.59.5 的 `draftSecretFindings` 查 `nebula.db`）都调 `openReadOnly`，**两处都没有 `close()`**。单跑一次探针看不出来：库能读、回执正确、进程退出时句柄被系统收走。可 DSH 是长驻进程——每调一次 `memory_audit scope=secret` 就漏一个句柄，Windows 上这两个库从此改不了名、删不掉，WAL 也回收不了。这个缺陷是 0.59.4、0.59.5 各带进来一处，两版都过了全量判据。

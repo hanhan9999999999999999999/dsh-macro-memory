@@ -3,6 +3,13 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.59.7 修复** · 上限要出声：库比 2000 条大时，审计不能只说「0 条」
+> **一、病：扫描有上限，回执没有边界。** `scope=secret` 的两条扫法都是 `LIMIT 2000`（记忆库每层、蓝图草稿每工作区）。上限本身该有——只读面板不该把整库拉进内存——但它安静：库比上限大时，后面的条目根本没被看过，回执只列命中的那几条，跟「全库干净」长得一模一样。0.59.4 的 `secret_scan_unavailable` 防的是「打不开却说 0 条」，这次补的是「没看完却说 0 条」。
+> **二、处方：先数总数，再取行，差额就是没看的。** 两处都用与取行完全一致的 `WHERE` 跑一次 `SELECT count(*) AS n`（记忆库 `COALESCE(status,'') <> 'archived'`；草稿 `COALESCE(b.deleted_at,0)=0 AND b.workspace=?`），`total - rows.length` 非零就补一条 `secret_scan_truncated`（low）：detail 写「最多看 2000 条，这次还有 N 条没轮到；『0 条』只说明看过的那部分干净」，evidence 写 `上限 2000；未看 N 条`。两个域共用 `secretTruncatedFinding({ unseen, where })`，`where` 区分「记忆库每层」与「蓝图草稿每个工作区」。
+> **三、判据：`probe-audit` 54→58。** O1 播 2006 条事实（首条带 key）断言提示出现且 evidence 恰为「未看 6 条」；O2 断言截断不吞命中（前 2000 条里的 key 照样报 `secret_in_memory`）；O3 草稿侧播 2003 个节点，断言写明是蓝图草稿、未看 3 条、等级 low；O4 阴性对照：没超上限的小库不许出现这条。全量断言 7,015→**7,019**。
+> **四、别让提示被命中挤掉。** 命中多到占满 `limit` 时，排最后的截断提示会被 `slice` 切掉，等于没报。先给它留位：`const room = Math.max(1, limit - (unseen > 0 ? 1 : 0))`，命中最多占 `room` 条，提示压尾。
+> **五、影响面。** 只多一种 low finding，原有 finding 的等级、建议、文案与 schema 一字未动；真机当前 2,455 条、每层远不到 2000，所以这条现在不会响——判据用播种把「堆过上限」那天提前到今天。
+
 > **0.59.6 修复** · 审计扫完不关库：长驻进程里每查一次密钥就漏一个句柄
 > **一、病：一个只读面板，把两个库钉在了进程生命周期里。** `scope=secret` 的两条扫法（0.59.4 的 `secretFindings` 查 `memory.db`、0.59.5 的 `draftSecretFindings` 查 `nebula.db`）都调 `openReadOnly` 打开库，**两处都没有 `close()`**。单跑一次探针看不出来：库能读、回执正确、进程退出时句柄被系统收走——可 DSH 是长驻进程，每调一次 `memory_audit scope=secret` 就漏一个句柄，Windows 上这两个库从此改不了名、删不掉，WAL 也回收不了。两版都带着这个缺陷过了全量判据。
 > **二、处方：把「关」收进 `finally`。** `lib/macro/snapshot.js` 新增 `withReadOnly(file, fn)`：`openReadOnly` 打开后 `try { return { status: 'ok', value: fn(probe.db) } } finally { probe.db.close() }`；打不开时原样交回 `{ status, error, value: undefined }`（语义与 `openReadOnly` 一致）。`audit.js` 两处调用改成「传一个取 rows 的闭包」。不写「记得在每个出口 close」——调用方有早退、抛错、循环里 return 三条路，`finally` 让「关」只有一处。
