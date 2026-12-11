@@ -21,7 +21,7 @@
 | 目录 | 文件数 | 体量 |
 | --- | --- | --- |
 | `lib` | 2 | 284.5 KB |
-| `lib/core` | 15 | 134.2 KB |
+| `lib/core` | 15 | 134.0 KB |
 | `lib/dense` | 1 | 5.5 KB |
 | `lib/macro` | 56 | 934.0 KB |
 | `lib/mcp` | 2 | 13.1 KB |
@@ -50,7 +50,7 @@
 | `lib/core/owner.js` | 15.6 | `SCOPES:17` `DEFAULT_SCOPE_BY_LEVEL:20` `defaultScopeOf:51` `normalizeScope:56` `createOwnerStore:65` `tagOwners:284` `labelOf:326` `buildVisibility:347` |
 | `lib/core/paths.js` | 3.9 | `APP_DIR_NAME:20` `defaultDataDir:32` `resolveDataDir:54` `dbDirOf:61` `detectHomeDir:82` `CONFIG_FILE:95` |
 | `lib/core/serve.js` | 16.1 | `startServe:75` `serveStats:420` |
-| `lib/core/trust.js` | 8.3 | `CREATION_IGNORE:37` `CREATION_PREFIX:54` `isCreationArtifact:57` `normalizeWorkspacePath:68` `markersDirOf:76` `markerPathOf:80` `readTrustMarker:86` `isTrusted:96` `trustWorkspace:102` `untrustWorkspace:116` `listTrusted:126` `ensureTrust:158` |
+| `lib/core/trust.js` | 8.1 | `CREATION_IGNORE:35` `CREATION_PREFIX:52` `isCreationArtifact:55` `normalizeWorkspacePath:66` `markersDirOf:74` `markerPathOf:78` `readTrustMarker:84` `isTrusted:94` `trustWorkspace:100` `untrustWorkspace:114` `listTrusted:124` `ensureTrust:156` |
 | `lib/dense/provision.js` | 5.5 | `DENSE_REPO:24` `DENSE_FILES:31` `denseModelReady:40` `pickDenseDir:58` `provisionDense:95` |
 | `lib/index.js` | 48.4 | `name:45` `version:46` `inject:47` `parseCjkWeight:50` `MACRO_DEFAULTS:59` `isVolatileRef:300` `readConfigRoot:308` `Config:331` `resolveConfig:420` `apply:447` |
 | `lib/macro/ambient.js` | 14.6 | `AMBIENT_NAME:27` `AMBIENT_ORDER:29` `AMBIENT_MAX_CHARS:31` `AMBIENT_MAX_CHARS_HARD:38` `AMBIENT_TTL_MS:40` `AMBIENT_RULE_MAX:42` `AMBIENT_RULE_CHARS:44` `AMBIENT_PROJECT_MAX:46` `AMBIENT_TODO_MAX:48` `AMBIENT_TODO_CHARS:49` `AMBIENT_TODO_FRESH_DAYS:51` `AMBIENT_TAIL_MARK:53` `AMBIENT_WIDE_CHARS:61` `ambientAllowed:73` `ambientEnabledOf:114` `ambientCharsOf:119` `buildAmbient:154` `createAmbient:250` |
