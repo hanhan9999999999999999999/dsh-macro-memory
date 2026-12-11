@@ -3,7 +3,7 @@
 > 本文件由 `node tools/skeleton.mjs` 从源码扫描生成，**不要手改**。
 > 校验：`node tools/skeleton.mjs --check`（代码与文档不同步时 exit 1）。
 
-- 包名 / 版本：`dsh-macro-memory` @ `0.60.0`
+- 包名 / 版本：`dsh-macro-memory` @ `0.60.1`
 - 入口：`lib/index.js`
 - 规模：lib 82 个 JS 文件 · vendor 53 个 · docs 41 份 · 探针 147 支
 
@@ -20,16 +20,16 @@
 
 | 目录 | 文件数 | 体量 |
 | --- | --- | --- |
-| `lib` | 2 | 284.5 KB |
-| `lib/core` | 15 | 134.0 KB |
+| `lib` | 2 | 285.1 KB |
+| `lib/core` | 15 | 137.1 KB |
 | `lib/dense` | 1 | 5.5 KB |
-| `lib/macro` | 56 | 934.0 KB |
+| `lib/macro` | 56 | 935.1 KB |
 | `lib/mcp` | 2 | 13.1 KB |
 | `lib/rerank` | 4 | 49.5 KB |
 | `lib/ui` | 2 | 26.4 KB |
 | `vendor/cosmokit` | 1 | 16.8 KB |
 | `vendor/dsh-memory-nebula` | 48 | 1255.5 KB |
-| `vendor/meow-memory` | 2 | 1150.7 KB |
+| `vendor/meow-memory` | 2 | 1151.3 KB |
 | `vendor/schemastery` | 2 | 45.9 KB |
 
 ## 3. 模块清单（lib/**，导出名:行号）
@@ -39,7 +39,7 @@
 | `lib/client.js` | 236.1 | — |
 | `lib/core/agents-file.js` | 4.8 | `DEFAULT_TARGETS:15` `resolveTargets:18` `applyBlock:76` `removeBlock:99` `inspectBlock:114` |
 | `lib/core/breadcrumb.js` | 6.6 | `BREADCRUMB_REL:25` `BREADCRUMB_CAP:26` `HEARTBEAT_MS:27` `breadcrumbFile:36` `makeBreadcrumbs:55` |
-| `lib/core/client.js` | 13.3 | `SERVE_FILE:26` `PENDING_FILE:28` `DEDUP_WINDOW:34` `serveFilePath:36` `pendingFilePath:40` `readServeInfo:45` `writeServeInfo:58` `removeServeInfo:88` `makeRequestId:100` `request:137` `discover:171` `enqueuePending:186` `readPending:196` `rewritePending:205` `pendingCount:220` `flushPending:229` `modeNote:262` `offlineText:267` `sharedCall:284` |
+| `lib/core/client.js` | 16.3 | `SERVE_FILE:26` `PENDING_FILE:28` `DEDUP_WINDOW:34` `DEAD_FILE:38` `serveFilePath:45` `pendingFilePath:49` `readServeInfo:54` `writeServeInfo:67` `removeServeInfo:97` `makeRequestId:109` `request:146` `discover:180` `enqueuePending:195` `readPending:205` `rewritePending:214` `pendingCount:229` `appendDeadLetter:237` `readOnlyOfflineText:251` `flushPending:269` `modeNote:329` `offlineText:334` `sharedCall:351` |
 | `lib/core/config.js` | 5.1 | `CONFIG_VERSION:21` `defaultConfig:24` `loadConfig:64` `mergeConfig:83` `writeConfigFile:102` `saveConfig:119` |
 | `lib/core/daemon.js` | 12.2 | `MAC_LABEL:19` `LINUX_SERVICE:20` `WIN_TASK_NAME:21` `daemonSpec:130` `installDaemon:225` `uninstallDaemon:271` `daemonStatus:317` |
 | `lib/core/engine.js` | 24.3 | `DEFAULT_TOOL_WAIT_MS:36` `CORE_NAME:39` `makeExec:48` `createMacroEngine:99` |
@@ -52,7 +52,7 @@
 | `lib/core/serve.js` | 16.1 | `startServe:75` `serveStats:420` |
 | `lib/core/trust.js` | 8.1 | `CREATION_IGNORE:35` `CREATION_PREFIX:52` `isCreationArtifact:55` `normalizeWorkspacePath:66` `markersDirOf:74` `markerPathOf:78` `readTrustMarker:84` `isTrusted:94` `trustWorkspace:100` `untrustWorkspace:114` `listTrusted:124` `ensureTrust:156` |
 | `lib/dense/provision.js` | 5.5 | `DENSE_REPO:24` `DENSE_FILES:31` `denseModelReady:40` `pickDenseDir:58` `provisionDense:95` |
-| `lib/index.js` | 48.4 | `name:45` `version:46` `inject:47` `parseCjkWeight:50` `MACRO_DEFAULTS:59` `isVolatileRef:300` `readConfigRoot:308` `Config:331` `resolveConfig:420` `apply:447` |
+| `lib/index.js` | 49.0 | `name:45` `version:46` `inject:47` `parseCjkWeight:50` `MACRO_DEFAULTS:59` `isVolatileRef:300` `readConfigRoot:308` `Config:331` `resolveConfig:420` `apply:447` |
 | `lib/macro/ambient.js` | 14.6 | `AMBIENT_NAME:27` `AMBIENT_ORDER:29` `AMBIENT_MAX_CHARS:31` `AMBIENT_MAX_CHARS_HARD:38` `AMBIENT_TTL_MS:40` `AMBIENT_RULE_MAX:42` `AMBIENT_RULE_CHARS:44` `AMBIENT_PROJECT_MAX:46` `AMBIENT_TODO_MAX:48` `AMBIENT_TODO_CHARS:49` `AMBIENT_TODO_FRESH_DAYS:51` `AMBIENT_TAIL_MARK:53` `AMBIENT_WIDE_CHARS:61` `ambientAllowed:73` `ambientEnabledOf:114` `ambientCharsOf:119` `buildAmbient:154` `createAmbient:250` |
 | `lib/macro/brand.js` | 4.0 | `BRAND_MAP:13` `brandText:33` `nameHints:44` `ORIGINAL_MARK:50` `withNameHints:61` `brandDeep:73` |
 | `lib/macro/bridge.js` | 7.1 | `DEFAULT_TOOL_WAIT_MS:28` `CONTENT_TOOLS:31` `createBridge:43` |
@@ -64,7 +64,7 @@
 | `lib/macro/expiry.js` | 14.8 | `expiryOn:23` `parseExpiryHint:140` `inferExpiry:201` `expiryOf:220` `expiryStateOf:231` `expiryDateOf:245` `expiryNote:256` `saveExpiry:283` `clearExpiry:301` `readExpiry:316` `readExpiries:358` `expiryNoteFor:382` `expiryAfterWrite:390` |
 | `lib/macro/facade.js` | 4.2 | `createFacade:15` `wrapPlugin:127` |
 | `lib/macro/fakesites.js` | 4.9 | `EMPTY_DB_WAL_BYTES:15` `judgeEmptyDb:22` `judgeVersionDrift:45` `judgeConfigStale:65` `judgeMcpWorkspace:85` |
-| `lib/macro/fusion.js` | 9.8 | `RRF_K:10` `graphNodesOf:28` `uidOf:64` `fuseRanked:81` `routeOf:152` `fusedText:169` |
+| `lib/macro/fusion.js` | 10.1 | `RRF_K:10` `graphNodesOf:28` `uidOf:64` `fuseRanked:84` `routeOf:155` `fusedText:172` |
 | `lib/macro/graphfilter.js` | 6.3 | `GRAPH_FILTER_KEYS:20` `GRAPH_LEVELS:23` `graphFiltersOf:38` `projectCoversAny:64` `filterGraphNodes:83` `graphFilterNote:129` |
 | `lib/macro/injectbudget.js` | 9.9 | `readInjectionBudgetPanel:75` `setInjectionBudget:123` `injectBudgetDreamReport:199` |
 | `lib/macro/injectledger.js` | 45.3 | `parseInjectLog:151` `readInjectPanel:285` |
@@ -84,7 +84,7 @@
 | `lib/macro/reclaim.js` | 11.5 | `SESSIONS_DIR:25` `SESSIONS_ARCHIVE_DIR:27` `SESSIONS_KEEP_DAYS:29` `SESSIONS_MAX_FILES:31` `SESSIONS_PROTECT_MS:33` `sessionsRoot:42` `stampText:50` `sessionsArchiveRoot:62` `planSessionPrune:88` `applySessionPrune:168` `reclaimText:233` |
 | `lib/macro/redact.js` | 7.6 | `REDACT_MODES:17` `REDACT_TOOLS:23` `REDACT_RULE_COUNT:65` `scanSecrets:78` `redactText:110` `maybeRedact:147` |
 | `lib/macro/render.js` | 1.1 | `errText:9` `renderToolText:15` |
-| `lib/macro/revisions.js` | 11.9 | `currentRow:60` `applyPatches:98` `appendTo:123` `shrinkGuard:135` `REWRITE_MIN:154` `rewriteGuard:156` `saveRevision:169` `revisionCount:198` `listRevisions:210` `revisionContent:231` `revisionNote:247` |
+| `lib/macro/revisions.js` | 12.2 | `currentRow:60` `applyPatches:98` `appendTo:123` `shrinkGuard:135` `REWRITE_MIN:154` `rewriteGuard:156` `saveRevision:169` `revisionCount:198` `listRevisions:210` `revisionContent:231` `revisionNote:253` |
 | `lib/macro/secret.js` | 5.5 | `secretKindLabel:44` `recordSecretHits:60` `secretNote:85` `importSecretNote:108` |
 | `lib/macro/shared.js` | 5.2 | `LEVELS:10` `PROJECT_SUBCATEGORIES:15` `TEXT_OUT:21` `safeJson:28` `pick:37` `countParam:59` `neighborSection:88` `neighborGapNote:102` |
 | `lib/macro/shortid.js` | 5.2 | `SHORT_ID_MIN:28` `shortIdsOf:39` `shortenId:85` |
@@ -120,7 +120,7 @@
 | `memory_project` | `lib/macro/defs/project.js:266` |
 | `memory_read` | `lib/macro/defs/read.js:42` |
 | `memory_remember` | `lib/macro/defs/remember.js:388` |
-| `memory_search` | `lib/macro/defs/search.js:1253` |
+| `memory_search` | `lib/macro/defs/search.js:1263` |
 | `memory_update` | `lib/macro/defs/update.js:81` |
 
 ## 5. HTTP 路由面
@@ -195,14 +195,14 @@
 | `docs/ARCHITECTURE.md` | 25.9 |
 | `docs/BENCH-ZH.md` | 19.8 |
 | `docs/BLUEPRINT.md` | 14.3 |
-| `docs/CHANGELOG.md` | 748.0 |
+| `docs/CHANGELOG.md` | 751.7 |
 | `docs/CLAIMS-MATRIX.md` | 8.1 |
 | `docs/CONTRIBUTING.md` | 7.1 |
 | `docs/DECISIONS.md` | 15.8 |
 | `docs/DEVELOPMENT.md` | 14.0 |
 | `docs/EVAL-CLAIMS.md` | 197.0 |
 | `docs/GLOSSARY.md` | 14.6 |
-| `docs/INTERNAL.md` | 2046.8 |
+| `docs/INTERNAL.md` | 2049.5 |
 | `docs/INTRO.md` | 9.5 |
 | `docs/MAC.md` | 12.2 |
 | `docs/NEBULA-UI-CONSTRAINTS.md` | 10.9 |

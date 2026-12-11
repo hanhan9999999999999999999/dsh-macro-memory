@@ -20663,6 +20663,22 @@ R4 判别力自测——假路径与「路径对方法错」各一条，必须�
 红态验过：把路径改回坏的那个 → R2 点名 `app.js GET /blueprint/blueprints`、exit 1；还原 → 4/4。
 接线后全仓 150 支 / 7,047 条。
 
+## 0.60.1 · 七处静默失效：探针全绿时，坏掉的地方没人喊（2026-12-11）
+
+> 审计报告见 `reports/AUDIT-2026-12-11-macro-0.60.0.md`，逐条改法与证据见 `reports/FIX-2026-12-11-macro-0.60.0.md`。这一版不改七层表、不改 schema、不改召回打分路径。
+
+审计 0.60.0 时确认的七条缺陷，共同点是都落在「catch 吞掉」或「HTTP 200 之外」的路径上，因此 151 支 7,071 条判据全绿也照不出来：
+
+- **客户端把失败当成功（P1）**：`lib/core/client.js` 的 `flushPending` 只认 `res.status === 200`，而服务端执行失败回 `200 {ok:false}`、拒写回 `200 {ok:true,refused:true}`——补交失败的写入被移出队列且不再重试（实测 `BEFORE=2 → sent=2 → AFTER=0`）。现改为「200 + `ok !== false` + 非 `refused`」；`refused` 直接进死信 `pending.dead.jsonl`，失败按次记 `attempts`、满 5 次也进死信，其余留队。
+- **只读操作被排队并谎称没写库（P2）**：`memory_search / read / project / audit` 失联时不再进补交队列，回执改说「这次没有查到（只读操作，不写库、也不进补交队列）」。服务返回 `ok:false` 时也不再报成功。
+- **设置页开关冻结（P2）**：`lib/index.js` 的 `buildSurface` 是模块级函数，却引用 apply 的局部量（`rerank` / `macroCfg`）→ `ReferenceError` 被 ambient 的 `try/catch` 吞掉；`ambient` / `ambientMaxChars` 改了永不生效。现在 `buildSurface` 收第五参 `live`，由 apply 传入 `getCfg` 与 `rerankState`。
+- **降级说明永不出现（P2）**：`rerankDegradeNote` 没有「引擎侧报错」分支；现合并 `Meow.rerankProviderError()` 进 `engineError` 并优先说出来。
+- **语义重排整条链默认静默失效（P1）**：`vendor/meow-memory/lib/index.js` 重排池并集分支引用不在作用域的 `opts`，每次检索抛 `ReferenceError` 后退回纯词法。改为函数内已有的 `parsed`，并在每次重排前清空 `RERANK_LAST_ERROR`。
+- **修订计数被封顶（P3）**：`revisionNote` 用只留 3 行的留底表冒充「改过 N 次」；改为如实说「手里留着最近 N 版旧正文能退回去（最近 …）」。要真报次数得加计数表迁移，超出补丁范围。
+- **前缀误认同一条（P3）**：`sameMem` 原先 `a.startsWith(b) || b.startsWith(a)` 会合并互为前缀的两个不同 id；现在只认短 id ≥8 位的前缀关系。
+
+判据新增/扩写 10 条（`probe-serve` 17→20、`probe-rerank` 61→64、`probe-ambient` 52→54、`probe-fusion` 794→796、`probe-gold` G17 改判），全量 **151/151 支、7,081 条**、exit 0（673.8 s）；`baselines.json` 已用 `--update-baselines` 重记（收敛 1 轮）。实装两棵树已 `sync-trees --apply` 同步，运行中的 DSH 要重启才用上新代码。
+
 ## 0.60.0 · 分类小回归与并发池：让「改一行前端」不用等十分钟（2026-12-11）
 
 > 这批能力在 0.59.11 的开发分支上做完（那个 tag 只含星图路由修复、未产出 Release），最终以 **0.60.0** 发布：`--tag` 与 `--jobs` 对用户是可见的新参数，按 `docs/RELEASE.md` 的版本规则（`Y`：用户可见的新能力）该走次版本号，不塞进补丁版。

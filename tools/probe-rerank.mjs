@@ -15,6 +15,7 @@
 import { createRequire } from 'node:module'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { at } from './_root.mjs'
 import { createRerank, defaultModelDir, inspectModelDir, modelCandidates, resolveModelDir, sharedModelRoot } from '../lib/rerank/provider.js'
 import { CJK_FILES, CJK_REPO } from '../lib/rerank/download.js'
@@ -638,6 +639,16 @@ const withoutUnion = Meow.search('alpha filler', padDocs, { k: 5, rerank: true, 
 if (prevUnionEnv === undefined) delete process.env.MEOW_RERANK_UNION
 else process.env.MEOW_RERANK_UNION = prevUnionEnv
 Meow.setRerankProvider(null)
+
+// [0.60.1 · AUDIT B] 引擎侧（meow）的重排失败必须在回执里说一句。
+// 旧版只问插件自己的 provider 状态，看不见引擎抛的错，用户以为语义重排一直开着。
+{
+  const { rerankDegradeNote } = await import(pathToFileURL(at('lib', 'macro', 'defs', 'search.js')).href)
+  const said = rerankDegradeNote(() => ({ enabled: true, engineError: 'opts is not defined' }))
+  check('R59 引擎侧重排报错会写进降级说明', /引擎侧报错/.test(said) && /opts is not defined/.test(said), said.slice(0, 60))
+  check('R59b 引擎没报错、模型就绪时不多嘴', rerankDegradeNote(() => ({ enabled: true, runtime: 'ready', modelReady: true })) === '', '')
+  check('R59c 用户自己关掉重排时，引擎错误也不提示', rerankDegradeNote(() => ({ enabled: false, engineError: 'boom' })) === '', '')
+}
 check(
   'R53 裸 search 不碰 provider、也不碰并集：MEOW_RERANK_UNION 改不动它的输出（provider 只在工具路径上）',
   withUnion.map((h) => h.id).join(',') === withoutUnion.map((h) => h.id).join(',') && providerCalls.length === 0,

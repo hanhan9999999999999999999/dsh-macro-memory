@@ -9231,11 +9231,11 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
       fusionSrc118.includes('const PREVIEW_LINE = /^\\s{2,}摘要：\\s*(.*)$/'),
   )
   check(
-    '融合: 星图 id 带工作区前缀、本地是裸 id——取最后一段对齐，前 12 位指认同一条',
+    '融合: 星图 id 带工作区前缀、本地是裸 id——取最后一段对齐，≥8 位前缀指认同一条（短串不许折叠）',
     fusionSrc118.includes('export function uidOf(id) {') &&
       fusionSrc118.includes("const at = s.lastIndexOf(':')") &&
       fusionSrc118.includes('function sameMem(a, b) {') &&
-      fusionSrc118.includes('return a.startsWith(b) || b.startsWith(a)'),
+      fusionSrc118.includes('if (short.length < 8 || !long.startsWith(short)) return false'),
   )
   check(
     '融合: 同一条记忆只占一个位置，三种来路分开说（本地#n / 星图#m / 两路）',

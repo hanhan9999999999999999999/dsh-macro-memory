@@ -198,6 +198,10 @@ const row = (over = {}) => ({
   check('section 与 context 都注册了', /svc\.section\(\{/.test(idx) && /svc\.context\(ambient\.decl\)/.test(idx))
   check('拆的时候两段一起拆', /disposeSection\?\.\(\)[\s\S]{0,300}disposeAmbient\?\.\(\)/.test(idx))
   check('开关与上限走活配置，不是挂载时读一次', /getCfg:\s*\(\)\s*=>\s*macroCfg/.test(idx))
+  // [0.60.1 · AUDIT A] buildSurface 是模块级函数，里面直接写 macroCfg / rerank 会 ReferenceError；
+  // 两个活值必须由 apply 一侧注入，设置页改了才即时生效。
+  check('buildSurface 的活值从参数进，不引用 apply 内局部量', /function buildSurface\(ctx, bridge, macro, logger, live = \{\}\)/.test(idx) && /rerankState:\s*live\.rerankState/.test(idx) && /getCfg:\s*live\.getCfg/.test(idx))
+  check('调用点把 rerankState 的实时状态（含引擎错误）传进去', /rerankState:\s*\(\)\s*=>\s*\(\{[\s\S]{0,200}engineError:/.test(idx))
   check('两个键进了 MACRO_KEYS（不然设置页存不住）', /'ambient'/.test(idx) && /'ambientMaxChars'/.test(idx))
   check('默认是开、默认上限来自 ambient.js 的常量', /ambient:\s*z\.union/.test(idx) && /ambientMaxChars:\s*AMBIENT_MAX_CHARS/.test(idx))
   check('section 那段文字仍是静态的（动态内容只能走 context，否则每轮打缓存）', !/clampGuide\([^)]*buildAmbient/.test(idx))

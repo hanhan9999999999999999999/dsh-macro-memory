@@ -449,6 +449,8 @@ if (denseUsable) {
   const kept = REV.revisionCount({ workspace: home, id: 'probe-rev001' })
   const back1 = REV.revisionContent({ workspace: home, id: 'probe-rev001', back: 1 })
   const silent = REV.revisionNote({ workspace: join(home, 'nope'), id: 'probe-rev001' }) === '' && REV.revisionContent({ workspace: join(home, 'nope'), id: 'probe-rev001' }) === null
+  // [0.60.1 · AUDIT F] 真实总次数没有落盘，回执只许报「手里留着几版」，不许拿留底条数冒充「改过几次」。
+  const note = REV.revisionNote({ workspace: home, id: 'probe-rev001' })
   const notMade = !existsSync(join(home, 'nope', '.dsh-meow', 'memory.db'))
 
   const wrong = []
@@ -461,6 +463,9 @@ if (denseUsable) {
   if (!shortOk.ok) wrong.push('短文本被闸门误拦')
   if (!(s1.saved === true && s2.saved === false && s2.why === 'same-as-last')) wrong.push('逐字相同的旧正文重复记了')
   if (kept !== 3) wrong.push(`留底 ${kept} 版（应为 3）`)
+  if (!(!/改过 \d+ 次/.test(note) && /留着最近 3 版/.test(note) && /最近 \d{4}-/.test(note))) {
+    wrong.push(`回执「${note}」：应报手里留 3 版，不得用留底条数冒充改过次数`)
+  }
   if (!(typeof back1 === 'string' && back1.length > 0)) wrong.push('取不回上一版')
   if (!silent || !notMade) wrong.push('没库时没闭嘴／顺手建了空库')
   check(

@@ -12020,6 +12020,9 @@ function searchTool(dir, view) {
       // cross-encoder 分（「问句 × 候选」逐对）。放在闸门/否定/地板之前，是因为后面那几步都读分数——
       // 重排必须先把分数定下来，否则「答得上这句问」的那条进不了地板线，标记就成了空话。
       // 没有 provider、provider 说没就绪、或 provider 抛错：一个字都不改（probe-rerank R1 守着这一条）。
+      // [0.60.1] 每次检索都清掉上一次的重排错误：它描述的是「最近一次检索」，
+      // 只在 setRerankProvider 时清会让一次失败之后每次检索都误报降级。
+      RERANK_LAST_ERROR = "";
       if (RERANK_PROVIDER !== null && ranked.length > 1) {
         try {
           // [2026-12-05 · 0.41.0] 打分池并集：CE 的候选池原本只看词法前 `RERANK_POOL` 条，词法排到
@@ -12031,9 +12034,12 @@ function searchTool(dir, view) {
           // [2026-12-05 · 0.41.0] 产品口径：provider 在场时引擎自己补并集（调用方不必知道稠密的存在）。
           // `MEOW_RERANK_UNION=0` 关掉；给数字改深度。稠密没就绪时 `denseRank` 交 null，这一行静默空转。
           // 调用方已经显式给了 `rerankExtraHits` 就按它的来，不叠加——两路各自补一次会让池子翻倍。
-          let unionIds = opts.rerankExtraHits;
-          if (!Array.isArray(unionIds) && opts.rerankUnion !== false) {
-            const depth = rerankUnionDepth(opts);
+          // [0.60.1] 这里原来写的是 `opts`，但本函数的入参叫 `args`（下面 `parsed = args`），
+          // 作用域里根本没有 `opts`：一进这段就抛 ReferenceError，被 catch 吞进
+          // RERANK_LAST_ERROR，provider 一次都调不到——语义重排整条链路默认静默失效。
+          let unionIds = parsed.rerankExtraHits;
+          if (!Array.isArray(unionIds) && parsed.rerankUnion !== false) {
+            const depth = rerankUnionDepth(parsed);
             if (depth > 0) {
               try {
                 const dr = await denseRank(query, docs, { denseTop: depth });

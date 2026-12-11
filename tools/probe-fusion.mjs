@@ -7665,6 +7665,29 @@ check(
   check('Q5 不给 shorten 时逐位老行为（全 id 原样）', without.includes('[fact ' + IDA + ']') && without.includes('[fact ws:' + IDB + ']'), '')
 }
 
+// [0.60.1 · AUDIT G] 前缀认亲的边界：短串不再互相折叠，≥8 位真前缀仍然算同一条。
+{
+  const fusionX = await import(pathToFileURL(join(root, 'lib/macro/fusion.js')).href)
+  const folded = fusionX.fuseRanked({
+    localHits: [{ id: 'r1' }],
+    graphNodes: [{ id: 'ws:r128', level: 'fact' }],
+  })
+  check(
+    'Q6 短 id 不再被前缀折叠（r1 与 r128 是两条）',
+    folded.rows.length === 2 && folded.both === 0 && folded.graphOnly === 1,
+    `rows=${folded.rows.length} both=${folded.both}`,
+  )
+  const real = fusionX.fuseRanked({
+    localHits: [{ id: '0mcolid0-aaaaaaaaaaaaaaaaaaaaaaaaaa' }],
+    graphNodes: [{ id: 'ws:0mcolid0-aaaaaaaa', level: 'fact' }],
+  })
+  check(
+    'Q6b ≥8 位的真前缀仍然认亲（星图给前 12 位）',
+    real.rows.length === 1 && real.both === 1,
+    `rows=${real.rows.length} both=${real.both}`,
+  )
+}
+
 for (const d of disposers) {
   try {
     d()

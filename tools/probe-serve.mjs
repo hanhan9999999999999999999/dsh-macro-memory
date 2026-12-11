@@ -164,6 +164,55 @@ check(
 check('V6b 回执说清「没写进库」+ 三条路', /没有写进库/.test(String(killed.text)) && /macro-memory serve/.test(String(killed.text)) && /detach/.test(String(killed.text)), String(killed.text).split('\n')[0])
 check('V6c 待补交队列里有这一条', pendingCount(dataDir) === 1 && readFileSync(join(dataDir, PENDING_FILE), 'utf8').includes('服务不在时写的'), `pending ${pendingCount(dataDir)}`)
 
+// V6d：只读工具在服务失联时不进补交队列（0.60.1 · AUDIT D）——重放检索没有意义，还会挡住真写。
+const ro = await eng.call('memory_search', { query: '服务不在时写的', k: 5 }, as('codex'))
+check(
+  'V6d 只读工具失联：不排队、不写库、只说实话',
+  ro.share?.mode === 'readonly' &&
+    ro.share?.queued === false &&
+    pendingCount(dataDir) === 1 &&
+    /这次没有查到/.test(String(ro.text)),
+  `queued=${ro.share?.queued} / pending ${pendingCount(dataDir)}`,
+)
+
+// V6e/V6f：补交的判定看 `ok`，不看 HTTP 状态（0.60.1 · AUDIT E）。
+// 服务端把执行失败包在 200 里，旧逻辑当成功删队列；拒写则重试不会好转，应转死信。
+const client = await import(pathToFileURL(join(root, 'lib', 'core', 'client.js')).href)
+let roguePhase = 'fail'
+const rogue = http.createServer((req, res) => {
+  req.resume()
+  req.on('end', () => {
+    const body = JSON.stringify(
+      roguePhase === 'fail' ? { ok: false, error: 'boom' } : { ok: true, refused: true },
+    )
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(body)
+  })
+})
+await new Promise((resolve) => rogue.listen(0, '127.0.0.1', resolve))
+const rogueInfo = { url: `http://127.0.0.1:${rogue.address().port}`, token: 'probe-token' }
+const pendingDir = join(tmp, 'pending-e')
+mkdirSync(pendingDir, { recursive: true })
+client.enqueuePending(pendingDir, { requestId: 'probe-e-1', tool: 'memory_remember', args: {}, at: Date.now() })
+const flushFail = await client.flushPending(pendingDir, rogueInfo)
+const afterFail = client.readPending(pendingDir)
+check(
+  'V6e 补交遇到 HTTP 200 + ok:false：留在队列、记一次失败',
+  flushFail.sent === 0 && flushFail.failed === 1 && afterFail.length === 1 && Number(afterFail[0].attempts) === 1,
+  `sent=${flushFail.sent} left=${flushFail.left} attempts=${afterFail[0]?.attempts}`,
+)
+roguePhase = 'refused'
+const flushRefused = await client.flushPending(pendingDir, rogueInfo)
+check(
+  'V6f 服务端拒写：转死信、不无限重试',
+  flushRefused.refused === 1 &&
+    flushRefused.dead === 1 &&
+    client.readPending(pendingDir).length === 0 &&
+    existsSync(join(pendingDir, client.DEAD_FILE)),
+  `refused=${flushRefused.refused} dead=${flushRefused.dead}`,
+)
+await new Promise((resolve) => rogue.close(resolve))
+
 // V7：服务回来 → 补交
 const srv2 = await startServe({ ...engineOpts, cwd: ws })
 const back = await eng.call('memory_search', { query: '服务不在时写的', k: 20 }, as('codex'))

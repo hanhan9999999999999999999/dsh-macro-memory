@@ -3,6 +3,16 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.60.1 修复** · 七处静默失效：写完被吞、只读被排队、设置改了不生效、重排整条链默认不跑
+> **一、病：探针全绿，坏掉的地方没人喊。** 151 支 7,071 条一直全绿，但七处都落在「catch 吞掉」或「HTTP 200 之外」的路径上：客户端只认 `status === 200`（服务端执行失败也回 200）、只读检索在服务失联时照样进补交队列、`buildSurface` 是模块级函数却引用 apply 的局部量（`rerank` / `macroCfg`）→ `ReferenceError` 被 ambient 的 try/catch 吞掉、语义重排池并集分支引用不在作用域的 `opts` → 每次检索抛错后静默退回词法、修订计数被留底上限冒充、前缀相同的两个 id 被合并。
+> **二、客户端不再把失败当成功（P1）。** `lib/core/client.js` 的 `flushPending` 判据从 `status === 200` 改成「200 + 响应体 `ok !== false` + 非 `refused`」：`refused` 直接进死信 `pending.dead.jsonl`，执行失败按次记 `attempts`、满 5 次也进死信，其余留队下次再补；返回 `{sent,left,failed,refused,dead}`。此前 serve 掉线期间排队的写，在库 schema 变新 / 信任门拒写 / DB 出错时重放会被当成已交（实测 `BEFORE=2 → sent=2 → AFTER=0`，失败的两条直接从队列消失）。
+> **三、只读操作不再假装排队（P2）。** `memory_search / memory_read / memory_project / memory_audit` 失联时不进补交队列，回执改说「这次没有查到（只读操作，不写库、也不进补交队列）」；写操作仍是「没写进库、先排队」。也堵住服务返回 `ok:false` 时客户端仍报成功的那条路（现在明说「服务端执行失败」）。
+> **四、设置页与降级说明恢复（P2）。** `lib/index.js` 的 `buildSurface` 加第五参 `live`，由 apply 传入 `getCfg: () => macroCfg` 与 `rerankState`（并把引擎侧 `rerankProviderError()` 合进 `engineError`）；`lib/macro/defs/search.js` 的 `rerankDegradeNote` 先报引擎侧错误。此前设置页改 `ambient` / `ambientMaxChars` 永不生效（直到重挂插件），重排失败也永远不提示。
+> **五、重排恢复（P1）。** `vendor/meow-memory/lib/index.js` 重排池并集分支的 `opts` 改为函数内已有的 `parsed`，并在每次重排前清空 `RERANK_LAST_ERROR`。复现脚本从 `provider_calls=0 / rerank_error="opts is not defined"` 变成 `provider_calls=1 / rerank_error=""`。
+> **六、三处小账（P3）。** `revisionNote` 不再用只留 3 行的留底表冒充「改过 N 次」，改说「手里留着最近 N 版旧正文能退回去（最近 …）」；`sameMem` 只在短 id ≥8 位且互为前缀时判同一条（原先两个互为前缀的不同 id 会被合并）；`verify.mjs` 里钉 `sameMem` 旧实现的形状判据同步改钉新边界。
+> **七、判据。** 新增/扩写 10 条，全是先红后绿：`probe-serve` 17→20（V6d 只读不排队、V6e `200 {ok:false}` 必须留队并计 attempts、V6f `200 {ok:true,refused:true}` 必须进死信）、`probe-rerank` 61→64（引擎侧报错要说出来、正常时不许多话、关掉时沉默）、`probe-ambient` 52→54（`buildSurface` 的 live 接线）、`probe-fusion` 794→796（≥8 位前缀判亲、短串不折叠）、`probe-gold` G17 改判「不再报改过次数、须说清留了几版」。全量 **151/151 支、7,081 条**，exit 0（673.8 s）；`verify` ALL PASS、`doctor` ALL PASS、`skeleton --check` 同步；`baselines.json` 用 `--update-baselines` 重记（收敛 1 轮）。
+> **八、影响面。** 不改七层表、不改 schema、不改召回打分路径；改动集中在客户端补交、只读语义、注入侧接线、重排池与两处小账。实装两棵树已 `sync-trees --apply` 同步（先备份），运行中的 DSH 仍需重启才用上新代码。
+
 > **0.60.0 里程碑** · 改一行前端不用再等十分钟：分类小回归与并发池
 > **一、病：全量太重，于是没人跑。** 151 支 7,071 条，全量 570–615 s。改一行前端也要等十分钟才敢说「没碰坏别的」，实际退化成「只跑那一支」——而 `probe-update-guard` 那种 121 s 的支，恰恰是最容易被漏掉的。
 > **二、处方一：按「改了哪块」挑支（`--tag`）。** 把 151 支分十组（`assemble / core / recall / perf / write / inject / nebula / cli / docs / release`），一支可属多组、求并集；另加五支地基（清单 / 账本 / 版本单调 / 文档引用 / 装配契约）任何分类都跑。分组是人判的语义分组，不是静态依赖闭包——`lib/macro/recall.js` 那类间接读法正则抓不到，自动推会漏支。`--tag=nebula` 从 570 s 降到 **126 s / 16 支**。
