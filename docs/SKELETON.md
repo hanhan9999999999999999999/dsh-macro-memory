@@ -3,7 +3,7 @@
 > 本文件由 `node tools/skeleton.mjs` 从源码扫描生成，**不要手改**。
 > 校验：`node tools/skeleton.mjs --check`（代码与文档不同步时 exit 1）。
 
-- 包名 / 版本：`dsh-macro-memory` @ `0.59.9`
+- 包名 / 版本：`dsh-macro-memory` @ `0.59.10`
 - 入口：`lib/index.js`
 - 规模：lib 82 个 JS 文件 · vendor 52 个 · docs 41 份 · 探针 143 支
 
@@ -23,7 +23,7 @@
 | `lib` | 2 | 284.5 KB |
 | `lib/core` | 15 | 131.3 KB |
 | `lib/dense` | 1 | 5.5 KB |
-| `lib/macro` | 56 | 931.8 KB |
+| `lib/macro` | 56 | 933.5 KB |
 | `lib/mcp` | 2 | 13.1 KB |
 | `lib/rerank` | 4 | 49.5 KB |
 | `lib/ui` | 2 | 26.4 KB |
@@ -114,7 +114,7 @@
 | 工具 | 位置 |
 | --- | --- |
 | `memory_admin` | `lib/macro/defs/admin.js:505` |
-| `memory_audit` | `lib/macro/defs/audit.js:580` |
+| `memory_audit` | `lib/macro/defs/audit.js:613` |
 | `memory_dream` | `lib/macro/defs/dream.js:21` |
 | `memory_link` | `lib/macro/defs/link.js:216` |
 | `memory_project` | `lib/macro/defs/project.js:266` |
@@ -195,14 +195,14 @@
 | `docs/ARCHITECTURE.md` | 25.9 |
 | `docs/BENCH-ZH.md` | 19.8 |
 | `docs/BLUEPRINT.md` | 14.3 |
-| `docs/CHANGELOG.md` | 740.6 |
+| `docs/CHANGELOG.md` | 741.8 |
 | `docs/CLAIMS-MATRIX.md` | 8.1 |
 | `docs/CONTRIBUTING.md` | 7.1 |
 | `docs/DECISIONS.md` | 15.8 |
 | `docs/DEVELOPMENT.md` | 14.0 |
-| `docs/EVAL-CLAIMS.md` | 196.0 |
+| `docs/EVAL-CLAIMS.md` | 196.2 |
 | `docs/GLOSSARY.md` | 14.6 |
-| `docs/INTERNAL.md` | 2035.6 |
+| `docs/INTERNAL.md` | 2037.7 |
 | `docs/INTRO.md` | 9.5 |
 | `docs/MAC.md` | 12.2 |
 | `docs/NEBULA-UI-CONSTRAINTS.md` | 10.9 |

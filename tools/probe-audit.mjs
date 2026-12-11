@@ -603,5 +603,68 @@ const wsD = join(tmp, 'ws-draft')
   )
 }
 
+// ── 十五、命中太多也要有账（0.59.10）：被 limit 挤掉的命中不许从总数里消失 ──
+// 0.59.7 只给「扫描上限」出声；命中条数自己撞到 limit 时，多出来的那几条此前直接丢掉、
+// 连「共 N 项」都不算，读起来像「只有这么多」。这里钉住：丢掉几条要明写几条。
+{
+  const mkKey = (i) => `sk-proj-ABCDEFGHIJKLMNOPQRSTUVWXYZ01234${String(i).padStart(4, '0')}`
+  const wsCap2 = join(tmp, 'ws-hitcap')
+  mkdirSync(join(wsCap2, '.dsh-meow'), { recursive: true })
+  const { DatabaseSync } = await import('node:sqlite')
+  const capdb = new DatabaseSync(join(wsCap2, '.dsh-meow', 'memory.db'))
+  capdb.exec('CREATE TABLE fact (id TEXT PRIMARY KEY, status TEXT, content TEXT, updated_at INTEGER, project TEXT)')
+  const insCap = capdb.prepare('INSERT INTO fact (id, status, content, updated_at, project) VALUES (?, ?, ?, ?, ?)')
+  capdb.exec('BEGIN')
+  for (let i = 1; i <= 30; i += 1) {
+    insCap.run(`factcap${String(i).padStart(4, '0')}`, 'active', `导出脚本里粘进来的 key：${mkKey(i)}`, i, 'projCap')
+  }
+  capdb.exec('COMMIT')
+  capdb.close()
+
+  const { audit } = cleanState()
+  const outCap = String(await audit.execute({ scope: 'secret', limit: 5 }, { agent: { session: { header: { cwd: wsCap2 } } } }))
+  const fcap = jsonOf(outCap)?.findings ?? []
+  const capped = fcap.find((x) => x.code === 'secret_hits_capped')
+  const hitsCap = fcap.filter((x) => x.code === 'secret_in_memory')
+  check(
+    'R1 命中超过 limit 时明写「未列几条」，且已列条数真的让了位',
+    /命中 30 条/.test(String(capped?.evidence)) &&
+      /已列 4 条/.test(String(capped?.evidence)) &&
+      /未列 26 条/.test(String(capped?.evidence)) &&
+      hitsCap.length === 4,
+    `${String(capped?.evidence)}｜实际列出 ${hitsCap.length} 条`,
+  )
+  const outBig = String(await audit.execute({ scope: 'secret', limit: 50 }, { agent: { session: { header: { cwd: wsCap2 } } } }))
+  const fbig = jsonOf(outBig)?.findings ?? []
+  check(
+    'R2 limit 够大时这条消失，30 条全部列出',
+    !fbig.some((x) => x.code === 'secret_hits_capped') && fbig.filter((x) => x.code === 'secret_in_memory').length === 30,
+    JSON.stringify(fbig.map((x) => x.code)),
+  )
+
+  // 草稿侧同一条规则：项目名取自蓝图，节点本身不带项目。
+  const wsCapDraft = join(tmp, 'ws-hitcap-draft')
+  mkdirSync(join(wsCapDraft, '.dsh-meow'), { recursive: true })
+  const neb4 = new DatabaseSync(join(process.env.DSH_HOME, 'memory-nebula', 'nebula.db'))
+  neb4
+    .prepare('INSERT INTO blueprints (id,title,project,workspace,status,deleted_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)')
+    .run('bp-hitcap', '命中草稿', 'projDraft', wsCapDraft, 'draft', 0, 1, 1)
+  const insNodeCap = neb4.prepare('INSERT INTO blueprint_nodes (id,blueprint_id,title,content,memory_id,updated_at) VALUES (?,?,?,?,?,?)')
+  neb4.exec('BEGIN')
+  for (let i = 1; i <= 30; i += 1) {
+    insNodeCap.run(`nodecap${String(i).padStart(4, '0')}`, 'bp-hitcap', '', `草稿里贴进来的 key：${mkKey(i)}`, '', i)
+  }
+  neb4.exec('COMMIT')
+  neb4.close()
+  const outCapD = String(await audit.execute({ scope: 'secret', limit: 5 }, { agent: { session: { header: { cwd: wsCapDraft } } } }))
+  const fcapD = jsonOf(outCapD)?.findings ?? []
+  const cappedD = fcapD.find((x) => x.code === 'secret_hits_capped')
+  check(
+    'R3 草稿侧同样明写未列条数（不按蓝图折叠、不静默丢）',
+    /命中 30 条/.test(String(cappedD?.evidence)) && /未列 26 条/.test(String(cappedD?.evidence)),
+    String(cappedD?.evidence),
+  )
+}
+
 console.log(`\n${pass} pass / ${fail} fail`)
 if (fail > 0) process.exitCode = 1
