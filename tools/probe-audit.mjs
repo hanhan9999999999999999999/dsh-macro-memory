@@ -538,5 +538,70 @@ const wsD = join(tmp, 'ws-draft')
   )
 }
 
+// ── 十四、没轮到的那一半落在哪些项目（0.59.9）：截断要说得出「该先看哪儿」 ──
+// 只说「还有 6 条没看」还是要人去翻；把没看的那部分按项目数一遍，才知道先查哪儿。
+// 这两条钉住分布是按「同一条 ORDER BY 的补集」算的，不是拿全库分组糊弄。
+{
+  const wsHot = join(tmp, 'ws-hot')
+  mkdirSync(join(wsHot, '.dsh-meow'), { recursive: true })
+  const { DatabaseSync } = await import('node:sqlite')
+  const hotdb = new DatabaseSync(join(wsHot, '.dsh-meow', 'memory.db'))
+  hotdb.exec(
+    'CREATE TABLE fact (id TEXT PRIMARY KEY, status TEXT, content TEXT, updated_at INTEGER, project TEXT)',
+  )
+  const insHot = hotdb.prepare(
+    'INSERT INTO fact (id, status, content, updated_at, project) VALUES (?, ?, ?, ?, ?)',
+  )
+  hotdb.exec('BEGIN')
+  for (let i = 0; i < 2000; i += 1) {
+    insHot.run(`factseen${String(i).padStart(4, '0')}`, 'active', '干净', 100 + i, 'seen-proj')
+  }
+  insHot.run('factunseen1', 'active', '干净', 1, 'projA')
+  insHot.run('factunseen2', 'active', '干净', 2, 'projA')
+  insHot.run('factunseen3', 'active', '干净', 3, 'projA')
+  insHot.run('factunseen4', 'active', '干净', 4, 'projA')
+  insHot.run('factunseen5', 'active', '干净', 5, '')
+  insHot.run('factunseen6', 'active', '干净', 6, '')
+  hotdb.exec('COMMIT')
+  hotdb.close()
+
+  const neb3 = new DatabaseSync(join(process.env.DSH_HOME, 'memory-nebula', 'nebula.db'))
+  const insBp = neb3.prepare(
+    'INSERT INTO blueprints (id,title,project,workspace,status,deleted_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)',
+  )
+  insBp.run('bp-hota', '热点草稿A', 'projA', wsHot, 'draft', 0, 1, 1)
+  insBp.run('bp-hotb', '热点草稿B', 'projB', wsHot, 'draft', 0, 1, 1)
+  const insNodeHot = neb3.prepare(
+    'INSERT INTO blueprint_nodes (id,blueprint_id,title,content,memory_id,updated_at) VALUES (?,?,?,?,?,?)',
+  )
+  neb3.exec('BEGIN')
+  for (let i = 0; i < 2000; i += 1) {
+    insNodeHot.run(`nodehotseen${String(i).padStart(4, '0')}`, 'bp-hotb', '', '干净草稿', '', 100 + i)
+  }
+  for (let i = 1; i <= 4; i += 1) insNodeHot.run(`nodehotunseen${i}`, 'bp-hota', '', '干净草稿', '', i)
+  neb3.exec('COMMIT')
+  neb3.close()
+
+  const { audit } = cleanState()
+  const outHot = String(
+    await audit.execute({ scope: 'secret' }, { agent: { session: { header: { cwd: wsHot } } } }),
+  )
+  const fh = jsonOf(outHot)?.findings ?? []
+  const memHot = fh.find((x) => x.code === 'secret_scan_truncated' && /记忆库/.test(String(x.detail)))
+  const draftHot = fh.find((x) => x.code === 'secret_scan_truncated' && /草稿/.test(String(x.detail)))
+  check(
+    'Q1 记忆库截断说清没看的那几条分属哪些项目',
+    /未看 6 条/.test(String(memHot?.evidence)) &&
+      /projA 4/.test(String(memHot?.evidence)) &&
+      /未归属 2/.test(String(memHot?.evidence)),
+    String(memHot?.evidence),
+  )
+  check(
+    'Q2 草稿截断同样按项目数（项目名取自蓝图，不是节点）',
+    /未看 4 条/.test(String(draftHot?.evidence)) && /projA 4/.test(String(draftHot?.evidence)),
+    String(draftHot?.evidence),
+  )
+}
+
 console.log(`\n${pass} pass / ${fail} fail`)
 if (fail > 0) process.exitCode = 1
