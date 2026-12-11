@@ -153,7 +153,7 @@
     "tools/probe-zh-sem.mjs": 6,
     "tools/smoke-blueprint.mjs": 33,
     "verify.mjs": 2037,
-    "tools/probe-regress.mjs": 19
+    "tools/probe-regress.mjs": 20
   },
   "ms": {
     "tools/check-client-bundle.mjs": 69,
@@ -306,7 +306,7 @@
     "tools/probe-zh-sem.mjs": 123,
     "tools/smoke-blueprint.mjs": 4663,
     "verify.mjs": 7567,
-    "tools/probe-regress.mjs": 390
+    "tools/probe-regress.mjs": 423
   },
   "budgetMs": {
     "tools/check-client-bundle.mjs": 30000,

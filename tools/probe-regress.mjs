@@ -150,6 +150,7 @@ check('R14 --exact 精确匹配（--only 的子串语义会把一支塞进两个
 
 check('R14b --jobs 默认 1：不写这个参数时行为与 0.59.10 完全一样', src.includes("opt('jobs') ?? '1'") && src.includes('jobs > 1'))
 check('R14c 没回来的支当红处理（桶挂了不许让它悄悄消失）', src.includes('并发池：这一支没有返回'))
+check('R14d 并发池每桶有超时墙（串行路径每支都有 timeout: budget，并发不能没有——卡死会永远挂住）', src.includes('budgetOf') && src.includes("child.kill('SIGKILL')") && src.includes('killed ? -1 : code'))
 
 console.log(`\n${failed === 0 ? 'ALL PASS' : `${failed} FAILED`}  ${pass} 条`)
 if (failed > 0) process.exitCode = 1

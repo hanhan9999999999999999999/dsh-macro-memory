@@ -20726,4 +20726,4 @@ R14b `--jobs` 默认 1（不写这个参数时行为与上一版完全一样）/
 
 ### 四、规模
 
-全仓 151 支 / **7,070 条**（`probe-regress` 19 + `probe-update-guard` 归队 14）。
+全仓 151 支 / **7,071 条**（`probe-regress` 20 + `probe-update-guard` 归队 14）。

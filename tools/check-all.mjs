@@ -800,9 +800,21 @@ const runPool = async (list, n) => {
           })
           let out = ''
           let err = ''
+          // 桶内各支预算之和 + 60s 余量：串行路径每支都有墙（measure 里 `timeout: budget`），
+          // 并发路径不能没有——否则哪一支卡死（等网络、死循环）就把整条命令永远挂在那儿，
+          // 而「没返回的支当红」那条判据永远等不到 close，等于没有保护。
+          let killed = false
+          const budgetOf = (b) => b.items.reduce((s, [f]) => s + budgetFor(baselines, f), 0) + 60_000
+          const timer = setTimeout(() => {
+            killed = true
+            child.kill('SIGKILL')
+          }, budgetOf(b))
           child.stdout.on('data', (d) => (out += d))
           child.stderr.on('data', (d) => (err += d))
-          child.on('close', (code) => resolve({ i, code, out, err }))
+          child.on('close', (code) => {
+            clearTimeout(timer)
+            resolve({ i, code: killed ? -1 : code, out, err: killed ? `${err}\n[超时] 桶 ${i + 1} 超过预算 ${Math.round(budgetOf(b) / 1000)}s，已被杀掉（桶内各支按「没返回」记红）\n` : err })
+          })
         }),
     ),
   )
