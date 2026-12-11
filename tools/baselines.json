@@ -1,7 +1,7 @@
 {
   "note": "断言数与耗时基线：counts=每支自检脚本的 PASS 条数，ms=上次实测耗时，budgetMs=超时就杀的上限（约 4×ms，最低 30s），实际耗时超过 ms 的 1.5 倍只提醒不判红。故意增减断言、或确认某支本来就该这么慢之后，跑 node tools/check-all.mjs --update-baselines 重记。",
   "generatedBy": "tools/check-all.mjs --update-baselines",
-  "version": "0.59.7",
+  "version": "0.59.8",
   "counts": {
     "verify.mjs": 2037,
     "tools/probe-fusion.mjs": 794,
@@ -149,7 +149,7 @@
     "tools/probe-reinject.mjs": 18,
     "tools/probe-edge-review.mjs": 9,
     "tools/probe-inject-budget.mjs": 34,
-    "tools/probe-audit.mjs": 58
+    "tools/probe-audit.mjs": 61
   },
   "ms": {
     "verify.mjs": 7298,
@@ -298,7 +298,7 @@
     "tools/probe-reinject.mjs": 422,
     "tools/probe-edge-review.mjs": 102,
     "tools/probe-inject-budget.mjs": 372,
-    "tools/probe-audit.mjs": 3597
+    "tools/probe-audit.mjs": 3765
   },
   "budgetMs": {
     "verify.mjs": 30000,

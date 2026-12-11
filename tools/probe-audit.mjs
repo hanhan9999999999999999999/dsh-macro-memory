@@ -477,5 +477,66 @@ const wsD = join(tmp, 'ws-draft')
   )
 }
 
+// ── 十三、上限之内先看最新的（0.59.8）：切一段要切得有道理 ───────────────────
+// 只来得及看 2000 条时，按 rowid 随便切一段没有意义；按 updated_at 倒序至少保证
+// 「刚写进来的都看过，没看的都是更早的」。这三条钉住顺序真的生效——旧两条带密钥、
+// 且**先插入**（rowid 在前），如果 ORDER BY 失效退回原顺序，它们必然被扫到、判据转红。
+{
+  const wsOrder = join(tmp, 'ws-order')
+  mkdirSync(join(wsOrder, '.dsh-meow'), { recursive: true })
+  const { DatabaseSync } = await import('node:sqlite')
+  const KEY_OLD = 'AKIAIOSFODNN7EXAMPLE'
+  const KEY_NEW = 'ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
+  const ord = new DatabaseSync(join(wsOrder, '.dsh-meow', 'memory.db'))
+  ord.exec('CREATE TABLE fact (id TEXT PRIMARY KEY, status TEXT, content TEXT, updated_at INTEGER)')
+  const insOrd = ord.prepare('INSERT INTO fact (id, status, content, updated_at) VALUES (?, ?, ?, ?)')
+  ord.exec('BEGIN')
+  insOrd.run('factold0001', 'active', `最旧的一条：${KEY_OLD}`, 1)
+  insOrd.run('factold0002', 'active', `次旧的一条：${KEY_OLD}`, 2)
+  for (let i = 0; i < 2000; i += 1) insOrd.run(`factnew${String(i).padStart(4, '0')}`, 'active', '干净的正文', 100 + i)
+  insOrd.run('factnewest99', 'active', `最新的一条：${KEY_NEW}`, 9999)
+  ord.exec('COMMIT')
+  ord.close()
+
+  const neb2 = new DatabaseSync(join(process.env.DSH_HOME, 'memory-nebula', 'nebula.db'))
+  neb2
+    .prepare(
+      'INSERT INTO blueprints (id,title,project,workspace,status,deleted_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)',
+    )
+    .run('bp-order', '顺序草稿', '', wsOrder, 'draft', 0, 1, 1)
+  const insNodeOrd = neb2.prepare(
+    'INSERT INTO blueprint_nodes (id,blueprint_id,title,content,memory_id,updated_at) VALUES (?,?,?,?,?,?)',
+  )
+  neb2.exec('BEGIN')
+  insNodeOrd.run('nodeold0001', 'bp-order', '', `旧草稿：${KEY_OLD}`, '', 1)
+  insNodeOrd.run('nodeold0002', 'bp-order', '', `旧草稿：${KEY_OLD}`, '', 2)
+  for (let i = 0; i < 2000; i += 1) insNodeOrd.run(`nodenew${String(i).padStart(4, '0')}`, 'bp-order', '', '干净草稿', '', 100 + i)
+  neb2.exec('COMMIT')
+  neb2.close()
+
+  const { audit } = cleanState()
+  const outOrder = String(
+    await audit.execute({ scope: 'secret' }, { agent: { session: { header: { cwd: wsOrder } } } }),
+  )
+  const fo = jsonOf(outOrder)?.findings ?? []
+  const ids = fo.map((x) => `${x.code}·${x.evidence}`)
+  check(
+    'P1 上限之内先看最新的：最旧两条（带密钥）不在回执里',
+    !fo.some((x) => /factold000[12]/.test(String(x.evidence))),
+    JSON.stringify(ids),
+  )
+  check(
+    'P2 最新那条的密钥照样报（不是整层跳过）',
+    fo.some((x) => x.code === 'secret_in_memory' && /factnewest99/.test(String(x.evidence))),
+    JSON.stringify(ids),
+  )
+  check(
+    'P3 草稿侧也按更新切：最旧两条不报、未看 2 条',
+    !fo.some((x) => /nodeold000[12]/.test(String(x.evidence))) &&
+      fo.some((x) => x.code === 'secret_scan_truncated' && /草稿/.test(String(x.detail)) && /未看 2 条/.test(String(x.evidence))),
+    JSON.stringify(ids),
+  )
+}
+
 console.log(`\n${pass} pass / ${fail} fail`)
 if (fail > 0) process.exitCode = 1
