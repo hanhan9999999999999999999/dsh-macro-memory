@@ -116,7 +116,7 @@ function cleanState({ hygiene = '记忆体检：共 0 项（只诊断，不动�
   check('A1 第九工具已注册为 memory_audit', Boolean(audit), audit?.name ?? 'missing')
   check('A2 描述单行且不超过 200 字', typeof audit?.description === 'string' && !audit.description.includes('\n') && audit.description.length <= 200, `${audit?.description?.length ?? 0} 字`)
   check('A3 描述写明只读与结构化建议', /只读|零写入/.test(audit?.description ?? '') && /suggestedTool|建议/.test(audit?.description ?? ''), audit?.description ?? '')
-  check('A4 scope 六档枚举', JSON.stringify(audit?.parameters?.properties?.scope?.enum) === JSON.stringify(['all', 'budget', 'links', 'graph', 'snapshot', 'secret']), JSON.stringify(audit?.parameters?.properties?.scope?.enum))
+  check('A4 scope 七档枚举', JSON.stringify(audit?.parameters?.properties?.scope?.enum) === JSON.stringify(['all', 'budget', 'links', 'graph', 'snapshot', 'secret', 'project']), JSON.stringify(audit?.parameters?.properties?.scope?.enum))
   check('A5 scope 不是必填', !(audit?.parameters?.required ?? []).includes('scope'), JSON.stringify(audit?.parameters?.required ?? []))
   check('A6 有 limit 整型参数', audit?.parameters?.properties?.limit?.type === 'integer', audit?.parameters?.properties?.limit?.type ?? '')
 }

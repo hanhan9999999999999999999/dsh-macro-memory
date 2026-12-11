@@ -83,6 +83,9 @@
 - time.hours: {n} h ago
 - time.days: {n} d ago
 - reflect.noProjects: (none yet)
+- reflect.excerptHead: [Latest turn excerpt]
+- reflect.noExcerpt: (No conversation text was available to excerpt this turn. If the context is also unavailable, reply "no memory needed"; do not claim the message was empty.)
+- reflect.emptyPrompt: Memory reflection task (the prompt file is empty; use the latest turn excerpt below. If nothing important happened, reply "no memory needed".)
 - reflect.incidentHead: ⚠️ Something broke during this turn, so the plugin called this reflection itself (not a step-count cadence):
 - reflect.incidentTools: · {count} tool failure(s){detail}
 - reflect.incidentDetail:  ({detail})

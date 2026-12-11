@@ -140,7 +140,7 @@ const EXTRA = {
   // 这件事（sessions/ 与 snapshots/ 都在插件侧），默认 dry-run 只列清单，登记在这里才算「有出处」。
   // [0.44.0 · why] compare：来源解释里的「和谁比」——vendor 的 admin 原来没有这个动作，
   // 同题冲突的对照对象由融合层自己挑，登记在这里才算「有出处」。
-  'memory_admin': ['action', 'target', 'limit', 'kind', 'hubs', 'verbose', 'apply', 'provider', 'items', 'page', 'since', 'until', 'compare', 'inject'],
+  'memory_admin': ['action', 'target', 'limit', 'kind', 'hubs', 'verbose', 'apply', 'aliases', 'provider', 'items', 'page', 'since', 'until', 'compare', 'inject'],
   // [0.57.2] scope：第九工具只读审计自己选检查面；vendor 没有这个工具，登记在这里才算「有出处」。
   'memory_audit': ['scope', 'limit'],
   // [macro-fusion 0.2.117] supersedes：写新的同时把被顶掉的旧条目降格并留取代句，是统一工具自己加的能力

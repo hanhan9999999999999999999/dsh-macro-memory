@@ -888,7 +888,7 @@ export function contractChecklist({
         costSrcP.includes('更早的 ${older} 条没进这次统计') &&
         costSrcP.includes('另有 ${broken} 行解析不出来') &&
         costSrcP.includes('export function readCost(limit = 200)') &&
-        costSrcP.includes('return { body: lines.join') &&
+        /return \{\s*body: lines\.join/.test(costSrcP) &&
         costSrcP.includes('scope: costScope(n, entries.length, detail.entries.length, detail.badLines)') &&
         adminSrcP.includes('const c = readCost(lim.value)') &&
         adminSrcP.includes('[c.scope, lim.note]') &&

@@ -83,6 +83,9 @@
 - time.hours: {n} 小时前
 - time.days: {n} 天前
 - reflect.noProjects: （暂无）
+- reflect.excerptHead: 【最近一轮摘录】
+- reflect.noExcerpt: （本轮没有可摘录的对话文本；若上下文也看不到，直接回复「无需记忆」，不要声称消息为空。）
+- reflect.emptyPrompt: 记忆反思任务（提示词文件为空，按下面的最近一轮摘录完成本次反思；没有重要信息直接回复「无需记忆」。）
 - reflect.incidentHead: ⚠️ 这一轮出了事故，所以是插件自己把你叫来反思（不是攒够轮数）：
 - reflect.incidentTools: · 工具失败 {count} 次{detail}
 - reflect.incidentDetail: （{detail}）

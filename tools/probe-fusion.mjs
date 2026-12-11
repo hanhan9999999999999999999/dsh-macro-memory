@@ -4610,7 +4610,7 @@ const adminEnum = tools.get('memory_admin').parameters.properties.action.enum
 const tableKeys = Object.keys(adminMod.ACTIONS)
 check('K1 枚举就是动作表本身（同一份数据）', JSON.stringify(adminEnum) === JSON.stringify(tableKeys), adminEnum.join('/'))
 // 动作表每加一行都要在这里点名：数量对了但换了名字同样算坏。
-check('K2 动作表十五行，一个不多一个不少', tableKeys.length === 15 && ['home', 'stats', 'hygiene', 'sources', 'why', 'ingest', 'cost', 'inject', 'inject_budget', 'budget', 'suspect', 'snapshot', 'dream', 'links', 'guide'].every((k) => tableKeys.includes(k)), tableKeys.join('/'))
+check('K2 动作表十六行，一个不多一个不少', tableKeys.length === 16 && ['home', 'stats', 'hygiene', 'sources', 'why', 'ingest', 'cost', 'inject', 'inject_budget', 'budget', 'suspect', 'snapshot', 'dream', 'projects', 'links', 'guide'].every((k) => tableKeys.includes(k)), tableKeys.join('/'))
 check('K3 每个动作恰好一种实现', tableKeys.every((k) => ['call', 'graph', 'local'].filter((kind) => adminMod.ACTIONS[k].kind === kind).length === 1) && tableKeys.every((k) => adminMod.ACTIONS[k].kind), tableKeys.map((k) => `${k}:${adminMod.ACTIONS[k].kind}`).join(' '))
 const deadEnds = []
 for (const action of adminEnum) {
@@ -5727,14 +5727,14 @@ check(
   const statsStray = text(await run('memory_admin', { action: 'stats', limit: 5 }))
   check(
     'AY2 stats 配了 limit：要说清 limit 归 hygiene / why / cost / inject / suspect / snapshot / dream / links，stats 不读它',
-    first(statsStray).includes('limit 是 hygiene / why / cost / inject / budget / suspect / snapshot / dream / links 的') && first(statsStray).includes('stats 不读它'),
+    first(statsStray).includes('limit 是 hygiene / why / cost / inject / budget / suspect / snapshot / dream / projects / links 的') && first(statsStray).includes('stats 不读它'),
     first(statsStray).slice(0, 140),
   )
 
   const homeStray = text(await run('memory_admin', { action: 'home', limit: 3 }))
   check(
     'AY3 home 配了 limit：必须被点出来（不许因为「反正读了一个参数」就整句吞掉）',
-    first(homeStray).includes('limit 是 hygiene / why / cost / inject / budget / suspect / snapshot / dream / links 的') && first(homeStray).includes('home 不读它'),
+    first(homeStray).includes('limit 是 hygiene / why / cost / inject / budget / suspect / snapshot / dream / projects / links 的') && first(homeStray).includes('home 不读它'),
     first(homeStray).slice(0, 140),
   )
 
@@ -5748,7 +5748,7 @@ check(
   const guideStray = text(await run('memory_admin', { action: 'guide', limit: 5 }))
   check(
     'AY5 手册豁免抬头但不豁免说话：末尾补 limit 那句，第一行仍是门牌',
-    guideStray.startsWith('宏记忆有三个面') && guideStray.includes('limit 是 hygiene / why / cost / inject / budget / suspect / snapshot / dream / links 的'),
+    guideStray.startsWith('宏记忆有三个面') && guideStray.includes('limit 是 hygiene / why / cost / inject / budget / suspect / snapshot / dream / projects / links 的'),
     guideStray.split('\n').slice(-1)[0].slice(0, 120),
   )
 

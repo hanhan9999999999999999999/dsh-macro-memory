@@ -1,7 +1,7 @@
 {
   "note": "断言数与耗时基线：counts=每支自检脚本的 PASS 条数，ms=上次实测耗时，budgetMs=超时就杀的上限（约 4×ms，最低 30s），实际耗时超过 ms 的 1.5 倍只提醒不判红。故意增减断言、或确认某支本来就该这么慢之后，跑 node tools/check-all.mjs --update-baselines 重记。",
   "generatedBy": "tools/check-all.mjs --update-baselines",
-  "version": "0.60.2",
+  "version": "0.61.0",
   "counts": {
     "tools/check-client-bundle.mjs": 16,
     "tools/check-market.mjs": 55,
@@ -108,7 +108,7 @@
     "tools/probe-picks.mjs": 25,
     "tools/probe-platform.mjs": 23,
     "tools/probe-precomputed.mjs": 20,
-    "tools/probe-project.mjs": 82,
+    "tools/probe-project.mjs": 150,
     "tools/probe-question-strip.mjs": 6,
     "tools/probe-recall-fold.mjs": 8,
     "tools/probe-recall.mjs": 137,
@@ -154,7 +154,7 @@
     "tools/probe-words.mjs": 20,
     "tools/probe-zh-sem.mjs": 6,
     "tools/smoke-blueprint.mjs": 33,
-    "verify.mjs": 2037,
+    "verify.mjs": 2039,
     "tools/probe-regress.mjs": 20
   },
   "ms": {
@@ -263,7 +263,7 @@
     "tools/probe-picks.mjs": 739,
     "tools/probe-platform.mjs": 146,
     "tools/probe-precomputed.mjs": 479,
-    "tools/probe-project.mjs": 489,
+    "tools/probe-project.mjs": 964,
     "tools/probe-question-strip.mjs": 109,
     "tools/probe-recall-fold.mjs": 97,
     "tools/probe-recall.mjs": 1179,
@@ -309,7 +309,7 @@
     "tools/probe-words.mjs": 127,
     "tools/probe-zh-sem.mjs": 141,
     "tools/smoke-blueprint.mjs": 4536,
-    "verify.mjs": 7419,
+    "verify.mjs": 7179,
     "tools/probe-regress.mjs": 380
   },
   "budgetMs": {

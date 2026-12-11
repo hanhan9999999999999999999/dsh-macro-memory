@@ -412,6 +412,16 @@ const TEXT_MACOS = {
     ['settings.search.placeholder', 'Search settings'],
     ['settings.notes.title', 'Notes'],
     ['settings.notes.body', 'Every change is written the moment you leave a field; nothing is staged.'],
+    ['settings.ledger.title', 'Ledgers (read-only)'],
+    ['settings.ledger.blurb', 'Injection and token usage read straight from the local logs; this card never writes.'],
+    ['settings.ledger.refresh', 'Refresh'],
+    ['settings.ledger.loading', 'Reading…'],
+    ['settings.ledger.token', 'Token estimate'],
+    ['settings.ledger.estimate', '~{low}–{high} tokens from {chars} characters; an order of magnitude, not a bill.'],
+    ['settings.ledger.inject', 'Injection ledger'],
+    ['settings.ledger.cost', 'Tool-call cost ledger'],
+    ['settings.ledger.empty', 'No entries yet.'],
+    ['settings.ledger.error', 'Ledger route failed: {error}'],
     ['settings.runtime.ns', 'Namespace'],
     ['settings.runtime.mode', 'Scope mode'],
     ['settings.runtime.writable', 'Writable'],
@@ -470,6 +480,16 @@ const TEXT_MACOS = {
     ['settings.search.placeholder', '搜索设置项'],
     ['settings.notes.title', '说明'],
     ['settings.notes.body', '离开输入框即写盘，没有暂存这一步。'],
+    ['settings.ledger.title', '账本（只读）'],
+    ['settings.ledger.blurb', '注入账与 Token 用量，直接从本机日志读；这张卡片不写入任何东西。'],
+    ['settings.ledger.refresh', '刷新'],
+    ['settings.ledger.loading', '读取中…'],
+    ['settings.ledger.token', 'Token 粗估'],
+    ['settings.ledger.estimate', '约 {low}–{high} tokens（{chars} 字符）；是量级，不是账单。'],
+    ['settings.ledger.inject', '注入账'],
+    ['settings.ledger.cost', '工具调用账'],
+    ['settings.ledger.empty', '还没有记录。'],
+    ['settings.ledger.error', '账本路由读取失败：{error}'],
     ['settings.runtime.ns', '命名空间'],
     ['settings.runtime.mode', '作用域模式'],
     ['settings.runtime.writable', '可写'],
@@ -528,6 +548,16 @@ const TEXT_MACOS = {
     ['settings.search.placeholder', 'Buscar ajustes'],
     ['settings.notes.title', 'Notas'],
     ['settings.notes.body', 'Cada mudança é gravada ao sair do campo; nada fica em espera.'],
+    ['settings.ledger.title', 'Livros (somente leitura)'],
+    ['settings.ledger.blurb', 'Injeção e uso de tokens lidos dos logs locais; este cartão não grava nada.'],
+    ['settings.ledger.refresh', 'Atualizar'],
+    ['settings.ledger.loading', 'Lendo…'],
+    ['settings.ledger.token', 'Estimativa de tokens'],
+    ['settings.ledger.estimate', '~{low}–{high} tokens a partir de {chars} caracteres; ordem de grandeza, não fatura.'],
+    ['settings.ledger.inject', 'Livro de injeção'],
+    ['settings.ledger.cost', 'Livro de custo das ferramentas'],
+    ['settings.ledger.empty', 'Ainda não há registros.'],
+    ['settings.ledger.error', 'Falha na rota do livro: {error}'],
     ['settings.runtime.ns', 'Namespace'],
     ['settings.runtime.mode', 'Modo do escopo'],
     ['settings.runtime.writable', 'Gravável'],
@@ -790,6 +820,8 @@ html[data-theme="dark"] .meowmm_set_page{
 .mm_rowtext{display:flex;flex-direction:column;gap:2px;min-width:0}
 .mm_lbl{align-items:center;display:flex;font-size:var(--mm-fs-13);font-weight:500;gap:8px}
 .mm_hint{color:var(--mm-tx-3);font-size:var(--mm-fs-12);line-height:1.5}
+.mm_ledger_pre{background:var(--mm-panel-2);border:1px solid var(--mm-line);border-radius:7px;color:var(--mm-tx-2);font-family:ui-monospace,monospace;font-size:11px;line-height:1.55;margin:0;max-height:220px;overflow:auto;padding:8px 10px;white-space:pre-wrap;word-break:break-word}
+.mm_ledger_btn{margin-left:auto}
 .mm_ctrl{align-items:center;display:flex;flex:none;gap:8px;padding-top:1px}
 .mm_inp{background:var(--mm-control-bg);border:1px solid var(--mm-line-2);border-radius:7px;color:var(--mm-tx);font-family:inherit;font-size:var(--mm-fs-12);height:26px;padding:0 8px;transition:border-color var(--mm-dur-1) var(--mm-ease-out),box-shadow var(--mm-dur-1) var(--mm-ease-out),background var(--mm-dur-1) var(--mm-ease-out)}
 .mm_inp:hover:not([disabled]){border-color:var(--mm-tx-3)}
@@ -1190,6 +1222,107 @@ const MACOS_RENDER = `  if (snap.status === "loading") {
   };
   const saveState = error !== null ? "mm_savebar_on mm_savebar_err" : savedAt > 0 ? "mm_savebar_on" : totalChanged > 0 ? "mm_savebar_on mm_savebar_warn" : "";
   const saveText = error !== null ? error : savedAt > 0 ? t("settings.saved") : totalChanged > 0 ? t("settings.dirty", { n: totalChanged }) : t("settings.livehint");
+  const ledgerActive = ledger.status === "ready" ? ledger.data?.inject?.active ?? null : null;
+  const ledgerCost = ledger.status === "ready" ? ledger.data?.cost ?? null : null;
+  const ledgerToken = ledger.status === "ready" ? ledger.data?.token ?? null : null;
+  const ledgerCard = el(
+    "section",
+    { className: "mm_group", "aria-label": t("settings.ledger.title") },
+    el(
+      "div",
+      { className: "mm_group_head" },
+      el("span", { className: "mm_gico" }, mmIco("settings.group.runtime")),
+      el(
+        "div",
+        { className: "mm_gt" },
+        el("div", { className: "mm_gtitle" }, t("settings.ledger.title")),
+        el("div", { className: "mm_gblurb" }, t("settings.ledger.blurb"))
+      ),
+      el(
+        "button",
+        {
+          className: "mm_reset mm_ledger_btn",
+          type: "button",
+          disabled: ledger.status === "loading",
+          onClick: () => {
+            void loadLedger();
+          }
+        },
+        ledger.status === "loading" ? t("settings.ledger.loading") : t("settings.ledger.refresh")
+      )
+    ),
+    el(
+      "div",
+      { className: "mm_rows" },
+      ledger.status === "loading"
+        ? el("div", { className: "mm_row" }, el("span", { className: "mm_hint" }, t("settings.ledger.loading")))
+        : null,
+      ledger.status === "error"
+        ? el(
+            "div",
+            { className: "mm_row mm_row_wide" },
+            el("div", { className: "mm_rowtext" }, el("span", { className: "mm_err" }, t("settings.ledger.error", { error: ledger.error ?? "" })))
+          )
+        : null,
+      ledger.status === "ready"
+        ? [
+            el(
+              "div",
+              { key: "token", className: "mm_row" },
+              el(
+                "div",
+                { className: "mm_rowtext" },
+                el("span", { className: "mm_lbl" }, t("settings.ledger.token")),
+                el(
+                  "span",
+                  { className: "mm_hint" },
+                  t("settings.ledger.estimate", {
+                    low: Number(ledgerToken?.low ?? 0).toLocaleString(),
+                    high: Number(ledgerToken?.high ?? 0).toLocaleString(),
+                    chars: Number(ledgerToken?.chars ?? 0).toLocaleString()
+                  })
+                )
+              ),
+              el(
+                "div",
+                { className: "mm_ctrl" },
+                el(
+                  "span",
+                  { className: "mm_badge mm_badge_ro" },
+                  Number(ledgerToken?.low ?? 0).toLocaleString() + "–" + Number(ledgerToken?.high ?? 0).toLocaleString()
+                )
+              )
+            ),
+            el(
+              "div",
+              { key: "inject", className: "mm_row mm_row_wide" },
+              el(
+                "div",
+                { className: "mm_rowtext" },
+                el(
+                  "span",
+                  { className: "mm_lbl" },
+                  t("settings.ledger.inject") + (ledgerActive?.workspace ? " · " + ledgerActive.workspace : "")
+                ),
+                ledgerActive?.scope ? el("span", { className: "mm_hint" }, ledgerActive.scope) : null
+              ),
+              el("pre", { className: "mm_ledger_pre" }, ledgerActive?.body ?? t("settings.ledger.empty"))
+            ),
+            el(
+              "div",
+              { key: "cost", className: "mm_row mm_row_wide" },
+              el(
+                "div",
+                { className: "mm_rowtext" },
+                el("span", { className: "mm_lbl" }, t("settings.ledger.cost")),
+                ledgerCost?.scope ? el("span", { className: "mm_hint" }, ledgerCost.scope) : null
+              ),
+              el("pre", { className: "mm_ledger_pre" }, ledgerCost?.body ?? t("settings.ledger.empty"))
+            )
+          ]
+        : null
+    )
+  );
   return el(
     "div",
     { className: "meowmm_set_page" },
@@ -1279,6 +1412,7 @@ const MACOS_RENDER = `  if (snap.status === "loading") {
         ),
         snap.mode === "memory" ? el("div", { className: "mm_mirror" }, t("settings.mirrorReadonly")) : null,
         error !== null ? el("div", { className: "mm_err" }, error) : null,
+        ledgerCard,
         visible.length === 0 && !runtimeHit ? el("div", { className: "mm_empty" }, t("settings.noMatch")) : null,
         visible.map((row) => el(
           "section",
@@ -1462,6 +1596,16 @@ export function applySettingsFields(text) {
       'settings.search.placeholder',
       'settings.notes.title',
       'settings.notes.body',
+      'settings.ledger.title',
+      'settings.ledger.blurb',
+      'settings.ledger.refresh',
+      'settings.ledger.loading',
+      'settings.ledger.token',
+      'settings.ledger.estimate',
+      'settings.ledger.inject',
+      'settings.ledger.cost',
+      'settings.ledger.empty',
+      'settings.ledger.error',
       'settings.runtime.ns',
       'settings.runtime.mode',
       'settings.runtime.writable',

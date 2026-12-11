@@ -2051,6 +2051,8 @@ var CSS2 = `
 .meowmm_set_mirrornote{background:color-mix(in srgb,#f59e0b 12%,transparent);border:1px solid color-mix(in srgb,#f59e0b 35%,transparent);border-radius:8px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.6;padding:8px 12px}
 .meowmm_set_saved{color:#34d399;font-size:12px}
 .meowmm_set_muted{color:var(--dsw-alias-label-caption);font-size:12px}
+.meowmm_set_ledger_body{display:flex;flex-direction:column;gap:6px;min-width:0}
+.meowmm_set_pre{background:color-mix(in srgb,currentColor 4%,transparent);border:1px solid var(--dsw-alias-border-l3);border-radius:8px;font-family:ui-monospace,monospace;font-size:11px;line-height:1.55;margin:0;max-height:220px;overflow:auto;padding:8px 10px;white-space:pre-wrap;word-break:break-word}
 `;
 var el = React.createElement;
 var FIELDS = [
@@ -2169,6 +2171,27 @@ function MemorySettingsSection(props) {
   const [error, setError] = React.useState(null);
   const [suppressText, setSuppressText] = React.useState(null);
   const [drafts, setDrafts] = React.useState({});
+  const [ledger, setLedger] = React.useState({ status: "loading", data: null, error: null });
+  const loadLedger = React.useCallback(async () => {
+    setLedger((prev) => ({ ...prev, status: "loading", error: null }));
+    try {
+      const resp = await fetch("/meow-memory/ledger?limit=6", { credentials: "same-origin" });
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok || data?.ok !== true) {
+        throw new Error(data?.error ?? `HTTP ${resp.status}`);
+      }
+      setLedger({ status: "ready", data, error: null });
+    } catch (e) {
+      setLedger({
+        status: "error",
+        data: null,
+        error: e instanceof Error ? e.message : String(e)
+      });
+    }
+  }, []);
+  React.useEffect(() => {
+    void loadLedger();
+  }, [loadLedger]);
   const flashSaved = () => {
     setSavedAt(Date.now());
     window.setTimeout(() => setSavedAt((t2) => t2 === 0 ? 0 : t2), 4e3);
@@ -2464,6 +2487,38 @@ function MemorySettingsSection(props) {
       )
     );
   };
+  const renderLedger = () => {
+    if (ledger.status === "loading") {
+      return el("span", { className: "meowmm_set_muted" }, "正在读账本…");
+    }
+    if (ledger.status === "error") {
+      return el(
+        "div",
+        { className: "meowmm_set_ledger_body" },
+        el("span", { className: "meowmm_set_err" }, `账本路由没读通：${ledger.error}`),
+        el("span", { className: "meowmm_set_hint" }, "路由在插件挂载后约 1 秒内注册；持续失败时刷新页面再试。")
+      );
+    }
+    const data = ledger.data ?? {};
+    const active = data.inject?.active ?? null;
+    const token = data.token ?? {};
+    const num = (v) => typeof v === "number" && Number.isFinite(v) ? v.toLocaleString("zh-CN") : "0";
+    return el(
+      "div",
+      { className: "meowmm_set_ledger_body" },
+      el(
+        "span",
+        { className: "meowmm_set_hint" },
+        `Token 粗估：${num(token.low)}–${num(token.high)}（字符 ${num(token.chars)}；${token.note ?? ""}）`
+      ),
+      el("span", { className: "meowmm_set_label" }, `注入账${active?.workspace ? ` · ${active.workspace}` : ""}`),
+      active?.scope ? el("span", { className: "meowmm_set_hint" }, active.scope) : null,
+      el("pre", { className: "meowmm_set_pre" }, active?.body ?? "没有注入账"),
+      el("span", { className: "meowmm_set_label" }, "Token 账 · 工具调用"),
+      data.cost?.scope ? el("span", { className: "meowmm_set_hint" }, data.cost.scope) : null,
+      el("pre", { className: "meowmm_set_pre" }, data.cost?.body ?? "没有成本账")
+    );
+  };
   return el(
     "div",
     { className: "meowmm_set_page" },
@@ -2476,6 +2531,36 @@ function MemorySettingsSection(props) {
     !snap.writable ? el("span", { className: "meowmm_set_muted" }, t("settings.readonly")) : null,
     savedAt > 0 ? el("span", { className: "meowmm_set_saved" }, t("settings.saved")) : null,
     error !== null ? el("div", { className: "meowmm_set_err" }, error) : null,
+    el(
+      "div",
+      { key: "ledger", className: "meowmm_set_card" },
+      el(
+        "div",
+        { className: "meowmm_set_row" },
+        el(
+          "div",
+          { className: "meowmm_set_rowtext" },
+          el("span", { className: "meowmm_set_group" }, "账本（只读）"),
+          el(
+            "span",
+            { className: "meowmm_set_hint" },
+            "注入账按最近会话的工作区读，成本账读全局 cost.jsonl；这张卡片不提供写入。"
+          )
+        ),
+        el(
+          "button",
+          {
+            className: "meowmm_set_reset",
+            disabled: ledger.status === "loading",
+            onClick: () => {
+              void loadLedger();
+            }
+          },
+          ledger.status === "loading" ? "读取中…" : "刷新"
+        )
+      ),
+      renderLedger()
+    ),
     ...FIELDS.map(
       (group) => el(
         "div",

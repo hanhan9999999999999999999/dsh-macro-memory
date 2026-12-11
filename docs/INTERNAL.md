@@ -1,3 +1,17 @@
+## 0.61.0 · 项目名只留一个写法：可证明的归并，猜不到的留白（2026-12-12）
+
+0.60.2 之前，项目名只是记忆行上的一个字符串。`projA`、`ProjA`、`proj-a`、`proj_a` 在检索、画像、审计和 dream 里各算各的，用户看到的是同一件事被拆成几堆。0.61.0 把“同一个项目”收敛到判定层，但不做模糊猜测：只有能证明是同一写法的才归并，证明不了的保留原样并留给人工别名。
+
+- **落点**：新增 `lib/macro/project-registry.js`，别名表在 `.dsh-meow/project-aliases.json`；`lib/macro/defs/{remember,update,search,read,project,dream,audit,admin}.js` 共用同一个规范化函数。大小写、全角/半角、连字符/下划线这类可证明变体在读取时归并；别名链最多 8 跳，最终落到链尾。
+- **写入不静默改史**：`canonicalizeProjectField` 只有在确实命中别名时才改写 project 字段；没有命中时逐字保留原写法，连逗号、重复名和空格都不重排。写入路径的回执说“按已有项目写法归并，不改正文”，修复路径才说“只改归属名，正文与时间没动”。
+- **给人看的入口**：`memory_admin({action:"projects"})` 先返回只读计划（`before → after`、行数、不可证明的写法）；`apply:true` 才改库；`aliases:[{from,to}]` 可补语义近名。坏别名表不会被静默覆盖：显式给 aliases 才重写，并明确告知旧内容无法保留。
+- **回执不再漏报**：`applyProjectRepair` 先开 DB 再写别名表，返回 `registryWritten`；只写别名、没有行可改时，回执说“别名表已更新；当前没有需要改 project 的记忆”，不再说“已改 0 条”或“未写库”。DB 打不开时也不会留下“表已写、行没改”却不说的情况。
+- **dream 的开关**：配置 `projectRepair` 默认 `on`，dream 收尾时先存快照再修复；设为 `off` 时只整理记忆、不动项目名。这个键已进 `Config`、`MACRO_DEFAULTS` 和 `MACRO_KEYS`，宿主不会把它 strip 掉。
+- **判据**：`node tools/probe-project.mjs` **150 条全过**（含别名链 A→B→C、无变化保留原写法、坏表重写、只写别名、按别名目标查询、行内重复项目名只计一次）；`node verify.mjs` **2,039 条 ALL PASS**；`node tools/check-all.mjs` 基线 **153 支 / 7,175 条**。发布前已用 `sync-trees --apply` 把工作树同步到 `D:\dsh-home\vendor\dsh-macro-memory` 与装机树，`doctor` 的“两处不一致”归零；同步前的目标文件备份在 `D:\备份\20261212-010518-macro-0.61.0-release` 与 `D:\备份\20261212-010606-macro-0.61.0-internal`。
+- **没做什么**：不做拼音、编辑距离或语义相似度的自动猜测；不合并只是“看起来像”的名字；不改正文和时间；不删除任何别名表旧内容，除非用户显式给出 aliases 并确认重写。
+
+教训：**归一不是替用户猜，而是把能证明的同一件事只算一次。** 猜错一次，比不归并更难查——用户会看到两条互相对不上的历史，却不知道是哪一步替她做了决定。
+
 ## 0.59.10 · 命中太多也要有账：被 limit 挤掉的密钥不许从总数里消失（2026-12-11）
 
 0.59.7 让「扫描上限」出声，0.59.9 让它说得出「先看哪个项目」。可还有一层上限一直沉默：**这一段自己的 `limit`**。命中条数超过 `limit` 时，代码是 `out.slice(0, room)` 一切了事，回执底部再写「共 N 项」——而 N 是切完之后的长度。命中了 30 条、`limit=12`，回执写「共 11 项」，看上去像「一共只有 11 处」。这正是本仓最忌讳的假计数：**不是「没看见」，而是「看见了却当作不存在」**。
@@ -242,6 +256,8 @@ node build.mjs      # 由 vendor 重新生成 lib/client.js（162,813 B）
 node tools/check-all.mjs      # 一条命令跑下面全部十二支，一行一个结论 + 一个退出码（见 9.18）
 node verify.mjs     # 宿主侧装配契约 + 浏览器侧，应输出 ALL PASS
 node tools/probe-fusion.mjs   # 真 vendor + 假 ctx 的端到端联动（ALL PASS）
+node tools/probe-reflect-message.mjs  # 反思消息：摘录、3000 字截断、空提示词、旧标签缺键回退
+node tools/probe-ledger-route.mjs     # 设置页账本路由：注入账 / 成本账 / Token 粗估
 node tools/probe-graph.mjs    # 真 meow 库 + 真 nebula 引擎：写入是否真的变成图节点、links 是否真的成边（见 9.13）
 node tools/probe-host.mjs     # 真 cordis + 真 ToolsService + 真 SystemPrompt 的宿主管线（见 9.6）
 node tools/coverage-audit.mjs # 17 个原工具 → 8 个统一工具的覆盖审计（见 9.7）

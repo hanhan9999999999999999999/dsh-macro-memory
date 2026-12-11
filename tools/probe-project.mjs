@@ -11,7 +11,7 @@
  *
  * 夹具自己建库（临时工作区 + 真 meow 引擎写表），不碰任何运行中的库。
  */
-import { mkdtempSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -22,6 +22,11 @@ const Projects = await import(pathToFileURL(join(root, 'lib/macro/projects.js'))
 const S = await import(pathToFileURL(join(root, 'lib/macro/shortid.js')).href)
 const C = await import(pathToFileURL(join(root, 'lib/macro/contract.js')).href)
 const R = await import(pathToFileURL(join(root, 'lib/macro/defs/remember.js')).href)
+const U = await import(pathToFileURL(join(root, 'lib/macro/defs/update.js')).href)
+const A = await import(pathToFileURL(join(root, 'lib/macro/defs/admin.js')).href)
+const Audit = await import(pathToFileURL(join(root, 'lib/macro/defs/audit.js')).href)
+const D = await import(pathToFileURL(join(root, 'lib/macro/defs/dream.js')).href)
+const G = await import(pathToFileURL(join(root, 'lib/macro/project-registry.js')).href)
 const Meow = await import(pathToFileURL(join(root, 'vendor/meow-memory/lib/index.js')).href)
 
 const WS = mkdtempSync(join(tmpdir(), 'probe-project-'))
@@ -31,7 +36,7 @@ const PROJECT = '探针项目'
 const NOW = Date.UTC(2026, 10, 25, 6, 0, 0)
 
 const db = Meow.getDb(WS, DIR)
-const insert = (table, row) =>
+const insert = (table, row) => {
   db
     .p(
       `INSERT INTO ${table} (id, title, content, importance, keywords, status, hit_count, read_count, created_at, updated_at${table === 'project' ? ', project, subcategory' : ', project'}) VALUES (?,?,?,?,?,?,?,?,?,?${table === 'project' ? ',?,?' : ',?'})`,
@@ -46,10 +51,12 @@ const insert = (table, row) =>
       0,
       0,
       NOW,
-      NOW,
+      row.updatedAt ?? NOW,
       row.project ?? PROJECT,
       ...(table === 'project' ? [row.subcategory ?? 'overview'] : []),
     )
+  db.__mutRev = (db.__mutRev ?? 0) + 1
+}
 
 // 决策 4 条 / 结构 2 条 / 待办 1 条 / 已完结待办 1 条 / 准则 1 条 —— 目录行加起来超过 3000 字。
 for (let i = 1; i <= 4; i += 1) insert('project', { id: `0mprojdec${i}`, subcategory: 'decisions', content: `第 ${i} 条决策的第一句。后面还有一句不该出现在目录里。` })
@@ -198,7 +205,7 @@ ok(hint.startsWith(notFound), 'P16 近似提示不覆盖原回执')
 ok(hint.includes('最接近') && hint.includes(PROJECT) && hint.includes(`${PROJECT}旧名`), 'P16 近似提示给出候选项目名')
 ok(hint.includes('project="*"'), 'P16 近似提示给出查看全部项目的出口')
 
-// P17 写入侧：新项目名和库里已有的项目名近义时，只提示，不自动改归属，也不自动合并。
+// P17 写入侧：可证明同一项目的变体先归一；语义近名仍只提示，不自动合并。
 let wroteProject = ''
 const writeFlow = {
   async call(name, args) {
@@ -228,9 +235,23 @@ const aliasWrite = String(
     exec,
   ),
 )
-ok(wroteProject === 'DSH 宏记忆插件', 'P17 写入侧提示不改 caller 给的项目名', wroteProject)
-ok(aliasWrite.includes('项目名提示') && aliasWrite.includes('「DSH 宏记忆插件」') && aliasWrite.includes('「宏记忆插件」'), 'P17 写入侧对近义项目名给出提示')
-ok(aliasWrite.includes('没有自动合并') && aliasWrite.includes('memory_update'), 'P17 写入侧提示只给出并名办法，不自动合并')
+ok(wroteProject === '宏记忆插件', 'P17 写入侧把可证明变体归到库里已有的项目名', wroteProject)
+ok(aliasWrite.includes('项目名已归一') && aliasWrite.includes('「DSH 宏记忆插件」→「宏记忆插件」'), 'P17 归一提示写明原名与目标名')
+ok(aliasWrite.includes('按已有项目写法归并') && !aliasWrite.includes('正文与时间没动'), 'P17 新建记忆时不说正文与时间没动')
+
+const nearWrite = String(
+  await writeTool.execute(
+    {
+      content: '语义近名只提示、不自动并的探针。',
+      project: '探针项',
+      keywords: ['探针', '近名', '提示'],
+      importance: 1,
+    },
+    exec,
+  ),
+)
+ok(wroteProject === '探针项', 'P17 语义近名不自动改归属')
+ok(nearWrite.includes('例：') && nearWrite.includes(`库：${Meow.memoryDbPath(WS, DIR)}`), 'P17 语义近名仍给例句与库锚点')
 
 const exactWrite = String(
   await writeTool.execute(
@@ -276,8 +297,8 @@ ok(small.length <= 400, 'P22 小预算不超上限', `${small.length} 字`)
 
 // P23 写入口的提示不能只说「名字像」：要附一条正文例句 + 库锚点，读者才判断得了是不是同一个项目。
 const dbFile = Meow.memoryDbPath(WS, DIR)
-ok(aliasWrite.includes('例：'), 'P23 写入侧近义提示附一条正文例句', aliasWrite.split('\n').slice(-2).join(' | ').slice(0, 160))
-ok(aliasWrite.includes(`库：${dbFile}`), 'P23 写入侧提示带库锚点（名字只在这个工作区有效）')
+ok(nearWrite.includes('例：'), 'P23 写入侧近义提示附一条正文例句', nearWrite.split('\n').slice(-2).join(' | ').slice(0, 160))
+ok(nearWrite.includes(`库：${dbFile}`), 'P23 写入侧提示带库锚点（名字只在这个工作区有效）')
 ok(!exactWrite.includes('例：'), 'P23 精确项目名既不提示也不塞例句')
 
 // P24 索引：撞车的近义名才附例句，不撞车不添噪音；锚点可关。
@@ -310,6 +331,321 @@ ok(hint.includes(`库：${dbFile}`), 'P25 零命中提示带库锚点')
 
 // P26 画像第一行之后就是库锚点：这个项目名属于哪个库，一眼可见。
 ok(profile.startsWith(`【项目画像：探针项目】\n库：${dbFile}`), 'P26 画像紧跟标题给出库锚点', profile.split('\n').slice(0, 2).join(' | '))
+
+// P27 变体键只能证明「写法不同、项目相同」；语义近名不在这里硬并。
+ok(G.projectVariantKey('dsh-macro-memory') === G.projectVariantKey('DSH 宏记忆插件'), 'P27 中英/前缀/插件后缀落到同一变体键')
+ok(G.projectVariantKey('dsh-live2d') === G.projectVariantKey('DSH Live2D'), 'P27 大小写与 dsh- 前缀可归并')
+ok(G.projectVariantKey('探针项目') !== G.projectVariantKey('探针项目旧名'), 'P27 语义近名不共享变体键')
+
+// P28 语义近名只进 near，不进自动修复计划。
+const nearPlan = G.projectRepairPlan({ workspace: WS, dir: DIR })
+ok(nearPlan.rows.length === 0, 'P28 语义近名不被自动归并')
+ok(nearPlan.near.some((one) => one.from === '探针项目旧名' || one.to === '探针项目旧名'), 'P28 语义近名作为候选列出')
+
+// P29 查询变体：引擎只认「探针项目」时，按变体组把「DSH 探针项目」的行也读回来。
+insert('project', { id: '0mprojvar1', project: 'DSH 探针项目', content: '变体行的正文不能动。', subcategory: 'structure', updatedAt: NOW + 7 })
+const variantTool = P.createProject({
+  flow: { call: async () => ({ text: `${C.PROJECT_NAME_NOT_FOUND_MARK}：库里没有「DSH 探针项目」这个项目。` }) },
+  config: { projectMaxChars: P.PROJECT_MAX_CHARS },
+  meowDir: () => DIR,
+})
+const variantOut = String(await variantTool.execute({ project: 'DSH 探针项目', profile: false, budget: 0 }, exec))
+ok(variantOut.includes('[0mprojva]'), 'P29 变体查询能看到组内另一写法的行')
+ok(variantOut.includes('变体归并'), 'P29 变体查询自报「引擎没找到、按组归并」')
+
+// P30 修复计划：只列可证明变体，保留 before/after 供核对。
+const repairPlan = G.projectRepairPlan({ workspace: WS, dir: DIR })
+const variantRow = repairPlan.rows.find((one) => one.id === '0mprojvar1')
+ok(variantRow?.before === 'DSH 探针项目' && variantRow?.after === '探针项目', 'P30 修复计划把变体指向已有项目名', JSON.stringify(variantRow))
+
+// P31 memory_admin 默认 dry-run：给出计划，但一行不改。
+const admin = A.createAdmin({
+  flow: { call: async () => ({ text: '' }), applyLinks: async () => '' },
+  bridge: {},
+  config: {},
+  meowDir: () => DIR,
+})
+const dryOut = String(await admin.execute({ action: 'projects' }, exec))
+const rowBefore = db.p('SELECT project, content, updated_at FROM project WHERE id = ?').get('0mprojvar1')
+ok(rowBefore.project === 'DSH 探针项目', 'P31 admin projects 默认不改库')
+ok(dryOut.includes('待归一') && dryOut.includes('未写库'), 'P31 dry-run 明说未写库')
+ok(
+  repairPlan.rows.length > 0 && dryOut.includes(`${repairPlan.rows.length} 条记忆`),
+  'P31b 干跑按计划条数报，不把没给 appliedCount 误报成 0 条',
+  dryOut.split('\n')[1] ?? dryOut,
+)
+ok(rowBefore.content === '变体行的正文不能动。' && Number(rowBefore.updated_at) === NOW + 7, 'P31 dry-run 不碰正文与 updated_at')
+
+// P32 memory_audit 只读：能报出变体与修复入口，但同样一行不改。
+const audit = Audit.createAudit({ flow: {}, config: {}, meowDir: () => DIR })
+const auditOut = String(await audit.execute({ scope: 'project' }, exec))
+const rowAudit = db.p('SELECT project FROM project WHERE id = ?').get('0mprojvar1')
+ok(auditOut.includes('project_variant_duplicates'), 'P32 审计报出项目名变体')
+ok(auditOut.includes('memory_admin') && auditOut.includes('"apply": true'), 'P32 审计给出可执行的修复入口')
+ok(rowAudit.project === 'DSH 探针项目', 'P32 审计不改库')
+
+// P33 admin apply：先快照，再只改 project；正文与 updated_at 逐字保留。
+const applyOut = String(await admin.execute({ action: 'projects', apply: true }, exec))
+const rowAfter = db.p('SELECT project, content, updated_at FROM project WHERE id = ?').get('0mprojvar1')
+ok(rowAfter.project === '探针项目', 'P33 admin apply 把变体改成组内 canonical')
+ok(rowAfter.content === '变体行的正文不能动。' && Number(rowAfter.updated_at) === NOW + 7, 'P33 改名不碰正文与 updated_at')
+ok(applyOut.includes('项目名已归一') && applyOut.includes('已改 1 条'), 'P33 apply 回执说清改了几条')
+
+// P34 memory_update 写 project 也归一；空串仍是清空，不被填回别的名字。
+let updatedProject = ''
+const updateFlow = {
+  async call(name, args) {
+    if (name === 'memory_update') {
+      updatedProject = String(args.project ?? '')
+      return { text: '✅ 已更新', value: { id: '0mprojov1' } }
+    }
+    return { text: '', value: {} }
+  },
+  async applyLinks() {
+    return ''
+  },
+}
+const updateTool = U.createUpdate({ flow: updateFlow, config: {}, meowDir: () => DIR })
+const updateOut = String(await updateTool.execute({ id: '0mprojov1', project: 'DSH 宏记忆插件' }, exec))
+ok(updatedProject === '宏记忆插件', 'P34 update 写入口归一项目名', updatedProject)
+ok(updateOut.includes('项目名已归一'), 'P34 update 回执说明项目名归一')
+await updateTool.execute({ id: '0mprojov1', project: '' }, exec)
+ok(updatedProject === '', 'P34 project 空串仍是清空，不被归一填回')
+
+// P35 dream 收尾自动修：不需要用户再调 admin。
+insert('fact', { id: '0mprojvar2', project: 'DSH 探针项目', content: 'dream 自动修的正文不能动。', updatedAt: NOW + 9 })
+const dream = D.createDream({
+  flow: { call: async () => ({ text: '✅ 整理完成' }), applyLinks: async () => '' },
+  config: { projectRepair: 'on' },
+  meowDir: () => DIR,
+})
+const dreamOut = String(await dream.execute({}, exec))
+const rowDream = db.p('SELECT project, content, updated_at FROM fact WHERE id = ?').get('0mprojvar2')
+ok(rowDream.project === '探针项目', 'P35 dream 自动归一项目名')
+ok(rowDream.content === 'dream 自动修的正文不能动。' && Number(rowDream.updated_at) === NOW + 9, 'P35 dream 不改正文与 updated_at')
+ok(dreamOut.includes('项目名归一') && dreamOut.includes('已改 1 条'), 'P35 dream 回执附带项目修复结果')
+
+// P36 显式别名：同键也要能落盘（宏记忆插件 → 宏记忆），否则人工修正永远写不进去。
+const manual = G.writeProjectRegistry(
+  { workspace: WS, dir: DIR },
+  { aliases: { [G.projectVariantKey('宏记忆插件')]: { canonical: '宏记忆', source: 'manual' } } },
+)
+ok(manual.ok, 'P36 同变体键的人工别名能写盘', manual.error)
+const reread = G.readProjectRegistry({ workspace: WS, dir: DIR })
+ok(reread.aliases[G.projectVariantKey('宏记忆插件')]?.canonical === '宏记忆', 'P36 同变体键别名能读回')
+const normalizedManual = G.canonicalizeProjectField('DSH 宏记忆插件', { workspace: WS, dir: DIR })
+ok(normalizedManual.value === '宏记忆', 'P36 人工别名参与写入口归一', normalizedManual.value)
+
+// P36b 别名链：写入、修复计划、分组画像都必须落到最后一跳，不能停在中间名。
+const chainRegistry = {
+  aliases: {
+    [G.projectVariantKey('链甲')]: { canonical: '链乙', source: 'manual' },
+    [G.projectVariantKey('链乙')]: { canonical: '链丙', source: 'manual' },
+  },
+}
+const spacedRaw = ' 探针项目 , 探针项目 '
+const spacedWrite = G.canonicalizeProjectField(spacedRaw, { workspace: WS, dir: DIR })
+ok(spacedWrite.value === spacedRaw.trim() && spacedWrite.changes.length === 0, 'P36a 没有别名变化时原样保留 project 写法', spacedWrite.value)
+const chainWritten = G.writeProjectRegistry({ workspace: WS, dir: DIR }, chainRegistry)
+ok(chainWritten.ok, 'P36b 别名链能写盘', chainWritten.error)
+insert('fact', { id: '0mprojchain1', project: '链甲', content: '别名链的夹具。' })
+const chainPlan = G.projectRepairPlan({ workspace: WS, dir: DIR })
+const chainRow = chainPlan.rows.find((one) => one.id === '0mprojchain1')
+ok(chainRow?.after === '链丙', 'P36b 修复计划沿别名链走到最后一跳', chainRow?.after)
+const chainGroups = G.projectGroups(
+  [{ name: '链甲', count: 1, active: 1, lastAt: NOW }],
+  G.readProjectRegistry({ workspace: WS, dir: DIR }),
+)
+ok(chainGroups[0]?.canonical === '链丙', 'P36b 分组画像沿别名链走到最后一跳', chainGroups[0]?.canonical)
+const chainWrite = G.canonicalizeProjectField('链甲', { workspace: WS, dir: DIR })
+ok(chainWrite.value === '链丙', 'P36b 写入口沿别名链走到最后一跳', chainWrite.value)
+// P36c 别名只写表、行还没改时，按目标名查询也要把来源名的行并回来。
+insert('project', { id: '0mprojchainq', project: '链甲', subcategory: 'overview', content: '别名链查询夹具。' })
+const aliasQueryEngine = '这个名字在库里一条都对不上。'
+const aliasQueryOut = String(
+  await tool(aliasQueryEngine, { projectMaxChars: P.PROJECT_MAX_CHARS }).execute(
+    { project: '链丙', profile: false, budget: 0 },
+    exec,
+  ),
+)
+ok(
+  aliasQueryOut.includes('[0mprojchainq]') && aliasQueryOut.includes('引擎没找到「链丙」'),
+  'P36c 按别名目标查询会并回来源名的行',
+  aliasQueryOut,
+)
+// P36d 同一行里重复写同一个项目名时，组内「几条记忆」不能按出现次数虚增。
+insert('project', { id: '0mprojdup1', project: '重复名, 重复名', subcategory: 'overview', content: '重复项目名夹具。' })
+const dupPlan = G.projectRepairPlan({
+  workspace: WS,
+  dir: DIR,
+  aliases: [{ from: '重复名', to: '唯一目标' }],
+})
+const dupChange = dupPlan.changes.find((one) => one.key === G.projectVariantKey('重复名'))
+ok(dupChange?.rows === 1, 'P36d 组内条数按行数算，不按重复出现次数算', dupChange?.rows)
+insert('fact', { id: '0mprojdup2', project: '重复计数名, 重复计数名', content: '重复索引计数夹具。' })
+const dupIndex = Projects.projectIndex({ workspace: WS, dir: DIR }).find((one) => one.name === '重复计数名')
+ok(dupIndex?.count === 1 && dupIndex?.active === 1, 'P36e 项目索引同一行里重复的名字只计一次', JSON.stringify(dupIndex))
+
+// P37 别名表损坏：计划可以看，但绝不能猜着写库或把坏文件覆盖成空表。
+insert('project', { id: '0mprojvar3', project: 'DSH 探针项目', content: '坏别名表时这行不能动。', subcategory: 'structure', updatedAt: NOW + 11 })
+const registryFile = G.projectRegistryPath({ workspace: WS, dir: DIR })
+writeFileSync(registryFile, '{ 这不是 JSON', 'utf8')
+const brokenPlan = G.projectRepairPlan({ workspace: WS, dir: DIR })
+ok(brokenPlan.invalid === true && brokenPlan.rows.length > 0, 'P37 坏别名表仍能给出只读计划')
+const brokenApply = G.applyProjectRepair(brokenPlan)
+const brokenRow = db.p('SELECT project FROM project WHERE id = ?').get('0mprojvar3')
+ok(brokenApply.applied === 0 && brokenApply.error.includes('拒绝写库'), 'P37 坏别名表拒绝写库', brokenApply.error)
+ok(brokenRow.project === 'DSH 探针项目', 'P37 拒绝写库时一行不改')
+ok(readFileSync(registryFile, 'utf8') === '{ 这不是 JSON', 'P37 拒绝写库时坏别名文件原样保留')
+ok(G.projectRepairText(brokenPlan).includes('不会写库'), 'P37 计划文本明说坏表时不会写库')
+const brokenExplicit = G.projectRepairPlan({
+  workspace: WS,
+  dir: DIR,
+  aliases: [{ from: '链甲', to: '链丙' }],
+})
+const brokenExplicitOut = G.projectRepairText(brokenExplicit, { applied: true, aliasWritten: true })
+ok(brokenExplicitOut.includes('重写') && !brokenExplicitOut.includes('原样没动'), 'P37b 坏表被显式别名重写时文案说实话', brokenExplicitOut.split('\n')[0])
+
+const WS2 = mkdtempSync(join(tmpdir(), 'probe-project-empty-'))
+mkdirSync(join(WS2, '.dsh-meow'), { recursive: true })
+Meow.getDb(WS2, DIR)
+const onlyAliasPlan = G.projectRepairPlan({
+  workspace: WS2,
+  dir: DIR,
+  aliases: [{ from: '仅别名', to: '唯一目标' }],
+})
+ok(onlyAliasPlan.rows.length === 0 && onlyAliasPlan.aliasesDirty === true, 'P37c 只写别名的计划没有行要改')
+const onlyAliasOut = G.projectRepairText(onlyAliasPlan, { applied: true })
+ok(onlyAliasOut.includes('别名表已更新') && onlyAliasOut.includes('没有需要改'), 'P37c 只写别名时回执不漏报', onlyAliasOut)
+const emptyExec = { agent: { session: { header: { cwd: WS2 } } } }
+const onlyAliasAdminOut = String(
+  await admin.execute(
+    { action: 'projects', apply: true, aliases: [{ from: '只写别名', to: '别名目标' }] },
+    emptyExec,
+  ),
+)
+ok(onlyAliasAdminOut.includes('别名表已写') && !onlyAliasAdminOut.includes('已改 0 条'), 'P37c admin 只写别名时不报「已改 0 条」', onlyAliasAdminOut)
+
+// P37d 坏别名表 + 没有待改行：apply 也要明确报「没改完」，不能因为空计划就静默成功。
+const emptyRegistryFile = G.projectRegistryPath({ workspace: WS2, dir: DIR })
+writeFileSync(emptyRegistryFile, '{ 坏表', 'utf8')
+const badEmptyAdminOut = String(await admin.execute({ action: 'projects', apply: true }, emptyExec))
+ok(
+  badEmptyAdminOut.includes('别名表损坏') && badEmptyAdminOut.includes('这次没改完'),
+  'P37d 坏别名表且无待改行时 apply 不静默成功',
+  badEmptyAdminOut,
+)
+ok(readFileSync(emptyRegistryFile, 'utf8') === '{ 坏表', 'P37d 坏别名表原样保留')
+G.writeProjectRegistry({ workspace: WS2, dir: DIR }, { aliases: {} })
+
+// P38 没有工作区时，scope=project 不能报成「0 项干净」。
+const noWorkspaceOut = String(await audit.execute({ scope: 'project' }, { agent: { session: { header: {} } } }))
+ok(
+  noWorkspaceOut.includes('workspace_unknown') && noWorkspaceOut.includes('没有工作区路径'),
+  'P38 无工作区的项目审计明确报读不了，不装成 0 项',
+  noWorkspaceOut,
+)
+ok(!noWorkspaceOut.includes('这次没发现需要处理的问题'), 'P38 无工作区时不说“没发现问题”')
+
+// P39 update 失败时不能补“项目名已归一”：那会让用户以为失败的行被改了。
+const restored = G.writeProjectRegistry({ workspace: WS, dir: DIR }, { aliases: {} })
+ok(restored.ok, 'P39 恢复探针别名表，供失败回执测试', restored.error)
+const failUpdate = U.createUpdate({
+  flow: {
+    async call() {
+      return { text: '⚠️ 没找到这条记忆', value: { ok: false } }
+    },
+    async applyLinks() {
+      return ''
+    },
+  },
+  config: {},
+  meowDir: () => DIR,
+})
+const failUpdateOut = String(
+  await failUpdate.execute({ id: '0mnoexist', project: 'DSH 探针项目' }, exec),
+)
+ok(!failUpdateOut.includes('项目名已归一'), 'P39 update 失败回执不冒充项目名已归一', failUpdateOut)
+
+// P40 中文包含关系也要进 near 候选；它仍然只提示，不自动改行。
+const db2 = Meow.getDb(WS2, DIR)
+const insertFact2 = (id, project, content) => {
+  db2
+    .p(
+      'INSERT INTO fact (id, title, content, importance, keywords, status, hit_count, read_count, created_at, updated_at, project) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+    )
+    .run(id, '', content, 2, '["探针"]', 'active', 0, 0, NOW, NOW, project)
+  db2.__mutRev = (db2.__mutRev ?? 0) + 1
+}
+insertFact2('0mprojcjk1', '图像管线', '中文包含关系的夹具一。')
+insertFact2('0mprojcjk2', '管线', '中文包含关系的夹具二。')
+const cjkPlan = G.projectRepairPlan({ workspace: WS2, dir: DIR })
+const cjkNear = cjkPlan.near.find(
+  (one) => (one.from === '图像管线' && one.to === '管线') || (one.from === '管线' && one.to === '图像管线'),
+)
+ok(cjkNear, 'P40 中文包含关系进入 near 候选', JSON.stringify(cjkPlan.near))
+ok(cjkPlan.rows.length === 0, 'P40 中文包含关系仍不自动改行')
+
+// P42 计划生成后行被别的会话删掉：回执要按真实 UPDATE 数报，不能照计划条数虚报。
+insertFact2('0mprojrace1', 'DSH 竞态项目', '竞态夹具一。')
+insertFact2('0mprojrace2', '竞态项目', '竞态夹具二。')
+const racePlan = G.projectRepairPlan({ workspace: WS2, dir: DIR })
+const raceRow = racePlan.rows.find((one) => one.id === '0mprojrace1')
+ok(raceRow?.after === '竞态项目' && racePlan.rows.length === 1, 'P42 竞态计划只指一条变体', JSON.stringify(racePlan.rows))
+db2.p('DELETE FROM fact WHERE id = ?').run('0mprojrace1')
+db2.__mutRev = (db2.__mutRev ?? 0) + 1
+const raceApply = G.applyProjectRepair(racePlan)
+ok(raceApply.applied === 0 && raceApply.planned === 1, 'P42 行被删后 applied 按真实 UPDATE 数报', JSON.stringify(raceApply))
+const raceText = G.projectRepairText(racePlan, { applied: true, appliedCount: raceApply.applied })
+ok(raceText.includes('实际只写进 0 条') && raceText.includes('计划 1 条'), 'P42 计划与实际不一致时回执点明差额', raceText)
+
+// P41 库打不开时不能伪装成「别名表损坏」，也不能把「空计划」说成没有变体。
+const WS3 = mkdtempSync(join(tmpdir(), 'probe-project-baddb-'))
+mkdirSync(join(WS3, '.dsh-meow', 'memory.db'), { recursive: true })
+const badPlan = G.projectRepairPlan({ workspace: WS3, dir: DIR })
+ok(badPlan.dbError !== '' && badPlan.rows.length === 0, 'P41 库打不开时计划记 dbError，不伪造行', badPlan.dbError)
+ok(badPlan.invalid === false && badPlan.registryError === '', 'P41 库故障不污染别名表状态')
+const badApply = G.applyProjectRepair(badPlan)
+ok(badApply.applied === 0 && badApply.registryWritten === false && badApply.error.includes('记忆库读不了'), 'P41 库打不开时拒绝写库', badApply.error)
+ok(!existsSync(badPlan.registryPath), 'P41 库打不开时不留下别名表文件')
+const badText = G.projectRepairText(badPlan)
+ok(badText.includes('记忆库这次没读成') && !badText.includes('没有可证明的变体'), 'P41 库故障文案不说「没有变体」', badText)
+const badAudit = String(
+  await audit.execute({ scope: 'project' }, { agent: { session: { header: { cwd: WS3 } } } }),
+)
+ok(badAudit.includes('project_scan_failed') && !badAudit.includes('这次没发现需要处理的问题'), 'P41 审计报项目扫描失败，不装成干净', badAudit)
+const badExec = { agent: { session: { header: { cwd: WS3 } } } }
+const badAdminOut = String(await admin.execute({ action: 'projects', apply: true }, badExec))
+ok(badAdminOut.includes('记忆库读不了') && badAdminOut.includes('这次没改完'), 'P41 admin apply 遇到坏库明确报没改完', badAdminOut)
+const badDream = D.createDream({
+  flow: { call: async () => ({ text: '整理完了。' }) },
+  config: { projectRepair: 'on' },
+  meowDir: () => DIR,
+})
+const badDreamOut = String(await badDream.execute({}, badExec))
+ok(badDreamOut.includes('项目名归一') && badDreamOut.includes('记忆库读不了'), 'P41 dream 自动归一遇到坏库不静默', badDreamOut)
+
+// P43 库能开、但有一层缺表时也必须失败关闭：不能拿剩下的层继续归一。
+const WS4 = mkdtempSync(join(tmpdir(), 'probe-project-partialdb-'))
+mkdirSync(join(WS4, '.dsh-meow'), { recursive: true })
+const db4 = Meow.getDb(WS4, DIR)
+const insertPartial = (id, project) =>
+  db4
+    .p(
+      'INSERT INTO fact (id, title, content, importance, keywords, status, hit_count, read_count, created_at, updated_at, project) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+    )
+    .run(id, '', '缺表夹具。', 2, '["探针"]', 'active', 0, 0, NOW, NOW, project)
+insertPartial('0mprojpartial1', 'DSH 缺表项目')
+insertPartial('0mprojpartial2', '缺表项目')
+db4.p('DROP TABLE topic').run()
+const partialPlan = G.projectRepairPlan({ workspace: WS4, dir: DIR })
+ok(partialPlan.dbError.includes('topic') && partialPlan.rows.length === 0, 'P43 有一层缺表时计划记 dbError，不按剩下的层出修复', JSON.stringify({ dbError: partialPlan.dbError, rows: partialPlan.rows.length }))
+const partialApply = G.applyProjectRepair(partialPlan)
+ok(partialApply.applied === 0 && partialApply.error.includes('记忆库读不了'), 'P43 缺表时拒绝写库', partialApply.error)
+const partialAudit = String(
+  await audit.execute({ scope: 'project' }, { agent: { session: { header: { cwd: WS4 } } } }),
+)
+ok(partialAudit.includes('project_scan_failed') && !partialAudit.includes('这次没发现需要处理的问题'), 'P43 缺表时审计报扫描失败，不装成干净', partialAudit)
 
 console.log(failures === 0 ? 'ALL PASS' : `FAILURES: ${failures}`)
 if (failures !== 0) process.exitCode = 1

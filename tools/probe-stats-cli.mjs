@@ -153,6 +153,11 @@ try {
     const ctx = sandbox('stats-case')
     seed(ctx, '大小写统计样本甲：项目名全小写，用来核对合并口径', 'dsh-case')
     seed(ctx, '大小写统计样本乙：项目名全大写，用来核对别名账', 'DSH-CASE')
+    // 写入层已会把 DSH-CASE 归一成 dsh-case；这里直接改库，模拟升级前留下的老行。
+    const { DatabaseSync } = await import('node:sqlite')
+    const rawDb = new DatabaseSync(join(ctx.ws, '.dsh-meow', 'memory.db'))
+    rawDb.prepare("UPDATE fact SET project = 'DSH-CASE' WHERE content LIKE '大小写统计样本甲%'").run()
+    rawDb.close()
     const r = run(ctx, ['stats', '--no-nebula'])
     ok('S10 大小写变体合并为一项且计数 2', r.text.includes('dsh-case 2') && !r.text.includes('DSH-CASE 1'), r.text.slice(0, 260))
     ok('S10b 明确写出合并来源', r.text.includes('大小写合并 1 组：DSH-CASE → dsh-case（1 条）'), r.text.slice(0, 320))

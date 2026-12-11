@@ -126,6 +126,12 @@ check('host: Config 根是 volatile（写入原地生效，不重挂插件）', 
   const cfg = host.resolveConfig(parsed)
   check('host: resolveConfig 把根字段与旧 meow 段合到一起', cfg.meow.hitTopK === 4 && cfg.meow.homeDir === 'dsh-storage', JSON.stringify(cfg.meow).slice(0, 160))
   check('host: resolveConfig 的 macro 段拿到根上的 4 个键', cfg.macro.compatAliases === true && cfg.macro.toolWaitMs === host.MACRO_DEFAULTS.toolWaitMs)
+  check('host: projectRepair 进了 Config（否则设置页写入会被 strip）', keys.includes('projectRepair'))
+  check(
+    'host: projectRepair 默认 on、根键可关',
+    host.resolveConfig({}).macro.projectRepair === 'on' &&
+      host.resolveConfig({ projectRepair: 'off' }).macro.projectRepair === 'off',
+  )
 }
 check('host: MACRO_DEFAULTS 有默认值', host.MACRO_DEFAULTS?.compatAliases === false && host.MACRO_DEFAULTS?.guideMaxChars > 0)
 
@@ -816,7 +822,7 @@ function makeHostCtx() {
   check('动作表: 每行都有名字（call/graph 或 local 分支）', (() => {
     const body = adminSrc.slice(adminSrc.indexOf('export const ACTIONS'), adminSrc.indexOf('function guardIngest'))
     const rows = [...body.matchAll(/^\s{2}(\w+): \{([^}]*)\}/gm)]
-    return rows.length === 15 && rows.every(([, , spec]) => /kind: '(call|graph|local)'/.test(spec))
+    return rows.length === 16 && rows.every(([, , spec]) => /kind: '(call|graph|local)'/.test(spec))
   })())
   // ingest 的运行时守卫还在（schema 收不住必填）
   check('动作表: ingest 仍守 provider/items', adminSrc.includes('action="ingest" 需要 provider') && adminSrc.includes('action="ingest" 需要 items'))
@@ -919,10 +925,10 @@ function makeHostCtx() {
   // 1) 抬头只有一个出处：panel.js
   check('口径: 抬头只由 panel.js 产（panelHead / panelText / PANEL_BRAND）', /export function panelHead/.test(panelSrc) && /export function panelText/.test(panelSrc) && /export const PANEL_BRAND = '宏记忆'/.test(panelSrc))
   check('口径: 其它文件里没有第二份抬头字面量', !adminSrc.includes('【宏记忆') && !costSrc.includes('【宏记忆'))
-  // 2) 名字只有一份：动作表的 label，十五行都要有且两两不同
+  // 2) 名字只有一份：动作表的 label，十六行都要有且两两不同
   const table = adminSrc.slice(adminSrc.indexOf('export const ACTIONS'), adminSrc.indexOf('export const PANEL_SUMMARY'))
   const rowLabels = [...table.matchAll(/label: '([^']+)'/g)].map((m) => m[1])
-  check('口径: 十五个面板名都在动作表里', rowLabels.length === 15 && new Set(rowLabels).size === 15, rowLabels.join('/'))
+  check('口径: 十六个面板名都在动作表里', rowLabels.length === 16 && new Set(rowLabels).size === 16, rowLabels.join('/'))
   // 3) 三种 kind 走同一个 wrap：正文原样、抬头统一
   check('口径: 三种 kind 都过同一个 wrap', /const wrap = \(spec, \{ body, note \}\) => \{[\s\S]{0,400}?return panelText\(spec\.label, body, note\)\n      \}/.test(adminSrc) && (adminSrc.match(/wrap\(spec, /g) ?? []).length === 3)
   check('口径: 手册那行明确豁免（wrap: false + 理由）', /guide: \{ kind: 'local', label: '完整手册'[^}]*wrap: false \}/.test(adminSrc) && adminSrc.includes('唯一豁免'))
@@ -934,7 +940,7 @@ function makeHostCtx() {
   check('口径: 条数默认值只写在表里', /defaultLimit: 200/.test(adminSrc) && /defaultLimit: 20/.test(adminSrc) && !/\? 200 :/.test(adminSrc) && !/\? 20 :/.test(adminSrc))
   check('口径: 默认值读取只有 limitOf 一条路径', /export function limitOf/.test(panelSrc) && /limitOf\(ACTIONS\.(cost|links), args\)/.test(adminSrc))
   // 7) 参数说明与实际读参数的落点对得上（limit 以前漏了 links）
-  check('口径: limit 的说明包含了真正会用它的面板', adminSrc.includes('action=hygiene/cost/dream/links/inject/budget/suspect/why 的条数'))
+  check('口径: limit 的说明包含了真正会用它的面板', adminSrc.includes('action=hygiene/cost/dream/links/inject/budget/suspect/why/projects 的条数'))
   // 9) 抬头是契约，不是排版：剥抬头的函数只有一份，按行读数据的探针必须用它
   const graphProbe = read(join('tools', 'probe-graph.mjs'))
   check('口径: 按行读正文的探针用 stripHead 剥抬头，不靠猜行号', /export function stripHead/.test(panelSrc) && graphProbe.includes('panelMod.stripHead(') && !/text\(await run\('memory_admin', \{ action: 'stats' \}\)\)\.split/.test(graphProbe))
@@ -10357,7 +10363,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   // [0.2.157] 回执从三条变四条：留底那句插在正文说明之后、链接与链之前。
   // [0.38.0] 第五条：入库检测那句（secretLine）——它必须和另外四条一起出，不能吞掉任何一条。
   // [0.59.2] 第六条之后再加一条槽位（slotsLine，排在最后），七条仍然要一起出、仍然不许只留一条。
-  check('FD 源码: 回执七条一起出（正文说明 / 留底 / 星图链接 / 链 / 入库检测 / 到期 / 槽位），不许只留一条', updSrc.includes("return [said, revNote, linked, chain, secretLine, expiryLine, slotsLine].filter((one) => typeof one === 'string' && one.length > 0).join('\\n\\n')"))
+  check('FD 源码: 回执七条+项目归一一起出（正文说明 / 留底 / 星图链接 / 链 / 入库检测 / 项目归一 / 到期 / 槽位），不许只留一条', updSrc.includes("return [said, revNote, linked, chain, secretLine, projectLine, expiryLine, slotsLine].filter((one) => typeof one === 'string' && one.length > 0).join('\\n\\n')"))
   check('FD 源码: meowDir 真的从装配处传下来（不是写死 .dsh-meow）', toolsSrc.includes('createUpdate({ flow, config, meowDir })') && toolsSrc.includes('createRead({ flow, config, meowDir })'))
   check(
     'FD 源码: 链是读出来的，不是维护出来的（不建表、不加列、不建索引）',
@@ -10415,8 +10421,8 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   )
   check(
     'FQ 口径: 它们只在融合层消费，不进 pick 白名单（vendor 的 schema 是 additionalProperties:false，传下去会被打回）',
-    updSrc157.includes("pick({ ...args, content }, ['id', 'content', 'status', 'importance', 'goal', 'project', 'keywords'])") &&
-      !/'patch'/.test(updSrc157.slice(updSrc157.indexOf('pick({ ...args, content }'))),
+    updSrc157.includes("pick({ ...args, content, project: projectArg }, ['id', 'content', 'status', 'importance', 'goal', 'project', 'keywords'])") &&
+      !/'patch'/.test(updSrc157.slice(updSrc157.indexOf('pick({ ...args, content, project: projectArg }'))),
   )
   check(
     'FQ 留底: 写之前先留底（写成功而留底失败＝改坏了没退路）',

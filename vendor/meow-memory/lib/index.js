@@ -15037,15 +15037,35 @@ function settleReflect(workspace, dir, memoryWrites, now = Date.now()) {
   recordUnfixed(workspace, dir, pending, now);
   return { ok: false, kinds: pending.kinds, tool: pending.tool };
 }
+const REFLECT_EXCERPT_CAP = 3000;
+function reflectLabel(key, fallback) {
+  try {
+    return keyedValue("labels", key);
+  } catch {
+    try {
+      const text = readFileSync2(join2(PROMPTS_DIR, getPromptLang(), "labels.md"), "utf8");
+      const value = parseKeyValueText(text).get(key);
+      if (value !== void 0) return value;
+    } catch {
+      // 覆盖目录里的 labels.md 可能比内置版本旧，读不到就用内置同语言文件。
+    }
+    return fallback;
+  }
+}
+function composeReflectText(prompt, turnText, extra = []) {
+  const body = typeof prompt === "string" && prompt.trim().length > 0 ? prompt.trim() : reflectLabel("reflect.emptyPrompt", "记忆反思任务（提示词文件为空，按下面的最近一轮摘录完成本次反思；没有重要信息直接回复「无需记忆」。）");
+  const raw = typeof turnText === "string" ? turnText.trim() : "";
+  const excerpt = raw.length > 0 ? `${reflectLabel("reflect.excerptHead", "【最近一轮摘录】")}
+${raw.length > REFLECT_EXCERPT_CAP ? `…${raw.slice(-REFLECT_EXCERPT_CAP)}` : raw}` : reflectLabel("reflect.noExcerpt", "（本轮没有可摘录的对话文本；若上下文也看不到，直接回复「无需记忆」，不要声称消息为空。）");
+  return [ `${REFLECT_MARKER} ${body}`, excerpt, ...extra.filter((line) => typeof line === "string" && line.trim().length > 0) ].join("\n\n");
+}
 function buildReflectMessage(workspace, turnText, dir = ".dsh-meow", incident, repeat) {
   const db = getDb(workspace, dir);
   const prompt = resolveSlotText("reflect", { projectList: projectNamesText(db.listProjectNames()) });
-  const head = `${REFLECT_MARKER} ${prompt}`;
-  const extra = incidentLines(incident, repeat);
-  const text = extra.length > 0 ? `${head}
-
-${extra.join("\n")}` : head;
-  return createUserMessage2({ content: [{ type: "text", text }], source: PLUGIN_SOURCE });
+  return createUserMessage2({
+    content: [{ type: "text", text: composeReflectText(prompt, turnText, incidentLines(incident, repeat)) }],
+    source: PLUGIN_SOURCE
+  });
 }
 function projectNamesText(projectNames) {
   return projectNames.length > 0 ? projectNames.join(" / ") : keyedValue("labels", "reflect.noProjects");
@@ -18172,6 +18192,7 @@ export {
   buildInjection,
   buildProjectSectionText,
   buildReflectMessage,
+  composeReflectText,
   buildReinjection,
   INJECT_BUDGET_DEFAULTS,
   INJECT_BUDGET_LIMITS,
