@@ -139,6 +139,13 @@ jobs:
     name: ubuntu / 全量判据
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # [0.59.12] tag 触发的这一趟有三件事此刻都还不存在：Release 由后面的 job 产出、
+    # npm 由发版后本机 publish、市场索引要写 40 位 commit 所以必然落后一版。
+    # 同一个开关喂给「发布面体检」与「全量」两步：以前只在发布面那步给，于是 check-market
+    # 在 tag 那趟必红 → 复用的 test job 红 → release.yml 的二进制与发版两个 job 全 skip →
+    # Release 永不产出（0.59.11 卡死一整轮的原因）。写在 job 级，免得两处条件各写一份。
+    env:
+      MACRO_AWAIT_PUBLISH: ${{ startsWith(github.ref, 'refs/tags/') && '1' || '0' }}
     if: github.event_name != 'pull_request'
     steps:
       # 全量里有一支读 git 历史：check-market 要确认市场索引点名的 commit 真实存在、
@@ -163,7 +170,6 @@ jobs:
       - name: 发布面体检（tag 不在就跳过）
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          MACRO_AWAIT_PUBLISH: ${{ startsWith(github.ref, 'refs/tags/') && '1' || '0' }}
         run: node tools/check-release.mjs --if-released
 
       - name: 全量（147 支探针 + 账本核对 + 重跑纪律）

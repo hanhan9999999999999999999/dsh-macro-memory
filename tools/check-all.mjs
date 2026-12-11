@@ -29,11 +29,11 @@
  *   node tools/check-all.mjs --update-baselines  # 有意增减断言之后，重记基线（含耗时预算）
  */
 import { root } from './_root.mjs'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { isNativeCrash } from './native-crash.mjs'
 
 // [0.59.3 · 第六病] 干净 checkout（CI runner / 解出来的 zip）没有 node_modules，探针一 import
@@ -138,7 +138,7 @@ const STEPS = [
   ['tools/check-client-bundle.mjs', '组合产物 16 项'],
   ['tools/probe-inject.mjs', 'nebula 常驻注入只剩稳定 RULE'],
   ['tools/check-yaml.mjs', 'profile patch 与 bundles 体检（不记账：条数随本机 profile 变；有 profile 时装配不全就红）'],
-  ['tools/check-market.mjs', '市场索引：宿主校验器真读一遍 + commit 是真提交'],
+  ['tools/check-market.mjs', '市场索引：宿主校验器真读一遍 + commit 是真提交（tag 那趟索引必然落后一版，记 SKIP 等发完补记）'],
   ['tools/probe-load.mjs', 'DSH 自己的加载器判据说能不能加载（含装配后的条目）'],
   ['tools/probe-nebula.mjs', '星图面板层：引力换算、局部图 N 跳、标签淡出与面板接线'],
   ['tools/probe-nebula-routes.mjs', '星图前后端路由对齐：面板每个调用在后端都有落点（点了不会 404）'],
@@ -157,6 +157,7 @@ const STEPS = [
   ['tools/probe-leverage.mjs', '注入增益账（0.58.0）：hit-chain 的 picks 三段/四段/五段都能解析、rc0 是注入当时的基线（读不到记 -1，不进分母）、η = 真被读到的次数 ÷ 千字、白花与「一次读都没发生」两句都出、老格式明说没有基线不编数、库读不出来不冒充零读、开关默认关、窗口按轮截断、日志字节与 mtime 一个不动'],
   ['tools/probe-lesson-section.mjs', 'lesson 三段式账（0.58.0）：`## 何时用 / ## 步骤 / ## 坑` 重组成短块、markdown 标题消失且更短、老 lesson 与近似标题逐字不变、fact/topic 不重排、超预算按 坑→步骤→何时用 丢弃、含省略号也不超上限、坏值回 240 且夹到 16、条数与 id 头不变、remember 只对 lesson 提写法建议且明说可以忽略'],
   ['tools/probe-length-penalty.mjs', '长度惩罚账（0.58.0）：默认 0 与坏值返回原引用、没超 cap 一个位置不动、同分长条目后移、0.06 分差仍保住而 0.01 被反超、请求值夹到 0.1、一条不少且不回写 h.score、同分同长按原下标、调用点在 margin 之后与第一次渲染之前、capRef 与 zod/resolver 口径一致'],
+  ['tools/probe-update-guard.mjs', 'lesson 重写闸（0.58.0 · PLAN-GAIN P1-2）：整段替换 lesson 默认退回「这次没改」且正文逐字不动、带 rewrite: true 才写进去、fact 与短 lesson 不受影响、patch 不算重写、CLI 真有 --rewrite 且 update.js 在留底前调 rewriteGuard'],
   ['tools/probe-snapshot.mjs', '库快照账：首份是一致副本（拿快照数得出原条数）、库没变/没到间隔两条闸就不写盘、真存时新→旧并按 keep 轮转、面板念份数与 tools\\restore-live-db.mjs 复原命令、没有库/没有工作区各有独立出口、一个字节都不写进 .dsh-meow、守卫透传 decision 且按 cwd 存、坏库只回 error 不抛且旧快照仍能退、admin(snapshot) 出正文、对比念得出「之后新写几条 / 丢了几条会带回来」、坏的最新那份被跳过且复原命令不指向它、空壳快照单独报 snapshot-empty'],
   ['tools/probe-snapshot-cli.mjs', '快照四门的 CLI 形态（0.16.0 W2）：真起子进程跑 list/now/diff/restore——空工作区四门各有话说不抛栈、now 只读活库不改它、list 印份数与对比行且 --json 是 count/keep/items/compare 结构、diff 方向不许反（报新写不是报丢了）、restore 不给 --apply 时印完整方案且库 sha+mtime 一个字节不变、裸 --apply 与 --apply --yes 一律拒、抄错一位被拒且报「盘上没有对得上」、--apply=<stamp> 对上也只给方案不覆盖活库、空 stamp 绝不滑进出方案那条路、全路径与纯时间戳两种抄法都认、两份 DSH_HOME 互不串门'],
   ['tools/probe-sessions.mjs', '会话账占地（0.27.0 · W2-6）：库外两个抽屉里的第一个——`.dsh-meow/sessions/` 每会话一本账，只增不减。十八条判据：空目录与空工作区各有话说（不抛、不说「坏了」）、只认 `*.json` 且必须是文件、24 小时保护压过「0 天 0 个」、保留规则取并集（老的但在最近 N 天内不动）、最大文件数之外的老账按最老先收、apply 后源减目标增且字节数对得上、归档重名加 `-1` 后缀、名字含分隔符或 `..` 一律拒、不存在的记 skipped 不算错、空清单不建目录、面板出「会话账 / 规则 / 可收」三行且不说 apply 就一个不动、note 报「挪走 N 个」、分组按前缀（qs/sf/other）、采样保留 3 份、默认 14 天 500 个。移动不是删除——这是主人红线的落点'],
@@ -176,6 +177,7 @@ const STEPS = [
   ['tools/probe-dual.mjs', '双包（PLAN §11.1、§11.2 / P2-2）：core 面把装配/归属/共享三组都摆到门口、MCP 入口自报的版本与根 package.json 一致、通用包 exports 六条且目标文件都在、dsh 字段只在 DSH 包那一边、两包的 lib/bin/vendor 逐字节同源、版本映射由脚本灌而不是手填、装上去 core/mcp/ui 三个子路径 import 得了解析、两份 tarball 都出得来且不带自检家底、构建产物不许落在仓库里、脚本里没有 publish 调用'],
   ['tools/probe-sea.mjs', '单文件二进制（PLAN §11.4 / P2-4）：构建默认不写盘且三条防呆都在、脚本里没有 publish、真打一个产物（记忆包 → SEA blob → 注入）、记忆包 MMB1 头与 185 个文件逐字节对得上仓库、包里没有 tools 与 docs、SEA 包盖住整个记忆包、config 指向 CJS 引导器、产物自己报得出正确版本、产物当 MCP 服务器握得上手且工具面 8 个、单文件形态下 stdout 零噪声、关 stdin 自己退 0、SHA256SUMS 与产物一致、mac 签名公证四步齐全且凭据不写死、引导器从自身取包并校验包头、引导器抹平 SEA 的 argv、解包按包哈希分目录'],
   ['tools/probe-ci.mjs', 'CI 矩阵（PLAN §16 / P2-6）：两个 workflow 在位、矩阵是三个平台 × Node 主版本且满足 engines、有 steps 的 job 都设了 timeout 且测试 job 有 checkout 与 setup-node、ci.yml 里没有 publish（发版只在 release.yml 且由 tag 触发）、ci.yml 可被复用 workflow_call、没有 continue-on-error 且 mac 上的 SEA 用 runner.os 守卫、publish 依赖 test（全绿才发版）、tag 与 package.json 版本必须同号、凭据只从 secrets 取且没有凭据时明说这次不发、两个 npm 包都发且 Release 附件带 SHA256SUMS、失败时上传日志、旧仓库名仍能解析（301）、ci.yml 的 --only 名单每个名字都能在 check-all 的 STEPS 里找到、YAML 形状没有 tab 与行尾空格且缩进是 2 的倍数'],
+  ['tools/probe-regress.mjs', '分类小回归与并发池（0.59.11）：--tag 的分区表每支都有归属且无幽灵支、地基五支必跑、别名只指真组、未知分类与参数混用一律退 2、分类跑必须报跳过支与「这不是验收」、--jobs 真并发（spawn + Promise.all + 每桶 --exact）且报墙钟与串行基线、JSON 同步写 fd 1 不被 process.exit 吞、跑子进程用调用者 cwd 不替被检查者补环境'],
   ['tools/probe-homebrew.mjs', 'Homebrew tap（PLAN §11.4 / P2-5）：formula 在位且 class/desc/homepage/license 齐、四个平台块都有 url 与 sha256、version 就是根 package.json 的版本、正文里没有 depends_on node（装的是单文件产物）、test do 里有 --version 与 --help、formula 的四个平台都被 build-sea 认（build-sea 多出的 Windows 两份 brew 不管）、owner/repo 跟随 package.json、生成器 --apply 才写且不发包且缺产物时保留占位、真喂四个平台的假 SHA256SUMS 四个哈希都进报告、不带 --apply 只读且明说体检模式、README 里有那条 brew 安装命令'],
   ['tools/probe-share.mjs', '归属账与隔离（多 agent 共用一个库，PLAN P1-2 / U6）：A 写的 B 读到带 [agent:A]、自己搜到自己带 [self]、改内容不动主人只换 last_editor、没有归属记录的老条目不乱标、scope 三层默认值、正文里的同形 8 位串不误标、别人的 private 搜不到也读不到（明说「不给你看」而不是「查不到」）、项目全景与 why 也不从侧门带出别人的 private（id、正文、计数、空项目提示都过滤）、星图 recall/bridge/inspect/path/stats/hygiene 同样过滤 private（命中、种子、同题副本、邻居、预渲染正文、路径、枢纽和体检名单都不漏），link 不许跨私事改线、owner 为空的老条目不被误藏、归属表坏掉记忆照旧写入'],
   ['tools/probe-band-switch.mjs', '档位露出的独立回滚面（0.17.0 · W3）：bandExpose 默认开、关掉才回到 0.9.2 之前——关掉后 hits[].band 与头行「· 强/中/弱」全消失、序列化回执里不出现 band 键，但 id 序列与分数逐位不变（开关只动「说不说」不动「怎么排」）、verdict 的 kind 与 bandCounts 逐项不变（档位照算，`_bandOut` 是判据载体，切在「读出」一侧不切「算出」一侧——第一版把 `_bandOut` 也塞进 if(expose) 被 S3c/S3e 当场抓住）、不传 view 与显式开逐字同形、配置写坏一律当开、_band/_bandOut/_bandTmp 都不漏进回执'],
@@ -211,6 +213,208 @@ const STEPS = [
   ['tools/doctor.mjs', '体检：两棵树同步 + 加载面 + 注入长度 + 队列 + 备份'],
 ]
 
+/**
+ * 分类标签（0.59.12）——「改一点点」不该等一整趟全量。
+ *
+ * 支数 150、全量 9–10 分钟，但最慢的 10 支就占 62%。按「测的是什么」分组之后，
+ * 改召回只跑 recall+perf（≈60 支），改星图只跑 nebula（≈11 支），几十秒就能收工。
+ *
+ * 三条纪律，缺一条这套东西就会变成「静默漏跑」：
+ *   1. 这是**本地加速器**，不是验收：CI 与里程碑仍然全量。
+ *   2. 每次分类跑都打印跳过的支与一句 `--full` 提示，不许静默。
+ *   3. ALWAYS 里的地基支（清单 / 账本 / 文档数字 / 装配契约）任何分类都跑——
+ *      它们抓的是全局一致性，少跑一支就可能放过一次「局部全绿、整体崩」。
+ * 同一支可以出现在多组（`probe-delete` 既测删除又测星图），求并集。
+ */
+const GROUPS = {
+  "assemble": [
+    "verify.mjs"
+  ],
+  "core": [
+    "tools/probe-breadcrumb.mjs",
+    "tools/probe-host.mjs",
+    "tools/probe-redact.mjs",
+    "tools/probe-client-ui.mjs",
+    "tools/probe-audit.mjs",
+    "tools/probe-load.mjs",
+    "tools/probe-settings.mjs",
+    "tools/probe-sessions.mjs",
+    "tools/probe-platform.mjs",
+    "tools/probe-mac.mjs",
+    "tools/probe-core.mjs",
+    "tools/probe-fence.mjs",
+    "tools/probe-serve.mjs",
+    "tools/probe-ui.mjs",
+    "tools/probe-mcp.mjs",
+    "tools/probe-share.mjs",
+    "tools/probe-fusion.mjs"
+  ],
+  "recall": [
+    "tools/probe-recall.mjs",
+    "tools/probe-hitwords.mjs",
+    "tools/probe-terms.mjs",
+    "tools/probe-entity.mjs",
+    "tools/probe-cooc.mjs",
+    "tools/probe-adapt.mjs",
+    "tools/probe-decl.mjs",
+    "tools/probe-negation.mjs",
+    "tools/probe-context.mjs",
+    "tools/probe-hop.mjs",
+    "tools/probe-question-strip.mjs",
+    "tools/probe-literal.mjs",
+    "tools/probe-empty.mjs",
+    "tools/probe-dirty.mjs",
+    "tools/probe-determinism.mjs",
+    "tools/probe-date-anchor.mjs",
+    "tools/probe-rrf.mjs",
+    "tools/probe-rerank.mjs",
+    "tools/probe-dense.mjs",
+    "tools/probe-dense-provision.mjs",
+    "tools/probe-degrade.mjs",
+    "tools/probe-gold.mjs",
+    "tools/probe-mq.mjs",
+    "tools/probe-fold.mjs",
+    "tools/probe-local-bench.mjs",
+    "tools/probe-zh-sem.mjs",
+    "tools/probe-topic-pages.mjs",
+    "tools/probe-precomputed.mjs",
+    "tools/probe-list.mjs",
+    "tools/probe-similar.mjs",
+    "tools/probe-dup.mjs",
+    "tools/probe-ruler.mjs",
+    "tools/probe-wait.mjs",
+    "tools/probe-band-switch.mjs",
+    "tools/probe-empty-guard.mjs",
+    "tools/probe-verdict.mjs",
+    "tools/probe-abstract.mjs",
+    "tools/probe-vocab.mjs",
+    "tools/probe-recall-fold.mjs",
+    "tools/probe-floor.mjs",
+    "tools/probe-idf.mjs"
+  ],
+  "perf": [
+    "tools/probe-signature.mjs",
+    "tools/probe-verbatim.mjs",
+    "tools/probe-order.mjs",
+    "tools/probe-hotpath.mjs",
+    "tools/probe-pack.mjs",
+    "tools/probe-packtool.mjs",
+    "tools/probe-cover.mjs",
+    "tools/probe-score.mjs",
+    "tools/probe-hydrate.mjs",
+    "tools/probe-cand.mjs",
+    "tools/probe-band.mjs",
+    "tools/probe-sigrow.mjs",
+    "tools/probe-docid.mjs",
+    "tools/probe-sigseal.mjs",
+    "tools/probe-lex.mjs",
+    "tools/probe-cold.mjs",
+    "tools/probe-cache.mjs",
+    "tools/probe-diskindex.mjs",
+    "tools/probe-cost.mjs",
+    "tools/probe-rigor.mjs",
+    "tools/probe-db-index.mjs"
+  ],
+  "write": [
+    "tools/probe-slots.mjs",
+    "tools/probe-expiry.mjs",
+    "tools/probe-merge.mjs",
+    "tools/probe-supersede.mjs",
+    "tools/probe-consolidate.mjs",
+    "tools/probe-hygiene.mjs",
+    "tools/probe-salience.mjs",
+    "tools/probe-snapshot.mjs",
+    "tools/probe-tx.mjs",
+    "tools/probe-validity.mjs",
+    "tools/probe-lesson-section.mjs",
+    "tools/probe-length-penalty.mjs",
+    "tools/probe-delete.mjs",
+    "tools/probe-export.mjs",
+    "tools/probe-update-guard.mjs",
+    "tools/probe-update-cli.mjs",
+    "tools/probe-stats-cli.mjs",
+    "tools/probe-snapshot-cli.mjs"
+  ],
+  "inject": [
+    "tools/probe-ambient.mjs",
+    "tools/probe-inject.mjs",
+    "tools/probe-reinject.mjs",
+    "tools/probe-edge-review.mjs",
+    "tools/probe-budget.mjs",
+    "tools/probe-digest.mjs",
+    "tools/probe-rhythm.mjs",
+    "tools/probe-neighbor.mjs",
+    "tools/probe-injectlog.mjs",
+    "tools/probe-inject-budget.mjs",
+    "tools/probe-leverage.mjs",
+    "tools/probe-spend.mjs",
+    "tools/probe-picks.mjs",
+    "tools/probe-drops.mjs",
+    "tools/probe-margin.mjs",
+    "tools/probe-project.mjs",
+    "tools/probe-inject-index.mjs",
+    "tools/probe-dream-slim.mjs",
+    "tools/probe-debt-fix.mjs",
+    "tools/probe-relink-pass.mjs"
+  ],
+  "nebula": [
+    "tools/probe-graph.mjs",
+    "tools/probe-blueprint.mjs",
+    "tools/smoke-blueprint.mjs",
+    "tools/probe-blueprint-ui.mjs",
+    "tools/probe-hull.mjs",
+    "tools/probe-regions.mjs",
+    "tools/probe-nebula.mjs",
+    "tools/probe-nebula-routes.mjs",
+    "tools/probe-graphfilter.mjs",
+    "tools/probe-evidence.mjs",
+    "tools/probe-delete.mjs"
+  ],
+  "cli": [
+    "tools/probe-cli-flags.mjs",
+    "tools/probe-cli-numbers.mjs",
+    "tools/probe-cli-help.mjs",
+    "tools/probe-cli-exit.mjs",
+    "tools/probe-cli-surface.mjs",
+    "tools/probe-update-cli.mjs",
+    "tools/probe-stats-cli.mjs"
+  ],
+  "docs": [
+    "tools/probe-doc-refs.mjs",
+    "tools/probe-doc.mjs",
+    "tools/probe-words.mjs",
+    "tools/probe-monotone.mjs",
+    "tools/probe-count-account.mjs",
+    "tools/probe-tools.mjs",
+    "tools/coverage-audit.mjs",
+    "tools/param-audit.mjs",
+    "tools/probe-toolsize.mjs",
+    "tools/doctor.mjs"
+  ],
+  "release": [
+    "tools/check-client-bundle.mjs",
+    "tools/check-yaml.mjs",
+    "tools/check-market.mjs",
+    "tools/probe-ci.mjs",
+    "tools/probe-regress.mjs",
+    "tools/probe-dual.mjs",
+    "tools/probe-sea.mjs",
+    "tools/probe-homebrew.mjs"
+  ]
+}
+
+/** 任何 `--tag` 都带上的地基支：全局一致性，不属于任何一组。 */
+const ALWAYS = [
+  'tools/probe-tools.mjs',
+  'tools/probe-count-account.mjs',
+  'tools/probe-monotone.mjs',
+  'tools/probe-doc-refs.mjs',
+  'verify.mjs',
+]
+
+/** 组合名：`--tag=search` = recall + perf（改引擎的人不该记两个名字）。 */
+const TAG_ALIAS = { search: ['recall', 'perf'], all: Object.keys(GROUPS) }
+
 const argv = process.argv.slice(2)
 const flag = (name) => argv.includes(`--${name}`)
 const opt = (name) => {
@@ -225,14 +429,73 @@ const only = (opt('only') ?? '')
   .split(',')
   .map((s) => s.trim())
   .filter(Boolean)
+const tagArg = (opt('tag') ?? '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean)
+// `--exact=` 是并发池内部用的精确挑选：`--only` 是子串匹配，`verify.mjs` 会连
+// `probe-verify.mjs` 一起选中，分桶时多跑一支就等于两个桶抢同一支。
+const exact = (opt('exact') ?? '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean)
 
-const steps = only.length === 0 ? STEPS : STEPS.filter(([file]) => only.some((k) => file.includes(k)))
+// 分类名（含别名）→ 具体组；写错的分类名直接退 2，不静默当成全量。
+const tags = [...new Set(tagArg.flatMap((t) => TAG_ALIAS[t] ?? [t]))]
+const unknownTags = tags.filter((t) => !(t in GROUPS))
+if (unknownTags.length > 0) {
+  console.error(`没有这个名字的分类：${unknownTags.join(', ')}；可选：${Object.keys(GROUPS).join(', ')}（别名 ${Object.keys(TAG_ALIAS).join(', ')}）`)
+  process.exit(2)
+}
+if (tags.length > 0 && only.length > 0) {
+  console.error('--tag 与 --only 选的是两件事，别同时给：要分类用 --tag，要手挑几支用 --only。')
+  process.exit(2)
+}
+if (exact.length > 0 && (tags.length > 0 || only.length > 0)) {
+  console.error('--exact 是并发池内部参数，不与人挑的 --tag / --only 混用。')
+  process.exit(2)
+}
+
+// 分类跑 = 组内并集 + ALWAYS；不传 --tag 就是全量（默认行为一个字没改）。
+const tagPick =
+  tags.length === 0
+    ? null
+    : (() => {
+        const want = new Set(tags.flatMap((t) => GROUPS[t]))
+        for (const a of ALWAYS) want.add(a)
+        return want
+      })()
+
+const steps =
+  exact.length > 0
+    ? STEPS.filter(([file]) => exact.includes(file))
+    : tagPick !== null
+      ? STEPS.filter(([file]) => tagPick.has(file))
+      : only.length === 0
+        ? STEPS
+        : STEPS.filter(([file]) => only.some((k) => file.includes(k)))
 if (steps.length === 0) {
-  console.error(`没有匹配 --only=${only.join(',')} 的脚本；可选：${STEPS.map(([f]) => f).join(', ')}`)
+  const hint = exact.length > 0 ? `--exact=${exact.join(',')}` : `--only=${only.join(',')}`
+  console.error(`没有匹配 ${hint} 的脚本；可选：${STEPS.map(([f]) => f).join(', ')}`)
   process.exit(2)
 }
 
 const say = (line) => (json ? process.stderr.write(`${line}\n`) : console.log(line))
+
+// 分类跑必须出声：跑了哪几类、几支、跳过几支、怎么跑全量。
+// 静默地少跑一批，是这套机制唯一能造成的事故——所以这几行写在每条回执的最前面。
+if (tagPick !== null) {
+  const skipped = STEPS.filter(([f]) => !tagPick.has(f)).map(([f]) => f.replace(/^tools\//, ''))
+  say('')
+  say(
+    `分类跑：--tag=${tags.join(',')} → ${steps.length} 支（地基 ${ALWAYS.length} 支：${ALWAYS.map((f) => f.replace(/^tools\//, '')).join(' ')}）`,
+  )
+  say(
+    `跳过 ${skipped.length} 支：${skipped.slice(0, 12).join(' ')}${skipped.length > 12 ? ` …（其余 ${skipped.length - 12} 支，--tag=all 可全看）` : ''}`,
+  )
+  say('这不是验收：CI 与里程碑仍跑全量（去掉 --tag）。')
+  say('')
+}
 
 /**
  * 崩了也要留下结构化证据（0.59.3 · CI 第三轮）。
@@ -476,18 +739,146 @@ const showStep = (r) => {
   }
 }
 
+/*
+ * [0.59.11] `--jobs=N`：外部进程池。
+ *
+ * 为什么是「再起 N 个 check-all」而不是内部 async 并发：`measure()` 是 spawnSync，
+ * 140 多支子进程一支支排队等；拆成 N 个桶以后桶内仍走原来那条路——超时、重跑、
+ * 计数、记账语义一个字都没改，改了就要重新证明一遍「红的支不会被记成新尺子」。
+ *
+ * 分桶按 `baselines.ms` 降序贪心（最长的先落，桶内按预估耗时挑最空的桶），
+ * 这样 150s 的 probe-update-guard 与 67s 的 probe-stats-cli 不会挤在同一桶尾巴上。
+ *
+ * 三条硬约束：
+ *   ① `--update-baselines` 不许并发——几个进程同时写 baselines.json 会互相覆盖；
+ *   ② `--json` 不许并发——stdout 只有一份，各桶的 JSON 会拼成不是 JSON 的东西；
+ *   ③ 不隔离 `DSH_HOME`：`verify.mjs` / `doctor.mjs` 靠它判断宿主装配，换目录会少条数
+ *      （实测 2037→2035，变成一次假回退）。并发安全靠探针自己 mkdtemp 的临时库与随机端口。
+ */
+const jobs = Math.max(1, Number(opt('jobs') ?? '1') || 1)
+if (jobs > 1 && updateBaselines) {
+  console.error('--jobs 与 --update-baselines 不能同时用：并发记账会互相覆盖。要重记基线就串行跑一次。')
+  process.exit(2)
+}
+if (jobs > 1 && json) {
+  console.error('--jobs 与 --json 不能同时用：stdout 只有一份，各桶 JSON 会拼坏。要 JSON 就串行跑（CI 正是）。')
+  process.exit(2)
+}
+
+/**
+ * 把 `list` 分进 `n` 个桶，逐桶起一个 check-all 子进程，回来按原顺序拼成 results。
+ *
+ * 桶间不交错输出：每个子进程的 stderr 先收进字符串，整桶跑完再一次性写出去
+ * （桶内本来就有序）。这样并发跑的日志仍按「桶 1 的若干行、桶 2 的若干行」成段，
+ * 而不是每行前面挂着不同支的进度互相插队。
+ */
+const runPool = async (list, n) => {
+  const per = (f) => baselines.ms?.[f] ?? 1000
+  const buckets = Array.from({ length: Math.min(n, list.length) }, () => ({ items: [], ms: 0 }))
+  for (const st of [...list].sort((a, b) => per(b[0]) - per(a[0]))) {
+    buckets.sort((a, b) => a.ms - b.ms)
+    buckets[0].items.push(st)
+    buckets[0].ms += per(st[0])
+  }
+  const self = fileURLToPath(import.meta.url)
+  say(`并发跑：--jobs=${jobs} → ${buckets.length} 桶（按上次耗时贪心分桶；共用环境，探针各自的临时库互不相干）`)
+  buckets.forEach((b, i) =>
+    say(`  桶 ${i + 1}：${String(b.items.length).padStart(3)} 支 · 约 ${String(Math.round(b.ms / 1000)).padStart(4)}s · ${b.items.map(([f]) => f.replace(/^tools\//, '')).join(' ')}`),
+  )
+
+  const startedAt = Date.now()
+  const outs = await Promise.all(
+    buckets.map(
+      (b, i) =>
+        new Promise((resolve) => {
+          // 不给 `cwd: root`：verify 的判据要求 check-all 跑每支都用调用者的 cwd（不替被检查者补环境）。
+          // 父进程本来就在仓库根跑，继承同一个 cwd 与串行路径完全等价。
+          const child = spawn(process.execPath, [self, '--json', `--exact=${b.items.map(([f]) => f).join(',')}`], {
+            cwd: process.cwd(),
+            env: { ...process.env, MACRO_PAR_CHILD: '1' },
+            stdio: ['ignore', 'pipe', 'pipe'],
+          })
+          let out = ''
+          let err = ''
+          child.stdout.on('data', (d) => (out += d))
+          child.stderr.on('data', (d) => (err += d))
+          child.on('close', (code) => resolve({ i, code, out, err }))
+        }),
+    ),
+  )
+  const wall = ((Date.now() - startedAt) / 1000).toFixed(1)
+
+  const byFile = new Map()
+  const skipReason = new Map()
+  const timedOut = new Set()
+  for (const o of [...outs].sort((a, b) => a.i - b.i)) {
+    if (o.err.trim() !== '') {
+      say(`──── 桶 ${o.i + 1}（${((o.err.match(/^[✓✗⏱–] /gm) ?? []).length)} 行）────`)
+      process.stderr.write(o.err.endsWith('\n') ? o.err : `${o.err}\n`)
+    }
+    // stdout 里只有这一份 JSON（`--json` 的 showStep 全走 stderr），缩进是 2 空格多行，
+    // 所以整份 parse，不按行找——按行找会得到「什么都没交」。
+    let parsed
+    try {
+      parsed = JSON.parse(o.out)
+    } catch (e) {
+      say(`  ⚠ 桶 ${o.i + 1} 没交出可解析的 JSON（exit=${o.code}）：${e.message}`)
+      continue
+    }
+    for (const st of parsed.steps) byFile.set(st.file, st)
+    for (const s of parsed.skipped ?? []) skipReason.set(s.file, s.reason)
+    for (const t of parsed.timedOut ?? []) timedOut.add(t.file)
+  }
+
+  const merged = []
+  for (const [file, what] of list) {
+    const r = byFile.get(file)
+    if (r === undefined) {
+      // 没回来 = 这一桶自己挂了：当成红，不许悄悄消失
+      merged.push({ file, what, ok: false, skip: false, code: 1, ms: 0, budget: baselines.budgetMs?.[file] ?? 30000, pass: 0, base: baselines.counts?.[file], timedOut: false, retried: false, output: '', errText: '并发池：这一支没有返回（所在桶挂了）' })
+      continue
+    }
+    const to = timedOut.has(file)
+    merged.push({
+      file,
+      what,
+      ok: r.ok,
+      skip: r.skip,
+      code: r.code,
+      ms: r.ms,
+      budget: r.budgetMs,
+      lastMs: r.lastMs ?? undefined,
+      slow: r.slow,
+      pass: r.pass,
+      base: r.baseline ?? undefined,
+      timedOut: to,
+      retried: r.retried,
+      firstCode: r.firstCode ?? undefined,
+      firstMs: undefined,
+      output: r.skip ? `SKIP ${skipReason.get(file) ?? ''}` : '',
+      errText: '',
+    })
+  }
+  say(`并发跑完：${list.length} 支 · 墙钟 ${wall}s（串行基线约 ${Math.round([...list].reduce((a, [f]) => a + per(f), 0) / 1000)}s）`)
+  return merged
+}
+
 const results = []
-for (const [file, what] of steps) {
-  const r = measure(file, what, baselines)
-  results.push(r)
-  showStep(r)
+if (jobs > 1) {
+  results.push(...(await runPool(steps, jobs)))
+} else {
+  for (const [file, what] of steps) {
+    const r = measure(file, what, baselines)
+    results.push(r)
+    showStep(r)
+  }
 }
 
 let bad = results.filter((r) => !r.ok)
 // 跳过的支不参与条数比对：它这一台没跑，条数天然是 0，拿 0 去比基线只会造出假回退
 let regressed = results.filter((r) => !r.skip && r.base !== undefined && r.pass < r.base)
 let grown = results.filter((r) => !r.skip && r.base !== undefined && r.pass > r.base)
-const unreported = results.filter((r) => !r.skip && r.base === undefined && r.pass > 0)
+let unreported = results.filter((r) => !r.skip && r.base === undefined && r.pass > 0)
 let skipSteps = results.filter((r) => r.skip)
 const timedOutSteps = results.filter((r) => r.timedOut)
 const slowSteps = results.filter((r) => r.slow)
@@ -596,6 +987,10 @@ bad = results.filter((r) => !r.ok)
 regressed = results.filter((r) => !r.skip && r.base !== undefined && r.pass < r.base)
 grown = results.filter((r) => !r.skip && r.base !== undefined && r.pass > r.base)
 skipSteps = results.filter((r) => r.skip)
+// 「基线里还没记」也按回填后的 base 重算：这一趟是 --update-baselines 时，刚记进去的支
+// 在 showStep 那一刻还没有 base（旧账里没有它），不重算就会在「基线已更新：151 支」之后
+// 紧跟着喊「基线里还没记：probe-regress」——自相矛盾，也会让人以为记账没成功。
+unreported = results.filter((r) => !r.skip && r.base === undefined && r.pass > 0)
 
 // 日志目录的处置挪到末尾（跟着 verdict 走）：原来这里无条件删，红了也说「留着排查」但目录早没了
 
@@ -627,7 +1022,10 @@ function failLinesOf(output, pass, errText) {
 
 if (json) {
   jsonWritten = true
-  console.log(
+  // 管道是异步的，紧跟其后的 process.exit() 会把还没 flush 的 JSON 整份丢掉；
+  // 并发池（--jobs）正是拿管道读它，所以这里同步写 fd 1。（重定向到文件时行为不变）
+  writeFileSync(
+    1,
     JSON.stringify(
       {
         version,
@@ -666,7 +1064,7 @@ if (json) {
       },
       null,
       2,
-    ),
+    ) + '\n',
   )
 } else {
   console.log('')

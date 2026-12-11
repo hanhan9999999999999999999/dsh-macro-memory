@@ -34,6 +34,7 @@ const INDEX_FILE = join(root, 'plugin-market', 'index.json')
 const INDEX_URL = 'https://raw.githubusercontent.com/hanhan9999999999999999999/dsh-macro-memory/main/plugin-market/index.json'
 
 let failed = 0
+let skipped = 0
 const pass = (label, detail) => console.log(`PASS  ${label}${detail === undefined ? '' : `  ${detail}`}`)
 const fail = (label, detail) => {
   failed += 1
@@ -41,6 +42,10 @@ const fail = (label, detail) => {
 }
 const check = (ok, label, detail) => (ok ? pass(label, detail) : fail(label, detail))
 const warn = (label, detail) => console.log(`WARN  ${label}${detail === undefined ? '' : `  ${detail}`}`)
+const skip = (label, detail) => {
+  skipped += 1
+  console.log(`SKIP  ${label}${detail === undefined ? '' : `  ${detail}`}`)
+}
 
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
 
@@ -130,7 +135,29 @@ check(entry.name === pkg.name, '插件名与 package.json 一致', entry.name)
 
 // 版本：市场装的是「某一条 versions」，装错版本号和写错都一样致命。
 const versions = entry.versions.map((v) => v.version)
-check(versions[0] === pkg.version, '索引最新版本 = package.json 版本', `${versions[0]} / ${pkg.version}`)
+
+// [0.59.12] tag 触发的 CI 里，索引必然还停在上一版——这不是疏忽，是顺序决定的：
+// 索引条目要写 40 位 commit 与发布时间，而那个 commit 就是这次 tag 指向的提交本身。
+// 先写索引就写不出 commit；先打 tag，索引就一定落后。
+// 0.59.11 因此卡死过整整一轮：deep 的 check-market 红 → 复用的 test job 红 →
+// release.yml 的「二进制」「发版」两个 job 全 skip → Release 永不产出 → 索引永远没理由改。
+// 解法和 check-release 的 `--await-publish` 同义：`MACRO_AWAIT_PUBLISH=1`（ci.yml 在 tag 触发时置 1）
+// 只放过「恰好落后」这一种，且记 SKIP 不记 PASS；索引超前、落后不止一版、其余判据照旧判红。
+// 硬判据「索引不超前于包版本」下面照样跑——它才是「索引被写坏」的真闸。
+const cmpVer = (a, b) => {
+  const pa = String(a).split('.').map(Number)
+  const pb = String(b).split('.').map(Number)
+  for (let i = 0; i < 3; i += 1) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0)
+  return 0
+}
+const awaitPublish = process.env.MACRO_AWAIT_PUBLISH === '1'
+const indexBehind = cmpVer(pkg.version, versions[0]) > 0
+if (awaitPublish && indexBehind) {
+  skip('索引最新版本 = package.json 版本', `${versions[0]} / ${pkg.version}：tag 这一趟必然落后一版，Release 产出后补记（docs/RELEASE.md §8），发完在工程机复跑`)
+} else {
+  check(versions[0] === pkg.version, '索引最新版本 = package.json 版本', `${versions[0]} / ${pkg.version}`)
+}
+check(cmpVer(versions[0], pkg.version) <= 0, '索引不超前于 package.json 版本', `${versions[0]} / ${pkg.version}`)
 check(new Set(versions).size === versions.length, '版本不重复', versions.join(', '))
 const desc = indexMod.marketInstallTarget(entry.name, entry.versions[0])
 check(
@@ -377,5 +404,5 @@ check(
 console.log(`\n索引：${INDEX_FILE}`)
 console.log(`  插件 ${entry.name}@${versions[0]} · commit ${source.commit.slice(0, 12)}…`)
 console.log(`  镜像：plugin-market/index.cn.json（${PROXY_PREFIX} 反代，同一 commit）`)
-console.log(failed === 0 ? '\nALL PASS' : `\n${failed} FAILED`)
+console.log(failed === 0 && skipped > 0 ? `\nSKIP ${skipped} 条（见上，等发版后复跑）` : failed === 0 ? '\nALL PASS' : `\n${failed} FAILED`)
 process.exit(failed === 0 ? 0 : 1)

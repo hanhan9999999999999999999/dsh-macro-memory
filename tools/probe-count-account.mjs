@@ -115,7 +115,13 @@ for (const rel of ['tools/check-client-bundle.mjs', 'tools/probe-empty-guard.mjs
     'C7d 每一处「拿实测比基线」的过滤都排除了跳过的支',
     `${cmpLines.length} 处里有 ${cmpLines.filter((l) => !/!r\.skip/.test(l)).length} 处漏了`,
   )
-  ok(/const unreported = results\.filter\(\(r\) => !r\.skip && r\.base === undefined && r\.pass > 0\)/.test(CHECK_ALL), 'C7e 「基线里还没记」也不点跳过的支')
+  ok(/(?:const|let) unreported = results\.filter\(\(r\) => !r\.skip && r\.base === undefined && r\.pass > 0\)/.test(CHECK_ALL), 'C7e 「基线里还没记」也不点跳过的支')
+  // 0.59.11：这条原本写死 `const unreported`，于是「把 const 改成 let、并在回填 base 之后重算一次」
+  // 这个正确修法反而让 C7e 静默消失（38→37 条，全量判红）。判据钉的是口径，不是变量声明方式。
+  ok(
+    (CHECK_ALL.match(/unreported = results\.filter\(/g) ?? []).length >= 2,
+    'C7e2 「基线里还没记」按回填后的 base 重算（初判 + 收尾各一次，否则 --update-baselines 会喊完「已更新」又喊「还没记」）',
+  )
   ok(/const unstable = \(\) => results\.filter\(\(r\) => r\.ok && !r\.skip &&/.test(CHECK_ALL), 'C7f 收敛轮不拿跳过的支去重跑（它不会因为重跑就有数）')
 
   const loadSrc = readFileSync(join(ROOT, 'tools', 'probe-load.mjs'), 'utf8')

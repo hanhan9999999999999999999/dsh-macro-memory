@@ -5,7 +5,7 @@
 
 - 包名 / 版本：`dsh-macro-memory` @ `0.59.11`
 - 入口：`lib/index.js`
-- 规模：lib 82 个 JS 文件 · vendor 53 个 · docs 41 份 · 探针 146 支
+- 规模：lib 82 个 JS 文件 · vendor 53 个 · docs 41 份 · 探针 147 支
 
 ## 1. 发布面
 
@@ -184,7 +184,7 @@
 
 ## 8. 验证面
 
-- 探针：`tools/probe-*.mjs` 共 146 支；全量入口 `node tools/check-all.mjs`，判据源 `tools/criteria.mjs`。
+- 探针：`tools/probe-*.mjs` 共 147 支；全量入口 `node tools/check-all.mjs`，判据源 `tools/criteria.mjs`。
 - 构建：`node build.mjs` 生成 `lib/client.js`；`node tools/build-dual.mjs`、`node tools/build-sea.mjs` 负责发行包。
 - 同步：`node tools/sync-trees.mjs`（工作树 ↔ 实装目录，`--apply` 才写）。
 
@@ -195,14 +195,14 @@
 | `docs/ARCHITECTURE.md` | 25.9 |
 | `docs/BENCH-ZH.md` | 19.8 |
 | `docs/BLUEPRINT.md` | 14.3 |
-| `docs/CHANGELOG.md` | 743.3 |
+| `docs/CHANGELOG.md` | 744.9 |
 | `docs/CLAIMS-MATRIX.md` | 8.1 |
 | `docs/CONTRIBUTING.md` | 7.1 |
 | `docs/DECISIONS.md` | 15.8 |
 | `docs/DEVELOPMENT.md` | 14.0 |
-| `docs/EVAL-CLAIMS.md` | 196.2 |
+| `docs/EVAL-CLAIMS.md` | 197.0 |
 | `docs/GLOSSARY.md` | 14.6 |
-| `docs/INTERNAL.md` | 2041.8 |
+| `docs/INTERNAL.md` | 2046.3 |
 | `docs/INTRO.md` | 9.5 |
 | `docs/MAC.md` | 12.2 |
 | `docs/NEBULA-UI-CONSTRAINTS.md` | 10.9 |
@@ -232,4 +232,4 @@
 | `docs/REJECTED.md` | 11.1 |
 | `docs/RELEASE.md` | 15.5 |
 | `docs/SECURITY.md` | 9.6 |
-| `docs/TESTING.md` | 9.6 |
+| `docs/TESTING.md` | 10.8 |

@@ -453,14 +453,23 @@ check(
 // C25 tag 触发的 CI：Release 与 npm 在那一趟里都还没产出（前者由后面的 job 产出、
 // 后者由发版后本机 publish），发布面体检不能把这件「还没到」判成红，否则发版永远卡在第一步。
 // 判据分两半：ci.yml 真的把开关递进去；check-release 真的认这个开关，而且只跳这两项。
-const awaitWired =
-  /name:\s*发布面体检[\s\S]{0,500}?MACRO_AWAIT_PUBLISH:\s*\$\{\{\s*startsWith\(github\.ref, 'refs\/tags\/'\)\s*&&\s*'1'\s*\|\|\s*'0'\s*\}\}/.test(
-    ci,
-  )
+// 开关从 0.59.12 起写在 deep **job 级**：同一个开关既要喂「发布面体检」（Release / npm 还没产出），
+// 也要喂「全量」那一步的 check-market（索引必然落后一版）——以前只喂前者，后者于是必红，
+// 复用的 test job 跟着红，release.yml 的二进制与发版两个 job 全 skip，Release 永不产出。
+// 所以这里钉的是「deep job 里有这个开关」，不再钉「它挂在发布面体检那几步里」；步骤级写法同样算数。
+const AWAIT_LINE = /MACRO_AWAIT_PUBLISH:\s*\$\{\{\s*startsWith\(github\.ref, 'refs\/tags\/'\)\s*&&\s*'1'\s*\|\|\s*'0'\s*\}\}/
+const deepStart = ci.indexOf('\n  deep:')
+const deepJob = (() => {
+  if (deepStart < 0) return ''
+  const rest = ci.slice(deepStart + 1)
+  const nextJob = rest.match(/\n  [A-Za-z][A-Za-z0-9_-]*:\s*\n/)
+  return nextJob ? rest.slice(0, nextJob.index) : rest
+})()
+const awaitWired = AWAIT_LINE.test(deepJob) && /node tools\/check-release\.mjs/.test(deepJob)
 check(
   'C25 tag 触发的 CI 给发布面体检传 MACRO_AWAIT_PUBLISH',
   awaitWired,
-  awaitWired ? 'ci.yml 的发布面体检步骤带了这个 env' : 'ci.yml 没把「tag 触发」这件事告诉 check-release',
+  awaitWired ? 'deep job 里带了这个开关（job 级即可，步骤级也认）' : 'ci.yml 没把「tag 触发」这件事告诉 check-release',
 )
 const crPath = join(root, 'tools', 'check-release.mjs')
 const cr = existsSync(crPath) ? readFileSync(crPath, 'utf8') : ''
@@ -474,6 +483,30 @@ check(
   awaitHonored
     ? '参数 + env 两条入口，两处 if (awaitPublish)'
     : '要么没认开关，要么跳的项不止 Release/npm（判据会被放大成免检）',
+)
+
+// C27 check-market 也得认同一个开关。tag 那一趟索引**必然**落后一版：条目要写 40 位 commit，
+// 而那个 commit 就是这次 tag 指向的提交本身，先写索引写不出 commit、先打 tag 索引就一定旧。
+// 0.59.11 因此卡死过一整轮：deep 红在 check-market → test 红 → 二进制/发版全 skip → 索引没理由改。
+// 判据三半：认开关、只在「落后」时跳、「索引超前」这条硬判据还在（跳不等于免检）。
+const cmPath = join(root, 'tools', 'check-market.mjs')
+const cm = existsSync(cmPath) ? readFileSync(cmPath, 'utf8') : ''
+const cmAwait =
+  /process\.env\.MACRO_AWAIT_PUBLISH\s*===\s*'1'/.test(cm) &&
+  /if \(awaitPublish && indexBehind\)/.test(cm) &&
+  /check\(cmpVer\(versions\[0\], pkg\.version\) <= 0, '索引不超前于 package\.json 版本'/.test(cm)
+check(
+  'C27 check-market 认 await 开关，但「索引超前」照红',
+  cmAwait,
+  cmAwait ? '落后记 SKIP + 超前硬判 + 其余判据一条不放' : 'tag 那趟会红在索引版本上，发版流程会被自己卡死',
+)
+// 跳过必须出声：check-all 只认「行首 SKIP 行 + 一行 FAIL 都没有」这一种跳过，
+// 偷偷退 0 会把它记成 PASS 进账，等于把「还没发」洗成「已经对」。
+const cmSkipVoice = /console\.log\(`SKIP {2}\$\{label\}/.test(cm) && /SKIP \$\{skipped\} 条/.test(cm)
+check(
+  'C27b 跳过要出声（行首 SKIP + 末尾点名 N 条），不许退 0 装绿',
+  cmSkipVoice,
+  cmSkipVoice ? 'skip() 打印行首 SKIP，末尾另点一句' : '跳过不说话，check-all 会把它当 PASS 记账',
 )
 
 // C26 CI 检出的是**轻量 ref**：v0.59.4 的 tag 明明是 annotated，runner 上 `cat-file -t`

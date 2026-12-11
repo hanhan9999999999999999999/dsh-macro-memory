@@ -18,11 +18,6 @@
 
 export const MANUAL_TOOLS = [
   {
-    file: 'tools/probe-update-guard.mjs',
-    smoke: false,
-    why: 'lesson 整段重写闸：每次真起 CLI 子进程并建临时工作区，单跑约 150 秒；进 check-all 会把日常自检从 8 分钟拉到 11 分钟，故手动跑（改 update/revisions 或发版前必跑，14 条）',
-  },
-  {
     file: 'tools/check-release.mjs',
     smoke: true,
     args: ['--offline', '--skip-tag'],

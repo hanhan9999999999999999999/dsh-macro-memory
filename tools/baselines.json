@@ -4,7 +4,7 @@
   "version": "0.59.11",
   "counts": {
     "tools/check-client-bundle.mjs": 16,
-    "tools/check-market.mjs": 54,
+    "tools/check-market.mjs": 55,
     "tools/check-yaml.mjs": 0,
     "tools/coverage-audit.mjs": 7,
     "tools/doctor.mjs": 171,
@@ -21,7 +21,7 @@
     "tools/probe-budget.mjs": 57,
     "tools/probe-cache.mjs": 9,
     "tools/probe-cand.mjs": 6,
-    "tools/probe-ci.mjs": 33,
+    "tools/probe-ci.mjs": 35,
     "tools/probe-cli-exit.mjs": 13,
     "tools/probe-cli-flags.mjs": 25,
     "tools/probe-cli-help.mjs": 30,
@@ -34,7 +34,7 @@
     "tools/probe-cooc.mjs": 28,
     "tools/probe-core.mjs": 33,
     "tools/probe-cost.mjs": 18,
-    "tools/probe-count-account.mjs": 38,
+    "tools/probe-count-account.mjs": 39,
     "tools/probe-cover.mjs": 6,
     "tools/probe-date-anchor.mjs": 20,
     "tools/probe-db-index.mjs": 11,
@@ -152,11 +152,12 @@
     "tools/probe-words.mjs": 20,
     "tools/probe-zh-sem.mjs": 6,
     "tools/smoke-blueprint.mjs": 33,
-    "verify.mjs": 2037
+    "verify.mjs": 2037,
+    "tools/probe-regress.mjs": 19
   },
   "ms": {
     "tools/check-client-bundle.mjs": 69,
-    "tools/check-market.mjs": 469,
+    "tools/check-market.mjs": 415,
     "tools/check-yaml.mjs": 105,
     "tools/coverage-audit.mjs": 324,
     "tools/doctor.mjs": 521,
@@ -173,7 +174,7 @@
     "tools/probe-budget.mjs": 180,
     "tools/probe-cache.mjs": 694,
     "tools/probe-cand.mjs": 232,
-    "tools/probe-ci.mjs": 137,
+    "tools/probe-ci.mjs": 123,
     "tools/probe-cli-exit.mjs": 3173,
     "tools/probe-cli-flags.mjs": 18213,
     "tools/probe-cli-help.mjs": 993,
@@ -186,7 +187,7 @@
     "tools/probe-cooc.mjs": 133,
     "tools/probe-core.mjs": 14787,
     "tools/probe-cost.mjs": 6458,
-    "tools/probe-count-account.mjs": 2443,
+    "tools/probe-count-account.mjs": 2349,
     "tools/probe-cover.mjs": 186,
     "tools/probe-date-anchor.mjs": 115,
     "tools/probe-db-index.mjs": 5712,
@@ -295,7 +296,7 @@
     "tools/probe-tx.mjs": 4790,
     "tools/probe-ui.mjs": 1621,
     "tools/probe-update-cli.mjs": 55271,
-    "tools/probe-update-guard.mjs": 150000,
+    "tools/probe-update-guard.mjs": 121416,
     "tools/probe-validity.mjs": 435,
     "tools/probe-verbatim.mjs": 2530,
     "tools/probe-verdict.mjs": 325,
@@ -304,7 +305,8 @@
     "tools/probe-words.mjs": 128,
     "tools/probe-zh-sem.mjs": 123,
     "tools/smoke-blueprint.mjs": 4663,
-    "verify.mjs": 7567
+    "verify.mjs": 7567,
+    "tools/probe-regress.mjs": 390
   },
   "budgetMs": {
     "tools/check-client-bundle.mjs": 30000,
@@ -447,7 +449,7 @@
     "tools/probe-tx.mjs": 30000,
     "tools/probe-ui.mjs": 30000,
     "tools/probe-update-cli.mjs": 222000,
-    "tools/probe-update-guard.mjs": 600000,
+    "tools/probe-update-guard.mjs": 486000,
     "tools/probe-validity.mjs": 30000,
     "tools/probe-verbatim.mjs": 30000,
     "tools/probe-verdict.mjs": 30000,
@@ -456,6 +458,7 @@
     "tools/probe-words.mjs": 30000,
     "tools/probe-zh-sem.mjs": 30000,
     "tools/smoke-blueprint.mjs": 30000,
-    "verify.mjs": 31000
+    "verify.mjs": 31000,
+    "tools/probe-regress.mjs": 30000
   }
 }

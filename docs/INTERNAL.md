@@ -20662,3 +20662,66 @@ R4 判别力自测——假路径与「路径对方法错」各一条，必须�
 
 红态验过：把路径改回坏的那个 → R2 点名 `app.js GET /blueprint/blueprints`、exit 1；还原 → 4/4。
 接线后全仓 150 支 / 7,047 条。
+
+## 0.59.11 · 分类小回归与并发池：让「改一行前端」不用等十分钟（2026-12-11）
+
+全量 570–615 s。改一行 `lib/web/app.js` 也要等十分钟才敢说「没碰坏别的」，实际做法就退化成
+「只跑那一支，剩下的靠运气」。这一版把「跑哪一块」与「跑多快」拆成两件可选的加速，同时
+把加速本身做成有判据的机制——**加速器最容易造成的伤害不是慢，是少跑一批却报绿**。
+
+### 一、分类小回归（`--tag`）
+
+`tools/check-all.mjs` 里加 `GROUPS` 表：`assemble / core / recall / perf / write / inject /
+nebula / cli / docs / release` 十组，一支可属多组（`probe-delete` 既测删除又测星图），求并集。
+另有 `ALWAYS` 五支地基——`probe-tools`（清单）、`probe-count-account`（账本）、
+`probe-monotone`（版本单调）、`probe-doc-refs`（文档引用）、`verify`（装配契约）——任何分类都跑：
+它们抓的是全局一致性，少跑一支就可能放过「局部全绿、整体崩」。
+
+三条纪律写在 `GROUPS` 上方的注释里，也写进了判据：①这是**本地加速器**，不是验收，CI 与里程碑
+仍跑全量；②每次分类跑都打印「跳过了哪几支」与「这不是验收」，不许静默；③地基必跑。
+
+读数：`--tag=nebula` 16 支 / **126 s**（全量 570 s），`--tag=docs` 11 支 / 53 s，
+`--tag=recall` 46 支 / 109 s。
+
+### 二、并发池（`--jobs`）
+
+按 `baselines.ms` 降序**贪心分桶**（最长的那支先落桶，避免 `probe-update-guard` 121 s 与
+`probe-stats-cli` 67 s 挤在同一桶尾巴），每桶一个子进程、桶内串行——探针各自 `mkdtemp` 建库、
+端口用 0 随机分配，互不相干。父进程收 `--json` 的 `steps[]`，按 `STEPS` 原顺序重建结果。
+
+三个坑，每个都成了判据：
+
+1. **桶进程退出会吞掉管道里没 flush 的 JSON**。`console.log` 是异步写，`process.exit()`
+   紧跟其后就丢——三桶全是「没交出 JSON」。改成 `writeFileSync(1, JSON.stringify(…) + '\n')`
+   同步写 fd 1，重定向到文件的行为不变。
+2. **给子进程换 `DSH_HOME` 会造假回退**。`verify` 从 2037 掉到 2035——它靠 `DSH_HOME` 判断
+   宿主装配。改成继承原 env，只加 `MACRO_PAR_CHILD=1`。
+3. **`cwd: root` 顶红 `verify` 的「中性 cwd」判据**（「不替被检查者补环境」）。改成
+   `cwd: process.cwd()`——父进程本来就在仓库根跑，等价，但不再替探针补环境。
+
+读数（本机）：`--tag=recall --jobs=8` 46 支 **109 s → 30.1 s**（3.6×）；
+`--tag=write --jobs=4` 185 s → 69 s；`--tag=nebula --jobs=4` 126 s → 60.8 s。
+瓶颈是桶内最长的那一支，所以 jobs 取 4–8 收益最好。
+
+### 三、`tools/probe-regress.mjs`（19 条）：给加速器自己上量尺
+
+R1 分区表存在且 `STEPS` 找得到 / R1b 每支都有归属（并集覆盖，少一支等于「改这块永远跑不到」）/
+R1c 没有幽灵支（组里点名了 `STEPS` 没有——拼错名字就会静默少跑）/ R2 地基五支都在 `STEPS` /
+R3 每组非空 / R4 别名只指真组 / R5 未知分类退 2 并列出可选 / R6 `--tag` 与 `--only` 混用退 2 /
+R7 `--exact` 不与人挑参数混用 / R8 `--jobs` 与 `--update-baselines` 互斥 / R9 `--jobs` 与 `--json`
+互斥 / R10 分类跑必须报跳过与「这不是验收」/ R11 真并发（`spawn` + `Promise.all` + 每桶 `--exact`）/
+R11b 报墙钟与串行基线 / R12 JSON 同步写 fd 1 / R13 不写死 `cwd: root` / R14 `--exact` 精确匹配 /
+R14b `--jobs` 默认 1（不写这个参数时行为与上一版完全一样）/ R14c 没回来的支当红。
+
+**上线第一次跑就抓到一件旧账**：`probe-update-guard.mjs`（121 s / 14 条，`write` 组）
+只在 `GROUPS` 里被点名，`STEPS` 里没有 → 全量一直只跑 149 支，`--tag=write` 会把
+「少跑一支最慢的」报成绿。已补回 `STEPS`（`probe-length-penalty` 之后），全量恢复 151 支。
+
+探针自己修过四处误报：`STEPS` 有两种写法（单行 / 多行，`[` 后直接换行）导致正则只抓到 149 支、
+`TAG_ALIAS` 是单行所以缩进正则抓不到、`")' + '\n',"` 多写了一个引号、注释里为讲清坑恰好写出
+`cwd: root`（判据先剥块注释与行注释）。**`verify.mjs` 里那条「基线覆盖 check-all 的每一支」
+有同一个多行盲点**，同日修掉。
+
+### 四、规模
+
+全仓 151 支 / **7,070 条**（`probe-regress` 19 + `probe-update-guard` 归队 14）。
