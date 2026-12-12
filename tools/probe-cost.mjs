@@ -122,9 +122,15 @@ const snapPath = join(root, 'tools', 'fixtures', 'cost-snap.json')
 const snapOf = (b, corpus) => b.hitsAll.map((hits) => hits.map((h) => `${h.id}:${(h.score ?? 0).toFixed(6)}`))
 const nowSnap = { version: (fx.note ?? '').slice(0, 0), docs: {}, m: { 40: snapOf(b40), 1200: snapOf(b1200) } }
 if (writeSnap || !existsSync(snapPath)) {
-  writeFileSync(snapPath, JSON.stringify(nowSnap, null, 1) + '\n', 'utf8')
-  console.log(`      结果快照已写入 tools/fixtures/cost-snap.json（${qs.length} 问 × {40,1200} 两档）`)
-  check('C5 结果快照已落盘（首跑或 --write-snap）', true)
+  if (writeSnap) {
+    writeFileSync(snapPath, JSON.stringify(nowSnap, null, 1) + '\n', 'utf8')
+    console.log(`      结果快照已写入 tools/fixtures/cost-snap.json（${qs.length} 问 × {40,1200} 两档）`)
+    check('C5 --write-snap 明确要求时才重冻快照', existsSync(snapPath), snapPath)
+  } else {
+    // 以前这里会「没有快照就先写一份」，等于把当下的答案自动当基准：成本或召回一漂就被吸收成新基准。
+    check('C5 缺结果快照必须红：不许把现状自动当基准', false,
+      `${snapPath} 不在；先弄清为什么缺，再用 node tools/probe-cost.mjs --write-snap 人工重冻`)
+  }
 } else {
   const old = JSON.parse(readFileSync(snapPath, 'utf8'))
   const pairSame = (a, b) => a.length === b.length && a.every((row, i) => row.length === b[i].length && row.every((x, j) => x === b[i][j]))

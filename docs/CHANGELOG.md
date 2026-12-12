@@ -3,6 +3,13 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.63.0 修复** · 全面审查：6 条会坏数据的 P1 与 16 条高频 P2 一次收口
+> **一、病：审查出来的问题分两类。** 一类会真坏数据或真崩界面：事务深度在重连时被打成负数（之后所有写被当坏事务挡回，库变只读）、蓝图发布覆盖正文且强制复活人工归档的记忆、解释器围栏没锚定行首、导入覆盖只按导入文件自称的层删（同 id 跨层并存）、≥120 字 lesson 的「已被取代 / 已巩固」追句被 rewriteGuard 挡回、面板「挂进蓝图」在 `use strict` 的 IIFE 里读块级 `bp.id` 必抛。另一类是用户能直接踩到、改动局部的 P2：配置带 BOM 整份读不出、`saveConfig` 覆盖别人字段、401 被当 standalone 导致同库两个写者、卸载服务删掉活着的 `serve.json`、删掉正文日期后旁表还念「已过期」、`pruneSnapshots(NaN)` 删光快照、12 位时间戳永远匹配不到快照、`gap` 快照被当改前备份、待补连线队列无锁、`/ingest` 无节流、sidecar 无 `busy_timeout`、画布 tooltip 空正文抛错，以及三支恒真断言、`check-all` 放过 0 断言的探针、`restore-live-db` 默认源会盖库。
+> **二、处方：每条都改在根因上。** P1：事务深度改单调计数 + 断线即重置；蓝图发布前把旧正文写进 `memory_revisions`，并用 `blueprint_archived:<id>` 元数据只复活自己归档过的 id；围栏正则加行首锚与语言白名单；导入先跨七层删同 id 再插；`memory_update` 追加句带 `rewrite: true`；`page.href` 移到选中蓝图之后。P2：读配置剥 BOM、`saveConfig` 用 mtime/size 做乐观锁、tmp 名带 pid+随机；token 改定长比较并拦跨站 Origin、`/events` 封顶 64；401 返回 `stale/unauthorized` 且写路径直接 `readonly` 拒绝；卸载前 `process.kill(pid,0)` 判活、删 `serve.json` 需 `--force`；日期消失即清旁表；`keep` 非有限正数一份不删；时间戳改前缀匹配；`gap` 快照强制补一份；连线队列加文件锁；`/ingest` 加 300ms 闸；sidecar 加 `busy_timeout=3000`；tooltip 对空正文兜底。
+> **三、判据。** 全量 `check-all` **154/154 通过、7,326 条断言**、exit 0（本轮新增/改写断言：`probe-core` 39、`probe-serve` 24、`probe-snapshot` 41、`probe-expiry`、`probe-host`、`probe-packtool` 18、`probe-offline-queue` 13、`probe-relink-pass` 21、`probe-blueprint` 58、`probe-blueprint-ui` 30 等）；`verify.mjs` ALL PASS；`doctor` ALL PASS（与装机树逐文件一致、`vendor/VENDOR.json` 指纹重算）；`skeleton --check` 同步。审查与改法分别记在 `reports/AUDIT-2026-12-12.md`、`reports/FIX-2026-12-12-P1.md`（含 P2 批次）。
+> **四、已知问题。** 审计 P2 里四条牵动装机与权限面的项没做：daemon 任务名带 dataDir 短哈希、nebula 路由鉴权模型重构、蓝图/网关权限矩阵、遥测字段收敛；P3 的设计取舍类建议未动。
+> **五、影响面与回滚。** 改动面 40 余个文件（core / macro / vendor / tools），不动 schema 与召回打分公式；发版前装机树与真机树备份在 `D:\备份\20261213-003811-sync-before-p2`，按同名路径覆盖即可还原，工作树可 `git checkout -- <path>` 逐文件回退。
+
 > **0.62.10 修复** · 星图项目分区只认主项目，来源节点与复合标签不再长出重复的区
 > **一、病：同一张图有三套口径。** 来源节点带 `project: 技能 / MCP / 插件`，被凹包当成项目，于是画布里长出「插件」「MCP」这种假区；`project` 又是逗号分隔的多标签，旧实现按原始串分组，`dsh`、`dsh,全局`、`dsh,Remote Connect DSH` 各画一块；左栏按 `projectNames` 成员计数，一条记忆能同时算进好几行，和画布的一个点只进一个区对不上；LOD 聚合用主项目键，边和节点跳过却仍读原始 `project`，缩小后复合串的点会留在已经合并的区外面。
 > **二、处方：先算一个主项目，再让四层共用它。** `splitProjects()` 拆标签，`projectCounts` 按工作区统计，`primaryByNode` 选本工作区出现次数最多的标签；并列时 `全局` 排最后，多标签里跳过 `全局`，只有单独归属时才让 `全局` 当主项目。来源节点 `projectPrimary=''`，`star-hull.cleanNodes` 跳过来源与空项目；`render.js` 的画布筛选、`projectKeyOf()`、LOD 边与节点跳过、`app.js` 的项目轨和点击筛选全部读同一个键。复合串因此并回主项目，来源不再占区，空项目不再生成「未分组」。

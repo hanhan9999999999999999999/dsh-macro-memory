@@ -361,6 +361,39 @@ ok('S11 拿不到工作区 → no-ws', S.takeSnapshot({ workspace: '   ' }).stat
   )
 }
 
+// ── W1 keep 不是有限正数时不许删任何一份（NaN 曾经等于「全删」）────────────────
+{
+  const { ws: kws } = wsWith(2)
+  S.takeSnapshot({ workspace: kws, dir: '.dsh-meow', force: true, now: Date.now() })
+  S.takeSnapshot({ workspace: kws, dir: '.dsh-meow', force: true, now: Date.now() + 1 })
+  S.takeSnapshot({ workspace: kws, dir: '.dsh-meow', force: true, now: Date.now() + 2 })
+  const before = S.listSnapshots(kws).length
+  const nanRemoved = S.pruneSnapshots(kws, NaN)
+  const negRemoved = S.pruneSnapshots(kws, -1)
+  const zeroRemoved = S.pruneSnapshots(kws, 0)
+  const after = S.listSnapshots(kws).length
+  ok(
+    'W1 keep=NaN/-1/0 一份都不删（NaN 曾经被 slice 当成 0，删光整个工作区）',
+    before === 3 && nanRemoved === 0 && negRemoved === 0 && zeroRemoved === 0 && after === 3,
+    `before ${before} → after ${after}，removed ${nanRemoved}/${negRemoved}/${zeroRemoved}`,
+  )
+  const oneRemoved = S.pruneSnapshots(kws, 1)
+  ok('W2 正常 keep 只留 1 份，删掉其余 2 份', oneRemoved === 2 && S.listSnapshots(kws).length === 1, `removed ${oneRemoved}`)
+}
+
+// ── W3 按人写的时间戳找回快照：秒位缺省时不许 no-match ─────────────────────
+{
+  const { ws: sws } = wsWith(2)
+  const at = new Date(2026, 10, 28, 10, 18, 42).getTime()
+  S.takeSnapshot({ workspace: sws, dir: '.dsh-meow', force: true, now: at })
+  const byMinute = S.pickByStamp(sws, '2026-11-28 10:18')
+  ok('W3a 「2026-11-28 10:18」（12 位，秒位缺省）能找回这一分钟的快照', byMinute.status === 'ok' && /101842/.test(byMinute.item?.name ?? ''), `${byMinute.status} ${byMinute.item?.name ?? ''}`)
+  const byFull = S.pickByStamp(sws, 'memory-20261128-101842.db')
+  ok('W3b 完整文件名 / 全时间戳照样命中', byFull.status === 'ok', byFull.status)
+  const tooShort = S.pickByStamp(sws, '20261128')
+  ok('W3c 少于 12 位数字 → no-match（不许把一天当一分钟）', tooShort.status === 'no-match', tooShort.status)
+}
+
 // 句柄不关，Windows 上删不掉临时目录（EPERM）；关完也可能被别的进程短暂占着，
 // 重试几次就够了——清不掉临时目录不该让这一支变成失败。
 Meow.closeAllDbs?.()

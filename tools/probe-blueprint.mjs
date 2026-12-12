@@ -1490,6 +1490,51 @@ ok('工作区记忆库路径围栏：dirName 只能是单段目录名，不能�
   blueprint.purgeBlueprint(guardBp)
 })
 
+// [0.62.11 · P1-2] 发布是第二个写者：覆盖正文必须留底，且不许顺手改人的判断。
+ok('P1-2 发布覆盖正文留底、不复活、不降级、关键词取并集', () => {
+  const p12ws = makeWorkspace('ws-p1-2')
+  const p12db = join(p12ws, '.dsh-meow', 'memory.db')
+  const bp = blueprint.createBlueprint({ title: 'P1-2', project: 'p12', workspace: p12ws }).blueprint.id
+  blueprint.upsertNode(bp, { title: '根', content: '第一版正文。', level: 'fact', importance: 1, keywords: '蓝图词' })
+  const firstPub = blueprint.publishBlueprint(bp)
+  const nodeId = blueprint.getBlueprint(bp).nodes[0].id
+  const memId = firstPub.written[0].memoryId
+  assert.ok(memId, '第一次发布应当写出记忆 id')
+
+  const seed = new DatabaseSync(p12db)
+  try {
+    seed
+      .prepare(`UPDATE fact SET content = ?, status = ?, importance = ?, keywords = ? WHERE id = ?`)
+      .run('人工润色过的正文。', 'archived', 4, JSON.stringify(['人工', '保留']), memId)
+  } finally {
+    seed.close()
+  }
+
+  blueprint.upsertNode(bp, { id: nodeId, content: '蓝图第二版正文。', importance: 1, keywords: '蓝图新词' })
+  blueprint.publishBlueprint(bp)
+
+  const check = new DatabaseSync(p12db, { readOnly: true })
+  try {
+    const row = check.prepare('SELECT content, status, importance, keywords FROM fact WHERE id = ?').get(memId)
+    assert.equal(row.content, '蓝图第二版正文。', '正文应当被发布覆盖')
+    assert.equal(row.status, 'archived', '已归档的记忆不该被发布静默复活')
+    assert.equal(Number(row.importance), 4, '蓝图不该把人工调过的权重拍回 1')
+    const kw = JSON.parse(String(row.keywords))
+    for (const want of ['人工', '保留', '蓝图新词']) assert.ok(kw.includes(want), `关键词应当是并集，缺 ${want}：${row.keywords}`)
+    const rev = check
+      .prepare('SELECT content FROM memory_revisions WHERE memory_id = ? ORDER BY id DESC')
+      .all(memId)
+    assert.ok(
+      rev.some((one) => String(one.content) === '人工润色过的正文。'),
+      `覆盖之前必须留底，实际 revisions=${JSON.stringify(rev)}`,
+    )
+  } finally {
+    check.close()
+  }
+  blueprint.deleteBlueprint(bp)
+  blueprint.purgeBlueprint(bp)
+})
+
 const { closeStore } = await import(pathToFileURL(at('vendor', 'dsh-memory-nebula', 'lib', 'host', 'store.js')).href)
 closeStore()
 rmSync(tmp, { recursive: true, force: true })

@@ -65,12 +65,13 @@ for (const [, content] of LINES) {
     process.exit(1)
   }
 }
-check('P0 四条样本都写进了真库', true, `${LINES.length} 条`)
-
 // ---------- P0b 把它们标成同一段会话 ----------
 const dbPath = join(ws, '.dsh-meow', 'memory.db')
 {
   const db = new DatabaseSync(dbPath)
+  // P0 的判决挪到这里：上面只看了 CLI 退出码，真正要证的是四条正文都进了库。
+  const got = db.prepare(`SELECT COUNT(*) AS n FROM fact WHERE content IN (${LINES.map(() => '?').join(',')})`).get(...LINES.map(([, c]) => c))
+  check('P0 四条样本都写进了真库（按正文查得到）', Number(got?.n) === LINES.length, `库里 ${Number(got?.n ?? 0)}/${LINES.length}`)
   const upd = db.prepare(`UPDATE fact SET source_session = 'probe-packtool-sess' WHERE content IN (${LINES.map(() => '?').join(',')})`)
   const info = upd.run(...LINES.map(([, c]) => c))
   db.close()

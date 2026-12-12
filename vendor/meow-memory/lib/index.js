@@ -608,6 +608,10 @@ var MemoryDb = class {
         // 事务跟着旧句柄一起没了（SQLite 里连接断＝未提交的事务回滚），
         // 不清零的话外层 tx() 会以为还在事务里，COMMIT 静默落空。
         this.__txDepth = 0;
+        // [0.62.11 · P1-1] 深度归零只是半件事：外层 tx() 回来还会再减 1，落到 -1，
+        // 此后所有 tx() 都走内层分支（不 BEGIN / 不 COMMIT / 出错也不 ROLLBACK），
+        // 逐条自动提交却回报整批成功。纪元让 tx() 认得「这一帧已经被换连接回滚了」。
+        this.__txEpoch = (this.__txEpoch ?? 0) + 1;
         return this.db.prepare(sql)[m](...args);
       }
     };
@@ -839,6 +843,7 @@ var MemoryDb = class {
    *  单批别超过几千条，否则同库的其他连接要一起吃满 busy_timeout(5s)。
    *  fn 抛错时整批回滚，异常原样抛出（调用方拿得到原始原因）。 */
   tx(fn) {
+    const epoch = this.__txEpoch ?? 0;
     const depth = (this.__txDepth ?? 0) + 1;
     this.__txDepth = depth;
     // 注意 p() 返回的是 {run,get,all} 包装对象，不是执行结果 —— 必须显式 .run()。
@@ -847,18 +852,25 @@ var MemoryDb = class {
     // [local-patch 2026-12-11 P1-1] BEGIN 必须放在 try 内：原先它在 try 之外，BEGIN 抛错时
     // __txDepth 停在 1 且没有分支归零，之后所有 tx() 都走内层分支（不 BEGIN / 不 COMMIT /
     // 出错也不 ROLLBACK），静默退化成逐条自动提交，只有下一次 p() 重连才自愈。
+    // [0.62.11 · P1-1] 中途重连同样会让这一批整段作废：p() 已把深度归零并换过连接，
+    // 这里再减就成 -1；所以按纪元判断这一帧还在不在，不在就明说没提交，别报成功。
     try {
       if (depth === 1) this.p("BEGIN IMMEDIATE").run();
       const out = fn();
-      this.__txDepth -= 1;
+      if ((this.__txEpoch ?? 0) !== epoch) {
+        throw new Error("transaction lost: 事务进行中连接被重连，SQLite 已回滚这一批；本次写入没有整批提交，请重试");
+      }
+      this.__txDepth = depth - 1;
       if (this.__txDepth === 0) this.p("COMMIT").run();
       return out;
     } catch (err) {
-      this.__txDepth = Math.max(0, (this.__txDepth ?? 1) - 1);
-      if (this.__txDepth === 0) {
-        try {
-          this.p("ROLLBACK").run();
-        } catch {
+      if ((this.__txEpoch ?? 0) === epoch) {
+        this.__txDepth = Math.max(0, depth - 1);
+        if (this.__txDepth === 0) {
+          try {
+            this.p("ROLLBACK").run();
+          } catch {
+          }
         }
       }
       throw err;

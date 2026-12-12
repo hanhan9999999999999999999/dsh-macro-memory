@@ -1,3 +1,20 @@
+## 0.63.0 · 全面审查的 P1/P2 收口（2026-12-13）
+
+0.63.0 把一次全仓审查的 6 条 P1 与 16 条 P2 一次收口，改动面横跨 core（`lib/core/config.js`、`serve.js`、`client.js`、`daemon.js`、`fence.js`）、macro（`lib/macro/snapshot.js`、`expiry.js`、`links.js`、`portability.js`、`defs/remember.js`、`defs/admin.js`、`defs/dream.js`）、两个 vendor（`meow-memory/lib/index.js`、`dsh-memory-nebula/lib/host/{blueprint,http,store}.js` 与 `lib/web/{app,blueprint-canvas}.js`）与探针工具，不改七层表结构与 schema。缺陷清单见 `reports/AUDIT-2026-12-12.md`，逐条改法、红→绿证据与回滚办法见 `reports/FIX-2026-12-12-P1.md`（含「P2 批次」一节）。
+
+- **P1 六条**：事务深度重连后变负、库被当坏事务拒绝写；蓝图发布覆盖正文/强制复活/不留底；围栏正则不锚行首；导入覆盖只删导入文件自称的层；长 lesson 追加句被 rewriteGuard 挡回；面板「挂进蓝图」必抛。
+- **P2 十六条**：配置 BOM、`saveConfig` 丢更新、401 当 standalone、卸载删活 serve 发现文件、到期旁表残留、`pruneSnapshots(NaN)`、12 位时间戳匹配、`gap` 快照当备份、连线队列无锁、`/ingest` 无节流、sidecar 无 `busy_timeout`、tooltip 空正文，以及三支恒真断言、`check-all` 放过 0 断言探针、`restore-live-db` 默认源。
+- **判据**：`check-all` 154/154、7,326 条断言、exit 0；`verify.mjs` ALL PASS；`doctor` ALL PASS；`skeleton --check` 同步。
+- **影响面与回滚**：装机树与真机树备份在 `D:\备份\20261213-003811-sync-before-p2`；工作树逐文件 `git checkout -- <path>` 可退。
+- **未做**：审计 P2 里四条牵动装机/权限面的项（daemon 任务名带 dataDir 短哈希、nebula 路由鉴权模型重构、蓝图/网关权限矩阵、遥测字段收敛）与 P3 的设计取舍类建议。
+
+## 0.62.10 · 2026-12-12 审查的六条 P1 落地（2026-12-12）
+
+0.62.10 是一次跨层修复：融合层（`lib/macro/defs/remember.js`、`lib/core/fence.js`、`lib/macro/portability.js`）、记忆引擎（`vendor/meow-memory/lib/index.js`）与星图（`vendor/dsh-memory-nebula/lib/host/blueprint.js`、`lib/web/app.js`）各动一处，不改七层表结构与 schema。缺陷清单见 `reports/AUDIT-2026-12-12.md`，逐条改法与红→绿证据见 `reports/FIX-2026-12-12-P1.md`。六条分别是：整理期间主写入的 `__txEpoch` 丢失（`vendor/meow-memory/lib/index.js:614`，抛错在 `:861`）；蓝图发布节点正文被 `locateAll` 截断（`vendor/dsh-memory-nebula/lib/host/blueprint.js:117/139/1816/2047`）；围栏正则在行中误吞（`lib/core/fence.js:25/57/159`）；剪藏漏掉 L0 头（`lib/macro/portability.js:614`）；`remember` 两条改写路径不带 `rewrite: true`（`lib/macro/defs/remember.js:293/349`）；发布蓝图后抽屉被重复打开（`vendor/dsh-memory-nebula/lib/web/app.js:3416`）。
+
+- **判据**：`probe-fence` 23 PASS、`probe-blueprint` 58 PASS、`probe-blueprint-ui`、`probe-consolidate`「ALL PASS（13 条）」、`probe-supersede` 31 passed、`probe-export` E10、`probe-tx` 全绿；`node verify.mjs` ALL PASS。
+- **影响面与回滚**：只改上述六处行为与对应探针；备份在 `D:\备份\20261212-231424-audit-p1-fixes\`（5 文件），`blueprint.js` 未进那批，回滚用 `git checkout -- vendor/dsh-memory-nebula/lib/host/blueprint.js`。
+
 ## 0.62.9 · 详情抽屉关闭后退出 Tab 顺序与可访问性树（2026-12-12）
 
 0.62.9 只动星图浏览器侧 `app.js` / `index.html` 与 `tools/probe-nebula.mjs`，不改七层表、schema、召回打分或服务端写入。0.62.8 解决了关闭详情后焦点往哪里还，但关闭态本身只是被 `transform: translateX(calc(100% + 24px))` 移出屏幕：`#detail` 及其中的关闭按钮、正文仍留在 DOM 的可聚焦序列里，读屏也仍会把它当成一个存在的 region。根因是「视觉关闭」与「语义关闭」没有同一条边界。

@@ -94,14 +94,28 @@ const { Context } = await import(pathToFileURL(join(NM, 'cordis', 'lib', 'index.
 const toolsMod = await import(pathToFileURL(join(NM, 'dsh-tools', 'lib', 'index.js')).href)
 const promptMod = await import(pathToFileURL(join(NM, 'dsh-system-prompt', 'lib', 'index.js')).href)
 
+// dsh-tools 0.2.3-alpha.4（DSH 2.0.25-next）起 `ToolsService.inject = ["systemPrompt"]`，
+// dsh-system-prompt 又 inject `["sessionProjections"]`：三个都在才起得来，缺一个服务就一直挂着不激活。
+// 以前这两行只挂两个真服务也能过，是宿主包自己给自己 inject 补齐的；探针里要按新依赖顺序来。
 const ctx = new Context()
-await ctx.plugin(toolsMod.ToolsService)
+const { Service } = await import(pathToFileURL(join(NM, 'cordis', 'lib', 'index.js')).href)
+class SessionProjectionsStub extends Service {
+  constructor(c) {
+    super(c, 'sessionProjections')
+    this.items = []
+    this.register = (def) => {
+      this.items.push(def)
+      return { dispose: () => {} }
+    }
+  }
+}
+await ctx.plugin(SessionProjectionsStub)
 await ctx.plugin(promptMod.SystemPrompt)
+await ctx.plugin(toolsMod.ToolsService)
 
 // nebula 声明 inject = ['tools','systemPrompt','webServer','connection']：
 // 缺了这两个服务它就一直等，9 个星图工具根本不会注册。宿主里由 dsh-web-server 提供，
 // 探针里给最小桩（只要 register 能收下路由就行）。
-const { Service } = await import(pathToFileURL(join(NM, 'cordis', 'lib', 'index.js')).href)
 class WebServerStub extends Service {
   constructor(c) {
     super(c, 'webServer')
@@ -129,16 +143,12 @@ if (!services) {
   process.exit(1)
 }
 
-// assemble() 需要一个 executor（宿主正常运行时由 dsh-agent 提供），这里给个空壳；
-// describe(definitions) 是 systemPrompt.tools 提供方要的 `{ schemas }`。
-try {
-  ctx.tools.setExecutor({
-    execute: async () => ({ calls: [] }),
-    describe: (defs = []) => ({ schemas: defs.map(({ name, description, parameters }) => ({ name, description, parameters })) }),
-  })
-} catch (err) {
-  check('A3 挂空壳 executor', false, err.message)
-}
+// 0.2.3-alpha.4 起没有 setExecutor：根由 dsh-tool-registry-native 用 ctx.tools.setRoot(new NativeToolRegistry()) 装，
+// 宿主 Agent 只认这个根里的工具。探针照样装一个，否则插件 register 进去的东西谁都看不见（C1 会数到 0）。
+const nativeMod = await import(pathToFileURL(join(NM, 'dsh-tool-registry-native', 'lib', 'index.js')).href)
+await ctx.plugin(nativeMod)
+await waitFor(() => (typeof ctx.tools.getAll === 'function' ? true : undefined))
+check('A3 根注册表已装（0.2.3 起改由 dsh-tool-registry-native 的 setRoot 提供）', typeof ctx.tools.getAll === 'function')
 
 // ── B. 插件装进真 cordis ──────────────────────────────────────────────────
 const plugin = await import(pathToFileURL(join(root, 'lib', 'index.js')).href)
@@ -149,15 +159,18 @@ const fiber = ctx.plugin(plugin, {
   meow: { homeDir: join(home, 'store'), promptLang: 'zh', reflectTurns: 5 },
   nebula: {},
 })
-await Promise.resolve(fiber).catch((err) => check('B0 插件装载', false, err?.message))
-
+let loadErr = null
+await Promise.resolve(fiber).catch((err) => { loadErr = err })
 const ready = await waitFor(() => {
-  const defs = ctx.tools.definitions?.()
+  const defs = ctx.tools.getAll?.()
   return Array.isArray(defs) && defs.length >= 9 ? defs : undefined
 })
-check('B1 插件 apply 抛错检查', true)
 const defs = Array.isArray(ready) ? ready : []
 const names = defs.map((d) => d.name).sort()
+// 原来是 check(..., true)：哪怕 apply 抛错、一个工具都没注册也绿。改成对装载结果本身断言。
+check('B1 插件 apply 没抛错，且宿主真看到 ≥9 个 memory_* 工具',
+  loadErr === null && defs.length >= 9 && names.every((n) => n.startsWith('memory_')),
+  loadErr?.message ?? `工具 ${defs.length} 个`)
 console.log('     宿主看到的工具：', names.join(', ') || '(空)')
 
 // ── C. 工具面 ─────────────────────────────────────────────────────────────

@@ -31,6 +31,9 @@ const skipTag = argv.includes('--skip-tag');
 // CI 用：开发期版本号已经往前走、tag 还没打，这时不该把「还没发」判成红。
 // 但 tag 一旦真的存在（本地或远端），就照常逐条查——「没 tag」与「查不动」不能混为一谈。
 const ifReleased = argv.includes('--if-released');
+// 发布前最后一次核对：任何一个 SKIP 都表示「这一面没查过」，不许被当成绿。
+// 默认保持开发期安静（SKIP 不判红），显式给 --strict-skips 才按「没核对」收口。
+const strictSkips = argv.includes('--strict-skips');
 // tag 触发的 CI（release.yml 复用 ci.yml）里，Release 与 npm 都还没产出：
 // Release 由本工作流后面的 job 产出，npm 因为环境没有 NPM_TOKEN 由发版后本机 publish。
 // 这时把「还没到」判成红，等于让发版永远卡在第一步；但也不能让本机复跑时跟着闭眼，
@@ -115,7 +118,9 @@ if (ifReleased && !skipTag && localTag !== tag) {
   }
   if (!onRemote) {
     console.log(`SKIP  这一版还没打 tag（${tag}）：发布面体检只在 tag 存在时做`);
-    process.exit(0);
+    // 开发期要安静，所以默认 0；带 --strict-skips 时这一趟必须算「没核对过」，给独立退出码 2。
+    process.exitCode = strictSkips ? 2 : 0;
+    if (!strictSkips) process.exit(0);
   }
 }
 if (skipTag) skip('本地有 tag', '--skip-tag（CI 的 checkout 不带 tag）');
@@ -399,6 +404,7 @@ else {
 
 // 汇总
 const failed = results.filter((r) => !r.ok);
+const skippedRows = results.filter((r) => r.skipped);
 for (const r of results) {
   const tagText = r.skipped ? 'SKIP' : r.ok ? 'PASS' : 'FAIL';
   console.log(`${tagText}  ${r.name}${r.detail ? '  ' + r.detail : ''}`);
@@ -406,6 +412,10 @@ for (const r of results) {
 console.log('');
 if (failed.length === 0) {
   console.log(`结果：ALL PASS（${version}${offline ? '，离线' : ''}）`);
+  if (skippedRows.length > 0) {
+    console.log(`注意：${skippedRows.length} 条 SKIP（这一面没核对过，发布前请先补查）`);
+    if (strictSkips) process.exitCode = 2;
+  }
   if (tgzDir) console.log(`tarball：${readdirSync(tgzDir).filter((f) => f.endsWith('.tgz')).join(', ')}`);
 } else {
   console.log(`结果：${failed.length} 条 FAIL（${version}）`);

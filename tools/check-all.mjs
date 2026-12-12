@@ -1014,7 +1014,12 @@ unreported = results.filter((r) => !r.skip && r.base === undefined && r.pass > 0
 
 const secs = ((Date.now() - t0) / 1000).toFixed(1)
 
-const verdict = bad.length === 0 && regressed.length === 0
+// [2026-12-12 P2-17] 一支「跑了但一条断言都没过」的支不算绿；新支没基线（unreported）
+// 也不算绿——否则新探针不记账、或整支永久 SKIP，账本会越跑越少而灯一直绿。
+// `check-*` 是「退码即结论」的闸门（装配体检、发版面、产物 md5），本来就不打 PASS 行，
+// 断言数为 0 不该判红；逐条打 PASS 的只有 `probe-*`。
+const zeroPass = results.filter((r) => !r.skip && !r.timedOut && (r.pass ?? 0) === 0 && /\/probe-[^/]+$/.test(r.file))
+const verdict = bad.length === 0 && regressed.length === 0 && unreported.length === 0 && zeroPass.length === 0
 
 /**
  * [0.59.3] 一支探针「退了非零却一条 FAIL 行都没有」时，别让它沉默地红。
@@ -1119,6 +1124,10 @@ if (json) {
   }
   if (unreported.length > 0) {
     console.log(`基线里还没记：${unreported.map((r) => r.file).join('，')}（跑 --update-baselines 记账）`)
+  }
+  if (zeroPass.length > 0) {
+    console.log(`跑了但一条断言都没过 ${zeroPass.length} 支（判红）：${zeroPass.map((r) => r.file).join('，')}`)
+    console.log('  说明：正常探针至少有一条 PASS；0 条通常是脚本提前 return / 断言被整段注释掉，别拿「没 FAIL 行」当绿。')
   }
   if (retriedSteps.length > 0) {
     console.log(`原生崩溃重跑 ${retriedSteps.length} 支：`)

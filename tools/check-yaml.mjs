@@ -15,6 +15,7 @@
  */
 import { readFileSync, existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { spawnSync } from 'node:child_process'
 
 const profileDir = 'D:/dsh-home/profiles/desktop'
 const patchPath = profileDir + '/cordis.patch.yml'
@@ -27,25 +28,51 @@ if (!existsSync(patchPath) || !existsSync(pkgPath)) {
 
 const bad = []
 const appRequire = createRequire('D:/DSH/DSH NEXT/resources/app/package.json')
+const profileRequire = createRequire(profileDir + '/package.json')
+
+// 解析器来源链：app 自带的 js-yaml → profile 里装的 → Python 的 PyYAML。
+// 2026-12-12 DSH 升到 2.0.25-next 后 app/node_modules 里不再有 js-yaml，体检于是
+// 在本机「装配本来是好的」时候报 exit 1（probe-count-account 的 C3b 会跟着红）。
+// PyYAML 与本机 python 一起装（6.0.3），只要求它解析出条目结构，不求值任何表达式。
+const PY_YAML = [
+  'import sys, json, yaml',
+  'class L(yaml.SafeLoader): pass',
+  'def js(loader, node): return {"js": loader.construct_scalar(node)}',
+  'L.add_constructor("tag:yaml.org,2002:js", js)',
+  'd = yaml.load(open(sys.argv[1], encoding="utf-8").read(), Loader=L)',
+  'print(json.dumps(d, ensure_ascii=False, default=str))',
+].join('\n')
+function parseWithPython() {
+  const r = spawnSync(process.env.PYTHON || 'python', ['-c', PY_YAML, patchPath], { encoding: 'utf8' })
+  if (r.error) throw new Error('python 起不来：' + r.error.message)
+  if (r.status !== 0) throw new Error('PyYAML 解析失败：' + String(r.stderr || '').trim())
+  return JSON.parse(r.stdout)
+}
 
 let doc
 try {
-  const yaml = appRequire('js-yaml')
-  // DSH 的 cordis.patch.yml 允许 `!!js <表达式>`（宿主在装配时求值，例如
-  // `command: !!js process.execPath`），js-yaml 默认 schema 不认这个 tag，
-  // 整份文件会在解析这一步就失败——体检要看的是「条目齐不齐」，不是「表达式怎么算」。
-  // 这里把它收成一个 { js: "<表达式>" } 的标量，不求值，也不放宽其它未知 tag。
-  const JsTag = new yaml.Type('tag:yaml.org,2002:js', {
-    kind: 'scalar',
-    construct: (data) => ({ js: String(data) }),
-  })
-  let schema
-  try {
-    schema = yaml.DEFAULT_SCHEMA.extend([JsTag])
-  } catch {
-    schema = undefined
+  let yaml
+  try { yaml = appRequire('js-yaml') } catch { yaml = null }
+  if (!yaml) { try { yaml = profileRequire('js-yaml') } catch { yaml = null } }
+  if (!yaml) {
+    doc = parseWithPython()
+  } else {
+    // DSH 的 cordis.patch.yml 允许 `!!js <表达式>`（宿主在装配时求值，例如
+    // `command: !!js process.execPath`），js-yaml 默认 schema 不认这个 tag，
+    // 整份文件会在解析这一步就失败——体检要看的是「条目齐不齐」，不是「表达式怎么算」。
+    // 这里把它收成一个 { js: "<表达式>" } 的标量，不求值，也不放宽其它未知 tag。
+    const JsTag = new yaml.Type('tag:yaml.org,2002:js', {
+      kind: 'scalar',
+      construct: (data) => ({ js: String(data) }),
+    })
+    let schema
+    try {
+      schema = yaml.DEFAULT_SCHEMA.extend([JsTag])
+    } catch {
+      schema = undefined
+    }
+    doc = yaml.load(readFileSync(patchPath, 'utf8'), schema ? { schema } : undefined)
   }
-  doc = yaml.load(readFileSync(patchPath, 'utf8'), schema ? { schema } : undefined)
 } catch (e) {
   console.log('yaml 解析失败：' + (e?.message || e))
   process.exit(1)
@@ -97,6 +124,9 @@ for (const [label, rel] of [['meow-memory', 'meow-memory/package.json'], ['dsh-m
 
 // DSH 自带的基础包由 app 的 resources/app/node_modules 提供，不在 profile 里，
 // 所以它们「不在 profile」是正常的；这里只报真正该由 profile 装的东西缺失。
+// 2026-12-12 DSH 2.0.25-next 把商店与 Agents Anywhere 桥接也搬进了 app 的 node_modules，
+// profile 只留 bundle 名——照旧当成「缺包」会把好装配判成红的（probe-count-account C3b）。
+const APP_NODE_MODULES = 'D:/DSH/DSH NEXT/resources/app/node_modules'
 const HOST_PROVIDED = new Set(['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'])
 let missing = 0
 for (const b of bundles) {
@@ -104,6 +134,10 @@ for (const b of bundles) {
   if (existsSync(p)) continue
   if (HOST_PROVIDED.has(b)) {
     console.log('  host-provided (来自 app resources):', b)
+    continue
+  }
+  if (existsSync(`${APP_NODE_MODULES}/${b}/package.json`)) {
+    console.log('  host-provided (app/node_modules 里):', b)
     continue
   }
   missing += 1

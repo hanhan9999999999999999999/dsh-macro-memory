@@ -149,6 +149,11 @@ check(
   `${updates.length} update / status 出现 ${updates.filter((one) => one.payload?.status !== undefined).length} 次`,
 )
 check(
+  'P9b write 态追写巩固句也带 rewrite（同一条闸：≥120 字 lesson 的整段正文会被挡回，0.62.11 P1-5）',
+  updates.length === 3 && updates.every((one) => one.payload?.rewrite === true),
+  `rewrite=${updates.map((one) => one.payload?.rewrite).join(',')}`,
+)
+check(
   'P7 write 态回执说实话：落了哪条、每条补没补上（不是只说「已巩固」）',
   wrote.text.includes(`已自动落一条巩固摘要 ${TOPIC_ID.slice(0, 8)}`) &&
     wrote.text.includes('正文末尾加了一句「已巩固进」'),

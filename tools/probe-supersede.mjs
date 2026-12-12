@@ -27,6 +27,7 @@ process.on('exit', () => { try { rmSync(tmpHome, { recursive: true, force: true 
 const sp = await import(pathToFileURL(join(root, 'lib', 'macro', 'supersede.js')).href)
 const rem = await import(pathToFileURL(join(root, 'lib', 'macro', 'defs', 'remember.js')).href)
 const meow = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
+const rev = await import(pathToFileURL(join(root, 'lib', 'macro', 'revisions.js')).href)
 const toolsMod = await import(pathToFileURL(join(root, 'lib', 'macro', 'tools.js')).href)
 
 let pass = 0
@@ -156,6 +157,37 @@ const searchesOf = (flow) => flow.calls.filter((c) => c.name === 'memory_search'
     'S4 人已经点名要取代的那条不再出现在建议里（他刚处置过，别让他看第二遍）：候选被 skip 空，建议段整段不出现',
     !told.text.includes('一个字没动库') && told.flow.updates.length === 1,
     `updates=${told.flow.updates.length}`,
+  )
+}
+
+// ── S30–S31：长 lesson 的取代句要真能写进去（0.62.11 P1-5）───────────
+// 症状：追写取代句走的是 memory_update + content（整段正文），而 ≥120 字的 lesson 会被
+// rewriteGuard 当成「整段重写」挡回，回执只说「没写进库」，旧条目永远标不上 stale。
+// 这两条一层管调用点（S30 传没传 rewrite）、一层管闸本身（S31 传了是否就放行）。
+{
+  const longBody = [
+    '## 何时用',
+    '改动宏记忆的写入路径、召回口径、注入预算时。',
+    '## 步骤',
+    '当前 0.4.0，判据全绿。先读 docs/SKELETON.md 找落点，再跑对应 probe；改完重生成骨架并核对 diff。',
+    '## 坑',
+    '判据只写一份实现；改完不看产物就不算改完；支路出错要能指出是哪一行、哪一段。',
+  ].join('\n')
+  const hits = [hit('bbbbbbbb-1', 'lesson', longBody, 0.7, 0.5)]
+  const readRows = readMap([rowOf('bbbbbbbb-1', longBody, 'lesson')])
+  const app = await run({ config: { autoSupersede: 'apply' }, hits, readRows })
+  check(
+    'S30 长 lesson 的取代带 rewrite（不带的话「整段正文 + 追一句」会被闸挡回，旧条目永远标不上 stale）',
+    app.flow.updates.length === 1 && app.flow.updates[0].rewrite === true,
+    `${longBody.length} 字 updates=${app.flow.updates.length} rewrite=${app.flow.updates[0]?.rewrite}`,
+  )
+  const next = `${longBody} 已被取代：新写的 cccccccc`
+  const blocked = rev.rewriteGuard(longBody, next, { level: 'lesson' })
+  const allowed = rev.rewriteGuard(longBody, next, { level: 'lesson', rewrite: true })
+  check(
+    'S31 闸的口径没变：同一段不带 rewrite 必拒、带上必放（证明 S30 传的那个参数就是活路）',
+    blocked.ok === false && String(blocked.why ?? '').includes('rewrite') && allowed.ok === true,
+    `blocked=${blocked.ok} allowed=${allowed.ok}`,
   )
 }
 

@@ -30,6 +30,7 @@ function tryOpen(file) {
     handle.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA synchronous = NORMAL;
+    PRAGMA busy_timeout = 3000;
     CREATE TABLE IF NOT EXISTS links (
       id TEXT PRIMARY KEY,
       a TEXT NOT NULL,

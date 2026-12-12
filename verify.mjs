@@ -3901,7 +3901,7 @@ const neutral = optLines.some((l) => l.includes('cwd: neutralCwd') || /cwd:\s*st
         rememberSrcCo.indexOf("if (mode !== 'write' || signal.kind !== 'fire') return note") > 0 &&
         rememberSrcCo.indexOf("if (mode !== 'write' || signal.kind !== 'fire') return note") <
           rememberSrcCo.indexOf("flow.tryCall('memory_remember'") &&
-        /memory_update', \{ id: one\.id, content: next \}/.test(rememberSrcCo) &&
+        /memory_update', \{ id: one\.id, content: next, rewrite: true \}/.test(rememberSrcCo) &&
         body.length > 500 &&
         !body.includes("status: 'stale'") &&
         !body.includes("status: 'archived'")
@@ -9165,7 +9165,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     '取代: 改成了分两种说法（本来是 stale 的只补一句），且都明确写了新状态',
     remSrc117.includes('本来就是 stale，只补了一句「已被取代」') &&
       remSrc117.includes('已标 stale，正文末尾补了一句「已被取代」') &&
-      remSrc117.includes("{ id: v.id, content: next, status: 'stale' }"),
+      remSrc117.includes("{ id: v.id, content: next, status: 'stale', rewrite: true }"),
   )
   check(
     '取代: 抬头就把「一条都没删」说清，尾注给反悔办法，超上限的单独一行交代',

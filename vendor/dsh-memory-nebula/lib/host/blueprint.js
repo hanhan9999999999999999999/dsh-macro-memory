@@ -14,7 +14,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, basename, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
-import { openStore } from './store.js'
+import { getMeta, openStore, setMeta } from './store.js'
 import { nebulaHome } from './sources.js'
 import { LEVELS } from './adapters/meow.js'
 
@@ -106,6 +106,60 @@ function parseKeywords(raw) {
   } catch {
     return []
   }
+}
+
+// [0.62.11 · P1-2] 「重新发布把归档行激活」这条旧行为只对它自己造成的归档成立：
+// 回滚把本图新建的行归档时在这里登记，发布时只对登记过的 id 复活；
+// 人工/别处归档的记忆不许被一张蓝图悄悄拉回检索。
+function archivedKey(blueprintId) {
+  return `blueprint_archived:${String(blueprintId)}`
+}
+function archivedSetOf(blueprintId) {
+  try {
+    const parsed = JSON.parse(String(getMeta(archivedKey(blueprintId), '[]')))
+    return new Set(Array.isArray(parsed) ? parsed.map(String) : [])
+  } catch {
+    return new Set()
+  }
+}
+function markArchivedByBlueprint(blueprintId, memoryId) {
+  const set = archivedSetOf(blueprintId)
+  set.add(String(memoryId))
+  setMeta(archivedKey(blueprintId), JSON.stringify([...set]))
+}
+function unmarkArchivedByBlueprint(blueprintId, memoryId) {
+  const set = archivedSetOf(blueprintId)
+  if (!set.delete(String(memoryId))) return
+  setMeta(archivedKey(blueprintId), JSON.stringify([...set]))
+}
+
+// [0.62.11 · P1-2] 发布覆盖正文之前，先把旧正文落进 memory_revisions —— 那是
+// memory_update(restore:N) 读的表。蓝图是第二个写者，不留底就等于把退路抹掉。
+const REVISION_TABLE = 'memory_revisions'
+function savePublishRevision(target, row, level) {
+  const body = String(row?.content ?? '')
+  if (!row?.id || !body) return
+  target.exec(`CREATE TABLE IF NOT EXISTS ${REVISION_TABLE} (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  memory_id TEXT NOT NULL,
+  level TEXT,
+  title TEXT,
+  content TEXT NOT NULL,
+  reason TEXT,
+  saved_at INTEGER NOT NULL
+)`)
+  const newest = target
+    .prepare(`SELECT content FROM ${REVISION_TABLE} WHERE memory_id = ? ORDER BY id DESC LIMIT 1`)
+    .get(String(row.id))
+  if (newest && String(newest.content ?? '') === body) return
+  target
+    .prepare(`INSERT INTO ${REVISION_TABLE} (memory_id, level, title, content, reason, saved_at) VALUES (?,?,?,?,?,?)`)
+    .run(String(row.id), level, String(row.title ?? ''), body, 'blueprint-publish', Date.now())
+  target
+    .prepare(
+      `DELETE FROM ${REVISION_TABLE} WHERE memory_id = ? AND id NOT IN (SELECT id FROM ${REVISION_TABLE} WHERE memory_id = ? ORDER BY id DESC LIMIT 3)`,
+    )
+    .run(String(row.id), String(row.id))
 }
 
 function parseJson(raw, fallback) {
@@ -1749,9 +1803,23 @@ export function publishBlueprint(blueprintId, opts = {}) {
         if (existingId) {
           const row = target.prepare(`SELECT * FROM ${level} WHERE id = ?`).get(existingId)
           if (row) {
+            savePublishRevision(target, row, level)
+            // [0.62.11 · P1-2] 覆盖正文是发布的本身目的，另外三样不是：
+            // status 属于人的判断（写死 active 会把已归档/已失效的记忆静默复活、重回检索），
+            // importance 只升不降（蓝图不该把人工调过的权重拍回默认 2），
+            // keywords 取并集（整批替换会把库里已有的检索词换掉）。
+            const mergedKeywords = JSON.stringify(
+              keywordList([...parseKeywords(row.keywords), ...keywordList(node.keywords)]),
+            )
+            const keepImportance = Math.max(clampInt(row.importance, 1, 4, payload.importance), payload.importance)
+            let nextStatus = row.status ?? payload.status
+            if (nextStatus !== 'active' && archivedSetOf(blueprintId).has(String(existingId))) {
+              nextStatus = 'active'
+              unmarkArchivedByBlueprint(blueprintId, existingId)
+            }
             target
               .prepare(`UPDATE ${level} SET title = ?, content = ?, importance = ?, keywords = ?, status = ?, updated_at = ? WHERE id = ?`)
-              .run(payload.title, payload.content, payload.importance, payload.keywords, payload.status, payload.updated_at, existingId)
+              .run(payload.title, payload.content, keepImportance, mergedKeywords, nextStatus, payload.updated_at, existingId)
             const after = target.prepare(`SELECT * FROM ${level} WHERE id = ?`).get(existingId)
             backups.push({ nodeId: node.id, memoryId: existingId, level, adopted: false, created: false, before: row, afterHash: rowDigest(after) })
             updatedCount += 1
@@ -1974,6 +2042,12 @@ export function rollbackPublish(blueprintId, publishId) {
         target
           .prepare(`UPDATE ${level} SET status = 'archived', updated_at = ? WHERE id = ?`)
           .run(stamp, String(item.memoryId))
+        // 归档是本图自己干的：登记下来，下次发布才允许把它拉回 active。
+        try {
+          markArchivedByBlueprint(blueprintId, item.memoryId)
+        } catch {
+          /* sidecar 写不进去不影响回滚本身，最坏是下次发布不复活这一条 */
+        }
         archivedRows += 1
         continue
       }

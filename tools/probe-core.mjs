@@ -459,6 +459,46 @@ try {
 const healthy = closed || /尚未就绪|已关闭|已停|不可用/.test(afterText)
 check('C9 close 之后不再静默成功（抛错或明说不可用）', healthy, closed ? '抛错' : afterText.slice(0, 60))
 
+// ── C14 配置文件：BOM 可读、并发写不共踩同一个 tmp ─────────────────────────────
+{
+  const cfg = await mod('lib/core/config.js')
+  const cdir = join(tmp, 'c14')
+  mkdirSync(cdir, { recursive: true })
+  const cfile = join(cdir, 'config.json')
+  // 记事本 / PowerShell 5 写出来的 UTF-8 带 BOM；JSON.parse 见到 EF BB BF 直接抛，init 会永久失败。
+  writeFileSync(cfile, `\uFEFF${JSON.stringify({ bandExpose: false })}\n`, 'utf8')
+  const bomRead = cfg.loadConfig({ dir: cdir })
+  check('C14a 带 BOM 的 config.json 能读（与 agents-file 的 readTarget 同口径）', bomRead.config.bandExpose === false, JSON.stringify(bomRead.config))
+
+  const written = cfg.saveConfig({ dir: cdir }, { homeDir: 'D:/x' })
+  const readBack = cfg.loadConfig({ dir: cdir })
+  check('C14b saveConfig 合并后读得回新值，且没有 .tmp 残留', readBack.config.homeDir === 'D:/x'
+    && !readdirSync(cdir).some((n) => n.endsWith('.tmp')), readdirSync(cdir).join(','))
+  const src = readFileSync(join(root, 'lib', 'core', 'config.js'), 'utf8')
+  check('C14c 临时文件名带 pid + 随机后缀（两个写者不共踩一个 .tmp）', /\.\$\{process\.pid\}\.\$\{Date\.now\(\)\.toString\(36\)\}/.test(src), written)
+  check('C14d saveConfig 在读到写之间文件被改过时报错而不是静默覆盖', /mtimeMs !== after\.mtimeMs/.test(src), '')
+}
+
+// ── C15 401：发现文件与在跑的服务令牌对不上时，不许自己开库 ───────────────────
+{
+  const { createServer } = await import('node:http')
+  const cdir = join(tmp, 'c15')
+  mkdirSync(cdir, { recursive: true })
+  const srv = createServer((req, res) => {
+    res.statusCode = 401
+    res.end('unauthorized')
+  })
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve))
+  const port = srv.address().port
+  const cl = await mod('lib/core/client.js')
+  cl.writeServeInfo(cdir, { url: `http://127.0.0.1:${port}`, token: 'wrong-token', pid: process.pid, version: '8.8.8' })
+  const disc = await cl.discover(cdir)
+  check('C15 401 不当 standalone（只读收场，绝不自己开库）', disc.mode !== 'standalone' && disc.reason === 'unauthorized', `${disc.mode}/${disc.reason}`)
+  const call = await cl.sharedCall({ dataDir: cdir, tool: 'memory_read', args: { id: 'x' } })
+  check('C15b sharedCall 回 readonly，并说清是令牌对不上', call.mode === 'readonly' && call.reason === 'unauthorized' && /令牌/.test(String(call.text)), `${call.mode}/${call.reason}`)
+  await new Promise((resolve) => srv.close(resolve))
+}
+
 await eng.close().catch(() => {})
 try {
   rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })

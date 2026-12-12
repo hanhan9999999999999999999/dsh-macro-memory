@@ -210,6 +210,9 @@ await ok('09d 画布/检查器/数据层拆成独立模块，主文件只做编�
   assert.match(canvasJs, /export function createBlueprintCanvas/)
   assert.match(canvasJs, /function renderTree\s*\(/)
   assert.match(canvasJs, /root\.addEventListener\('pointerdown'/)
+  // content 可能是 null（/blueprint/import 能导入这种节点）：渲染里不许直接 .slice/.replace，否则整张画布白屏
+  assert.doesNotMatch(canvasJs, /n\.content\.(slice|replace)\(/)
+  assert.match(canvasJs, /String\(n\.content \?\? ''\)/)
   assert.match(inspectorJs, /export function createBlueprintInspector/)
   assert.match(inspectorJs, /function render\s*\(/)
   assert.match(inspectorJs, /function read\s*\(/)
@@ -500,5 +503,33 @@ async function queueErrorCase() {
 }
 
 await ok('09 createSaveQueue 失败保留 pending，flush 可重试', queueErrorCase)
+
+await ok('10b app.js 的 bp 只在 for 循环体内被引用（挂进蓝图面板曾在循环外取 bp.id，块级作用域下必抛 ReferenceError）', () => {
+  const src = read('app.js')
+  const fnAt = src.indexOf('async function openAdoptPicker')
+  assert.ok(fnAt > 0, 'openAdoptPicker 不在 app.js 里了：这条判据要跟着改')
+  // 花括号配平取出整段函数：只看这一段，别把文件里别的 bp 变量算进来。
+  let depth = 0
+  let end = -1
+  for (let i = src.indexOf('{', fnAt); i < src.length; i += 1) {
+    if (src[i] === '{') depth += 1
+    else if (src[i] === '}') {
+      depth -= 1
+      if (depth === 0) {
+        end = i
+        break
+      }
+    }
+  }
+  assert.ok(end > 0, '取不出 openAdoptPicker 的整段函数')
+  const body = src.slice(fnAt, end + 1)
+  // 注释里写出来的反面例子（「以前在这里取 bp.id」）不算引用：先剥掉整行注释再判。
+  const code = body.replace(/(^|[^:])\/\/[^\n]*/g, '$1')
+  const loopAt = code.search(/for \(const bp of/)
+  assert.ok(loopAt > 0, 'openAdoptPicker 里找不到 for (const bp of)')
+  assert.doesNotMatch(code.slice(0, loopAt), /\bbp\./, '循环体外面引用了 bp，运行时必 ReferenceError')
+  // 链接只能拿到具体那张蓝图的 id 之后才定得下来 —— 所以赋值必须落在循环里。
+  assert.match(code.slice(loopAt), /page\.href\s*=/, '「去蓝图页」的 href 要在挑中蓝图之后才赋值')
+})
 
 console.log('PASS ' + passed)

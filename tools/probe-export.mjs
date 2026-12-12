@@ -195,6 +195,19 @@ check('E9 CLI 裸 --apply 被拒（exit 1）', cliImport.status === 1, `${cliImp
 const cliPreview = spawnSync(process.execPath, [join(root, 'bin', 'macro-memory.mjs'), 'import', outFile, '--cwd', wsB], { env: { ...process.env, DSH_HOME: home }, encoding: 'utf8' })
 check('E9 CLI 预览报出印', cliPreview.status === 0 && new RegExp(P.importStamp({ text: exported.text, dbPath: P.portableDbPath({ workspace: wsB }) })).test(cliPreview.stdout ?? ''), (cliPreview.stdout ?? '').trim().split('\n').slice(-1)[0])
 
+// ---------- E10 跨层同 id 覆盖（P1-4）----------
+// 旧条目在 lesson 层、导入文件自称 fact 层：只按自稱层删会删不到，随后又插一条同 id，
+// 于是同 id 跨层并存 —— 召回拿旧正文，memory_read/update 拿到的 id 也不再唯一。
+const wsD = join(home, 'ws-d')
+const seedText = '{"id":"dup0001abc","level":"lesson","content":"OLD-LESSON-CONTENT"}\n'
+P.importJsonl({ workspace: wsD, text: seedText, dryRun: false, apply: P.importStamp({ text: seedText, dbPath: P.portableDbPath({ workspace: wsD }) }) })
+const overText = '{"id":"dup0001abc","level":"fact","content":"NEW-FACT-CONTENT"}\n'
+const over = P.importJsonl({ workspace: wsD, text: overText, dryRun: false, overwrite: true, apply: P.importStamp({ text: overText, dbPath: P.portableDbPath({ workspace: wsD }) }) })
+const dupRows = P.collectEntries({ workspace: wsD }).entries.filter((e) => String(e.id) === 'dup0001abc')
+check('E10 跨层覆盖后同 id 只剩一行', dupRows.length === 1 && dupRows[0].level === 'fact', JSON.stringify(dupRows.map((e) => `${e.level}:${e.content}`)))
+check('E10 旧层的旧正文不许留着', !dupRows.some((e) => String(e.content) === 'OLD-LESSON-CONTENT'), '')
+check('E10 覆盖计一条 replaced', over.replaced === 1, JSON.stringify([over.replaced, over.inserted]))
+
 console.log(failures === 0 ? 'PASS 导出/导入无损 + 敏感扫描全过' : `FAIL ${failures}/${checks} 条不成立`)
 try { Meow.closeAllDbs?.() } catch {}
 try { rmSync(home, { recursive: true, force: true }) } catch {}

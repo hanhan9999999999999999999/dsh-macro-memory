@@ -3393,8 +3393,9 @@
       list.appendChild(el('span', 'd-origin-meta', T('还没有蓝图——先去蓝图页建一张')))
       return
     }
+    // 这张链接只能在挑中哪张蓝图之后才定得下来（此刻还不知道 bp 是哪张）。以前在这里取 bp.id，
+    // 而 bp 只活在下面 for 循环的块级作用域里，IIFE + use strict 下必抛 ReferenceError，面板停在「读取蓝图…」。
     const page = el('a', 'tag tag-btn', T('去蓝图页'))
-    page.href = API.base + '/blueprint.html?id=' + encodeURIComponent(bp.id)
     page.target = '_blank'
     page.rel = 'noopener'
     for (const bp of bps.slice(0, 12)) {
@@ -3412,6 +3413,7 @@
           const out = await res.json().catch(() => ({}))
           if (!res.ok) throw new Error(out.error || 'HTTP ' + res.status)
           toast(T('已挂到「') + bp.title + T('」的根层'))
+          page.href = API.base + '/blueprint.html?id=' + encodeURIComponent(bp.id)
           list.innerHTML = ''
           list.appendChild(page)
           msg.textContent = T('正文还在记忆库里，蓝图只决定它挂在哪；发布后 AI 才读得到树。')

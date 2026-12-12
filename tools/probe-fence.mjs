@@ -11,7 +11,7 @@
  *   3. 重复 init 把块叠成两层；
  *   4. CRLF 仓库里塞进 LF 块，git diff 整文件翻红。
  */
-import { spliceBlock, stripBlock, locate, looksEmpty, detectEol } from '../lib/core/fence.js'
+import { locateAll, renderBlock, spliceBlock, stripBlock, locate, looksEmpty, detectEol } from '../lib/core/fence.js'
 import { applyBlock, removeBlock } from '../lib/core/agents-file.js'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -133,6 +133,48 @@ for (const [name, src] of [
   const s = stripBlock(broken)
   check('F11 块前空行被手删：摘完保留用户末尾换行，不吃正文',
     s.text === src && s.removed, `sep=${a.sep} 实际=${JSON.stringify(s.text)}`)
+}
+
+// ── F13 行中标记不认：正文里出现一对示例标记，绝不能被当成本插件的块（P1-3）──
+{
+  const src = '正文 <!-- macro-memory:begin sep="0" --> 中间 <!-- macro-memory:end --> 尾巴\n'
+  const a = spliceBlock(src, L0)
+  const s = stripBlock(a.text)
+  const beginsAtLineStart = (a.text.match(/^<!-- macro-memory:begin/gm) ?? []).length
+  check('F13a 行中标记不吞正文：追加后原句一字不少、只多一个行首块',
+    a.text.includes(src.trimEnd()) && beginsAtLineStart === 1, `行首块=${beginsAtLineStart}`)
+  check('F13b 摘完逐字节回到原文', s.text === src && s.removed, `实际=${JSON.stringify(s.text)}`)
+}
+
+// ── F14 文件里有两块：只留一块，摘块一次摘干净（P1-3）────────────
+{
+  const one = renderBlock(L0)
+  const two = `A\n${one}\nB\n${one}\nC\n`
+  const a = spliceBlock(two, L0)
+  const beginsAtLineStart = (a.text.match(/^<!-- macro-memory:begin/gm) ?? []).length
+  const s = stripBlock(two)
+  check('F14a refresh 之后文件里只剩一个块', beginsAtLineStart === 1, `行首块=${beginsAtLineStart}`)
+  check('F14b 两块一次摘净，块外正文都在', s.text === 'A\nB\nC\n' && s.removed, `实际=${JSON.stringify(s.text)}`)
+}
+
+// ── F15 L0 自带标记：拒绝写，不许把幂等写坏（P1-3）─────────────
+{
+  let threw = ''
+  try {
+    renderBlock(`${L0}\n<!-- macro-memory:end -->`)
+  } catch (err) {
+    threw = String(err?.message ?? err)
+  }
+  check('F15 正文带围栏标记时拒绝渲染', /标记/.test(threw), `throw=${threw || '没抛'}`)
+}
+
+// ── F16 文档示例（sep="N" 不是数字）：不算块，init 不动那一节（P1-3）──
+{
+  const src = '示例：\n<!-- macro-memory:begin sep="N" -->\n说明文字\n<!-- macro-memory:end -->\n尾\n'
+  const a = spliceBlock(src, L0)
+  const s = stripBlock(a.text)
+  check('F16a sep="N" 的示例不被当成块替换', a.text.startsWith(src.trimEnd()), a.action)
+  check('F16b 摘完示例块仍在，回到原文', s.text === src, `实际=${JSON.stringify(s.text)}`)
 }
 
 // ── F12 落盘是原子的：不留 .tmp，BOM 保留，摘完逐字节回到原文（2026-12-11 加固） ──

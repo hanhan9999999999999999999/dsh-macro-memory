@@ -23,7 +23,7 @@
  * 退出码：0 = 成了；1 = 中止（原因打在 stderr 上一行）。
  */
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, statSync, unlinkSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { root } from './_root.mjs'
@@ -50,7 +50,8 @@ if (has('--help') || has('-h')) {
 const workspace = resolve(opt('--workspace', root))
 const meowDir = join(workspace, '.dsh-meow')
 const liveDb = join(meowDir, 'memory.db')
-const source = resolve(opt('--source', join(meowDir, 'restore', '20261125-restored-memory.db')))
+const sourceArg = opt('--source', '')
+const source = sourceArg === '' ? '' : resolve(sourceArg)
 const backupRoot = resolve(opt('--backup', process.env.DSH_BACKUP || (IS_WIN ? 'D:\\备份' : join(homedir(), 'DSH-备份'))))
 const dryRun = has('--dry-run')
 
@@ -58,6 +59,16 @@ const say = (msg) => console.log(`[restore] ${msg}`)
 const die = (msg) => {
   console.error(`[restore] 中止：${msg}`)
   process.exit(1)
+}
+if (source === '') {
+  // 以前这里默认指向某个固定日期的旧库：裸跑一次就把活库退回那天那份，而 -wal/-shm 已被删。
+  // 覆盖活库这种动作不许猜源，列候选让人挑。
+  const restoreDir = join(meowDir, 'restore')
+  let cands = []
+  try {
+    cands = readdirSync(restoreDir).filter((f) => f.endsWith('.db')).map((f) => join(restoreDir, f))
+  } catch {}
+  die(`没给 --source：本脚本会覆盖活库，源必须由你指名。${cands.length ? '\n候选：\n  ' + cands.join('\n  ') : `\n（${restoreDir} 里也没有 .db；用 --source 指定别处的库）`}`)
 }
 const fmt = (n) => n.toLocaleString('en-US')
 const sizeOf = (p) => {
@@ -98,6 +109,13 @@ if (!existsSync(source)) die(`找不到源库（用 --source 指定；默认位�
 const srcSize = sizeOf(source) ?? 0
 say(`源库大小 ${fmt(srcSize)} 字节`)
 if (srcSize < 1024 * 1024) die(`源库只有 ${fmt(srcSize)} 字节，像空壳库，不像整顿过的那份`)
+// 只看大小不够：同尺寸的随机文件 / 文本也会被当成源库盖进去。SQLite 文件头是固定 16 字节。
+try {
+  const head = readFileSync(source).subarray(0, 16).toString('latin1')
+  if (!head.startsWith('SQLite format 3\u0000')) die(`源库文件头不是 "SQLite format 3"（读到 ${JSON.stringify(head.slice(0, 15))}），不是 SQLite 库`)
+} catch (err) {
+  die(`读源库文件头失败：${err.message}`)
+}
 
 // ── 1. 宿主还活着就别动手 ───────────────────────────────────────────────────
 const pids = hostProcesses()

@@ -40,8 +40,10 @@ const FILES = {
   many: 'E:\\Temp\\probe-tx-many.db',
   rollback: 'E:\\Temp\\probe-tx-rollback.db',
   nest: 'E:\\Temp\\probe-tx-nest.db',
+  reconnect: 'E:\\Temp\\probe-tx-reconnect.db',
+  reconnect2: 'E:\\Temp\\probe-tx-reconnect2.db',
 }
-for (const f of Object.values(FILES)) for (const ext of ['', '-wal', '-shm']) if (existsSync(f + ext)) rmSync(f + ext)
+for (const f of Object.values(FILES)) for (const ext of ['', '-wal', '-shm']) try { rmSync(f + ext, { force: true }) } catch {}
 
 console.log('probe-tx — B2b 批量事务\n')
 
@@ -204,7 +206,53 @@ ok('R52.6  2,000 条批量后 integrity_check = ok', () => {
   db.close()
 })
 
-for (const f of Object.values(FILES)) for (const ext of ['', '-wal', '-shm']) if (existsSync(f + ext)) rmSync(f + ext)
+// ── R54 事务进行中连接被重连（0.62.11 P1-1）────────────────────
+// 症状：p() 的 disk I/O / locked 分支把 __txDepth 归零，tx() 随后再减 1 → -1；
+// 此后所有 tx() 都走「内层」分支：不 BEGIN、不 COMMIT，逐条自动提交，回执却说整批成功。
+// 判据分三段：①重连后深度必须是 0（不是 -1）；②这一批不许报成功（要么整批要么明说失败）；
+// ③同一个句柄之后还能正常开事务并提交。
+ok('R54.1  事务中途重连：深度不落到负数，且这一批明说没提交', () => {
+  const db = new MemoryDb(FILES.reconnect)
+  let threw = ''
+  try {
+    db.tx(() => {
+      db.insert(item(1))
+      db.db.close() // 模拟句柄坏掉：下一条语句会命中 p() 的重连分支
+      db.insert(item(2))
+      return 'should-not-report-ok'
+    })
+  } catch (e) {
+    threw = String(e?.message ?? e)
+  }
+  try {
+    eq(db.__txDepth, 0, '重连之后的事务深度')
+    truthy(/transaction lost|事务/.test(threw), `这一批被静默当成功（throw=${threw || '没抛'}）`)
+  } finally {
+    db.close()
+  }
+})
+
+ok('R54.2  重连之后同一个句柄还能正常提交下一批', () => {
+  // 单独一份库：R54.1 重连后 fn 的剩余语句走的是新连接的自动提交，会留下残行，
+  // 共用一份库会让这里的条数断言变成在数上一轮的垃圾。
+  const db = new MemoryDb(FILES.reconnect2)
+  const out = db.tx(() => {
+    db.insert(item(3))
+    db.insert(item(4))
+    return 'ok'
+  })
+  try {
+    eq(out, 'ok', '下一批返回值')
+    eq(db.__txDepth, 0, '提交后深度')
+    const bodies = db.list('fact').map((one) => String(one.content))
+    eq(bodies.length, 2, '库里条数')
+    truthy(bodies.some((one) => one.includes('第 3 条')) && bodies.some((one) => one.includes('第 4 条')), `下一批内容 ${bodies.length}`)
+  } finally {
+    db.close()
+  }
+})
+
+for (const f of Object.values(FILES)) for (const ext of ['', '-wal', '-shm']) try { rmSync(f + ext, { force: true }) } catch {}
 
 console.log(`\n${pass} 通过 / ${fails.length} 失败`)
 if (fails.length) {

@@ -170,6 +170,14 @@ check('D4 短 id 命中多条不猜', expiry.readExpiry({ workspace: ws, dir, id
 const map = expiry.readExpiries({ workspace: ws, dir, ids: ['exp-a', 'exp-b', 'exp-none'] })
 check('D5 批量读出', map.size === 2 && map.has('exp-a') && map.has('exp-b'), String(map.size))
 check('D6 清除到期', expiry.clearExpiry({ workspace: ws, dir, id: 'exp-b' }) === true && expiry.readExpiry({ workspace: ws, dir, id: 'exp-b' }).missing === 'not-found')
+// D7：正文里日期被改掉之后，旁表那行必须跟着清，否则读侧还在念「已过期」
+expiry.saveExpiry({ workspace: ws, dir, id: 'exp-c', at: dayEnd(2026, 11, 30), hint: '2026-11-30', source: 'explicit' })
+const staleNote = expiry.expiryAfterWrite({ workspace: ws, dir, id: 'exp-c', content: '这条已经没有截止日期了', explicit: '', at: base })
+check('D7a 正文没日期时清掉旧到期行', expiry.readExpiry({ workspace: ws, dir, id: 'exp-c' }).missing === 'not-found' && staleNote.includes('清掉'), staleNote)
+const keepNote = expiry.expiryAfterWrite({ workspace: ws, dir, id: 'exp-none', content: '本来就没有到期行', explicit: '', at: base })
+check('D7b 本来没有到期行时不多嘴', keepNote === '', JSON.stringify(keepNote))
+const badHint = expiry.expiryAfterWrite({ workspace: ws, dir, id: 'exp-none', content: '随便写点什么', explicit: '不是日期', at: base })
+check('D7c 显式提示认不出时照旧明说', badHint.includes('没认出日期'), badHint)
 
 // ── E. 端到端写入/读侧 ────────────────────────────────────────────────────────
 const exec = { agent: { session: { header: { cwd: workspace, id: 'sess-expiry' } } } }

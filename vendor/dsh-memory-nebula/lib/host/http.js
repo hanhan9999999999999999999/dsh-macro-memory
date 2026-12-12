@@ -655,7 +655,7 @@ export function registerRoutes(webServer, nebula, log = () => {}, info = {}) {
   let unlockBlockedUntil = 0
   // [local-patch 2026-12-11 P3-7] /refresh?force=1 要白烧几秒 CPU，/share 会把整库
   // 拼成几十 MB 的 HTML。两个都只该由人点一次：同一路由在最小间隔内再打进来就 429。
-  const GAP_LIMITS = { '/refresh': 1200, '/share': 2500 }
+  const GAP_LIMITS = { '/refresh': 1200, '/share': 2500, '/ingest': 300 }
   const gapLastHit = new Map()
   const handler = async (req, res) => {
     const url = new URL(req.url || '/', 'http://localhost')

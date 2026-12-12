@@ -151,6 +151,26 @@ check('V4b 写是排队进的（队列见过峰值）', maxQueue >= 1, `maxQueue
 const bad = await request({ ...info, token: 'x'.repeat(48) }, 'GET', '/stats', undefined, { timeout: 2000 })
 check('V5 令牌不对一律 401', bad.status === 401, `status ${bad.status}`)
 
+// V5b/V5c：跨站 Origin 拦截（浏览器带着用户 cookie/页面上下文打本机端口时）
+function rawGet(u, pathname, headers) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: u.hostname, port: Number(u.port), method: 'GET', path: pathname, headers }, (res) => {
+      let buf = ''
+      res.setEncoding('utf8')
+      res.on('data', (d) => { buf += d })
+      res.on('end', () => resolve({ status: res.statusCode, buf }))
+    })
+    req.on('error', reject)
+    req.setTimeout(3000, () => req.destroy(new Error('timeout')))
+    req.end()
+  })
+}
+const uInfo = new URL(info.url)
+const crossOrigin = await rawGet(uInfo, '/stats', { authorization: `Bearer ${info.token}`, origin: 'https://evil.example' })
+check('V5b Origin 是外站 → 403（不再只看 token）', crossOrigin.status === 403, `status ${crossOrigin.status}`)
+const sameOrigin = await rawGet(uInfo, '/stats', { authorization: `Bearer ${info.token}`, origin: info.url })
+check('V5c Origin 与服务同源 → 照常 200', sameOrigin.status === 200, `status ${sameOrigin.status}`)
+
 // V6：服务被 kill，serve.json 留着 → 不写库、落队列
 const snapshot = readServeInfo(dataDir)
 await srv.close('probe-simulate-kill')
@@ -259,6 +279,21 @@ try {
 }
 check('V8 正常关闭后 serve.json 自己消失、回落 standalone', after.mode === 'standalone' && !existsSync(serveFile), `mode ${after.mode}`)
 check('V8b 端口不再接受连接', portDead, urlBefore)
+
+// V9 卸载守护服务时不许删掉「活着的」serve 的发现文件（P2-3）
+{
+  const daemon = await mod('lib/core/daemon.js')
+  const cl = await mod('lib/core/client.js')
+  const ddir = join(tmp, 'v9')
+  mkdirSync(ddir, { recursive: true })
+  cl.writeServeInfo(ddir, { url: 'http://127.0.0.1:1', token: 'probe-token-123', pid: process.pid, version: 'x' })
+  const refused = daemon.uninstallDaemon({ dataDir: ddir, skipOs: true })
+  check('V11 发现文件指向活进程时卸载拒绝删它（避免同库两个写者）',
+    refused.ok === false && String(refused.error ?? '').includes('pid') && existsSync(cl.serveFilePath(ddir)),
+    `ok=${refused.ok} · ${String(refused.error ?? '').slice(0, 60)}`)
+  const forced = daemon.uninstallDaemon({ dataDir: ddir, skipOs: true, force: true })
+  check('V11b 只有 --force 才删发现文件', forced.ok === true && !existsSync(cl.serveFilePath(ddir)), `ok=${forced.ok}`)
+}
 
 await eng.close()
 try {

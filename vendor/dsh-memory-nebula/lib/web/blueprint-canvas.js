@@ -143,8 +143,8 @@ export function createBlueprintCanvas({
         return `<div class="node${state.selected === n.id ? ' sel' : ''}${n.memoryId ? ' published' : ''}${n.adopted ? ' adopted' : ''}${hits.has(n.id) ? ' hit' : ''}${cur === n.id ? ' hitcur' : ''}"
           data-id="${esc(n.id)}" style="left:${p.x}px; top:${p.y}px">
         <div class="lv"><span>${esc(level)}</span><span class="imp">${stars}</span>${kids.get(n.id) ? `<span class="kids">${kids.get(n.id)} 子</span>` : ''}${n.memoryId && uses.get(n.memoryId) > 1 ? `<span class="places" title="同一记忆在图里有 ${uses.get(n.memoryId)} 个位置">${uses.get(n.memoryId)} 处</span>` : ''}</div>
-        <div class="ttl">${esc(n.title || n.content.slice(0, 40))}</div>
-        <div class="prev">${esc(n.content.replace(/\s+/g, ' ').slice(0, 48))}</div>
+        <div class="ttl">${esc(n.title || String(n.content ?? '').slice(0, 40))}</div>
+        <div class="prev">${esc(String(n.content ?? '').replace(/\s+/g, ' ').slice(0, 48))}</div>
         ${state.readOnly ? '' : `<button class="add" data-add="${esc(n.id)}" title="加子节点">+</button>`}
       </div>`
       })
