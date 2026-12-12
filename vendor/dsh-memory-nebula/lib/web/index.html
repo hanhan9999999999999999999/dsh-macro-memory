@@ -110,7 +110,7 @@
   <div class="hud" id="searchwrap">
     <div class="searchbox">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-      <input id="q" data-zh-ph="搜索记忆 / 神经元扩散检索…" data-zh-aria="搜索记忆" placeholder="搜索记忆 / 神经元扩散检索…" autocomplete="off" spellcheck="false" aria-label="搜索记忆" role="combobox" aria-autocomplete="list" aria-controls="hits" aria-haspopup="listbox" aria-expanded="false" />
+      <input id="q" data-zh-ph="搜索记忆 / 神经元扩散检索…" data-zh-aria="搜索记忆" placeholder="搜索记忆 / 神经元扩散检索…" autocomplete="off" spellcheck="false" aria-label="搜索记忆" role="combobox" aria-autocomplete="list" aria-controls="hit-list" aria-haspopup="listbox" aria-expanded="false" />
       <span class="kbd">/</span>
     </div>
     <div id="hits" role="region" aria-label="搜索结果"></div>
@@ -160,8 +160,8 @@
     <div id="boards-body" tabindex="0" role="region" aria-label="看板内容"></div>
   </div>
   <div id="cmdk" hidden role="dialog" aria-label="命令面板">
-    <input id="cmdk-input" data-zh-ph="搜记忆、切换视图、打开项目卡片…" data-zh-aria="命令面板输入" placeholder="搜记忆、切换视图、打开项目卡片…" autocomplete="off" spellcheck="false" aria-label="命令面板输入" />
-    <div id="cmdk-list" tabindex="0" role="region" aria-label="命令列表"></div>
+    <input id="cmdk-input" data-zh-ph="搜记忆、切换视图、打开项目卡片…" data-zh-aria="命令面板输入" placeholder="搜记忆、切换视图、打开项目卡片…" autocomplete="off" spellcheck="false" role="combobox" aria-controls="cmdk-list" aria-expanded="false" aria-autocomplete="list" aria-label="命令面板输入" />
+    <div id="cmdk-list" tabindex="0" role="listbox" aria-label="命令列表"></div>
     <div class="cmdk-foot"><span data-zh="/ 搜索">/ 搜索</span><span data-zh="↑↓ 选择">↑↓ 选择</span><span data-zh="Enter 执行">Enter 执行</span><span data-zh="Esc 关闭">Esc 关闭</span></div>
   </div>
   <div id="linebar" hidden>

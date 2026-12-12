@@ -3,6 +3,14 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.62.4 修复** · 星图看板、命令面板与搜索框补上键盘和读屏语义
+> **一、病：看板里有些行只能点。** 来源 / 真源 / 体检 / 项目卡 / 画像 / 主线时间轴的可点行是 `div` + `onclick`，Tab 聚焦不到、Enter/Space 不响应；屏蔽列表的「恢复」是 `span`，读屏只听到一行文字，不知道它能按。
+> **二、处方一：可点行统一走 `keyboardRow`。** `boardRow` 只给有 `onClick` 的行加 `is-click`、`role=button`、`tabIndex=0`、Enter/Space 与可读标签；「恢复」改成真正的 `<button type=button>`，带 `aria-label` 与重入保护；CSS 只让可点行显示手指光标，并补 `:focus-visible` 焦点环。
+> **三、处方二：命令面板做成 combobox。** 输入框 `role=combobox` 控制 `role=listbox`，每行 `role=option`；上下键、Home/End、Enter 可走，`aria-activedescendant` 跟着当前项，关闭时同步 `aria-expanded`；异步 recall 加序号，旧查询晚到不覆盖新列表。
+> **四、处方三：搜索框指回真正的 listbox。** `#q` 的 `aria-controls` 从外层 `#hits`（`role=region`）改成动态生成的 `#hit-list`（`role=listbox`），读屏软件才能把输入框与候选列表关联起来。
+> **五、判据。** `probe-nebula` 仍为 **107** 条（在既有 check 内补 `boardRow`/button/aria/CSS、cmdk combobox/listbox/option/`aria-activedescendant`/seq、`aria-controls=hit-list` 断言）；`node --check app.js`、`skeleton --check` 同步；`doctor` ALL PASS（449 文件字节一致）。tag 前 `check-market` 在 `MACRO_AWAIT_PUBLISH=1` 下按设计 SKIP 1 条（索引还停在 0.62.3，等 Release 后补记）且 exit 0；补市场索引后再跑一次全量，判据为 **154/154、7,267 条、exit 0**，耗时变慢的支按设计只提示、不判红。
+> **六、影响面与回滚。** 只改星图 Web 静态文件、`probe-nebula.mjs`、`VENDOR.json` 与生成的 `SKELETON`；不动七层表、schema、召回打分与服务端写入。发版前备份在 `D:\备份\20261212-140000-nebula-board-a11y\`，回滚覆盖 `app.js` / `index.html` / `style.css` / `probe-nebula.mjs` / `VENDOR.json` / `SKELETON.md` 即可。
+
 > **0.62.3 修复** · 星图搜索与面板行能键盘走完，单文件快照不再丢主题
 > **一、病：搜索框只有鼠标能用。** 输入框能打字，但命中项是 `div`，Tab 进不去、上下键不响应、读屏也不知道当前选中哪条；清空输入只把浮层藏起来，旧 `hits` 与 `hitIndex` 还留在状态里，接着按 Enter 可能打开上一次的结果。
 > **二、处方一：把搜索做成真正的 combobox。** `#q` 改为 `role=combobox`，结果区为 `listbox`、每条命中为 `option`，由 `aria-expanded` / `aria-selected` / `aria-activedescendant` 同步状态；ArrowUp/Down、Home/End、Enter、Escape 都能走，选中后焦点回到 `#skykeys`，结果列表本身只保留一个 Tab 停点。清空输入时同时清掉命中、索引与描述指针，避免旧结果被回车打开。

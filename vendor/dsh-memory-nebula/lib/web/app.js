@@ -1923,7 +1923,12 @@
     row.appendChild(el('b', '', label))
     if (dim) row.appendChild(el('span', 'bd-dim', dim))
     if (act) row.appendChild(el('span', 'bd-act', act))
-    if (onClick) row.onclick = onClick
+    if (onClick) {
+      row.classList.add('is-click')
+      row.onclick = onClick
+      const name = [label, dim, act].filter(Boolean).join(' · ')
+      keyboardRow(row, onClick, T('打开看板项：') + name)
+    }
     body.appendChild(row)
     return row
   }
@@ -2021,22 +2026,27 @@
       return label ? (label.length > 26 ? label.slice(0, 26) + '…' : label) : (id || '').slice(-12)
     }
     for (const m of list) {
-      const row = boardRow(body, nameOf(m.a) + ' ⇸ ' + nameOf(m.b), m.note || '', T('恢复'))
+      const pair = nameOf(m.a) + ' ⇸ ' + nameOf(m.b)
+      const row = boardRow(body, pair, m.note || '', T('恢复'))
       row.title = (m.a || '') + ' ⇸ ' + (m.b || '')
-      const act = row.querySelector('.bd-act')
+      const oldAct = row.querySelector('.bd-act')
+      const act = el('button', 'bd-act', T('恢复'))
+      act.type = 'button'
+      act.setAttribute('aria-label', T('恢复关联：') + pair)
+      oldAct.replaceWith(act)
       act.onclick = async (ev) => {
         ev.stopPropagation()
         // 服务端撤完还要重建一次图（~3s），当场给个「恢复中」，别让人以为没点上
         const label = act.textContent
         act.textContent = T('恢复中…')
-        act.style.pointerEvents = 'none'
+        act.disabled = true
         try {
           await API.unmute(m.a, m.b)
           toast(T('已恢复'))
           renderBoards()
         } catch (err) {
           act.textContent = label
-          act.style.pointerEvents = ''
+          act.disabled = false
           toast(T('恢复失败：') + ((err && err.message) || err))
         }
       }
@@ -2301,10 +2311,16 @@
 
   let cmdkIndex = 0
   let cmdkTimer = 0
+  let cmdkSeq = 0
 
   function closeCmdk() {
     const box = $('#cmdk')
+    const input = $('#cmdk-input')
     if (box) box.hidden = true
+    if (input) {
+      input.setAttribute('aria-expanded', 'false')
+      input.removeAttribute('aria-activedescendant')
+    }
   }
 
   function openCmdk() {
@@ -2314,6 +2330,7 @@
     retireOnboard()
     box.hidden = false
     input.value = ''
+    input.setAttribute('aria-expanded', 'true')
     cmdkIndex = 0
     renderCmdk('')
     input.focus()
@@ -2322,6 +2339,7 @@
   function renderCmdk(q) {
     const list = $('#cmdk-list')
     if (!list) return
+    const seq = ++cmdkSeq
     const query = q.trim().toLowerCase()
     list.innerHTML = ''
     const rows = []
@@ -2332,7 +2350,7 @@
     if (query) {
       API.recall(q, { limit: 7 })
         .then((res) => {
-          if (document.activeElement !== $('#cmdk-input')) return
+          if (seq !== cmdkSeq || document.activeElement !== $('#cmdk-input')) return
           const box = $('#cmdk-list')
           if (!box) return
           const extra = (res.hits || []).map((h) => ({
@@ -2343,6 +2361,7 @@
           }))
           if (!extra.length) return
           for (const e of extra) box.appendChild(cmdRow(e))
+          paintCmdk()
         })
         .catch((err) => softWarn('recall', err))
     }
@@ -2352,6 +2371,8 @@
 
   function cmdRow(r) {
     const row = el('div', 'cmd')
+    row.setAttribute('role', 'option')
+    row.setAttribute('aria-selected', 'false')
     row.appendChild(el('div', 'cm-k', r.kind))
     row.appendChild(el('div', 'cm-t', r.label))
     if (r.ws) row.appendChild(el('div', 'cm-w', r.ws))
@@ -2366,9 +2387,21 @@
 
   function paintCmdk() {
     const rows = [...document.querySelectorAll('#cmdk-list .cmd')]
-    rows.forEach((r, i) => r.classList.toggle('on', i === cmdkIndex))
+    const input = $('#cmdk-input')
+    if (!rows.length) {
+      if (input) input.removeAttribute('aria-activedescendant')
+      return
+    }
+    cmdkIndex = Math.max(0, Math.min(rows.length - 1, cmdkIndex))
+    rows.forEach((r, i) => {
+      const on = i === cmdkIndex
+      r.id = 'cmdk-opt-' + i
+      r.classList.toggle('on', on)
+      r.setAttribute('aria-selected', on ? 'true' : 'false')
+    })
     const on = rows[cmdkIndex]
-    if (on && on.scrollIntoView) on.scrollIntoView({ block: 'nearest' })
+    if (input) input.setAttribute('aria-activedescendant', on.id)
+    if (on.scrollIntoView) on.scrollIntoView({ block: 'nearest' })
   }
 
   function runCmdk() {
@@ -2454,6 +2487,12 @@
         ev.preventDefault()
         const n = document.querySelectorAll('#cmdk-list .cmd').length || 1
         cmdkIndex = (cmdkIndex + (ev.key === 'ArrowDown' ? 1 : n - 1)) % n
+        return paintCmdk()
+      }
+      if (ev.key === 'Home' || ev.key === 'End') {
+        ev.preventDefault()
+        const n = document.querySelectorAll('#cmdk-list .cmd').length
+        if (n) cmdkIndex = ev.key === 'Home' ? 0 : n - 1
         return paintCmdk()
       }
       if (ev.key === 'Enter') {

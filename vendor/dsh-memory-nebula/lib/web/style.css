@@ -864,11 +864,15 @@ body.has-detail #legend { opacity: 0; pointer-events: none; animation: none; }
 .board-tabs .btab.on { background: rgba(255, 216, 138, 0.16); border-color: rgba(255, 216, 138, 0.5); color: #ffe6b0; }
 #boards-body { overflow: auto; padding: 12px 14px 14px; font-size: 12px; line-height: 1.75; }
 #boards-body .bd-sec { font-size: 10.5px; letter-spacing: 0.1em; color: rgba(140, 172, 205, 0.72); margin: 10px 0 4px; }
-#boards-body .bd-row { display: flex; gap: 8px; padding: 4px 6px; border-radius: 6px; cursor: pointer; border-left: 2px solid transparent; }
-#boards-body .bd-row:hover { background: rgba(120, 170, 220, 0.09); border-left-color: rgba(255, 216, 138, 0.7); }
+#boards-body .bd-row { display: flex; gap: 8px; padding: 4px 6px; border-radius: 6px; border-left: 2px solid transparent; }
+#boards-body .bd-row.is-click { cursor: pointer; }
+#boards-body .bd-row.is-click:hover { background: rgba(120, 170, 220, 0.09); border-left-color: rgba(255, 216, 138, 0.7); }
+#boards-body .bd-row.is-click:focus-visible { outline: 1.5px solid rgba(108, 224, 255, 0.75); outline-offset: -1px; }
 #boards-body .bd-row b { color: rgba(255, 216, 138, 0.88); font-weight: 500; }
 #boards-body .bd-dim { color: rgba(145, 168, 196, 0.7); font-size: 11px; }
 #boards-body .bd-act { margin-left: auto; font-size: 11px; color: rgba(150, 200, 240, 0.85); }
+#boards-body button.bd-act { appearance: none; background: none; border: 0; padding: 0; font: inherit; cursor: pointer; }
+#boards-body button.bd-act:disabled { opacity: 0.55; cursor: default; }
 
 #cmdk {
   left: 50%;

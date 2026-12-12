@@ -311,15 +311,21 @@ check(
     /\.nbr\[role='button'\]:focus-visible/.test(cssSrc),
 )
 check(
-  '搜索命中是 combobox + listbox/option，上下键与 aria-activedescendant 同步',
-  /<input id="q"[^>]*role="combobox"[^>]*aria-controls="hits"[^>]*aria-expanded="false"/.test(htmlSrc) &&
+  '搜索与命令面板都是 combobox + listbox/option，上下键与 aria-activedescendant 同步',
+  /<input id="q"[^>]*role="combobox"[^>]*aria-controls="hit-list"[^>]*aria-expanded="false"/.test(htmlSrc) &&
     /<div id="hits" role="region"/.test(htmlSrc) &&
+    /list\.id = 'hit-list'/.test(appSrc) &&
     !/<div id="hits" tabindex=/.test(htmlSrc) &&
+    /<input id="cmdk-input"[^>]*role="combobox"[^>]*aria-controls="cmdk-list"[^>]*aria-expanded="false"/.test(htmlSrc) &&
+    /<div id="cmdk-list"[^>]*role="listbox"/.test(htmlSrc) &&
     /function setHitsOpen\(open\)/.test(appSrc) &&
     /list\.setAttribute\('role', 'listbox'\)/.test(appSrc) &&
     /row\.setAttribute\('role', 'option'\)/.test(appSrc) &&
     /row\.setAttribute\('aria-selected', 'false'\)/.test(appSrc) &&
     /setAttribute\('aria-activedescendant', active\.id\)/.test(appSrc) &&
+    /r\.id = 'cmdk-opt-' \+ i/.test(appSrc) &&
+    /input\.setAttribute\('aria-activedescendant', on\.id\)/.test(appSrc) &&
+    /seq !== cmdkSeq/.test(appSrc) &&
     /ev\.key === 'Home'/.test(appSrc) &&
     /ev\.key === 'End'/.test(appSrc) &&
     /if \(!q\) \{\s+state\.hits = \[\]\s+state\.hitIndex = 0/.test(appSrc) &&
@@ -327,7 +333,7 @@ check(
     !/classList\.toggle\('on', k === state\.hitIndex\)/.test(appSrc),
 )
 check(
-  '来源 / 体检 / 项目卡 / 画像 / 主线行都能键盘打开，且有可见焦点',
+  '来源 / 体检 / 项目卡 / 画像 / 主线 / 看板行都能键盘打开，屏蔽恢复是真按钮',
   /mRow\.setAttribute\('aria-expanded', 'false'\)/.test(appSrc) &&
     /keyboardRow\(mRow, toggleMutes/.test(appSrc) &&
     /head\.setAttribute\('aria-expanded', 'false'\)/.test(appSrc) &&
@@ -338,6 +344,11 @@ check(
     /keyboardRow\(text, goPosition/.test(appSrc) &&
     /keyboardRow\(src, goPosition/.test(appSrc) &&
     /keyboardRow\(row, openPeer/.test(appSrc) &&
+    /row\.classList\.add\('is-click'\)/.test(appSrc) &&
+    /keyboardRow\(row, onClick, T\('打开看板项：'\)/.test(appSrc) &&
+    /const act = el\('button', 'bd-act', T\('恢复'\)\)/.test(appSrc) &&
+    /act\.setAttribute\('aria-label', T\('恢复关联：'\) \+ pair\)/.test(appSrc) &&
+    /#boards-body \.bd-row\.is-click:focus-visible/.test(cssSrc) &&
     /\.src-click:focus-visible,[\s\S]{0,420}\.pp-more:focus-visible,[\s\S]{0,120}#lb-body \.tl:focus-visible/.test(cssSrc),
 )
 check(

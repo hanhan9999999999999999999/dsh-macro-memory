@@ -1,3 +1,13 @@
+## 0.62.4 · 星图看板与命令面板补齐键盘和读屏语义（2026-12-12）
+
+0.62.4 只动星图 Web 静态文件、`tools/probe-nebula.mjs` 与版本锚点，不改七层表、schema、召回打分或服务端写入。三处问题：看板的可点行只有 `onclick`，Tab 进不去；屏蔽列表的「恢复」是 `span`，键盘按不到；命令面板的结果是普通 `div`，输入框没有 combobox/listbox 关系，读屏念不出「第几项、选中了哪项」。另外 `#q` 的 `aria-controls` 指向静态容器 `hits`，真正动态生成的 `listbox` 是 `hit-list`，关联指错了对象。
+
+- **看板行**：`boardRow` 只给真有 `onClick` 的行加 `is-click`、`row.onclick` 与 `keyboardRow(row, onClick, T('打开看板项：') + name)`；只读行不再显示手指光标。`renderBoardMute` 的「恢复」改成真正的 `<button type=button>`，带 `aria-label` 与 `disabled` 重入保护；CSS 只给 `.bd-row.is-click` 补 hover 与 `:focus-visible` 焦点环。
+- **命令面板**：`#cmdk-input` 改 `role=combobox aria-controls=cmdk-list aria-expanded=false aria-autocomplete=list`，`#cmdk-list` 改 `role=listbox`；`cmdRow` 带 `role=option aria-selected=false`；`paintCmdk` 分配 `cmdk-opt-N`、同步 `aria-selected` 与 `aria-activedescendant`，无结果时清掉；`openCmdk` / `closeCmdk` 同步 `aria-expanded`；ArrowUp/Down、Home/End、Enter 可走；`cmdkSeq` 防旧查询的异步 recall 结果污染新列表。
+- **搜索关联**：`#q` 的 `aria-controls` 从 `hits` 改为 `hit-list`，与 `app.js` 里真正生成 `listbox` 的 `list.id = 'hit-list'` 对齐。
+- **判据**：`probe-nebula` 保持 **107** 条，新增断言覆盖看板可点行/恢复按钮/焦点环、cmdk 的 combobox/listbox/option/`aria-activedescendant`/序号防串、搜索 `aria-controls` 指向 `hit-list`；`doctor` 两处实装树 **449 个文件字节一致**；`skeleton --check` 同步。tag 前 `check-market` 在 `MACRO_AWAIT_PUBLISH=1` 下明示 SKIP 1 条（索引等 Release 后补记）且 exit 0；补市场索引后全量判据为 **154/154、7,267 条、exit 0**。
+- **回滚**：备份在 `D:\备份\20261212-140000-nebula-board-a11y\`，覆盖该目录列出的 `app.js` / `style.css` / `index.html` / `probe-nebula.mjs` 即可。运行中的 DSH 面板刷新即用新静态文件，不需要重启宿主。
+
 ## 0.62.3 · 星图搜索能键盘走完，单文件快照补回主题底座（2026-12-12）
 
 0.62.3 只动星图 Web 静态文件、`lib/host/share.js` 的快照构建与探针，不改七层表、schema、召回打分或服务端写入。三处问题：搜索命中是 `div`，Tab 进不去、上下键不响应，清空输入还会留下旧 `hits`/`hitIndex`；来源、体检、项目卡、画像与主线时间轴等行只有 `onclick`；单文件快照没有内联 `tokens.css` 与 `theme.js`，离线打开时 `#q` 计算色是 `rgb(0,0,0)`、背景透明，整个搜索框在深色底上等于消失。
