@@ -283,6 +283,19 @@ ok(
   specWin.servicePath,
 )
 
+// 任务名按 dataDir 区分：两个数据目录不能互相覆盖，卸载也不能顺走对方的自启。
+const winOther = D.daemonSpec({ platform: 'win32', dataDir: 'C:\\t\\.dsh\\other', home: 'C:\\Users\\t' })
+ok(
+  'M4 计划任务名带 dataDir 短哈希：两个数据目录不同名，命令与标签一致',
+  /^MacroMemoryServe-[0-9a-f]{8}$/.test(specWin.label) &&
+    specWin.label !== winOther.label &&
+    D.winTaskName('C:\\t\\.dsh\\meow') === D.winTaskName('c:\\t\\.dsh\\MEOW') &&
+    specWin.installCmd[0][1].includes(specWin.label) &&
+    specWin.uninstallCmd[0][1].includes(specWin.label) &&
+    specWin.legacyLabel === 'MacroMemoryServe',
+  [specWin.label, winOther.label],
+)
+
 ok(
   'M4 端口只在显式给了才进命令行（0 不写 --port，避免每次换端口）',
   specMac.programArgs.includes('--port') &&

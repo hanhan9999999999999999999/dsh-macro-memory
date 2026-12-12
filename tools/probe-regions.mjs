@@ -26,12 +26,14 @@ function ok(name, cond, extra) {
   else console.error('FAIL ' + name + (extra === undefined ? '' : '  ' + JSON.stringify(extra)))
 }
 
-async function call(method, path, body) {
+async function call(method, path, body, opts = {}) {
+  const headers = {}
+  if (opts.origin === undefined) headers.origin = origin
+  else if (opts.origin !== null) headers.origin = opts.origin
+  if (body !== undefined) headers['content-type'] = opts.contentType || 'application/json'
   const res = await fetch(base + path, {
     method,
-    headers: body === undefined
-      ? { origin }
-      : { 'content-type': 'application/json', origin },
+    headers,
     body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
   })
   let json = null
@@ -79,6 +81,37 @@ r = await call('PUT', '/star/regions', { workspace: 'ws-a', project: 'min3', poi
 ok('正好 3 点可写', r.status === 200, r)
 r = await call('PUT', '/star/regions', { workspace: 'ws-a', project: 'max64', points: Array.from({ length: 64 }, (_, i) => ({ x: (i % 8) / 7, y: Math.floor(i / 8) / 7 })) })
 ok('正好 64 点可写', r.status === 200, r)
+
+/* ---------- 写接口只认同源：别的 loopback 端口不算自己 ---------- */
+r = await call('PUT', '/star/regions', { workspace: 'ws-a', project: 'evil', points }, { origin: 'http://127.0.0.1:1' })
+ok('跨端口的 loopback Origin 写 → 403', r.status === 403, r)
+r = await call('PUT', '/star/regions', { workspace: 'ws-a', project: 'evil2', points }, { origin: 'http://localhost:3000' })
+ok('localhost 别的端口的 Origin 写 → 403', r.status === 403, r)
+r = await call('PUT', '/star/regions', { workspace: 'ws-a', project: 'evil3', points }, { origin: 'null' })
+ok('Origin: null 的写 → 403', r.status === 403, r)
+r = await call('PUT', '/star/regions', { workspace: 'ws-a', project: 'script', points }, { origin: null })
+ok('无 Origin 的本机脚本写 → 200', r.status === 200, r)
+r = await call('GET', '/star/regions')
+ok('被拒的写没有落库', r.status === 200 && !(r.json?.regions || []).some((x) => ['evil', 'evil2', 'evil3'].includes(x.project)), r.json)
+
+/* ---------- 事件表：被拒的写与成功的写都留痕，且能被读回 ---------- */
+r = await call('GET', '/events?limit=50')
+const evts = r.json?.events || []
+ok(
+  '被拒的跨站写记了一条 write.reject（带 origin）',
+  r.status === 200 && evts.some((e) => e.kind === 'write.reject' && /127\.0\.0\.1:1|localhost:3000/.test(e.payload)),
+  evts.filter((e) => e.kind === 'write.reject').slice(0, 2),
+)
+ok(
+  '成功的区域写记了一条 region.save（点数对得上）',
+  evts.some((e) => e.kind === 'region.save' && e.payload.includes('"points":3')),
+  evts.filter((e) => e.kind === 'region.save').slice(0, 2),
+)
+ok(
+  '事件 kind 全部符合 <域>.<动作> 契约',
+  evts.length > 0 && evts.every((e) => /^[a-z]{2,}\.[a-z]{2,}$/.test(e.kind)),
+  evts.map((e) => e.kind).slice(0, 6),
+)
 
 /* ---------- 坏形状统一 400，不抛栈 ---------- */
 const bad = [

@@ -1,3 +1,14 @@
+## 0.64.0 · 设计层收口：同源边界、遥测读口、按 dataDir 分开的计划任务、AA 对比度（2026-12-13）
+
+0.64.0 处理的是「逻辑能跑、设计站不住」的四件事，改动集中在 `vendor/dsh-memory-nebula/lib/host/{http,store}.js`、`lib/core/daemon.js` 与 `vendor/dsh-memory-nebula/lib/web/tokens.css`，外加 `tools/probe-{regions,nebula,mac}.mjs` 三支探针。设计取舍与外部参照（Jupyter 全端点 token、amd/gaia #8761、apfel、Fiber 的 Host/Origin/token 三层）记在 `reports/DESIGN-2026-12-13.md`。
+
+- **同源写围栏**：`sameOriginRequest(req)` 判 `Origin` 的 `host` 与请求 `Host` 严格相等（空 Origin 视为同源导航/非浏览器），`allowWrite()` 追加拒绝 `sec-fetch-site: cross-site|same-site`；`isLoopbackOrigin()` 只留给 `/unlock`。
+- **遥测**：`logEvent` 收紧 kind 契约（`/^[a-z]{2,}\.[a-z]{2,}$/`，非法归 `misc.event`）、payload 截 1000 字、保留 `EVENT_KEEP = 2000`；写拒绝、区域增删、蓝图发布、unlock 成败入账；新增只读 `GET /events?limit=N`。
+- **计划任务名**：`winTaskName(dataDir)` = `MacroMemoryServe-<sha1(dataDir) 前 8 位>`；装/卸只清理指向本启动器的旧全局任务，别处的只告警；`daemonStatus` 增加 `legacyRegistered`。
+- **白主题对比度**：`--fg3 #5a616b`（画布 5.55 / 白面板 6.26）、`--fg4 #6a717a`（白面板 4.93），均 ≥4.5:1，原值与算法写进 `tokens.css` 注释。
+- **判据**：`probe-regions` 45（+3 同源/遥测）、`probe-nebula` 126（+1 静态对比度）、`probe-mac` 29（+1 任务名）；`check-all` 154 支 / 7,336 条断言、exit 0；`verify`、`doctor`、`skeleton --check` 全绿。
+- **未做（留 P3）**：不引入 bearer token（会破坏同源 iframe 面板与深链）；不合并 meow 与 nebula 两份日志。
+
 ## 0.63.0 · 全面审查的 P1/P2 收口（2026-12-13）
 
 0.63.0 把一次全仓审查的 6 条 P1 与 16 条 P2 一次收口，改动面横跨 core（`lib/core/config.js`、`serve.js`、`client.js`、`daemon.js`、`fence.js`）、macro（`lib/macro/snapshot.js`、`expiry.js`、`links.js`、`portability.js`、`defs/remember.js`、`defs/admin.js`、`defs/dream.js`）、两个 vendor（`meow-memory/lib/index.js`、`dsh-memory-nebula/lib/host/{blueprint,http,store}.js` 与 `lib/web/{app,blueprint-canvas}.js`）与探针工具，不改七层表结构与 schema。缺陷清单见 `reports/AUDIT-2026-12-12.md`，逐条改法、红→绿证据与回滚办法见 `reports/FIX-2026-12-12-P1.md`（含「P2 批次」一节）。

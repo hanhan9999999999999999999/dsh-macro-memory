@@ -12,7 +12,7 @@ import { buildShareHtml, parseShareHide, parseShareHops, parseShareLimit, parseS
 import { buildDiagnostics, formatDiagnostics } from './diagnostics.js'
 import { compressBuffer, isCompressibleType, mergeVary, pickEncoding, MIN_COMPRESS_BYTES } from './compress.js'
 import * as blueprint from './blueprint.js'
-import { deleteRegion, getRegions, putRegion } from './store.js'
+import { deleteRegion, getRegions, putRegion, logEvent, listEvents } from './store.js'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const WEB_DIR = join(HERE, '..', 'web')
@@ -123,9 +123,29 @@ export function isLoopbackHost(host) {
 }
 
 
+/**
+ * 写接口只认同源：浏览器发 POST 一定带 Origin，要求它与本次请求的 Host 完全一致。
+ * 为什么不再只判 loopback：本机任意 dev server（localhost:3000）也是「loopback 页
+ * 面」，但它是另一个源，不该能改星图。同源比较同时挡住跨端口页面；命令行客户端
+ * 不带 Origin，仍按本机脚本放行（Host 闸已挡 DNS rebinding）。
+ * 参考：Jupyter 全端点 token 默认开启、Fiber 的 Host + Origin + token 三层闸。
+ */
+export function sameOriginRequest(req) {
+  const origin = req.headers.origin
+  if (typeof origin !== 'string' || origin.length === 0) return true
+  try {
+    const u = new URL(origin)
+    const host = String(req.headers.host || '').trim().toLowerCase()
+    return host.length > 0 && u.host.toLowerCase() === host
+  } catch {
+    return false
+  }
+}
+
 function allowWrite(req) {
-  if (!isLoopbackOrigin(req.headers.origin)) return false
-  if (String(req.headers['sec-fetch-site'] || '').toLowerCase() === 'cross-site') return false
+  if (!sameOriginRequest(req)) return false
+  const site = String(req.headers['sec-fetch-site'] || '').toLowerCase()
+  if (site === 'cross-site' || site === 'same-site') return false
   return true
 }
 
@@ -696,10 +716,12 @@ export function registerRoutes(webServer, nebula, log = () => {}, info = {}) {
           if (unlockFailures >= 5) {
             unlockBlockedUntil = Date.now() + Math.min(60_000, 1_000 * 2 ** Math.min(unlockFailures - 5, 6))
           }
+          logEvent('unlock.fail', { failures: unlockFailures, blocked: unlockBlockedUntil > Date.now() })
           return sendUnlockPage(res, '口令不对，再试一次')
         }
         unlockFailures = 0
         unlockBlockedUntil = 0
+        logEvent('unlock.ok', {})
         res.setHeader(
           'set-cookie',
           `nb_token=${encodeURIComponent(token)}; Path=${PREFIX}; HttpOnly; SameSite=Strict`,
@@ -740,6 +762,7 @@ export function registerRoutes(webServer, nebula, log = () => {}, info = {}) {
       }
       // 写接口只接受本机页面 / 本机脚本：挡掉「任意网页向 127.0.0.1 发 POST」的 CSRF。
       if (method !== 'GET' && method !== 'HEAD' && !allowWrite(req)) {
+        logEvent('write.reject', { method, route, origin: String(req.headers.origin || ''), site: String(req.headers['sec-fetch-site'] || '') })
         return sendJson(req, res, 403, { error: '跨站写入被拒绝：写接口只接受本机页面或本机脚本' })
       }
       // [local-patch 2026-12-11 P3-5] 简单请求（text/plain、form-urlencoded）不经预检，
@@ -972,10 +995,16 @@ export function registerRoutes(webServer, nebula, log = () => {}, info = {}) {
         return sendJson(req, res, 200, { ok: true, regions: getRegions(workspace) })
       }
 
+      if (method === 'GET' && route === '/events') {
+        const limit = Number(url.searchParams.get('limit') || 40)
+        return sendJson(req, res, 200, { ok: true, events: listEvents(Number.isFinite(limit) ? limit : 40) })
+      }
+
       if (method === 'PUT' && route === '/star/regions') {
         const body = await jsonBody(req, res)
         if (!body) return
         const region = putRegion(body.workspace, body.project, body.points)
+        logEvent('region.save', { workspace: String(region.workspace || ''), project: String(region.project || ''), points: region.points?.length ?? 0 })
         return sendJson(req, res, 200, { ok: true, region })
       }
 
@@ -983,6 +1012,7 @@ export function registerRoutes(webServer, nebula, log = () => {}, info = {}) {
         const workspace = String(url.searchParams.get('workspace') || '').trim()
         const project = String(url.searchParams.get('project') || '').trim()
         const out = deleteRegion(workspace, project)
+        logEvent('region.remove', { workspace, project, removed: out.removed ?? null })
         return sendJson(req, res, 200, { ok: true, ...out })
       }
 
@@ -1317,6 +1347,7 @@ export function registerRoutes(webServer, nebula, log = () => {}, info = {}) {
         })
         // 记忆行已经写进 meow 库：重建一次图，让新节点立刻出现在星图里。
         await src.refresh({ force: true })
+        logEvent('blueprint.publish', { id: String(body.id), dir: String(body.dirName || ''), nodes: out?.nodes ?? null })
         return sendJson(req, res, 200, { ok: true, ...out })
       }
 

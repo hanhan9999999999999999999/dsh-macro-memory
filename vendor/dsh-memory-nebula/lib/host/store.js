@@ -10,6 +10,9 @@ import { mkdirSync, existsSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { nebulaHome } from './sources.js'
 
+/** 事件表只留最近这么多条；数值写在这里，`logEvent` 与探针共用。 */
+export const EVENT_KEEP = 2000
+
 let db = null
 let dbPath = ''
 let recovery = null
@@ -366,22 +369,38 @@ export function cacheSet(k, value) {
 }
 
 /**
- * 记一条事件（谁在什么时候连了什么 / 星图什么时候重建）。
+ * 记一条事件（谁在什么时候连了什么 / 星图什么时候重建 / 哪个写被拦了）。
+ *
+ * 字段契约（和宏记忆的 JSONL 运行日志同口径，便于一个 grep 串起来）：
+ *   ts     毫秒时间戳
+ *   kind   `<域>.<动作>` 全小写，域与动作各至少 2 字母，例如 link.add、region.save
+ *   payload 稳定的 JSON 字符串（上限 1000 字），键名用小写短语
+ *
+ * 已知的 kind（新增就在这里登记，UI 的筛选按前缀分组）：
+ *   graph.rebuild · link.add · link.remove · mute.add · mute.remove
+ *   region.save · region.remove · blueprint.publish
+ *   unlock.ok · unlock.fail · write.reject
+ *
  * @param {string} kind
  * @param {unknown} [payload]
  */
 export function logEvent(kind, payload) {
   try {
     const d = openStore()
+    const name = /^[a-z]{2,}\.[a-z]{2,}$/.test(String(kind)) ? String(kind) : 'misc.event'
     let text = ''
     try {
       text = typeof payload === 'string' ? payload : JSON.stringify(payload ?? null)
     } catch {
       text = ''
     }
-    d.prepare('INSERT INTO events (ts, kind, payload) VALUES (?, ?, ?)').run(Date.now(), String(kind), text)
-    // 只留最近 2000 条，避免无限膨胀
-    d.prepare('DELETE FROM events WHERE id <= (SELECT MAX(id) - 2000 FROM events)').run()
+    d.prepare('INSERT INTO events (ts, kind, payload) VALUES (?, ?, ?)').run(
+      Date.now(),
+      name,
+      String(text || '').slice(0, 1000),
+    )
+    // 只留最近 EVENT_KEEP 条，避免无限膨胀
+    d.prepare('DELETE FROM events WHERE id <= (SELECT MAX(id) - ? FROM events)').run(EVENT_KEEP)
   } catch {
     /* 日志失败不影响主流程 */
   }

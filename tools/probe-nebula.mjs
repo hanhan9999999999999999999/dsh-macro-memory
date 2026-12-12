@@ -44,6 +44,27 @@ const bpAllSrc = [bpSrc, bpStoreSrc, bpInspSrc, bpCanvasSrc].join('\n')
 const hostBpSrc = norm(readFileSync(join(root, 'vendor', 'dsh-memory-nebula', 'lib', 'host', 'blueprint.js'), 'utf8'))
 const nebulaSrc = norm(readFileSync(join(root, 'vendor', 'dsh-memory-nebula', 'lib', 'host', 'nebula.js'), 'utf8'))
 const shareSrc = norm(readFileSync(join(root, 'vendor', 'dsh-memory-nebula', 'lib', 'host', 'share.js'), 'utf8'))
+const tokensCss = norm(readFileSync(join(WEB, 'tokens.css'), 'utf8'))
+
+// ── 0. 白主题对比度：token 改深一点，别让「次要文字」白底糊成一片 ──────────
+{
+  const hex = (h) => { const n = h.replace('#', ''); return [0, 2, 4].map((i) => parseInt(n.slice(i, i + 2), 16) / 255) }
+  const lin = (c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+  const lum = (h) => { const [r, g, b] = hex(h).map(lin); return 0.2126 * r + 0.7152 * g + 0.0722 * b }
+  const ratio = (a, b) => { const x = lum(a); const y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05) }
+  const light = tokensCss.slice(tokensCss.indexOf("html[data-theme='light']"))
+  const token = (name) => (light.match(new RegExp(`--${name}:\\s*(#[0-9a-fA-F]{6})`)) || [])[1]
+  const canvas = token('canvas')
+  const pairs = [
+    ['fg1', token('fg1'), canvas],
+    ['fg2', token('fg2'), canvas],
+    ['fg3', token('fg3'), canvas],
+    ['fg3', token('fg3'), '#ffffff'],
+    ['fg4', token('fg4'), '#ffffff'],
+  ]
+  const bad = pairs.filter(([, fg, bg]) => fg && bg && ratio(fg, bg) < 4.5).map(([n, fg, bg]) => `${n}@${bg}=${ratio(fg, bg).toFixed(2)}`)
+  check('白主题 token 对比度 ≥ 4.5（fg1/fg2/fg3 对画布，fg3/fg4 对白面板）', bad.length === 0, bad.join(' '))
+}
 
 // ── 1. 在沙箱里把 space3d.js 跑起来，拿出它导出的纯函数 ────────────────────
 // 只给 window：这个文件顶层只往 window.NebulaSpace 挂东西，碰 document 的部分都在 create() 里。
