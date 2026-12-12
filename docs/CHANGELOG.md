@@ -3,6 +3,14 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.62.3 修复** · 星图搜索与面板行能键盘走完，单文件快照不再丢主题
+> **一、病：搜索框只有鼠标能用。** 输入框能打字，但命中项是 `div`，Tab 进不去、上下键不响应、读屏也不知道当前选中哪条；清空输入只把浮层藏起来，旧 `hits` 与 `hitIndex` 还留在状态里，接着按 Enter 可能打开上一次的结果。
+> **二、处方一：把搜索做成真正的 combobox。** `#q` 改为 `role=combobox`，结果区为 `listbox`、每条命中为 `option`，由 `aria-expanded` / `aria-selected` / `aria-activedescendant` 同步状态；ArrowUp/Down、Home/End、Enter、Escape 都能走，选中后焦点回到 `#skykeys`，结果列表本身只保留一个 Tab 停点。清空输入时同时清掉命中、索引与描述指针，避免旧结果被回车打开。
+> **三、处方二：其余可点行补键盘入口。** 来源、记忆体检、项目卡、画像与主线时间轴等行统一走 `keyboardRow`，补 `role=button`、`tabIndex=0`、Enter/Space 与可读标签；折叠行补 `aria-expanded`，并给这些行加 `:focus-visible` 焦点环，键盘用户能看见自己落在哪一行。
+> **四、处方三：单文件快照漏了样式底座。** `buildShareHtml` 只内联 `index.html` / `style.css` / 各个 js，漏了 `tokens.css` 与 `theme.js`；离线打开时 `#q` 计算色是 `rgb(0,0,0)`、背景透明，整个搜索框在深色底上等于消失。现在读取并内联这两份文件，`theme.js` 仍排在样式表之前，首帧不闪。
+> **五、判据。** `probe-nebula` 103→**107** 条（combobox/listbox/option 角色、上下键与 Home/End、清空后旧结果不复活、快照必须内联 tokens/theme）；`check-client-bundle` 16/16、`skeleton --check` 同步；tag 前全量 **154/154**（`check-market` 按设计跳过 55 条），发版登记市场索引后为 **154 支 / 7,267 条**。
+> **六、影响面与回滚。** 只改星图 Web 静态文件、`lib/host/share.js` 的快照构建与探针，不动七层表、schema、召回打分和服务端写入；发布前备份在 `D:\备份\20261212-132700-nebula-a11y-snapshot\`，回滚覆盖该目录列出的 10 个文件即可。
+
 > **0.62.2 修复** · 星图详情能键盘走完，单条记忆有了可分享的深链
 > **一、病：详情面板只有鼠标能走。** 证据行、常用记忆、同会话记忆与邻居都是 `div` 绑 `onclick`：Tab 聚焦不到、Enter/Space 不响应。邻居行的「屏蔽」按钮还包在可点区里，读屏会把行内删除能力当成外层按钮的一部分。
 > **二、处方一：统一键盘行。** 新增 `keyboardRow`，给上述行补 `role=button`、`tabIndex=0`、`aria-label` 与 Enter/Space，并用 `ev.target !== row` 挡住行内按钮冒泡；邻居行拆成 `.nbr-open` 与同级 `.mini.kill`，CSS 补 focus-visible 焦点环与定位按钮的 `aria-disabled` 样式。

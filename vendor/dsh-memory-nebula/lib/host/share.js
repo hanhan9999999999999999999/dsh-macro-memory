@@ -526,14 +526,23 @@ export async function buildShareHtml(nebula, meta = {}, opts = {}) {
     inventory: graph.inventory || null,
   }
 
-  const [html, css, api, nav, i18n, render, space3d, app] = await Promise.all(
-    ['index.html', 'style.css', 'api.js', 'nav.js', 'i18n.js', 'render.js', 'space3d.js', 'app.js'].map((name) =>
-      readFile(new URL(name, WEB), 'utf8'),
+  const [html, tokens, css, theme, api, nav, i18n, render, space3d, app] = await Promise.all(
+    ['index.html', 'tokens.css', 'style.css', 'theme.js', 'api.js', 'nav.js', 'i18n.js', 'render.js', 'space3d.js', 'app.js'].map(
+      (name) => readFile(new URL(name, WEB), 'utf8'),
     ),
   )
 
   let out = html
   out = put(out, '<title>宏记忆 · 星图</title>', '<title>宏记忆 · 星图 · 离线快照</title>', ' 标题')
+  // tokens.css 是 style.css 的变量底座，漏掉它整页会黑字透明底：单文件快照没有目录可回落。
+  out = put(out, '<link rel="stylesheet" href="tokens.css" />', '<style>\n' + tokens + '\n</style>', ' 主题变量')
+  // theme.js 必须在样式表之前同步落 data-theme，和原页面同一个首帧顺序。
+  out = put(
+    out,
+    '<script src="theme.js"></script>',
+    '<script>\n' + inlineScript(theme) + '\n</script>',
+    ' theme.js',
+  )
   out = put(
     out,
     '<link rel="stylesheet" href="style.css" />',

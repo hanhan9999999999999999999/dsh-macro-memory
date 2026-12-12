@@ -1065,9 +1065,14 @@
         box.appendChild(row)
         }
         list.appendChild(box)
-        mRow.onclick = () => {
-          box.style.display = box.style.display === 'none' ? 'block' : 'none'
+        mRow.setAttribute('aria-expanded', 'false')
+        const toggleMutes = () => {
+          const open = box.style.display === 'none'
+          box.style.display = open ? 'block' : 'none'
+          mRow.setAttribute('aria-expanded', open ? 'true' : 'false')
         }
+        mRow.onclick = toggleMutes
+        keyboardRow(mRow, toggleMutes, T('展开已屏蔽关联'))
       }
     }
 
@@ -1133,7 +1138,10 @@
               jump = it.id
             }
             const row = el('div', 'hy-i', text)
-            row.onclick = () => jump && showDetail(jump)
+            if (jump) {
+              row.onclick = () => showDetail(jump)
+              keyboardRow(row, () => showDetail(jump), T('查看体检项：') + text)
+            }
             wrap.appendChild(row)
           }
           if ((hy.counts?.[k] || 0) > items.length) {
@@ -1142,9 +1150,14 @@
           box.appendChild(wrap)
         }
         list.appendChild(box)
-        head.onclick = () => {
-          box.style.display = box.style.display === 'none' ? 'block' : 'none'
+        head.setAttribute('aria-expanded', 'false')
+        const toggleHygiene = () => {
+          const open = box.style.display === 'none'
+          box.style.display = open ? 'block' : 'none'
+          head.setAttribute('aria-expanded', open ? 'true' : 'false')
         }
+        head.onclick = toggleHygiene
+        keyboardRow(head, toggleHygiene, T('展开记忆体检'))
       }
     }
 
@@ -1234,10 +1247,12 @@
       const head = el('div', 'pc-head')
       const title = el('div', 'pc-title', c.title)
       title.title = T('点一下：星图里只看这个项目')
-      title.onclick = () => {
+      const openCard = () => {
         closeCards()
         focusWorkspace(c.ws)
       }
+      title.onclick = openCard
+      keyboardRow(title, openCard, T('只看项目：') + c.title)
       head.appendChild(title)
       head.appendChild(el('div', 'pc-n', c.total + T(' 条')))
       card.appendChild(head)
@@ -1263,11 +1278,13 @@
         const d = el('div', 'pc-row', txt)
         if (hint) d.title = hint
         if (id) {
-          d.onclick = () => {
+          const openRow = () => {
             closeCards()
             showDetail(id)
             if (state.stage) state.stage.focusNode(id, 2.4)
           }
+          d.onclick = openRow
+          keyboardRow(d, openRow, T('查看记忆：') + txt)
         }
         card.appendChild(d)
       }
@@ -1471,10 +1488,13 @@
       const text = el('div', 'pp-position')
       text.textContent = d.position.text || d.position.label
       text.title = T('点一下回到这条记忆')
-      text.onclick = () => projectGo(d.position.id)
+      const goPosition = () => projectGo(d.position.id)
+      text.onclick = goPosition
+      keyboardRow(text, goPosition, T('回到定位记忆：') + (d.position.label || d.position.text || ''))
       pos.appendChild(text)
       const src = el('div', 'pp-more', T('来自：') + d.position.label)
-      src.onclick = () => projectGo(d.position.id)
+      src.onclick = goPosition
+      keyboardRow(src, goPosition, T('回到定位记忆：') + d.position.label)
       pos.appendChild(src)
     } else {
       pos.appendChild(el('div', 'pp-empty', T('还没写 overview；先记一条「这个项目是做什么的」。')))
@@ -1789,21 +1809,40 @@
 
   // ---------------- 搜索 ----------------
   const qInput = $('#q')
+
+  /** 命中面板的开关只走这里：展开态同时写回 combobox 的 aria-expanded。 */
+  function setHitsOpen(open) {
+    const box = $('#hits')
+    if (!box) return
+    box.classList.toggle('show', !!open)
+    qInput.setAttribute('aria-expanded', open ? 'true' : 'false')
+    if (!open) {
+      box.removeAttribute('aria-activedescendant')
+      qInput.removeAttribute('aria-activedescendant')
+      const list = box.querySelector('.hit-list')
+      if (list) list.removeAttribute('aria-activedescendant')
+    }
+  }
+
   /** 清空搜索并把焦点还给画布：Esc、空结果里的「清空搜索」共用同一条退路。 */
   function clearSearch() {
     qInput.value = ''
     state.query = ''
     state.hits = []
-    $('#hits').classList.remove('show')
+    setHitsOpen(false)
     state.stage.highlight(null, false)
     qInput.blur()
+    $('#skykeys')?.focus()
   }
   qInput.addEventListener('input', () => {
     clearTimeout(state.timer)
     const q = qInput.value.trim()
     state.query = q
     if (!q) {
-      $('#hits').classList.remove('show')
+      state.hits = []
+      state.hitIndex = 0
+      setHitsOpen(false)
+      state.stage.highlight(null, false)
       return
     }
     retireOnboard()
@@ -1814,13 +1853,20 @@
       ev.preventDefault()
       // 结果来了默认高亮第一条；回车打开高亮那条（没高亮过就是第一条）
       if (state.hits.length) pickHit(state.hits[Math.max(0, state.hitIndex | 0)])
-    } else if (ev.key === 'ArrowDown') {
+    } else if (ev.key === 'ArrowDown' && state.hits.length) {
       ev.preventDefault()
-      setHitIndex((state.hitIndex | 0) + 1, true)
-    } else if (ev.key === 'ArrowUp') {
+      // 第一条再按 ↓ 绕回第一条，和列表里的循环保持一致
+      setHitIndex(((state.hitIndex | 0) + 1) % state.hits.length, true)
+    } else if (ev.key === 'ArrowUp' && state.hits.length) {
       ev.preventDefault()
       // 在第一条上按 ↑ 绕到最后一条，别卡住不动
       setHitIndex(state.hitIndex <= 0 ? state.hits.length - 1 : state.hitIndex - 1, true)
+    } else if (ev.key === 'Home' && state.hits.length) {
+      ev.preventDefault()
+      setHitIndex(0, true)
+    } else if (ev.key === 'End' && state.hits.length) {
+      ev.preventDefault()
+      setHitIndex(state.hits.length - 1, true)
     } else if (ev.key === 'Escape') {
       // 顺手把焦点还给画布：否则人以为「Esc 已经退出了」，其实键盘还留在输入框里，
       // 后面的 1/2/3、f、r 全被吞掉（看起来像快捷键坏了）。
@@ -2388,10 +2434,12 @@
       row.appendChild(el('div', 't', dt.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })))
       row.appendChild(el('div', 'd', (p.label || p.title || '').slice(0, 60)))
       row.appendChild(el('div', 's', p.id === node.id ? T('当前') : LEVEL_LABEL[p.level] || p.level || ''))
-      row.onclick = () => {
+      const openPeer = () => {
         closeLine()
         showDetail(p.id)
       }
+      row.onclick = openPeer
+      keyboardRow(row, openPeer, T('查看主线记忆：') + (p.label || p.title || p.id))
       body.appendChild(row)
     }
     body.appendChild(el('div', 'bd-dim', T('同一次会话共 ') + ((node.peers.total || peers.length) + 1) + T(' 条（含当前这条），这里按时间排最相关的 ') + sorted.length + T(' 条。')))
@@ -2550,11 +2598,44 @@
       }
       row.appendChild(acts)
       box.appendChild(row)
-      box.classList.add('show')
+      setHitsOpen(true)
       return
     }
-    for (const h of hits) {
+    const list = el('div', 'hit-list')
+    list.id = 'hit-list'
+    list.setAttribute('role', 'listbox')
+    list.setAttribute('aria-label', T('搜索结果'))
+    list.tabIndex = 0
+    list.addEventListener('keydown', (ev) => {
+      const active = state.hits[state.hitIndex | 0]
+      if (ev.key === 'ArrowDown' && state.hits.length) {
+        ev.preventDefault()
+        setHitIndex(((state.hitIndex | 0) + 1) % state.hits.length, true)
+      } else if (ev.key === 'ArrowUp' && state.hits.length) {
+        ev.preventDefault()
+        setHitIndex(state.hitIndex <= 0 ? state.hits.length - 1 : state.hitIndex - 1, true)
+      } else if (ev.key === 'Home' && state.hits.length) {
+        ev.preventDefault()
+        setHitIndex(0, true)
+      } else if (ev.key === 'End' && state.hits.length) {
+        ev.preventDefault()
+        setHitIndex(state.hits.length - 1, true)
+      } else if ((ev.key === 'Enter' || ev.key === ' ') && active) {
+        ev.preventDefault()
+        pickHit(active)
+      } else if (ev.key === 'Escape') {
+        ev.preventDefault()
+        setHitsOpen(false)
+        qInput.focus()
+      }
+    })
+    box.appendChild(list)
+    for (const [i, h] of hits.entries()) {
       const row = el('div', 'hit')
+      row.id = 'hit-opt-' + i
+      row.setAttribute('role', 'option')
+      row.setAttribute('aria-selected', 'false')
+      row.tabIndex = -1
       const dot = el('i', 'dot')
       dot.style.background = LEVEL_COLOR[h.level] || '#8fb8d8'
       dot.style.boxShadow = `0 0 6px ${LEVEL_COLOR[h.level] || '#8fb8d8'}`
@@ -2572,9 +2653,9 @@
       row.appendChild(dot)
       row.appendChild(body)
       row.onclick = () => pickHit(h)
-      box.appendChild(row)
+      list.appendChild(row)
     }
-    box.classList.add('show')
+    setHitsOpen(true)
     setHitIndex(0, false)
   }
 
@@ -2583,8 +2664,18 @@
     const rows = [...document.querySelectorAll('#hits .hit')]
     if (!rows.length || !state.hits.length) return
     state.hitIndex = Math.max(0, Math.min(state.hits.length - 1, i))
-    rows.forEach((r, k) => r.classList.toggle('on', k === state.hitIndex))
-    rows[state.hitIndex].scrollIntoView({ block: 'nearest' })
+    rows.forEach((r, k) => {
+      const on = k === state.hitIndex
+      // 原来这里加的是 .on，但样式只认 .hit.active：键盘选中了，屏幕上看不出来。
+      r.classList.toggle('active', on)
+      r.setAttribute('aria-selected', on ? 'true' : 'false')
+    })
+    const active = rows[state.hitIndex]
+    if (!active) return
+    const list = active.closest('.hit-list')
+    if (list) list.setAttribute('aria-activedescendant', active.id)
+    qInput.setAttribute('aria-activedescendant', active.id)
+    active.scrollIntoView({ block: 'nearest' })
     if (preview) {
       const h = state.hits[state.hitIndex]
       if (h) {
@@ -2595,13 +2686,17 @@
   }
 
   function pickHit(h) {
-    // 点完命中就把焦点还给画布：否则键盘还留在搜索框里，
+    // 点完命中就把焦点还给画布：否则键盘还留在搜索框/结果列表里，
     // 之后的 Esc / e / f / r 全被输入框吞掉（看起来像快捷键失灵）。
-    if (document.activeElement === qInput) qInput.blur()
+    const inHits = $('#hits').contains(document.activeElement)
+    if (document.activeElement === qInput || inHits) {
+      qInput.blur()
+      $('#skykeys')?.focus()
+    }
     state.stage.select(h.id)
     state.stage.focusNode(h.id, 2.1)
     showDetail(h.id)
-    $('#hits').classList.remove('show')
+    setHitsOpen(false)
   }
 
   // ---------------- 证据链（Shift + 点第二个节点） ----------------

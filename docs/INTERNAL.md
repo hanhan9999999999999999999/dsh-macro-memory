@@ -1,3 +1,13 @@
+## 0.62.3 · 星图搜索能键盘走完，单文件快照补回主题底座（2026-12-12）
+
+0.62.3 只动星图 Web 静态文件、`lib/host/share.js` 的快照构建与探针，不改七层表、schema、召回打分或服务端写入。三处问题：搜索命中是 `div`，Tab 进不去、上下键不响应，清空输入还会留下旧 `hits`/`hitIndex`；来源、体检、项目卡、画像与主线时间轴等行只有 `onclick`；单文件快照没有内联 `tokens.css` 与 `theme.js`，离线打开时 `#q` 计算色是 `rgb(0,0,0)`、背景透明，整个搜索框在深色底上等于消失。
+
+- **搜索 combobox**：`#q` 改为 `role=combobox`，结果区为 `listbox`、命中为 `option`，`aria-expanded` / `aria-selected` / `aria-activedescendant` 同步；ArrowUp/Down、Home/End、Enter、Escape 都能走，选中后焦点回 `#skykeys`，结果列表只保留一个 Tab 停点。清空输入同时清掉命中、索引与描述指针。
+- **其余可点行**：统一走 `keyboardRow`，补 `role=button`、`tabIndex=0`、Enter/Space 与可读标签；折叠行补 `aria-expanded`，CSS 给这些行加 `:focus-visible` 焦点环。
+- **快照底座**：`buildShareHtml` 现在读取并内联 `tokens.css` 与 `theme.js`，`theme.js` 仍排在样式表之前，首帧不闪；旧产物缺这两份文件，是离线快照“看不到搜索框”的真实原因，不是布局缺陷。
+- **判据**：`probe-nebula` 103→**107** 条（combobox/listbox/option 角色、上下键与 Home/End、清空后旧结果不复活、快照必须内联 tokens/theme）；`check-client-bundle` 16/16、`skeleton --check` 同步；tag 前全量 **154/154**（`check-market` 按设计跳过 55 条），发版登记市场索引后为 **154 支 / 7,267 条**。
+- **回滚**：发布前备份在 `D:\备份\20261212-132700-nebula-a11y-snapshot\`，覆盖该目录列出的 10 个文件即可。运行中的 DSH 面板刷新即用新静态文件，不需要重启宿主。
+
 ## 0.62.2 · 星图详情补上键盘与深链，顺手收掉连点竞态（2026-12-12）
 
 0.62.2 只动星图的浏览器侧静态文件与探针，不改七层表、schema、召回打分或服务端写入。详情面板原来只有鼠标能走：证据行、常用记忆、同会话记忆与邻居都是 `div` 绑 `onclick`，Tab 聚焦不到，Enter/Space 不响应；邻居行还把「屏蔽」按钮包在可点区里，读屏会把行内删除能力当成外层按钮的一部分。

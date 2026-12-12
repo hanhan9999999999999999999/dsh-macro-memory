@@ -271,7 +271,9 @@ html[data-theme='light'] #boot .bdiag:hover {
 .hit:last-child { border-bottom: none; }
 .hit:hover { background: var(--hover); }
 /* 选中不再只靠底色：左侧一条 2px 强调边，扫读时不需要比对两行背景的深浅 */
-.hit.active { background: var(--mark-bg); box-shadow: inset 2px 0 0 var(--accent); }
+.hit.active, .hit[aria-selected='true'] { background: var(--mark-bg); box-shadow: inset 2px 0 0 var(--accent); }
+.hit-list { display: flex; flex-direction: column; }
+.hit-list:focus-visible { outline: 2px solid rgba(108, 224, 255, 0.6); outline-offset: -2px; }
 .hit .dot { width: 6px; height: 6px; border-radius: 50%; margin-top: 6px; flex: none; }
 .hit .body { min-width: 0; flex: 1; }
 .hit .t { font-size: var(--fs3); line-height: 20px; color: var(--fg1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1499,6 +1501,19 @@ body.has-detail #legend { opacity: 0; pointer-events: none; animation: none; }
 :where(.btn, .chip, .btab, .menu-item, .tag-btn, .t-act, .bd-act, .fold, .hit, .pcard):focus-visible {
   outline: 1.5px solid rgba(108, 224, 255, .75);
   outline-offset: 2px;
+}
+
+/* 这些行以前只有 onclick：补上键盘入口之后，也得让人看得见焦点落在哪一行 */
+#sources .src-click:focus-visible,
+#sources .hy-i:focus-visible,
+.pcard .pc-title:focus-visible,
+.pcard .pc-row:focus-visible,
+#project-profile .pp-position:focus-visible,
+#project-profile .pp-more:focus-visible,
+#lb-body .tl:focus-visible {
+  outline: 1.5px solid rgba(108, 224, 255, .75);
+  outline-offset: -1px;
+  border-radius: 6px;
 }
 
 

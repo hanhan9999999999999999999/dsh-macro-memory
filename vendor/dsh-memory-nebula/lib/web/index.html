@@ -110,10 +110,10 @@
   <div class="hud" id="searchwrap">
     <div class="searchbox">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-      <input id="q" data-zh-ph="搜索记忆 / 神经元扩散检索…" data-zh-aria="搜索记忆" placeholder="搜索记忆 / 神经元扩散检索…" autocomplete="off" spellcheck="false" aria-label="搜索记忆" />
+      <input id="q" data-zh-ph="搜索记忆 / 神经元扩散检索…" data-zh-aria="搜索记忆" placeholder="搜索记忆 / 神经元扩散检索…" autocomplete="off" spellcheck="false" aria-label="搜索记忆" role="combobox" aria-autocomplete="list" aria-controls="hits" aria-haspopup="listbox" aria-expanded="false" />
       <span class="kbd">/</span>
     </div>
-    <div id="hits" tabindex="0" role="region" aria-label="搜索结果"></div>
+    <div id="hits" role="region" aria-label="搜索结果"></div>
   </div>
 
   <!-- 有库读不动时这条会一直挂着：toast 只有两秒，走开的人就永远不知道少了什么 -->

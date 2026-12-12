@@ -42,6 +42,7 @@ const bpInspSrc = norm(readFileSync(join(WEB, 'blueprint-inspector.js'), 'utf8')
 const bpCanvasSrc = norm(readFileSync(join(WEB, 'blueprint-canvas.js'), 'utf8'))
 const bpAllSrc = [bpSrc, bpStoreSrc, bpInspSrc, bpCanvasSrc].join('\n')
 const hostBpSrc = norm(readFileSync(join(root, 'vendor', 'dsh-memory-nebula', 'lib', 'host', 'blueprint.js'), 'utf8'))
+const shareSrc = norm(readFileSync(join(root, 'vendor', 'dsh-memory-nebula', 'lib', 'host', 'share.js'), 'utf8'))
 
 // ── 1. 在沙箱里把 space3d.js 跑起来，拿出它导出的纯函数 ────────────────────
 // 只给 window：这个文件顶层只往 window.NebulaSpace 挂东西，碰 document 的部分都在 create() 里。
@@ -310,6 +311,36 @@ check(
     /\.nbr\[role='button'\]:focus-visible/.test(cssSrc),
 )
 check(
+  '搜索命中是 combobox + listbox/option，上下键与 aria-activedescendant 同步',
+  /<input id="q"[^>]*role="combobox"[^>]*aria-controls="hits"[^>]*aria-expanded="false"/.test(htmlSrc) &&
+    /<div id="hits" role="region"/.test(htmlSrc) &&
+    !/<div id="hits" tabindex=/.test(htmlSrc) &&
+    /function setHitsOpen\(open\)/.test(appSrc) &&
+    /list\.setAttribute\('role', 'listbox'\)/.test(appSrc) &&
+    /row\.setAttribute\('role', 'option'\)/.test(appSrc) &&
+    /row\.setAttribute\('aria-selected', 'false'\)/.test(appSrc) &&
+    /setAttribute\('aria-activedescendant', active\.id\)/.test(appSrc) &&
+    /ev\.key === 'Home'/.test(appSrc) &&
+    /ev\.key === 'End'/.test(appSrc) &&
+    /if \(!q\) \{\s+state\.hits = \[\]\s+state\.hitIndex = 0/.test(appSrc) &&
+    /r\.classList\.toggle\('active', on\)/.test(appSrc) &&
+    !/classList\.toggle\('on', k === state\.hitIndex\)/.test(appSrc),
+)
+check(
+  '来源 / 体检 / 项目卡 / 画像 / 主线行都能键盘打开，且有可见焦点',
+  /mRow\.setAttribute\('aria-expanded', 'false'\)/.test(appSrc) &&
+    /keyboardRow\(mRow, toggleMutes/.test(appSrc) &&
+    /head\.setAttribute\('aria-expanded', 'false'\)/.test(appSrc) &&
+    /keyboardRow\(head, toggleHygiene/.test(appSrc) &&
+    /keyboardRow\(row, \(\) => showDetail\(jump\)/.test(appSrc) &&
+    /keyboardRow\(title, openCard/.test(appSrc) &&
+    /keyboardRow\(d, openRow/.test(appSrc) &&
+    /keyboardRow\(text, goPosition/.test(appSrc) &&
+    /keyboardRow\(src, goPosition/.test(appSrc) &&
+    /keyboardRow\(row, openPeer/.test(appSrc) &&
+    /\.src-click:focus-visible,[\s\S]{0,420}\.pp-more:focus-visible,[\s\S]{0,120}#lb-body \.tl:focus-visible/.test(cssSrc),
+)
+check(
   '邻居可点区与「屏蔽」按钮同级，不嵌套交互控件',
   /const openArea = el\('div', 'nbr-open'\)/.test(appSrc) &&
     /row\.appendChild\(openArea\)/.test(appSrc) &&
@@ -411,6 +442,49 @@ check(
   'app 把开关持久化到 localStorage',
   /EDGE_ALL_KEY = 'nebula\.edges\.all'/.test(appSrc) && /localStorage\.setItem\(EDGE_ALL_KEY/.test(appSrc),
 )
+check(
+  '离线快照构建器读到了 tokens.css 与 theme.js',
+  /'tokens\.css'/.test(shareSrc) && /'theme\.js'/.test(shareSrc) && /inlineScript\(theme\)/.test(shareSrc),
+)
+
+// 快照是单文件：漏内联一个样式底座，导出的页面就会黑字透明底。
+// 这里真拼一份最小快照，断言 tokens 变量与 theme.js 都在文件里、没有留下取不到的外部引用。
+{
+  const now = Date.now()
+  const one = {
+    id: 'probe:snapshot', label: '快照探针', title: '快照探针', ws: 'probe', wsTitle: '快照探针',
+    level: 'fact', project: 'probe', status: 'active', importance: 2, hits: 1,
+    createdAt: now, updatedAt: now, cluster: 0, content: '只用来验证单文件快照。', keywords: ['快照'], degree: 0,
+  }
+  const { buildShareHtml } = await import('../vendor/dsh-memory-nebula/lib/host/share.js')
+  const built = await buildShareHtml(
+    {
+      signature: 'probe',
+      nodes: [one],
+      publicGraph: () => ({ nodes: [one], edges: [], clusters: [], stats: { nodes: 1, edges: 0 }, sources: [] }),
+      overview: () => ({
+        stats: { nodes: 1, edges: 0 },
+        workspaces: [],
+        sources: [],
+        cards: null,
+        truth: { total: 1, groups: [], scoped: false },
+        externals: null,
+        hygiene: null,
+      }),
+    },
+    { version: '0.0.0-probe', build: now },
+    {},
+  )
+  check(
+    '单文件快照内联主题变量与 theme.js（黑字透明底的回归）',
+    built.html.includes('--overlay:') &&
+      built.html.includes('NebulaTheme') &&
+      built.html.includes('<title>宏记忆 · 星图 · 离线快照</title>') &&
+      !built.html.includes('href="tokens.css"') &&
+      !built.html.includes('src="theme.js"'),
+    `${built.bytes} B`,
+  )
+}
 
 // ── 5. 阴性对照：判据不是纸做的 ────────────────────────────────────────────
 // 在内存里把源码改一处，断言那一条判据真的会红；磁盘上的文件一个字节都不动。
