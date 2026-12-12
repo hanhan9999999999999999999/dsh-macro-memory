@@ -6,7 +6,7 @@
 - **遥测**：`logEvent` 收紧 kind 契约（`/^[a-z]{2,}\.[a-z]{2,}$/`，非法归 `misc.event`）、payload 截 1000 字、保留 `EVENT_KEEP = 2000`；写拒绝、区域增删、蓝图发布、unlock 成败入账；新增只读 `GET /events?limit=N`。
 - **计划任务名**：`winTaskName(dataDir)` = `MacroMemoryServe-<sha1(dataDir) 前 8 位>`；装/卸只清理指向本启动器的旧全局任务，别处的只告警；`daemonStatus` 增加 `legacyRegistered`。
 - **白主题对比度**：`--fg3 #5a616b`（画布 5.55 / 白面板 6.26）、`--fg4 #6a717a`（白面板 4.93），均 ≥4.5:1，原值与算法写进 `tokens.css` 注释。
-- **判据**：`probe-regions` 45（+3 同源/遥测）、`probe-nebula` 126（+1 静态对比度）、`probe-mac` 29（+1 任务名）；`check-all` 154 支 / 7,336 条断言、exit 0；`verify`、`doctor`、`skeleton --check` 全绿。
+- **判据**：`probe-regions` 45（+3 同源/遥测）、`probe-nebula` 126（+1 静态对比度）、`probe-mac` 29（+1 任务名）；`check-all` 153/153 通过 + 1 支按设计跳过（`check-market` 等发版后补记；账本 154 支 / 7,336 条，实跑 7,281 条）、exit 0；`verify`、`doctor`、`skeleton --check` 全绿。
 - **未做（留 P3）**：不引入 bearer token（会破坏同源 iframe 面板与深链）；不合并 meow 与 nebula 两份日志。
 
 ## 0.63.0 · 全面审查的 P1/P2 收口（2026-12-13）
