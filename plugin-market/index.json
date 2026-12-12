@@ -62,8 +62,8 @@
         "zh": "宏记忆"
       },
       "description": {
-        "en": "dsh-macro-memory is a local long-term memory system: it writes what is worth keeping from a conversation into a SQLite memory store in the workspace, then recalls it on demand in later turns, so DSH or any MCP agent does not have to ask or re-explain twice.\n\nFeatures:\n· Layered memory: seven layers (soul / user / rules / fact / lesson / topic / project) with keywords, importance, project ownership, expiry hints, automatic merging and supersede. Writes land in the store, not a cache.\n· Recall on demand: memory_search combines local scoring, graph neighbourhood and co-occurrence expansion, passes four gates, injects by a character budget and returns a ledger. Filters by project, level, status and time; supports list browsing and graph search.\n· Reading and provenance: memory_read returns the full text plus source, supersede chain, evidence and blueprint tree position; memory_project builds a project profile (position, recent memory, version line, shipped work, todos, level counts).\n· Relations and curation: memory_link links entries, mutes wrong links and explains the path between two memories; memory_dream periodically consolidates scattered entries into topics; memory_admin exposes health, cost and injection panels.\n· Visual panels: the star map shows every memory and its links; the blueprint page lets you draw a tree and publish it as real memories after confirmation. Panels are same-origin and read-only safe.\n· Shared across agents: run npx -y -p dsh-macro-memory macro-memory mcp to attach Codex, Claude Code, Cursor or any MCP client to the same store.\n· Engineering: the seven-layer SQLite store is the only source of truth and the graph can be deleted and rebuilt at any time; retrieval calls no model and takes about 3 ms per query on a 1,200-entry store; 154 self-test branches and 7,274 executable assertions; one package for Windows, macOS and Linux with no native dependencies and no install scripts. Tool schema 28,644 B for the 17 vendor tools; 17,988 B for the 9 unified tools after host projection.",
-        "zh": "dsh-macro-memory 是一个本地长期记忆系统：它把对话中值得保留的信息写进工作区的 SQLite 记忆库，之后在每一轮对话里按需召回，让 DSH 或任意 MCP agent 不必重复询问、重复解释。\n\n主要功能：\n· 分层记忆：七层分类（soul / user / rules / fact / lesson / topic / project），支持关键词、重要度、项目归属、到期提醒、自动合并与取代；写入即落库，不依赖缓存。\n· 智能召回：memory_search 结合本地打分、星图邻域与共现扩词，经四道闸门决定取舍，按字数预算注入并给出账本；支持按项目、层级、状态、时间过滤，也支持列表浏览与图谱检索。\n· 精读与溯源：memory_read 返回全文、出处、取代链、来源证据与蓝图树位置；memory_project 生成项目画像（定位、最近记忆、版本线、已实现、待办、层级体检）。\n· 关系与整理：memory_link 维护条目间连线、屏蔽误连、解释关联路径；memory_dream 定期把零散条目整理成主题；memory_admin 提供体检、成本、注入等运维视图；memory_audit 只读审计预算、待补连线、错边账、星图体检与快照，findings 带 suggestedTool/suggestedArgs，修正仍交给 admin/link/dream。\n· 可视化面板：星图展示全部记忆与关联；蓝图页可以先画一棵树，确认后一键发布为真实记忆。面板与宿主同源，只读安全。\n· 跨 agent 共用：运行 npx -y -p dsh-macro-memory macro-memory mcp，即可让 Codex、Claude Code、Cursor 等 MCP 客户端接入同一份记忆库。\n· 工程可靠性：七层 SQLite 是唯一事实来源，星图可随时删除重建；检索不调用模型，千条库单次检索约 3 ms；154 支自检、7,274 条可执行断言；Windows / macOS / Linux 同一份包，无原生依赖、无 install 脚本。 工具 schema：vendor 17 个原工具合计 28,644 B；9 个统一工具宿主投影后 17,988 B。"
+        "en": "dsh-macro-memory is a local long-term memory system: it writes what is worth keeping from a conversation into a SQLite memory store in the workspace, then recalls it on demand in later turns, so DSH or any MCP agent does not have to ask or re-explain twice.\n\nFeatures:\n· Layered memory: seven layers (soul / user / rules / fact / lesson / topic / project) with keywords, importance, project ownership, expiry hints, automatic merging and supersede. Writes land in the store, not a cache.\n· Recall on demand: memory_search combines local scoring, graph neighbourhood and co-occurrence expansion, passes four gates, injects by a character budget and returns a ledger. Filters by project, level, status and time; supports list browsing and graph search.\n· Reading and provenance: memory_read returns the full text plus source, supersede chain, evidence and blueprint tree position; memory_project builds a project profile (position, recent memory, version line, shipped work, todos, level counts).\n· Relations and curation: memory_link links entries, mutes wrong links and explains the path between two memories; memory_dream periodically consolidates scattered entries into topics; memory_admin exposes health, cost and injection panels.\n· Visual panels: the star map shows every memory and its links; the blueprint page lets you draw a tree and publish it as real memories after confirmation. Panels are same-origin and read-only safe.\n· Shared across agents: run npx -y -p dsh-macro-memory macro-memory mcp to attach Codex, Claude Code, Cursor or any MCP client to the same store.\n· Engineering: the seven-layer SQLite store is the only source of truth and the graph can be deleted and rebuilt at any time; retrieval calls no model and takes about 3 ms per query on a 1,200-entry store; 154 self-test branches and 7,275 executable assertions; one package for Windows, macOS and Linux with no native dependencies and no install scripts. Tool schema 28,644 B for the 17 vendor tools; 17,988 B for the 9 unified tools after host projection.",
+        "zh": "dsh-macro-memory 是一个本地长期记忆系统：它把对话中值得保留的信息写进工作区的 SQLite 记忆库，之后在每一轮对话里按需召回，让 DSH 或任意 MCP agent 不必重复询问、重复解释。\n\n主要功能：\n· 分层记忆：七层分类（soul / user / rules / fact / lesson / topic / project），支持关键词、重要度、项目归属、到期提醒、自动合并与取代；写入即落库，不依赖缓存。\n· 智能召回：memory_search 结合本地打分、星图邻域与共现扩词，经四道闸门决定取舍，按字数预算注入并给出账本；支持按项目、层级、状态、时间过滤，也支持列表浏览与图谱检索。\n· 精读与溯源：memory_read 返回全文、出处、取代链、来源证据与蓝图树位置；memory_project 生成项目画像（定位、最近记忆、版本线、已实现、待办、层级体检）。\n· 关系与整理：memory_link 维护条目间连线、屏蔽误连、解释关联路径；memory_dream 定期把零散条目整理成主题；memory_admin 提供体检、成本、注入等运维视图；memory_audit 只读审计预算、待补连线、错边账、星图体检与快照，findings 带 suggestedTool/suggestedArgs，修正仍交给 admin/link/dream。\n· 可视化面板：星图展示全部记忆与关联；蓝图页可以先画一棵树，确认后一键发布为真实记忆。面板与宿主同源，只读安全。\n· 跨 agent 共用：运行 npx -y -p dsh-macro-memory macro-memory mcp，即可让 Codex、Claude Code、Cursor 等 MCP 客户端接入同一份记忆库。\n· 工程可靠性：七层 SQLite 是唯一事实来源，星图可随时删除重建；检索不调用模型，千条库单次检索约 3 ms；154 支自检、7,275 条可执行断言；Windows / macOS / Linux 同一份包，无原生依赖、无 install 脚本。 工具 schema：vendor 17 个原工具合计 28,644 B；9 个统一工具宿主投影后 17,988 B。"
       },
       "icon": "icon.png",
       "author": "主人 & 小代码酱",
@@ -90,11 +90,21 @@
           "self-tested"
         ],
         "sortKeys": {
-          "updated": 1797062777
+          "updated": 1797064126
         },
-        "publishTimestamp": 1797062777
+        "publishTimestamp": 1797064126
       },
       "versions": [
+        {
+          "version": "0.62.7",
+          "publishTimestamp": 1797064126,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/hanhan9999999999999999999/dsh-macro-memory",
+            "commit": "e919c465a926dc436adc3a669f0bd045f09ec343"
+          },
+          "commit": "e919c465a926dc436adc3a669f0bd045f09ec343"
+        },
         {
           "version": "0.62.6",
           "publishTimestamp": 1797062777,
@@ -2210,14 +2220,14 @@
           }
         }
       ],
-      "version": "0.62.6",
+      "version": "0.62.7",
       "source": {
         "type": "git",
         "url": "https://github.com/hanhan9999999999999999999/dsh-macro-memory",
-        "commit": "9bbd10e8373d7d77a5298abcee4a8aaa2b99df9a"
+        "commit": "e919c465a926dc436adc3a669f0bd045f09ec343"
       },
-      "publishTimestamp": 1797062777,
-      "commit": "9bbd10e8373d7d77a5298abcee4a8aaa2b99df9a"
+      "publishTimestamp": 1797064126,
+      "commit": "e919c465a926dc436adc3a669f0bd045f09ec343"
     }
   ],
   "publishTimestamp": 1797059479
