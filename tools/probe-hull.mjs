@@ -96,6 +96,38 @@ const two = hullsOf([
 check('两个项目各出一条路径', two.length === 2 && two.every((h) => closed(h.path)))
 check('两个项目的 key 不同', new Set(two.map((h) => h.key)).size === 2)
 
+// 2b) 复合 project 串 / 顺序变体：主项目相同就必须并成一块，旧 key 留作手动轮廓别名
+const merged = hullsOf([
+  { id: 'm1', x: 0, y: 0, r: 8, project: 'Remote Connect DSH', projectPrimary: 'Remote Connect DSH', workspace: '/ws/demo' },
+  { id: 'm2', x: 80, y: 0, r: 8, project: 'Remote Connect DSH,全局', projectPrimary: 'Remote Connect DSH', workspace: '/ws/demo' },
+  { id: 'm3', x: 20, y: 70, r: 8, project: 'dsh,Remote Connect DSH', projectPrimary: 'Remote Connect DSH', workspace: '/ws/demo' },
+])
+check(
+  '复合 project 按主项目合并成一条凹包',
+  merged.length === 1 && merged[0].project === 'Remote Connect DSH' && merged[0].count === 3,
+  `hulls=${merged.length} project=${merged.map((h) => h.project).join('|')} count=${merged.map((h) => h.count).join('|')}`,
+)
+check(
+  '合并后保留旧 project key 作为手动轮廓别名',
+  merged.length === 1 &&
+    Array.isArray(merged[0].legacyKeys) &&
+    merged[0].legacyKeys.includes('/ws/demo\u0000Remote Connect DSH,全局') &&
+    merged[0].legacyKeys.includes('/ws/demo\u0000dsh,Remote Connect DSH'),
+  JSON.stringify(merged[0] && merged[0].legacyKeys),
+)
+
+// 2c) 来源节点不是项目；空项目不该长出一块「未分组」
+const classified = hullsOf([
+  ...group('alpha', [[0, 0], [80, 0], [20, 70]]),
+  { id: 'src-1', x: 300, y: 300, r: 8, project: '技能', projectPrimary: '技能', kind: 'source', level: 'source', workspace: '/ws/demo' },
+  { id: 'no-project', x: 500, y: 500, r: 8, project: '', projectPrimary: '', workspace: '/ws/demo' },
+])
+check(
+  '来源节点与空项目不形成项目凹包',
+  classified.length === 1 && classified[0].project === 'alpha' && classified[0].count === 3,
+  `hulls=${classified.length} project=${classified.map((h) => h.project).join('|')} count=${classified.map((h) => h.count).join('|')}`,
+)
+
 // 3) 退化：空、单点、重合
 let degenerate = null
 try {

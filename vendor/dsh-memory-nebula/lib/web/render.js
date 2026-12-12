@@ -193,6 +193,22 @@
       if (fn) fn(arg)
     }
     const api = { on: (n, f) => ((state.listeners[n] = f), api), get state() { return state } }
+    // 显示层的项目口径：主项目负责分块与筛选，三者必须同键。
+    // 旧图没有这个字段时退回原始 project，行为与改动前一致。
+    // 显式区分 null（旧图，回退）和空串（来源/无项目，不归任何区）。
+    const projectLabelOf = (n) =>
+      n.projectPrimary == null ? String(n.project || '') : String(n.projectPrimary)
+    const projectKeyOf = (n) =>
+      String(n.ws || '') + '\u0000' + projectLabelOf(n)
+    const manualRegionOf = (hull) => {
+      const direct = state.regions.get(String(hull.key))
+      if (direct) return direct
+      for (const key of hull.legacyKeys || []) {
+        const old = state.regions.get(String(key))
+        if (old) return old
+      }
+      return null
+    }
 
     // ---------------- 尺寸 ----------------
     function resize() {
@@ -1095,7 +1111,7 @@
             .buildHulls(visNodes, { cell: 16, pad: 14, version: state.geoVersion || 0 })
             .map((h) => Object.assign({}, h, { autoPath: h.path, autoBbox: h.bbox }))
           for (const hull of hulls) {
-            const manual = state.regions.get(String(hull.key))
+            const manual = manualRegionOf(hull)
             if (!manual || !Array.isArray(manual.points) || manual.points.length < 3) continue
             const b = hull.bbox
             hull.path = manual.points.map((p) => [
@@ -1108,12 +1124,12 @@
           const aggKeys = new Set()
           const clusterOfKey = new Map()
           for (const n of visNodes) {
-            const key = String(n.ws || '') + '\u0000' + String(n.project || '')
+            const key = projectKeyOf(n)
             if (!clusterOfKey.has(key) && n.cluster != null) clusterOfKey.set(key, n.cluster)
           }
           const selNode = sel && state.byId ? state.byId.get(sel) : null
-          const selKey = selNode ? String(selNode.ws || '') + '\u0000' + String(selNode.project || '') : ''
-          const selProject = selNode ? String(selNode.project || '') : ''
+          const selKey = selNode ? projectKeyOf(selNode) : ''
+          const selProject = selNode ? projectLabelOf(selNode) : ''
           for (const hull of hulls) {
             const path = hull.path
             if (!path || path.length < 3) continue
@@ -1280,8 +1296,8 @@
           // LOD：两端都被聚合成光斑时，这条边没有个体可连，跳过
           const aggHulls = state.aggHullKeys
           if (aggHulls && aggHulls.size) {
-            const ak = String(a.ws || '') + '\u0000' + String(a.project || '')
-            const bk = String(b.ws || '') + '\u0000' + String(b.project || '')
+            const ak = projectKeyOf(a)
+            const bk = projectKeyOf(b)
             if (aggHulls.has(ak) && aggHulls.has(bk)) continue
           }
           const [ax, ay] = toScreen(a.x, a.y)
@@ -1397,7 +1413,7 @@
         // LOD 聚合掉的是「某一块项目凹包」，不是整个 cluster。
         // 按 cluster 整团跳过会把同一 cluster 里没被聚合的几十颗点一起吞掉：
         // 画面上只剩一个「插件 1」的计数章，星团中央空空荡荡。
-        const hullKey = String(n.ws || '') + '\u0000' + String(n.project || '')
+        const hullKey = projectKeyOf(n)
         if (aggHullKeys && aggHullKeys.has(hullKey)) continue
         const [px, py] = toScreen(n.x, n.y)
         if (px < -60 || py < -60 || px > state.w + 60 || py > state.h + 60) continue
@@ -1898,8 +1914,9 @@
         if (f.ws && !f.ws.has(n.ws)) vis = false
         if (f.levels && !f.levels.has(n.level)) vis = false
         if (f.providers && !f.providers.has(n.provider || 'meow-memory')) vis = false
-        // 项目筛选：画像里点「只看这个项目」就用它。项目名是空的节点在项目口径里不算任何项目。
-        if (f.projects && !f.projects.has(n.project || '')) vis = false
+        // 项目筛选：与画布分区同一口径，只认主项目。复合串不会因为副标签
+        // 命中而把区域外的星点一起拉进来。
+        if (f.projects && !f.projects.has(projectLabelOf(n))) vis = false
         if (f.minImp && (n.importance || 0) < f.minImp) vis = false
         n.hidden = !vis
         n.visible = vis

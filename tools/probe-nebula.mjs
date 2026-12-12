@@ -42,6 +42,7 @@ const bpInspSrc = norm(readFileSync(join(WEB, 'blueprint-inspector.js'), 'utf8')
 const bpCanvasSrc = norm(readFileSync(join(WEB, 'blueprint-canvas.js'), 'utf8'))
 const bpAllSrc = [bpSrc, bpStoreSrc, bpInspSrc, bpCanvasSrc].join('\n')
 const hostBpSrc = norm(readFileSync(join(root, 'vendor', 'dsh-memory-nebula', 'lib', 'host', 'blueprint.js'), 'utf8'))
+const nebulaSrc = norm(readFileSync(join(root, 'vendor', 'dsh-memory-nebula', 'lib', 'host', 'nebula.js'), 'utf8'))
 const shareSrc = norm(readFileSync(join(root, 'vendor', 'dsh-memory-nebula', 'lib', 'host', 'share.js'), 'utf8'))
 
 // ── 1. 在沙箱里把 space3d.js 跑起来，拿出它导出的纯函数 ────────────────────
@@ -286,7 +287,7 @@ check(
 )
 check(
   '选中节点时只加亮所属项目，其他凹包降到 0.03',
-  /const selProject = selNode \? String\(selNode\.project \|\| ''\) : ''/.test(renderSrc) &&
+  /const selProject = selNode \? projectLabelOf\(selNode\) : ''/.test(renderSrc) &&
     /fillAlpha = isSel \? 0\.15 : 0\.03/.test(renderSrc),
 )
 check(
@@ -484,6 +485,32 @@ check(
   /@media \(max-width: 640px\) \{[\s\S]{0,260}#detail \{[\s\S]{0,180}transform: translateY\(calc\(100% \+ 24px\)\)/.test(cssSrc),
 )
 check('render 的项目分组函数仍由凹包库提供', /window\.NebulaHull/.test(renderSrc) && /buildHulls\(visNodes/.test(renderSrc))
+check(
+  '画布按主项目分组、按主项目筛选，并兼容旧手动轮廓 key',
+  /projectPrimary/.test(renderSrc) &&
+    /f\.projects\.has\(projectLabelOf\(n\)\)/.test(renderSrc) &&
+    /legacyKeys/.test(renderSrc) &&
+    /state\.regions\.get\(String\(hull\.key\)\)/.test(renderSrc),
+)
+check(
+  '左栏项目轨按主项目计数，不把复合串当独立项目',
+  /n\.projectPrimary/.test(appSrc) && /counts\.set\(p/.test(appSrc) && /latest\.set\(p/.test(appSrc),
+)
+check(
+  '项目轨把来源节点排除在项目之外',
+  /kind === 'source'/.test(appSrc) && /level === 'source'/.test(appSrc) && /continue/.test(appSrc),
+)
+check(
+  'LOD 聚合、边跳过与节点跳过都读同一个主项目键',
+  /const ak = projectKeyOf\(a\)/.test(renderSrc) &&
+    /const bk = projectKeyOf\(b\)/.test(renderSrc) &&
+    /const hullKey = projectKeyOf\(n\)/.test(renderSrc),
+)
+check(
+  'HTTP 分页节点保留主项目字段；旧缓存的缺失值留 null，前端才能回退原始 project',
+  /projectPrimary:\s*n\.projectPrimary == null \? null : n\.projectPrimary/.test(nebulaSrc) &&
+    /project:\s*n\.project/.test(nebulaSrc),
+)
 
 // ── 4.5 连接可见性：默认只看焦点一跳，顶栏可切全量 ───────────────────────
 // 这是「画面默认长什么样」的判据：边是每帧主循环里画的，没接上不会报错，只会满屏线。
@@ -576,6 +603,58 @@ check(
       !built.html.includes('href="tokens.css"') &&
       !built.html.includes('src="theme.js"'),
     `${built.bytes} B`,
+  )
+}
+
+// ── 4.6 项目归属：拆分成员 + 工作区主导项目 ───────────────────────────────
+// 星图的凹包、左栏项目轨、筛选都读同一套字段。这里用最小图钉死口径：
+// 复合串不能自成一区；`全局` 不能压过具体项目；主导项目按本工作区出现次数选。
+{
+  const { buildGraph } = await import('../vendor/dsh-memory-nebula/lib/host/graph.js')
+  const mk = (id, project) => ({
+    id, uid: id, ws: '/ws/project-probe', wsTitle: '项目口径探针', level: 'fact',
+    title: id, label: id, content: '独立正文 ' + id, project,
+    importance: 2, createdAt: 1, updatedAt: 1, keywords: [],
+  })
+  const graph = buildGraph({
+    now: 1,
+    nodes: [
+      mk('p1', 'Remote Connect DSH'),
+      mk('p2', 'Remote Connect DSH'),
+      mk('p3', 'Remote Connect DSH'),
+      mk('p4', 'dsh'),
+      mk('p5', 'Remote Connect DSH,全局'),
+      mk('p6', 'dsh,Remote Connect DSH'),
+      mk('p7', '全局'),
+    ],
+  })
+  const byId = new Map(graph.nodes.map((n) => [n.id, n]))
+  const p5 = byId.get('p5')
+  const p6 = byId.get('p6')
+  check(
+    '复合项目按工作区主导项目选主项目',
+    p5 && p5.projectPrimary === 'Remote Connect DSH' && p6 && p6.projectPrimary === 'Remote Connect DSH',
+    `p5=${p5 && p5.projectPrimary} p6=${p6 && p6.projectPrimary}`,
+  )
+  check(
+    '全局不会压过具体项目，单独归属仍保留全局',
+    byId.get('p7') && byId.get('p7').projectPrimary === '全局',
+    byId.get('p7') && byId.get('p7').projectPrimary,
+  )
+
+  const sourced = buildGraph({
+    now: 1,
+    nodes: [
+      mk('s1', 'Alpha'),
+      Object.assign(mk('s2', 'Alpha'), { content: '这条正文提到了 memory-nebula。' }),
+    ],
+    inventory: { plugins: [{ name: 'memory-nebula', description: '探针来源' }] },
+  })
+  const src = sourced.nodes.find((n) => n.kind === 'source')
+  check(
+    '来源节点不参与项目归属',
+    src && src.projectPrimary === '',
+    src ? JSON.stringify({ project: src.project, primary: src.projectPrimary }) : '没有来源节点',
   )
 }
 

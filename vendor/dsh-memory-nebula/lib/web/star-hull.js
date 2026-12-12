@@ -38,6 +38,13 @@
     if (!Array.isArray(nodes)) return out
     for (const n of nodes) {
       if (!n) continue
+      // 来源节点是「技能 / MCP / 插件」的锚点，不是记忆项目；空项目也不该
+      // 被兜底成「未分组」再画一块区。两者都只留星点，不参与项目分区。
+      if (n.kind === 'source' || n.level === 'source') continue
+      const primary = n.projectPrimary == null
+        ? (n.project == null ? '' : String(n.project))
+        : String(n.projectPrimary)
+      if (!primary) continue
       const x = Number(n.x)
       const y = Number(n.y)
       if (!Number.isFinite(x) || !Number.isFinite(y)) continue
@@ -47,13 +54,14 @@
         y,
         r: Math.max(2, num(n.r, 8)),
         project: n.project == null ? '' : String(n.project),
+        projectPrimary: primary,
         workspace: n.workspace == null ? (n.ws == null ? '' : String(n.ws)) : String(n.workspace),
       })
     }
     return out
   }
 
-  const groupKeyOf = (n) => String(n.workspace || '') + '\u0000' + String(n.project || '')
+  const groupKeyOf = (n) => String(n.workspace || '') + '\u0000' + String(n.projectPrimary || n.project || '')
 
   function hashText(h, text) {
     for (let i = 0; i < text.length; i++) {
@@ -510,15 +518,18 @@
     const groups = new Map()
     for (const n of clean) {
       const key = groupKeyOf(n)
-      const list = groups.get(key)
-      if (list) list.push(n)
-      else groups.set(key, [n])
+      let group = groups.get(key)
+      if (!group) groups.set(key, (group = { list: [], keys: new Set() }))
+      group.list.push(n)
+      group.keys.add(String(n.workspace || '') + '\u0000' + String(n.project || ''))
     }
 
     const out = []
     let built = 0
-    for (const [key, list] of groups) {
-      const project = list[0].project || '未分组'
+    for (const [key, group] of groups) {
+      const list = group.list
+      const project = list[0].projectPrimary || list[0].project || '未分组'
+      const legacyKeys = [...group.keys].filter((k) => k !== key)
       const cacheKey =
         key +
         '|' +
@@ -539,7 +550,7 @@
         built++
         if (cache.size > CACHE_LIMIT) cache.clear()
       }
-      for (const h of hit) out.push(h)
+      for (const h of hit) out.push(Object.assign({}, h, { legacyKeys }))
     }
 
     const ended = typeof performance !== 'undefined' && performance.now ? performance.now() : 0

@@ -1257,6 +1257,8 @@ export class Nebula extends EventEmitter {
       importance: n.importance,
       status: n.status,
       project: n.project,
+      // null 表示旧缓存没有这个字段，前端据此回退原始 project；空串表示来源/无项目。
+      projectPrimary: n.projectPrimary == null ? null : n.projectPrimary,
       hits: n.hits,
       heat: n.heat,
       degree: n.degree,

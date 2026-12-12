@@ -3,7 +3,7 @@
 > 本文件由 `node tools/skeleton.mjs` 从源码扫描生成，**不要手改**。
 > 校验：`node tools/skeleton.mjs --check`（代码与文档不同步时 exit 1）。
 
-- 包名 / 版本：`dsh-macro-memory` @ `0.62.9`
+- 包名 / 版本：`dsh-macro-memory` @ `0.62.10`
 - 入口：`lib/index.js`
 - 规模：lib 84 个 JS 文件 · vendor 53 个 · docs 41 份 · 探针 151 支
 
@@ -28,7 +28,7 @@
 | `lib/rerank` | 4 | 49.5 KB |
 | `lib/ui` | 2 | 26.4 KB |
 | `vendor/cosmokit` | 1 | 16.8 KB |
-| `vendor/dsh-memory-nebula` | 48 | 1271.9 KB |
+| `vendor/dsh-memory-nebula` | 48 | 1275.2 KB |
 | `vendor/meow-memory` | 2 | 1156.7 KB |
 | `vendor/schemastery` | 2 | 45.9 KB |
 
@@ -181,7 +181,7 @@
 | 文件 | KB | 说明 |
 | --- | --- | --- |
 | `lib/client.js` | 260.3 | 由 `build.mjs` 拼接生成，禁止手改 |
-| `vendor/dsh-memory-nebula/lib/web/app.js` | 218.6 | 星图单页应用（同源 iframe） |
+| `vendor/dsh-memory-nebula/lib/web/app.js` | 218.9 | 星图单页应用（同源 iframe） |
 | `vendor/dsh-memory-nebula/lib/web/api.js` | 17.7 | 前端 API 封装（写操作受 snapshotNo 拦截） |
 
 ## 8. 验证面
@@ -197,7 +197,7 @@
 | `docs/ARCHITECTURE.md` | 25.9 |
 | `docs/BENCH-ZH.md` | 19.8 |
 | `docs/BLUEPRINT.md` | 14.3 |
-| `docs/CHANGELOG.md` | 780.7 |
+| `docs/CHANGELOG.md` | 783.6 |
 | `docs/CLAIMS-MATRIX.md` | 8.1 |
 | `docs/CONTRIBUTING.md` | 7.1 |
 | `docs/DECISIONS.md` | 15.8 |

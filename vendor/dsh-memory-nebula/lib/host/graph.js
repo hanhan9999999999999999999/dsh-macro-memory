@@ -68,6 +68,11 @@ const PROJECT_ORDER = [
   'dsh-workflow-canvas',
 ]
 const PROJECT_RANK = new Map(PROJECT_ORDER.map((name, i) => [name.toLowerCase(), i]))
+const projectRank = (name) => {
+  const low = String(name || '').toLowerCase()
+  if (low === '全局') return 1000
+  return PROJECT_RANK.has(low) ? PROJECT_RANK.get(low) : 500
+}
 
 /** 把单个项目名折到当前 canonical 名；未知名字原样保留。 */
 export function canonicalProjectName(name) {
@@ -95,11 +100,7 @@ export function splitProjects(project) {
       out.push(name)
     }
   }
-  out.sort((a, b) => {
-    const ra = PROJECT_RANK.has(a.toLowerCase()) ? PROJECT_RANK.get(a.toLowerCase()) : 999
-    const rb = PROJECT_RANK.has(b.toLowerCase()) ? PROJECT_RANK.get(b.toLowerCase()) : 999
-    return ra - rb || a.localeCompare(b)
-  })
+  out.sort((a, b) => projectRank(a) - projectRank(b) || a.localeCompare(b))
   return out
 }
 
@@ -1191,6 +1192,45 @@ export function* buildGraphSteps(input) {
       yield 'cluster'
     }
   }
+  // 项目归属只在显示层归一：记忆库里的 project 原串一字不改。
+  // 复合串（`A,B`）先拆成成员，再按「本工作区里谁出现得最多」选主项目；
+  // `全局` 只有在没有具体项目时才当主项目，否则跨项目记忆会把整块区域吸走。
+  const primaryByNode = new Map()
+  {
+    const projectCounts = new Map()
+    for (const node of nodes) {
+      if (node.kind === 'source' || node.level === 'source') continue
+      const wsKey = String(node.ws || '')
+      for (const name of splitProjects(node.project)) {
+        const key = wsKey + '\u0000' + name.toLowerCase()
+        projectCounts.set(key, (projectCounts.get(key) || 0) + 1)
+      }
+    }
+    for (const node of nodes) {
+      if (node.kind === 'source' || node.level === 'source') {
+        primaryByNode.set(node.i, '')
+        continue
+      }
+      const names = splitProjects(node.project)
+      if (!names.length) {
+        primaryByNode.set(node.i, '')
+        continue
+      }
+      const wsKey = String(node.ws || '')
+      let best = names[0]
+      let bestCount = -1
+      for (const name of names) {
+        if (name === '全局' && names.length > 1) continue
+        const count = projectCounts.get(wsKey + '\u0000' + name.toLowerCase()) || 0
+        if (count > bestCount) {
+          best = name
+          bestCount = count
+        }
+      }
+      primaryByNode.set(node.i, best)
+    }
+  }
+
   const clusterMap = new Map()
   for (let i = 0; i < nodes.length; i++) {
     const r = find(i)
@@ -1204,7 +1244,7 @@ export function* buildGraphSteps(input) {
     const projectCount = new Map()
     for (const i of members) {
       // 圆圈只显示主项目；复合 project 串的其余成员仍在节点字段里保留。
-      const p = clusterProjectLabel(nodes[i].project, nodes[i].wsTitle)
+      const p = primaryByNode.get(i) || clusterProjectLabel(nodes[i].project, nodes[i].wsTitle)
       projectCount.set(p, (projectCount.get(p) || 0) + 1)
       if (budgetSpent(1023)) {
         sliceAt = Date.now()
@@ -1270,35 +1310,38 @@ export function* buildGraphSteps(input) {
 
   const outNodes = []
   for (let oc = 0; oc < nodes.length; oc += 512) {
-    for (const node of nodes.slice(oc, oc + 512)) outNodes.push({
-    id: node.id,
-    i: node.i,
-    kind: node.kind || 'memory',
-    sourceKind: node.sourceKind || null,
-    provider: node.provider || 'meow-memory',
-    adapter: node.adapter || null,
-    ws: node.ws,
-    wsTitle: node.wsTitle,
-    level: node.level,
-    title: node.title || clip(node.label, 60),
-    label: node.label,
-    preview: clip(node.content, 260),
-    importance: node.importance,
-    status: node.status,
-    project: node.project,
-    subcategory: node.subcategory,
-    goal: clip(node.goal, 120),
-    keywords: [...node.keywords],
-    entities: [...node.entities.keys()].map((k) => String(k).split('|')[1]).slice(0, 8),
-    hits: node.hits,
-    heat: node.heat,
-    degree: degree.get(node.i) || 0,
-    createdAt: node.createdAt,
-    updatedAt: node.updatedAt,
-    accessedAt: node.accessedAt,
-    sessionId: node.sessionId,
-    seed: hash32(node.id) / 4294967296,
-    })
+    for (const node of nodes.slice(oc, oc + 512)) {
+      outNodes.push({
+      id: node.id,
+      i: node.i,
+      kind: node.kind || 'memory',
+      sourceKind: node.sourceKind || null,
+      provider: node.provider || 'meow-memory',
+      adapter: node.adapter || null,
+      ws: node.ws,
+      wsTitle: node.wsTitle,
+      level: node.level,
+      title: node.title || clip(node.label, 60),
+      label: node.label,
+      preview: clip(node.content, 260),
+      importance: node.importance,
+      status: node.status,
+      project: node.project,
+      projectPrimary: primaryByNode.get(node.i) || '',
+      subcategory: node.subcategory,
+      goal: clip(node.goal, 120),
+      keywords: [...node.keywords],
+      entities: [...node.entities.keys()].map((k) => String(k).split('|')[1]).slice(0, 8),
+      hits: node.hits,
+      heat: node.heat,
+      degree: degree.get(node.i) || 0,
+      createdAt: node.createdAt,
+      updatedAt: node.updatedAt,
+      accessedAt: node.accessedAt,
+      sessionId: node.sessionId,
+      seed: hash32(node.id) / 4294967296,
+      })
+    }
     sliceAt = Date.now()
     yield 'output'
   }

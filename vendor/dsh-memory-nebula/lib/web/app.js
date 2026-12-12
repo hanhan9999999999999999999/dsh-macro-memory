@@ -474,11 +474,16 @@
     if (!root) return
     const counts = new Map()
     const latest = new Map()
+    let tagged = 0
     for (const n of (graph && graph.nodes) || []) {
-      const p = String(n.project || '').trim()
-      if (!p || p === '全局') continue
-      counts.set(p, (counts.get(p) || 0) + 1)
+      // 来源节点只是「哪个技能/MCP 被提到」的锚点，不占项目行。
+      if (n.kind === 'source' || n.level === 'source') continue
+      // 左栏与画布必须同一口径：每条记忆只归一个主项目，行数/计数与凹包一一对应。
+      const p = String(n.projectPrimary == null ? (n.project || '') : n.projectPrimary).trim()
+      if (!p) continue
+      tagged += 1
       const at = Number(n.updatedAt || n.createdAt || 0)
+      counts.set(p, (counts.get(p) || 0) + 1)
       if (!latest.has(p) || at > latest.get(p)) latest.set(p, at)
     }
     // 项目被删/改名后，旧筛选不能把整张图锁死在一个不存在的名字上。
@@ -489,7 +494,7 @@
     const rows = [...counts.keys()].sort(
       (a, b) => counts.get(b) - counts.get(a) || (latest.get(b) || 0) - (latest.get(a) || 0) || a.localeCompare(b),
     )
-    const total = rows.reduce((sum, p) => sum + counts.get(p), 0)
+    const total = tagged
 
     root.innerHTML = ''
     const head = el('div', 'pr-head')

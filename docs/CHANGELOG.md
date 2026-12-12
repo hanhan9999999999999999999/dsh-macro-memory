@@ -3,6 +3,13 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.62.10 修复** · 星图项目分区只认主项目，来源节点与复合标签不再长出重复的区
+> **一、病：同一张图有三套口径。** 来源节点带 `project: 技能 / MCP / 插件`，被凹包当成项目，于是画布里长出「插件」「MCP」这种假区；`project` 又是逗号分隔的多标签，旧实现按原始串分组，`dsh`、`dsh,全局`、`dsh,Remote Connect DSH` 各画一块；左栏按 `projectNames` 成员计数，一条记忆能同时算进好几行，和画布的一个点只进一个区对不上；LOD 聚合用主项目键，边和节点跳过却仍读原始 `project`，缩小后复合串的点会留在已经合并的区外面。
+> **二、处方：先算一个主项目，再让四层共用它。** `splitProjects()` 拆标签，`projectCounts` 按工作区统计，`primaryByNode` 选本工作区出现次数最多的标签；并列时 `全局` 排最后，多标签里跳过 `全局`，只有单独归属时才让 `全局` 当主项目。来源节点 `projectPrimary=''`，`star-hull.cleanNodes` 跳过来源与空项目；`render.js` 的画布筛选、`projectKeyOf()`、LOD 边与节点跳过、`app.js` 的项目轨和点击筛选全部读同一个键。复合串因此并回主项目，来源不再占区，空项目不再生成「未分组」。
+> **三、HTTP 序列化补上关键字段。** `publicGraph().shape` 以前没带 `projectPrimary`，浏览器拿到的图只能回退原始 `project`，服务端算出 7 个主项目、页面仍可能显示 15 个标签。现在 `nebula.js` 统一输出：新节点为真实主项目；旧缓存为 `null`，前端回退原始 `project`；来源/无项目为空串，不回退。旧图兼容和「来源不冒充项目」两个语义因此分开。
+> **四、判据。** `probe-hull` 18→21（来源节点与空项目不形成凹包）；`probe-nebula` 117→125（项目轨排除来源、画布/左栏/LOD 同主项目键、HTTP 分页节点保留字段且旧缓存留 null）；两支全绿 `21/21`、`125/125`。真实库预览：Remote Connect DSH 355 节点，原始 10 个标签→4 个主项目/4 块区/1 个来源；当前库 2733 节点，原始 15 个标签→7 个主项目/7 块区/3 个来源。`check-client-bundle` 16 项 PASS，`skeleton --check` 同步。
+> **五、影响面与回滚。** 只改星图 host/web 与探针，不动七层表、schema、召回打分或任何记忆条目的 `project` 原串；多标签信息仍保留，画布只是选一个主项目来画。发版前备份在 `D:\备份\20261212-1819-nebula-project-primary\` 与 `D:\备份\20261212-1855-nebula-publicgraph\`，按 manifest 覆盖同路径即可还原。**本机全量例外：** `D:\dsh-home\profiles\desktop\node_modules\dsh-macro-memory` 存在但当前 shell 被 ACL 拒绝，`check-yaml` 的 C3b 因此红；这是本机权限问题，发版以 GitHub Actions 干净 runner 的全量结果为准，不在本机把红说成绿。
+
 > **0.62.9 修复** · 详情抽屉关闭后不再留在 Tab 顺序与可访问性树里
 > **一、病：抽屉只是滑出屏幕，并没有真正关闭。** `#detail` 关闭态只有 `transform: translateX(calc(100% + 24px))`，DOM 仍在、`tabindex="0"` 仍在、里面的关闭按钮和正文也仍在。键盘用户从页面 Tab 过去会落进屏幕外的抽屉，读屏也会把「记忆详情」当成一直存在的区域念出来。
 > **二、处方：关闭态加 `inert` 与 `aria-hidden`，打开时恢复。** `index.html` 的 `#detail` 初始就带 `inert aria-hidden="true"`；`showDetail` 在内容渲染完、加 `show` 之前移除两者；`closeDetail` 在移除 `show` 后重新加上，再归还焦点。滑出动画保留，但关闭态不可聚焦、不进可访问性树。
