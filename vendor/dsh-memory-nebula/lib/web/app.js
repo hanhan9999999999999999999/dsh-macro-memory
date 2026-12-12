@@ -87,12 +87,22 @@
   // 居中面板不是画布的一部分：打开时把焦点送进去，关闭时还给触发它的那个人。
   // 不做焦点陷阱，但至少不能让键盘用户还停在背后的星图上。
   const modalReturnFocus = new WeakMap()
-  function enterModal(box, preferred) {
+  // 只把焦点还给真正还能看见、还能聚焦的元素：面板互相切换时，首选触发者
+  // 常常已经被上个面板一起藏起来了，这时必须退回旧面板的入口，而不是硬聚焦隐藏按钮。
+  function canRestoreFocus(node) {
+    if (!node || node === document.body || node === document.documentElement) return false
+    if (!node.isConnected || node.disabled || node.hidden || typeof node.focus !== 'function') return false
+    if (typeof node.closest === 'function' && node.closest('[inert]')) return false
+    if (typeof node.getClientRects !== 'function' || !node.getClientRects().length) return false
+    const style = getComputedStyle(node)
+    return style.visibility !== 'hidden' && style.display !== 'none'
+  }
+  function enterModal(box, preferred, trigger) {
     if (!box) return
     const active = document.activeElement
-    if (active && active !== document.body && !box.contains(active) && typeof active.focus === 'function') {
-      modalReturnFocus.set(box, active)
-    }
+    const fallback = canRestoreFocus(active) && !box.contains(active) ? active : null
+    const back = canRestoreFocus(trigger) && !box.contains(trigger) ? trigger : fallback
+    if (back || fallback) modalReturnFocus.set(box, { preferred: back, fallback })
     const target = preferred || box.querySelector('[data-autofocus]') || box.querySelector('button:not([disabled])')
     if (!target || typeof target.focus !== 'function') return
     try {
@@ -103,9 +113,10 @@
   }
   function leaveModal(box) {
     if (!box) return
-    const back = modalReturnFocus.get(box)
+    const kept = modalReturnFocus.get(box)
     modalReturnFocus.delete(box)
-    if (!back || !back.isConnected || back === document.body || typeof back.focus !== 'function') return
+    const back = kept && (canRestoreFocus(kept.preferred) ? kept.preferred : canRestoreFocus(kept.fallback) ? kept.fallback : null)
+    if (!back) return
     try {
       back.focus({ preventScroll: true })
     } catch {
@@ -1261,13 +1272,16 @@
     const box = $('#cards')
     const grid = $('#cards-grid')
     if (!box || !grid) return
+    // 在关闭别的面板之前抓住触发者：closeProject/closeBoards 会把焦点送回它们自己的入口，
+    // 等关完再读 activeElement 就已经不是开卡片的那个人了。
+    const trigger = document.activeElement
     // 关掉或重开卡片后，旧 overview 的响应不能写进新网格。
     const seq = ++cardsSeq
     retireOnboard()
     closeProject()
     closeBoards()
     box.hidden = false
-    enterModal(box, $('#cards-close'))
+    enterModal(box, $('#cards-close'), trigger)
     grid.innerHTML = ''
     grid.appendChild(el('div', 'pc-empty', T('正在汇总…')))
     let ov
@@ -1469,6 +1483,8 @@
     if (!box || !body) return
     const project = String(name || '').trim()
     if (!project) return
+    // 画像可能从项目卡片、看板或详情里点开：先记住真正点它的那个元素。
+    const trigger = document.activeElement
     // 换项目或关面板后，旧画像的响应不能再盖回新面板。
     const seq = ++projectSeq
     retireOnboard()
@@ -1476,7 +1492,7 @@
     if (typeof closeBoards === 'function') closeBoards()
     if (typeof closeDetail === 'function') closeDetail()
     box.hidden = false
-    enterModal(box, $('#pp-close'))
+    enterModal(box, $('#pp-close'), trigger)
     title.textContent = project
     sub.textContent = T('从 active 记忆现算 · 不写库')
     body.innerHTML = ''
@@ -1950,11 +1966,13 @@
   async function openBoards(tab) {
     const box = $('#boards')
     if (!box) return
+    // 看板可以从快捷键、命令面板或工具栏打开，先把真实触发者留住再关别人。
+    const trigger = document.activeElement
     retireOnboard()
     closeProject()
     closeCards()
     box.hidden = false
-    enterModal(box, $('#boards-close'))
+    enterModal(box, $('#boards-close'), trigger)
     boardTab = tab || boardTab
     for (const b of document.querySelectorAll('#board-tabs .btab')) b.classList.toggle('on', b.dataset.tab === boardTab)
     await renderBoards()

@@ -400,7 +400,7 @@ check(
   '项目卡片也有竞态保护：关掉或重开后旧响应不落盘',
   /let cardsSeq = 0/.test(appSrc) &&
     /function closeCards\(\) \{[\s\S]{0,120}cardsSeq \+= 1/.test(appSrc) &&
-    /async function openCards\(\) \{[\s\S]{0,280}const seq = \+\+cardsSeq/.test(appSrc) &&
+    /async function openCards\(\) \{[\s\S]{0,620}const seq = \+\+cardsSeq/.test(appSrc) &&
     /ov = await API\.overview\(\)[\s\S]{0,260}if \(seq !== cardsSeq\) return/.test(appSrc),
 )
 check(
@@ -425,21 +425,28 @@ check(
 check(
   '项目卡片/看板/画像打开时焦点进面板，关闭后还给触发者',
   /const modalReturnFocus = new WeakMap\(\)/.test(appSrc) &&
-    /function enterModal\(box, preferred\)[\s\S]{0,420}modalReturnFocus\.set\(box, active\)/.test(appSrc) &&
-    /function leaveModal\(box\)[\s\S]{0,420}back\.focus/.test(appSrc) &&
+    /function enterModal\(box, preferred, trigger\)[\s\S]{0,900}modalReturnFocus\.set\(box, \{ preferred: back, fallback \}\)/.test(appSrc) &&
+    /function leaveModal\(box\)[\s\S]{0,900}canRestoreFocus\(kept\.preferred\)[\s\S]{0,260}canRestoreFocus\(kept\.fallback\)/.test(appSrc) &&
     /function closeCards\(\) \{[\s\S]{0,180}leaveModal\(box\)/.test(appSrc) &&
     /function closeBoards\(\) \{[\s\S]{0,180}leaveModal\(box\)/.test(appSrc) &&
     /function closeProject\(\) \{[\s\S]{0,240}leaveModal\(box\)/.test(appSrc) &&
-    /enterModal\(box, \$\('#cards-close'\)\)/.test(appSrc) &&
-    /enterModal\(box, \$\('#boards-close'\)\)/.test(appSrc) &&
-    /enterModal\(box, \$\('#pp-close'\)\)/.test(appSrc) &&
+    /enterModal\(box, \$\('#cards-close'\), trigger\)/.test(appSrc) &&
+    /enterModal\(box, \$\('#boards-close'\), trigger\)/.test(appSrc) &&
+    /enterModal\(box, \$\('#pp-close'\), trigger\)/.test(appSrc) &&
     /id="cards" hidden role="dialog" aria-modal="true"/.test(htmlSrc) &&
     /id="boards" hidden role="dialog" aria-modal="true"/.test(htmlSrc),
 )
 check(
+  '面板直切先抓住真实触发者，首选不可见才退回旧面板入口',
+  /function canRestoreFocus\(node\)[\s\S]{0,700}getClientRects\(\)\.length[\s\S]{0,220}visibility !== 'hidden'/.test(appSrc) &&
+    /async function openCards\(\) \{[\s\S]{0,320}const trigger = document\.activeElement[\s\S]{0,340}closeProject\(\)[\s\S]{0,220}enterModal\(box, \$\('#cards-close'\), trigger\)/.test(appSrc) &&
+    /async function openProject\(name\) \{[\s\S]{0,520}const trigger = document\.activeElement[\s\S]{0,420}closeCards\(\)[\s\S]{0,480}enterModal\(box, \$\('#pp-close'\), trigger\)/.test(appSrc) &&
+    /async function openBoards\(tab\) \{[\s\S]{0,320}const trigger = document\.activeElement[\s\S]{0,340}closeProject\(\)[\s\S]{0,220}enterModal\(box, \$\('#boards-close'\), trigger\)/.test(appSrc),
+)
+check(
   '项目卡片与看板互斥：打开一个会收起另一个',
-  /async function openCards\(\) \{[\s\S]{0,320}closeBoards\(\)/.test(appSrc) &&
-    /async function openBoards\(tab\) \{[\s\S]{0,320}closeCards\(\)/.test(appSrc),
+  /async function openCards\(\) \{[\s\S]{0,520}closeBoards\(\)/.test(appSrc) &&
+    /async function openBoards\(tab\) \{[\s\S]{0,420}closeCards\(\)/.test(appSrc),
 )
 check(
   '不在当前页的深链：定位按钮说明原因，不假装能跳',

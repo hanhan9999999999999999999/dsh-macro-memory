@@ -1,3 +1,13 @@
+## 0.62.7 · 面板直切先认真正的触发者，焦点不再落回隐藏按钮（2026-12-12）
+
+0.62.7 只动星图浏览器侧 `app.js` 与 `tools/probe-nebula.mjs`，不改七层表、schema、召回打分或服务端写入。0.62.6 的焦点归还只覆盖「打开一个面板」；当用户从一个居中面板直接切到另一个时，`openCards` / `openProject` / `openBoards` 会先调用 `closeProject` / `closeCards` / `closeBoards`，旧面板的 `leaveModal` 已经把焦点送回自己的入口，新面板的 `enterModal` 这时才读 `document.activeElement`，记住的是旧入口而不是真实触发者。
+
+- **先抓触发者**：三个 open 函数在关闭别的面板之前保存 `const trigger = document.activeElement`，把 `trigger` 作为第三个参数传给 `enterModal(box, preferred, trigger)`；记录的是用户真正点的控件，不受关闭顺序影响。
+- **首选 / 退路**：`modalReturnFocus` 由单个元素改为 `{ preferred, fallback }`。`enterModal` 同时保存真实触发者与关闭旧面板后落到的入口；`leaveModal` 先试 `preferred`，不可用再试 `fallback`。
+- **只还给能用的元素**：新增 `canRestoreFocus(node)`，拒绝 `body` / `documentElement`、未连接、`disabled`、`hidden`、`[inert]`、`getClientRects().length === 0`、`visibility: hidden`、`display: none` 的节点。两个候选都不可用时不抢焦点，绝不硬聚焦隐藏按钮。
+- **判据**：`probe-nebula` 114→**115**（新增「面板直切先抓真实触发者，首选不可见才退回旧面板入口」）；`node --check app.js` 通过。另用真实 DOM 语义的模拟脚本做反向验证：同一「旧面板开着时点新入口」场景，旧代码返回 `oldTrigger`，新代码返回 `newTrigger`，`FOCUS_SIM_PASS`；脚本在备份目录 `focus-sim.mjs`。
+- **影响面与回滚**：只覆盖卡片、看板、画像三个居中面板；详情抽屉的焦点归还仍是旧路径，留待下一版。发版前备份在 `D:\备份\20261212-162015-nebula-focus-return-0.62.7\`，按 `MANIFEST.sha256` 覆盖同名文件即可还原。
+
 ## 0.62.6 · 星图面板不再被旧响应抢走，项目筛选与键盘焦点同步归位（2026-12-12）
 
 0.62.6 只动星图浏览器侧 `app.js`、`index.html`、`tools/probe-nebula.mjs` 与版本/文档锚点，不改七层表、schema、召回打分或服务端写入。问题集中在「异步结果晚到」与「面板之间没有礼让」：证据链、项目画像、项目卡片、看板、来源概览都可能在关闭或切换后重画；卡片与看板能同时打开叠住；居中面板打开时焦点留在画布，关闭也不回触发按钮；项目画像的「只看这个项目」改了筛选，左栏项目轨还亮旧行。
