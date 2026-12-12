@@ -3,6 +3,12 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.62.8 修复** · 详情抽屉关闭时把焦点还给打开它的人
+> **一、病：抽屉关了，焦点留在原地。** 0.62.7 补齐了卡片、看板、画像三个居中面板的焦点归还，但详情抽屉 `#detail` 是独立的 `aside`，`closeDetail()` 只移除 `show` 类并清空选中，没有记录打开者。键盘用户从画布按 Enter 打开详情、再按 Esc 或关闭后，焦点可能留在已隐藏的抽屉里，也可能掉回文档开头。
+> **二、处方：抽屉也记住入口，关闭时按可聚焦性归还。** `showDetail` 只在抽屉由关到开时记录 `document.activeElement`；详情里点邻居换内容不覆盖入口，避免记住一个马上会被重画的节点。`closeDetail` 关闭后调用统一的 `focusRestore`，只还给仍可见、可聚焦、未 `inert` 的元素；入口随卡片/看板/画像一起隐藏时不会硬聚焦隐藏节点。与 `openProject` 的衔接保留 fallback：项目标签先触发 `closeDetail`，再由 `enterModal` 接住可达的详情入口。
+> **三、判据。** `probe-nebula` 115→116（新增「详情抽屉关闭时焦点回到打开它的元素」）；`node --check app.js` 与 `node --check tools/probe-nebula.mjs` 通过；另用真实 DOM 语义模拟脚本覆盖三种分支：打开-关闭、详情内换邻居不覆盖入口、入口已隐藏不抢焦点，输出 `DETAIL_FOCUS_SIM_PASS`。tag 前全量 **153/153 通过，1 支按设计跳过**（`check-market`，55 条不进本次实测；断言账本合计 154 支 / 7,276 条，本次实跑 7,221 条）、墙钟 **273.6s**、exit 0。
+> **四、影响面与回滚。** 只改星图 Web 静态 `app.js`、`tools/probe-nebula.mjs` 与版本/文档锚点，不动七层表、schema、召回或服务端写入。发版前备份在 `D:\备份\20261212-164959-nebula-detail-focus-0.62.8\`，按 `MANIFEST.sha256` 覆盖同名文件即可还原。
+
 > **0.62.7 修复** · 面板直切时焦点先认真正的触发者，关闭后不再落回隐藏按钮
 > **一、病：记录焦点的时机晚了一步。** 0.62.6 的 `enterModal` 在打开新面板之后才读 `document.activeElement`；但 `openCards` / `openProject` / `openBoards` 会先关闭别的面板，`leaveModal` 已经把焦点送回旧面板入口，于是新面板记住的是旧入口。用户从一个面板直接切到另一个时，关掉新面板会把焦点还给上一个面板的按钮；若那个按钮随旧面板一起隐藏，还会落到不可见元素上。
 > **二、处方一：先抓触发者，再关别人。** 三个 open 函数在 `closeProject` / `closeCards` / `closeBoards` 之前保存 `const trigger = document.activeElement`，再把 `trigger` 传给 `enterModal(box, preferred, trigger)`。这样记录的是用户真正点的那个控件，不会被执行顺序污染。

@@ -1,7 +1,7 @@
 {
   "note": "断言数与耗时基线：counts=每支自检脚本的 PASS 条数，ms=上次实测耗时，budgetMs=超时就杀的上限（约 4×ms，最低 30s），实际耗时超过 ms 的 1.5 倍只提醒不判红。故意增减断言、或确认某支本来就该这么慢之后，跑 node tools/check-all.mjs --update-baselines 重记。",
   "generatedBy": "tools/check-all.mjs --update-baselines",
-  "version": "0.62.7",
+  "version": "0.62.8",
   "counts": {
     "tools/check-client-bundle.mjs": 16,
     "tools/check-market.mjs": 55,
@@ -98,7 +98,7 @@
     "tools/probe-monotone.mjs": 10,
     "tools/probe-mq.mjs": 9,
     "tools/probe-nebula-routes.mjs": 4,
-    "tools/probe-nebula.mjs": 115,
+    "tools/probe-nebula.mjs": 116,
     "tools/probe-negation.mjs": 17,
     "tools/probe-neighbor.mjs": 134,
     "tools/probe-offline-queue.mjs": 13,

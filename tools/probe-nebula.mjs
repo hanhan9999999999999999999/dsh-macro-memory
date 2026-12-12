@@ -444,6 +444,12 @@ check(
     /async function openBoards\(tab\) \{[\s\S]{0,320}const trigger = document\.activeElement[\s\S]{0,340}closeProject\(\)[\s\S]{0,220}enterModal\(box, \$\('#boards-close'\), trigger\)/.test(appSrc),
 )
 check(
+  '详情抽屉关闭时焦点回到打开它的元素',
+  /let detailReturnFocus = null/.test(appSrc) &&
+    /async function showDetail\(id, opts\) \{[\s\S]{0,420}detailReturnFocus = canRestoreFocus\(active\)/.test(appSrc) &&
+    /function closeDetail\(\) \{[\s\S]{0,620}if \(back\) focusRestore\(back\)/.test(appSrc),
+)
+check(
   '项目卡片与看板互斥：打开一个会收起另一个',
   /async function openCards\(\) \{[\s\S]{0,520}closeBoards\(\)/.test(appSrc) &&
     /async function openBoards\(tab\) \{[\s\S]{0,420}closeCards\(\)/.test(appSrc),

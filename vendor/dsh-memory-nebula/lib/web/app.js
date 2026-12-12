@@ -87,6 +87,8 @@
   // 居中面板不是画布的一部分：打开时把焦点送进去，关闭时还给触发它的那个人。
   // 不做焦点陷阱，但至少不能让键盘用户还停在背后的星图上。
   const modalReturnFocus = new WeakMap()
+  // 详情抽屉不是居中面板，但同样需要一个“打开它的人”：关闭后把键盘送回原处。
+  let detailReturnFocus = null
   // 只把焦点还给真正还能看见、还能聚焦的元素：面板互相切换时，首选触发者
   // 常常已经被上个面板一起藏起来了，这时必须退回旧面板的入口，而不是硬聚焦隐藏按钮。
   function canRestoreFocus(node) {
@@ -96,6 +98,15 @@
     if (typeof node.getClientRects !== 'function' || !node.getClientRects().length) return false
     const style = getComputedStyle(node)
     return style.visibility !== 'hidden' && style.display !== 'none'
+  }
+  function focusRestore(node) {
+    if (!canRestoreFocus(node)) return false
+    try {
+      node.focus({ preventScroll: true })
+    } catch {
+      node.focus()
+    }
+    return true
   }
   function enterModal(box, preferred, trigger) {
     if (!box) return
@@ -117,11 +128,7 @@
     modalReturnFocus.delete(box)
     const back = kept && (canRestoreFocus(kept.preferred) ? kept.preferred : canRestoreFocus(kept.fallback) ? kept.fallback : null)
     if (!back) return
-    try {
-      back.focus({ preventScroll: true })
-    } catch {
-      back.focus()
-    }
+    focusRestore(back)
   }
 
   const esc = (s) =>
@@ -3228,24 +3235,28 @@
 
   function closeDetail() {
     state.detailSeq += 1
-    $('#detail').classList.remove('show')
+    const box = $('#detail')
+    const back = detailReturnFocus
+    detailReturnFocus = null
+    if (box) box.classList.remove('show')
     document.body.classList.remove('has-detail')
     state.selected = null
     state.detail = null
     if (state.stage) state.stage.select(null)
     applyPadding()
     setFocusParam(null)
+    if (back) focusRestore(back)
   }
 
   async function showDetail(id, opts) {
-    const seq = ++state.detailSeq
-    if (!id) {
-      $('#detail').classList.remove('show')
-      document.body.classList.remove('has-detail')
-      applyPadding()
-      state.selected = null
-      return
+    if (!id) return closeDetail()
+    const detailBox = $('#detail')
+    // 只在抽屉从关到开时记入口；详情里点邻居是换内容，不能把入口改成马上会被重画的节点。
+    if (detailBox && !detailBox.classList.contains('show')) {
+      const active = document.activeElement
+      detailReturnFocus = canRestoreFocus(active) && !detailBox.contains(active) ? active : null
     }
+    const seq = ++state.detailSeq
     state.selected = id
     try {
       const d = await API.node(id)

@@ -1,3 +1,13 @@
+## 0.62.8 · 详情抽屉关闭后把焦点还给打开它的人（2026-12-12）
+
+0.62.8 只动星图浏览器侧 `app.js` 与 `tools/probe-nebula.mjs`，不改七层表、schema、召回打分或服务端写入。0.62.7 的焦点归还只覆盖卡片、看板、画像三个居中面板；详情抽屉 `#detail` 是独立的 `aside`，`closeDetail()` 只移除 `show` 类并清空选中，没有记录打开者。键盘用户从画布按 Enter 打开详情、再按 Esc 或关闭后，焦点可能留在已隐藏的抽屉里，也可能掉回文档开头。
+
+- **入口只记一次**：`showDetail(id, opts)` 在抽屉由关到开时保存 `document.activeElement` 到 `detailReturnFocus`；详情里点邻居换内容时抽屉已经开着，不覆盖入口，避免记住一个马上会被重画的节点。`showDetail(null)` 改为直接走 `closeDetail()`，关闭语义只留一条路径。
+- **归还前先验可用**：新增 `focusRestore(node)` 复用 `canRestoreFocus` 的判据（`isConnected`、`disabled`、`hidden`、`[inert]`、`getClientRects().length`、`visibility/display`），只还给仍可见、可聚焦的元素；`leaveModal` 也改用它，居中面板与抽屉不再各写一套 `focus({ preventScroll: true })`。
+- **隐藏入口不抢焦点**：`closeDetail()` 先把 `detailReturnFocus` 取走并清空，再关闭抽屉、清状态、摘 `focus` 参数，最后才尝试归还；入口已随卡片/看板/画像一起隐藏时，`focusRestore` 返回 `false`，不会硬聚焦隐藏节点。项目标签从详情打开画像时，`openProject` 仍先抓项目标签，`closeDetail` 把焦点还给详情入口，`enterModal` 再用可达的详情入口做 fallback。
+- **判据**：`probe-nebula` 115→**116**（新增「详情抽屉关闭时焦点回到打开它的元素」）；`node --check app.js` 与 `node --check tools/probe-nebula.mjs` 通过。另用真实 DOM 语义模拟脚本覆盖三种分支：打开-关闭、详情内换邻居不覆盖入口、入口已隐藏不抢焦点，输出 `DETAIL_FOCUS_SIM_PASS`；脚本在备份目录 `detail-focus-sim.mjs`。
+- **影响面与回滚**：只覆盖详情抽屉的焦点归还与 `focusRestore` 提取；三个居中面板只把原来的 `focus` 调用换成同一 helper，行为不变。发版前备份在 `D:\备份\20261212-164959-nebula-detail-focus-0.62.8\`，按 `MANIFEST.sha256` 覆盖同名文件即可还原。
+
 ## 0.62.7 · 面板直切先认真正的触发者，焦点不再落回隐藏按钮（2026-12-12）
 
 0.62.7 只动星图浏览器侧 `app.js` 与 `tools/probe-nebula.mjs`，不改七层表、schema、召回打分或服务端写入。0.62.6 的焦点归还只覆盖「打开一个面板」；当用户从一个居中面板直接切到另一个时，`openCards` / `openProject` / `openBoards` 会先调用 `closeProject` / `closeCards` / `closeBoards`，旧面板的 `leaveModal` 已经把焦点送回自己的入口，新面板的 `enterModal` 这时才读 `document.activeElement`，记住的是旧入口而不是真实触发者。

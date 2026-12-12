@@ -1,6 +1,6 @@
 {
   "name": "dsh-macro-memory",
-  "version": "0.62.7",
+  "version": "0.62.8",
   "private": false,
   "description": "DSH 与任意 MCP agent 共用的本地长期记忆系统：七层 SQLite 主库、按需召回、项目画像、星图与蓝图面板；9 个 memory_* 工具加一段最小常驻注入。",
   "type": "module",
