@@ -325,7 +325,11 @@ check(
     /setAttribute\('aria-activedescendant', active\.id\)/.test(appSrc) &&
     /r\.id = 'cmdk-opt-' \+ i/.test(appSrc) &&
     /input\.setAttribute\('aria-activedescendant', on\.id\)/.test(appSrc) &&
+    /let cmdkReturnFocus = null/.test(appSrc) &&
+    /const active = document\.activeElement[\s\S]{0,180}cmdkReturnFocus = active/.test(appSrc) &&
+    /const back = cmdkReturnFocus[\s\S]{0,260}back\.focus/.test(appSrc) &&
     /seq !== cmdkSeq/.test(appSrc) &&
+    /if \(seq !== state\.searchSeq \|\| q !== state\.query\) return/.test(appSrc) &&
     /ev\.key === 'Home'/.test(appSrc) &&
     /ev\.key === 'End'/.test(appSrc) &&
     /if \(!q\) \{\s+state\.hits = \[\]\s+state\.hitIndex = 0/.test(appSrc) &&
@@ -344,6 +348,9 @@ check(
     /keyboardRow\(text, goPosition/.test(appSrc) &&
     /keyboardRow\(src, goPosition/.test(appSrc) &&
     /keyboardRow\(row, openPeer/.test(appSrc) &&
+    /let lineSeq = 0/.test(appSrc) &&
+    /const seq = \+\+lineSeq[\s\S]{0,600}if \(seq !== lineSeq\) return/.test(appSrc) &&
+    /function closeLine\(\) \{[\s\S]{0,100}lineSeq \+= 1/.test(appSrc) &&
     /row\.classList\.add\('is-click'\)/.test(appSrc) &&
     /keyboardRow\(row, onClick, T\('打开看板项：'\)/.test(appSrc) &&
     /const act = el\('button', 'bd-act', T\('恢复'\)\)/.test(appSrc) &&

@@ -3,6 +3,14 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.62.5 修复** · 星图面板的焦点、搜索与主线不再被旧响应抢走
+> **一、病：三处「晚到的旧响应」。** 命令面板关闭时只把面板 `hidden`，焦点掉到 `body`，下一次 Tab 从文档开头重来；搜索请求还没回来时按 Esc 清空，旧响应仍会把命中浮层重新打开；主线从 A 切到 B 时，A 的慢响应可能后到，把 B 的内容盖掉。
+> **二、处方一：命令面板记住来路。** `openCmdk` 记录打开前的 `document.activeElement`（跳过 `body` 与面板内部元素），`closeCmdk` 在面板确实关闭后把焦点还回去；重复按快捷键只聚焦输入框，不重置已输入的内容。
+> **三、处方二：搜索同时校验序号与查询词。** 成功分支从只看 `seq !== state.searchSeq` 改成 `seq !== state.searchSeq || q !== state.query`，失败提示也加同样的查询词条件；序号挡「两次请求撞车」，查询词挡「请求回来前已经清空或改词」。
+> **四、处方三：主线请求编号。** 新增 `lineSeq`，`openLine` 在发请求前自增并保存 `seq`，成功与 catch 都先比对；`closeLine` 也自增，关掉面板即在途响应作废。快速从 A 切到 B 时，A 的旧内容不会再写回 `#lb-body`。
+> **五、判据。** `probe-nebula` 保持 **107** 条（在既有搜索/cmdk/主线 check 内补 `cmdkReturnFocus` 记录与恢复、`q !== state.query`、`lineSeq` 成功与失败双检查、`closeLine` 作废）；`node --check app.js` 与 `node --check probe-nebula.mjs` 通过；`doctor` ALL PASS（两棵实装树 **449 个文件字节一致**）；`skeleton --check` 同步。tag 前 `check-market` 在 `MACRO_AWAIT_PUBLISH=1` 下按设计 SKIP 1 条，补市场索引后全量为 **154/154、7,267 条、exit 0**。
+> **六、影响面与回滚。** 只改星图 Web 静态文件 `app.js`、`tools/probe-nebula.mjs` 与版本/文档锚点，不动七层表、schema、召回打分或服务端写入；运行中的面板刷新即用新静态文件，不需要重启宿主。同步前备份在 `D:\备份\20261212-145032-nebula-focus-race\`，`RESTORE.md` 列了两棵实装树各自的原路径与备份路径，按表复制回去即可还原。
+
 > **0.62.4 修复** · 星图看板、命令面板与搜索框补上键盘和读屏语义
 > **一、病：看板里有些行只能点。** 来源 / 真源 / 体检 / 项目卡 / 画像 / 主线时间轴的可点行是 `div` + `onclick`，Tab 聚焦不到、Enter/Space 不响应；屏蔽列表的「恢复」是 `span`，读屏只听到一行文字，不知道它能按。
 > **二、处方一：可点行统一走 `keyboardRow`。** `boardRow` 只给有 `onClick` 的行加 `is-click`、`role=button`、`tabIndex=0`、Enter/Space 与可读标签；「恢复」改成真正的 `<button type=button>`，带 `aria-label` 与重入保护；CSS 只让可点行显示手指光标，并补 `:focus-visible` 焦点环。

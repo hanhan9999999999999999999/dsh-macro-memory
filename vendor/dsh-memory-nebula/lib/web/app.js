@@ -2312,6 +2312,9 @@
   let cmdkIndex = 0
   let cmdkTimer = 0
   let cmdkSeq = 0
+  // 命令面板不是模态：关掉时焦点得回到打开它的控件。否则 hidden 一盖，
+  // 焦点掉到 body，下一次 Tab 从文档开头重来。
+  let cmdkReturnFocus = null
 
   function closeCmdk() {
     const box = $('#cmdk')
@@ -2321,12 +2324,25 @@
       input.setAttribute('aria-expanded', 'false')
       input.removeAttribute('aria-activedescendant')
     }
+    const back = cmdkReturnFocus
+    cmdkReturnFocus = null
+    if (back && back.isConnected && back !== document.body && typeof back.focus === 'function') {
+      try {
+        back.focus({ preventScroll: true })
+      } catch {}
+    }
   }
 
   function openCmdk() {
     const box = $('#cmdk')
     const input = $('#cmdk-input')
     if (!box || !input) return
+    if (!box.hidden) {
+      input.focus()
+      return
+    }
+    const active = document.activeElement
+    cmdkReturnFocus = active && active !== document.body && !box.contains(active) && typeof active.focus === 'function' ? active : null
     retireOnboard()
     box.hidden = false
     input.value = ''
@@ -2414,7 +2430,10 @@
 
   /* ── 主线（一条记忆的时间上下文） ──────────────────────────────── */
 
+  let lineSeq = 0
+
   function closeLine() {
+    lineSeq += 1
     const box = $('#linebar')
     if (box) box.hidden = true
   }
@@ -2427,6 +2446,8 @@
       toast(T('先选一条记忆，再看它的主线'))
       return
     }
+    // 从 A 切到 B 时，A 的旧响应不能盖回 B 的主线；关掉面板也让在途请求作废。
+    const seq = ++lineSeq
     retireOnboard()
     box.hidden = false
     const title = $('#lb-title')
@@ -2437,10 +2458,12 @@
     try {
       d = await API.node(target)
     } catch (err) {
+      if (seq !== lineSeq) return
       body.innerHTML = ''
       body.appendChild(el('div', 'bd-dim', T('读取失败：') + ((err && err.message) || err)))
       return
     }
+    if (seq !== lineSeq) return
     const node = d.node || d
     const peers = (node.peers && node.peers.items) || []
     if (title) title.textContent = T('主线 · ') + (node.title || node.label || '').slice(0, 26) + ' · ' + peers.length + T(' 条')
@@ -2558,7 +2581,9 @@
     state.searchSeq = seq
     try {
       const res = await API.recall(q, { limit: 12 })
-      if (seq !== state.searchSeq) return
+      // 序号挡住「两次请求撞车」，查询词挡住「请求回来前已经清空或改词」：
+      // 少了后一半，按 Esc 清空后旧响应还会把命中面板重新打开。
+      if (seq !== state.searchSeq || q !== state.query) return
       state.hits = res.hits || []
       renderHits(res)
       if (state.hits.length) {
@@ -2566,7 +2591,7 @@
         state.stage.highlight(state.hits[0].id, true)
       }
     } catch (err) {
-      if (seq === state.searchSeq) toast(T('检索失败：') + err.message)
+      if (seq === state.searchSeq && q === state.query) toast(T('检索失败：') + err.message)
     }
   }
 

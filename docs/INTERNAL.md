@@ -1,3 +1,13 @@
+## 0.62.5 · 星图面板的焦点、搜索与主线不再被旧响应抢走（2026-12-12）
+
+0.62.5 只动星图浏览器侧 `app.js`、`tools/probe-nebula.mjs` 与版本/文档锚点，不改七层表、schema、召回打分或服务端写入。三处问题都属于「异步结果晚到」：命令面板关闭后焦点没有归位；搜索清空后旧请求仍会重开命中浮层；主线从 A 切到 B 时，A 的慢响应可能覆盖 B。它们不会写坏数据，但会让键盘用户和读屏用户看到错的面板状态。
+
+- **命令面板焦点**：新增 `cmdkReturnFocus`。`openCmdk()` 在面板已开时只聚焦输入框；首次打开时记录 `document.activeElement`，但跳过 `body`、面板内部元素和没有 `focus()` 的节点。`closeCmdk()` 在隐藏面板、同步 `aria-expanded` 之后，若记录节点仍 `isConnected` 就 `focus({preventScroll:true})`，并清空记录。这样关闭后 Tab 从原按钮继续，不会回到文档开头。
+- **搜索竞态**：`runSearch()` 成功分支改为 `if (seq !== state.searchSeq || q !== state.query) return`，catch 也要求 `seq === state.searchSeq && q === state.query` 才提示。`clearSearch()` 不需要额外自增序号，查询词不匹配已经能让在途响应作废；用户改词后旧响应同样不会渲染。
+- **主线竞态**：新增模块级 `let lineSeq = 0`。`openLine(id)` 在目标校验之后 `const seq = ++lineSeq`，`await API.node(target)` 成功与 catch 各检查一次；`closeLine()` 自增 `lineSeq`，关掉面板即让在途请求作废。与 0.62.2 的 `state.detailSeq` 同构，但主线面板没有共享 state，所以用局部序号。
+- **判据**：`probe-nebula` 保持 **107** 条，在既有「搜索与命令面板…」check 内补 `let cmdkReturnFocus = null`、`const active = document.activeElement` → `cmdkReturnFocus = active`、`const back = cmdkReturnFocus` → `back.focus`、`q !== state.query`；在「来源 / 体检 / 项目卡 / 画像 / 主线 / 看板行…」check 内补 `let lineSeq = 0`、`const seq = ++lineSeq` → `if (seq !== lineSeq) return`、`closeLine` 自增。`node --check` 两份文件通过。`doctor` 两处实装树 **449 个文件字节一致**；`skeleton --check` 同步；补市场索引后全量 **154/154、7,267 条、exit 0**。
+- **回滚**：同步前备份在 `D:\备份\20261212-145032-nebula-focus-race\`，只含两棵实装树会被覆盖的 5 个旧文件，`RESTORE.md` 写明原路径、备份路径与还原步骤；源码侧回退本次提交即可。运行中的 DSH 面板刷新即用新静态文件，不需要重启宿主。
+
 ## 0.62.4 · 星图看板与命令面板补齐键盘和读屏语义（2026-12-12）
 
 0.62.4 只动星图 Web 静态文件、`tools/probe-nebula.mjs` 与版本锚点，不改七层表、schema、召回打分或服务端写入。三处问题：看板的可点行只有 `onclick`，Tab 进不去；屏蔽列表的「恢复」是 `span`，键盘按不到；命令面板的结果是普通 `div`，输入框没有 combobox/listbox 关系，读屏念不出「第几项、选中了哪项」。另外 `#q` 的 `aria-controls` 指向静态容器 `hits`，真正动态生成的 `listbox` 是 `hit-list`，关联指错了对象。
