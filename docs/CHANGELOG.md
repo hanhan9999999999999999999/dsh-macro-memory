@@ -3,6 +3,13 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.62.9 修复** · 详情抽屉关闭后不再留在 Tab 顺序与可访问性树里
+> **一、病：抽屉只是滑出屏幕，并没有真正关闭。** `#detail` 关闭态只有 `transform: translateX(calc(100% + 24px))`，DOM 仍在、`tabindex="0"` 仍在、里面的关闭按钮和正文也仍在。键盘用户从页面 Tab 过去会落进屏幕外的抽屉，读屏也会把「记忆详情」当成一直存在的区域念出来。
+> **二、处方：关闭态加 `inert` 与 `aria-hidden`，打开时恢复。** `index.html` 的 `#detail` 初始就带 `inert aria-hidden="true"`；`showDetail` 在内容渲染完、加 `show` 之前移除两者；`closeDetail` 在移除 `show` 后重新加上，再归还焦点。滑出动画保留，但关闭态不可聚焦、不进可访问性树。
+> **三、与既有焦点逻辑的衔接。** `canRestoreFocus` 原本就会拒绝 `closest('[inert]')` 的节点；抽屉一关，从详情里点开的项目卡就不会再把焦点还给抽屉内的旧按钮，而是退回画布入口。这条链路已复核。
+> **四、判据。** `probe-nebula` 116→117（新增「详情抽屉关闭时移出 Tab 顺序与可访问性树」）；`node --check app.js` 与 `node --check tools/probe-nebula.mjs` 通过。tag 前全量 **153/153 通过，1 支按设计跳过**（`check-market`，55 条不进本次实测；断言账本合计 154 支 / 7,277 条，本次实跑 7,222 条）、墙钟 **284.1s**、exit 0。
+> **五、影响面与回滚。** 只改星图 Web 静态 `app.js` / `index.html`、`tools/probe-nebula.mjs` 与版本/文档锚点，不动七层表、schema、召回或服务端写入。发版前备份在 `D:\备份\20261212-1732-nebula-detail-inert-0.62.9\`，按 `MANIFEST.sha256` 覆盖同名文件即可还原。
+
 > **0.62.8 修复** · 详情抽屉关闭时把焦点还给打开它的人
 > **一、病：抽屉关了，焦点留在原地。** 0.62.7 补齐了卡片、看板、画像三个居中面板的焦点归还，但详情抽屉 `#detail` 是独立的 `aside`，`closeDetail()` 只移除 `show` 类并清空选中，没有记录打开者。键盘用户从画布按 Enter 打开详情、再按 Esc 或关闭后，焦点可能留在已隐藏的抽屉里，也可能掉回文档开头。
 > **二、处方：抽屉也记住入口，关闭时按可聚焦性归还。** `showDetail` 只在抽屉由关到开时记录 `document.activeElement`；详情里点邻居换内容不覆盖入口，避免记住一个马上会被重画的节点。`closeDetail` 关闭后调用统一的 `focusRestore`，只还给仍可见、可聚焦、未 `inert` 的元素；入口随卡片/看板/画像一起隐藏时不会硬聚焦隐藏节点。与 `openProject` 的衔接保留 fallback：项目标签先触发 `closeDetail`，再由 `enterModal` 接住可达的详情入口。

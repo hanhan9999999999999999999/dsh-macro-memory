@@ -3238,7 +3238,11 @@
     const box = $('#detail')
     const back = detailReturnFocus
     detailReturnFocus = null
-    if (box) box.classList.remove('show')
+    if (box) {
+      box.classList.remove('show')
+      box.inert = true
+      box.setAttribute('aria-hidden', 'true')
+    }
     document.body.classList.remove('has-detail')
     state.selected = null
     state.detail = null
@@ -3264,7 +3268,11 @@
       if (seq !== state.detailSeq) return
       state.detail = d
       renderDetail(d)
-      $('#detail').classList.add('show')
+      if (detailBox) {
+        detailBox.inert = false
+        detailBox.removeAttribute('aria-hidden')
+        detailBox.classList.add('show')
+      }
       document.body.classList.add('has-detail')
       applyPadding()
       setFocusParam(id)

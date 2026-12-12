@@ -1,3 +1,14 @@
+## 0.62.9 · 详情抽屉关闭后退出 Tab 顺序与可访问性树（2026-12-12）
+
+0.62.9 只动星图浏览器侧 `app.js` / `index.html` 与 `tools/probe-nebula.mjs`，不改七层表、schema、召回打分或服务端写入。0.62.8 解决了关闭详情后焦点往哪里还，但关闭态本身只是被 `transform: translateX(calc(100% + 24px))` 移出屏幕：`#detail` 及其中的关闭按钮、正文仍留在 DOM 的可聚焦序列里，读屏也仍会把它当成一个存在的 region。根因是「视觉关闭」与「语义关闭」没有同一条边界。
+
+- **初始就关严**：`index.html` 的 `<aside id="detail" ...>` 直接带 `inert aria-hidden="true"`，页面首次加载、深链尚未打开详情时，键盘和读屏都进不去。
+- **打开时恢复**：`showDetail` 在 `renderDetail(d)` 之后、`classList.add('show')` 之前执行 `detailBox.inert = false` 并 `removeAttribute('aria-hidden')`；动画照旧，但从这一刻起内容可聚焦、可朗读。
+- **关闭时重新关严**：`closeDetail` 在 `classList.remove('show')` 之后设置 `box.inert = true` 与 `aria-hidden="true"`，再走 0.62.8 的 `focusRestore(back)`。焦点归还目标本来就在抽屉外，不受 inert 影响。
+- **与项目卡的衔接**：`canRestoreFocus` 早已拒绝 `closest('[inert]')`；详情内点项目标签打开画像时，`openProject` 先抓到的标签随抽屉关闭进入 inert，`enterModal` 自动退回画布入口，不会把焦点记到一个不可聚焦的旧按钮上。
+- **判据**：`probe-nebula` 116→**117**（新增「详情抽屉关闭时移出 Tab 顺序与可访问性树」）；`node --check app.js` 与 `node --check tools/probe-nebula.mjs` 通过。
+- **影响面与回滚**：只覆盖详情抽屉的关闭态语义与打开态恢复；滑出动画、焦点归还、项目卡 fallback 都保留。发版前备份在 `D:\备份\20261212-1732-nebula-detail-inert-0.62.9\`，按 `MANIFEST.sha256` 覆盖同名文件即可还原。
+
 ## 0.62.8 · 详情抽屉关闭后把焦点还给打开它的人（2026-12-12）
 
 0.62.8 只动星图浏览器侧 `app.js` 与 `tools/probe-nebula.mjs`，不改七层表、schema、召回打分或服务端写入。0.62.7 的焦点归还只覆盖卡片、看板、画像三个居中面板；详情抽屉 `#detail` 是独立的 `aside`，`closeDetail()` 只移除 `show` 类并清空选中，没有记录打开者。键盘用户从画布按 Enter 打开详情、再按 Esc 或关闭后，焦点可能留在已隐藏的抽屉里，也可能掉回文档开头。

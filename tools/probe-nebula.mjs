@@ -450,6 +450,12 @@ check(
     /function closeDetail\(\) \{[\s\S]{0,620}if \(back\) focusRestore\(back\)/.test(appSrc),
 )
 check(
+  '详情抽屉关闭时移出 Tab 顺序与可访问性树',
+  /<aside id="detail"[^>]*\binert\b[^>]*aria-hidden="true"/.test(htmlSrc) &&
+    /async function showDetail\(id, opts\) \{[\s\S]{0,900}detailBox\.inert = false[\s\S]{0,160}removeAttribute\('aria-hidden'\)/.test(appSrc) &&
+    /function closeDetail\(\) \{[\s\S]{0,420}box\.inert = true[\s\S]{0,160}setAttribute\('aria-hidden', 'true'\)/.test(appSrc),
+)
+check(
   '项目卡片与看板互斥：打开一个会收起另一个',
   /async function openCards\(\) \{[\s\S]{0,520}closeBoards\(\)/.test(appSrc) &&
     /async function openBoards\(tab\) \{[\s\S]{0,420}closeCards\(\)/.test(appSrc),
