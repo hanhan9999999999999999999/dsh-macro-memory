@@ -386,6 +386,62 @@ check(
     /state\.detailSeq \+= 1/.test(appSrc),
 )
 check(
+  '路径与项目画像也有竞态保护：旧响应不覆盖新面板',
+  /let pathSeq = 0/.test(appSrc) &&
+    /function closePath\(\) \{[\s\S]{0,120}pathSeq \+= 1/.test(appSrc) &&
+    /async function showPath\(from, to\) \{[\s\S]{0,260}const seq = \+\+pathSeq/.test(appSrc) &&
+    /res = await API\.path\(from, to\)[\s\S]{0,260}if \(seq !== pathSeq\) return/.test(appSrc) &&
+    /let projectSeq = 0/.test(appSrc) &&
+    /function closeProject\(\) \{[\s\S]{0,120}projectSeq \+= 1/.test(appSrc) &&
+    /async function openProject\(name\) \{[\s\S]{0,360}const seq = \+\+projectSeq/.test(appSrc) &&
+    /d = await API\.project\(project\)[\s\S]{0,260}if \(seq !== projectSeq\) return/.test(appSrc),
+)
+check(
+  '项目卡片也有竞态保护：关掉或重开后旧响应不落盘',
+  /let cardsSeq = 0/.test(appSrc) &&
+    /function closeCards\(\) \{[\s\S]{0,120}cardsSeq \+= 1/.test(appSrc) &&
+    /async function openCards\(\) \{[\s\S]{0,280}const seq = \+\+cardsSeq/.test(appSrc) &&
+    /ov = await API\.overview\(\)[\s\S]{0,260}if \(seq !== cardsSeq\) return/.test(appSrc),
+)
+check(
+  '看板请求有竞态保护：关掉或换页后旧数据不覆盖新面板',
+  /let boardsSeq = 0/.test(appSrc) &&
+    /function closeBoards\(\) \{[\s\S]{0,120}boardsSeq \+= 1/.test(appSrc) &&
+    /async function renderBoards\(\) \{[\s\S]{0,280}const seq = \+\+boardsSeq/.test(appSrc) &&
+    /ov = await API\.overview\(\)[\s\S]{0,280}if \(seq !== boardsSeq\) return/.test(appSrc) &&
+    /async function renderBoardMute\(body, seq\)[\s\S]{0,300}if \(seq !== boardsSeq\) return/.test(appSrc),
+)
+check(
+  '来源概览的并发刷新只让最后一次落盘',
+  /let sourcesSeq = 0/.test(appSrc) &&
+    /async function renderSources\(\) \{[\s\S]{0,180}const seq = \+\+sourcesSeq/.test(appSrc) &&
+    /ov = await API\.overview\(\)[\s\S]{0,220}if \(seq !== sourcesSeq\) return/.test(appSrc) &&
+    /const r = await API\.mutes\(\)[\s\S]{0,220}if \(seq !== sourcesSeq\) return/.test(appSrc),
+)
+check(
+  '项目画像的「只看这个项目」同步左栏项目轨高亮',
+  /const only = el\('button', 'pp-act', T\('只看这个项目'\)\)[\s\S]{0,520}state\.filter\.projects = new Set\(\[d\.project \|\| project\]\)[\s\S]{0,180}paintProjectRailActive\(\)/.test(appSrc),
+)
+check(
+  '项目卡片/看板/画像打开时焦点进面板，关闭后还给触发者',
+  /const modalReturnFocus = new WeakMap\(\)/.test(appSrc) &&
+    /function enterModal\(box, preferred\)[\s\S]{0,420}modalReturnFocus\.set\(box, active\)/.test(appSrc) &&
+    /function leaveModal\(box\)[\s\S]{0,420}back\.focus/.test(appSrc) &&
+    /function closeCards\(\) \{[\s\S]{0,180}leaveModal\(box\)/.test(appSrc) &&
+    /function closeBoards\(\) \{[\s\S]{0,180}leaveModal\(box\)/.test(appSrc) &&
+    /function closeProject\(\) \{[\s\S]{0,240}leaveModal\(box\)/.test(appSrc) &&
+    /enterModal\(box, \$\('#cards-close'\)\)/.test(appSrc) &&
+    /enterModal\(box, \$\('#boards-close'\)\)/.test(appSrc) &&
+    /enterModal\(box, \$\('#pp-close'\)\)/.test(appSrc) &&
+    /id="cards" hidden role="dialog" aria-modal="true"/.test(htmlSrc) &&
+    /id="boards" hidden role="dialog" aria-modal="true"/.test(htmlSrc),
+)
+check(
+  '项目卡片与看板互斥：打开一个会收起另一个',
+  /async function openCards\(\) \{[\s\S]{0,320}closeBoards\(\)/.test(appSrc) &&
+    /async function openBoards\(tab\) \{[\s\S]{0,320}closeCards\(\)/.test(appSrc),
+)
+check(
   '不在当前页的深链：定位按钮说明原因，不假装能跳',
   /const onPage = !state\.nodeById \|\| state\.nodeById\.has\(n\.id\)/.test(appSrc) &&
     /focus\.setAttribute\('aria-disabled', onPage \? 'false' : 'true'\)/.test(appSrc) &&

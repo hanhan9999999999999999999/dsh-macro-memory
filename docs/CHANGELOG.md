@@ -3,6 +3,14 @@
 > 这里是每一版的里程碑原文：改了什么、读数多少、判据为什么这么画。
 > 产品页（README.md）只留「现在能做什么」，历史全在这一页。
 
+> **0.62.6 修复** · 星图面板不再被旧响应抢走，项目筛选与键盘焦点同步归位
+> **一、病：五类晚到的旧响应。** 证据链、项目画像、项目卡片、看板、来源概览在关闭或切换后，旧请求回来仍会重画；项目卡片与看板还能同时打开，叠成两层；打开这些居中面板时焦点留在画布上，关闭也不回到触发按钮；项目画像的「只看这个项目」改了筛选，左栏项目轨却还亮着旧行。
+> **二、处方一：每个面板一条请求序号。** `pathSeq` / `projectSeq` / `cardsSeq` / `boardsSeq` / `sourcesSeq` 在打开时自增并保存 `seq`，关闭时也自增；所有 `await` 与 `catch` 落盘前先比对，旧响应直接丢弃。看板里的屏蔽列表共用 `boardsSeq`，换页或关面板后不会把旧列表写回新面板。
+> **三、处方二：卡片与看板互斥，焦点有来有回。** `openCards` 先 `closeBoards`，`openBoards` 先 `closeCards`；`enterModal` 记住打开前的焦点并把焦点送进关闭按钮，`leaveModal` 在面板真的关闭后送回原处；卡片与看板补 `aria-modal="true"`。
+> **四、处方三：项目画像的筛选同步左栏。** 「只看这个项目」在改 `state.filter.projects` 后调用 `paintProjectRailActive()`，项目轨的 `on` / `aria-pressed` 与筛选状态不再分叉。
+> **五、判据。** `probe-nebula` 107→114 条；`node --check app.js` 与 `node --check tools/probe-nebula.mjs` 通过；`doctor` **ALL PASS**。tag 前全量 **153/153 通过、1 支按设计跳过**（`check-market`，55 条不进本次实测；断言账本合计 **154 支 / 7,274 条**）、exit 0，墙钟 222.1s；补市场索引后复跑 `check-market`。
+> **六、影响面与回滚。** 只改星图 Web 静态文件 `app.js` / `index.html`、`tools/probe-nebula.mjs` 与版本/文档锚点，不动七层表、schema、召回打分或服务端写入。发版前备份在 `D:\备份\20261212-153637-nebula-panel-race\`，按 `MANIFEST.txt` 覆盖同名文件即可还原。
+
 > **0.62.5 修复** · 星图面板的焦点、搜索与主线不再被旧响应抢走
 > **一、病：三处「晚到的旧响应」。** 命令面板关闭时只把面板 `hidden`，焦点掉到 `body`，下一次 Tab 从文档开头重来；搜索请求还没回来时按 Esc 清空，旧响应仍会把命中浮层重新打开；主线从 A 切到 B 时，A 的慢响应可能后到，把 B 的内容盖掉。
 > **二、处方一：命令面板记住来路。** `openCmdk` 记录打开前的 `document.activeElement`（跳过 `body` 与面板内部元素），`closeCmdk` 在面板确实关闭后把焦点还回去；重复按快捷键只聚焦输入框，不重置已输入的内容。

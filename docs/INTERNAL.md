@@ -1,3 +1,14 @@
+## 0.62.6 · 星图面板不再被旧响应抢走，项目筛选与键盘焦点同步归位（2026-12-12）
+
+0.62.6 只动星图浏览器侧 `app.js`、`index.html`、`tools/probe-nebula.mjs` 与版本/文档锚点，不改七层表、schema、召回打分或服务端写入。问题集中在「异步结果晚到」与「面板之间没有礼让」：证据链、项目画像、项目卡片、看板、来源概览都可能在关闭或切换后重画；卡片与看板能同时打开叠住；居中面板打开时焦点留在画布，关闭也不回触发按钮；项目画像的「只看这个项目」改了筛选，左栏项目轨还亮旧行。
+
+- **五条请求序号**：`showPath` / `openProject` / `openCards` / `renderBoards` / `renderSources` 各自保存 `seq`，`closePath` / `closeProject` / `closeCards` / `closeBoards` 在关闭时先自增；所有 `await` 成功与 `catch` 落盘前都比对序号。关掉再重开时，在途旧响应必然落后。看板的屏蔽列表共用 `boardsSeq`，`renderBoardMute(body, seq)` 不再把旧列表写回新面板。
+- **卡片与看板互斥**：`openCards()` 先 `closeBoards()`，`openBoards(tab)` 先 `closeCards()`；两者都居中、z-index 42/44，同开会叠住，关一个会露出另一个。
+- **焦点有来有回**：新增 `modalReturnFocus`、`enterModal(box, preferred)`、`leaveModal(box)`。打开卡片、看板、项目画像时记住 `document.activeElement`（跳过 `body` 与面板内部元素）并把焦点送进关闭按钮；面板真正关闭后，若原节点仍 `isConnected` 就还回去。`closeCards` / `closeBoards` / `closeProject` 对已隐藏的面板直接返回，避免打开另一个面板时抢焦点；卡片与看板补 `aria-modal="true"`。
+- **项目轨同步**：项目画像的「只看这个项目」改 `state.filter.projects` 后调用 `paintProjectRailActive()`，左栏项目轨的 `on` 与 `aria-pressed` 不再和筛选状态分叉。
+- **判据**：`probe-nebula` 107→**114**（路径/画像竞态、卡片竞态、看板竞态、卡片与看板互斥、来源概览并发刷新、焦点进入与返回、项目轨同步）；`node --check app.js` 与 `node --check tools/probe-nebula.mjs` 通过；`vendor/VENDOR.json` 重算为 67 文件 / 1,508,495 B / `81c7e98e4366d9b3`；README 与 EVAL-CLAIMS 的当前规模改为 **154 支 / 7,274 条**（历史版本的 7,267 不动）；`doctor` **ALL PASS**。tag 前全量 **153/153 通过、1 支按设计跳过**（`check-market`，55 条不进本次实测；断言账本合计 **154 支 / 7,274 条**）、exit 0，墙钟 222.1s；补市场索引后复跑 `check-market`。
+- **回滚**：发版前源码备份在 `D:\备份\20261212-153637-nebula-panel-race\`，实装树同步前备份在 `D:\备份\20261212-153708-nebula-panel-race-installed\`，vendor 账本旧版在 `D:\备份\20261212-153740-vendor-manifest\`；按各自 `MANIFEST.txt` 覆盖同名文件即可还原。运行中的 DSH 面板刷新即用新静态文件，不需要重启宿主。
+
 ## 0.62.5 · 星图面板的焦点、搜索与主线不再被旧响应抢走（2026-12-12）
 
 0.62.5 只动星图浏览器侧 `app.js`、`tools/probe-nebula.mjs` 与版本/文档锚点，不改七层表、schema、召回打分或服务端写入。三处问题都属于「异步结果晚到」：命令面板关闭后焦点没有归位；搜索清空后旧请求仍会重开命中浮层；主线从 A 切到 B 时，A 的慢响应可能覆盖 B。它们不会写坏数据，但会让键盘用户和读屏用户看到错的面板状态。

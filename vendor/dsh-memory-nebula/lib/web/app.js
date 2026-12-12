@@ -84,6 +84,35 @@
     if (text !== undefined) d.textContent = text
     return d
   }
+  // 居中面板不是画布的一部分：打开时把焦点送进去，关闭时还给触发它的那个人。
+  // 不做焦点陷阱，但至少不能让键盘用户还停在背后的星图上。
+  const modalReturnFocus = new WeakMap()
+  function enterModal(box, preferred) {
+    if (!box) return
+    const active = document.activeElement
+    if (active && active !== document.body && !box.contains(active) && typeof active.focus === 'function') {
+      modalReturnFocus.set(box, active)
+    }
+    const target = preferred || box.querySelector('[data-autofocus]') || box.querySelector('button:not([disabled])')
+    if (!target || typeof target.focus !== 'function') return
+    try {
+      target.focus({ preventScroll: true })
+    } catch {
+      target.focus()
+    }
+  }
+  function leaveModal(box) {
+    if (!box) return
+    const back = modalReturnFocus.get(box)
+    modalReturnFocus.delete(box)
+    if (!back || !back.isConnected || back === document.body || typeof back.focus !== 'function') return
+    try {
+      back.focus({ preventScroll: true })
+    } catch {
+      back.focus()
+    }
+  }
+
   const esc = (s) =>
     String(s ?? '')
       .replace(/&/g, '&amp;')
@@ -941,18 +970,24 @@
     return hygieneLoading
   }
 
+  let sourcesSeq = 0
+
   async function renderSources() {
     const list = $('#src-list')
     if (!list) return
+    // 图重建和恢复关联都会刷新这里，只让最后一次请求落盘。
+    const seq = ++sourcesSeq
     let ov
     try {
       ov = await API.overview()
     } catch (err) {
+      if (seq !== sourcesSeq) return
       softWarn('overview', err)
       list.innerHTML = ''
       list.appendChild(el('div', 'dim', T('来源读不到：') + ((err && err.message) || err)))
       return
     }
+    if (seq !== sourcesSeq) return
     list.innerHTML = ''
     state.hygiene = ov.hygiene || null
     // 体检没随概览回来时，自己再去取一次（大库上它要算十几秒）
@@ -1026,11 +1061,14 @@
     let muteOk = true
     try {
       const r = await API.mutes()
+      if (seq !== sourcesSeq) return
       mutes = r.mutes || []
     } catch {
+      if (seq !== sourcesSeq) return
       // 走到这里说明后台是旧版宿主（没有 /mutes），先不显示这一行，免得点了报错
       muteOk = false
     }
+    if (seq !== sourcesSeq) return
     if (muteOk) {
       const mRow = el('div', 'src src-click')
       mRow.appendChild(el('span', null, T('已屏蔽关联')))
@@ -1195,9 +1233,14 @@
     orphan: T('孤立'),
   }
 
+  let cardsSeq = 0
+
   function closeCards() {
+    cardsSeq += 1
     const box = $('#cards')
-    if (box) box.hidden = true
+    if (!box || box.hidden) return
+    box.hidden = true
+    leaveModal(box)
   }
 
   // 只看一个工作区：直接点掉别的工作区 chip，复用原来的筛选逻辑
@@ -1218,19 +1261,25 @@
     const box = $('#cards')
     const grid = $('#cards-grid')
     if (!box || !grid) return
+    // 关掉或重开卡片后，旧 overview 的响应不能写进新网格。
+    const seq = ++cardsSeq
     retireOnboard()
     closeProject()
+    closeBoards()
     box.hidden = false
+    enterModal(box, $('#cards-close'))
     grid.innerHTML = ''
     grid.appendChild(el('div', 'pc-empty', T('正在汇总…')))
     let ov
     try {
       ov = await API.overview()
     } catch (err) {
+      if (seq !== cardsSeq) return
       grid.innerHTML = ''
       grid.appendChild(el('div', 'pc-empty', T('读取失败：') + ((err && err.message) || err)))
       return
     }
+    if (seq !== cardsSeq) return
     const cards = (ov.cards && ov.cards.cards) || []
     const sub = $('#cards-sub')
     if (sub) {
@@ -1316,9 +1365,15 @@
   // ---------------- 项目画像（从星图里点项目名打开） ----------------
   // 和“项目卡片”不同：卡片按工作区汇总，这里按项目名把 active 记忆收成
   // 定位/最近/已实现/版本线/待办/体检六段。每条都能点回原来的星。
+  let projectSeq = 0
+
   function closeProject() {
+    projectSeq += 1
     const box = $('#project-profile')
-    if (box) box.hidden = true
+    if (box && !box.hidden) {
+      box.hidden = true
+      leaveModal(box)
+    }
     for (const c of document.querySelectorAll('#filters [data-project]')) c.classList.remove('on')
   }
 
@@ -1414,11 +1469,14 @@
     if (!box || !body) return
     const project = String(name || '').trim()
     if (!project) return
+    // 换项目或关面板后，旧画像的响应不能再盖回新面板。
+    const seq = ++projectSeq
     retireOnboard()
     closeCards()
     if (typeof closeBoards === 'function') closeBoards()
     if (typeof closeDetail === 'function') closeDetail()
     box.hidden = false
+    enterModal(box, $('#pp-close'))
     title.textContent = project
     sub.textContent = T('从 active 记忆现算 · 不写库')
     body.innerHTML = ''
@@ -1431,10 +1489,12 @@
     try {
       d = await API.project(project)
     } catch (err) {
+      if (seq !== projectSeq) return
       body.innerHTML = ''
       body.appendChild(el('div', 'pp-empty', T('读取失败：') + ((err && err.message) || err)))
       return
     }
+    if (seq !== projectSeq) return
     if (!d) {
       body.innerHTML = ''
       body.appendChild(el('div', 'pp-empty', T('这份离线快照没有项目画像接口；接上引擎后再点一次。')))
@@ -1460,6 +1520,7 @@
     only.title = T('把星图筛成只有这个项目的记忆；左栏「重置筛选」恢复全视图')
     only.onclick = () => {
       state.filter.projects = new Set([d.project || project])
+      paintProjectRailActive()
       applyFilter()
       toast(T('只看「') + (d.project || project) + T('」· ') + visibleCount() + T(' 条'))
     }
@@ -1876,10 +1937,14 @@
   /* ── 看板（来源 / 真源 / 体检 / 屏蔽） ───────────────────────────── */
 
   let boardTab = 'src'
+  let boardsSeq = 0
 
   function closeBoards() {
+    boardsSeq += 1
     const box = $('#boards')
-    if (box) box.hidden = true
+    if (!box || box.hidden) return
+    box.hidden = true
+    leaveModal(box)
   }
 
   async function openBoards(tab) {
@@ -1887,7 +1952,9 @@
     if (!box) return
     retireOnboard()
     closeProject()
+    closeCards()
     box.hidden = false
+    enterModal(box, $('#boards-close'))
     boardTab = tab || boardTab
     for (const b of document.querySelectorAll('#board-tabs .btab')) b.classList.toggle('on', b.dataset.tab === boardTab)
     await renderBoards()
@@ -1896,18 +1963,22 @@
   async function renderBoards() {
     const body = $('#boards-body')
     if (!body) return
+    // 关掉或换页后，旧 overview / mutes 的响应不能覆盖新面板。
+    const seq = ++boardsSeq
     body.innerHTML = ''
     // 屏蔽页只读自己的列表：不必先等 overview（那一趟在数据大时挺慢）
-    if (boardTab === 'mute') return renderBoardMute(body)
+    if (boardTab === 'mute') return renderBoardMute(body, seq)
     body.appendChild(el('div', 'bd-dim', T('正在读…')))
     let ov
     try {
       ov = await API.overview()
     } catch (err) {
+      if (seq !== boardsSeq) return
       body.innerHTML = ''
       body.appendChild(el('div', 'bd-dim', T('读取失败：') + ((err && err.message) || err)))
       return
     }
+    if (seq !== boardsSeq) return
     state.over = ov
     // 体检没算完就不该卡住整个看板：先画别的，算好了再补
     hydrateHygiene(ov)
@@ -1915,7 +1986,7 @@
     if (boardTab === 'src') return renderBoardSources(body, ov)
     if (boardTab === 'truth') return renderBoardTruth(body, ov)
     if (boardTab === 'health') return renderBoardHealth(body, ov)
-    return renderBoardMute(body)
+    return renderBoardMute(body, seq)
   }
 
   function boardRow(body, label, dim, act, onClick) {
@@ -2004,18 +2075,21 @@
     }
   }
 
-  async function renderBoardMute(body) {
+  async function renderBoardMute(body, seq) {
     let list = []
     try {
       const r = await API.mutes()
+      if (seq !== boardsSeq) return
       list = (r && r.mutes) || []
     } catch (err) {
+      if (seq !== boardsSeq) return
       // 读不到 ≠ 没有屏蔽：别让人以为列表被清空了
       softWarn('mutes-board', err)
       body.appendChild(el('div', 'bd-sec', T('已屏蔽的关联')))
       body.appendChild(el('div', 'bd-dim', T('屏蔽列表读不到：') + ((err && err.message) || err)))
       return
     }
+    if (seq !== boardsSeq) return
     body.appendChild(el('div', 'bd-sec', T('已屏蔽的关联：') + list.length))
     if (!list.length) body.appendChild(el('div', 'bd-dim', T('没有屏蔽任何关联。')))
     // 光给 id 尾号没人认得出来：能从当前图上找到就显示记忆标题，找不到才退回尾号
@@ -2764,7 +2838,10 @@
   }
 
   // ---------------- 证据链（Shift + 点第二个节点） ----------------
+  let pathSeq = 0
+
   function closePath() {
+    pathSeq += 1
     const bar = $('#pathbar')
     if (!bar) return
     bar.hidden = true
@@ -2845,6 +2922,8 @@
   async function showPath(from, to) {
     if (!from || !to || from === to) return
     closePath()
+    // 换一对端点或关面板后，旧链的响应不许把证据链画回来。
+    const seq = ++pathSeq
     const bar = $('#pathbar')
     const body = $('#pb-body')
     bar.hidden = false
@@ -2854,9 +2933,11 @@
     try {
       res = await API.path(from, to)
     } catch (err) {
+      if (seq !== pathSeq) return
       softWarn('path', err)
       res = null
     }
+    if (seq !== pathSeq) return
     if (!res || !res.found) {
       const loc = findPathLocal(from, to, 6)
       if (loc) {
