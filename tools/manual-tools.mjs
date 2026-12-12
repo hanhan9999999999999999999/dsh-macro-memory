@@ -151,11 +151,6 @@ export const MANUAL_TOOLS = [
     why: '拿真实 memory.db 的临时副本对拍 legacy / compiler 体积；必须显式给 MEMORY_DB，真实库路径因人而异，不能进自动冒烟',
   },
   {
-    file: 'tools/probe-ledger-route.mjs',
-    smoke: true,
-    why: '账本路由探针（0.61.0）：临时 DSH_HOME/工作区造注入与成本账，断言路由注册、字段与上限；零真实库，毫秒级',
-  },
-  {
     file: 'tools/probe-reflect-message.mjs',
     smoke: true,
     why: '反思消息拼装探针（0.61.0）：中英切换、超长摘录截断、空轮/空提示词与 builder 标题；只读临时目录，毫秒级',

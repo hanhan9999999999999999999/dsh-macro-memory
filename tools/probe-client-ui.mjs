@@ -57,10 +57,55 @@ windowStub.__ModuleLoader__ = {
   },
 }
 
+const ledgerFixture = {
+  generatedAt: Date.UTC(2026, 11, 12, 2, 0),
+  inject: {
+    active: {
+      workspace: '/tmp/ledger-ws',
+      rounds: 2,
+      chars: 200,
+      body: '注入账明细：合计 200 字',
+      stats: {
+        rounds: 2,
+        injected: 2,
+        blocked: 0,
+        hitRate: 100,
+        chars: 200,
+        avgChars: 100,
+        byReason: [],
+        neighbor: { rounds: 3, injectedRounds: 2, chars: 90, withheld: 1 },
+        sessions: 1,
+        bodyCut: 1,
+      },
+    },
+  },
+  cost: {
+    body: '成本账明细：2 次 / 300 字符',
+    totals: { calls: 2, chars: 300, failed: 1 },
+    stats: {
+      calls: 2,
+      failed: 1,
+      successRate: 50,
+      chars: 300,
+      avgChars: 150,
+      avgMs: 21,
+      byTool: [
+        { name: 'memory_search', chars: 100, share: 33, failed: 0 },
+        { name: 'memory_admin', chars: 200, share: 67, failed: 1 },
+      ],
+    },
+  },
+  token: { low: 125, high: 500, chars: 500, note: '不是账单' },
+}
 const react = {
   createElement: (type, props, ...children) => ({ type, props, children }),
   Fragment: Symbol('Fragment'),
-  useState: (v) => [typeof v === 'function' ? v() : v, noop],
+  useState: (v) => {
+    if (v !== null && typeof v === 'object' && v.status === 'loading' && v.data === null) {
+      return [{ status: 'ready', data: ledgerFixture, error: null }, noop]
+    }
+    return [typeof v === 'function' ? v() : v, noop]
+  },
   useEffect: noop, useLayoutEffect: noop, useInsertionEffect: noop,
   useMemo: (f) => f(), useCallback: (f) => f, useRef: (v) => ({ current: v }),
   useSyncExternalStore: (sub, get) => get(),
@@ -216,10 +261,23 @@ const collectText = (node, out = []) => {
   }
   return out
 }
+const findNodes = (node, pred, out = []) => {
+  if (node === null || node === undefined) return out
+  if (Array.isArray(node)) {
+    for (const one of node) findNodes(one, pred, out)
+    return out
+  }
+  if (typeof node !== 'object') return out
+  if (pred(node)) out.push(node)
+  findNodes(node.children, pred, out)
+  return out
+}
+let panelTree = null
 let panelText = ''
 try {
   const props = { ...(typeof setReg?.inject === 'function' ? setReg.inject() : {}), scope: scopeStub }
-  panelText = collectText(setReg.component(props)).join(' | ')
+  panelTree = setReg.component(props)
+  panelText = collectText(panelTree).join(' | ')
 } catch (err) {
   panelText = `ERR:${err && err.message}`
 }
@@ -233,6 +291,40 @@ check(
   panelText.includes('每轮按名次分配') && panelText.includes('两倍基准') && panelText.includes('六成'),
   panelText.slice(0, 200)
 )
+for (const label of ['注入轮次', '命中率', '注入字数', '工具调用', '成功率', '流水字符']) {
+  check(`账本仪表盘渲染出「${label}」`, panelText.includes(label), panelText.startsWith('ERR:') ? panelText.slice(0, 120) : undefined)
+}
+check('账本仪表盘有注入/成本两张构成面板', panelText.includes('注入构成') && panelText.includes('成本构成'))
+check('账本仪表盘把工具名与字符数摊开', panelText.includes('memory_search') && panelText.includes('200 字'))
+check('账本仪表盘保留可折叠原始明细', panelText.includes('原始明细（注入账 · 成本账）'))
+check('账本仪表盘给邻域与截断留了脚注', panelText.includes('邻域 2/3 轮') && panelText.includes('截断 1'))
+
+// 0.6.76：窄容器下顶部图标导航要真的滚到分组，而不是对 overflow:visible 的
+// .mm_main 赋 scrollTop；图标模式还必须保留可读名称。
+const navButtons = panelTree === null ? [] : findNodes(panelTree, (node) => node?.props?.className === 'mm_nav_b')
+check(
+  '窄容器图标导航有可读名称',
+  navButtons.length > 0 && navButtons.every((node) => typeof node.props['aria-label'] === 'string' && node.props['aria-label'] !== ''),
+  navButtons.map((node) => node.props['aria-label'] ?? '(none)').join(' | ')
+)
+let navScroll = null
+if (panelTree !== null) {
+  const mainNode = findNodes(panelTree, (node) => node?.props?.className === 'mm_main')[0]
+  const ref = mainNode?.props?.ref
+  if (ref !== null && typeof ref === 'object') {
+    ref.current = {
+      scrollTop: 0,
+      querySelector: () => ({
+        offsetTop: 120,
+        scrollIntoView: (opts) => { navScroll = opts }
+      })
+    }
+  }
+  const buttons = findNodes(panelTree, (node) => node?.props?.className === 'mm_nav_b' && typeof node?.props?.onClick === 'function')
+  const target = buttons.find((node) => collectText(node).includes('星图邻域')) ?? buttons[1] ?? buttons[0]
+  if (target !== undefined) target.props.onClick()
+}
+check('窄容器导航点击会滚到分组', navScroll?.block === 'start', JSON.stringify(navScroll))
 
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURE(S)`)
 process.exit(failures === 0 ? 0 : 1)

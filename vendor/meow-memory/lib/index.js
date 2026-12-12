@@ -14829,6 +14829,10 @@ function reflectNeed(incident, turns) {
   if ((incident?.level ?? 0) === 1) return Math.min(INCIDENT_SOFT_NEED, cadence);
   return cadence;
 }
+// 只有事故或用户纠正才算「有东西可反思」；正常干活不按步数硬凑。
+function reflectAllowed(incident, cue) {
+  return (incident?.level ?? 0) > 0 || Number(cue) > 0;
+}
 // 事故文案走 labels，但用户改过 prompts 覆盖目录时缺键不许把整轮反思炸掉。
 function safeKeyed(key, fallback, params) {
   let text = fallback;
@@ -16423,6 +16427,8 @@ ${e.stack ?? ""}` : String(e)}
     if (decision === void 0 || decision.kind !== "enter" || signal.aborted) return decision;
     if (decision.messages.length === 0) return decision;
     if (agent.session.header.origin === "subagent") return decision;
+    // 反思/做梦本身就是记忆任务，再注入一份长期记忆只会重复占上下文。
+    if (isMemoryTaskTurn(sessionEventsOf(agent.session))) return decision;
     registerLiveAgent(agent);
     // 0.48.0：每次 pre-step 按当前 agent 现算一次，三条注入路径共用同一份 hidden。
     const injectionHidden = injectionHiddenOf(agent);
@@ -16660,6 +16666,8 @@ ${e.stack ?? ""}` : String(e)}
     // [macro-fusion 0.2.134] 事故比「干了几步」优先：记忆工具自己挂了、或这一轮以错误收场时，
     // 哪怕整轮只碰过 memory_*，也要当场反思——那正是最该被记住的一次。
     const INC = incidentOf({ ...turnInfo, cue: CUE }, endReason);
+    // 没有事故、也没有用户纠正，说明这轮没有需要反思的新东西；不再按步数硬凑。
+    if (!reflectAllowed(INC, CUE)) return;
     if (!sawToolCall && INC.level === 0) return;
     // [macro-fusion 0.2.133] 老写法是「最后一步是 memory_* 就整轮免反思」——而一轮活干完，
     // 收尾那步几乎总是 memory_remember / memory_update。等于「刚把记忆写进去的那一轮，
@@ -18294,6 +18302,7 @@ export {
   recencyWeight,
   recoverInterruptedDream,
   reflectNeed,
+  reflectAllowed,
   registerCreatedWorkspace,
   registerMemoryTools,
   relativeTime,

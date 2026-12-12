@@ -425,6 +425,45 @@ ok(rowDream.project === '探针项目', 'P35 dream 自动归一项目名')
 ok(rowDream.content === 'dream 自动修的正文不能动。' && Number(rowDream.updated_at) === NOW + 9, 'P35 dream 不改正文与 updated_at')
 ok(dreamOut.includes('项目名归一') && dreamOut.includes('已改 1 条'), 'P35 dream 回执附带项目修复结果')
 
+// P44 dream 只有近名候选、没有可改行时也要把项目名审计交给回执，不能静默。
+insert('fact', { id: '0mprojnear1', project: '梦审近名', content: 'dream 近名候选夹具一。', updatedAt: NOW + 10 })
+insert('fact', { id: '0mprojnear2', project: '梦审近名网站', content: 'dream 近名候选夹具二。', updatedAt: NOW + 10 })
+const nearDream = D.createDream({
+  flow: { call: async () => ({ text: '✅ 整理完成' }), applyLinks: async () => '' },
+  config: { projectRepair: 'on' },
+  meowDir: () => DIR,
+})
+const nearDreamOut = String(await nearDream.execute({}, exec))
+ok(
+  nearDreamOut.includes('项目名审计') && nearDreamOut.includes('梦审近名') && nearDreamOut.includes('梦审近名网站'),
+  'P44 dream 回执附带近名候选审计',
+  nearDreamOut,
+)
+const nearRows = db
+  .p("SELECT project FROM fact WHERE id IN ('0mprojnear1','0mprojnear2') ORDER BY id")
+  .all()
+ok(
+  nearRows.map((one) => one.project).join(',') === '梦审近名,梦审近名网站',
+  'P44 近名候选只报告不自动并',
+  JSON.stringify(nearRows),
+)
+
+// P44b 路径形项目名同样交给 dream 回执；它只提示，不按路径末段自动改名。
+insert('fact', { id: '0mprojpath1', project: 'D:\\梦审\\路径项目', content: 'dream 路径形项目名夹具。', updatedAt: NOW + 10 })
+const pathDream = D.createDream({
+  flow: { call: async () => ({ text: '✅ 整理完成' }), applyLinks: async () => '' },
+  config: { projectRepair: 'on' },
+  meowDir: () => DIR,
+})
+const pathDreamOut = String(await pathDream.execute({}, exec))
+ok(
+  pathDreamOut.includes('路径形项目名') && pathDreamOut.includes('D:\\梦审\\路径项目'),
+  'P44b dream 回执附带路径形项目名审计',
+  pathDreamOut,
+)
+const pathRow = db.p('SELECT project FROM fact WHERE id = ?').get('0mprojpath1')
+ok(pathRow.project === 'D:\\梦审\\路径项目', 'P44b 路径形项目名只报告不自动并', pathRow.project)
+
 // P36 显式别名：同键也要能落盘（宏记忆插件 → 宏记忆），否则人工修正永远写不进去。
 const manual = G.writeProjectRegistry(
   { workspace: WS, dir: DIR },
@@ -585,6 +624,66 @@ const cjkNear = cjkPlan.near.find(
 )
 ok(cjkNear, 'P40 中文包含关系进入 near 候选', JSON.stringify(cjkPlan.near))
 ok(cjkPlan.rows.length === 0, 'P40 中文包含关系仍不自动改行')
+
+// P40b 一组多个同源变体都要报，不能因为 seen 只报一对；路径形单独报。
+const WS5 = mkdtempSync(join(tmpdir(), 'probe-project-multivariant-'))
+mkdirSync(join(WS5, '.dsh-meow'), { recursive: true })
+const db5 = Meow.getDb(WS5, DIR)
+const insertFact5 = (id, project) => {
+  db5
+    .p(
+      'INSERT INTO fact (id, title, content, importance, keywords, status, hit_count, read_count, created_at, updated_at, project) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+    )
+    .run(id, '', '多变体夹具。', 2, '["探针"]', 'active', 0, 0, NOW, NOW, project)
+  db5.__mutRev = (db5.__mutRev ?? 0) + 1
+}
+for (let i = 1; i <= 6; i += 1) insertFact5(`0mprojmulti${i}`, '数境')
+for (const [id, project] of [
+  ['0mprojmulti7', '数境网站'],
+  ['0mprojmulti8', '数境数学网站'],
+  ['0mprojmulti9', '数境网站打磨'],
+  ['0mprojmulti10', '数学网站'],
+  ['0mprojmulti11', 'D:\\document\\数学网站'],
+  ['0mprojmulti12', '数境,全局'],
+  ['0mprojmulti13', 'DSH 数境'],
+]) insertFact5(id, project)
+const multiPlan = G.projectRepairPlan({ workspace: WS5, dir: DIR })
+const nearPairs = new Set(multiPlan.near.map((one) => `${one.from}=>${one.to}`))
+for (const pair of [
+  '数境网站=>数境',
+  '数境数学网站=>数境',
+  '数境网站打磨=>数境',
+  '数学网站=>数境数学网站',
+]) {
+  ok(nearPairs.has(pair), `P40b 多变体近名不漏报：${pair}`, JSON.stringify(multiPlan.near))
+}
+ok(
+  multiPlan.near.every((one) => !String(one.from).includes('\\') && !String(one.to).includes('\\')),
+  'P40b 路径形不混进近名候选',
+  JSON.stringify(multiPlan.near),
+)
+ok(
+  Array.isArray(multiPlan.pathNames) &&
+    multiPlan.pathNames.some((one) => one.from === 'D:\\document\\数学网站' && one.to === '数学网站'),
+  'P40b 路径形项目名单独报出末段名',
+  JSON.stringify(multiPlan.pathNames),
+)
+for (const [input, expected] of [
+  ['D:\\document\\数学网站', '数学网站'],
+  ['D:/document/数学网站', '数学网站'],
+  ['\\\\server\\share\\数学网站', '数学网站'],
+  ['/home/user/数学网站', '数学网站'],
+  ['数学网站', ''],
+  ['relative/数学网站', ''],
+  ['C:\\', ''],
+]) {
+  ok(G.projectPathBareName(input) === expected, `P40b 路径末段识别：${input}`, G.projectPathBareName(input))
+}
+const multiAudit = String(
+  await audit.execute({ scope: 'project' }, { agent: { session: { header: { cwd: WS5 } } } }),
+)
+ok(multiAudit.includes('project_near_duplicates'), 'P40b 审计列出多变体近名')
+ok(multiAudit.includes('project_path_like_name'), 'P40b 审计列出路径形项目名')
 
 // P42 计划生成后行被别的会话删掉：回执要按真实 UPDATE 数报，不能照计划条数虚报。
 insertFact2('0mprojrace1', 'DSH 竞态项目', '竞态夹具一。')

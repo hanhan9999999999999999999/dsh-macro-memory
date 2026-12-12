@@ -422,6 +422,36 @@ const TEXT_MACOS = {
     ['settings.ledger.cost', 'Tool-call cost ledger'],
     ['settings.ledger.empty', 'No entries yet.'],
     ['settings.ledger.error', 'Ledger route failed: {error}'],
+    ['settings.ledger.rounds', 'Injection rounds'],
+    ['settings.ledger.hitRate', 'Hit rate'],
+    ['settings.ledger.chars', 'Injected chars'],
+    ['settings.ledger.calls', 'Tool calls'],
+    ['settings.ledger.success', 'Success rate'],
+    ['settings.ledger.flow', 'Flow chars'],
+    ['settings.ledger.injectMix', 'Injection mix'],
+    ['settings.ledger.costMix', 'Cost mix'],
+    ['settings.ledger.blocked', 'Blocked'],
+    ['settings.ledger.noBlocked', 'Nothing blocked.'],
+    ['settings.ledger.noTools', 'No tool calls yet.'],
+    ['settings.ledger.raw', 'Raw detail (injection · cost)'],
+    ['settings.ledger.roundsHint', '{n} rounds with memory'],
+    ['settings.ledger.hitHint', '{hit} hit / {blocked} blocked'],
+    ['settings.ledger.charsHint', '{n} chars per round'],
+    ['settings.ledger.callsHint', '{n} failed'],
+    ['settings.ledger.okHint', '{n} ms average'],
+    ['settings.ledger.flowHint', '{n} chars per call'],
+    ['settings.ledger.turns', '{n} rounds'],
+    ['settings.ledger.times', '{n} calls'],
+    ['settings.ledger.charsUnit', '{n} chars'],
+    ['settings.ledger.neighbor', 'Neighborhood {a}/{b} rounds'],
+    ['settings.ledger.sessions', '{n} sessions'],
+    ['settings.ledger.bodyCut', '{n} truncated'],
+    ['settings.ledger.reason.empty', 'No match'],
+    ['settings.ledger.reason.floor', 'Below floor'],
+    ['settings.ledger.reason.literal', 'Literal only'],
+    ['settings.ledger.reason.budget', 'Budget spent'],
+    ['settings.ledger.reason.repeat', 'Same topic'],
+    ['settings.ledger.reason.margin', 'Too far behind'],
     ['settings.runtime.ns', 'Namespace'],
     ['settings.runtime.mode', 'Scope mode'],
     ['settings.runtime.writable', 'Writable'],
@@ -490,6 +520,36 @@ const TEXT_MACOS = {
     ['settings.ledger.cost', '工具调用账'],
     ['settings.ledger.empty', '还没有记录。'],
     ['settings.ledger.error', '账本路由读取失败：{error}'],
+    ['settings.ledger.rounds', '注入轮次'],
+    ['settings.ledger.hitRate', '命中率'],
+    ['settings.ledger.chars', '注入字数'],
+    ['settings.ledger.calls', '工具调用'],
+    ['settings.ledger.success', '成功率'],
+    ['settings.ledger.flow', '流水字符'],
+    ['settings.ledger.injectMix', '注入构成'],
+    ['settings.ledger.costMix', '成本构成'],
+    ['settings.ledger.blocked', '挡下'],
+    ['settings.ledger.noBlocked', '没有挡下记录。'],
+    ['settings.ledger.noTools', '还没有工具调用记录。'],
+    ['settings.ledger.raw', '原始明细（注入账 · 成本账）'],
+    ['settings.ledger.roundsHint', '{n} 轮带记忆'],
+    ['settings.ledger.hitHint', '{hit} 命中 / {blocked} 挡下'],
+    ['settings.ledger.charsHint', '单轮均值 {n} 字'],
+    ['settings.ledger.callsHint', '失败 {n} 次'],
+    ['settings.ledger.okHint', '均耗时 {n} ms'],
+    ['settings.ledger.flowHint', '每次均值 {n} 字符'],
+    ['settings.ledger.turns', '{n} 轮'],
+    ['settings.ledger.times', '{n} 次'],
+    ['settings.ledger.charsUnit', '{n} 字'],
+    ['settings.ledger.neighbor', '邻域 {a}/{b} 轮'],
+    ['settings.ledger.sessions', '{n} 个场次'],
+    ['settings.ledger.bodyCut', '截断 {n}'],
+    ['settings.ledger.reason.empty', '未命中'],
+    ['settings.ledger.reason.floor', '命中闸门'],
+    ['settings.ledger.reason.literal', '仅单字'],
+    ['settings.ledger.reason.budget', '预算用尽'],
+    ['settings.ledger.reason.repeat', '同话题抑制'],
+    ['settings.ledger.reason.margin', '陪跑'],
     ['settings.runtime.ns', '命名空间'],
     ['settings.runtime.mode', '作用域模式'],
     ['settings.runtime.writable', '可写'],
@@ -558,6 +618,36 @@ const TEXT_MACOS = {
     ['settings.ledger.cost', 'Livro de custo das ferramentas'],
     ['settings.ledger.empty', 'Ainda não há registros.'],
     ['settings.ledger.error', 'Falha na rota do livro: {error}'],
+    ['settings.ledger.rounds', 'Rodadas de injeção'],
+    ['settings.ledger.hitRate', 'Taxa de acerto'],
+    ['settings.ledger.chars', 'Caracteres injetados'],
+    ['settings.ledger.calls', 'Chamadas de ferramenta'],
+    ['settings.ledger.success', 'Taxa de sucesso'],
+    ['settings.ledger.flow', 'Caracteres de fluxo'],
+    ['settings.ledger.injectMix', 'Composição da injeção'],
+    ['settings.ledger.costMix', 'Composição do custo'],
+    ['settings.ledger.blocked', 'Bloqueadas'],
+    ['settings.ledger.noBlocked', 'Nada bloqueado.'],
+    ['settings.ledger.noTools', 'Ainda sem chamadas de ferramenta.'],
+    ['settings.ledger.raw', 'Detalhe bruto (injeção · custo)'],
+    ['settings.ledger.roundsHint', '{n} rodadas com memória'],
+    ['settings.ledger.hitHint', '{hit} acertos / {blocked} bloqueadas'],
+    ['settings.ledger.charsHint', '{n} caracteres por rodada'],
+    ['settings.ledger.callsHint', '{n} falhas'],
+    ['settings.ledger.okHint', '{n} ms em média'],
+    ['settings.ledger.flowHint', '{n} caracteres por chamada'],
+    ['settings.ledger.turns', '{n} rodadas'],
+    ['settings.ledger.times', '{n} chamadas'],
+    ['settings.ledger.charsUnit', '{n} caracteres'],
+    ['settings.ledger.neighbor', 'Vizinhança {a}/{b} rodadas'],
+    ['settings.ledger.sessions', '{n} sessões'],
+    ['settings.ledger.bodyCut', '{n} truncados'],
+    ['settings.ledger.reason.empty', 'Sem acerto'],
+    ['settings.ledger.reason.floor', 'Abaixo do piso'],
+    ['settings.ledger.reason.literal', 'Só literal'],
+    ['settings.ledger.reason.budget', 'Orçamento esgotado'],
+    ['settings.ledger.reason.repeat', 'Mesmo tema'],
+    ['settings.ledger.reason.margin', 'Muito atrás'],
     ['settings.runtime.ns', 'Namespace'],
     ['settings.runtime.mode', 'Modo do escopo'],
     ['settings.runtime.writable', 'Gravável'],
@@ -822,6 +912,41 @@ html[data-theme="dark"] .meowmm_set_page{
 .mm_hint{color:var(--mm-tx-3);font-size:var(--mm-fs-12);line-height:1.5}
 .mm_ledger_pre{background:var(--mm-panel-2);border:1px solid var(--mm-line);border-radius:7px;color:var(--mm-tx-2);font-family:ui-monospace,monospace;font-size:11px;line-height:1.55;margin:0;max-height:220px;overflow:auto;padding:8px 10px;white-space:pre-wrap;word-break:break-word}
 .mm_ledger_btn{margin-left:auto}
+.mm_ledger_dash{display:flex;flex-direction:column;gap:var(--mm-s3);padding:0 var(--mm-s4) var(--mm-s4)}
+.mm_ledger_meta{align-items:baseline;color:var(--mm-tx-3);display:flex;flex-wrap:wrap;font-size:var(--mm-fs-11);gap:4px 12px;justify-content:space-between}
+.mm_ledger_stamp{font-variant-numeric:tabular-nums;white-space:nowrap}
+.mm_ledger_kpis{display:grid;gap:var(--mm-s2);grid-template-columns:repeat(3,minmax(0,1fr))}
+.mm_ledger_kpi{background:var(--mm-panel-2);border:1px solid var(--mm-line);border-radius:var(--mm-r-sm);display:flex;flex-direction:column;gap:2px;min-width:0;padding:9px 10px}
+.mm_ledger_kpi_label{color:var(--mm-tx-3);font-size:var(--mm-fs-11);line-height:1.4}
+.mm_ledger_kpi_value{font-size:20px;font-variant-numeric:tabular-nums;font-weight:600;letter-spacing:-.01em;line-height:1.2}
+.mm_ledger_kpi_hint{color:var(--mm-tx-3);font-size:10px;line-height:1.4;overflow-wrap:anywhere}
+.mm_ledger_split{display:grid;gap:var(--mm-s2);grid-template-columns:repeat(2,minmax(0,1fr))}
+.mm_ledger_panel{border:1px solid var(--mm-line);border-radius:var(--mm-r-sm);display:flex;flex-direction:column;gap:var(--mm-s2);min-width:0;padding:10px}
+.mm_ledger_panel_head{align-items:baseline;display:flex;gap:8px;justify-content:space-between}
+.mm_ledger_panel_title{font-size:var(--mm-fs-12);font-weight:600}
+.mm_ledger_panel_meta{color:var(--mm-tx-3);font-size:var(--mm-fs-11);font-variant-numeric:tabular-nums;white-space:nowrap}
+.mm_ledger_stack{background:var(--mm-seg-bg);border-radius:var(--mm-r-pill);display:flex;height:8px;overflow:hidden}
+.mm_ledger_stack_in{background:var(--mm-accent)}
+.mm_ledger_stack_block{background:var(--mm-warn)}
+.mm_ledger_stack_ok{background:var(--mm-ok)}
+.mm_ledger_stack_err{background:var(--mm-danger)}
+.mm_ledger_legend{color:var(--mm-tx-3);display:flex;flex-wrap:wrap;font-size:var(--mm-fs-11);gap:4px 12px}
+.mm_ledger_dot{border-radius:50%;display:inline-block;height:6px;margin-right:4px;vertical-align:1px;width:6px}
+.mm_ledger_rows{display:flex;flex-direction:column;gap:6px}
+.mm_ledger_row{align-items:center;display:grid;gap:2px 8px;grid-template-columns:minmax(0,1fr) auto}
+.mm_ledger_row_label{color:var(--mm-tx-2);font-size:var(--mm-fs-11);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mm_ledger_row_num{color:var(--mm-tx-3);font-size:var(--mm-fs-11);font-variant-numeric:tabular-nums;white-space:nowrap}
+.mm_ledger_track{background:var(--mm-seg-bg);border-radius:var(--mm-r-pill);grid-column:1/-1;height:5px;overflow:hidden}
+.mm_ledger_fill{background:var(--mm-accent);border-radius:var(--mm-r-pill);height:100%;transition:width var(--mm-dur-2) var(--mm-ease-out)}
+.mm_ledger_fill_warn{background:var(--mm-warn)}
+.mm_ledger_chips{display:flex;flex-wrap:wrap;gap:6px}
+.mm_ledger_chip{border:1px solid var(--mm-line);border-radius:var(--mm-r-pill);color:var(--mm-tx-3);font-size:10px;line-height:18px;padding:0 7px;white-space:nowrap}
+.mm_ledger_details{border-top:1px solid var(--mm-line);padding-top:var(--mm-s2)}
+.mm_ledger_details summary{color:var(--mm-tx-2);cursor:pointer;font-size:var(--mm-fs-12);line-height:1.6}
+.mm_ledger_details summary:focus-visible{outline:2px solid var(--mm-accent);outline-offset:2px}
+.mm_ledger_details[open] summary{margin-bottom:var(--mm-s2)}
+@media (max-width:720px){.mm_ledger_kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.mm_ledger_split{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:reduce){.mm_ledger_fill{transition:none}}
 .mm_ctrl{align-items:center;display:flex;flex:none;gap:8px;padding-top:1px}
 .mm_inp{background:var(--mm-control-bg);border:1px solid var(--mm-line-2);border-radius:7px;color:var(--mm-tx);font-family:inherit;font-size:var(--mm-fs-12);height:26px;padding:0 8px;transition:border-color var(--mm-dur-1) var(--mm-ease-out),box-shadow var(--mm-dur-1) var(--mm-ease-out),background var(--mm-dur-1) var(--mm-ease-out)}
 .mm_inp:hover:not([disabled]){border-color:var(--mm-tx-3)}
@@ -1216,7 +1341,7 @@ const MACOS_RENDER = `  if (snap.status === "loading") {
     const box = mainRef.current;
     if (box !== null) {
       const node = box.querySelector('[data-mm="' + id + '"]');
-      if (node !== null) box.scrollTop = Math.max(0, node.offsetTop - 8);
+      if (node !== null) node.scrollIntoView({ block: "start" });
     }
     window.setTimeout(() => setFlashNav((cur) => cur === id ? "" : cur), 260);
   };
@@ -1225,6 +1350,51 @@ const MACOS_RENDER = `  if (snap.status === "loading") {
   const ledgerActive = ledger.status === "ready" ? ledger.data?.inject?.active ?? null : null;
   const ledgerCost = ledger.status === "ready" ? ledger.data?.cost ?? null : null;
   const ledgerToken = ledger.status === "ready" ? ledger.data?.token ?? null : null;
+  const ledgerGenerated = ledger.status === "ready" ? ledger.data?.generatedAt ?? null : null;
+  const ledgerInject = ledgerActive?.stats ?? null;
+  const ledgerCostStats = ledgerCost?.stats ?? null;
+  const ledgerRounds = Number(ledgerInject?.rounds ?? ledgerActive?.rounds ?? 0);
+  const ledgerInjected = Number(ledgerInject?.injected ?? NaN);
+  const ledgerBlocked = Number(ledgerInject?.blocked ?? NaN);
+  const ledgerCalls = Number(ledgerCostStats?.calls ?? ledgerCost?.totals?.calls ?? 0);
+  const ledgerFailed = Number(ledgerCostStats?.failed ?? ledgerCost?.totals?.failed ?? NaN);
+  const ledgerNum = (value) => typeof value === "number" && Number.isFinite(value) ? value.toLocaleString() : "\\u2014";
+  const ledgerPct = (value) => typeof value === "number" && Number.isFinite(value) ? ledgerNum(value) + "%" : "\\u2014";
+  const ledgerWhen = typeof ledgerGenerated === "number" && ledgerGenerated > 0
+    ? new Date(ledgerGenerated).toLocaleString(undefined, { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false })
+    : "";
+  const ledgerReason = (reason) => {
+    const key = "settings.ledger.reason." + String(reason ?? "");
+    const text = t(key);
+    return text === key ? String(reason ?? "") : text;
+  };
+  const ledgerReasons = Array.isArray(ledgerInject?.byReason)
+    ? ledgerInject.byReason.filter((row) => Number(row?.count) > 0).slice(0, 6)
+    : [];
+  const ledgerReasonMax = Math.max(1, ...ledgerReasons.map((row) => Number(row.count) || 0));
+  const ledgerTools = Array.isArray(ledgerCostStats?.byTool)
+    ? [...ledgerCostStats.byTool].filter((row) => Number(row?.chars) > 0).sort((a, b) => Number(b.chars) - Number(a.chars)).slice(0, 6)
+    : [];
+  const ledgerToolMax = Math.max(1, ...ledgerTools.map((row) => Number(row.chars) || 0));
+  const ledgerInjectTotal = Number.isFinite(ledgerInjected) && Number.isFinite(ledgerBlocked) ? ledgerInjected + ledgerBlocked : 0;
+  const ledgerInjectShare = ledgerInjectTotal > 0 ? Math.round((ledgerInjected / ledgerInjectTotal) * 100) : 0;
+  const ledgerOk = Number.isFinite(ledgerFailed) ? ledgerCalls - ledgerFailed : NaN;
+  const ledgerCostShare = ledgerCalls > 0 && Number.isFinite(ledgerFailed) ? Math.round((ledgerOk / ledgerCalls) * 100) : 0;
+  const ledgerChips = [];
+  if (ledgerInject?.neighbor && Number(ledgerInject.neighbor.rounds) > 0) {
+    ledgerChips.push(t("settings.ledger.neighbor", { a: ledgerNum(ledgerInject.neighbor.injectedRounds), b: ledgerNum(ledgerInject.neighbor.rounds) }));
+    ledgerChips.push(t("settings.ledger.charsUnit", { n: ledgerNum(ledgerInject.neighbor.chars) }));
+    if (Number(ledgerInject.neighbor.withheld) > 0) ledgerChips.push(t("settings.ledger.blocked") + " " + ledgerNum(ledgerInject.neighbor.withheld));
+  }
+  if (Number(ledgerInject?.sessions) > 1) ledgerChips.push(t("settings.ledger.sessions", { n: ledgerNum(ledgerInject.sessions) }));
+  if (Number(ledgerInject?.bodyCut) > 0) ledgerChips.push(t("settings.ledger.bodyCut", { n: ledgerNum(ledgerInject.bodyCut) }));
+  const ledgerKpi = (key, label, value, hint) => el(
+    "div",
+    { key, className: "mm_ledger_kpi" },
+    el("span", { className: "mm_ledger_kpi_label" }, label),
+    el("span", { className: "mm_ledger_kpi_value" }, value),
+    el("span", { className: "mm_ledger_kpi_hint" }, hint)
+  );
   const ledgerCard = el(
     "section",
     { className: "mm_group", "aria-label": t("settings.ledger.title") },
@@ -1265,15 +1435,17 @@ const MACOS_RENDER = `  if (snap.status === "loading") {
           )
         : null,
       ledger.status === "ready"
-        ? [
+        ? el(
+            "div",
+            { className: "mm_ledger_dash" },
             el(
               "div",
-              { key: "token", className: "mm_row" },
-              el(
-                "div",
-                { className: "mm_rowtext" },
-                el("span", { className: "mm_lbl" }, t("settings.ledger.token")),
-                el(
+              { className: "mm_ledger_meta" },
+              el("span", null, ledgerActive?.workspace ? t("settings.ledger.inject") + " · " + ledgerActive.workspace : t("settings.ledger.empty")),
+              ledgerWhen !== "" ? el("span", { className: "mm_ledger_stamp" }, ledgerWhen) : null
+            ),
+            Number(ledgerToken?.chars) > 0
+              ? el(
                   "span",
                   { className: "mm_hint" },
                   t("settings.ledger.estimate", {
@@ -1282,44 +1454,112 @@ const MACOS_RENDER = `  if (snap.status === "loading") {
                     chars: Number(ledgerToken?.chars ?? 0).toLocaleString()
                   })
                 )
+              : null,
+            el(
+              "div",
+              { className: "mm_ledger_kpis" },
+              ledgerKpi("rounds", t("settings.ledger.rounds"), ledgerNum(ledgerRounds), t("settings.ledger.roundsHint", { n: ledgerNum(ledgerInjected) })),
+              ledgerKpi("hit", t("settings.ledger.hitRate"), ledgerPct(ledgerInject?.hitRate), t("settings.ledger.hitHint", { hit: ledgerNum(ledgerInjected), blocked: ledgerNum(ledgerBlocked) })),
+              ledgerKpi("chars", t("settings.ledger.chars"), ledgerNum(ledgerInject?.chars), t("settings.ledger.charsHint", { n: ledgerNum(ledgerInject?.avgChars) })),
+              ledgerKpi("calls", t("settings.ledger.calls"), ledgerNum(ledgerCalls), t("settings.ledger.callsHint", { n: ledgerNum(ledgerFailed) })),
+              ledgerKpi("ok", t("settings.ledger.success"), ledgerPct(ledgerCostStats?.successRate), t("settings.ledger.okHint", { n: ledgerNum(ledgerCostStats?.avgMs) })),
+              ledgerKpi("flow", t("settings.ledger.flow"), ledgerNum(ledgerCostStats?.chars), t("settings.ledger.flowHint", { n: ledgerNum(ledgerCostStats?.avgChars) }))
+            ),
+            el(
+              "div",
+              { className: "mm_ledger_split" },
+              el(
+                "div",
+                { className: "mm_ledger_panel" },
+                el(
+                  "div",
+                  { className: "mm_ledger_panel_head" },
+                  el("span", { className: "mm_ledger_panel_title" }, t("settings.ledger.injectMix")),
+                  el("span", { className: "mm_ledger_panel_meta" }, t("settings.ledger.turns", { n: ledgerNum(ledgerRounds) }))
+                ),
+                ledgerInjectTotal > 0 ? el(
+                  "div",
+                  { className: "mm_ledger_stack", role: "img", "aria-label": t("settings.ledger.hitHint", { hit: ledgerNum(ledgerInjected), blocked: ledgerNum(ledgerBlocked) }) },
+                  ledgerInjected > 0 ? el("span", { className: "mm_ledger_stack_in", style: { width: ledgerInjectShare + "%" } }) : null,
+                  ledgerBlocked > 0 ? el("span", { className: "mm_ledger_stack_block", style: { width: (100 - ledgerInjectShare) + "%" } }) : null
+                ) : null,
+                el(
+                  "div",
+                  { className: "mm_ledger_legend" },
+                  el("span", null, el("span", { className: "mm_ledger_dot", style: { background: "var(--mm-accent)" } }), t("settings.ledger.inject") + " " + ledgerNum(ledgerInjected)),
+                  el("span", null, el("span", { className: "mm_ledger_dot", style: { background: "var(--mm-warn)" } }), t("settings.ledger.blocked") + " " + ledgerNum(ledgerBlocked))
+                ),
+                ledgerReasons.length > 0
+                  ? el(
+                      "div",
+                      { className: "mm_ledger_rows" },
+                      ...ledgerReasons.map((row) => el(
+                        "div",
+                        { key: row.reason, className: "mm_ledger_row" },
+                        el("span", { className: "mm_ledger_row_label", title: ledgerReason(row.reason) }, ledgerReason(row.reason)),
+                        el("span", { className: "mm_ledger_row_num" }, t("settings.ledger.turns", { n: ledgerNum(row.count) })),
+                        el(
+                          "span",
+                          { className: "mm_ledger_track" },
+                          el("span", { className: "mm_ledger_fill mm_ledger_fill_warn", style: { width: Math.max(4, Math.round((Number(row.count) / ledgerReasonMax) * 100)) + "%" } })
+                        )
+                      ))
+                    )
+                  : el("span", { className: "mm_hint" }, t("settings.ledger.noBlocked")),
+                ledgerChips.length > 0
+                  ? el("div", { className: "mm_ledger_chips" }, ...ledgerChips.slice(0, 5).map((chip) => el("span", { key: chip, className: "mm_ledger_chip" }, chip)))
+                  : null
               ),
               el(
                 "div",
-                { className: "mm_ctrl" },
+                { className: "mm_ledger_panel" },
                 el(
-                  "span",
-                  { className: "mm_badge mm_badge_ro" },
-                  Number(ledgerToken?.low ?? 0).toLocaleString() + "–" + Number(ledgerToken?.high ?? 0).toLocaleString()
-                )
+                  "div",
+                  { className: "mm_ledger_panel_head" },
+                  el("span", { className: "mm_ledger_panel_title" }, t("settings.ledger.costMix")),
+                  el("span", { className: "mm_ledger_panel_meta" }, t("settings.ledger.times", { n: ledgerNum(ledgerCalls) }))
+                ),
+                ledgerCalls > 0 ? el(
+                  "div",
+                  { className: "mm_ledger_stack", role: "img", "aria-label": t("settings.ledger.okHint", { n: ledgerNum(ledgerOk) }) + " / " + t("settings.ledger.callsHint", { n: ledgerNum(ledgerFailed) }) },
+                  ledgerOk > 0 ? el("span", { className: "mm_ledger_stack_ok", style: { width: ledgerCostShare + "%" } }) : null,
+                  ledgerFailed > 0 ? el("span", { className: "mm_ledger_stack_err", style: { width: (100 - ledgerCostShare) + "%" } }) : null
+                ) : null,
+                el(
+                  "div",
+                  { className: "mm_ledger_legend" },
+                  el("span", null, el("span", { className: "mm_ledger_dot", style: { background: "var(--mm-ok)" } }), t("settings.ledger.success") + " " + ledgerNum(ledgerOk)),
+                  el("span", null, el("span", { className: "mm_ledger_dot", style: { background: "var(--mm-danger)" } }), t("settings.ledger.callsHint", { n: ledgerNum(ledgerFailed) }))
+                ),
+                ledgerTools.length > 0
+                  ? el(
+                      "div",
+                      { className: "mm_ledger_rows" },
+                      ...ledgerTools.map((row) => el(
+                        "div",
+                        { key: row.name, className: "mm_ledger_row" },
+                        el("span", { className: "mm_ledger_row_label", title: row.name }, row.name),
+                        el("span", { className: "mm_ledger_row_num" }, t("settings.ledger.charsUnit", { n: ledgerNum(row.chars) })),
+                        el(
+                          "span",
+                          { className: "mm_ledger_track" },
+                          el("span", { className: "mm_ledger_fill", style: { width: Math.max(4, Math.round((Number(row.chars) / ledgerToolMax) * 100)) + "%" } })
+                        )
+                      ))
+                    )
+                  : el("span", { className: "mm_hint" }, t("settings.ledger.noTools"))
               )
             ),
-            el(
-              "div",
-              { key: "inject", className: "mm_row mm_row_wide" },
-              el(
-                "div",
-                { className: "mm_rowtext" },
-                el(
-                  "span",
-                  { className: "mm_lbl" },
-                  t("settings.ledger.inject") + (ledgerActive?.workspace ? " · " + ledgerActive.workspace : "")
-                ),
-                ledgerActive?.scope ? el("span", { className: "mm_hint" }, ledgerActive.scope) : null
-              ),
-              el("pre", { className: "mm_ledger_pre" }, ledgerActive?.body ?? t("settings.ledger.empty"))
-            ),
-            el(
-              "div",
-              { key: "cost", className: "mm_row mm_row_wide" },
-              el(
-                "div",
-                { className: "mm_rowtext" },
-                el("span", { className: "mm_lbl" }, t("settings.ledger.cost")),
-                ledgerCost?.scope ? el("span", { className: "mm_hint" }, ledgerCost.scope) : null
-              ),
-              el("pre", { className: "mm_ledger_pre" }, ledgerCost?.body ?? t("settings.ledger.empty"))
-            )
-          ]
+            ledgerActive?.body || ledgerCost?.body
+              ? el(
+                  "details",
+                  { className: "mm_ledger_details" },
+                  el("summary", null, t("settings.ledger.raw")),
+                  ledgerActive?.body ? el("pre", { className: "mm_ledger_pre" }, ledgerActive.body) : null,
+                  ledgerCost?.body ? el("pre", { className: "mm_ledger_pre" }, ledgerCost.body) : null
+                )
+              : null
+          )
         : null
     )
   );
@@ -1370,6 +1610,8 @@ const MACOS_RENDER = `  if (snap.status === "loading") {
               type: "button",
               className: "mm_nav_b",
               "aria-current": it.id === activeId ? "true" : "false",
+              title: it.title,
+              "aria-label": it.title,
               onClick: () => goto(it.id)
             },
             el("span", { className: "mm_nav_ico" }, mmIco(it.id)),
@@ -1383,6 +1625,8 @@ const MACOS_RENDER = `  if (snap.status === "loading") {
               type: "button",
               className: "mm_nav_b",
               "aria-current": activeNav === "settings.group.runtime" ? "true" : "false",
+              title: t("settings.group.runtime"),
+              "aria-label": t("settings.group.runtime"),
               onClick: () => goto("settings.group.runtime")
             },
             el("span", { className: "mm_nav_ico" }, mmIco("settings.group.runtime")),

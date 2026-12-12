@@ -6494,6 +6494,20 @@ check(
     all.map((x) => `${x.level}:${x.kinds.join('+') || '-'}`).join(' | '),
   )
   check(
+    'RI4b 反思门槛：没有事故也没有纠正时不反思，有其一才放行',
+    Meow.reflectAllowed(clean, 0) === false &&
+      Meow.reflectAllowed(soft, 0) === true &&
+      Meow.reflectAllowed(clean, 1) === true,
+    `${Meow.reflectAllowed(clean, 0)}/${Meow.reflectAllowed(soft, 0)}/${Meow.reflectAllowed(clean, 1)}`,
+  )
+  const taskTurn = [ev('turn/start', {}), ev('user/message', { source: { kind: 'plugin:macro-memory' }, content: [{ type: 'text', text: '[meow-memory-reflect] 回顾' }] })]
+  const userTurn = [ev('turn/start', {}), ev('user/message', { source: { kind: 'user' }, content: [{ type: 'text', text: '[meow-memory-reflect] 回顾' }] })]
+  check(
+    'RI4c 反思轮识别：插件来源的 marker 算记忆任务，普通用户消息不算',
+    Meow.isMemoryTaskTurn(taskTurn) === true && Meow.isMemoryTaskTurn(userTurn) === false,
+    `${Meow.isMemoryTaskTurn(taskTurn)}/${Meow.isMemoryTaskTurn(userTurn)}`,
+  )
+  check(
     'RI5 分级：事故种类点得出来（记忆工具挂了自己认账）',
     mem.kinds.includes('memory-error') &&
       retry.kinds.includes('retry-storm') &&
