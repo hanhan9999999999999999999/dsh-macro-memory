@@ -1,3 +1,9 @@
+## 0.62.1 · 0.62.0 的 tag 已推出，补一次骨架文档同步（2026-12-12）
+
+0.62.0 的代码与判据没有变化，但 tag 推出后 Release run `48920517887` 的三平台 `test` 都卡在 `skeleton --check`：最后一批 README / CHANGELOG / RELEASE / INTERNAL 改动之后没有重生成 `docs/SKELETON.md`。按「tag 不移动」的规则，保留 `v0.62.0` 作为失败构建记录，补发 0.62.1；本版只重生成骨架、更新七处版本锚点与本文记录，运行时代码、七层 schema、召回打分都不动。
+
+教训：**生成物要最后生成。** 文档改完再跑 `skeleton`，并且在打 tag 前跑一次 `skeleton --check`；CI 会替人发现，但那时 tag 已经推出去了。
+
 ## 0.62.0 · 账本有了结构，项目名审计补上多变体与路径形（2026-12-12）
 
 `/meow-memory/ledger` 原来只给两段原文，设置页要看注入轮次、命中率、工具成本得自己从流水里数。0.62.0 让 `readInjectPanel` 与 `readCost` 各自多吐一份 `stats`，路由原样透传，设置页用它画六格 KPI、注入构成、成本构成和按工具条形图；原始账仍折叠在 `details` 里。项目名审计这边，`projectPathBareName` 只认绝对路径并取末段，路径形名字从 `near` 剔到 `pathNames`；近名候选改成每个组都找边、每条无向边只列一次，同一目标可以被多个变体指向。`memory_audit` 新增 `project_path_like_name`，`memory_dream` 只有候选时也会在回执里报审计，但仍然只报告不自动并。

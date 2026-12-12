@@ -10,7 +10,7 @@
 
 ![version](https://img.shields.io/npm/v/dsh-macro-memory?color=3BAEF0) ![license](https://img.shields.io/npm/l/dsh-macro-memory?color=2BD9C3) ![node](https://img.shields.io/badge/node-%E2%89%A524-0B1B2B) ![mcp](https://img.shields.io/badge/MCP-2025--06--18-3BAEF0) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2BD9C3)
 
-当前版本 **0.62.0** · 每一版的改动、读数与回滚在 [CHANGELOG](docs/CHANGELOG.md) · 一条命令试：`npx -y dsh-macro-memory mcp`
+当前版本 **0.62.1** · 每一版的改动、读数与回滚在 [CHANGELOG](docs/CHANGELOG.md) · 一条命令试：`npx -y dsh-macro-memory mcp`
 
 ![宏记忆](docs/images/hero.png)
 
@@ -364,7 +364,7 @@ LoCoMo 免费部分，k=20，检索这一路单独计时（不含端到端判分
 
 | 项 | 当前 |
 | --- | --- |
-| 版本 | 0.62.0 |
+| 版本 | 0.62.1 |
 | 自证规模 | **154 支自检 / 7,256 条可执行断言** |
 | 手册 | 1,267 字符 |
 | 工具 schema | 9 个统一工具，宿主投影后 17,988 B；vendor 的 17 个原工具合计 28,644 B |

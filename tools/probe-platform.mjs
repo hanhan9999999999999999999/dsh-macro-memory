@@ -162,14 +162,18 @@ ok(
   S.sqliteAvailable() ? `node ${process.versions.node}` : `取不到：${S.sqliteReason()}`,
 )
 
-const hint = S.restoreHint({ file: '/tmp/ws/.dsh-meow/snapshots/memory-20990101-000000.db', dir: '.dsh-meow' })
+const hintFile = '/tmp/ws/.dsh-meow/snapshots/memory-20990101-000000.db'
+const hint = S.restoreHint('/tmp/ws', '.dsh-meow', hintFile)
 const hintBody = typeof hint === 'string' ? hint : JSON.stringify(hint)
+const hintDb = join('/tmp/ws', '.dsh-meow', 'memory.db')
 ok(
   'P12 复原提示走跨平台脚本 restore-live-db.mjs --source，命令按平台给',
   /restore-live-db\.mjs --source/.test(hintBody) &&
     /拷回快照/.test(hintBody) &&
+    hintBody.includes(hintDb) &&
+    !hintBody.includes('[object Object]') &&
     (process.platform === 'win32' ? /copy "/.test(hintBody) : /cp /.test(hintBody)),
-  hintBody.replace(/\s+/g, ' ').slice(0, 120),
+  hintBody.replace(/\s+/g, ' ').slice(0, 160),
 )
 
 const syncTrees = read('tools/sync-trees.mjs')

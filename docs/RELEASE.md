@@ -132,7 +132,7 @@ node tools/check-all.mjs
 判定：
 
 - 七处版本号一致（`bump-version --check` 退出码 0；`check-release` 也会再查一遍）；
-- 全部支通过（现为 153 支，以 `tools/baselines.json` 为准，别在这里写死）；
+- 全部支通过（现为 154 支，以 `tools/baselines.json` 为准，别在这里写死）；
 - 7,256 条断言（同以 `tools/baselines.json` 为准；数字会随探针增长）；
 - 退出码 0；
 - 耗时若明显超过基线 1.5 倍，在发版记录里说明原因。
