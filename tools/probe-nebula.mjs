@@ -297,6 +297,57 @@ check(
     /\.d-acts \{[\s\S]{0,220}flex: none;/.test(cssSrc),
 )
 check(
+  '详情里的证据 / 邻居可键盘打开，且有可见焦点环',
+  /const keyboardRow = \(row, run, label\) => \{[\s\S]{0,420}ev\.target !== row[\s\S]{0,220}ev\.key !== 'Enter'[\s\S]{0,90}ev\.key !== ' '/.test(appSrc) &&
+    /keyboardRow\(row, open, T\('查看证据：'\)/.test(appSrc) &&
+    /keyboardRow\(openArea, open, T\('查看相邻记忆：'\)/.test(appSrc) &&
+    /\.nbr-open:focus-visible,[\s\S]{0,120}\.d-origin-meta\[role='button'\]:focus-visible/.test(cssSrc),
+)
+check(
+  '详情里的常用 / 同会话记忆也能键盘打开',
+  /keyboardRow\(row, open, T\('查看常用记忆：'\)/.test(appSrc) &&
+    /keyboardRow\(row, open, T\('查看同会话记忆：'\)/.test(appSrc) &&
+    /\.nbr\[role='button'\]:focus-visible/.test(cssSrc),
+)
+check(
+  '邻居可点区与「屏蔽」按钮同级，不嵌套交互控件',
+  /const openArea = el\('div', 'nbr-open'\)/.test(appSrc) &&
+    /row\.appendChild\(openArea\)/.test(appSrc) &&
+    /openArea\.onclick = open/.test(appSrc) &&
+    /if \(!API\.snapshot && !API\.demo\) row\.appendChild\(kill\)/.test(appSrc) &&
+    !/keyboardRow\(row, open, T\('查看相邻记忆：'\)/.test(appSrc),
+)
+check(
+  '单条记忆深链：复制带 focus、启动定位、关闭摘参数',
+  /u\.searchParams\.set\('focus', n\.id\)/.test(appSrc) &&
+    /u\.searchParams\.delete\('token'\)/.test(appSrc) &&
+    /setFocusParam\(id\)/.test(appSrc) &&
+    /setFocusParam\(null\)/.test(appSrc) &&
+    !/function setFocusParam\(id\) \{[\s\S]{0,360}searchParams\.delete\('token'\)/.test(appSrc) &&
+    /const focusId = \(params\.get\('focus'\) \|\| ''\)\.trim\(\)/.test(appSrc) &&
+    /showDetail\(focusId, \{ focus: true, zoom: 2\.2 \}\)/.test(appSrc) &&
+    /if \(!state\.detail\) showOnboard\(\)/.test(appSrc) &&
+    /u\.searchParams\.delete\('focus'\)/.test(appSrc),
+)
+check(
+  '详情请求有竞态保护：过期响应不覆盖新详情',
+  /detailSeq: 0/.test(appSrc) &&
+    /const seq = \+\+state\.detailSeq/.test(appSrc) &&
+    /if \(seq !== state\.detailSeq\) return/.test(appSrc) &&
+    /state\.detailSeq \+= 1/.test(appSrc),
+)
+check(
+  '不在当前页的深链：定位按钮说明原因，不假装能跳',
+  /const onPage = !state\.nodeById \|\| state\.nodeById\.has\(n\.id\)/.test(appSrc) &&
+    /focus\.setAttribute\('aria-disabled', onPage \? 'false' : 'true'\)/.test(appSrc) &&
+    /这条记忆不在当前这一页/.test(appSrc) &&
+    !/focus\.disabled = !onPage/.test(appSrc),
+)
+check(
+  '深链指向已删除的记忆会收起详情并清掉 focus',
+  /这条记忆已经不在了[\s\S]{0,160}closeDetail\(\)/.test(appSrc),
+)
+check(
   '详情抽屉压在画布悬停提示之上，不被 tip 盖住',
   /#detail \{[\s\S]{0,220}z-index: 41;/.test(cssSrc) && /#tip \{[\s\S]{0,140}z-index: 40;/.test(cssSrc),
 )

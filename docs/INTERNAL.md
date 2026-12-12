@@ -1,3 +1,13 @@
+## 0.62.2 · 星图详情补上键盘与深链，顺手收掉连点竞态（2026-12-12）
+
+0.62.2 只动星图的浏览器侧静态文件与探针，不改七层表、schema、召回打分或服务端写入。详情面板原来只有鼠标能走：证据行、常用记忆、同会话记忆与邻居都是 `div` 绑 `onclick`，Tab 聚焦不到，Enter/Space 不响应；邻居行还把「屏蔽」按钮包在可点区里，读屏会把行内删除能力当成外层按钮的一部分。
+
+- **键盘行**：新增 `keyboardRow(row, run, label)`，统一补 `role=button`、`tabIndex=0`、`aria-label` 与 Enter/Space，并用 `ev.target !== row` 挡住行内按钮冒泡。邻居行拆成 `.nbr-open` 与同级 `.mini.kill`，`.nbr-open` 只负责打开详情；CSS 给 `.nbr[role='button']`、`.nbr-open`、`.d-origin-meta[role='button']` 补 `:focus-visible` 焦点环，定位按钮补 `aria-disabled` 样式。
+- **深链**：详情操作栏新增「复制链接」，URL 带 `?focus=<id>` 并删掉 `token`；启动时等图画完再打开该详情，成功就不再叠新手卡片；关闭详情或 404 时摘掉 `focus`，每次成功打开也把当前 id 同步回地址栏，刷新回到同一条。分页大图里若该星不在当前页，详情照开、定位按钮说明「先翻页」，不假装能跳。
+- **竞态**：`state.detailSeq` 给详情请求编号，`showDetail` 的 await 成功与 catch 都检查序号，`closeDetail` 也自增；连点两颗星时过期响应不再覆盖后点的详情。
+- **判据**：`probe-nebula` 96→**103** 条（键盘可达与焦点环、邻居按钮不嵌套、深链参数与 token 保留、启动定位、关闭与 404 清理、过期响应、分页定位），`probe-nebula-routes` 4/4、`check-client-bundle` 16/16、`skeleton --check` 同步；tag 前全量 **153/153**（`check-market` 按设计跳过 55 条），发版登记市场索引后为 **154 支 / 7,263 条**。`impeccable detect` 报的 5 条是既有设计（Inter 字体、渐变文字、侧边色条），不是本次引入。
+- **回滚**：备份在 `D:\备份\20261212-114614-nebula-deeplink-a11y\`，覆盖 `app.js` / `style.css` / `probe-nebula.mjs` 三件即可。运行中的 DSH 面板刷新即用新静态文件，不需要重启宿主。
+
 ## 0.62.1 · 0.62.0 的 tag 已推出，补一次骨架文档同步（2026-12-12）
 
 0.62.0 的代码与判据没有变化，但 tag 推出后 Release run `48920517887` 的三平台 `test` 都卡在 `skeleton --check`：最后一批 README / CHANGELOG / RELEASE / INTERNAL 改动之后没有重生成 `docs/SKELETON.md`。按「tag 不移动」的规则，保留 `v0.62.0` 作为失败构建记录，补发 0.62.1；本版只重生成骨架、更新七处版本锚点与本文记录，运行时代码、七层 schema、召回打分都不动。

@@ -94,6 +94,24 @@
       // 但拼 HTML 的字符串里只要有人写成单引号属性就会破口，四个符号补齐才是完整的文本转义。
       .replace(/'/g, '&#39;')
 
+  /**
+   * 详情里的证据/邻居行是 div，默认只有鼠标能点。
+   * 给它们补 role=button、tabindex 和 Enter/Space，读屏和键盘才走得进同一批关系。
+   * target 判断留作护栏：以后若有人把按钮塞回可点区，行内操作不会被外层 Enter 顺手触发。
+   */
+  const keyboardRow = (row, run, label) => {
+    row.tabIndex = 0
+    row.setAttribute('role', 'button')
+    if (label) row.setAttribute('aria-label', label)
+    row.addEventListener('keydown', (ev) => {
+      if (ev.target !== row) return
+      if (ev.key !== 'Enter' && ev.key !== ' ') return
+      ev.preventDefault()
+      run()
+    })
+    return row
+  }
+
   const EDGE_ALL_KEY = 'nebula.edges.all'
 
   const state = {
@@ -108,6 +126,8 @@
     filter: { ws: null, levels: null, types: null, providers: null, projects: null, minW: 0, minImp: 0 },
     selected: null,
     detail: null,
+    // 详情请求的序号：连点两颗星时，后发的请求先回来会把旧内容盖上去。
+    detailSeq: 0,
     // 引力四个参数（三维视图）与局部图深度：都只活在面板里，不进请求前缀
     forceUI: null,
     localDepth: 0,
@@ -2934,16 +2954,33 @@
     document.body.appendChild(box)
   }
 
+  /**
+   * 地址栏跟着当前详情走：刷新后还能回到同一条记忆。
+   * 注意只动 focus，token 留在地址里——那是 standalone 模式的访问凭据，清掉会把自己锁在外面。
+   */
+  function setFocusParam(id) {
+    try {
+      const u = new URL(location.href)
+      if (id) u.searchParams.set('focus', id)
+      else if (u.searchParams.has('focus')) u.searchParams.delete('focus')
+      else return
+      history.replaceState(null, '', u)
+    } catch {}
+  }
+
   function closeDetail() {
+    state.detailSeq += 1
     $('#detail').classList.remove('show')
     document.body.classList.remove('has-detail')
     state.selected = null
     state.detail = null
     if (state.stage) state.stage.select(null)
     applyPadding()
+    setFocusParam(null)
   }
 
   async function showDetail(id, opts) {
+    const seq = ++state.detailSeq
     if (!id) {
       $('#detail').classList.remove('show')
       document.body.classList.remove('has-detail')
@@ -2954,15 +2991,23 @@
     state.selected = id
     try {
       const d = await API.node(id)
+      // 期间又点了别的（或关了详情）：这次响应已经过期，不能再把画面改回去。
+      if (seq !== state.detailSeq) return
       state.detail = d
       renderDetail(d)
       $('#detail').classList.add('show')
       document.body.classList.add('has-detail')
       applyPadding()
+      setFocusParam(id)
+      // 大图分页时，深链可能指向还没装进画面的那一页：详情能读，但镜头无处可去。
+      const onLoadedPage = !state.nodeById || state.nodeById.has(id)
+      if (opts && opts.focus && !onLoadedPage) {
+        toast(T('这条记忆不在当前这一页，详情已打开；翻到它所在的页再定位'))
+      }
       // 从搜索、看板、详情里的邻居点进来时，把它带到画面中间——
       // 但本来就在视口里就别动镜头，免得点一下画面就跳。
       const st = state.stage
-      if (st && !(opts && opts.focus === false)) {
+      if (onLoadedPage && st && !(opts && opts.focus === false)) {
         let onScreen = false
         try {
           const p = st.screenOf && st.screenOf(id)
@@ -2980,11 +3025,14 @@
         }
       }
     } catch (err) {
+      // 过期请求的报错也不许弹：用户已经看向别处了。
+      if (seq !== state.detailSeq) return
       const msg = (err && err.message) || String(err)
       // 记忆被重建掉之后，右侧还挂着它的详情会很怪：这里直接收起来。
       if (/404|not\s*found|不存在|no such/i.test(msg)) {
         toast(T('这条记忆已经不在了'))
-        showDetail(null)
+        // 深链指向一条已不存在的记忆时，顺手把 ?focus= 摘掉，免得刷新又弹一次。
+        closeDetail()
       } else {
         toast(T('读取失败：') + msg)
       }
@@ -3205,9 +3253,13 @@
     if (n.evidence && n.evidence.edges && n.evidence.edges.length) {
       body.appendChild(el('div', 'd-sect-title', T('落库时算出的证据')))
       for (const e of n.evidence.edges) {
-        const row = el('div', 'd-origin-meta', '· ' + (TYPE_LABEL[e.type] || e.type) + ' ' + e.w + ' · ' + localizeWhy(e.why || ''))
+        const text = '· ' + (TYPE_LABEL[e.type] || e.type) + ' ' + e.w + ' · ' + localizeWhy(e.why || '')
+        const row = el('div', 'd-origin-meta', text)
+        const open = () => e.id && showDetail(e.id)
         row.style.cursor = 'pointer'
-        row.onclick = () => e.id && showDetail(e.id)
+        row.title = T('查看这条证据指向的记忆')
+        row.onclick = open
+        keyboardRow(row, open, T('查看证据：') + text)
         body.appendChild(row)
       }
     }
@@ -3289,8 +3341,11 @@
         b.appendChild(el('div', 'nw', T('重要度 ') + (t.importance || 0) + ' · ' + (t.ws || '')))
         row.appendChild(dot)
         row.appendChild(b)
-        row.onclick = () => showDetail(t.id)
+        const open = () => showDetail(t.id)
+        row.onclick = open
         row.style.cursor = 'pointer'
+        row.title = T('点击查看：') + (t.label || t.id)
+        keyboardRow(row, open, T('查看常用记忆：') + (t.label || t.id))
         body.appendChild(row)
       }
     }
@@ -3308,8 +3363,11 @@
         b.appendChild(el('div', 'nw', T('重要度 ') + (p.importance || 0) + ' · ' + (p.ws || '')))
         row.appendChild(dot)
         row.appendChild(b)
-        row.onclick = () => showDetail(p.id)
+        const open = () => showDetail(p.id)
+        row.onclick = open
         row.style.cursor = 'pointer'
+        row.title = T('点击查看：') + (p.label || p.id)
+        keyboardRow(row, open, T('查看同会话记忆：') + (p.label || p.id))
         body.appendChild(row)
       }
     }
@@ -3332,8 +3390,12 @@
       fill.style.background = TYPE_COLOR[nb.type] || '#8fb8d8'
       bar.appendChild(fill)
       b.appendChild(bar)
-      row.appendChild(dot)
-      row.appendChild(b)
+      // 可点击区域单独成一块，别把行内的「屏蔽」按钮包进 role=button 里：
+      // 嵌套的交互控件在读屏器里会被外层按钮吞掉，等于把删除能力藏了。
+      const openArea = el('div', 'nbr-open')
+      openArea.appendChild(dot)
+      openArea.appendChild(b)
+      row.appendChild(openArea)
       // 「这条关联算错了」：人工策展边直接断；自动推断的边记进屏蔽表，重建也不再连。
       // 蓝图父子边不在这里断：它由蓝图发布生成，要改就去蓝图里改父节点。
       const kill = el('button', 'mini kill', '×')
@@ -3381,12 +3443,14 @@
       }
       // 快照与示例都是只读的：不摆一个点了必然失败的「屏蔽」按钮。
       if (!API.snapshot && !API.demo) row.appendChild(kill)
-      row.onclick = () => {
+      const open = () => {
         state.stage.select(nb.id)
         state.stage.focusNode(nb.id, 2.1)
         showDetail(nb.id)
       }
-      row.title = T('点击查看：') + (nb.label || nb.id)
+      openArea.onclick = open
+      openArea.title = T('点击查看：') + (nb.label || nb.id)
+      keyboardRow(openArea, open, T('查看相邻记忆：') + (nb.label || nb.id))
       body.appendChild(row)
     }
 
@@ -3415,9 +3479,31 @@
     }
     bar.appendChild(copyId)
 
+    const share = el('button', 'btn ghost', T('复制链接'))
+    share.title = T('复制这条记忆的深链（不含访问口令）；打开后直接定位到它')
+    share.onclick = async () => {
+      try {
+        const u = new URL(location.href)
+        u.searchParams.set('focus', n.id)
+        // standalone 模式下页面可能是用 ?token=... 打开的；深链要能发出去，先把口令摘掉。
+        u.searchParams.delete('token')
+        u.hash = ''
+        toast((await copyText(u.toString())) ? T('已复制深链') : T('复制失败'))
+      } catch {
+        toast(T('复制失败'))
+      }
+    }
+    bar.appendChild(share)
+
     const focus = el('button', 'btn ghost', T('定位'))
-    focus.title = T('把镜头移到这条记忆')
-    focus.onclick = () => state.stage.focusNode(n.id, 2.4)
+    // 分页的大图里，详情可能是从深链直接读出来的：这颗星当前根本没装进画面。
+    const onPage = !state.nodeById || state.nodeById.has(n.id)
+    focus.setAttribute('aria-disabled', onPage ? 'false' : 'true')
+    focus.title = onPage ? T('把镜头移到这条记忆') : T('这条记忆不在当前这一页，先翻到它所在的页')
+    focus.onclick = () => {
+      if (!onPage) return toast(T('这条记忆不在当前这一页，先翻到它所在的页'))
+      state.stage.focusNode(n.id, 2.4)
+    }
     bar.appendChild(focus)
 
     const bpId = n.blueprintId || d.blueprintId || (d.blueprint && d.blueprint.id)
@@ -4601,11 +4687,21 @@
     })
 
     try {
+      const params = new URLSearchParams(location.search)
       // ?demo=1 直达示例星系：方便把示例链接发出去，也方便自动化验证。
       // 快照里没有后端，忽略这个参数。
-      if (!API.snapshot && new URLSearchParams(location.search).get('demo') === '1') API.setDemo(true)
+      if (!API.snapshot && params.get('demo') === '1') API.setDemo(true)
       await pullGraph()
-      showOnboard()
+      // ?focus=<记忆 id>：从详情「复制链接」出来的深链。
+      // 等图画完再定位，否则镜头会在 stage 还没建好时白跑一趟。
+      const focusId = (params.get('focus') || '').trim()
+      if (focusId) {
+        await showDetail(focusId, { focus: true, zoom: 2.2 })
+        // 深链有效时别再用新手卡片盖住详情；失效了才回到常规引导。
+        if (!state.detail) showOnboard()
+      } else {
+        showOnboard()
+      }
     } catch (err) {
       console.error('[nebula] boot failed', err)
       showBootError(err)
