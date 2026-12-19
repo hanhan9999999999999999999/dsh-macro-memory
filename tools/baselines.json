@@ -225,7 +225,7 @@
     "tools/probe-words.mjs": 22,
     "tools/probe-zh-sem.mjs": 6,
     "tools/smoke-blueprint.mjs": 33,
-    "verify.mjs": 2040
+    "verify.mjs": 2039
   },
   "ms": {
     "tools/check-client-bundle.mjs": 81,
