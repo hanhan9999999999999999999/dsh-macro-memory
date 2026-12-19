@@ -463,6 +463,22 @@ try {
   const p604MetaRow = readAll('SELECT content, importance FROM fact WHERE id = ?', p604MetaId)[0]
   check(p604MetaImport.status === 'imported' && p604ExpiryBefore !== null && p604MetaRow?.content === p604Old && p604MetaRow.importance === 4 && revisionCount({ workspace: ws, dir: '.dsh-meow', id: p604MetaId }) === p604MetaRevsBefore, 'P604f 同有效正文的旧版回退还带真实元数据修改时，只写重要度、不新增留底', JSON.stringify({ status: p604MetaImport.status, before: p604MetaRevsBefore, after: revisionCount({ workspace: ws, dir: '.dsh-meow', id: p604MetaId }), row: p604MetaRow, expiryReply: p604LaterExpiry.slice(-120) }))
   check(p604ExpiryAfter !== null && p604ExpiryAfter.at === p604ExpiryBefore.at, 'P604g 正文没有改写的回退不顺带倒回较早的到期快照，保留用户后来单独设置的到期日', JSON.stringify({ before: p604ExpiryBefore, after: p604ExpiryAfter, reply: p604MetaRestore.slice(0, 260) }))
+
+  const p605Plain = await remember('天是蓝的。', 'p605-no-prior-slots', ['天空', '颜色', '蓝色', '自然'])
+  const p605PlainId = idOf(p605Plain)
+  const p605PlainBefore = stored(p605PlainId)
+  const p605PlainReply = await call('memory_update', { id: p605PlainId, content: '海是咸的。' })
+  const p605PlainAfter = stored(p605PlainId)
+  const p605PlainSlots = readAll('SELECT * FROM memory_slots WHERE memory_id = ?', p605PlainId)
+  check(p605PlainBefore === '天是蓝的。' && p605PlainAfter === '海是咸的。' && p605PlainSlots.length === 0 && !/槽位已清掉|槽位这次没清掉|槽位这次没更新/.test(p605PlainReply), 'P605a 原文与改后正文都没有槽位时，不谎称清掉了旧槽位或删除失败', JSON.stringify({ before: p605PlainBefore, after: p605PlainAfter, slots: p605PlainSlots, reply: p605PlainReply }))
+
+  const p605Rich = await remember('小李 今天 把发布脚本从 npm 换成了 pnpm，因为锁文件总是冲突', 'p605-clears-existing-slots', ['发布脚本', 'npm', 'pnpm', '锁文件', '冲突', '小李', '今天'])
+  const p605RichId = idOf(p605Rich)
+  const p605RichBefore = readAll('SELECT * FROM memory_slots WHERE memory_id = ?', p605RichId)
+  const p605RichReply = await call('memory_update', { id: p605RichId, content: '天是蓝的。', allowShrink: true })
+  const p605RichAfter = stored(p605RichId)
+  const p605RichSlots = readAll('SELECT * FROM memory_slots WHERE memory_id = ?', p605RichId)
+  check(p605RichBefore.length === 1 && p605RichAfter === '天是蓝的。' && p605RichSlots.length === 0 && /槽位已清掉/.test(p605RichReply), 'P605b 原有槽位遇到无法重算的新正文时仍真正删除，并如实报告已清掉', JSON.stringify({ before: p605RichBefore, after: p605RichSlots, content: p605RichAfter, reply: p605RichReply }))
 } finally {
   if (eng) await eng.close()
   if (priorDshHome === undefined) delete process.env.DSH_HOME
