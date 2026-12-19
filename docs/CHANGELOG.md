@@ -1,3 +1,10 @@
+## 发版后维护（2026-12-20，未发版） · P661 邻域错边账按双端可见性过滤
+
+- 起点与边界：clean HEAD 5ff429e5，版本仍 0.78.0；改生产前备份 D:\备份\20261220-060328-p661-suspect-source-visibility\originals-head.zip（25,194,625 B，git archive HEAD），路径记在 .analysis/p661-backup-path.txt。只在隔离临时工作区复现，不改正式库或运行中的 DSH。
+- 缺陷：lib/macro/neighbor.js 读共享错边账时只对复合键竖线后的邻居端点调用 hiddenHit。真实跨条边可以是私有起点→公开邻居；旧实现仍把该邻居列入 withheld 并压住注入，即使调用者的 hidden 已明确包含起点（含只给 8 位短编号）。同源的“仍然压账”统计也只检查第二端点，会把被排除的跳计进诊断。不是声称已发生正文外泄。
+- 最小修法：共享键按 | 拆成端点，任一端被 hiddenHit 判为不可见，整跳不进入 withheld 和 neighbor-suspect 的 still 统计；读取和统计共用 edgeHidden。共享账本保留原记录，可见端点、短编号兼容、阈值与衰减、提示和写入规则不变。
+- 判据与相邻：probe-neighbor 新增 P661a–e（164→169）。私有起点→公开邻居不压账且照常注入；私有邻居不影响其他公开邻居；起点只给 8 位短编号同样排除；混合账只统计双端可见的跳且日志不带私有 ID；双端可见的跨条账仍压住原邻居。旧实现 166 过/3 败 exit1（a/c/d），修后两次 169/169 exit0（4246/2948 ms）；suspect-visible 8、inject-hidden 15、injectlog 86 全过。只局部及根验，未跑全量。
+- 口径与还原：tools/baselines.json 只改 probe-neighbor counts164→169、ms3578→2948，budgetMs30000 不动；227 支 counts 合计 10235（含根验证自身2039）、ms合计1202924，对外含根自证为10236。按备份还原源码、探针、基线与文档并重生骨架；未推送、未发版、未同步实装、未重启 DSH、未写正式库。
 ## 发版后维护（2026-12-20，未发版） · P660 预计算缓存坏容器恢复
 
 - 起点与边界：clean HEAD 73f734c9，版本仍 0.78.0；改生产前备份 D:\备份\20261220-055635-p660-precomputed-shapes\originals-head.zip（25,191,969 B，git archive HEAD），路径记在 .analysis/p660-backup-path.txt。只在隔离临时库复现，不碰正式库或运行中的 DSH。

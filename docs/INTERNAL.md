@@ -1,3 +1,10 @@
+## 发版后维护（2026-12-20，未发版） · P661 邻域错边账双端可见性收口（内部台账）
+
+- 起点 clean HEAD 5ff429e5，发布版本 0.78.0；改前备份 D:\备份\20261220-060328-p661-suspect-source-visibility\originals-head.zip（25,194,625 B），.analysis/p661-backup-path.txt 记录同路径。生产改动仅 lib/macro/neighbor.js。
+- 缺陷与证据：P642 收口只对账本键 a|b 的 b 端过 hiddenHit。真实跨条错边可记录私有 a→可见 b，.analysis/p661-repro.mjs 隔离工作区写该账并走真实 createNeighborInjector.decide：hidden 含 SRC 时旧实现不注入 MID，日志 reason=suspect withheld=1 ids=MID，账本原样；把 hidden 收为起点 8 位前缀仍如此。直接查询 hiddenHit 对私有 a 返回 true，实际 decide 只查询 b。旁路检查发现 b 为私有而伪造 bridge 仍返回 b 的情形不属于本次生产缺陷：真实 bridge 按 hidden 过滤邻居，注入器读取共享账的职责是两端隐藏的跳都不参与压账；对应反例已改为公开 OTHER 的正常对照。
+- 最小修法与边界：edgeHidden(key) 把复合键拆成各段，只要任一端 hiddenHit 为真就排除。读账建 withheld 用它，成功一轮后统计 still 也用它；日志不会把隐藏起点算入 withheld，且仍只列可见被压邻居的 id。未改账本格式、记录学习或清理规则；原账行继续保留。探针 scratch 早期静态导入导致少量自建 p661 ledger 文件，已只移除本次创建的四项并改为先设隔离 DSH_HOME 再动态导入；正式探针在 tmpHome 内运行。
+- 红绿与相邻：tools/probe-neighbor.mjs 末尾新增 P661a–e，164→169。a 私有起点→公开 MID 应注入且无 suspect 日志、原行保留；b hidden 含 MID，bridge 返回公开 OTHER，应照常注入且无日志；c hidden 仅 SRC 八位前缀同样不压 MID；d 混合跨条账仅 OTHER|DST 双端可见，MID 注入，still 仅计 DST，不写隐藏 SRC/MID；e 无 hidden 的跨条账仍压 MID 且轮次不变。最终旧实现 .analysis/p661-red.log exit1、166 通过/3 失败，仅 a/c/d；修后 .analysis/p661-green1.log、p661-green2.log 均 ALL PASS169/169 exit0，实测4246/2948ms，基线取2948。相邻 probe-suspect-visible 8/8、probe-inject-hidden 15/15、probe-injectlog86/86 均 exit0；未跑全量。
+- 基线与文档：tools/baselines.json 只改 neighbor counts164→169、ms3578→2948、budgetMs30000不变；227支 counts合计10235（含根验自身2039）、ms合计1202924，对外含根自证10236。README 中英、docs README/GLOSSARY/ONBOARDING、EVAL-CLAIMS当前行、CHANGELOG/INTERNAL、FIX 台账同步，保留历史。只读检查与根验另记，未 push、发版、同步实装、重启或写正式库；还原按备份恢复生产、探针、基线、文档并重生骨架。
 ## 发版后维护（2026-12-20，未发版） · P660 预计算缓存坏容器恢复
 
 - 起点 clean HEAD 73f734c9，发布版本 0.78.0；改动前备份 D:\备份\20261220-055635-p660-precomputed-shapes\originals-head.zip（25,191,969 B），.analysis/p660-backup-path.txt 记录同路径。.analysis/p660-red.log 对真实搜索工具复现：stats:null 四次均在搜索完成计数时抛 Cannot read properties of null，entries:null 四次均在查缓存时抛同类异常；stats:[] 与 entries:[] 四次都返回但无一 cached，localCalls 均为 4，而非正常的 3。

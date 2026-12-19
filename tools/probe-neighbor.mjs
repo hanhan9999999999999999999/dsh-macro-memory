@@ -1563,6 +1563,75 @@ const recall = [
     eLines[0] ?? e.log.slice(-260))
 }
 
+// ── P661 错边账的可见性必须同时检查两个端点，不能只看被压住的邻居 ──────────
+{
+  const { neighborSuspectPath } = await import(pathToFileURL(join(root, 'lib', 'macro', 'store.js')).href)
+  const SRC = 'src661aa-1111-4222-8333-444444444444'
+  const MID = 'mid661bb-1111-4222-8333-444444444444'
+  const DST = 'dst661cc-1111-4222-8333-444444444444'
+  const OTHER = 'oth661dd-1111-4222-8333-444444444444'
+  const p661Recall = (id) => [
+    '星图邻域（1 跳，1 条）：', '',
+    '1. [lesson] 项目甲     强度 0.82 部署排期说明',
+    `  id: ws:${id}`,
+    '  为什么：经由「部署排期」的cooc关联扩散而来',
+  ].join('\n')
+  const p661Ask = { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '今天这个天气真好啊' }] }
+  const p661Run = async (name, edges, recallId, hidden) => {
+    const ws = join(tmpHome, 'p661-' + name)
+    const ledgerPath = neighborSuspectPath(ws)
+    mkdirSync(dirname(ledgerPath), { recursive: true })
+    writeFileSync(ledgerPath, JSON.stringify({ v: 1, round: 10, edges }), 'utf8')
+    const inj = NB.createNeighborInjector({
+      ctx: { on: () => () => {} },
+      bridge: { tryCall: async () => ({ text: p661Recall(recallId) }) },
+      config: {}, meowDir: () => '.dsh-meow', logger: () => {},
+      loadLlm: async () => ({ createUserMessage: (o) => o }),
+      execOf: () => ({ visibility: { hidden } }),
+    })
+    const sid = 'p661-' + name
+    const out = await inj.decide({ agent: { session: { id: sid, header: { cwd: ws } } } }, { kind: 'enter', messages: [p661Ask] })
+    const logPath = join(ws, '.dsh-meow', 'dream-debug.log')
+    return { out, log: existsSync(logPath) ? readFileSync(logPath, 'utf8') : '', ws }
+  }
+  const edge = { n: 3, first: 8, last: 10 }
+  const cross = { [`${SRC}|${MID}`]: edge }
+
+  const a = await p661Run('private-source', cross, MID, new Set([SRC]))
+  const aSuspect = a.log.split('\n').filter((line) => line.includes('neighbor-suspect'))
+  ok('P661a 私有起点→可见邻居：起点不可见，整跳不参与压账，可见邻居正常注入且不记待压账日志',
+    a.out.messages.length === 2 && a.out.messages[1].content[0].text.includes(MID.slice(0, 8)) &&
+      aSuspect.length === 0 && !a.log.includes('reason=suspect') &&
+      Object.keys(NB.readSuspectLedger(a.ws).edges).includes(`${SRC}|${MID}`),
+    a.out.messages[1]?.content[0]?.text.slice(0, 80) ?? a.log.slice(-260))
+
+  const b = await p661Run('private-neighbor', cross, OTHER, new Set([MID]))
+  ok('P661b 私有邻居端点不参与压账：公开的其他邻居照常注入，也不记这条私有跳的日志',
+    b.out.messages.length === 2 && b.out.messages[1].content[0].text.includes(OTHER.slice(0, 8)) &&
+      !b.log.includes('neighbor-suspect') && !b.log.includes(MID) &&
+      Object.keys(NB.readSuspectLedger(b.ws).edges).includes(`${SRC}|${MID}`),
+    b.out.messages[1]?.content[0]?.text.slice(0, 80) ?? b.log.slice(-260))
+
+  const c = await p661Run('short-private-source', cross, MID, new Set([SRC.slice(0, 8)]))
+  ok('P661c hidden 只有起点的 8 位短编号时，同样不拿别人的边压可见邻居',
+    c.out.messages.length === 2 && c.out.messages[1].content[0].text.includes(MID.slice(0, 8)) && !c.log.includes('neighbor-suspect'),
+    c.log.slice(-260))
+
+  const d = await p661Run('mixed-cross', { ...cross, [`${OTHER}|${DST}`]: edge }, MID, new Set([SRC]))
+  const dLine = d.log.split('\n').find((line) => line.includes('neighbor-suspect')) ?? ''
+  ok('P661d 混合跨条账：只数两端可见的那一跳，私有起点整跳排除，正常邻居照样注入',
+    d.out.messages.length === 2 && d.out.messages[1].content[0].text.includes(MID.slice(0, 8)) &&
+      /withheld=1\b/.test(dLine) && dLine.includes(`ids=${DST}`) && !dLine.includes(OTHER) &&
+      !d.log.includes(SRC) && !d.log.includes(MID),
+    dLine || d.log.slice(-260))
+
+  const e = await p661Run('both-visible', cross, MID, new Set())
+  const eSkip = e.log.split('\n').find((line) => line.includes('reason=suspect')) ?? ''
+  ok('P661e 阴性对照：两端没有隐藏时，原来的跨条错边仍压住邻居并保留账本',
+    e.out.messages.length === 1 && /withheld=1\b/.test(eSkip) && NB.readSuspectLedger(e.ws).round === 10,
+    eSkip || e.log.slice(-260))
+}
+
 // 那个句柄在 Windows 上会占住临时工作区，不关就删不掉（EPERM）。收尾前统一关掉。
 const MeowMod = await import(pathToFileURL(join(root, 'vendor/meow-memory/lib/index.js')).href)
 MeowMod.closeAllDbs()

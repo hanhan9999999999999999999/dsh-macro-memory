@@ -192,7 +192,7 @@ const STEPS = [
   ['tools/probe-vocab.mjs', '词表最近词账：`noSuchWord` 时从真库 active 词表按字面相似度给最多 3 个候选、没词时闭嘴、正常命中/纯噪声/空库不出现候选句；候选随 project/level/status 收窄，不跨项目荐词；`as_of` 回溯不拿今天的词表荐词；archived/stale/hidden 不进词表'],
   ['tools/probe-rhythm.mjs', '注入节奏账：两道闸默认不生效（不传字段＝0.6.43 逐位相同）、会话累计预算到顶整轮不注入且账本不被改坏、同话题只挡「不比上轮明显更相关」的条目（换话题/上轮低分/短句三条阴性对照）、词面与最高分真的写回会话文件、五个配置面与面板字段表一处不漏'],
   ['tools/probe-session-cap.mjs', '会话账本的 searched / accessed 有上限（P73）：长会话里写盘只留最近 600 条、最老的回到候选、没被截掉的仍然不重复给、截断点在 writeSeenFile 而不是某个 mark* 调用点'],
-  ['tools/probe-neighbor.mjs', '邻域纠错账：弱邻居（<0.35）不注入也不硬凑、强邻居与卡门槛的一条不少、尾部给出**现成**的 nebula_link(mute) 命令、未沾词的条目打标并点出来、尾部不挤掉条目、minScore 调 0 弱邻居回来（阴性对照）、配置面 schema/白名单/注入器一路接上、账本目录按天/按数清理且写盘按 400 条裁剪；P642 错边账读侧只统计当前执行者可见的边，隐藏端点不进入 withheld 或诊断日志'],
+  ['tools/probe-neighbor.mjs', '邻域纠错账：弱邻居（<0.35）不注入也不硬凑、强邻居与卡门槛的一条不少、尾部给出**现成**的 nebula_link(mute) 命令、未沾词的条目打标并点出来、尾部不挤掉条目、minScore 调 0 弱邻居回来（阴性对照）、配置面 schema/白名单/注入器一路接上、账本目录按天/按数清理且写盘按 400 条裁剪；P642 错边账读侧只统计当前执行者可见的边，隐藏端点不进入 withheld 或诊断日志；P661 错边账按双端可见性过滤：私有起点（含 8 位短前缀）不再压住公开邻居，读账和统计一致，原账本保留'],
   ['tools/probe-settings.mjs', '设置面板账：六个注入/邻域旋钮真的进 FIELDS（分组、bool/num、不带 sub）、出厂值与引擎和融合层默认逐个相等、三语文案齐全且 zh 没被双转义、UI_KEYS 一条不少、写根键能被 resolveConfig 读回（旧嵌套段铺底、根键覆盖）'],
   ['tools/probe-injectlog.mjs', '注入账本：memory_admin(action="inject") 念 dream-debug.log——六个闸门读数逐键读到、spent 取除号前那一半、hit 三态（yes/null/缺字段）、四种挡下出口各归位且坏行不算账、两代日志连读、字数合计能验算、「没账/读不出/旧格式不全」三态分开说、limit=0 只关明细、闸门读 config 不写死、面板只读字节不变'],
   ['tools/probe-ledger-route.mjs', '账本路由（0.62.0）：GET /meow-memory/ledger 真起 handler——注入账与成本账同源读出、stats 的轮数/字数/失败/均值和 byReason/byTool 逐格对得上、limit 透传、token 只给区间并明说「不是账单」、降级告警为 0'],
