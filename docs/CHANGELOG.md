@@ -1,3 +1,10 @@
+## 发版后维护（2026-12-20，未发版） · P669 星图离线快照的关注切片保留起点
+
+- 起点与边界：clean HEAD 5ef49102，版本仍 0.78.0；改生产前备份 D:\备份\20261220-073312-p669-focus-trim\originals-head.zip（25,229,298 B，git archive HEAD），路径记在 .analysis/p669-backup-path.txt。只在隔离夹具与临时输出验证，不改正式库或运行中的 DSH。
+- 缺陷：关注切片先按中心跳数选范围，再对上万条时的分享上限裁剪。旧裁剪对全部候选只按重要度、访问量、创建时间和 ID 排序，没有保护用户指定的起点；低重要度起点会落选，实际导出的节点、正文和内边不含中心，标签却仍宣称以它为中心。这是导出内容与所选范围不一致，不是数据丢失或隐私越界。
+- 最小修法：超限且范围是关注切片时，先保住已通过 hide 校验的起点；若原优先级前 N 不含起点，仅用它替换末位，其余名额和排序按原规则。未超限、整库、工作区、项目裁剪不变。scope.trimmed.by 对关注切片记 anchor+importance，离线页面提示补上“并优先保留关注节点”；单条上限只导出起点且不留悬空边。
+- 判据与相邻：新增 probe-nebula-share P669a–i，覆盖低重要度与高重要度起点、上限一与三、未裁剪跳数边界、非关注工作区/项目正常裁剪，以及 buildShareHtml 真实快照载荷中的正文与切片内连边、诚实提示。旧实现 4/9，仅五个缺陷相关用例失败，四个正对照通过；修后两次 9/9 exit0（后次实测 295 ms），临时访存不改盘。相邻 probe-nebula 167/167、probe-nebula-routes 4/4、probe-nebula-hidden 24/24、probe-fusion 均通过。仅局部及根验，未跑全量。
+- 口径与还原：tools/baselines.json 新增 probe-nebula-share counts9/ms295/budgetMs30000；231 项合计 counts 10294（含根验证自身 2039），对外含根自证 10295。vendor 清单重生后 nebula 67 文件 1,575,968 B，sha256 27606947d6f99dede2b20f06e941f276984614ba102c185b7e8454bc50173c16；其余 vendor 未动。还原按备份恢复 share.js、撤回新探针并回退基线、清单、check-all 与文档后重生骨架；未推送、未发版、未同步实装、未重启 DSH、未写正式库。
 ## 发版后维护（2026-12-20，未发版） · P668 星图外部推送的读取键不再因截断而相撞
 
 - 起点与边界：clean HEAD 0778bd6e，版本仍 0.78.0；改生产前备份 D:\备份\20261220-072416-p668-ingest-source-identity\originals-head.zip（25,225,192 B，git archive HEAD），路径记在 .analysis/p668-backup-path.txt。只在临时目录验证，不改正式库或运行中的 DSH。

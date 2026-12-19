@@ -363,8 +363,11 @@ function buildShareSlice(nebula, scope = null, opts = {}) {
         )
       })
       .slice(0, limit)
+    // [local-patch 2026-12-20 P669] 关注切片先保住起点，其余名额仍按原优先级取。
+    const anchored = scope?.kind === 'focus' && seedIdx >= 0
+    if (anchored && !ranked.includes(seedIdx)) ranked[ranked.length - 1] = seedIdx
     keep = new Set(ranked)
-    trimmed = { cap: limit, total: keptTotal, shown: keep.size, by: 'importance' }
+    trimmed = { cap: limit, total: keptTotal, shown: keep.size, by: anchored ? 'anchor+importance' : 'importance' }
   }
 
   const oldToNew = new Map()
@@ -611,7 +614,9 @@ export async function buildShareHtml(nebula, meta = {}, opts = {}) {
       scope.trimmed.total +
       ' 条（按重要度与访问量取前 ' +
       scope.trimmed.cap +
-      ' 条）。完整数据请按工作区分片导出。'
+      ' 条' +
+      (scope.trimmed.by === 'anchor+importance' ? '，并优先保留关注节点' : '') +
+      '）。完整数据请按工作区分片导出。'
     out = put(
       out,
       '<body>',
