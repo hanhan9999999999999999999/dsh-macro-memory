@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -17,6 +17,8 @@ const check = (cond, name, detail = '') => {
 }
 const idOf = (text) => String(text ?? '').match(/\b[0-9a-z][0-9a-z-]{20,}\b/i)?.[0] ?? ''
 const home = mkdtempSync(join(tmpdir(), 'probe-update-revision-'))
+const priorDshHome = process.env.DSH_HOME
+process.env.DSH_HOME = home
 const ws = join(home, 'ws')
 mkdirSync(join(ws, '.dsh-meow'), { recursive: true })
 const dbPath = join(ws, '.dsh-meow', 'memory.db')
@@ -137,8 +139,57 @@ try {
   const p591EvLog = readAll('SELECT reason FROM memory_evidence_log WHERE memory_id = ? ORDER BY id DESC LIMIT 1', p591DirectId)[0]
   const p591EvFact = readAll('SELECT content, updated_at FROM fact WHERE id = ?', p591DirectId)[0]
   check(p591EvReply.includes('只更新了宏层证据等级') && p591EvRow?.grade === 'verified' && p591EvRow?.ref === 'P591 独立复核读数 B-9' && p591EvLog?.reason === 'update' && p591EvFact?.content === p591Long && p591EvFact?.updated_at === p591EvBefore?.updated_at && revisionCount({ workspace: ws, dir: '.dsh-meow', id: p591DirectId }) === 0, 'P591e 正文实际没变但显式附新依据：只更新证据旁表，不声称重写正文或留假版本', JSON.stringify({ reply: p591EvReply.slice(0, 260), ev: p591EvRow, log: p591EvLog, before: p591EvBefore, after: p591EvFact }))
+  // P592：正文没变只该省掉文字重写，同一调用里的状态、归属等修改仍须交给上游处理。
+  const p592Same = 'P592 合并更新对照：旧条目正文保持不变。'
+  const p592StatusId = idOf(await remember(p592Same, 'p592-status', ['合并更新', '状态']))
+  const p592StatusReply = await call('memory_update', { id: p592StatusId, content: p592Same, status: 'stale' })
+  const p592StatusRow = readAll('SELECT content, status FROM fact WHERE id = ?', p592StatusId)[0]
+  check(p592StatusRow?.status === 'stale' && p592StatusRow?.content === p592Same && !p592StatusReply.includes('这次没改'), 'P592a 相同正文搭 status：状态真的更新，不因正文无改动丢掉状态字段', JSON.stringify({ reply: p592StatusReply.slice(0, 220), row: p592StatusRow }))
+
+  const p592ProjectText = 'P592 归属对照：这条只迁移项目，正文不变。'
+  const p592PaddedId = idOf(await remember(p592ProjectText, 'p592-project-old', ['合并更新', '项目']))
+  const p592PaddedBefore = readAll('SELECT content, project, updated_at FROM fact WHERE id = ?', p592PaddedId)[0]
+  const p592PaddedReply = await call('memory_update', { id: p592PaddedId, content: ` \n${p592ProjectText}\t `, project: 'p592-project-new' })
+  const p592PaddedAfter = readAll('SELECT content, project, updated_at FROM fact WHERE id = ?', p592PaddedId)[0]
+  check(p592PaddedAfter?.project === 'p592-project-new' && p592PaddedAfter?.content === p592PaddedBefore?.content && p592PaddedAfter?.updated_at !== p592PaddedBefore?.updated_at && !p592PaddedReply.includes('这次没改'), 'P592b 仅多空白的相同正文搭 project：仍执行项目迁移，正文保持原值', JSON.stringify({ reply: p592PaddedReply.slice(0, 220), before: p592PaddedBefore, after: p592PaddedAfter }))
+
+  const p592MetaText = 'P592 元数据对照：重要性提高，关键词重新标记。'
+  const p592MetaId = idOf(await remember(p592MetaText, 'p592-meta', ['合并更新', '元数据']))
+  const p592MetaReply = await call('memory_update', { id: p592MetaId, content: p592MetaText, importance: 4, keywords: ['合并更新', '元数据', '保留'] })
+  const p592MetaRow = readAll('SELECT content, importance, keywords FROM fact WHERE id = ?', p592MetaId)[0]
+  check(p592MetaRow?.importance === 4 && String(p592MetaRow?.keywords ?? '').includes('保留') && !p592MetaReply.includes('这次没改'), 'P592c 正文相同搭重要性和关键词：两项都随同一次调用生效', JSON.stringify({ reply: p592MetaReply.slice(0, 220), row: p592MetaRow }))
+
+  const p592EvText = 'P592 证据对照：正文保留，状态归档并附上新的核验记录。'
+  const p592EvId = idOf(await remember(p592EvText, 'p592-evidence', ['合并更新', '证据']))
+  const p592EvReply = await call('memory_update', { id: p592EvId, content: ` ${p592EvText}\n`, status: 'archived', evidence_level: 'verified', evidence_ref: 'P592 同行复核记录 C-3' })
+  const p592EvRow = readAll('SELECT content, status FROM fact WHERE id = ?', p592EvId)[0]
+  const p592EvGrade = readAll('SELECT grade, ref FROM memory_evidence WHERE memory_id = ?', p592EvId)[0]
+  check(p592EvRow?.status === 'archived' && p592EvRow?.content === p592EvText && p592EvGrade?.grade === 'verified' && p592EvGrade?.ref === 'P592 同行复核记录 C-3' && !p592EvReply.includes('只更新了宏层证据等级'), 'P592d 相同正文搭显式证据和 status：证据与状态都生效，不提前返回只记证据', JSON.stringify({ reply: p592EvReply.slice(0, 300), row: p592EvRow, evidence: p592EvGrade }))
+
+  const p592RepeatText = 'P592 重复对照：请求值与库里每一项相同。'
+  const p592RepeatId = idOf(await remember(p592RepeatText, 'p592-repeat', ['合并更新', '重复']))
+  const p592RepeatBefore = readAll('SELECT content, status, updated_at FROM fact WHERE id = ?', p592RepeatId)[0]
+  const p592RepeatReply = await call('memory_update', { id: p592RepeatId, content: p592RepeatText, status: 'active' })
+  const p592RepeatAfter = readAll('SELECT content, status, updated_at FROM fact WHERE id = ?', p592RepeatId)[0]
+  check(p592RepeatAfter?.updated_at === p592RepeatBefore?.updated_at && p592RepeatAfter?.status === 'active' && p592RepeatReply.includes('这次没改'), 'P592e 对照：正文与状态都已是请求值时不写库、不拨更新时间，仍如实说没改', JSON.stringify({ reply: p592RepeatReply.slice(0, 220), before: p592RepeatBefore, after: p592RepeatAfter }))
+
+  const p592EvidenceOnlyText = 'P592 仅证据对照：正文不变，只补一份核验。'
+  const p592EvidenceOnlyId = idOf(await remember(p592EvidenceOnlyText, 'p592-evidence-only', ['合并更新', '仅证据']))
+  const p592EvidenceOnlyReply = await call('memory_update', { id: p592EvidenceOnlyId, content: `  ${p592EvidenceOnlyText}\t`, evidence_level: 'verified', evidence_ref: 'P592 仅证据复核 D-4' })
+  const p592EvidenceOnlyGrade = readAll('SELECT grade, ref FROM memory_evidence WHERE memory_id = ?', p592EvidenceOnlyId)[0]
+  check(p592EvidenceOnlyGrade?.grade === 'verified' && p592EvidenceOnlyGrade?.ref === 'P592 仅证据复核 D-4' && p592EvidenceOnlyReply.includes('只更新了宏层证据等级'), 'P592f 对照：相同正文只搭证据且无其他字段，保留只更新证据的回执', JSON.stringify({ reply: p592EvidenceOnlyReply.slice(0, 240), evidence: p592EvidenceOnlyGrade }))
+
+  const p592LinkText = 'P592 关联对照：正文不变，同一次调用补一条邻居边。'
+  const p592LinkId = idOf(await remember(p592LinkText, 'p592-link-source', ['合并更新', '关联']))
+  const p592LinkTargetId = idOf(await remember('P592 关联目标：被同一调用的 links 指向。', 'p592-link-target', ['合并更新', '目标']))
+  const p592LinkReply = await call('memory_update', { id: p592LinkId, content: p592LinkText, links: [p592LinkTargetId] })
+  const p592LinkRow = readAll('SELECT content FROM fact WHERE id = ?', p592LinkId)[0]
+  const p592Queued = readFileSync(join(home, 'macro-memory', 'pending-links.jsonl'), 'utf8').trim().split(/\r?\n/).map((line) => JSON.parse(line)).some((entry) => entry.a === p592LinkId && entry.b === p592LinkTargetId)
+  check(p592LinkRow?.content === p592LinkText && p592Queued && p592LinkReply.includes('关联已排队 1 条') && !p592LinkReply.includes('这次没改'), 'P592g 相同正文搭 links：关联旁表照常写入，正文不变也能连邻居', JSON.stringify({ reply: p592LinkReply.slice(0, 300), row: p592LinkRow, queued: p592Queued }))
 } finally {
   if (eng) await eng.close()
+  if (priorDshHome === undefined) delete process.env.DSH_HOME
+  else process.env.DSH_HOME = priorDshHome
   try { rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) } catch {}
 }
 console.log(fails.length === 0 ? `ALL PASS — ${pass} passed` : `${fails.length} failed — ${pass} passed`)

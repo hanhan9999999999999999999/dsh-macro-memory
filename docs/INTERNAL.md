@@ -1,3 +1,15 @@
+## 发版后维护（2026-12-19，未发版） · P592 同文更新保留其他字段的真实写入
+
+- 起点 `9850850e`（P591 已本地提交），改前归档 `D:\备份\20261219-161208-p592-restore-content\originals-head\files.zip`。版本仍 0.76.0，未推送、发版、同步实装、写正式记忆库或重启 DSH。
+- 病与实据：`lib/macro/defs/update.js` 在正文规范化后与库中相同就提前返回。真实引擎中，同文搭 `status: stale` 的旧回执是「这次没改」，库中仍 active；同文搭 `project`、`importance`、`keywords` 全部被吞。padding 同文搭 `status: archived` 与显式 `evidence_level: verified` 时只保存了证据且谎称只更新证据，状态仍 active；同文搭 `links` 直接拒绝，未排入待补队列。
+- 改法：判断正文相同后，只忽略确实已等于当前值的 status；若还有 status/project/importance/goal/keywords/links/expires_hint 中非空的新值，或已有待提交的 scope，就不走同文早退。继续到统一流程时，只有正文未变才从上游 payload 省去 content，同时保留其他字段；上游只报字段全未写时，仍由现有旁表处理与回执说明关联/到期等实际结果。只有补证据且无其他有效写入仍走原早退；重复当前状态没有其他新值仍返回未改。未改 vendor、schema、工具面、依赖、客户端、其他写入口或正式库。
+- 判据：`tools/probe-update-revision.mjs` 由 28 扩到 35 条，P592a–g 覆盖状态实际更新、项目与时间迁移、重要性与关键词、证据与归档并存、重复当前状态不改、仅补证据、同文 links 入临时队列。隔离夹具后的红测 `.analysis/p592-red-isolated.log` **30 passed / 5 failed**，仅 a/b/c/d/g 红；e/f 为既有行为对照。修后 `.analysis/p592-timed-repeat.log` **35/35、18194 ms**；临时计时确认排队路径约 14 秒，其余调用通常几十毫秒。
+- 夹具隔离事故与处置：首次运行 P592g 时探针未重定向宏层数据目录，真实引擎把一条测试关联写入了正式 `D:\dsh-home\macro-memory\pending-links.jsonl`。已先完整备份到 `D:\备份\20261219-161444-p592-pending-testcleanup\pending-links.jsonl`，按本条两端 ID、工作区和时间精确移除自己新增的一条，其他记录保留；随后探针在启动引擎前设置临时 `DSH_HOME`，复跑并核对正式队列字节数/修改时间未再变化。没有删除或改写记忆库，也没有动既有他人的待补项。
+- 相邻验证：`.analysis/p592-probe-update-guard.log` 16 条、`p592-probe-update-cli.log` 退出 0、`p592-probe-update-private.log` 26 条、`p592-probe-assurance.log` 31 条、`p592-probe-merge.log`、`p592-probe-consolidate.log`、`p592-probe-revision-warn.log`、`p592-probe-expiry-only.log` 7 条、`p592-probe-anchors.log` 24 条均退出 0；仅局部回归，未跑全量。
+- 读数：`tools/baselines.json` 的 update-revision counts 28→35、ms 1062→18194、budgetMs 30000→60000（预算须不少于实测两倍，首次根验证因 30 秒预算不足使一项自检变红，调整后通过）；基线 counts 合计 9770→**9777**、ms 合计 1082543→**1099675**，含根验证自身 1 条对外 **9778**，suite 仍 222。`tools/check-all.mjs` 说明同步；README、docs README/GLOSSARY/ONBOARDING/EVAL-CLAIMS、CHANGELOG、本台账、FIX 报告与骨架同步，历史记录旧数保留。
+- 边界：正文相同不代表其他字段相同；此次只把手动更新时同文早退的边界纠正，不将同文写入宣传为完整无副作用模型。上游版本并存、自动巩固/取代与通用规范化沿用原契约。
+
+
 ## 发版后维护（2026-12-19，未发版） · P591 防误删、改写判定和留底按同一份有效正文
 
 - 起点 `620c47ff`（P590 已本地提交），改前归档 `D:\备份\20261219-160213-p591-effective-content\originals-head\files.zip`。版本仍 0.76.0，未推送、发版、同步实装、写正式库或重启 DSH。
