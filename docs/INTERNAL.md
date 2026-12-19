@@ -1,3 +1,11 @@
+## 发版后维护（2026-12-19，未发版） · P602 反思轮运行错误的持久任务即时转回等待
+
+- 起点 `66c21bef`（P601 已本地提交），改前归档 `D:\备份\20261219-173420-p602-resume-review\originals-head\files.tar`。版本仍 0.76.0，未推送、发版、同步实装或重启 DSH。
+- 病与根因：用户插话取消走 turn/end aborted，P598–P601 已保存 waiting；而传输或上游错误让模型轮异常结束，不进入 agent/turn-stopping。`vendor/meow-memory/lib/index.js` 的 session/event `turn/end error` 旧分支只调用 releaseDream / handleMemoryTurnFailure，两者只结算梦境租约；反射任务没有租约，其 `reflectresume` 持久状态留在 running、attempts 仍为 0。下条真实用户消息的 noteBackgroundUserEvent 会顺带把陈旧 running 改成 waiting，所以后续续排碰巧能发生；这不能可靠表达失败后的状态，不能依赖后续用户事件来做故障结算。
+- 改法：在既有错误处理之前增加仅针对插件轮（`isPluginTurn` 为真）的 turn/end error 旁路，存在记忆库时读取 reflectresume；只有 status === running 才改为 waiting、interruptedByUser=false，attempts 取非负有限基数（Number 无效按 0）加一，写回原 job（id、message、创建时间不变）。复用现有 writeBackgroundJob 持久化，不改 resume/settle、梦境释放策略、租约/常量、schema、工具面、依赖或正式库。
+- 判据：`tools/probe-memory-resume.mjs` 51→57 条，真实 apply 注册回调、临时 SQLite。P602a/d 在 turn/end error 后立刻断言 waiting、原报文保留、attempts>=1、interruptedByUser=false；旧 `.analysis/p602-red.log` 为 55 passed / 2 failed，a/d 都读到 running attempts0。b/e 在旧实现也通过，因为下一用户消息的旁路把陈旧 running 改成 waiting；因此只把 a/d 当作有效红证，不把 b/e 当修复贡献。修复后 a–f 通过：传输错误/上游运行错误都即时 waiting，下一普通用户收尾续排原反思同一任务，正常完成后清任务；已正常结束清理过的任务不被迟到的传输错误复活。最终 `.analysis/p602-green.log` **57 passed / 0 failed、6883 ms**。
+- 相邻与读数：probe-dream-unsent、dream-empty、dream-slim、dream-panel、dream-supersedes、reflect-settle、reflect-message 全部退出 0（`.analysis/p602-<name>.log`）。counts 51→57、ms 4916→6883，预算 30000 不变；全库仍 223 支，总 counts 9867→9873、ms 1117728→1119695，含根验证自身 1 条对外 9868→9874。`vendor/VENDOR.json` 重生、骨架及聚合文档同步。未跑全量；仅隔离夹具，无正式库写入。
+
 ## 发版后维护（2026-12-19，未发版） · P601 已中止的收尾回调只保存后台任务暂停
 
 - 起点 `9ae54004`（P600 已本地提交），改前归档 `D:\备份\20261219-173023-p601-aborted-stopping\originals-head.zip`。版本仍 0.76.0，未推送、发版、同步实装或重启 DSH。

@@ -17630,6 +17630,22 @@ ${e.stack ?? ""}` : String(e)}
         } catch {
         }
       }
+      // [local-patch 2026-12-19 P602] 反思轮异常结束时不会走 turn-stopping；当场转回 waiting，留待下一个正常用户轮续排，别靠用户消息顺手纠正陈旧的 running。
+      if (t === "turn/end" && event.data?.reason?.kind === "error" && isPluginTurn.get(sid) === true && typeof cwd === "string") {
+        try {
+          if (existsSync9(memoryDbPath(cwd, resolved.projectDir))) {
+            const errorDb = getDb(cwd, resolved.projectDir);
+            const reflectJob = readBackgroundJob(errorDb, "reflectresume", sid);
+            if (reflectJob?.status === "running") {
+              reflectJob.status = "waiting";
+              reflectJob.interruptedByUser = false;
+              reflectJob.attempts = Math.max(0, Number(reflectJob.attempts) || 0) + 1;
+              writeBackgroundJob(errorDb, "reflectresume", reflectJob);
+            }
+          }
+        } catch {
+        }
+      }
       if (t === "turn/end" && event.data?.reason?.kind === "error") {
         const pluginTurn = isPluginTurn.get(sid) === true;
         const nakedTurn = turnHadMessage.get(sid) === false;

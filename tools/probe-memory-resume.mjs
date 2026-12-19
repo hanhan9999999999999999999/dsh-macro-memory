@@ -309,6 +309,55 @@ try {
   await ar.emit('user/message', { source: ar.sent[0].m.source, content: ar.sent[0].m.content })
   await onHook('agent/turn-stopping', { agent: ar.agent, turn: 12, signal: new AbortController().signal })
   ok('P601e 只有未中止的正常收尾才清理已完成的续做反思', ar.sent.length === 1 && M.readBackgroundJob(dbAbortR, 'reflectresume', sidAbortR) === undefined)
+  // P602：反思轮没有正常走到 turn-stopping 时，模型/传输错误也必须留下可续排的任务，不能永久显示 running。
+  const wsRError = wsOf('reflect-runtime-error'); cleanup.push(wsRError)
+  const sidRError = 'p602-reflect-runtime-error'
+  const dbRError = M.getDb(wsRError, dir)
+  const rawRError = { role: 'user', content: [{ type: 'text', text: '[meow-memory-reflect] P602 传输中断的反思原任务。\n\n【最近一轮摘录】\n恢复连接后补完这次教训。' }], source: { kind: 'plugin:meow-memory' } }
+  M.queueReflectBackground(dbRError, sidRError, rawRError)
+  const re = hookAgent(wsRError, sidRError)
+  await re.emit('turn/start', { turn: 1 })
+  await re.emit('user/message', { source: rawRError.source, content: rawRError.content })
+  await re.emit('turn/end', { turn: 1, reason: { kind: 'error', error: { code: 'TRANSPORT', message: 'stream disconnected' } } })
+  const reFailed = M.readBackgroundJob(dbRError, 'reflectresume', sidRError)
+  ok('P602a 传输错误后反思转为可续排，不留在 running 或丢报文', reFailed?.status === 'waiting' && reFailed?.message.includes('P602 传输中断的反思原任务') && reFailed?.attempts >= 1 && reFailed?.interruptedByUser === false, JSON.stringify(reFailed))
+  await re.emit('turn/start', { turn: 2 })
+  await re.emit('user/message', { source: { kind: 'user' }, content: [{ type: 'text', text: '先回答这个问题，再补反思' }] })
+  await onHook('agent/turn-stopping', { agent: re.agent, turn: 2, signal: new AbortController().signal })
+  const reResumed = M.readBackgroundJob(dbRError, 'reflectresume', sidRError)
+  ok('P602b 下个正常用户轮自动续排原反思并注明续做', re.sent.length === 1 && re.sent[0].via === 'followup' && textOf(re.sent[0].m).includes('P602 传输中断的反思原任务') && textOf(re.sent[0].m).includes('【续做】') && reResumed?.status === 'queued' && reResumed?.id === reFailed?.id, `sent=${re.sent.length} job=${reResumed?.status}`)
+  await re.emit('turn/start', { turn: 3 })
+  await re.emit('user/message', { source: re.sent[0].m.source, content: re.sent[0].m.content })
+  await onHook('agent/turn-stopping', { agent: re.agent, turn: 3, signal: new AbortController().signal })
+  ok('P602c 续做正常完成才清掉重试计数', re.sent.length === 1 && M.readBackgroundJob(dbRError, 'reflectresume', sidRError) === undefined)
+
+  const wsRModel = wsOf('reflect-model-error'); cleanup.push(wsRModel)
+  const sidRModel = 'p602-reflect-model-error'
+  const dbRModel = M.getDb(wsRModel, dir)
+  const rawRModel = { role: 'user', content: [{ type: 'text', text: '[meow-memory-reflect] P602 模型调用失败的反思原任务。' }], source: { kind: 'plugin:meow-memory' } }
+  M.queueReflectBackground(dbRModel, sidRModel, rawRModel)
+  const rm = hookAgent(wsRModel, sidRModel)
+  await rm.emit('turn/start', { turn: 1 })
+  await rm.emit('user/message', { source: rawRModel.source, content: rawRModel.content })
+  await rm.emit('turn/end', { turn: 1, reason: { kind: 'error', error: { code: 'UPSTREAM', message: 'temporary upstream failure' } } })
+  const rmFailed = M.readBackgroundJob(dbRModel, 'reflectresume', sidRModel)
+  ok('P602d 非传输类运行错误同样保留 waiting，不永久占着 running', rmFailed?.status === 'waiting' && rmFailed?.attempts >= 1 && rmFailed?.interruptedByUser === false, JSON.stringify(rmFailed))
+  await rm.emit('turn/start', { turn: 2 })
+  await rm.emit('user/message', { source: { kind: 'user' }, content: [{ type: 'text', text: '继续我的新问题' }] })
+  await onHook('agent/turn-stopping', { agent: rm.agent, turn: 2, signal: new AbortController().signal })
+  ok('P602e 上游恢复后的用户轮能重新排队原任务', rm.sent.length === 1 && rm.sent[0].via === 'followup' && textOf(rm.sent[0].m).includes('P602 模型调用失败的反思原任务') && textOf(rm.sent[0].m).includes('【续做】') && M.readBackgroundJob(dbRModel, 'reflectresume', sidRModel)?.status === 'queued', `sent=${rm.sent.length}`)
+
+  const wsRDone = wsOf('reflect-finished'); cleanup.push(wsRDone)
+  const sidRDone = 'p602-reflect-finished'
+  const dbRDone = M.getDb(wsRDone, dir)
+  const rawRDone = { role: 'user', content: [{ type: 'text', text: '[meow-memory-reflect] P602 已正常完成对照任务。' }], source: { kind: 'plugin:meow-memory' } }
+  M.queueReflectBackground(dbRDone, sidRDone, rawRDone)
+  const rd = hookAgent(wsRDone, sidRDone)
+  await rd.emit('turn/start', { turn: 1 })
+  await rd.emit('user/message', { source: rawRDone.source, content: rawRDone.content })
+  await onHook('agent/turn-stopping', { agent: rd.agent, turn: 1, signal: new AbortController().signal })
+  await rd.emit('turn/end', { turn: 1, reason: { kind: 'error', error: { code: 'TRANSPORT', message: 'late transport notification' } } })
+  ok('P602f 已完成并清理的反思不会被迟到错误事件复活', rd.sent.length === 0 && M.readBackgroundJob(dbRDone, 'reflectresume', sidRDone) === undefined)
 } finally {
   for (const ws of cleanup) { try { M.getDb(ws, dir).close?.() } catch {} }
   try { rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }) } catch {}
