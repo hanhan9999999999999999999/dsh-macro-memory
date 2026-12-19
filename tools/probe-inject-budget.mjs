@@ -365,6 +365,54 @@ check(
   `saved=${p546PlainSaved?.replay} resetRemoved=${!existsSync(p546PlainFile)}`,
 )
 
+// ── 十四、P637：分步覆盖仍须守住父子关系，面板只把实际生效值说成生效 ─────────────
+const wsP637a = join(tmp, 'p637-single-child-ws')
+mkdirSync(join(wsP637a, dir), { recursive: true })
+Meow.writeRuntimeInjectBudget(wsP637a, dir, { replay: 1800 }, { reason: 'P637a 先设重放' })
+const p637aSaved = Meow.writeRuntimeInjectBudget(wsP637a, dir, { project: 5000 }, { reason: 'P637a 再调项目' })
+const p637aRaw = JSON.parse(readFileSync(budgetPathFor(wsP637a), 'utf8'))
+check(
+  'P637a 已有 replay=1800 时单改 project=5000：落盘夹到1800并报告调整，不把继承默认值写进文件',
+  p637aSaved.project === 1800 && p637aRaw.project === 1800 && p637aRaw.replay === 1800 && p637aRaw.snapshot === undefined && p637aRaw.written === undefined && p637aSaved.adjustments.some((s) => s.includes('project') && s.includes('1800')),
+  `project=${p637aRaw.project} adjustments=${JSON.stringify(p637aSaved.adjustments)}`,
+)
+const p637aOpts = Meow.resolveRuntimeInjectOpts(wsP637a, dir, {}, 'replay')
+check(
+  'P637b 落盘值与执行解析一致：project/replay 都是1800，未写的 written 仍按默认/上限继承',
+  p637aOpts.injectProjectMaxChars === 1800 && p637aOpts.injectMaxChars === 1800 && p637aOpts.injectWrittenMaxChars === 900,
+  `project=${p637aOpts.injectProjectMaxChars} replay=${p637aOpts.injectMaxChars} written=${p637aOpts.injectWrittenMaxChars}`,
+)
+const p637Tool = toolText(await admin.execute({ action: 'inject_budget', inject: { replay: 1800, reason: 'P637c 先设重放' } }, { agent: { session: { header: { cwd: wsP637a } } } }))
+const p637ToolChild = toolText(await admin.execute({ action: 'inject_budget', inject: { project: 5000, reason: 'P637c 单改项目' } }, { agent: { session: { header: { cwd: wsP637a } } } }))
+check(
+  'P637c 工具口分步写回执念的是1800，并明确带着这次夹过说明',
+  p637Tool.includes('已写入') && p637ToolChild.includes('重放·项目段（project）：1800 字（覆盖）') && p637ToolChild.includes('这次夹过') && p637ToolChild.includes('project 不能大于 replay') && JSON.parse(readFileSync(budgetPathFor(wsP637a), 'utf8')).project === 1800,
+  p637ToolChild.split('\n').filter((l) => l.includes('project') || l.includes('夹过')).join(' / '),
+)
+const wsP637d = join(tmp, 'p637-lower-replay-ws')
+mkdirSync(join(wsP637d, dir), { recursive: true })
+Budget.setInjectionBudget({ workspace: wsP637d, dir, inject: { replay: 4000, snapshot: 3600, project: 3000 }, config: { injectMaxChars: 6000, injectMode: 'compiler' } })
+const p637d = Budget.setInjectionBudget({ workspace: wsP637d, dir, inject: { replay: 2000, reason: 'P637d 只降重放' }, config: { injectMaxChars: 6000, injectMode: 'compiler' } })
+const p637dRaw = JSON.parse(readFileSync(budgetPathFor(wsP637d), 'utf8'))
+const p637dOpts = Meow.resolveRuntimeInjectOpts(wsP637d, dir, {}, 'replay')
+check(
+  'P637d 已有明确子段时只降 replay：落盘、回执、解析都把 snapshot/project 收到2000，并逐项报告',
+  p637dRaw.replay === 2000 && p637dRaw.snapshot === 2000 && p637dRaw.project === 2000 && p637dOpts.injectSnapshotMaxChars === 2000 && p637dOpts.injectProjectMaxChars === 2000 && p637d.body.includes('这次夹过') && p637d.body.includes('snapshot 不能大于 replay') && p637d.body.includes('project 不能大于 replay'),
+  `raw=${p637dRaw.replay}/${p637dRaw.snapshot}/${p637dRaw.project} adjustments=${JSON.stringify(p637dRaw.adjustments ?? [])}`,
+)
+const wsP637e = join(tmp, 'p637-config-cap-ws')
+mkdirSync(join(wsP637e, dir), { recursive: true })
+const p637Cfg = { injectMaxChars: 3000, injectMode: 'compiler' }
+const p637e = Budget.setInjectionBudget({ workspace: wsP637e, dir, inject: { project: 5000, reason: 'P637e 配置更小' }, config: p637Cfg })
+const p637eRaw = JSON.parse(readFileSync(budgetPathFor(wsP637e), 'utf8'))
+const p637eOpts = Meow.resolveRuntimeInjectOpts(wsP637e, dir, { injectMaxChars: 3000 }, 'replay')
+const p637ePanel = Budget.readInjectionBudgetPanel({ workspace: wsP637e, dir, config: p637Cfg })
+check(
+  'P637e 配置总上限3000盖住请求的 project=5000：保留请求覆盖3000以上，但写回执和只读面板都明确实际生效3000',
+  p637eRaw.project === 5000 && p637eOpts.injectProjectMaxChars === 3000 && p637e.body.includes('重放·项目段（project）：5000 字（覆盖；实际生效 3000 字）') && p637e.body.includes('项目段 5000 → 3000 字') && p637ePanel.body.includes('实际生效 3000 字'),
+  p637e.body.split('\n').filter((l) => l.includes('project') || l.includes('约束')).join(' / '),
+)
+
 console.log(`\n${fail === 0 ? 'ALL PASS' : `${fail} FAILURE(S)`} (${pass} pass, ${fail} fail)`)
 console.log(`临时目录：${tmp}`)
 process.exit(fail === 0 ? 0 : 1)

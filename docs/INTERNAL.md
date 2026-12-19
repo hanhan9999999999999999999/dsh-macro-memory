@@ -1,3 +1,11 @@
+## 发版后维护（2026-12-20，未发版） · P637 分步注入预算合并且如实报告实际生效值
+
+- 起点 clean HEAD 670fbc59，发布版本仍 0.78.0。改前备份 `D:\备份\20261220-023115-p637-inject-budget-merge\originals-head.zip`（25,097,629 B），路径见 `.analysis/p637-backup-path.txt`。
+- 缺陷：vendor/meow-memory/lib/index.js writeRuntimeInjectBudget 仅 normalizeInjectBudget(patch)，未把历史显式覆盖带入父子约束。先 replay=1800 再单改 project=5000，旧落盘 project=5000、无 adjustments、工具仍报项目段 5000（覆盖），而 resolveRuntimeInjectOpts 实际给 1800；已有 snapshot=3600/project=3000 时只降 replay=2000，旧落盘保留子段且无提醒。配置 injectMaxChars=3000、仅运行时写 project=5000 时，旧回执/面板也只报覆盖5000。
+- 最小修法：vendor 写入先建 inherited（仅 current.present 的已规范化显式值），normalizeInjectBudget({...inherited,...patch})，再写规范值并返回本次 adjustments；不写未覆盖默认段。lib/macro/injectbudget.js budgetTable 对实际更小的覆盖显示「实际生效 N 字」，setInjectionBudget 的这次夹过照旧打印，另明列配置/上层压缩的请求值→实际值；配置放松后原请求覆盖仍有效。未改引擎封顶函数、输入范围、提示词、schema、库。
+- 验收：tools/probe-inject-budget.mjs P637a–e；.analysis/p637-red.log 对备份旧树运行新探针为59通过/4失败（四红：a落盘5000且无调整、c工具称5000覆盖、d落盘snapshot3600/project3000无调整、e回执/面板把5000冒作生效；b解析正对照旧也绿）。修后 .analysis/p637-first-green.log 与 p637-green2.log 均63/63 exit0，green2单独实测2169ms。相邻 p637-probe-inject.log 17/17、p637-probe-inject-hidden.log 10/10、p637-probe-reinject.log 18/18、p637-probe-tools.log ALL PASS，均exit0；node --check通过，未跑全量。
+- 读数与范围：tools/baselines.json probe-inject-budget counts 58→63、ms 431→2169、budgetMs 30000不动；223支合计 counts 10069、ms 1154254，根 counts 2039 不动，对外含根验证自身一条10070。README中英、docs README/GLOSSARY/ONBOARDING/EVAL-CLAIMS当前口径及CHANGELOG/INTERNAL同步，历史记录保留；VENDOR清单与骨架重生。未同步实装、未重启DSH、未写正式库、未push或发版。
+
 ## 发版后维护（2026-12-20，未发版） · P636 会话归档满槽不覆盖
 
 - 起点 HEAD 978f5ccd，发布版本仍 0.78.0。修改前备份 `D:\备份\20261220-022441-p636-archive-collision\originals-head\files.zip`。

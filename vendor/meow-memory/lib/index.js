@@ -9034,19 +9034,16 @@ function writeRuntimeInjectBudget(workspace, dir, patch = {}, meta = {}) {
   if (path === null) throw new Error("inject_budget: 拿不到工作区，预算文件无处可写");
   const current = readRuntimeInjectBudget(workspace, dir);
   const base = current !== null && current.invalid !== true ? current : {};
-  const norm = normalizeInjectBudget(patch);
-  // 只写这次真正给了的字段：文件里没写的段继续继承配置/编译默认。
-  // 以前把五段默认值一起写进去，结果「只调 replay」也会顺手把 initial 从配置值改成 6000。
+  const inherited = current !== null && current.invalid !== true
+    ? Object.fromEntries((current.present ?? []).map((key) => [key, current[key]]))
+    : {};
+  // [local-patch 2026-12-20 P637] 先合并旧覆盖再校验父子关系：只改子段时也要服从已有 replay，只降 replay 时也要收住已有子段。
+  const norm = normalizeInjectBudget({ ...inherited, ...patch });
+  // 只保存实际覆盖的段：未出现的段继续继承配置/编译默认。
   // [local-patch 2026-12-15 P294] 回执也带合并后的 present，否则刚写的覆盖段会被面板标成「继承」。
-  const mergedPresent = Array.from(new Set([
-    ...(current !== null && current.invalid !== true && Array.isArray(current.present) ? current.present : []),
-    ...norm.present
-  ]));
+  const mergedPresent = norm.present;
   const record = {
     version: 1,
-    ...(current !== null && current.invalid !== true
-      ? Object.fromEntries((current.present ?? []).map((key) => [key, current[key]]))
-      : {}),
     ...Object.fromEntries(norm.present.map((key) => [key, norm.values[key]])),
     reason: String(meta.reason ?? base.reason ?? "").slice(0, 240),
     source: String(meta.source ?? "runtime"),
