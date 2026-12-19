@@ -1,3 +1,11 @@
+## 发版后维护（2026-12-20，未发版） · P659 导入拒绝坏到期时间
+
+- 起点 clean HEAD 5e65f062，发布版本 0.78.0；源码改动前备份 D:\备份\20261220-054905-p659-import-expiry\originals-head.zip（25,188,813 B），.analysis/p659-backup-path.txt 记录同路径。.analysis/p659-repro.mjs 对真实 portability 隔离复现：garbage、2027-01-01、-1、0、{}、[]、Infinity 全部 invalid0/entries1/coerced0 且 expires_at=null；true 被落成 expires_at=1；合法 null 正对照正常导入。
+- 根因：parseJsonl 的到期归一仅在 Number 有限且大于 0 时取数，否则直接给 null；metaErr 与 coerced 均没有到期字段的判据。到期日是记忆生命周期，P128 要求随备份从旁表往返而 P489 明确不可读时不得静默丢；把坏输入当作没有到期记录会放宽留存期限，布尔和对象还可能被隐式 Number 转成毫秒值。
+- 生产 diff：仅 lib/macro/portability.js 的 metaErr 增 7 行（含两行注释）。expiryEmpty 只认可 null/未给或纯空白字符串；非空时要求原始类型 number/string、Number 有限且大于 0，否则返回 expires_at 是到期时间、只认 null（不过期）、空值或正数毫秒时间戳、收到截取至 30 字符的原值、整行未导入。正数数字字符串兼容；到期归一写入、旁表恢复、其它字段规则与对外形状不变。
+- 红绿：tools/probe-export.mjs 尾新增 P659a–e。a 六类坏值逐个检查 entries0、invalid1、原因含 expires_at 与到期；b 显式 null 与缺省正常，expires_at 为 null 且无 coerced/invalid；c 正数与数字字符串都认；d 六行坏值预览 invalid、entries0、invalid6、expiry0、coerced0；e 带正确 importStamp 的真写仍整批拒绝、不创建库。旧实现 .analysis/p659-red.log 3 败（a/d/e）、b/c 正对照过、exit1；第一轮实现后探针因错误文案只写“不过期”未命中到期一词，补清文案后最终 .analysis/p659-green1.log、p659-green2.log 101 PASS、exit0，实测 12456/12375 ms。
+- 相邻与边界：probe-import-coerce、probe-import-links、probe-assurance 31/31、probe-cli-flags 53/53 均 exit0，记录在 .analysis/p659-*.log。全仓到期表旁路、到期提示与 TTL 算法未改；旧 JSONL 中不带字段或 null 正常导入。坏值按既有整批校验流程拒绝，不尝试猜测 ISO 日期字符串或其它单位；格式修复留给调用方。未跑全量。
+- 基线、文档与还原：tools/baselines.json 仅 probe-export counts97→102、ms12275→12375，budgetMs32000不动；227支 counts合计10222（含根验证自身2039）、ms合计1202900，对外含根自证1条为10223。更新当前文档口径并保留旧历史，骨架重生，无 vendor 清单变化。还原按备份恢复 lib/macro/portability.js、tools/probe-export.mjs、tools/baselines.json，撤回文档与骨架生成更改；未 push、未发版、未同步实装、未重启 DSH、未写正式库。
 ## 发版后维护（2026-12-20，未发版） · P658 导入拒绝矛盾的 scope / visibility
 
 - 起点 clean HEAD f4211ac1，发布版本 0.78.0；源码改动前备份 D:\备份\20261220-054120-p658-import-scope-visibility\originals-head.zip（25,185,436 B），.analysis/p658-backup-path.txt 记录同路径。.analysis/p658-repro.mjs 对真实 portability/owner 隔离复现：输入 owner=alice、scope=workspace、visibility=private，parsed.invalid=[]、coerced=[]，dry-run 报 wouldInsert1，实际 imported inserted1，mem_owner 却为 workspace/workspace/private_since=null。

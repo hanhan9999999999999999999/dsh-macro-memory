@@ -1,3 +1,10 @@
+## 发版后维护（2026-12-20，未发版） · P659 导入拒绝坏到期时间
+
+- 起点与边界：clean HEAD 5e65f062，版本仍 0.78.0；源码改动前备份 D:\备份\20261220-054905-p659-import-expiry\originals-head.zip（25,188,813 B，git archive HEAD），路径记在 .analysis/p659-backup-path.txt。只在隔离临时库复现，不碰正式库或运行中的 DSH。
+- 缺陷：lib/macro/portability.js 的 parseJsonl 把解析不了的 expires_at 静默归为 null，连 coerced 都不记；乱码、带时分秒的日期字符串、负数、0 与对象都通过预览并落成无到期日，true 被 Number() 变成 1970 年 1 毫秒。本该提醒或已过期的记忆会被导入动作复活成永久有效。
+- 最小修法：metaErr 对非空的 expires_at 只接受有限正数毫秒时间戳或其数字字符串；布尔、对象、负数、0、NaN、无穷与非数字字符串整行拒绝并说明原值。省略、null、空字符串仍为无到期日；归一化、正常导入写回到期旁表、覆盖清理与其它字段的兜底规则不变。
+- 判据与相邻：probe-export 增 P659a–e（97→102 条），覆盖六类坏值逐行拒绝、null/缺省正对照、正数时间戳及数字字符串兼容、预览不计待写、带正确印仍不创建库；旧实现 P659a/d/e 三败 exit1，修后两次 101/101、exit0（12456/12375 ms）。probe-import-coerce、probe-import-links、probe-assurance、probe-cli-flags 相邻均 exit0。只局部及根验，未跑全量。
+- 口径与还原：tools/baselines.json 只改 probe-export counts 97→102、ms 12275→12375，预算 32000 不动；227 支 counts 合计 10222（含根验证自身 2039），对外含根自证一条为 10223，ms 合计 1202900。还原按备份恢复 portability.js、probe-export 与基线，撤回文档新块后重生骨架；未推送、未发版、未同步实装、未重启 DSH、未写正式库。
 ## 发版后维护（2026-12-20，未发版） · P658 导入拒绝矛盾的 scope / visibility
 
 - 起点与边界：clean HEAD f4211ac1，版本仍 0.78.0；源码改动前备份 D:\备份\20261220-054120-p658-import-scope-visibility\originals-head.zip（25,185,436 B，git archive HEAD），路径记在 .analysis/p658-backup-path.txt。只在隔离临时库复现，不碰正式库或运行中的 DSH。

@@ -14,7 +14,7 @@
  * 全程只碰临时目录。
  */
 import { root } from './_root.mjs'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -792,6 +792,45 @@ check(
 const p658ViaVisibility = p658Row('p658viavis-0005', 'alice', undefined, 'private')
 const p658ViaPlan = P.parseJsonl(p658ViaVisibility)
 check('P658e 只写 visibility=private、scope 留空并有 owner 的旧格式仍兼容', p658ViaPlan.invalid.length === 0 && p658ViaPlan.entries.length === 1 && p658ViaPlan.entries[0].visibility === 'private' && p658ViaPlan.entries[0].owner === 'alice', JSON.stringify({ invalid: p658ViaPlan.invalid, entries: p658ViaPlan.entries.length }))
+
+// ---------- P659 坏到期值不得静默变成永不过期 ----------
+const p659Row = (id, expires_at) => JSON.stringify({ id, level: 'fact', content: 'P659 到期字段校验 ' + id, ...(expires_at === undefined ? {} : { expires_at }) }) + '\n'
+const p659BadValues = ['garbage', '2027-01-01T00:00:00Z', -1, 0, true, { at: 1 }]
+const p659Plans = p659BadValues.map((val, i) => P.parseJsonl(p659Row('p659bad-' + i, val)))
+check(
+  'P659a 非正数/非数值的到期时间逐行拒绝，不静默归为 null 或 1970 年',
+  p659Plans.every((r) => r.entries.length === 0 && r.invalid.length === 1 && /expires_at/.test(r.invalid[0].why) && /到期/.test(r.invalid[0].why)),
+  JSON.stringify(p659Plans.map((r) => ({ entries: r.entries.length, invalid: r.invalid }))),
+)
+const p659Null = P.parseJsonl(p659Row('p659null-0001', null))
+const p659Omitted = P.parseJsonl(p659Row('p659omit-0002', undefined))
+check(
+  'P659b 对照：显式 null 或省略到期字段仍是合法永不过期，不混入改写或坏行',
+  p659Null.entries.length === 1 && p659Omitted.entries.length === 1 && p659Null.entries[0].expires_at === null && p659Omitted.entries[0].expires_at === null && p659Null.coerced.length === 0 && p659Omitted.coerced.length === 0 && p659Null.invalid.length === 0 && p659Omitted.invalid.length === 0,
+  JSON.stringify({ nullRow: p659Null, omittedRow: p659Omitted }),
+)
+const p659At = Date.parse('2031-05-06T07:08:09Z')
+const p659Good = P.parseJsonl(p659Row('p659num-0001', p659At) + p659Row('p659str-0002', String(p659At)))
+check(
+  'P659c 对照：正数毫秒时间戳及其数字字符串仍原样识别',
+  p659Good.invalid.length === 0 && p659Good.entries.length === 2 && p659Good.entries[0].expires_at === p659At && p659Good.entries[1].expires_at === p659At && p659Good.coerced.length === 0,
+  JSON.stringify(p659Good),
+)
+const wsP659 = join(home, 'ws-p659')
+const p659Text = p659BadValues.map((val, i) => p659Row('p659real-' + i, val)).join('')
+const p659Dry = P.importJsonl({ workspace: wsP659, text: p659Text })
+check(
+  'P659d 预览不把坏到期行算成待导入，也不预告会写到期日',
+  p659Dry.status === 'invalid' && p659Dry.entries === 0 && p659Dry.invalid.length === p659BadValues.length && p659Dry.expiry === 0 && p659Dry.coerced.length === 0,
+  JSON.stringify({ status: p659Dry.status, entries: p659Dry.entries, invalid: p659Dry.invalid, expiry: p659Dry.expiry, coerced: p659Dry.coerced }),
+)
+const p659Db = P.portableDbPath({ workspace: wsP659, dir: '.dsh-meow' })
+const p659Real = P.importJsonl({ workspace: wsP659, text: p659Text, dryRun: false, apply: P.importStamp({ text: p659Text, dbPath: p659Db }) })
+check(
+  'P659e 带正确印也整批拒绝坏到期值，不创建库、不写正文或到期记录',
+  p659Real.status === 'invalid' && p659Real.inserted === 0 && p659Real.entries === 0 && p659Real.invalid.length === p659BadValues.length && !existsSync(p659Db),
+  JSON.stringify({ status: p659Real.status, inserted: p659Real.inserted, invalid: p659Real.invalid, dbExists: existsSync(p659Db) }),
+)
 
 console.log(failures === 0 ? 'PASS 导出/导入无损 + 敏感扫描全过' : `FAIL ${failures}/${checks} 条不成立`)
 try { Meow.closeAllDbs?.() } catch {}
