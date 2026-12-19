@@ -1,3 +1,11 @@
+## 发版后维护（2026-12-19，未发版） · P612 自动巩固的私密摘要只新增不合并
+
+- 起点 `72516ce0`（P611 已本地提交），改前归档 `D:\备份\20261219-184637-p612-consolidate-private-leak\originals-head\files.zip`。版本仍 0.76.0，未推送、发版、同步实装或重启 DSH。
+- 病与根因：`lib/macro/defs/remember.js` 的 `consolidateAfterWrite` 通过 `flow.tryCall('memory_remember', …)` 直接走上游，绕过 P608/P610 在普通公开工具入口安装的所有权合并守卫。厂商相似度合并会把私密摘要正文覆盖进已有相似 `topic`。隔离真实复现中，甲的四条私密事实生成含真实口令的摘要，乙的公开 workspace `topic` 原只有占位口令与 `decoy` 关键词；旧代码把乙的正文改成甲的真实口令、追加甲的关键词、importance 1→2 并推进 updated_at，甲却没有自己的摘要副本。
+- 改法：构造 `summaryArgs` 后，仅当 `summaryScope === 'private'` 安装 `summaryArgs.__macroPrivateMergeAllowed = () => false`，随本次 `flow.tryCall` 交给厂商只用于过滤本次合并候选池。私密摘要永远不并入自己或他人的既有行；公开摘要不安装该回调，原跨执行者合并照旧。只改 `lib/macro/defs/remember.js`，vendor 无改动，无 schema、公开参数、依赖或客户端变化。
+- 判据：`tools/probe-consolidate-scope.mjs` 16→23 条，真实引擎、甲乙两个执行者、隔离临时库。导入 `consolidateSummary` 预测四事实的摘要顺序，乙预置高度相似但仅含占位口令的公开 `topic`；甲以显式 `private` 记四条相似事实，触发自动巩固。前置确认乙行初始 owner/scope，断言自动巩固确实发生；a 正对照；b 乙原行 content、keywords、importance、updated_at 全部保持；c 新 `topic` 归甲且私有、含真实口令和巩固说明；d 乙读自己的旧行仍只见占位口令；e 乙按甲的新 id 读不到；f 甲读到完整摘要。起先占位夹具与真实摘要逐字重合令“旧行不变”错误地失败，改成仅占位口令不同、其余高度相似后才形成有效红；不是产品假象。旧 `.analysis/p612-red2.log` **18 通过 / 5 失败**（b–f）；修复后 `.analysis/p612-green2.log` **23/23**，计时 `.analysis/p612-consolidate-scope.log` **2576 ms**。
+- 相邻与读数：`probe-consolidate` ALL PASS、`probe-supersede` 48 passed、`probe-update-private` 59/59、`probe-merge` ALL PASS、`probe-share` 83 PASS/0 FAIL，五支均退出 0（`.analysis/p612-*.log`）。仅局部，未全量、未写正式库。baseline `probe-consolidate-scope` counts16→23、ms1590→2576，budgetMs30000不变；总 suites223、counts9930→9937、ms1125079→1126065，含根验证自身1条对外9931→9938。
+
 ## 发版后维护（2026-12-19，未发版） · P611 remember 的正文旁表只随真实正文改写更新
 
 - 起点 `76138108`（P610 已本地提交），改前归档 `D:\备份\20261219-183139-p611-remember-merge-sidecars\originals-head\files.zip`。版本仍 0.76.0，未推送、发版、同步实装或重启 DSH。

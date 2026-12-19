@@ -276,7 +276,7 @@ const STEPS = [
   ['tools/probe-scope-change.mjs', '可见范围能改（2026-12-14 P175）：写它的 agent 能把 private 改成 workspace、也能改回去；别人改不了；同值不假装改过；非法取值与错形状要说清'],
   ['tools/probe-expiry-only.mjs', '只给到期提示（--expires / expires_hint）时不许说成「什么都没改」：到期账是另存的，确实写了，CLI 要退 0'],
   ['tools/probe-library-count.mjs', '零命中的「库里有 N 条」（2026-12-14 P194）：只数调用者看得见的行，别人 private 的行不许算进这个数，也不许把原因推给 status/project'],
-  ['tools/probe-consolidate-scope.mjs', '巩固摘要的可见范围（2026-12-14 P195）：材料里有一条 private，摘要就只能落 private——不许把私密正文的小标题带进工作区；公开材料照常跨 agent 可见'],
+  ['tools/probe-consolidate-scope.mjs', '巩固摘要的可见范围（2026-12-14 P195）：材料里有一条 private，摘要就只能落 private——不许把私密正文的小标题带进工作区；公开材料照常跨 agent 可见；P612 私密摘要直走上游时也只另存新条，不覆盖自己或他人的公开 topic'],
   ['tools/probe-audit-hidden.mjs', '待补队列里别人 private 的那一对，id 不许出现在别人的审计里'],
   ['tools/probe-nebula-hidden.mjs', '星图命中被 private 滤掉时，正文要说清有几条没给你看，不许说成图里没有'],
   ['tools/probe-inject-hidden.mjs', '注入账本里别人 private 的 id8 要遮掉并说明，自己那条照旧列出'],

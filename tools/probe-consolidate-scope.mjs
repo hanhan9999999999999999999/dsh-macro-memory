@@ -18,6 +18,7 @@ process.env.DSH_HOME = home
 const { createMacroEngine } = await import(pathToFileURL(join(root, 'lib', 'core', 'engine.js')).href)
 const Meow = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
 const { createOwnerStore } = await import(pathToFileURL(join(root, 'lib', 'core', 'owner.js')).href)
+const { consolidateSummary } = await import(pathToFileURL(join(root, 'lib', 'macro', 'defs', 'remember.js')).href)
 const eng = await createMacroEngine({ homeDir: home, projectDir: '.dsh-meow', meow: { autoMigrate: false, consolidate: 'write' } })
 await eng.trust(ws)
 const A = { cwd: ws, agentId: 'A', sessionId: 'sa' }
@@ -159,6 +160,51 @@ const sum471 = db367.p("SELECT id, content FROM topic WHERE project = 'p471' AND
 const b471 = await call('memory_search', { query: 'P471 潮汐 巩固', project: 'p471', status: 'all' }, B)
 ok(!!sum471 && last471.includes('已自动落一条巩固摘要') && !b471.includes('蓝鲸四号') && !b471.includes('巩固（'),
   'P471 隔离账里的 private 材料不能把巩固摘要带进工作区', JSON.stringify({ sum: !!sum471, last: last471.slice(-200), b: b471.slice(0, 200) }))
+
+// P612：自动巩固的 private 摘要也是私密写入；上游合并不能把它塞进别人已有的公开 topic。
+const bodies612 = [
+  '蓝鲸计划周三凌晨换用离线恢复密钥，口令片段是潮汐一号。',
+  '发布前必须核对校验和，否则回滚包会损坏，值班人是鲸落。',
+  '数据库备份保存在隔离盘，恢复演练由海沟小组在午后执行。',
+  '客户名单只留在本地沙箱，外部同步通道已经全部关闭。',
+]
+const kw612 = ['p612alpha', 'p612beta']
+const at612 = new Date()
+const predicted612 = consolidateSummary({
+  rows: [bodies612[1], bodies612[2], bodies612[0]].map((content) => ({ head: content })),
+  project: 'p612',
+  keywords: kw612,
+  at: at612,
+})
+// 乙预先写的那版只有占位口令“九号”，并不知道甲后来记入的“一号”；高相似合并会把真实口令写进公开行。
+const attackerText612 = predicted612.replace('潮汐一号', '潮汐九号')
+const seedB612 = await call('memory_remember', { content: attackerText612, level: 'topic', project: 'p612', importance: 1, keywords: ['decoy'], scope: 'workspace' }, B)
+const attacker612 = db367.p("SELECT id, content, keywords, importance, updated_at FROM topic WHERE project = 'p612' AND status = 'active' ORDER BY id").all()[0]
+const attackerOwn612 = attacker612 ? owner468.ownersOf([attacker612.id]).get(attacker612.id) : null
+ok(seedB612.includes('记忆已写入') && !!attacker612 && attackerOwn612?.owner === 'B' && attackerOwn612?.scope === 'workspace',
+  'P612 前置：乙已有公开 topic，可被相同摘要命中', JSON.stringify({ seed: seedB612.slice(0, 100), owner: attackerOwn612 }))
+
+let last612 = ''
+for (const content of bodies612) {
+  last612 = await call('memory_remember', { content, level: 'fact', project: 'p612', importance: 2, keywords: kw612, scope: 'private' }, A)
+}
+const topics612 = db367.p("SELECT id, content, keywords, importance, updated_at FROM topic WHERE project = 'p612' AND status = 'active' ORDER BY id").all()
+const attackerAfter612 = topics612.find((r) => r.id === attacker612?.id)
+ok(last612.includes('已自动落一条巩固摘要'), 'P612a 甲的四条私密事实仍触发自动巩固（正对照）', last612.slice(-300))
+ok(!!attacker612 && !!attackerAfter612 && attackerAfter612.content === attacker612.content && attackerAfter612.keywords === attacker612.keywords
+  && attackerAfter612.importance === attacker612.importance && attackerAfter612.updated_at === attacker612.updated_at,
+  'P612b 私密摘要不合并、不改写乙的公开 topic', JSON.stringify({ before: attacker612, after: attackerAfter612 }))
+const fresh612 = topics612.find((r) => r.id !== attacker612?.id)
+const freshOwn612 = fresh612 ? owner468.ownersOf([fresh612.id]).get(fresh612.id) : null
+ok(!!fresh612 && freshOwn612?.owner === 'A' && freshOwn612?.scope === 'private' && freshOwn612?.visibility === 'private'
+  && fresh612.content.includes('潮汐一号') && fresh612.content.includes('巩固（p612）'),
+  'P612c 私密摘要另落甲自己的 private topic，材料不丢', JSON.stringify({ fresh: !!fresh612, owner: freshOwn612, content: fresh612?.content?.slice(0, 120) }))
+const bReadAttacker612 = await call('memory_read', { id: attacker612?.id ?? 'missing' }, B)
+ok(!bReadAttacker612.includes('潮汐一号') && bReadAttacker612.includes('潮汐九号'), 'P612d 乙读回自己的公开 topic 时看不到甲的私密材料', bReadAttacker612.slice(0, 360))
+const bReadFresh612 = await call('memory_read', { id: fresh612?.id ?? 'missing' }, B)
+ok(!!fresh612 && !bReadFresh612.includes('潮汐一号') && !bReadFresh612.includes('海沟小组'), 'P612e 乙按 id 也读不到新建的私密摘要', bReadFresh612.slice(0, 300))
+const aReadFresh612 = await call('memory_read', { id: fresh612?.id ?? attacker612?.id ?? 'missing' }, A)
+ok(!!fresh612 && aReadFresh612.includes('潮汐一号') && aReadFresh612.includes('巩固（p612）'), 'P612f 甲自己仍能读到完整私密摘要（正对照）', aReadFresh612.slice(0, 300))
 
 await eng.close()
 try { rmSync(home, { recursive: true, force: true }); rmSync(ws, { recursive: true, force: true }) } catch {}
