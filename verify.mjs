@@ -7429,7 +7429,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   )
   check(
     'dream 进行中: readLiveDream 是模块级读口，三态分开（没工作区 / 没建库 / 读不开）',
-    /function readLiveDream\(workspace, dir = "\.dsh-meow"\)/.test(vSrc) &&
+    /function readLiveDream\(workspace, dir = "\.dsh-meow", hidden = null\)/.test(vSrc) &&
       vSrc.includes('missing: "no-workspace"') &&
       vSrc.includes('missing: "no-db"') &&
       vSrc.includes('`read-failed: ${e?.message ?? e}`') &&
@@ -7455,7 +7455,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   )
   check(
     'dream 进行中: 面板对「没在整理」与「读不出来」不合并（沿用 readLiveDream 的三态）',
-    panelSrc.includes('const live = wantPage === 1 ? Meow.readLiveDream(workspace, dir)') && !/live\.missing === 'no-db'/.test(panelSrc),
+    panelSrc.includes('const live = wantPage === 1 ? Meow.readLiveDream(workspace, dir, hidden)') && !/live\.missing === 'no-db'/.test(panelSrc),
   )
   check(
     'dream 进行中: 探针进线（probe-ruler I0–I5、probe-fusion D18–D19）',
@@ -7516,7 +7516,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     'dream 翻页: 面板的编号跨页连续（firstRank），趋势行只在第 1 页出',
     panelSrc.includes('const firstRank = (effectivePage - 1) * want + 1') &&
       panelSrc.includes('const lines = rows.map((row, i) => rowLine(row, firstRank + i))') &&
-      panelSrc.includes("const live = wantPage === 1 ? Meow.readLiveDream(workspace, dir) : { sessionIds: [] }") &&
+      panelSrc.includes("const live = wantPage === 1 ? Meow.readLiveDream(workspace, dir, hidden) : { sessionIds: [] }") &&
       panelSrc.includes('趋势行只在第 1 页出'),
   )
   check(
@@ -7999,9 +7999,9 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     vSrc.includes('function readDreamLedger(workspace, dir = ".dsh-meow", limit = 5, offset = 0, project = "", since = 0, until = 0, hidden = null) {') &&
       vSrc.includes('rows: db.recentDreamsPage(limit, offset, project, since, until, hidden),') &&
       vSrc.includes('total: db.dreamCountOf(project, since, until, hidden),') &&
-      vSrc.includes('dreamsSpan() {') &&
+      vSrc.includes('dreamsSpan(hidden = null) {') &&
       vSrc.includes('SELECT MIN(run_at) AS a, MAX(run_at) AS b FROM dream_log') &&
-      vSrc.includes('function readDreamSpan(workspace, dir = ".dsh-meow")') &&
+      vSrc.includes('function readDreamSpan(workspace, dir = ".dsh-meow", hidden = null)') &&
       vSrc.includes('  readDreamSpan,'),
   )
   check(
@@ -8039,7 +8039,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   )
   check(
     'dream 日期筛: 筛空了要说「这段里没有」+ 账本覆盖范围，不能读成「账本里没有」',
-    panelSrc.includes("const span = Meow.readDreamSpan(workspace, dir)") &&
+    panelSrc.includes("const span = Meow.readDreamSpan(workspace, dir, hidden)") &&
       panelSrc.includes('这段时间里没有${who}整理记录——${cover}') &&
       panelSrc.includes("账本覆盖 ${stamp(span.first)} → ${stamp(span.last)}（本机时区 ${tzLabel()}）") &&
       panelSrc.includes('；项目段「${wantProject}」这段时间里一条都没有'),

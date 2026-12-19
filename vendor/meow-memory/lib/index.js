@@ -1302,8 +1302,11 @@ var MemoryDb = class {
   }
   /** [macro-fusion 0.2.105] 账本最早 / 最新一条的时间（毫秒）。筛空了要靠它说清「这段时间里没有」
    *  与「账本里根本没有这段」——不给这两个数，读者只能把空结果读成「整理没发生过」。 */
-  dreamsSpan() {
-    const row = this.db.prepare("SELECT MIN(run_at) AS a, MAX(run_at) AS b FROM dream_log").get();
+  dreamsSpan(hidden = null) {
+    // [local-patch 2026-12-20 P645] 覆盖范围也是账本统计，不能拿别人的 private 记录来报日期。
+    const hf = dreamHiddenSql(hidden, "dream_log.", this);
+    const extra = hf.sql === "" ? "" : " WHERE " + hf.sql;
+    const row = this.db.prepare("SELECT MIN(run_at) AS a, MAX(run_at) AS b FROM dream_log" + extra).get(...hf.args);
     return { first: Number(row?.a) || 0, last: Number(row?.b) || 0 };
   }
   /** [macro-fusion 0.2.101] 账本按项目段筛：project 为空就是全账本。
@@ -13895,12 +13898,12 @@ function readDreamLedger(workspace, dir = ".dsh-meow", limit = 5, offset = 0, pr
 
 /** [macro-fusion 0.2.105] 账本覆盖的时间范围（最早 / 最新，毫秒）。
  *  筛出一段空结果时，面板要能说「这段时间里没有」而不是「账本里没有」——两者的修法完全不同。 */
-function readDreamSpan(workspace, dir = ".dsh-meow") {
+function readDreamSpan(workspace, dir = ".dsh-meow", hidden = null) {
   if (typeof workspace !== "string" || workspace.length === 0) return { first: 0, last: 0, path: "", missing: "no-workspace" };
   const path = memoryDbPath(workspace, dir);
   if (!existsSync8(path)) return { first: 0, last: 0, path, missing: "no-db" };
   try {
-    const got = getDb(workspace, dir).dreamsSpan();
+    const got = getDb(workspace, dir).dreamsSpan(hidden);
     return { first: got.first, last: got.last, path, missing: "" };
   } catch (e) {
     return { first: 0, last: 0, path, missing: `read-failed: ${e instanceof Error ? e.message : String(e)}` };
@@ -16673,11 +16676,14 @@ function collectDreamStates(sessions, dir = ".dsh-meow") {
 // [macro-fusion 0.2.99] 面板要念「此刻正在整理的那一轮看到多少条」：账本是事后对账，
 // 这里读的是活的 lease + dreamdigest meta。三态与 readDreamLedger 一样分开说——
 // 「没工作区」「还没建库」「库读不开」都不是「现在没在整理」。
-function readLiveDream(workspace, dir = ".dsh-meow") {
+function readLiveDream(workspace, dir = ".dsh-meow", hidden = null) {
   const ws = String(workspace ?? "");
   if (ws === "") return { sessionIds: [], plans: {}, dbPath: "", missing: "no-workspace" };
   const path = memoryDbPath(ws, dir);
   if (!existsSync8(path)) return { sessionIds: [], plans: {}, dbPath: path, missing: "no-db" };
+  // [local-patch 2026-12-20 P645] 租约和摘要不记“这条属于哪个可见范围”；收窄视角下不拿它报规模。
+  const scopedHidden = hidden instanceof Set ? hidden.size > 0 : Array.isArray(hidden) && hidden.length > 0;
+  if (scopedHidden) return { sessionIds: [], plans: {}, dbPath: path, scopedHidden: true, missing: "" };
   try {
     const db = getDb(ws, dir);
     const sessionIds = [];

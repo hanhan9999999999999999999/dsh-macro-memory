@@ -1,3 +1,10 @@
+## 发版后维护（2026-12-20，未发版） · P645 梦境面板按可见范围报覆盖与实时进度
+
+- 起点 clean HEAD c929e276，发布版本仍 0.78.0。改生产源码前备份 D:\备份\20261220-033654-p645-dream-span-hidden\originals-head.zip（25,128,377 B，git archive HEAD），路径记在 .analysis/p645-backup-path.txt；只在隔离临时目录复现，未写正式库。
+- 缺陷与边界：lib/macro/dreamledger.js 的日期空结果与首屏实时进度绕过了其他面板都在用的 hidden 范围。按日期筛到空页时，vendor 的 readDreamSpan/dreamsSpan 读整本 dream_log，哪怕唯一命中是别人的 private 记录，也会把它的整理日期写进「账本覆盖」；可见账本实际为空时也能报出隐藏记录的日期。首屏 readLiveDream 枚举所有工作区窗口的租约和 dreamdigest，收窄视角仍显示其他会话的轮数、条数、重复与项目段数量。属于面板聚合的隐私边界问题，不改整理流程、账本正文、租约、日志或记忆。
+- 最小修法：dreamsSpan(hidden) 与 readDreamSpan(..., hidden) 复用 dreamHiddenSql/dreamHiddenKeys 过滤后再取 MIN/MAX；readDreamPanel 传入调用方 hidden。收窄视角下覆盖范围只按可见记录统计，连一条可见记录都没有就明说「你的可见范围里还没有任何一条」。readLiveDream(..., hidden) 在非空隐藏集下不返回租约规模，只报 scopedHidden；liveLine 明说实时进度已略去、历史账本仍按可见范围筛选，空账文案也不把隐藏范围说成整个账本没跑过。无隐藏集或空隐藏集的原有列表、实时进度与错误语义保持原样，不改引擎、schema 或写入。
+- 判据与相邻：tools/probe-dream-panel.mjs 新增 P645a–e，21→26，覆盖无隐藏集列出同日整理记录、有隐藏集只报可见覆盖日期、只有隐藏记录时不报覆盖、无隐藏集实时进度正对照、收窄视角不泄其他会话规模。旧实现 .analysis/p645-red.log 为 23 通过 / 3 失败（P645b/c/e）；修后 .analysis/p645-green1.log 与 p645-green2.log 均 ALL PASS 26/26、exit0，实测 1279ms / 1177ms，基线记 1177ms。局部相邻独立 exit0：probe-dream-empty 10/10、probe-dream-slim 16/16、probe-dream-supersedes、probe-dream-unsent 8/8、probe-admin-frac 3/3；未跑全量。
+- 口径与还原：tools/baselines.json 只改 probe-dream-panel counts 21→26、ms 584→1177，budgetMs 30000 不动；223 支 counts 合计 10108、ms 合计 1161386，对外含根验证自身一条为 10109。根 verify.mjs 的六处旧源码字面匹配同步到传递 hidden 的新签名与调用，原有语义判据不变；根验 ALL PASS，MT068 文档与实测均为 10109。当前文档口径同步，历史读数保留；骨架重生。vendor/VENDOR.json 经 make-vendor-manifest 更新 meow 记账为 2,652,631 B / 前缀 e3f0cc7d6dbb7501。当前文档口径同步，历史读数保留；骨架重生。需还原时按备份恢复源码、根验脚本、探针、基线、文档与厂商清单并重生骨架；未推送、未发版、未同步实装、未重启 DSH。
 ## 发版后维护（2026-12-20，未发版） · P644 注入增益账按相邻基线归因阅读
 
 - 起点 clean HEAD b317ce0d，发布版本仍 0.78.0。改生产源码前备份 D:\备份\20261220-033014-p644-leverage-double-count\originals-head.zip（25,124,799 B，git archive HEAD），路径记在 .analysis/p644-backup-path.txt；只在隔离临时目录复现，未写正式库。

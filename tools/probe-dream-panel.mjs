@@ -128,7 +128,36 @@ ok('P619b 短隐藏 id 仍能挡住完整 id', hiddenToken(new Set([short619]), 
 ok('P619c 同前缀的另一条完整 id 不误判为隐藏', !hiddenToken(new Set([full619]), other619))
 ok('P619d 完整 id 对自身保持隐藏', hiddenToken(new Set([full619]), full619))
 
+// [local-patch 2026-12-20 P645] 空区间也要按可见范围报覆盖，实时整理不能绕过隐藏集。
+const ws645 = mkdtempSync(join(tmpdir(), 'probe-dream-panel-p645-'))
+const db645 = Meow.getDb(ws645, '.dsh-meow')
+const hidden645 = '0mp645aa-11112222333344445555666677778888'
+const visibleAt645 = new Date(2030, 0, 2, 10, 0, 0, 0).getTime()
+const hiddenAt645 = new Date(2031, 11, 25, 9, 30, 0, 0).getTime()
+const insert645 = db645.db.prepare('INSERT INTO dream_log (run_at, summary, changes, note) VALUES (?, ?, ?, ?)')
+insert645.run(visibleAt645, 'window dream done: sess-visible645 stamped=true', JSON.stringify({ plan: { projects: ['公开项目'] } }), '')
+insert645.run(hiddenAt645, `window dream done: sess-hidden645 ${hidden645}`, JSON.stringify({ plan: { projects: ['私密项目'] } }), '')
+const hiddenSet645 = new Set([hidden645])
+const range645 = { since: '2031-12-25', until: '2031-12-25' }
+const open645 = String(readDreamPanel({ workspace: ws645, dir: '.dsh-meow', ...range645 }).body ?? '')
+ok('P645a 无隐藏集的同库正对照仍列出该日整理记录', open645.includes('12-25 09:30') && open645.includes('#1') && !open645.includes('2031-12-25 这段时间里没有'), open645.split('\n')[0])
+const scoped645 = String(readDreamPanel({ workspace: ws645, dir: '.dsh-meow', ...range645, hidden: hiddenSet645 }).body ?? '')
+ok('P645b 隐藏掉唯一命中后，覆盖范围不得带出私密记录的日期', scoped645.includes('账本覆盖 01-02 10:00 → 01-02 10:00') && !scoped645.includes('12-25 09:30'), scoped645.split('\n')[0])
+const ws646 = mkdtempSync(join(tmpdir(), 'probe-dream-panel-p646-'))
+const db646 = Meow.getDb(ws646, '.dsh-meow')
+db646.db.prepare('INSERT INTO dream_log (run_at, summary, changes, note) VALUES (?, ?, ?, ?)').run(hiddenAt645, `window dream done: sess-only-hidden ${hidden645}`, JSON.stringify({ plan: { projects: ['私密项目'] } }), '')
+const onlyHidden645 = String(readDreamPanel({ workspace: ws646, dir: '.dsh-meow', ...range645, hidden: hiddenSet645 }).body ?? '')
+ok('P645c 可见范围一条都没有时不许拿隐藏记录报覆盖范围', !onlyHidden645.includes('12-25 09:30') && onlyHidden645.includes('可见范围里还没有任何一条'), onlyHidden645.split('\n')[0])
+db646.claimDream('sess645-foreign-live', 'probe-p645-owner', Date.now(), 30 * 60 * 1000)
+db646.setDreamMeta('dreamdigest:sess645-foreign-live', JSON.stringify({ rounds: 7, rows: 42, dup: 3, cover: 2, missing: 0 }))
+const liveOpen645 = String(readDreamPanel({ workspace: ws646, dir: '.dsh-meow', limit: 1 }).body ?? '')
+ok('P645d 无隐藏集时实时进度正对照仍显示', liveOpen645.includes('整理进行中：7 轮 / 42 条'), liveOpen645.split('\n')[0])
+const liveScoped645 = String(readDreamPanel({ workspace: ws646, dir: '.dsh-meow', limit: 1, hidden: hiddenSet645 }).body ?? '')
+ok('P645e 有隐藏范围时面板不得透出其他会话正在整理的规模', !liveScoped645.includes('整理进行中') && !liveScoped645.includes('7 轮 / 42 条'), liveScoped645.split('\n')[0])
+
 console.log(fail === 0 ? 'ALL PASS' : `FAILURES: ${fail}`)
 try { rmSync(ws, { recursive: true, force: true }) } catch {}
 try { rmSync(ws362, { recursive: true, force: true }) } catch {}
+try { rmSync(ws645, { recursive: true, force: true }) } catch {}
+try { rmSync(ws646, { recursive: true, force: true }) } catch {}
 process.exit(fail === 0 ? 0 : 1)
