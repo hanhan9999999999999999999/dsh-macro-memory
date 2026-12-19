@@ -13582,7 +13582,8 @@ function updateTool(dir) {
       const changed = Object.keys(patch);
       const dropped = updateDropped(parsed, found, importanceRaw, importanceKept, keywordsGave);
       // [macro-fusion 0.19.0 · F44] 版本不同 → 不覆盖，另存一条（判定与文案都在 versionSplitUpdate）
-      const split = versionSplitUpdate(db, found, patch, sessionId);
+      // [P613] 宏层给原条目追加巩固句/取代句时会引用别的版本号；那是引用，不是把这条记忆改成新版本。
+      const split = parsed.__macroAppendOnly === true ? null : versionSplitUpdate(db, found, patch, sessionId);
       if (split) {
         markWritten(workspace, sessionId ?? "unknown", [split.id], dir);
         return { ok: true, id: split.id, level: found.level, changed, dropped, note: split.note };

@@ -19,6 +19,7 @@ const { createMacroEngine } = await import(pathToFileURL(join(root, 'lib', 'core
 const Meow = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
 const { createOwnerStore } = await import(pathToFileURL(join(root, 'lib', 'core', 'owner.js')).href)
 const { consolidateSummary } = await import(pathToFileURL(join(root, 'lib', 'macro', 'defs', 'remember.js')).href)
+const { contentHashOf } = await import(pathToFileURL(join(root, 'lib', 'macro', 'anchors.js')).href)
 const eng = await createMacroEngine({ homeDir: home, projectDir: '.dsh-meow', meow: { autoMigrate: false, consolidate: 'write' } })
 await eng.trust(ws)
 const A = { cwd: ws, agentId: 'A', sessionId: 'sa' }
@@ -205,6 +206,70 @@ const bReadFresh612 = await call('memory_read', { id: fresh612?.id ?? 'missing' 
 ok(!!fresh612 && !bReadFresh612.includes('潮汐一号') && !bReadFresh612.includes('海沟小组'), 'P612e 乙按 id 也读不到新建的私密摘要', bReadFresh612.slice(0, 300))
 const aReadFresh612 = await call('memory_read', { id: fresh612?.id ?? attacker612?.id ?? 'missing' }, A)
 ok(!!fresh612 && aReadFresh612.includes('潮汐一号') && aReadFresh612.includes('巩固（p612）'), 'P612f 甲自己仍能读到完整私密摘要（正对照）', aReadFresh612.slice(0, 300))
+
+// P613：取代句和巩固句都是给原条目追一句，不是发布一个新版本；引用里出现别的版本标签不能把原条目留在 active。
+const old613 = 'P613 旧版发布清单：生产部署采用版本 1.2.3，发布窗口是周五。'
+const new613 = 'P613 改用 ver 2.0.0 交付：灰度小组把构建包发到隔离仓库。'
+await call('memory_remember', { content: old613, level: 'fact', project: 'p613sup', keywords: ['鲸歌', '发布'], importance: 2, scope: 'workspace' }, A)
+const beforeSup613 = db367.p("SELECT id, content, status FROM fact WHERE project = 'p613sup' ORDER BY id").all()
+const oldRow613 = beforeSup613[0]
+const oldAnchor613 = oldRow613 ? db367.p('SELECT hash, saved_at FROM memory_anchors WHERE memory_id = ?').get(oldRow613.id) : null
+const superseded613 = await call('memory_remember', { content: new613, level: 'fact', project: 'p613sup', keywords: ['鲸歌', '发布'], importance: 2, scope: 'workspace', supersedes: [oldRow613?.id] }, A)
+const afterSup613 = db367.p("SELECT id, content, status FROM fact WHERE project = 'p613sup' ORDER BY id").all()
+const newRow613 = afterSup613.find((r) => r.id !== oldRow613?.id && r.content === new613)
+const oldAfter613 = afterSup613.find((r) => r.id === oldRow613?.id)
+const oldMark613 = `（已被取代：${String(newRow613?.id ?? '').slice(0, 8)}`
+const oldExpected613 = `${old613} ${oldMark613}`
+const oldAnchorAfter613 = oldRow613 ? db367.p('SELECT hash, saved_at FROM memory_anchors WHERE memory_id = ?').get(oldRow613.id) : null
+ok(beforeSup613.length === 1 && oldRow613?.status === 'active' && !!newRow613 && newRow613.id !== oldRow613.id && superseded613.includes('接管这些条目的位置'),
+  'P613a 前置：带新版本号的取代词另写新条，并指向旧条', superseded613.slice(-280))
+ok(!!oldAfter613 && oldAfter613.status === 'stale' && oldAfter613.content.startsWith(oldExpected613) && oldAfter613.content.includes(newRow613.id.slice(0, 8)),
+  'P613b 旧条本尊就地追取代句并变 stale，不是只改一份副本', JSON.stringify({ old: oldAfter613, rows: afterSup613.length }))
+ok(afterSup613.length === 2 && afterSup613.filter((r) => r.status === 'stale').length === 1, 'P613c 取代后只有新旧两条，不留下额外 stale 副本', JSON.stringify(afterSup613))
+ok(!!oldAnchorAfter613 && !!oldAfter613 && oldAnchorAfter613.hash === contentHashOf(oldAfter613.content) && oldAnchorAfter613.saved_at !== oldAnchor613?.saved_at,
+  'P613d 旧条更新后的正文指纹对齐库里实际内容', JSON.stringify({ anchor: oldAnchorAfter613, expected: contentHashOf(oldAfter613?.content) }))
+const readOld613 = await call('memory_read', { id: oldRow613?.id ?? 'missing' }, A)
+ok(readOld613.includes(oldMark613) && !readOld613.includes('正文指纹对不上'), 'P613e 读旧条能看到取代句，指纹一致', readOld613.slice(0, 420))
+const oldOwn613 = oldRow613 ? owner468.ownersOf([oldRow613.id]).get(oldRow613.id) : null
+ok(oldOwn613?.owner === 'A' && oldOwn613?.scope === 'workspace', 'P613f 就地改写保留旧条归属与可见范围', JSON.stringify(oldOwn613))
+
+const publicNext613 = new613.replace('ver 2.0.0', 'ver 3.0.0')
+const publicReply613 = await call('memory_update', { id: newRow613?.id ?? 'missing', content: publicNext613 }, A)
+const afterPublic613 = db367.p("SELECT id, content, status FROM fact WHERE project = 'p613sup' ORDER BY id").all()
+const publicNew613 = afterPublic613.find((r) => r.id !== oldRow613?.id && r.id !== newRow613?.id)
+const oldNewAfter613 = afterPublic613.find((r) => r.id === newRow613?.id)
+ok(afterPublic613.length === 3 && publicReply613.includes('版本并存') && !!publicNew613 && publicNew613.content === publicNext613 && oldNewAfter613?.content === new613 && oldNewAfter613?.status === 'active',
+  'P613g 正对照：对外显式更新正文换版本号，仍按原规则另存并存', JSON.stringify({ reply: publicReply613.slice(0, 220), rows: afterPublic613 }))
+
+const tagged613 = 'v1.2.3'
+const kwTag613 = ['鲸歌', '旧标签', '巩固']
+const tagBodies613 = [
+  'P613 北岸浮标在版本 1.0.0 用太阳能电池，夜间采样鲸歌。',
+  'P613 南岸水听器在版本 1.0.0 每十分钟上传一次频谱。',
+  'P613 东岸记录仪在版本 1.0.0 把压缩文件留在本地。',
+  'P613 西岸值守船在版本 1.0.0 只负责回收存储卡。',
+]
+for (const content of tagBodies613.slice(0, 3)) {
+  await call('memory_remember', { content, level: 'fact', project: tagged613, keywords: kwTag613, importance: 2, scope: 'workspace' }, A)
+}
+const tagBefore613 = db367.p('SELECT id, content, status FROM fact WHERE project = ? ORDER BY created_at, id').all(tagged613)
+const lastTag613 = await call('memory_remember', { content: tagBodies613[3], level: 'fact', project: tagged613, keywords: kwTag613, importance: 2, scope: 'workspace' }, A)
+const summary613 = db367.p("SELECT id, content, status FROM topic WHERE project = ? AND content LIKE '%巩固（v1.2.3）%' ORDER BY created_at DESC").get(tagged613)
+ok(tagBefore613.length === 3 && tagBefore613.every((r) => r.status === 'active' && !r.content.includes('（已巩固进：')) && lastTag613.includes('已自动落一条巩固摘要') && !!summary613,
+  'P613h 前置：同项目同关键词的旧材料触发自动巩固摘要', lastTag613.slice(-360))
+const afterTag613 = db367.p('SELECT id, content, status FROM fact WHERE project = ? ORDER BY created_at, id').all(tagged613)
+const tagExpected = tagBefore613.map((before) => ({ before, after: afterTag613.find((r) => r.id === before.id) }))
+const tagMark613 = `（已巩固进：${String(summary613?.id ?? '').slice(0, 8)}`
+ok(tagExpected.every(({ before, after }) => after?.content.startsWith(`${before.content} ${tagMark613}`) && after.status === 'active'),
+  'P613i 三条旧材料本尊仍 active，分别在末尾收到指向摘要的巩固句', JSON.stringify(tagExpected.map(({ after }) => ({ id: after?.id, status: after?.status, tail: after?.content?.slice(-120) }))))
+ok(afterTag613.length === tagBodies613.length && tagExpected.every(({ after }) => after !== undefined),
+  'P613j 巩固后仍只有原来的四条事实，没有被拆出额外副本', JSON.stringify(afterTag613.map((r) => ({ id: r.id, status: r.status, tail: r.content.slice(-72) }))))
+const tagAnchors613 = tagExpected.map(({ after }) => ({ id: after?.id, got: db367.p('SELECT hash FROM memory_anchors WHERE memory_id = ?').get(after?.id)?.hash, want: contentHashOf(after?.content) }))
+ok(tagAnchors613.every((one) => one.got === one.want), 'P613k 三条巩固后的旧材料，正文指纹都对齐实际落库的新正文', JSON.stringify(tagAnchors613))
+const readTag613 = await call('memory_read', { id: tagBefore613[0]?.id ?? 'missing' }, A)
+ok(readTag613.includes(tagMark613) && !readTag613.includes('正文指纹对不上'), 'P613l 读巩固过的旧材料能看到巩固句，指纹一致', readTag613.slice(0, 420))
+const tagOwners613 = tagBefore613.map((r) => owner468.ownersOf([r.id]).get(r.id))
+ok(tagOwners613.every((own) => own?.owner === 'A' && own?.scope === 'workspace'), 'P613m 旧材料就地追加后归属和共享范围不变', JSON.stringify(tagOwners613))
 
 await eng.close()
 try { rmSync(home, { recursive: true, force: true }); rmSync(ws, { recursive: true, force: true }) } catch {}

@@ -1,3 +1,12 @@
+## 发版后维护（2026-12-19，未发版） · P613 两种内部追加不触发版本另存
+
+- 起点 `aff99cd2`（P612 已本地提交），工作树干净，版本 0.76.0。改前归档 `D:\备份\20261219-185400-p613-internal-append-version-split\originals-head\files.zip`，实际改动前未写产品源码或正式库。
+- 病与根因：`vendor/meow-memory/lib/index.js` 的 `updateTool` 调 `versionSplitUpdate`，只要旧条与新补丁的版本标签不同就另存新条并接管版本链，返回新 id；`lib/macro/defs/remember.js` 的 `consolidateAfterWrite` 与自动取代分支却用正文内联追加表达新信息，经内部 `flow.tryCall('memory_update', …)` 写入。追加句引用别的记忆标签如 `v1.2.3` 或 `2.0.0` 时，旧逻辑误判本条换代：原条留下原文且仍 active，语句落在新的 detached stale 副本，新副本的指纹、归属与读回和原条对不上。
+- 改法：`updateTool` 中 `const split = parsed.__macroAppendOnly === true ? null : versionSplitUpdate(db, found, patch, sessionId);`，普通更新不传该内部标记。宏层仅上述两条追加写路在本次内部载荷上显式置 `__macroAppendOnly: true`；它不进入公开 schema、不被当成字段写入数据库。原条原地追加并保持原有归属，巩固保持 active，自动取代正确转 stale；对外显式 `memory_update` 改正文并换版本仍走版本并存。仅动两处生产文件，无新依赖、schema/迁移或公开工具面变化。
+- 判据：`tools/probe-consolidate-scope.mjs` 原 23 条，新增 P613a–m 共 13 条，真实引擎、隔离临时库、真实落库回读。前六条覆盖自动取代引用新版本号：先构造确有版本换代后的新旧条，再触发取代；旧实现使旧条本尊 active 且无追加句，额外多出 stale 副本，旧条指纹针对旧正文、读回告警且归属未保留。中间三条为公开更新正对照：正文显式从 2.0.0 换 3.0.0 仍另存第三行，前两条不动。最后四条让 project 含 `v1.2.3`、旧材料含 `1.0.0`、新事实含 `2.0.0` 触发自动巩固，旧实现复制额外条目并留下原 active 行；修后旧行均带真实巩固句，不产生副本，指纹与实文一致、读回无告警、归属保留。旧 `.analysis/p613-red.log` **27 通过、9 失败**；修后 `.analysis/p613-green.log` **36/36、exit 0**，单独计时 `.analysis/p613-consolidate-scope.log` **Stopwatch WALL 2291 ms**。
+- 相邻与读数：`probe-supersede` 48 passed、`probe-update-revision` 95/95、`probe-merge`、`probe-anchors` 24/24、`probe-update-cli` 17/17、`probe-update-guard` 16/16、`probe-update-private` 59/59 全部退出 0（`.analysis/p613-*.log`）；部分并行运行，邻支本轮耗时未纳入基线。未全量、未写正式库。`tools/baselines.json` 的 `probe-consolidate-scope` counts 23→36、ms 2576→2291、budgetMs 30000 不变。全库 223 支，总 counts 9937→9950、ms 1126065→1125780，含根验证自身 1 对外 9938→9951。`tools/check-all.mjs` 说明已追加本边界。`node tools/make-vendor-manifest.mjs` 重生 `vendor/VENDOR.json`（meow-memory 47 文件 / 2634742 B / 701ca0fa6f38a399），其它 vendor 无变化。
+- 根验证同步：首次 `.analysis/p613-verify.log` 三条失败。`verify.mjs` 的巩固结构判据逐字匹配旧的 `memory_update` 参数对象，取代结构判据逐字匹配旧的 `status: 'stale'` 调用，二者都因新增私有标记产生假红并令 MT068 派生计数少两条。只把这两处字面期望改为带 `__macroAppendOnly: true` 的新调用，保留只有 write 分支才写、巩固不标作废、取代区分已 stale 与本次转 stale 的原断言；不增加或跳过判据。最终根验证另记于 `.analysis/p613-verify-final.log`。
+
 ## 发版后维护（2026-12-19，未发版） · P612 自动巩固的私密摘要只新增不合并
 
 - 起点 `72516ce0`（P611 已本地提交），改前归档 `D:\备份\20261219-184637-p612-consolidate-private-leak\originals-head\files.zip`。版本仍 0.76.0，未推送、发版、同步实装或重启 DSH。
