@@ -1,3 +1,17 @@
+## 发版后维护（2026-12-20，未发版） · P652 清到期按实际是否存在判定，不把零行当故障
+
+- 起点 clean HEAD 50b345c4，版本仍 0.78.0；改前备份 D:\备份\20261220-044139-p652-clear-expiry-receipt\originals-head.zip（25,158,445 B），.analysis/p652-backup-path.txt 记录完整路径；全程仅临时目录、临时探针库与隔离进程。
+- 复现与根因：lib/macro/expiry.js expiryAfterWrite 的 got.clear 分支只检查 !clearExpiry(...)。clearExpiry 的 SQL 删除没有命中时 changes=0，返回 false；它只能表示这次删了几行，不能区分「本来没有」与「数据库写失败」。隔离 ws 下对 p652-clear-absent 直接传 explicit:"none"，旧回执为「⚠️ 这次没清掉到期提醒：到期表写不进去，旧提醒仍然生效。」，而 readExpiry 同 id 为 missing:not-found。真实旧行 exp-old-keep 清除成功得到 ⏳ 已清除；紧接着第二次调用同样警告。真实引擎的 memory_update({id:无提醒条, expires_hint:'none'}) 先前半说没有可写字段，后半附带清除失败告诫；memory_remember({content:新条, expires_hint:'none'}) 已落库却附加同样警告。会误导读侧以为旧截止日仍在，实际没有旁表行；不造成正文丢失或数据外露。
+- 生产 diff：got.clear 分支先 const existing = readExpiry({workspace,dir,id})，仅当 existing.expiry === null 且 missing 为 not-found、no-db、bad-arg 之一时直接 return ''。其余情况仍走 clearExpiry，删成功回原 ⏳ 回执、失败回原 ⚠️。未改 saveExpiry、clearExpiry、过期日期解析、事件/归属账、其他写入或权限。无新 schema，无新接口。
+- 红绿与相邻：tools/probe-expiry.mjs 在 P651 之后新增独立 P652a–e。P652a 直接对不存在行传 none 期望成功空操作；P652b 保存旧行后首次删除仍成功并读不到；P652c 再清同一 id 应无警告；P652d 真实 memory_update 只带 none，回执无警告且行 id/content/status/project/updated_at 前后相同；P652e 真实 memory_remember 新建带 none，应正常落库且无警告。首轮探针更新夹具漏选 id 导致 d 正样本判断误红，补选后 .analysis/p652-red2.log exit1：124 PASS / 4 FAIL，仅 P652a/c/d/e 红，b、P501b 写故障警告及原有 123 条全过。修后 .analysis/p652-green1.log、.analysis/p652-green2.log 均 128 PASS / 0 FAIL exit0，计时 5900ms / 4896ms，保存后者。相邻 probe-update-revision ALL PASS 98、probe-read-history 10/10、probe-expiry-only 7/7 均 exit0；未跑全量。
+- 总账与还原：tools/baselines.json 仅 probe-expiry.mjs counts 123→128、ms 4369→4896，budgetMs 30000 不变；224 支 counts 合计 10158、ms 合计 1193088，其中根 verify.mjs 自测 2039 不动，对外含自证一条为 10159。check-all 只更新说明，READMEs/docs 索引/GLOSSARY/ONBOARDING/EVAL 当前读数同步为 10,159、历史保留，CHANGELOG、本文件、reports/FIX 追加维护记录，SKELETON 重生。需还原按备份恢复 lib/macro/expiry.js、tools/probe-expiry.mjs、tools/baselines.json 及文档或重生骨架；未 push、未发版、未同步实装、未重启 DSH、未写正式库。
+## 发版后维护（2026-12-20，未发版） · P652 清除到期提醒是幂等空操作，不虚报清除失败
+
+- 起点 clean HEAD 50b345c4，发布版本仍 0.78.0。改源码前备份 D:\备份\20261220-044139-p652-clear-expiry-receipt\originals-head.zip（25,158,445 B，git archive HEAD），路径记在 .analysis/p652-backup-path.txt；仅在临时工作区和隔离探针库验收，不碰运行中的 DSH 或正式库。
+- 缺陷与边界：lib/macro/expiry.js 的 expiryAfterWrite 用 clearExpiry 的布尔值判断清除结果，而 clearExpiry 只在 SQLite DELETE 影响行数大于 0 时返回 true。删除本来不存在的提醒影响 0 行，却被当成到期表写失败；对没有提醒的新旧记忆传 expires_hint="none"/"never"/"不到期" 等清除词，回执虚报「没清掉、旧提醒仍然生效」。更新时还会先正常说没有库字段可写、又警告旧提醒仍在；新建时记忆已写入仍附带同样警告。实际没有旧提醒，未发现正文或数据被改写、权限放宽。
+- 最小修法：clear 分支先用 readExpiry 确认现状；明确返回 not-found、no-db 或 bad-arg 且没有到期对象时作为成功空操作返回。确有旧提醒仍调用 clearExpiry，成功回报已清除，真正删除失败仍保留警告；正文、其他元数据、到期解析、存储结构、开关心跳和回执格式均不改。
+- 判据与相邻：tools/probe-expiry.mjs 新增 P652a–e，123→128，覆盖直接调用无旧行、真实旧行首次清除与第二次幂等、memory_update 无提醒时只给 none、memory_remember 新建时带 none。旧实现 .analysis/p652-red2.log 为 124 通过 / 4 失败、exit1，a/c/d/e 红，b 真实清除正对照与原有 P501b 旁表故障警告都通过；修后两次 128/128、exit0，计时 5900ms / 4896ms，基线记 4896ms。相邻 probe-update-revision 98/98、probe-read-history 10/10、probe-expiry-only 7/7，均 exit0；未跑全量。
+- 口径与还原：tools/baselines.json 只改 probe-expiry counts 123→128、ms 4369→4896，budgetMs 30000 不动；224 支 counts 合计 10158（含根验证自身 2039）、ms 合计 1193088，对外含根自证一条为 10159。当前文档口径同步、历史读数保留，SKELETON 重生。还原按备份恢复本次源码、探针、基线与文档并重生骨架；未推送、未发版、未同步实装、未重启 DSH、未写正式库。
 ## 发版后维护（2026-12-20，未发版） · P651 相对到期日按本地日历推进
 
 - 起点 clean HEAD cb38a480，发布版本仍 0.78.0。生产编辑前备份 D:\备份\20261220-043515-p651-expiry-dst\originals-head.zip（25,153,920 B），.analysis/p651-backup-path.txt 记录同一路径；所有夹具只调用临时进程、临时目录或内存输入，未触碰正式记忆库、运行中的 DSH 或真实用户文件。

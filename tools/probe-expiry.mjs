@@ -793,6 +793,57 @@ check('F3 过期条仍在榜上', demoted.rows.length === 2 && demoted.rows[1]?.
   tzCheck('P651g 春跳正向对照：纽约 2026-03-08 的明天与下周日期保持正确', 'spring', 'control', 4)
 }
 
+// ── P652：清除到期是幂等操作，本来就没有提醒不算「没清掉」 ────────────────────
+{
+  const p652AbsentId = 'p652-clear-absent'
+  const p652Absent = expiry.expiryAfterWrite({ workspace: ws, dir, id: p652AbsentId, content: 'P652 普通正文，从没有到期提醒。', explicit: 'none', at: base })
+  const p652AbsentGot = expiry.readExpiry({ workspace: ws, dir, id: p652AbsentId })
+  check(
+    'P652a 本来没有到期提醒时传 none 是成功的空操作，不警告旧提醒仍生效',
+    p652Absent === '' && p652AbsentGot.missing === 'not-found',
+    `reply=${JSON.stringify(p652Absent)} | got=${JSON.stringify(p652AbsentGot)}`,
+  )
+
+  const p652TwiceId = 'p652-clear-twice'
+  expiry.saveExpiry({ workspace: ws, dir, id: p652TwiceId, at: dayEnd(2026, 12, 31), hint: '2026-12-31', source: 'explicit' })
+  const p652First = expiry.expiryAfterWrite({ workspace: ws, dir, id: p652TwiceId, content: 'P652 真的有一条旧提醒要清。', explicit: 'none', at: base })
+  const p652FirstGot = expiry.readExpiry({ workspace: ws, dir, id: p652TwiceId })
+  check(
+    'P652b 真有旧提醒时仍清除并如实回执',
+    p652First.includes('已清除') && p652FirstGot.missing === 'not-found',
+    `${p652First} | ${JSON.stringify(p652FirstGot)}`,
+  )
+  const p652Second = expiry.expiryAfterWrite({ workspace: ws, dir, id: p652TwiceId, content: 'P652 同一条再清一次。', explicit: 'none', at: base })
+  check(
+    'P652c 已清掉的提醒再传 none 不报失败',
+    p652Second === '',
+    `reply=${JSON.stringify(p652Second)}`,
+  )
+
+  const p652Row = db.p('SELECT id, content, status, project, updated_at FROM fact WHERE id = ?').get(row3?.id ?? '')
+  const p652Update = String(await run('memory_update', { id: row3?.id ?? '', expires_hint: 'none' }))
+  const p652RowAfter = db.p('SELECT id, content, status, project, updated_at FROM fact WHERE id = ?').get(row3?.id ?? '')
+  const p652UpdateGot = expiry.readExpiry({ workspace: ws, dir, id: row3?.id ?? '' })
+  check(
+    'P652d memory_update 对无提醒的记忆传 none：不警告，正文及其他字段保持原样',
+    Boolean(p652Row?.id) && p652UpdateGot.missing === 'not-found' && !/⚠️|没清掉|仍会生效|没写进去|旧提醒仍然生效/.test(p652Update) &&
+      JSON.stringify(p652Row) === JSON.stringify(p652RowAfter),
+    `reply=${p652Update.slice(-420)} | got=${JSON.stringify(p652UpdateGot)} | before=${JSON.stringify(p652Row)} after=${JSON.stringify(p652RowAfter)}`,
+  )
+
+  const p652New = 'P652 新建记忆明确不带到期提醒。'
+  const p652Remember = String(await run('memory_remember', {
+    content: p652New, project: '过期探针-p652', keywords: ['P652', 'expiry', 'clear', 'none', '到期', '回执', '幂等', '提醒'], importance: 2, expires_hint: 'none',
+  }))
+  const p652NewRow = db.p('SELECT id FROM fact WHERE content = ?').get(p652New)
+  const p652NewGot = expiry.readExpiry({ workspace: ws, dir, id: p652NewRow?.id ?? '' })
+  check(
+    'P652e memory_remember 新建时传 none 正常落库，不虚报清除失败',
+    Boolean(p652NewRow?.id) && p652NewGot.missing === 'not-found' && !/⚠️|没清掉|仍会生效|没写进去|旧提醒仍然生效/.test(p652Remember),
+    `reply=${p652Remember.slice(-420)} | got=${JSON.stringify(p652NewGot)}`,
+  )
+}
+
 console.log('---')
 console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURE(S)`)
 console.log(`临时 DSH_HOME：${home}`)

@@ -1,3 +1,10 @@
+## 发版后维护（2026-12-20，未发版） · P652 清除到期提醒是幂等空操作，不虚报清除失败
+
+- 起点 clean HEAD 50b345c4，发布版本仍 0.78.0。改源码前备份 D:\备份\20261220-044139-p652-clear-expiry-receipt\originals-head.zip（25,158,445 B，git archive HEAD），路径记在 .analysis/p652-backup-path.txt；仅在临时工作区和隔离探针库验收，不碰运行中的 DSH 或正式库。
+- 缺陷与边界：lib/macro/expiry.js 的 expiryAfterWrite 用 clearExpiry 的布尔值判断清除结果，而 clearExpiry 只在 SQLite DELETE 影响行数大于 0 时返回 true。删除本来不存在的提醒影响 0 行，却被当成到期表写失败；对没有提醒的新旧记忆传 expires_hint="none"/"never"/"不到期" 等清除词，回执虚报「没清掉、旧提醒仍然生效」。更新时还会先正常说没有库字段可写、又警告旧提醒仍在；新建时记忆已写入仍附带同样警告。实际没有旧提醒，未发现正文或数据被改写、权限放宽。
+- 最小修法：clear 分支先用 readExpiry 确认现状；明确返回 not-found、no-db 或 bad-arg 且没有到期对象时作为成功空操作返回。确有旧提醒仍调用 clearExpiry，成功回报已清除，真正删除失败仍保留警告；正文、其他元数据、到期解析、存储结构、开关心跳和回执格式均不改。
+- 判据与相邻：tools/probe-expiry.mjs 新增 P652a–e，123→128，覆盖直接调用无旧行、真实旧行首次清除与第二次幂等、memory_update 无提醒时只给 none、memory_remember 新建时带 none。旧实现 .analysis/p652-red2.log 为 124 通过 / 4 失败、exit1，a/c/d/e 红，b 真实清除正对照与原有 P501b 旁表故障警告都通过；修后两次 128/128、exit0，计时 5900ms / 4896ms，基线记 4896ms。相邻 probe-update-revision 98/98、probe-read-history 10/10、probe-expiry-only 7/7，均 exit0；未跑全量。
+- 口径与还原：tools/baselines.json 只改 probe-expiry counts 123→128、ms 4369→4896，budgetMs 30000 不动；224 支 counts 合计 10158（含根验证自身 2039）、ms 合计 1193088，对外含根自证一条为 10159。当前文档口径同步、历史读数保留，SKELETON 重生。还原按备份恢复本次源码、探针、基线与文档并重生骨架；未推送、未发版、未同步实装、未重启 DSH、未写正式库。
 ## 发版后维护（2026-12-20，未发版） · P651 到期相对日期按本地日历推进
 
 - 起点 clean HEAD cb38a480，发布版本仍 0.78.0。改源码前备份 D:\备份\20261220-043515-p651-expiry-dst\originals-head.zip（25,153,920 B，git archive HEAD），路径记在 .analysis/p651-backup-path.txt；只在隔离临时进程、临时目录与内存输入中测试，不碰运行中的 DSH 或正式库。
