@@ -1,3 +1,11 @@
+## 发版后维护（2026-12-20，未发版） · P642 邻域错边账读侧不暴露隐藏端点
+
+- 起点 clean HEAD 7cf79ff6，发布版本仍 0.78.0。改生产源码前备份 D:\备份\20261220-031552-p642-neighbor-suspect-hidden\originals-head.zip（25,117,500 B，git archive HEAD），路径记在 .analysis/p642-backup-path.txt；只在隔离临时工作区复现，未写正式库。
+- 缺陷与边界：lib/macro/neighbor.js 的注入器读取共享 neighbor-suspect 账时没有按执行者隐藏集合筛选。旧实现把别人的 private 标识写进工作区 debug 日志；账本仅有隐藏边时仍报 withheld 并写日志，短八位隐藏编号也挡不住完整端点，连邻居已被压块的 withheld 计数也包含隐藏边。旧日志实例含隐藏完整 ID；这是原始标识与统计进入工作区诊断记录的问题，不是记忆正文或标题泄漏，也不声称已证实外部利用。
+- 最小修法：try 外保留每次调用的 exec，从 visibility.hidden 取范围；账本中的复合键取竖线后的端点 ID，经 hiddenHit 过滤后才参与 withheld 统计、heldIds 和 neighbor-suspect 日志。隐藏边保留在共享账本中，原学习、阈值、清理规则与存储格式均不改；无隐藏范围仍是旧口径。可见边的抑制提示、稍后重试与原账本更新保持原样。
+- 判据与相邻：tools/probe-neighbor.mjs 末尾新增 P642a–e，159→164，用隔离工作区的真实 decide 与账本文件验证混合、纯隐藏、短编号、可见边被压块及无隐藏正对照。旧实现 .analysis/p642-red.log 为 160 通过 / 4 失败，e 正对照通过；修后 .analysis/p642-green1.log 与 p642-green2.log 均 ALL PASS 164/164、exit0，单跑 3578ms。局部相邻 probe-inject-hidden 15/15、probe-injectlog 86/86，均 exit0；未跑全量。
+- 口径与还原：tools/baselines.json 只改 probe-neighbor counts 159→164、ms 2211→3578，budgetMs 30000 不动；223 支 counts 合计 10091、ms 合计 1158562，对外含根验证自身一条 10092。当前文档口径同步，历史读数保留；骨架重生。需还原时按备份恢复本次源码、探针、基线、文档并重生骨架；未推送、未发版、未同步实装、未重启 DSH。
+
 ## 发版后维护（2026-12-20，未发版） · P641 历史读取不把当前槽位贴在旧版本下
 
 - 起点 clean HEAD 422b2430，发布版本仍 0.78.0。改生产源码前备份 D:\备份\20261220-030357-p641-asof-slots\originals-head.zip（25,113,991 B，git archive HEAD），路径记在 .analysis/p641-backup-path.txt；只在临时库复现，未写正式库。

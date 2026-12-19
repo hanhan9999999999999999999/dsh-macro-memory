@@ -1492,6 +1492,77 @@ const recall = [
     blk435b === null ? 'null' : `skipped=${blk435b.skipped} ids=${blk435b.ids.join(',')}`)
 }
 
+// ── P642 错边账的读侧也要按 hidden 收窄：别人的 private 编号不进日志 ──────────
+{
+  const { neighborSuspectPath } = await import(pathToFileURL(join(root, 'lib', 'macro', 'store.js')).href)
+  const PRV = 'prv642aa-1111-4222-8333-444444444444'
+  const PUB = 'pub642aa-1111-4222-8333-444444444444'
+  const NEXT = 'nxt642bb-1111-4222-8333-444444444444'
+  const REV = 'rev642cc-1111-4222-8333-444444444444'
+  const p642Recall = (id) => [
+    '星图邻域（1 跳，1 条）：', '',
+    '1. [lesson] 项目甲     强度 0.82 部署排期说明',
+    `  id: ws:${id}`,
+    '  为什么：经由「部署排期」的cooc关联扩散而来',
+  ].join('\n')
+  const p642Ask = { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '今天这个天气真好啊' }] }
+  const p642Run = async (name, edges, recallId, hidden) => {
+    const ws = join(tmpHome, 'p642-' + name)
+    const ledgerPath = neighborSuspectPath(ws)
+    mkdirSync(dirname(ledgerPath), { recursive: true })
+    writeFileSync(ledgerPath, JSON.stringify({ v: 1, round: 10, edges }), 'utf8')
+    const inj = NB.createNeighborInjector({
+      ctx: { on: () => () => {} },
+      bridge: { tryCall: async () => ({ text: p642Recall(recallId) }) },
+      config: {},
+      meowDir: () => '.dsh-meow',
+      logger: () => {},
+      loadLlm: async () => ({ createUserMessage: (o) => o }),
+      execOf: () => ({ visibility: hidden === null ? {} : { hidden } }),
+    })
+    const sid = 'p642-' + name
+    const out = await inj.decide({ agent: { session: { id: sid, header: { cwd: ws } } } }, { kind: 'enter', messages: [p642Ask] })
+    const logPath = join(ws, '.dsh-meow', 'dream-debug.log')
+    return { out, log: existsSync(logPath) ? readFileSync(logPath, 'utf8') : '' }
+  }
+  const edge = { n: 3, first: 8, last: 10 }
+  const mixed = { [`${PRV}|${PRV}`]: edge, [`${PUB}|${PUB}`]: edge }
+
+  const a = await p642Run('mixed', mixed, NEXT, new Set([PRV]))
+  const aLines = a.log.split('\n').filter((line) => line.includes('neighbor-suspect'))
+  ok('P642a 混合账本成功注入：日志只列可见的待压账跳，不带别人的 private 编号',
+    a.out.messages.length === 2 && a.out.messages[1].content[0].text.includes('nxt642bb') &&
+      aLines.length === 1 && aLines[0].includes('ids=' + PUB) && !a.log.toLowerCase().includes('prv642aa'),
+    aLines[0] ?? a.log.slice(-260))
+
+  const b = await p642Run('only-private', { [`${PRV}|${PRV}`]: edge }, NEXT, new Set([PRV]))
+  const bLines = b.log.split('\n').filter((line) => line.includes('neighbor-suspect'))
+  ok('P642b 账本只有不可见跳时不谎报压住邻域，也不为它另写一条错边日志',
+    b.out.messages.length === 2 && b.out.messages[1].content[0].text.includes('nxt642bb') &&
+      bLines.length === 0 && !b.log.toLowerCase().includes('prv642aa') &&
+      Object.keys(NB.readSuspectLedger(join(tmpHome, 'p642-only-private')).edges).some((key) => key.startsWith(PRV + '|')),
+    bLines[0] ?? b.log.slice(-260))
+
+  const c = await p642Run('short-hidden', { [`${PRV}|${PRV}`]: edge }, NEXT, new Set([PRV.slice(0, 8)]))
+  const cLines = c.log.split('\n').filter((line) => line.includes('neighbor-suspect'))
+  ok('P642c hidden 账只有 8 位短编号时，同样挡住账本里的完整 private 编号',
+    c.out.messages.length === 2 && cLines.length === 0 && !c.log.toLowerCase().includes('prv642aa'),
+    cLines[0] ?? c.log.slice(-260))
+
+  const d = await p642Run('blocked', { [`${PRV}|${PRV}`]: edge, [`${REV}|${REV}`]: edge }, REV, new Set([PRV]))
+  const dSkip = d.log.split('\n').find((line) => line.includes('reason=suspect')) ?? ''
+  ok('P642d 可见跳被压住而整块留空：只报可见条数 1 与可见编号，不带 private 编号',
+    d.out.messages.length === 1 && /reason=suspect sid=p642-blocked withheld=1 turns=3 ids=rev642cc\b/.test(dSkip) &&
+      !d.log.toLowerCase().includes('prv642aa'), dSkip || d.log.slice(-260))
+
+  const e = await p642Run('both-visible', mixed, NEXT, new Set())
+  const eLines = e.log.split('\n').filter((line) => line.includes('neighbor-suspect'))
+  ok('P642e 阴性对照：没有 hidden 时可见待压账跳原样保留，不误删共享账本',
+    eLines.length === 1 && eLines[0].includes('ids=' + PRV + ',' + PUB) &&
+      Object.keys(NB.readSuspectLedger(join(tmpHome, 'p642-both-visible')).edges).length === 2,
+    eLines[0] ?? e.log.slice(-260))
+}
+
 // 那个句柄在 Windows 上会占住临时工作区，不关就删不掉（EPERM）。收尾前统一关掉。
 const MeowMod = await import(pathToFileURL(join(root, 'vendor/meow-memory/lib/index.js')).href)
 MeowMod.closeAllDbs()
