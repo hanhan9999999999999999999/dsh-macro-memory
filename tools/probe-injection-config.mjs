@@ -56,6 +56,8 @@ async function scenario(name, cfg) {
     db,
     agent,
     host,
+    ws,
+    sid: agent.session.header.id,
     async hook(text) {
       const user = { source: { kind: 'user' }, content: [{ type: 'text', text }] }
       const decision = { kind: 'enter', messages: [user] }
@@ -111,6 +113,33 @@ const lesson = '打包发布流程要先跑构建再上传产物。\n## 何时�
   s.db.insert({ level: 'lesson', project: '全局', content: lesson })
   const r = await s.hook(query)
   ok('P655j 关态对照：仍保留原文与小标题', r.text.includes('## 何时用') && r.text.includes('跳过检查会导致构建丢失产物') && !r.text.includes('何时用：打包发布流程'), r.text.slice(0, 220))
+  await s.host.dispose()
+}
+
+{
+  const s = await scenario('idle-two', { injectReinjectTurns: 2 })
+  const ids = Array.from({ length: 2 }, (_, i) => s.db.insert({ level: 'fact', project: '全局', content: `打包发布流程要先跑构建再上传产物，第${i + 1}条。` }).id)
+  const picked = []
+  for (let round = 1; round <= 6; round += 1) {
+    const r = await s.hook(query)
+    picked.push(ids.find((id) => r.text.includes(id)) ?? null)
+  }
+  ok('P656a 两个候选、每轮只取一条：前两轮各命中一次，候选池暂时见底', picked.slice(0, 2).every((id) => id !== null) && picked[0] !== picked[1], JSON.stringify(picked))
+  ok('P656b 见底后的第 3、4 轮没有新候选，照常不注入', picked[2] === null && picked[3] === null, JSON.stringify(picked.slice(2, 4)))
+  ok('P656c 空轮也推进经过的轮次：第 5 轮放回第 1 条，不会永久锁死', picked[4] !== null && picked[4] === picked[0], JSON.stringify(picked))
+  ok('P656d 第 6 轮放回第 2 条，盖章后重新开始各自的窗口', picked[5] !== null && picked[5] === picked[1], JSON.stringify(picked))
+  await s.host.dispose()
+}
+
+{
+  const s = await scenario('idle-other-topic', { injectReinjectTurns: 2 })
+  const id = s.db.insert({ level: 'fact', project: '全局', content: '打包发布流程要先跑构建再上传产物。' }).id
+  const picked = []
+  for (const text of [query, '今晚吃酸菜鱼火候怎么样', '窗外下雨了', '明天适合晒被子', query]) {
+    const r = await s.hook(text)
+    picked.push(r.text.includes(id) ? id : null)
+  }
+  ok('P656e 后续几轮聊别的话题、自动命中为空，也都算经过的轮次；回到原话题时已过窗口就放回', picked[0] === id && picked.slice(1, 4).every((x) => x === null) && picked[4] === id, JSON.stringify(picked))
   await s.host.dispose()
 }
 

@@ -29,7 +29,7 @@
 | `lib/ui` | 2 | 32.3 KB |
 | `vendor/cosmokit` | 1 | 16.8 KB |
 | `vendor/dsh-memory-nebula` | 48 | 1331.8 KB |
-| `vendor/meow-memory` | 2 | 1253.6 KB |
+| `vendor/meow-memory` | 2 | 1254.8 KB |
 | `vendor/schemastery` | 2 | 45.9 KB |
 
 ## 3. 模块清单（lib/**，导出名:行号）
@@ -186,7 +186,7 @@
 
 | 文件 | 角色 | 表（名称:行号） |
 | --- | --- | --- |
-| `vendor/meow-memory/lib/index.js` | meow 七层记忆库与工具实现 | soul:585 · user:586 · project:587 · fact:590 · lesson:592 · topic:595 · rules:598 · dream_log:753 · windows:762 · dream_meta:773 · dream_skip:777 · <REVISION_EXPIRY_TABLE>:11449 · <REVISION_TABLE>:11493 · <VALIDITY_TABLE>:11566 |
+| `vendor/meow-memory/lib/index.js` | meow 七层记忆库与工具实现 | soul:585 · user:586 · project:587 · fact:590 · lesson:592 · topic:595 · rules:598 · dream_log:753 · windows:762 · dream_meta:773 · dream_skip:777 · <REVISION_EXPIRY_TABLE>:11474 · <REVISION_TABLE>:11518 · <VALIDITY_TABLE>:11591 |
 | `vendor/dsh-memory-nebula/lib/host/store.js` | nebula 只读索引 sidecar | links:37 · meta:45 · cache:49 · events:54 · mutes:61 · blueprints:68 · blueprint_nodes:78 · blueprint_publishes:97 · star_regions:108 |
 
 ## 7. 前端与产物
@@ -210,14 +210,14 @@
 | `docs/ARCHITECTURE.md` | 26.4 |
 | `docs/BENCH-ZH.md` | 19.8 |
 | `docs/BLUEPRINT.md` | 14.3 |
-| `docs/CHANGELOG.md` | 1327.5 |
+| `docs/CHANGELOG.md` | 1329.6 |
 | `docs/CLAIMS-MATRIX.md` | 8.1 |
 | `docs/CONTRIBUTING.md` | 7.1 |
 | `docs/DECISIONS.md` | 19.7 |
 | `docs/DEVELOPMENT.md` | 14.0 |
-| `docs/EVAL-CLAIMS.md` | 456.6 |
+| `docs/EVAL-CLAIMS.md` | 457.1 |
 | `docs/GLOSSARY.md` | 16.3 |
-| `docs/INTERNAL.md` | 2961.3 |
+| `docs/INTERNAL.md` | 2964.8 |
 | `docs/INTRO.md` | 9.7 |
 | `docs/LIFECYCLE.md` | 2.3 |
 | `docs/MAC.md` | 12.2 |

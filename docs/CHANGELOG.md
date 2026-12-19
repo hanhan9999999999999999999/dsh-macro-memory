@@ -1,3 +1,10 @@
+## 发版后维护（2026-12-20，未发版） · P656 未注入的轮次也推进重新候选窗口
+
+- 起点 clean HEAD c019e08f，发布版本仍 0.78.0。改源码前备份 D:\备份\20261220-051910-p656-idle-reinject-round\originals-head.zip（25,178,855 B，git archive HEAD），路径记在 .analysis/p656-backup-path.txt；仅用隔离临时目录与合成记忆验收，不碰运行中的 DSH 或正式库。
+- 缺陷与边界：vendor/meow-memory/lib/index.js 的 buildHitInjection 原先只在正常注入时为条目盖轮次章并递增 injectRound；候选暂时见底、聊别的话题或经过预算与门槛闸返回空时不推进。设置重新候选 N 轮时，小候选池各出现一次后旧条永远到不了放回窗口。该轮次是注入尝试经过的轮次，不用于跨用户去重，不改正文。
+- 最小修法：保留原函数为 buildHitInjectionAttempt，新的 buildHitInjection 仅在返回 null 且轮数大于 0 时调用 advanceInjectIdleRound，在原有会话账本上补记这一轮及超过保留期（至少 24 轮）的盖章清理；正常命中盖章、0 轮永久排除、会话预算、门槛与重复抑制、库结构和成功日志格式不变。
+- 判据与相邻：扩展现有 tools/probe-injection-config.mjs，用真实钩子验证两位候选每轮取一条：前两次分别命中，空两轮后第 5、6 轮依序放回；另验聊别的话题的空轮也计入。旧实现 12/15、三条新断言失败，exit1；修后两次独立运行均 15/15、exit0，计时 7897ms，基线记 7897ms。相邻 inject-hidden 15、injectlog 86、reinject 18、inject 17、inject-budget 63、inject-index 32 全过；仅局部及根验，未跑全量。
+- 口径与还原：tools/baselines.json 只改 probe-injection-config 的 counts 10→15、ms 6316→7897（budgetMs 30000 不变）；227 支 counts 合计 10208（含根验证自身 2039）、ms 合计 1201467，对外含根自证一条为 10209。vendor/VENDOR.json 只更新 meow 统计与哈希（47 文件、2,654,063 B）。还原按备份恢复源码、厂商清单和基线，撤回探针与文档改动后重生骨架；未推送、未发版、未同步实装、未重启 DSH、未写正式库。
 ## 发版后维护（2026-12-20，未发版） · P655 自动命中接收用户注入配置
 
 - 起点 clean HEAD 2867eec9，发布版本仍 0.78.0。改源码前备份 D:\备份\20261220-051133-p655-inject-config-pass\originals-head.zip（25,173,443 B，git archive HEAD），路径记在 .analysis/p655-backup-path.txt；仅用隔离临时目录和合成记忆验收，不碰运行中的 DSH 或正式库。

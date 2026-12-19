@@ -10512,7 +10512,7 @@ function applyLengthPenalty(list, penalty, capRef) {
   })
   return rows.map((r) => r.h)
 }
-function buildHitInjection(db, workspace, sessionId, userText, opts = {}, dir = ".dsh-meow") {
+function buildHitInjectionAttempt(db, workspace, sessionId, userText, opts = {}, dir = ".dsh-meow") {
   const o = { ...DEFAULT_OPTS, ...opts };
   // [macro-fusion 0.6.72] 这一轮落选的条目（{ id, level, score, reason }）。四道闸各往里放一笔，
   // 最后由 dropsTail 写进日志：注入成功的轮写进 hit-chain，整轮被挡的轮写进 hit-skip。
@@ -10779,6 +10779,31 @@ function buildHitInjection(db, workspace, sessionId, userText, opts = {}, dir = 
   } catch {
   }
   return { text, injectedIds: ids, gated, picks: shown.map((h, i) => ({ id: h.id, level: h.level, chars: Number.isFinite(rendered.sizes?.[i]) ? rendered.sizes[i] : 0, mode: rendered.modes[i] ?? "full" })), drops, budget: { cap: o.injectMaxChars ?? 0, floor: effFloor, gated, chars: text.length, squeezed: rendered.squeezed, heads: rendered.heads, dropped: rendered.dropped, bodyMax: rendered.bodyMax ?? 0, bodyCut: rendered.bodyCut ?? 0, repeated, released, reinjectTurns, margin: marginCut, spent: spent + text.length, sessionBudget } };
+}
+// [local-patch 2026-12-20 P656] 没注入的轮次也推进经过的轮数；否则候选见底后 injectRound 停住，旧条目永远到不了放回窗口。
+function advanceInjectIdleRound(workspace, sessionId, reinjectTurns, dir) {
+  if (!(reinjectTurns > 0)) return;
+  try {
+    const after = readSeenFile(workspace, sessionId, dir);
+    const nextRound = (Number.isFinite(after.injectRound) ? after.injectRound : 0) + 1;
+    const keepTurns = Math.max(24, reinjectTurns * 3);
+    const at = { ...after.injectSeenAt };
+    for (const id of Object.keys(at)) {
+      if (nextRound - at[id] > keepTurns) delete at[id];
+    }
+    after.injectRound = nextRound;
+    after.injectSeenAt = at;
+    writeSeenFile(workspace, sessionId, after, dir);
+  } catch {
+  }
+}
+function buildHitInjection(db, workspace, sessionId, userText, opts = {}, dir = ".dsh-meow") {
+  const result = buildHitInjectionAttempt(db, workspace, sessionId, userText, opts, dir);
+  if (result === null) {
+    const turns = Number.isFinite(opts.injectReinjectTurns) ? Math.max(0, Math.floor(opts.injectReinjectTurns)) : INJECT_REINJECT_TURNS_DEF;
+    advanceInjectIdleRound(workspace, sessionId, turns, dir);
+  }
+  return result;
 }
 
 // src/tools.ts
