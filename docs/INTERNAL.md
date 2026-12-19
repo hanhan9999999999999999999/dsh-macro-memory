@@ -1,3 +1,11 @@
+## 发版后维护（2026-12-19，未发版） · P607 合并别人的条目不能替原主人改可见范围
+
+- 起点 `80d95980`（P606 已本地提交），改前归档 `D:\备份\20261219-180706-p607-foreign-merge-scope\originals-head\files.zip`。版本仍 0.76.0，未推送、发版、同步实装或重启 DSH。
+- 病与根因：`lib/macro/defs/remember.js` 合并或相似命中会拿返回的旧 id 调 `recordOwnerFor`；`lib/core/owner.js` 的 `record()` 在新旧 id 不同或写入拥有者时记录实际 editor，却把此次 `scope/visibility` 参数写成已有行的新范围。已有 owner 不换人并不能阻止边界被请求方改写，收窄后读取侧仍以原 owner 比对，结果连请求者也被拒；放宽则会把原工作区事实变成全局。
+- 改法：`record()` 读取旧行后得到 `keepsOwnerBoundary`（行存在、旧 owner 非空、且与这次写入者不同）；此时范围只取旧行的 `scope || visibility`，跳过所有调用者给的 scope/visibility，owner 保持原行、editor 继续记实际写入者。原作者自己行的显式调整、同 owner 合并、创建新条目和原先的默认保留逻辑不变；不改可见性读取算法或 vendor。
+- 判据：`tools/probe-update-private.mjs` 36→42 条，真实引擎隔离临时库、两个执行者。P607a 前置确认乙请求 private 仍确实合并且 editor=B；b 甲原 owner/workspace 两列不变；c 合并后乙仍可读原共享正文；d 乙请求 global 不能放宽甲的工作区边界；e 原作者甲主动收窄自己条目为 private 仍生效；f 此时乙读不到正文。旧 `.analysis/p607-red-final.log` 29 passed / 3 failed（b/c/d）；最早一次 a 把只查三列的 ownerRow422 当成含 last_editor 而误红，改独立查询后取得有效红。修后 `.analysis/p607-green.log` **42 passed / 0 failed、1732 ms**。
+- 相邻与读数：probe-share 83 PASS/0 FAIL、probe-private ALL PASS、probe-foreign-private 28/28、probe-scope-change 40/40、probe-merge ALL PASS；仅局部探针，未跑全量，只写隔离临时库。baseline probe-update-private counts36→42、ms5527→1732（预算 30000 不变）；总 counts 9895→9901、ms 1127211→1123416，仍 223 支，含根验证自身 1 条对外 9902。文档同步后重生骨架并跑根验证。
+
 ## 发版后维护（2026-12-19，未发版） · P606 版本另存继承归属与私密范围
 
 - 起点 `04cc9def`（P605 已本地提交），改前归档 `D:\备份\20261219-175537-p606-version-scope\originals-head\files.tar`。版本仍 0.76.0，未推送、发版、同步实装或重启 DSH。

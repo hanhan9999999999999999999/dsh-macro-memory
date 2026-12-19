@@ -194,6 +194,43 @@ const read606iB = text(await eng.call('memory_read', { id: new606i, neighbors: 0
 ok(new606i !== '' && new606i !== p606i && own606i.owner === 'A' && own606i.scope === 'private' && own606i.visibility === 'private', 'P606i 显式重申与原条相同的 private，另存新条也保留原归属', `new=${new606i.slice(0, 8)} ${JSON.stringify(own606i)} ${upd606i.slice(0, 100)}`)
 ok(!read606iB.includes('P606 丁显式重申私密的记录新版'), 'P606j 显式重申 private 后其他 agent 仍读不到新版', read606iB.slice(0, 100))
 
+// [P607] remember 相同内容会合并到已有条目，但调用者给的 scope 只能改自己拥有的旧条目；不能借合并收窄或放宽别人的边界。
+const p607aText = 'P607 甲：发布窗口定在周五晚九点，这条共享事实只应有一份。'
+const p607a = idOf(await eng.call('memory_remember', {
+  content: p607aText, project: 'p607', importance: 3, keywords: ['p607', '窗口'], scope: 'workspace',
+}, A))
+const p607aReply = text(await eng.call('memory_remember', {
+  content: p607aText, project: 'p607', importance: 3, keywords: ['p607', '窗口'], scope: 'private',
+}, B))
+const p607aOwner = ownerRow422(p607a)
+const p607aEditor = String(db.db.prepare('SELECT last_editor FROM mem_owner WHERE id = ?').get(p607a)?.last_editor ?? '')
+const p607aBRead = text(await eng.call('memory_read', { id: p607a, neighbors: 0 }, B))
+ok(p607a !== '' && p607aReply.includes('合并') && p607aEditor === 'B', 'P607a 乙重复记住同一共享事实确实合并，编辑人记为乙（前置）', `id=${p607a.slice(0, 8)} ${JSON.stringify(p607aOwner)} editor=${p607aEditor || '(无)'} ${p607aReply.slice(0, 100)}`)
+ok(p607aOwner.owner === 'A' && p607aOwner.scope === 'workspace' && p607aOwner.visibility === 'workspace', 'P607b 乙合并时要求 private 不能把甲拥有的共享条目收窄', JSON.stringify(p607aOwner))
+ok(p607aBRead.includes(p607aText), 'P607c 合并后原共享事实仍对乙可读，不会出现甲拥有却按乙的 private 藏起来', p607aBRead.slice(0, 120))
+
+const p607dText = 'P607 丁：值班表只有这一份，不能由合并请求放宽到全局。'
+const p607d = idOf(await eng.call('memory_remember', {
+  content: p607dText, project: 'p607', importance: 2, keywords: ['p607', '值班'], scope: 'workspace',
+}, A))
+const p607dReply = text(await eng.call('memory_remember', {
+  content: p607dText, project: 'p607', importance: 2, keywords: ['p607', '值班'], scope: 'global',
+}, B))
+const p607dOwner = ownerRow422(p607d)
+ok(p607d !== '' && p607dReply.includes('合并') && p607dOwner.scope === 'workspace' && p607dOwner.visibility === 'workspace', 'P607d 乙合并时要求 global 不能放宽甲拥有的工作区条目', `id=${p607d.slice(0, 8)} ${JSON.stringify(p607dOwner)} ${p607dReply.slice(0, 100)}`)
+
+const p607eText = 'P607 戊：我自己写的复盘先共享，随后决定只留给自己。'
+const p607e = idOf(await eng.call('memory_remember', {
+  content: p607eText, project: 'p607', importance: 2, keywords: ['p607', '复盘'], scope: 'workspace',
+}, A))
+const p607eReply = text(await eng.call('memory_remember', {
+  content: p607eText, project: 'p607', importance: 2, keywords: ['p607', '复盘'], scope: 'private',
+}, A))
+const p607eOwner = ownerRow422(p607e)
+const p607eBRead = text(await eng.call('memory_read', { id: p607e, neighbors: 0 }, B))
+ok(p607eReply.includes('合并') && p607eOwner.owner === 'A' && p607eOwner.scope === 'private' && p607eOwner.visibility === 'private', 'P607e 原作者重复记住并收窄自己的条目仍照常生效（正对照）', `${JSON.stringify(p607eOwner)} ${p607eReply.slice(0, 100)}`)
+ok(!p607eBRead.includes(p607eText), 'P607f 原作者的主动收窄对乙实际生效，乙读不到正文', p607eBRead.slice(0, 120))
+
 let bad = 0
 for (const one of results) {
   if (one.ok) console.log(`PASS ${one.name}`)

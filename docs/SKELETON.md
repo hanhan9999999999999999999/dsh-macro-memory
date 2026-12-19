@@ -21,7 +21,7 @@
 | 目录 | 文件数 | 体量 |
 | --- | --- | --- |
 | `lib` | 2 | 313.4 KB |
-| `lib/core` | 18 | 211.2 KB |
+| `lib/core` | 18 | 211.6 KB |
 | `lib/dense` | 1 | 5.6 KB |
 | `lib/macro` | 67 | 1398.2 KB |
 | `lib/mcp` | 2 | 13.7 KB |
@@ -50,7 +50,7 @@
 | `lib/core/jsonl.js` | 2.0 | `appendLine:38` |
 | `lib/core/migrate.js` | 4.5 | `SCHEMA_VERSION:18` `readSchemaVersion:28` `stampSchema:42` `checkSchema:55` `probeSchemaFile:64` `schemaRefusalText:78` |
 | `lib/core/mini-host.js` | 10.3 | `createMiniHost:62` |
-| `lib/core/owner.js` | 26.3 | `SCOPES:17` `DEFAULT_SCOPE_BY_LEVEL:20` `defaultScopeOf:67` `normalizeScope:72` `createOwnerStore:81` `tagOwners:483` `labelOf:525` `buildVisibility:546` |
+| `lib/core/owner.js` | 26.7 | `SCOPES:17` `DEFAULT_SCOPE_BY_LEVEL:20` `defaultScopeOf:67` `normalizeScope:72` `createOwnerStore:81` `tagOwners:489` `labelOf:531` `buildVisibility:552` |
 | `lib/core/paths.js` | 5.0 | `APP_DIR_NAME:21` `defaultDataDir:33` `resolveDataDir:58` `dbDirOf:75` `detectHomeDir:96` `CONFIG_FILE:109` |
 | `lib/core/serve.js` | 27.4 | `startServe:654` `serveStats:667` |
 | `lib/core/trust.js` | 10.0 | `CREATION_IGNORE:35` `CREATION_PREFIX:52` `isCreationArtifact:55` `normalizeWorkspacePath:66` `markersDirOf:94` `markerPathOf:98` `readTrustMarker:104` `isTrusted:114` `trustWorkspace:120` `untrustWorkspace:142` `listTrusted:152` `ensureTrust:195` |
@@ -210,14 +210,14 @@
 | `docs/ARCHITECTURE.md` | 26.2 |
 | `docs/BENCH-ZH.md` | 19.8 |
 | `docs/BLUEPRINT.md` | 14.3 |
-| `docs/CHANGELOG.md` | 1235.8 |
+| `docs/CHANGELOG.md` | 1237.8 |
 | `docs/CLAIMS-MATRIX.md` | 8.1 |
 | `docs/CONTRIBUTING.md` | 7.1 |
 | `docs/DECISIONS.md` | 19.6 |
 | `docs/DEVELOPMENT.md` | 14.0 |
-| `docs/EVAL-CLAIMS.md` | 426.5 |
+| `docs/EVAL-CLAIMS.md` | 427.2 |
 | `docs/GLOSSARY.md` | 16.3 |
-| `docs/INTERNAL.md` | 2834.4 |
+| `docs/INTERNAL.md` | 2836.7 |
 | `docs/INTRO.md` | 9.5 |
 | `docs/LIFECYCLE.md` | 2.3 |
 | `docs/MAC.md` | 12.2 |
