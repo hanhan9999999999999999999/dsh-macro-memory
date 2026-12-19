@@ -11,6 +11,7 @@
  * 写的是星图自己的目录，从不碰别人的库；同 uid 后写覆盖，重复推送不会长重影。
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, appendFileSync, renameSync, writeFileSync, unlinkSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { nebulaHome, slugKey, toKeywordList, toMs, hashShort } from './util.js'
 
@@ -216,6 +217,15 @@ function compactIngestFile(file, incoming, maxBytes) {
   }
 }
 
+// [local-patch 2026-12-20 P667] 只有旧式安全 ASCII 名可直接作文件名；其它原名用不可逆摘要隔离。
+function ingestFileName(provider) {
+  const key = String(provider || 'external').normalize('NFC').trim().toLowerCase() || 'external'
+  if (/^[a-z0-9_-]+$/.test(key) && !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/.test(key)) return key
+  const slug = key.replace(/[^a-z0-9_-]+/g, '').slice(0, 24) || 'provider'
+  const digest = createHash('sha256').update(key, 'utf8').digest('hex')
+  return `~${slug}-${digest}`
+}
+
 /**
  * 追加推送。同 uid 后写覆盖（读取端按 uid 去重）。
  *
@@ -239,7 +249,7 @@ export function appendIngest(provider, items, opts = {}) {
   if (!Array.isArray(items)) {
     return { written: 0, skipped: 0, duplicates: 0, reasons: { notArray: 1 }, file: '', compacted: false, evicted: 0, bytes: 0, limitBytes, error: 'items 必须是数组' }
   }
-  const name = slugKey(provider || 'external', 'external').toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'external'
+  const name = ingestFileName(provider)
   const dir = ingestDir()
   mkdirSync(dir, { recursive: true })
   const file = join(dir, name + '.jsonl')

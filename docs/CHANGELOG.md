@@ -1,3 +1,10 @@
+## 发版后维护（2026-12-20，未发版） · P667 外部推送的不同来源不再被文件名归一化混写
+
+- 起点与边界：clean HEAD 25e1b0ae，版本仍 0.78.0；改生产前备份 D:\备份\20261220-070547-p667-ingest-provider-sources\originals-head.zip（25,220,074 B，git archive HEAD），路径记在 .analysis/p667-backup-path.txt。只在临时目录验证，不改正式库或运行中的 DSH。
+- 缺陷：appendIngest 先把来源名交给 slugKey，再转小写并删除所有非 ASCII 字母数字字符，最多只保留 24 个字符。于是不同中文来源通常一起落到 external.jsonl，带点、空格、路径字符或超长的名称也会和清理后的普通英文来源撞文件；不同来源碰巧使用相同 uid 时，后写内容会让先写内容在扫描时消失。旧文件与节点键无法还原被丢掉的原名，不存在已证明的数据库损坏或越权读取。
+- 最小修法：仅把原本文件名就合法的小写 ASCII 名称继续直接映射为旧文件名；其它来源先做 NFC、去首尾空白、转小写，再用「~ + 至多 24 位安全残留 + 完整 SHA-256」构造有界 ASCII 文件名。保留的短词连成旧 DOS 设备名（如 CON、COM1）也改走摘要文件。未改行格式、uid 规则、合并淘汰、探测枚举、接口或任何旧文件；旧 external 等文件仍可读，不猜测其原名、不自动迁移。
+- 判据与相邻：扩展现有 probe-nebula-ingest（P666 六条保留）新增 P667a–g。先写 12 条运行旧实现，7/12 通过、a/b/d/e/f 五条失败，证实中文、点号、external、带路径字符及超长名都会混写；c 简单英文大小写兼容和 P666 六条正对照通过。修后两次 12/12；另补保留名真落盘与重建用例后两次 13/13 exit0（1264 ms、154 ms，基线取首跑 1264 ms）。定向 runner 1/1 且断言数与基线一致；相邻 probe-nebula 167/167、probe-fusion、probe-regions 49/49、probe-nebula-adapter-walk 9/9、probe-nebula-adapter-sqlite 8/8 均通过。仅局部及根验，未跑全量。
+- 口径与还原：tools/baselines.json 的 probe-nebula-ingest 由 counts6/ms776 更新为 counts13/ms1264，budgetMs30000 不变；230 支 counts 合计 10281（含根验证自身 2039），对外含根自证 10282。vendor 清单重生后 nebula 67 文件 1,575,206 B，sha256 f5d7bfc5e907e3de0f7589ea8836a5116ead9e4ded4bd887219d803acfe28d7b；其余 vendor 未动。还原时按备份恢复 ingest.js 与探针，回退基线、清单、描述及文档并重生骨架；未推送、未发版、未同步实装、未重启 DSH、未写正式库。
 ## 发版后维护（2026-12-20，未发版） · P666 外部推送重复批次保留最后写入的新鲜度
 
 - 起点与边界：clean HEAD 0c8d1a8a，版本仍 0.78.0；改生产前备份 D:\备份\20261220-065609-p666-ingest-recency\originals-head.zip（25,215,033 B，git archive HEAD），路径记在 .analysis/p666-backup-path.txt。仅在临时目录验证，不改正式库或运行中的 DSH。

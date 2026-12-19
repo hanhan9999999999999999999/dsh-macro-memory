@@ -232,7 +232,7 @@
     "tools/probe-injection-config.mjs": 15,
     "tools/probe-nebula-adapter-sqlite.mjs": 8,
     "tools/probe-nebula-adapter-walk.mjs": 9,
-    "tools/probe-nebula-ingest.mjs": 6
+    "tools/probe-nebula-ingest.mjs": 13
   },
   "ms": {
     "tools/check-client-bundle.mjs": 81,
@@ -464,7 +464,7 @@
     "tools/probe-injection-config.mjs": 7897,
     "tools/probe-nebula-adapter-sqlite.mjs": 1750,
     "tools/probe-nebula-adapter-walk.mjs": 873,
-    "tools/probe-nebula-ingest.mjs": 776
+    "tools/probe-nebula-ingest.mjs": 1264
   },
   "budgetMs": {
     "tools/check-client-bundle.mjs": 30000,

@@ -1,10 +1,10 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { root } from './_root.mjs'
 
-const { appendIngest, ingestDir, scan } = await import(pathToFileURL(join(root, 'vendor/dsh-memory-nebula/lib/host/adapters/ingest.js')).href)
+const { appendIngest, detect, ingestDir, scan } = await import(pathToFileURL(join(root, 'vendor/dsh-memory-nebula/lib/host/adapters/ingest.js')).href)
 
 let passed = 0
 let failed = 0
@@ -56,6 +56,52 @@ try {
   const replay = appendIngest('p666-replay', [item('A', 'v1'), item('B', 'v2')], { maxBytes: 1024 * 1024 })
   const replayDisk = readStore('p666-replay')
   check('P666f 正对照：不同 uid 未超限仍走普通追加，原顺序和各自正文不变', replay.written === 2 && replay.duplicates === 0 && replay.compacted === false && replayDisk.lines.length === 2 && replayDisk.nodes.length === 2 && replayDisk.nodes[0].content === body('v1') && replayDisk.nodes[1].content === body('v2'), `written=${replay.written} lines=${replayDisk.lines.length}`)
+
+  const readAt = (file) => {
+    const store = detect({}).find((s) => resolve(s.path) === resolve(file))
+    const lines = readFileSync(file, 'utf8').split(/\r?\n/).filter(Boolean)
+    return { store, lines, nodes: store ? scan(store).nodes : [] }
+  }
+  const libA = appendIngest('鲸鱼记忆', [item('same', '甲库')], { maxBytes: 1024 * 1024 })
+  const libB = appendIngest('研究员', [item('same', '乙库')], { maxBytes: 1024 * 1024 })
+  const atA = readAt(libA.file)
+  const atB = readAt(libB.file)
+  check('P667a 中文来源名各落独立文件，同一 uid 的两库记录重建后都存活', libA.file !== libB.file && atA.store && atB.store && atA.store.key !== atB.store.key && atA.nodes.length === 1 && atB.nodes.length === 1 && atA.nodes[0].uid === 'same' && atA.nodes[0].content === body('甲库') && atB.nodes[0].content === body('乙库'), `A=${basename(libA.file)}:${atA.nodes[0]?.content.slice(0, 6)} B=${basename(libB.file)}:${atB.nodes[0]?.content.slice(0, 6)}`)
+
+  const dotted = appendIngest('my.memory', [item('shared', 'dot')], { maxBytes: 1024 * 1024 })
+  const plain = appendIngest('mymemory', [item('shared', 'plain')], { maxBytes: 1024 * 1024 })
+  const atDot = readAt(dotted.file)
+  const atPlain = readAt(plain.file)
+  check('P667b 含点来源不与去标点后的普通来源共文件，同 uid 内容分别保留', dotted.file !== plain.file && basename(plain.file) === 'mymemory.jsonl' && basename(dotted.file) !== basename(plain.file) && atDot.nodes.length === 1 && atPlain.nodes.length === 1 && atDot.nodes[0].content === body('dot') && atPlain.nodes[0].content === body('plain'), `dot=${basename(dotted.file)} plain=${basename(plain.file)}`)
+
+  const upperLegacy = appendIngest('P667-Legacy', [item('L', 'upper')], { maxBytes: 1024 * 1024 })
+  const lowerLegacy = appendIngest('p667-legacy', [item('M', 'lower')], { maxBytes: 1024 * 1024 })
+  const atLegacy = readAt(lowerLegacy.file)
+  check('P667c 兼容正对照：简单英文名仍忽略大小写落旧式小写文件', upperLegacy.file === lowerLegacy.file && basename(lowerLegacy.file) === 'p667-legacy.jsonl' && atLegacy.lines.length === 2 && atLegacy.nodes.map((n) => n.uid).sort().join(',') === 'L,M', basename(lowerLegacy.file))
+
+  const legacyExt = appendIngest('external', [item('sameMixed', '旧英文来源')], { maxBytes: 1024 * 1024 })
+  const unicodeExt = appendIngest('天气助手', [item('sameMixed', '新中文来源')], { maxBytes: 1024 * 1024 })
+  const atOldExt = readAt(legacyExt.file)
+  const atNewExt = readAt(unicodeExt.file)
+  check('P667d 旧 external 文件保持可读，中文来源另落一库且不再覆盖其中的同 uid', legacyExt.file !== unicodeExt.file && basename(legacyExt.file) === 'external.jsonl' && atOldExt.nodes.length === 1 && atOldExt.nodes[0].content === body('旧英文来源') && atNewExt.nodes.length === 1 && atNewExt.nodes[0].content === body('新中文来源'), `legacy=${basename(legacyExt.file)} unicode=${basename(unicodeExt.file)}`)
+
+  const unsafe = appendIngest('../../escape', [item('path', '带路径来源')], { maxBytes: 1024 * 1024 })
+  const canonical = appendIngest('escape', [item('path', '普通来源')], { maxBytes: 1024 * 1024 })
+  const atUnsafe = readAt(unsafe.file)
+  const atCanonical = readAt(canonical.file)
+  check('P667e 带路径字符的来源留在推送目录的独立文件内，不与清理后的普通来源混写', unsafe.file !== canonical.file && resolve(dirname(unsafe.file)) === resolve(ingestDir()) && basename(canonical.file) === 'escape.jsonl' && atUnsafe.nodes.length === 1 && atCanonical.nodes.length === 1 && atUnsafe.nodes[0].content === body('带路径来源') && atCanonical.nodes[0].content === body('普通来源'), `unsafe=${basename(unsafe.file)} canonical=${basename(canonical.file)}`)
+
+  const longA = appendIngest('鲸'.repeat(200) + '甲', [item('long', '长甲')], { maxBytes: 1024 * 1024 })
+  const longB = appendIngest('鲸'.repeat(200) + '乙', [item('long', '长乙')], { maxBytes: 1024 * 1024 })
+  const atLongA = readAt(longA.file)
+  const atLongB = readAt(longB.file)
+  check('P667f 超长中文来源不撑爆文件名也不互相覆盖，仍可探测重建', longA.file !== longB.file && Buffer.byteLength(basename(longA.file), 'utf8') <= 120 && atLongA.nodes.length === 1 && atLongB.nodes.length === 1 && atLongA.nodes[0].content === body('长甲') && atLongB.nodes[0].content === body('长乙'), `nameBytes=${Buffer.byteLength(basename(longA.file), 'utf8')}/${Buffer.byteLength(basename(longB.file), 'utf8')}`)
+
+  const reservedCon = appendIngest('CON', [item('device', '控制台名')], { maxBytes: 1024 * 1024 })
+  const reservedCom = appendIngest('COM1', [item('device', '串口名')], { maxBytes: 1024 * 1024 })
+  const atCon = readAt(reservedCon.file)
+  const atCom = readAt(reservedCom.file)
+  check('P667g 旧 DOS 设备保留名也走带摘要的普通文件，真落盘并可分别重建', reservedCon.file !== reservedCom.file && basename(reservedCon.file).startsWith('~') && basename(reservedCom.file).startsWith('~') && atCon.nodes.length === 1 && atCom.nodes.length === 1 && atCon.nodes[0].content === body('控制台名') && atCom.nodes[0].content === body('串口名'), `con=${basename(reservedCon.file).slice(0, 24)} com=${basename(reservedCom.file).slice(0, 24)}`)
 } finally {
   if (oldHome === undefined) delete process.env.DSH_HOME
   else process.env.DSH_HOME = oldHome
