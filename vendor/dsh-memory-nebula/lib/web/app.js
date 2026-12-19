@@ -2901,47 +2901,49 @@
       adj.get(e.a).push({ to: e.b, w, t: e.t, why: e.why, e })
       adj.get(e.b).push({ to: e.a, w, t: e.t, why: e.why, e })
     }
-    const cost = new Map([[from, 0]])
-    const hops = new Map([[from, 0]])
-    const prev = new Map()
-    const done = new Set()
-    while (done.size < g.nodes.length) {
-      let u = null
-      let best = Infinity
-      for (const [id, c] of cost) {
-        if (done.has(id)) continue
-        if (c < best || (c === best && u && (hops.get(id) || 0) < (hops.get(u) || 0))) {
-          best = c
-          u = id
+    // 每个「节点 × 已走跳数」各留最小代价；最便宜的长路线不能挤掉预算内能到终点的短路线。
+    const layers = Math.min(Math.max(0, Math.ceil(MAX_HOPS)), Math.max(0, g.nodes.length - 1))
+    const parents = new Array(layers + 1).fill(null)
+    let prevCost = new Map([[from, 0]])
+    let bestCost = Infinity
+    let bestHops = -1
+    for (let h = 1; h <= layers; h += 1) {
+      const nextCost = new Map()
+      const fromNode = new Map()
+      const viaLink = new Map()
+      for (const [u, base] of prevCost) {
+        for (const link of adj.get(u) || []) {
+          const nc = base - Math.log(link.w)
+          const old = nextCost.get(link.to)
+          if (old == null || nc < old - 1e-9) {
+            nextCost.set(link.to, nc)
+            fromNode.set(link.to, u)
+            viaLink.set(link.to, link)
+          }
         }
       }
-      if (u == null) break
-      if (u === to) break
-      done.add(u)
-      for (const link of adj.get(u) || []) {
-        if (done.has(link.to)) continue
-        const nh = (hops.get(u) || 0) + 1
-        if (nh > MAX_HOPS) continue
-        const nc = best - Math.log(link.w)
-        const old = cost.get(link.to)
-        if (old == null || nc < old - 1e-9) {
-          cost.set(link.to, nc)
-          hops.set(link.to, nh)
-          prev.set(link.to, { from: u, link })
-        }
+      parents[h] = { fromNode, viaLink }
+      prevCost = nextCost
+      const goal = nextCost.get(to)
+      if (goal != null && goal < bestCost - 1e-9) {
+        bestCost = goal
+        bestHops = h
       }
     }
-    if (!prev.has(to)) return null
+    if (bestHops < 0) return null
     const idsR = [to]
     const edgesR = []
     let cur = to
-    while (cur !== from) {
-      const p = prev.get(cur)
-      if (!p) return null
-      edgesR.push({ t: p.link.t || 'link', w: Math.round(p.link.w * 1000) / 1000, why: p.link.why || '' })
-      idsR.push(p.from)
-      cur = p.from
+    for (let h = bestHops; h >= 1; h -= 1) {
+      const parent = parents[h]
+      const link = parent.viaLink.get(cur)
+      const up = parent.fromNode.get(cur)
+      if (!link || up == null) return null
+      edgesR.push({ t: link.t || 'link', w: Math.round(link.w * 1000) / 1000, why: link.why || '' })
+      idsR.push(up)
+      cur = up
     }
+    if (cur !== from) return null
     const ids = idsR.reverse()
     edgesR.reverse()
     const score = edgesR.reduce((acc, e) => acc * e.w, 1)

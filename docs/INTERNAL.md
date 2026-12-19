@@ -1,3 +1,10 @@
+## 发版后维护（2026-12-20，未发版） · P650 星图证据链受限跳数的最优可达状态
+
+- 起点 clean HEAD 1278f77b，发布版本仍 0.78.0。任何生产编辑前备份 D:\备份\20261220-042359-p650-evidence-path-hops\originals-head.zip（25,147,683 B，git archive HEAD），记录在 .analysis/p650-backup-path.txt；夹具只用内存图、临时库和 VM。
+- 复现与根因：四节点 A、B、C、D，无向边 AB 权重 0.1、AC 和 BC 权重 0.9、BD 权重 0.8。maxHops=2 时 A→B→D 合法且强度 0.08；旧 findPath 先给 B 留下更便宜但已经走两跳的 A→C→B 标签，之后不能再走 BD，错误返回 found:false。不限制到两跳时旧解 A→C→B→D（三跳、0.648）是质量优先的正确对照。浏览器离线 findPathLocal 的同构缺陷在真实函数运行下同样复现。
+- 生产 diff：vendor/dsh-memory-nebula/lib/host/path.js 的 findPath 改为最多 min(ceil(maxHops), 节点数减一) 层的标签保留：有限成本从上一层向相邻边松弛，每层每节点只留最低成本与父节点/父边；取所有能到终点的层里成本最低者回溯。vendor/dsh-memory-nebula/lib/web/app.js 的 findPathLocal 同构按层保存 Map，父边保留原 t/why/数值四舍五入与 local:true 输出；无向邻接、权重钳制、默认跳数、同端点和缺失节点行为保持。无 schema、接口或构建产物改动。
+- 红绿与相邻：tools/probe-nebula-path.mjs 宿主直测 11 条，.analysis/p650-red.log 为 8/11，仅两跳可达与解字段/默认质量对照相关失败；追加真实面板函数 P650l–r 后 .analysis/p650-red-local.log 为 16/18，m/n 红而其余对照过。生产两处修后 green1/green2/timed 均 18/18、exit0，Measure-Command 测得 266.3916ms，保存 266ms。600 张伪随机小图与穷举简单路径对照 checked 600、found 464、nulls 111、noPathFalse 25、oracleMismatches 0。相邻 nebula 167/167、hidden 24/24、routes 4/4、hull 21/21，client bundle 全过；probe-tools 初红仅因新增探针未归类，登记 check-all 后 ALL PASS，264 脚本归类为223自动+26手动+15导入，未跑全量。
+- 总账与还原：tools/baselines.json 新条目 probe-nebula-path counts18/ms266/budgetMs30000，224 支合计 counts10146、ms1191257，根 verify 自证仍按原口径，对外含一条为10147。vendor/VENDOR.json 已重生：dsh-memory-nebula 67文件/1571893B/c7f14f580a45a5ac，其余三包哈希不变。当前文档同步且保留历史 P649 读数，skeleton 重生；按备份和明确文件清单可回滚。未 push、未发版、未同步实装、未重启 DSH、未写正式库。
 ## 发版后维护（2026-12-20，未发版） · P649 共享拒写与执行失败状态沿调用链透传
 
 - 起点 clean HEAD a5454290c7cf223ece47dbc6a091393d1da7cbc0，发布版本仍 0.78.0。生产编辑前备份 D:\备份\20261220-041218-p649-shared-status\originals-head.zip（25,144,294 B，git archive HEAD），记录在 .analysis/p649-backup-path.txt；测试夹具仅临时目录、临时回环端口、合成回执与进程内流，不碰正式库、运行进程、实装树。

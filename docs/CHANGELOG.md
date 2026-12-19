@@ -1,3 +1,10 @@
+## 发版后维护（2026-12-20，未发版） · P650 星图证据链在跳数预算内保留可达路径
+
+- 起点 clean HEAD 1278f77b，发布版本仍 0.78.0。改生产源码前备份 D:\备份\20261220-042359-p650-evidence-path-hops\originals-head.zip（25,147,683 B，git archive HEAD），路径记在 .analysis/p650-backup-path.txt；仅在临时库与小图夹具验收，不碰运行中的 DSH 或正式库。
+- 缺陷与边界：星图宿主 path.js 的 findPath 和面板离线副本 app.js 的 findPathLocal 原用单标签最短路，每节点只留最低代价状态。存在两条不超预算的路线时，较便宜但更长的前缀会让较短、能到终点的路线无法再扩展，接口返回「路径不存在」。此缺陷影响证据链查询的完备性，不涉及权限放宽、正文泄漏或修改图谱。
+- 最小修法：宿主保留有向无环的状态层，每个「节点 × 已走跳数」保留最小代价并记录父边；面板离线算法采用同样分层 DP，保留无向边、权重下限、默认六跳、端点和无路径返回契约。没有改工具面、星图存储、调用协议或缓存。
+- 判据与相邻：tools/probe-nebula-path.mjs 共 18 条，直接调用宿主，并从真实 app.js 提取 findPathLocal 在 VM 中执行。旧实现宿主 8/11，加面板函数后 16/18，均 exit1；修后两次 18/18、exit0，单次计时 266ms。600 张随机小图与穷举最优路径对照无差异；probe-nebula 167/167、probe-nebula-hidden 24/24、probe-nebula-routes 4/4、probe-hull 21/21、check-client-bundle、probe-tools 全过；未跑全量。
+- 口径与还原：tools/baselines.json 新增 probe-nebula-path counts 18、ms 266、budgetMs 30000，总为 224 支、counts 合计 10146（对外含根自证一条 10147）。check-all 登记新探针与 nebula 分组；vendor/VENDOR.json 重生匹配本次两个文件哈希，探针与文档已同步，SKELETON 重生。还原按备份恢复源码、vendor清单与基线，撤回新增探针和文档改动后重生骨架；未推送、未发版、未同步实装、未重启 DSH、未写正式库。
 ## 发版后维护（2026-12-20，未发版） · P649 共享拒写与执行失败状态透传至 MCP
 
 - 起点 clean HEAD a5454290，发布版本仍 0.78.0。改生产源码前备份 D:\备份\20261220-041218-p649-shared-status\originals-head.zip（25,144,294 B，git archive HEAD），路径记在 .analysis/p649-backup-path.txt；用隔离临时目录、回环模拟 HTTP 服务与真实 stdio 分发夹具复现，未读改正式库或运行中的服务。

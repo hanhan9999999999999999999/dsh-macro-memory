@@ -5,7 +5,7 @@
 
 - 包名 / 版本：`dsh-macro-memory` @ `0.78.0`
 - 入口：`lib/index.js`
-- 规模：lib 96 个 JS 文件 · vendor 53 个 · docs 25 份 · 探针 220 支
+- 规模：lib 96 个 JS 文件 · vendor 53 个 · docs 25 份 · 探针 221 支
 
 ## 1. 发布面
 
@@ -28,7 +28,7 @@
 | `lib/rerank` | 4 | 49.7 KB |
 | `lib/ui` | 2 | 32.3 KB |
 | `vendor/cosmokit` | 1 | 16.8 KB |
-| `vendor/dsh-memory-nebula` | 48 | 1329.6 KB |
+| `vendor/dsh-memory-nebula` | 48 | 1330.2 KB |
 | `vendor/meow-memory` | 2 | 1253.4 KB |
 | `vendor/schemastery` | 2 | 45.9 KB |
 
@@ -194,12 +194,12 @@
 | 文件 | KB | 说明 |
 | --- | --- | --- |
 | `lib/client.js` | 260.3 | 由 `build.mjs` 拼接生成，禁止手改 |
-| `vendor/dsh-memory-nebula/lib/web/app.js` | 220.0 | 星图单页应用（同源 iframe） |
+| `vendor/dsh-memory-nebula/lib/web/app.js` | 220.3 | 星图单页应用（同源 iframe） |
 | `vendor/dsh-memory-nebula/lib/web/api.js` | 18.6 | 前端 API 封装（写操作受 snapshotNo 拦截） |
 
 ## 8. 验证面
 
-- 探针：`tools/probe-*.mjs` 共 220 支；全量入口 `node tools/check-all.mjs`，判据源 `tools/criteria.mjs`。
+- 探针：`tools/probe-*.mjs` 共 221 支；全量入口 `node tools/check-all.mjs`，判据源 `tools/criteria.mjs`。
 - 构建：`node build.mjs` 生成 `lib/client.js`；`node tools/build-dual.mjs`、`node tools/build-sea.mjs` 负责发行包。
 - 同步：`node tools/sync-trees.mjs`（工作树 ↔ 实装目录，`--apply` 才写）。
 
@@ -210,14 +210,14 @@
 | `docs/ARCHITECTURE.md` | 26.4 |
 | `docs/BENCH-ZH.md` | 19.8 |
 | `docs/BLUEPRINT.md` | 14.3 |
-| `docs/CHANGELOG.md` | 1314.5 |
+| `docs/CHANGELOG.md` | 1316.5 |
 | `docs/CLAIMS-MATRIX.md` | 8.1 |
 | `docs/CONTRIBUTING.md` | 7.1 |
 | `docs/DECISIONS.md` | 19.7 |
 | `docs/DEVELOPMENT.md` | 14.0 |
-| `docs/EVAL-CLAIMS.md` | 453.4 |
+| `docs/EVAL-CLAIMS.md` | 454.0 |
 | `docs/GLOSSARY.md` | 16.3 |
-| `docs/INTERNAL.md` | 2939.4 |
+| `docs/INTERNAL.md` | 2942.0 |
 | `docs/INTRO.md` | 9.7 |
 | `docs/LIFECYCLE.md` | 2.3 |
 | `docs/MAC.md` | 12.2 |
