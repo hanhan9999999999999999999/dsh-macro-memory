@@ -277,7 +277,7 @@ const STEPS = [
   ['tools/probe-expiry-only.mjs', '只给到期提示（--expires / expires_hint）时不许说成「什么都没改」：到期账是另存的，确实写了，CLI 要退 0'],
   ['tools/probe-library-count.mjs', '零命中的「库里有 N 条」（2026-12-14 P194）：只数调用者看得见的行，别人 private 的行不许算进这个数，也不许把原因推给 status/project'],
   ['tools/probe-consolidate-scope.mjs', '巩固摘要的可见范围（2026-12-14 P195）：材料里有一条 private，摘要就只能落 private——不许把私密正文的小标题带进工作区；公开材料照常跨 agent 可见；P612 私密摘要直走上游时也只另存新条，不覆盖自己或他人的公开 topic；P613：自动巩固句与取代句引用别的版本号时仍就地追加在原条目，不改出 detached stale 副本，不改 active 旧条，正文指纹与实际落库一致；对外显式更新正文换版本号仍另存并存'],
-  ['tools/probe-audit-hidden.mjs', '待补队列里别人 private 的那一对，id 不许出现在别人的审计里'],
+  ['tools/probe-audit-hidden.mjs', '待补队列里别人 private 的那一对，id 不许出现在别人的审计里；P617 密钥扫描的额度、未扫数与热点也只按调用者可见行统计'],
   ['tools/probe-nebula-hidden.mjs', '星图命中被 private 滤掉时，正文要说清有几条没给你看，不许说成图里没有'],
   ['tools/probe-inject-hidden.mjs', '注入账本里别人 private 的 id8 要遮掉并说明，自己那条照旧列出'],
   ['tools/probe-asof-scope.mjs', 'as_of 的适用面（2026-12-13 P98）：只有 memory_search / memory_read 认 as_of；memory_remember / update / project / link / admin / audit 收到它时必须在回执里明说「不生效」，不许装作照办了'],

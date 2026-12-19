@@ -23,7 +23,7 @@
 | `lib` | 2 | 313.4 KB |
 | `lib/core` | 18 | 211.6 KB |
 | `lib/dense` | 1 | 5.6 KB |
-| `lib/macro` | 67 | 1401.6 KB |
+| `lib/macro` | 67 | 1403.5 KB |
 | `lib/mcp` | 2 | 13.7 KB |
 | `lib/rerank` | 4 | 49.7 KB |
 | `lib/ui` | 2 | 32.3 KB |
@@ -127,7 +127,7 @@
 | 工具 | 位置 |
 | --- | --- |
 | `memory_admin` | `lib/macro/defs/admin.js:755` |
-| `memory_audit` | `lib/macro/defs/audit.js:980` |
+| `memory_audit` | `lib/macro/defs/audit.js:1026` |
 | `memory_dream` | `lib/macro/defs/dream.js:48` |
 | `memory_graph` | `lib/macro/defs/graph.js:22` |
 | `memory_link` | `lib/macro/defs/link.js:298` |
@@ -215,9 +215,9 @@
 | `docs/CONTRIBUTING.md` | 7.1 |
 | `docs/DECISIONS.md` | 19.7 |
 | `docs/DEVELOPMENT.md` | 14.0 |
-| `docs/EVAL-CLAIMS.md` | 433.1 |
+| `docs/EVAL-CLAIMS.md` | 434.4 |
 | `docs/GLOSSARY.md` | 16.3 |
-| `docs/INTERNAL.md` | 2862.1 |
+| `docs/INTERNAL.md` | 2864.2 |
 | `docs/INTRO.md` | 9.7 |
 | `docs/LIFECYCLE.md` | 2.3 |
 | `docs/MAC.md` | 12.2 |

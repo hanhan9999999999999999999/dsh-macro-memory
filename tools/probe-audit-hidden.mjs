@@ -1,4 +1,4 @@
-﻿// P137：待补连线队列是工作区级的，别人 private 的一对也会排在里面。
+// P137：待补连线队列是工作区级的，别人 private 的一对也会排在里面。
 // 以前谁调 memory_audit(scope:"links") 都能拿到那两条 8 位 id。
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -76,6 +76,50 @@ try {
 
   check('L5 别人那份不许把这些欠账算成「你这个工作区的待补连线」', () => {
     assert.doesNotMatch(other, /条连线还在待补队列里/)
+  })
+
+  // [local-patch 2026-12-19 P617] 密钥扫描的截断统计也必须只看调用者可见的行。
+  // 模板相同的批量 memory_remember 会被上游合并，这里用真实引擎建甲私密行，再直接播种
+  // 乙的 2000 条公开历史记录，把 fact 层的真实可见扫描额度刚好顶到上限。
+  const { DatabaseSync } = await import('node:sqlite')
+  const vault617 = 'p617-vault-sentinel'
+  const vaultReply617 = await eng.call('memory_remember', {
+    content: 'P617 甲的私密资料：代号虎鲸，密钥 ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789。',
+    level: 'fact', project: vault617, scope: 'private',
+    keywords: ['虎鲸', '私密', '代号', '密钥', '审计', '统计', '边界', 'p617'], importance: 2,
+  }, as('A'))
+  const vaultId617 = idOf(vaultReply617)
+  assert.ok(vaultId617 !== '', '甲私密夹具应成功落库：' + text(vaultReply617).slice(0, 120))
+  const raw617 = new DatabaseSync(join(ws, '.dsh-meow', 'memory.db'))
+  const ins617 = raw617.prepare('INSERT INTO fact (id, content, importance, keywords, status, created_at, updated_at, project) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+  const base617 = Date.now() + 10000
+  raw617.exec('BEGIN')
+  for (let i = 0; i < 2000; i += 1) {
+    const content617 = i === 1999
+      ? 'P617 乙的公开工作记录 1999：密钥 ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 只在这个可见夹具里。'
+      : `P617 乙的公开工作记录 ${String(i).padStart(4, '0')}。`
+    ins617.run(`vis617-${String(i).padStart(16, '0')}`, content617, 1, '[]', 'active', base617 + i, base617 + i, 'p617-visible-control')
+  }
+  raw617.exec('COMMIT')
+  raw617.close()
+
+  const bMemo617 = text(await eng.call('memory_audit', { scope: 'secret', limit: 50 }, as('B')))
+  const bOne617 = text(await eng.call('memory_audit', { scope: 'secret', limit: 1 }, as('B')))
+  const aMemo617 = text(await eng.call('memory_audit', { scope: 'secret', limit: 50 }, as('A')))
+  check('P617a 乙的审计仍会检查可见行的密钥（正对照）', () => {
+    assert.ok(bMemo617.includes('vis617-0000000000001999') && bMemo617.includes('secret_in_memory'), bMemo617.slice(0, 260))
+  })
+  check('P617b 别人的私密项目名和条目不出现在乙的默认统计', () => {
+    assert.ok(!bMemo617.includes(vault617) && !bMemo617.includes(vaultId617), bMemo617.slice(0, 500))
+  })
+  check('P617c 隐藏行不占乙的扫描额度：2001 条可见只漏 1 条，不是把 2 条私密也算未看', () => {
+    assert.ok(bMemo617.includes('未看 1 条') && !bMemo617.includes('未看 3 条'), bMemo617.match(/未看[^\n]*/)?.[0] ?? bMemo617.slice(0, 260))
+  })
+  check('P617d limit=1 的压缩回执同样只统计可见未扫数，不漏私密项目名', () => {
+    assert.ok(bOne617.includes('未扫 1 条') && !bOne617.includes('未扫 3 条') && !bOne617.includes(vault617), bOne617.slice(0, 360))
+  })
+  check('P617e 正对照：甲看自己的私密项目仍可见，自己可见的 4 条未扫照常计入', () => {
+    assert.ok(aMemo617.includes('未看 4 条') && aMemo617.includes(vault617), aMemo617.match(/未看[^\n]*/)?.[0] ?? aMemo617.slice(0, 260))
   })
 } finally {
   try { rmSync(ws, { recursive: true, force: true }) } catch {}
