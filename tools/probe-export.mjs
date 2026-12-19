@@ -763,6 +763,36 @@ check(
   JSON.stringify({ status: p638Real.status, rows: p638After, out: p638Real.stdout, err: p638Real.stderr }).slice(0, 900),
 )
 
+// ---------- P658 导入拒绝互相矛盾的 scope / visibility，不能把声明 private 的条目录成公开 ----------
+const wsP658 = join(home, 'ws-p658')
+mkdirSync(wsP658, { recursive: true })
+const p658Row = (id, owner, scope, visibility, rest = {}) => JSON.stringify({ id, level: 'fact', content: `P658 ${id} 可见范围校验`, project: 'p658', importance: 3, keywords: ['P658', '归属', '私密', '冲突', '导入'], owner, scope, visibility, ...rest }) + '\n'
+const p658Conflict = p658Row('p658conflict-0001', 'alice', 'workspace', 'private')
+const p658Dry = P.importJsonl({ workspace: wsP658, text: p658Conflict, dryRun: true })
+check(
+  'P658a scope=workspace 与 visibility=private 的导入整行拒绝，预览不当作可写',
+  p658Dry.status === 'invalid' && p658Dry.invalid.length === 1 && p658Dry.entries === 0 && /scope|visibility|冲突|不一致/.test([p658Dry.why, p658Dry.invalid[0]?.why].join(' ')) && /private/.test([p658Dry.why, p658Dry.invalid[0]?.why].join(' ')),
+  JSON.stringify({ status: p658Dry.status, entries: p658Dry.entries, invalid: p658Dry.invalid, why: p658Dry.why }),
+)
+const p658Global = P.importJsonl({ workspace: wsP658, text: p658Row('p658global-0002', 'alice', 'global', 'private'), dryRun: true })
+check('P658b scope=global 与 visibility=private 的组合同样拒绝', p658Global.status === 'invalid' && p658Global.invalid.length === 1 && p658Global.entries === 0, JSON.stringify({ status: p658Global.status, invalid: p658Global.invalid }))
+const p658Reverse = P.parseJsonl(p658Row('p658reverse-0003', 'alice', 'private', 'workspace'))
+check('P658c 反向矛盾 scope=private 与 visibility=workspace 也拒绝，不靠优先级偷偷决定边界', p658Reverse.invalid.length === 1 && p658Reverse.entries.length === 0, JSON.stringify({ invalid: p658Reverse.invalid, entries: p658Reverse.entries.length }))
+const p658Private = p658Row('p658private-0004', 'alice', 'private', 'private')
+const p658Plan = P.importJsonl({ workspace: wsP658, text: p658Private, dryRun: true })
+const p658Done = P.importJsonl({ workspace: wsP658, text: p658Private, dryRun: false, apply: p658Plan.stamp })
+const storeP658 = Meow.getDb(wsP658, '.dsh-meow')
+const ownP658 = O.createOwnerStore(storeP658)
+const p658Saved = storeP658.db.prepare('SELECT owner, scope, visibility, private_since FROM mem_owner WHERE id = ?').get('p658private-0004')
+check(
+  'P658d 正对照：一致的 private 仍可导入，归属保存且只对 alice 可见',
+  p658Done.status === 'imported' && p658Saved?.owner === 'alice' && p658Saved?.scope === 'private' && p658Saved?.visibility === 'private' && Number(p658Saved?.private_since) > 0 && ownP658.hiddenFor('bob').has('p658private-0004') && !ownP658.hiddenFor('alice').has('p658private-0004'),
+  JSON.stringify({ status: p658Done.status, saved: p658Saved, bobHides: [...ownP658.hiddenFor('bob')], aliceHides: [...ownP658.hiddenFor('alice')] }),
+)
+const p658ViaVisibility = p658Row('p658viavis-0005', 'alice', undefined, 'private')
+const p658ViaPlan = P.parseJsonl(p658ViaVisibility)
+check('P658e 只写 visibility=private、scope 留空并有 owner 的旧格式仍兼容', p658ViaPlan.invalid.length === 0 && p658ViaPlan.entries.length === 1 && p658ViaPlan.entries[0].visibility === 'private' && p658ViaPlan.entries[0].owner === 'alice', JSON.stringify({ invalid: p658ViaPlan.invalid, entries: p658ViaPlan.entries.length }))
+
 console.log(failures === 0 ? 'PASS 导出/导入无损 + 敏感扫描全过' : `FAIL ${failures}/${checks} 条不成立`)
 try { Meow.closeAllDbs?.() } catch {}
 try { rmSync(home, { recursive: true, force: true }) } catch {}

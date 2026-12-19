@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -91,27 +91,19 @@ ok(
   JSON.stringify({ status: p502GoodDry.status, entries: p502GoodDry.entries, invalid: p502GoodDry.invalid }),
 )
 
-// ── P505：导入后 scope 与 visibility 两列必须保持一致 ─────────────────────────
+// ── P505/P658：矛盾的 scope 与 visibility 不再由 scope 静默覆盖，整批拒绝 ─────
 const ws505 = mkdtempSync(join(tmpdir(), 'probe-impc-ws505-'))
 const p505Text = [
   JSON.stringify({ level: 'fact', content: 'P505A scope=workspace visibility=private', scope: 'workspace', visibility: 'private', owner: 'p505-owner' }),
   JSON.stringify({ level: 'fact', content: 'P505B scope=private visibility=workspace', scope: 'private', visibility: 'workspace', owner: 'p505-owner' }),
 ].join('\n') + '\n'
 const p505Dry = P.importJsonl({ workspace: ws505, text: p505Text, dryRun: true })
-const p505Res = P.importJsonl({ workspace: ws505, text: p505Text, dryRun: false, apply: p505Dry.stamp })
-const db505 = M.getDb(ws505, '.dsh-meow')
-const p505Rows = db505.db.prepare(`
-  SELECT f.content AS content, m.scope AS scope, m.visibility AS visibility
-  FROM fact f JOIN mem_owner m ON m.id = f.id
-  WHERE f.content LIKE 'P505%' ORDER BY f.content
-`).all()
-const p505A = p505Rows.find((r) => String(r.content).startsWith('P505A'))
-const p505B = p505Rows.find((r) => String(r.content).startsWith('P505B'))
+const p505Res = P.importJsonl({ workspace: ws505, text: p505Text, dryRun: false, apply: P.importStamp({ text: p505Text, dbPath: P.portableDbPath({ workspace: ws505, dir: '.dsh-meow' }) }) })
 ok(
-  p505Res.inserted === 2 && p505A?.scope === 'workspace' && p505A?.visibility === 'workspace'
-    && p505B?.scope === 'private' && p505B?.visibility === 'private',
-  'P505 导入以 scope 为准，同时把 visibility 同步成同一档',
-  JSON.stringify({ inserted: p505Res.inserted, rows: p505Rows }),
+  p505Dry.status === 'invalid' && p505Dry.invalid.length === 2 && p505Dry.invalid.every((x) => /scope.*visibility|visibility.*scope/.test(String(x.why ?? '')))
+    && p505Res.status === 'invalid' && p505Res.inserted === 0 && p505Res.entries === 0 && !existsSync(P.portableDbPath({ workspace: ws505, dir: '.dsh-meow' })),
+  'P505/P658 矛盾的可见范围整批拒绝，即使带了合法印也不创建库或写入（不再以 scope 静默覆盖）',
+  JSON.stringify({ dry: p505Dry.status, invalid: p505Dry.invalid, status: p505Res.status, inserted: p505Res.inserted, dbExists: existsSync(P.portableDbPath({ workspace: ws505, dir: '.dsh-meow' })) }),
 )
 
 for (const d of [ws, ws2, ws505, home]) { try { rmSync(d, { recursive: true, force: true }) } catch {} }

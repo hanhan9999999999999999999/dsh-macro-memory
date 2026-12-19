@@ -1,3 +1,10 @@
+## 发版后维护（2026-12-20，未发版） · P658 导入拒绝矛盾的 scope / visibility
+
+- 起点与边界：clean HEAD f4211ac1，版本仍 0.78.0；源码改动前备份 D:\备份\20261220-054120-p658-import-scope-visibility\originals-head.zip（25,185,436 B，git archive HEAD），路径记在 .analysis/p658-backup-path.txt。只在隔离临时库复现，不碰正式库或运行中的 DSH。
+- 缺陷：lib/macro/portability.js 的 parseJsonl 放行 scope=workspace/global、visibility=private、owner=alice 的矛盾归属；导入时 owner.record 以 scope 优先，最后把两列都落成 workspace，私密条目录成公开。反向矛盾也依赖隐含优先级，文件自己无法表达真实边界。
+- 最小修法：两列均给出且不同即整行标 invalid，错误说明冲突及两个值、整行未导入；任一列留空或两者一致照旧。不靠 scope 或 visibility 静默决定另一列，不改 owner.record 的正常优先级、导出、到期、连线、卷宗库结构或 UI。
+- 判据与相邻：probe-export 增 P658a–e（92→97 条），覆盖两种危险的公开化组合、反向组合、带 apply 的整批拦截、一致 private 正对照及只写 visibility 的旧格式兼容；旧实现 3 败 exit1，修后两次 97/97、12275ms。probe-import-coerce 的旧 P505 明确要求“以 scope 为准同步”改为 P658 拒绝契约（17 条不变），两次全绿；import-links、assurance 相邻 exit0。只局部及根验，未跑全量。
+- 口径与还原：tools/baselines.json 只改 probe-export counts 92→97、ms 12002→12275，probe-import-coerce ms 1037→1132（counts17、两支预算不动）；227 支 counts 合计 10217（含根验证自身 2039），对外含根自证一条为 10218，ms 合计 1202800。还原按备份恢复 portability.js、两支探针和基线，撤回文档新块后重生骨架；未推送、未发版、未同步实装、未重启 DSH、未写正式库。
 ## 发版后维护（2026-12-20，未发版） · P657 成本账隔离形状不对的损坏记录
 
 - 起点与边界：clean HEAD 1b4ffcae，版本仍 0.78.0；改前备份 D:\备份\20261220-053037-p657-cost-shape\originals-head.zip（25,182,133 B，git archive HEAD），路径记在 .analysis/p657-backup-path.txt。只在隔离临时目录做账本，不碰正式库或运行中的 DSH。

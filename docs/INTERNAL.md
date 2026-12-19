@@ -1,3 +1,11 @@
+## 发版后维护（2026-12-20，未发版） · P658 导入拒绝矛盾的 scope / visibility
+
+- 起点 clean HEAD f4211ac1，发布版本 0.78.0；源码改动前备份 D:\备份\20261220-054120-p658-import-scope-visibility\originals-head.zip（25,185,436 B），.analysis/p658-backup-path.txt 记录同路径。.analysis/p658-repro.mjs 对真实 portability/owner 隔离复现：输入 owner=alice、scope=workspace、visibility=private，parsed.invalid=[]、coerced=[]，dry-run 报 wouldInsert1，实际 imported inserted1，mem_owner 却为 workspace/workspace/private_since=null。
+- 根因：parseJsonl 的元数据校验只拦 private 缺 owner，没检查 scope 与 visibility 是否一致；owner.record 的既有口径是 askedScope 优先于 askedVisibility，importJsonl 又强制 finalScope=finalVisibility。故声明 private 却写 workspace 时被扩为公开，反向则由 scope 决定，属于导入隐私边界与校验契约错误，不是已证明外泄或正式库事故。
+- 生产 diff：仅 lib/macro/portability.js 的 metaErr 在 sc/vis 归一后加三行：sc !== '' && vis !== '' && sc !== vis 时返回“scope 与 visibility 冲突：…。两者必须一致，或把由另一方决定的那个留空；整行未导入”。其余 owner/scope/visibility 校验、默认值与恢复不变；一致的三种范围照旧，省略一列仍按另一列决定。
+- 红绿：tools/probe-export.mjs 尾新增 P658a–e。a workspace/private 预览应 invalid、entries0、逐行原因含冲突与 private；b global/private 同拒；c private/workspace 反向同拒；d 一致 private 带 owner 真导入，owner/scope/visibility/private_since 正确且 hiddenFor(bob) 含该 id、alice 不含；e scope留空、visibility=private、owner=alice 的旧格式仍兼容。旧实现 .analysis/p658-red.log 3 败（a/b/c）、正对照 d/e 过、exit1；修后 .analysis/p658-green1.log、p658-green2.log 97 PASS、exit0，实测 13315/12275ms。
+- 契约更新与相邻：tools/probe-import-coerce.mjs 原 P505 允许两种矛盾并以 scope 静默同步，与新边界冲突且是本次漏洞的根因，故改为 P505/P658 两列矛盾整批 invalid，即使合法 importStamp 也 entries0/inserted0 且库路径不存在。此改动有意识收紧旧契约，不伪装成纯新增。node --check 过；.analysis/p658-coerce-green1.log、p658-coerce-green2.log 全绿（1848/1132ms），P502 缺 owner 两项正负仍过；probe-import-links、probe-assurance exit0，未跑全量。
+- 基线、文档与还原：tools/baselines.json 仅 probe-export counts92→97、ms12002→12275，probe-import-coerce counts17不变、ms1037→1132，预算不动；227支 counts合计10217（含根验证自身2039）、ms合计1202800，对外含根自证1条为10218。更新当前文档口径并保留旧历史，骨架重生，无 vendor 清单变化。还原按备份恢复 lib/macro/portability.js、tools/probe-export.mjs、tools/probe-import-coerce.mjs、tools/baselines.json，撤回文档与骨架生成更改；未 push、未发版、未同步实装、未重启 DSH、未写正式库。
 ## 发版后维护（2026-12-20，未发版） · P657 成本账隔离形状不对的损坏记录
 
 - 起点 clean HEAD 1b4ffcae，发布版本 0.78.0；源码改动前备份 D:\备份\20261220-053037-p657-cost-shape\originals-head.zip（25,182,133 B），.analysis/p657-backup-path.txt 记录同路径。.analysis/p657-repro.mjs 临时账本一条正常、一条 null、一条正常，旧实现实际输出 THREW TypeError Cannot read properties of null (reading argsChars) 并 exit1。
