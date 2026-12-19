@@ -722,6 +722,47 @@ check(
   JSON.stringify({ entries: p489cOut?.entries, hasTable: p489cHasExpiry }),
 )
 
+// ---------- P638 覆盖导入的预览必须与真实模式一致，给出的下一步命令要能直接执行 ----------
+const wsP638 = join(home, 'ws-p638')
+mkdirSync(wsP638, { recursive: true })
+const storeP638 = Meow.getDb(wsP638, '.dsh-meow')
+const p638Keep = 'p638existing-0001'
+const p638Fresh = 'p638fresh-0002'
+storeP638.insert({ level: 'fact', id: p638Keep, content: 'P638 覆盖前旧正文', project: 'p638', importance: 2, keywords: ['P638', '覆盖', '预览', '旧条目', '夹具', '导入', '替换', '计数'] })
+const p638Rows = [
+  { level: 'fact', id: p638Keep, content: 'P638 覆盖后的新正文', project: 'p638', importance: 2, keywords: ['P638', '覆盖', '预览', '新条目', '夹具', '导入', '替换', '计数'] },
+  { level: 'fact', id: p638Fresh, content: 'P638 同批新增的正文', project: 'p638', importance: 2, keywords: ['P638', '新增', '预览', '新条目', '夹具', '导入', '替换', '计数'] },
+]
+const p638Text = p638Rows.map((row) => JSON.stringify(row)).join('\n') + '\n'
+const p638File = join(wsP638, 'overwrite.jsonl')
+writeFileSync(p638File, p638Text, 'utf8')
+const p638Preview = P.importJsonl({ workspace: wsP638, text: p638Text, overwrite: true, dryRun: true })
+check(
+  'P638a 覆盖预览如实区分新增与替换：两条会写、其中替换一条，不再把已有 id 全算成跳过',
+  p638Preview.status === 'dry-run' && p638Preview.entries === 2 && p638Preview.skipped === 0 && p638Preview.wouldInsert === 2 && p638Preview.wouldReplace === 1,
+  JSON.stringify({ status: p638Preview.status, entries: p638Preview.entries, skipped: p638Preview.skipped, wouldInsert: p638Preview.wouldInsert, wouldReplace: p638Preview.wouldReplace }),
+)
+const p638Cli = spawnSync(process.execPath, [join(root, 'bin', 'macro-memory.mjs'), 'import', p638File, '--cwd', wsP638, '--overwrite'], { env: { ...process.env, DSH_HOME: home }, encoding: 'utf8' })
+const p638Out = String(p638Cli.stdout ?? '')
+check(
+  'P638b CLI 预览在 --overwrite 下报两条会写、替换一条、零跳过，并保留可复制的替换开关与印',
+  p638Cli.status === 0 && /会写：\s*2 条（其中替换 1 条）/.test(p638Out) && /会跳过：\s*0 条/.test(p638Out) && p638Out.includes('--overwrite') && p638Out.includes(`--apply=${p638Preview.stamp}`),
+  JSON.stringify({ status: p638Cli.status, out: p638Out, err: p638Cli.stderr, stderr: p638Cli.stderr }).slice(0, 900),
+)
+const p638Kept = P.importJsonl({ workspace: wsP638, text: p638Text, overwrite: false, dryRun: true })
+check(
+  'P638c 阴性对照：不带 overwrite 的预览仍报只新增一条、跳过已有一条，推荐补 --overwrite',
+  p638Kept.status === 'dry-run' && p638Kept.skipped === 1 && p638Kept.wouldInsert === 1 && !p638Kept.wouldReplace,
+  JSON.stringify({ status: p638Kept.status, skipped: p638Kept.skipped, wouldInsert: p638Kept.wouldInsert, wouldReplace: p638Kept.wouldReplace }),
+)
+const p638Real = spawnSync(process.execPath, [join(root, 'bin', 'macro-memory.mjs'), 'import', p638File, '--cwd', wsP638, '--overwrite', `--apply=${p638Preview.stamp}`], { env: { ...process.env, DSH_HOME: home }, encoding: 'utf8' })
+const p638After = storeP638.db.prepare('SELECT id, content FROM fact WHERE id IN (?, ?) ORDER BY id').all(p638Keep, p638Fresh)
+check(
+  'P638d 按预览保留的开关与印真写：新增一条、替换一条、跳过零条，旧正文确已换成新正文',
+  p638Real.status === 0 && p638After.length === 2 && p638After.find((row) => row.id === p638Keep)?.content === 'P638 覆盖后的新正文' && p638After.find((row) => row.id === p638Fresh)?.content === 'P638 同批新增的正文' && /导入完成：写进 2 条 · 跳过 0 条 · 替换 1 条/.test(String(p638Real.stdout ?? '')),
+  JSON.stringify({ status: p638Real.status, rows: p638After, out: p638Real.stdout, err: p638Real.stderr }).slice(0, 900),
+)
+
 console.log(failures === 0 ? 'PASS 导出/导入无损 + 敏感扫描全过' : `FAIL ${failures}/${checks} 条不成立`)
 try { Meow.closeAllDbs?.() } catch {}
 try { rmSync(home, { recursive: true, force: true }) } catch {}

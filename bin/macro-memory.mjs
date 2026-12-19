@@ -1455,7 +1455,7 @@ async function cmdImport(args) {
     process.exit(1)
   }
   if (r.status === 'need-apply') {
-    out([`${r.why}`, '', `预览结果：会写 ${r.wouldInsert ?? '?'} 条，跳过 ${r.skipped} 条（同 id 已存在）`, ...importRewriteNote(r)].join('\n'))
+    out([`${r.why}`, '', `预览结果：会写 ${r.wouldInsert ?? '?'} 条${r.wouldReplace > 0 ? `（其中替换 ${r.wouldReplace} 条）` : ''}，跳过 ${r.skipped} 条${r.skipped > 0 ? '（同 id 已存在）' : ''}`, ...importRewriteNote(r)].join('\n'))
     process.exit(1)
   }
   if (r.status === 'empty') {
@@ -1469,13 +1469,13 @@ async function cmdImport(args) {
   if (r.status === 'dry-run') {
     out([
       `预览：${r.entries} 条待导入 · ${r.dbPath}`,
-      `  会写：    ${r.wouldInsert ?? '?'} 条`,
-      `  会跳过：  ${r.skipped} 条${r.skipped > 0 ? `（同 id 已经在库里${args.overwrite === true ? '' : '；要替换加 --overwrite'}）` : ''}`,
+      `  会写：    ${r.wouldInsert ?? '?'} 条${r.wouldReplace > 0 ? `（其中替换 ${r.wouldReplace} 条）` : ''}`,
+      `  会跳过：  ${r.skipped} 条${r.skipped > 0 ? (args.overwrite === true ? '（文件里重复的 id，只认第一条）' : '（同 id 已经在库里；要替换加 --overwrite）') : ''}`,
       (r.expiry ?? 0) > 0 ? `  到期日：  文件里 ${r.expiry} 条（真写时逐条写回到期表）` : '',
       `  印：      ${r.stamp}`,
       ...importRewriteNote(r),
       '',
-      `真写：macro-memory import "${file}" --apply=${r.stamp}`,
+      `真写：macro-memory import "${file}"${args.overwrite === true ? ' --overwrite' : ''} --apply=${r.stamp}`,
     ].join('\n'))
     process.exit(0)
   }

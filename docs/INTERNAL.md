@@ -1,3 +1,11 @@
+## 发版后维护（2026-12-20，未发版） · P638 覆盖导入预览计数与实际模式对齐
+
+- 起点 clean HEAD 5083390d，发布版本仍 0.78.0。修改前备份 `D:\备份\20261220-023759-p638-import-overwrite-preview\originals-head\files.zip`（25,101,059 B），路径记录 `.analysis/p638-backup-path.txt`。
+- 审查过覆盖导入的归属清理：tools/probe-export.mjs 的 P412/P470 明确规定无归属字段的覆盖行不保留旧归属，属显式清理契约，不把旧正文写回公开，也未在本次改动该行为。真正确证的是 dry-run 忽略 overwrite：lib/macro/portability.js importJsonl 的已有 id 分支无条件计 skipped，CLI 又把建议的真写命令丢了 --overwrite；预览与真写不一致。
+- 最小修法：报告增加 wouldReplace:0；dry-run 内已有 id 若 overwrite 为真则 wouldReplace+=1，不再 skipped+=1，wouldInsert 仍为文件有效非重复待写条数（含替换）。bin/macro-memory.mjs 的 need-apply 与 dry-run 预览统一显示其中替换数，跳过提示区分已有 id 与文件内重复，真写示例按 args.overwrite 原样保留开关。未改 SQL、事务、事务内归属清理、同文件去重或真写统计。
+- 验收：tools/probe-export.mjs P638a–d，旧码 .analysis/p638-red.log exit1 89通过/2失败（a 预览错计 skip1/wouldInsert1 且无 wouldReplace；b CLI 少报一条写并漏开关；c 不覆盖阴性旧也绿；d 手工按真写模式执行旧实现实际通路旧也绿）；修复后 .analysis/p638-first-green.log 与 p638-green2.log 均92/92 exit0，首跑12002ms。相邻 .analysis/p638-coerce.log ALL PASS、p638-links.log ALL PASS、p638-cli-help.log30/30均exit0；node --check三文件过，未全量。
+- 读数与范围：tools/baselines.json probe-export counts88→92、ms7891→12002、budgetMs32000不动；223支合计 counts10073、ms1158365，根counts2039不动，对外含根自证1=10074，历史记录保留。README中英、docs README/GLOSSARY/ONBOARDING/EVAL-CLAIMS当前口径及CHANGELOG/INTERNAL同步，check-all描述更新，骨架重生。未同步实装、未重启DSH、未写正式库、未push或发版。
+
 ## 发版后维护（2026-12-20，未发版） · P637 分步注入预算合并且如实报告实际生效值
 
 - 起点 clean HEAD 670fbc59，发布版本仍 0.78.0。改前备份 `D:\备份\20261220-023115-p637-inject-budget-merge\originals-head.zip`（25,097,629 B），路径见 `.analysis/p637-backup-path.txt`。
