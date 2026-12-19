@@ -18050,7 +18050,11 @@ ${e.stack ?? ""}` : String(e)}
           injectIndexByteCap: resolved.injectIndexByteCap,
           injectSessionBudget: resolved.injectSessionBudget,
           injectRepeatSim: resolved.injectRepeatSim,
-          injectMarginRatio: resolved.injectMarginRatio
+          injectMarginRatio: resolved.injectMarginRatio,
+          injectReinjectTurns: resolved.injectReinjectTurns,
+          injectLengthPenalty: resolved.injectLengthPenalty,
+          lessonSection: resolved.lessonSection,
+          lessonSectionMax: resolved.lessonSectionMax
         }, resolved.projectDir);
         // [macro-fusion 0.58.0] 每条被注入的条目顺手记下「注入当时的 read_count」（`rc0`）：
         // 之后 memory_read 会把它 +1，两者一减就是「这几个字后来换回了几次真读」。

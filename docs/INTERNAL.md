@@ -1,3 +1,10 @@
+## 发版后维护（2026-12-20，未发版） · P655 自动命中接收用户注入配置
+
+- 起点 HEAD 2867eec9，版本仍 0.78.0；改前备份 D:\备份\20261220-051133-p655-inject-config-pass\originals-head.zip（25,173,443 B），.analysis/p655-backup-path.txt 记录同目录。只读 vendor/meow-memory/lib/index.js 的 Config、resolveConfig、buildHitInjection、主动命中、初始/重放、lessonSectionOf 和长度惩罚接线；验收只用临时 DSH_HOME 下的合成条目。
+- 复现与根因：Config 与 resolveConfig 已解析四项，初始/重放路径也使用它们；pre-step 自动命中另有一处 buildHitInjection 调用，选项仍只带原有参数。真实钩子日志同时出现 resolved 的 reinject=2 与命中时的 reinject=12；设置2轮、4条同话题事实时旧实现前4轮各命中一次后永久不再放回，第5轮已经能放回却没有发生。开启 lessonSection 且上限42仍得到完整原文与小标题。属已公开配置未生效，并非算法实现缺失。
+- 生产 diff：vendor/meow-memory/lib/index.js 仅在该调用选项加入 injectReinjectTurns、injectLengthPenalty、lessonSection、lessonSectionMax 四项映射，均来自 resolved。未改默认值、计算/渲染、预算规则、0轮语义、记忆库、日志格式或其它调用点。有限语料若所有候选都已标记且没有新候选命中，injectRound 不推进，因此极小的候选池可能仍等不到放回轮次；P655 只修配置透传，未改变该生命周期，留待单独审计，不冒称解决。
+- 红绿与工具接入：新增 tools/probe-injection-config.mjs。a–d 核对真实自动命中调用四项接线；e–g 用真实 pre-step 钩子与临时 SQLite 验证设置2轮时前四条各见一次并于第5轮放回首条、日志 released=1/reinject=2，设置0轮时四条后持续排除；h–j 验证三段式开启的格式与42字上界，以及关闭时原文对照。旧实现工作树 .analysis/p655-red.log exit1，3过/7败，a–d、f、h、i失败；e仅检查前四条唯一、g和j为预期正对照故旧也绿。修正探针d漏算最后参数无尾逗号后，最终两轮 .analysis/p655-green1.log、p655-green2.log 均10/10 exit0，计时7256ms、6316ms，基线记6316ms。check-all --only=probe-injection-config通过、10条与基线一致，日志 .analysis/p655-harness.log。
+- 相邻与总账：probe-lesson-section 28/28、probe-length-penalty 20/20、probe-rhythm 56/56、probe-reinject 18条、probe-inject-hidden 15/15、probe-inject-budget 63/63 均 exit0；仅局部及根验，未跑全量。tools/baselines.json 只新增 probe-injection-config counts 10、ms 6316、budgetMs 30000；227支 counts 合计10203（含根验证自身2039）、ms 合计1199886，对外含自证一条10204。vendor/VENDOR.json 重生仅 meow 变化：47文件，2,652,857B，sha256 5e7316cac0248577628632d3a6a93c65b7a271b5f876d548245f3d824c17de10。当前文档与骨架同步、历史读数不改；还原按备份恢复源码、厂商清单、基线，撤回新增探针与文档后重生骨架，未push、发版、同步实装、重启或写正式库。
 ## 发版后维护（2026-12-20，未发版） · P654 星图会话账本三类状态共用同一保留窗口
 
 - 起点 clean HEAD 70bf32b0，版本仍 0.78.0；改前备份 D:\备份\20261220-045943-p654-ledger-retention\originals-head.zip（25,168,074 B），.analysis/p654-backup-path.txt 记录同目录；只读 vendor/dsh-memory-nebula/lib/host/ledger.js 及调用面，验收只用隔离临时 DSH_HOME 下的合成 uid，不运行真实会话写入。

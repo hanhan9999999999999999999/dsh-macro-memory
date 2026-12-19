@@ -1,3 +1,10 @@
+## 发版后维护（2026-12-20，未发版） · P655 自动命中接收用户注入配置
+
+- 起点 clean HEAD 2867eec9，发布版本仍 0.78.0。改源码前备份 D:\备份\20261220-051133-p655-inject-config-pass\originals-head.zip（25,173,443 B，git archive HEAD），路径记在 .analysis/p655-backup-path.txt；仅用隔离临时目录和合成记忆验收，不碰运行中的 DSH 或正式库。
+- 缺陷与边界：vendor/meow-memory/lib/index.js 的 pre-step 主动命中在调用 buildHitInjection 时漏传解析后的 injectReinjectTurns、injectLengthPenalty、lessonSection、lessonSectionMax。前两项与后两项只在初始或重放路径生效，用户改了配置仍被主动命中忽略；不是正文越权，也不改算法或配置默认值。
+- 最小修法：只在该调用点透传这四项。有限重新候选、长度惩罚和三段式压缩仍由既有实现执行；0 轮仍永久排除，关闭三段式仍保留原文，未传/空配置保持原行为，不改 schema、存储或初始重放路径。
+- 判据与相邻：新增 tools/probe-injection-config.mjs，以真实 pre-step 钩子驱动临时记忆库。旧实现 3 过 / 7 败、exit1；修后两次独立执行均 10/10、exit0，计时 7256ms / 6316ms，基线记 6316ms；check-all 定向运行通过且 10 条与基线一致。相邻 lesson-section 28/28、length-penalty 20/20、rhythm 56/56、reinject 18 条、inject-hidden 15/15、inject-budget 63/63 全过；仅局部及根验，未跑全量。
+- 口径与还原：tools/baselines.json 新增 probe-injection-config counts 10、ms 6316、budgetMs 30000；227 支 counts 合计 10203（含根验证自身 2039）、ms 合计 1199886，对外含根自证一条为 10204。vendor/VENDOR.json 只更新 meow 的统计与哈希（47 文件、2,652,857 B），当前文档与骨架同步、历史保留。还原按备份恢复源码、厂商清单和基线，撤回新增探针与文档改动后重生骨架；未推送、未发版、未同步实装、未重启 DSH、未写正式库。
 ## 发版后维护（2026-12-20，未发版） · P654 星图会话账本三类状态共用同一保留窗口
 
 - 起点 clean HEAD 70bf32b0，发布版本仍 0.78.0。改源码前备份 D:\备份\20261220-045943-p654-ledger-retention\originals-head.zip（25,168,074 B，git archive HEAD），路径记在 .analysis/p654-backup-path.txt；仅用隔离临时目录验收，不碰运行中的 DSH 或正式库。
