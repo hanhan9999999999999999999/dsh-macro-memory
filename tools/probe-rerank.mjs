@@ -595,6 +595,80 @@ check(
   JSON.stringify({ hasPreload: typeof offRr.preload, threw: preloadThrew, value: preloadValue }),
 )
 
+// [0.76.1] 预加载不能等模型就绪：模型还在下载时，稠密通道（@huggingface/transformers）
+// 自带的旧 ORT 会先进场；若 preload 因 `!modelReady` 直接 return，等模型下完再加载本插件的
+// 1.31.1 就会撞「requested API version [31] … Current ORT Version is 1.30.0」。
+// 这里用临时目录里的假 onnxruntime-node 钉住两件事：模型缺失也真的 require 了它；且只加载绑定、不试图开模型。
+{
+  const fixtureRoot = mkdtempSync(path.join(tmpdir(), 'macro-rerank-preload-ort-'))
+  try {
+    const withOrt = path.join(fixtureRoot, 'with-ort')
+    const fakePkg = path.join(withOrt, 'node_modules', 'onnxruntime-node')
+    const marker = path.join(fixtureRoot, 'ort-loaded.txt')
+    const opened = path.join(fixtureRoot, 'session-opened.txt')
+    mkdirSync(fakePkg, { recursive: true })
+    writeFileSync(path.join(fakePkg, 'package.json'), JSON.stringify({ name: 'onnxruntime-node', version: '0.0.0-probe', main: 'index.cjs' }))
+    writeFileSync(
+      path.join(fakePkg, 'index.cjs'),
+      `const fs = require('node:fs')\n` +
+        `fs.writeFileSync(${JSON.stringify(marker)}, 'loaded')\n` +
+        `module.exports = { InferenceSession: { create: async () => { fs.writeFileSync(${JSON.stringify(opened)}, 'opened'); throw new Error('preload 不该打开模型') } } }\n`,
+    )
+    const rr = createRerank({
+      modelDir: path.join(withOrt, 'no-such-model'),
+      autoDownload: false,
+      requireFrom: path.join(withOrt, 'entry.mjs'),
+      log: () => {},
+      warn: () => {},
+    })
+    let err = null
+    let value = 'unset'
+    try {
+      value = await rr.preload()
+    } catch (e) {
+      err = e && e.message ? e.message : String(e)
+    }
+    const readIfAny = (file) => {
+      try {
+        return readFileSync(file, 'utf8')
+      } catch {
+        return ''
+      }
+    }
+    check(
+      'R49a 模型缺失时 preload 也先加载本插件解析到的 onnxruntime-node（不让稠密旧 ORT 抢先进场）',
+      err === null && value === null && readIfAny(marker) === 'loaded' && readIfAny(opened) === '',
+      JSON.stringify({ err, value, loaded: readIfAny(marker), opened: readIfAny(opened) }),
+    )
+
+    // 阴性对照：同一台机器没有装 onnxruntime-node 时必须照旧安静退回（不抛、返回 null），
+    // 否则「先点亮 ORT」会把缺可选依赖的常规安装变成启动失败。
+    const withoutOrt = path.join(fixtureRoot, 'without-ort')
+    mkdirSync(withoutOrt, { recursive: true })
+    const rrMissing = createRerank({
+      modelDir: path.join(withoutOrt, 'no-such-model'),
+      autoDownload: false,
+      requireFrom: path.join(withoutOrt, 'entry.mjs'),
+      log: () => {},
+      warn: () => {},
+    })
+    let missingErr = null
+    let missingValue = 'unset'
+    try {
+      missingValue = await rrMissing.preload()
+    } catch (e) {
+      missingErr = e && e.message ? e.message : String(e)
+    }
+    check(
+      'R49b 缺 onnxruntime-node 时 preload 仍静默返回 null、不抛（失败信息留给实际检索时的回执）',
+      missingErr === null && missingValue === null,
+      JSON.stringify({ missingErr, missingValue }),
+    )
+  } finally {
+    rmSync(fixtureRoot, { recursive: true, force: true })
+  }
+}
+
 // [2026-12-05 · 0.41.0] 候选并集 `rerankExtraHits`：这个字段只改「谁进打分池」，不改任何打分口径。
 // 三条判据：不传时逐位不变；传一条池外条目、CE 给高分 → 它能进榜；CE 给低分 → 榜首不动。
 // 池是 40 条起步，所以语料要够长（60 条），否则被测条目本来就在第一遍榜内，测不到「补进来」。

@@ -17,6 +17,14 @@
 >
 > **还原。** 代码与文档起点见 `D:\备份\20261219-133558-p575-project-filter\originals-head\p575-before.zip`（HEAD `eef62f6d`）；实装差异旧件另存 `D:\备份\20261219-135800-p575-0760-sync\`。恢复对应文件与 0.75.0 版本基线即可回退，不涉及正式记忆或数据库迁移。
 
+> **发版后维护（2026-12-19，未发版）** · 重排预加载不再以模型就绪为前提（P576）
+>
+> **一、病与改法。** 同进程启用稠密通道与重排时，两边各带一份 `onnxruntime-node`，谁先加载谁定进程级 API 版本。日志 `crash-2026-12-19T10-10-13-099Z-host.log` 报 `The requested API version [31] is not available, only API versions [1, 30] are supported in this build. Current ORT Version is: 1.30.0`。0.26.5 的 `preload()` 仍先走 `ensureRuntime()`，而它遇到模型缺失/下载中就直接返回 `null`，没有先点亮绑定；于是 `@huggingface/transformers` 自带的旧库先占 API 30，等模型就绪后再开重排 session 就失败。现在 `lib/rerank/runtime.js` 抽出只解析并校验 `onnxruntime-node` 的 `loadRuntimeBinding()`（不打开模型），`createRerank()` 的 `preload()` 先调用它，再走原来的 `ensureRuntime()` 流程；缺包或绑定损坏仍只记原因、不抛，模型没就绪时照旧安静退回词法。未新增工具、配置、依赖、vendor 或默认行为。
+>
+> **二、判据。** `tools/probe-rerank.mjs` 增 R49a–b（临时目录放假 `onnxruntime-node`）：R49a 钉住模型缺失时 `preload()` 确实 require 了插件解析到的绑定且不建 session；R49b 是阴性对照，缺包时仍静默返回 `null`、不抛。旧实现 R49a 失败（71/72），修后 **72/72**；基线 counts 70→72、ms 209→255，基线合计 9,678→9,680，对外含根验证自身 1 条 9,679→9,681。`node verify.mjs`、`node tools/probe-core.mjs`、`node tools/probe-rerank.mjs` 通过；未跑全量回归，未发版。
+>
+> **三、限制与还原。** 本轮只保证 `createRerank().preload()` 在重排模型尚未就绪时也先加载绑定；不开重排或未装 `onnxruntime-node` 的安装行为不变（静默退回词法）。还原回退本轮提交并重生成 `docs/SKELETON.md`；不涉及正式记忆或数据库迁移。
+
 > **发版后维护（2026-12-19，未发版）** · 显式项目过滤按同一身份覆盖存量拼写（P575）
 >
 > **一、病与改法。** 项目别名能修复版本检索，却绕过普通检索的 `project` 过滤：项目 `other-app` 登记旧别名 `pantry` 后，库里同时有旧 `pantry`、旧大小写 `Other_App` 和归一新写入 `other-app`，显式 `project=pantry` 只返回旧名，`project=other-app` 漏掉存量旧拼写。现在 `lib/macro/project-registry.js` 的 `expandProjectFilter` 只把显式过滤展开成同一项目身份的库存实际写法（注册旧名、规范名与安全变体）；`memory_search` 默认本地/图桥路径、`mode=list` 与星图本地复核共用，回执仍显示调用者原名。`lib/macro/projects.js` 的 `storedProjectNames` 用固定五层的 `SELECT DISTINCT project` 只读项目名，不取正文、计数或样本；库不存在、SQL 不可用与异常保底回空，未知项目保持硬过滤，不新增工具、schema、依赖或迁移。
