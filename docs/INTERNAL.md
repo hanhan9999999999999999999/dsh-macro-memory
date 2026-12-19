@@ -1,3 +1,11 @@
+## 发版后维护（2026-12-20，未发版） · P634 隐藏条目不占 why 解释配额
+
+- 缺陷与边界：lib/macro/why.js conflictRows 从 db.list(level,{status:'active'}) 取候选，旧顺序是 candidates.slice(0,120) 后跳过自身与 isHiddenId。vendor 按 created_at DESC 列出，因此另一执行者新增的 120 条 private 占位可将可见同题冲突挤出窗口，导致 memory_admin(why) 的错误否定。探针输出只论证可见冲突提示受影响，不声称 private 标题或正文泄漏。
+- 最小改法：过滤与自身 id 相同及不可见的候选到 pool，再 pool.slice(0,CONFLICT_SCAN) 评分；同项目、词面阈值及展示数量不变。只改 why.js 三行有效逻辑和 tools/probe-validity.mjs。
+- 定向红绿：probe-validity 14→17，新增 P634a/b/c。旧 .analysis/p634-red.log exit1，16 通过 / 1 失败，仅 b 红；a 是同一临时库写占位前的正对照，c 确认隐藏标题及正文不出现。修复后 .analysis/p634-green1.log、p634-green2.log 均 17/17；p634-timed.log 计时 2064ms。相邻 .analysis/p634-arg-shape.log ALL PASS 374 条；.analysis/p634-share.log 83 PASS / 0 FAIL；未跑全量。
+- 读数与范围：tools/baselines.json 仅 probe-validity counts 14→17、ms 521→2064，预算 30000 不动；223 支基线合计 counts 10059、ms 1150014，根基线 counts 保持 2039，对外含根自证一条 10060。仅本地真实临时目录验证，尚无新提交/推送/发版/同步/重启或正式库写入。修改前 clean HEAD5fb18558 的备份为 D:\备份\20261220-021104-p634-why-hidden-cap\originals-head.zip，路径见 .analysis/p634-backup-path.txt。还原改动的源码、探针、基线、文档并重生骨架；无数据迁移。
+
+## 发版后维护（2026-12-20，未发版） · P633
 ## 发版后维护（2026-12-20，未发版） · P633 旧键副本隔离
 
 - 缺陷与边界：P632 的 existingOr 在新键缺失且旧键存在时返回旧路径，只修了新工作区命名，曾发生旧键碰撞的两个工作区仍共写同一快照目录、版本目录或邻域账本。旧实现隔离红测 `.analysis/p633-red3.log` 为 25 PASS / 8 FAIL；P633b 中 A 的 pruneSnapshots(a,7) 后旧目录剩 7 份（原 9）、A 剩 7、B 本应保留 9 却只剩 7，且 A 的轮转删除包含 B 刚创建的 Snapshot-0009。其它红断言覆盖已见账、错边/修过账、版本目录、体验收件箱仍路径共用。此处只报告隔离夹具事实，不推断线上已发生。

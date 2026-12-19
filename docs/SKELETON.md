@@ -112,7 +112,7 @@
 | `lib/macro/version-recall.js` | 10.1 | `planVersionRecall:32` `versionAllowsExpand:53` `versionSearchArgs:58` `combineVersionHits:72` `versionEvidence:86` `versionKnownProjects:90` `orderVersionHits:99` |
 | `lib/macro/visibility.js` | 7.8 | `ownerStoreFor:59` `recordOwnerFor:76` `inheritOwnerFor:95` `touchOwnerFor:117` `visibilityFor:133` `withVisibility:167` `hiddenHit:183` |
 | `lib/macro/vocab.js` | 11.3 | `VOCAB_LEVELS:20` `VOCAB_INDEX_LIMIT:23` `MIN_SUGGEST_SCORE:30` `keywordsOf:41` `cleanTerm:59` `termScore:128` `vocabIndex:162` `suggestTerms:247` `termMissText:273` |
-| `lib/macro/why.js` | 16.3 | `buildWhy:168` |
+| `lib/macro/why.js` | 16.3 | `buildWhy:167` |
 | `lib/mcp/server.js` | 8.2 | `serveStdio:43` |
 | `lib/mcp/stdio.js` | 5.5 | `versionOf:27` `workspaceOf:37` `startMcp:62` `main:119` |
 | `lib/rerank/download.js` | 3.5 | `FILES:19` `CJK_REPO:28` `CJK_FILES:29` `downloadModel:62` |
@@ -210,14 +210,14 @@
 | `docs/ARCHITECTURE.md` | 26.4 |
 | `docs/BENCH-ZH.md` | 19.8 |
 | `docs/BLUEPRINT.md` | 14.3 |
-| `docs/CHANGELOG.md` | 1281.5 |
+| `docs/CHANGELOG.md` | 1282.7 |
 | `docs/CLAIMS-MATRIX.md` | 8.1 |
 | `docs/CONTRIBUTING.md` | 7.1 |
 | `docs/DECISIONS.md` | 19.7 |
 | `docs/DEVELOPMENT.md` | 14.0 |
-| `docs/EVAL-CLAIMS.md` | 444.3 |
+| `docs/EVAL-CLAIMS.md` | 445.0 |
 | `docs/GLOSSARY.md` | 16.3 |
-| `docs/INTERNAL.md` | 2900.9 |
+| `docs/INTERNAL.md` | 2902.7 |
 | `docs/INTRO.md` | 9.7 |
 | `docs/LIFECYCLE.md` | 2.3 |
 | `docs/MAC.md` | 12.2 |

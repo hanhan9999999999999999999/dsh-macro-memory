@@ -27,6 +27,7 @@ process.on('exit', () => {
 
 const meow = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
 const adminMod = await import(pathToFileURL(join(root, 'lib', 'macro', 'defs', 'admin.js')).href)
+const { buildWhy } = await import(pathToFileURL(join(root, 'lib', 'macro', 'why.js')).href)
 
 let pass = 0
 let fail = 0
@@ -160,6 +161,38 @@ check('D4 why 点名冲突对象并说两条都还在用', whyText.includes(IDB.
 
 const whySolo = adminTool ? await adminTool.execute({ action: 'why', id: ID2 }, exec) : ''
 check('D5 没有同题冲突时明确说没有', /没有发现同题冲突/.test(String(whySolo)), clip(whySolo, 200))
+
+// [P634] 同题解释的扫描窗口只应花在当前执行者看得见的候选上；别人的 private 不占位置。
+const P634_TARGET = 'valid634-1111-2222-3333-444444444444'
+const P634_VISIBLE = 'valid635-1111-2222-3333-444444444444'
+const p634Base = {
+  level: 'fact', project: 'P634 why 可见配额', keywords: ['P634', '同题'], status: 'active',
+}
+db.insert({
+  ...p634Base, id: P634_TARGET, title: 'P634可见目标',
+  content: 'Alpha 网关端口是 8080，生产环境走审计通道。',
+  created_at: T0 + 100000, updated_at: T0 + 100000,
+})
+db.insert({
+  ...p634Base, id: P634_VISIBLE, title: 'P634可见冲突标题',
+  content: 'Alpha 网关端口是 9090，生产环境走审计通道。',
+  created_at: T0 + 100001, updated_at: T0 + 100001,
+})
+const p634Opts = { workspace: ws, dir: DIR, id: P634_TARGET, limit: 3 }
+const p634Before = buildWhy(p634Opts)
+check('P634a 正对照：没有占位行时点名可见的同题冲突', p634Before.includes('P634可见冲突标题') && !p634Before.includes('没有发现同题冲突'), clip(p634Before, 300))
+const p634Hidden = new Set()
+for (let i = 0; i < 120; i += 1) {
+  const id = `valid63h-${String(i).padStart(4, '0')}-2222-3333-444444444444`
+  p634Hidden.add(id)
+  db.insert({
+    ...p634Base, id, title: `P634私有占位标题 ${i}`, content: '与网关端口无关的私有占位正文。',
+    created_at: T0 + 200000 + i, updated_at: T0 + 200000 + i,
+  })
+}
+const p634Scoped = buildWhy({ ...p634Opts, hidden: p634Hidden })
+check('P634b 别人的 private 不占扫描窗口：仍点名可见冲突而非误报没有', p634Scoped.includes('P634可见冲突标题') && !p634Scoped.includes('没有发现同题冲突'), clip(p634Scoped.slice(p634Scoped.indexOf('### 同题冲突')), 420))
+check('P634c 隐藏条目与正文不进解释', !p634Scoped.includes('P634私有占位标题') && !p634Scoped.includes('无关的私有占位正文'), clip(p634Scoped.slice(p634Scoped.indexOf('### 同题冲突')), 420))
 
 meow.closeAllDbs?.()
 console.log(`\n${fail === 0 ? 'ALL PASS' : 'FAILED'}  ${pass} passed, ${fail} failed`)
