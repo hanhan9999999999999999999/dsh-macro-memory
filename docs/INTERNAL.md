@@ -1,3 +1,12 @@
+## 发版后维护（2026-12-20，未发版） · P635 主题聚页成员逐对满足关键词门槛
+
+- 缺陷与边界：lib/macro/topicpages.js buildTopicPages 的说明约定同项目、两两共享至少两词、至少三人；旧实现却拿当前组的关键词并集 creds 给候选计 hit，加入后继续扩张并集。宽词表桥条可把与某一条仅共享一个词、与其余成员不达标的条目挤进同页。缺陷只在默认关闭的主题导航成组质量，非隐私或召回正文越权。
+- 最小改法：逐种子贪心保留，候选加入条件改为 group.every(member => sharedKeywords(cand.keywords, member.keywords, minShared).length >= minShared)；删掉并集扩张和 hit 计数。未改 sharedKeywords、阈值、投影格式、开关、schema 或 vendor。
+- 同轮只读排查：项目简报的保存、回滚仅本地管理命令路径，无普通工具身份；其列表/读取已有隐藏集过滤与回归探针，不把管理面误报为新漏洞。injectbudget 预览、链接规范化与版本链继续只读审查，未确证比 P635 更优先的缺陷。
+- 定向红绿与相邻：tools/probe-topic-pages.mjs 在 P346 后新增 P635a/b/c，49→52。a 用 seed {注入层,预算}、bridge {注入层,预算,索引}、edge {注入层,索引}，无两两合格三人组，应 pages=0/orphans=3；b 三条两两共享≥2关键词应为1页3人；c minShared=1 时三条共享注入层，仍应1页3人。旧 .analysis/p635-red.log exit1、51通过/1失败，仅 a 红；修复后 .analysis/p635-green1.log、p635-green2.log 均52/52 exit0，单跑 .analysis/p635-green1.log 实测1680ms。未跑无关重支或全量。
+- 读数与范围：tools/baselines.json 只改 probe-topic-pages counts 49→52、ms 708→1680，budgetMs 30000不动；仍223支，合计 counts 10062、ms 1150986，基线根 counts 2039不动，对外含根自证=10063。修改前 clean HEAD39a3517c备份为 D:\备份\20261220-021758-p635-topic-pairwise\originals-head.zip（25,093,854B），路径见 .analysis/p635-backup-path.txt。还原源码、探针、基线与文档并重生骨架；无数据迁移。局部验证，无新提交/推送/发版/同步/重启或正式库写入。
+
+## 发版后维护（2026-12-20，未发版） · P634 隐藏条目不占 why 解释配额
 ## 发版后维护（2026-12-20，未发版） · P634 隐藏条目不占 why 解释配额
 
 - 缺陷与边界：lib/macro/why.js conflictRows 从 db.list(level,{status:'active'}) 取候选，旧顺序是 candidates.slice(0,120) 后跳过自身与 isHiddenId。vendor 按 created_at DESC 列出，因此另一执行者新增的 120 条 private 占位可将可见同题冲突挤出窗口，导致 memory_admin(why) 的错误否定。探针输出只论证可见冲突提示受影响，不声称 private 标题或正文泄漏。

@@ -275,6 +275,37 @@ check('P7g Config schema 有 topicPages 且默认取 DEFAULTS', /topicPages: z\.
   )
 }
 
+// [P635] 主题页要求两两共享门槛；扩张关键词并集不能替代成员之间的两两比较。
+{
+  const topic = (id, keywords) => row(id, { keywords, content: `P635 ${id} 的正文，用来验证主题页成员边界。` })
+  const seed = topic('p635a1-aaaaaaaaaaaaaaaaaaaaaaaa', ['注入层', '预算'])
+  const bridge = topic('p635a2-aaaaaaaaaaaaaaaaaaaaaaaa', ['注入层', '预算', '索引'])
+  const edge = topic('p635a3-aaaaaaaaaaaaaaaaaaaaaaaa', ['注入层', '索引'])
+  const split = T.buildTopicPages([seed, bridge, edge])
+  check(
+    'P635a 宽词表桥条不能把彼此只共享一词的成员连成一页',
+    split.pages.length === 0 && split.orphans === 3,
+    `pages=${JSON.stringify(split.pages.map((p) => p.all.map((m) => m.id)))} orphans=${split.orphans}`,
+  )
+  const trueTrio = [
+    topic('p635b1-aaaaaaaaaaaaaaaaaaaaaaaa', ['注入层', '预算', '索引']),
+    topic('p635b2-aaaaaaaaaaaaaaaaaaaaaaaa', ['注入层', '预算', '上下文']),
+    topic('p635b3-aaaaaaaaaaaaaaaaaaaaaaaa', ['注入层', '索引', '上下文']),
+  ]
+  const together = T.buildTopicPages(trueTrio)
+  check(
+    'P635b 正对照：每两两共享至少两词的三条仍聚成一页',
+    together.pages.length === 1 && together.pages[0].total === 3 && together.pages[0].all.map((m) => m.id).sort().join(',') === trueTrio.map((r) => r.row.id).sort().join(',') && together.orphans === 0,
+    `pages=${together.pages.length} total=${together.pages[0]?.total} orphans=${together.orphans}`,
+  )
+  const loose = T.buildTopicPages([seed, bridge, edge], { minShared: 1 })
+  check(
+    'P635c 宽松模式 minShared=1：三条都至少与彼此共享一个词，仍可同页',
+    loose.pages.length === 1 && loose.pages[0].total === 3 && loose.orphans === 0,
+    `pages=${loose.pages.length} total=${loose.pages[0]?.total} orphans=${loose.orphans}`,
+  )
+}
+
 rmSync(sandboxHome, { recursive: true, force: true })
 console.log(`\n合计 ${pass + fail} 条：PASS ${pass} / FAIL ${fail}`)
 if (fail > 0) {
