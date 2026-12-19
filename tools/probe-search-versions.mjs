@@ -387,6 +387,41 @@ try {
   const negHistory = await search({ query: 'neg-app 的版本历史', k: 6 })
   check('P583c 真实检索中更晚的未发布草稿不能顶掉该项目的已交付正式版', top(negCurrent) === negBase && negCurrent.rows[0]?.id !== negDraft, summary(negCurrent))
   check('P583d 真实版本史先列已交付版，未发布的草稿不作为该项目发布记录', top(negHistory) === negBase && negHistory.rows[0]?.id !== negDraft, summary(negHistory))
+
+  const foreignAudit = PP.releaseVersions({ project: 'dsh-macro-memory', title: '项目复盘', content: '审计补记：新增 dsh-live2d 的1.6.13已发布到 GitHub Release正例，原 dsh-macro-memory 0.76.0 两条保留。' })
+  check('P584a 本项目的复盘提到另一个项目已发布，不把外部版本记到本项目', foreignAudit.length === 0, JSON.stringify(foreignAudit))
+  const ownExplicit = PP.releaseVersions({ project: 'dsh-macro-memory', title: '', content: 'dsh-macro-memory 正式发布 0.76.0。' })
+  check('P584b 发布陈述的主语就是记录所属项目时照常识别', ownExplicit.join(',') === '0.76.0', JSON.stringify(ownExplicit))
+  const mixedOwnership = PP.releaseVersions({ project: 'dsh-macro-memory', title: '', content: '外部例证：dsh-live2d 的1.6.13已发布到 GitHub Release。本插件真实交付以 dsh-macro-memory 正式发布 0.76.0 为准。' })
+  check('P584c 同一记录并列外项目例证和本项目发布，只收本项目的版本', mixedOwnership.join(',') === '0.76.0', JSON.stringify(mixedOwnership))
+  const namedSubjects = [
+    { project: 'notes-app', title: '', content: 'other-app 正式发布 2.4.0。' },
+    { project: 'notes-app', title: '', content: 'other_app 的 v2.4.0 已发布。' },
+    { project: 'notes-app', title: '', content: 'pantry 正式发布 2.4.0。' },
+  ]
+  const subjectVersions = namedSubjects.map((row) => PP.releaseVersions(row, { knownProjects: ['notes-app', 'other-app', 'other_app', 'pantry'] }))
+  check('P584d 正式发布、已发布和已知的普通项目名都按明示主语判定，不能都归给当前记录', subjectVersions.every((versions) => versions.length === 0), JSON.stringify(subjectVersions))
+
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  const foreignShipped = (await eng.call('memory_remember', { level: 'project', subcategory: 'ops', content: 'foreign-app 正式发布 1.6.13：稳定版交付。', keywords: ['foreign-app', '正式发布', '最新正式版', '版本历史'], importance: 4, project: 'foreign-app' }, as)).text.match(/id=([a-zA-Z0-9_-]+)/)?.[1]
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  const auditNote = (await eng.call('memory_remember', { level: 'project', subcategory: 'decisions', content: '项目复盘：新增 dsh-live2d 的1.6.13已发布到 GitHub Release正例，原 dsh-macro-memory 0.76.0 两条保留。', keywords: ['dsh-macro-memory', '版本历史', '正式发布', '最新正式版', '里程碑', 'release'], importance: 4, project: 'dsh-macro-memory' }, as)).text.match(/id=([a-zA-Z0-9_-]+)/)?.[1]
+  if (!foreignShipped || !auditNote) throw new Error('foreign release fixture failed')
+  const foreignCurrent = await search({ query: 'dsh-macro-memory 现在最新正式版是哪个', k: 5 })
+  const foreignHistory = await search({ query: 'dsh-macro-memory 的版本历史', k: 12 })
+  check('P584e 真实检索中复盘引用别家版本，不能成为本项目当前正式版', foreignShipped && top(foreignCurrent) === latest && foreignCurrent.rows[0]?.id !== auditNote, summary(foreignCurrent))
+  check('P584f 真实版本史中复盘引用不参与发布排序；已知的已交付版本仍排在前', top(foreignHistory) === latest && !foreignHistory.rows.slice(0, 4).some((row) => row.id === auditNote || row.id === foreignShipped), summary(foreignHistory))
+
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  const ledgerRelease = (await eng.call('memory_remember', { level: 'project', subcategory: 'ops', content: 'ledger 正式发布 0.3.0：对账导出已交付。', keywords: ['ledger', '正式发布', '最新正式版', '版本历史'], importance: 4, project: 'ledger' }, as)).text.match(/id=([a-zA-Z0-9_-]+)/)?.[1]
+  const orchardRelease = (await eng.call('memory_remember', { level: 'project', subcategory: 'ops', content: 'orchard 正式发布 1.8.0：新包装线已交付。', keywords: ['orchard', '正式发布', '里程碑'], importance: 4, project: 'orchard' }, as)).text.match(/id=([a-zA-Z0-9_-]+)/)?.[1]
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  const ledgerAudit = (await eng.call('memory_remember', { level: 'project', subcategory: 'decisions', content: '对照复盘：orchard 正式发布 1.8.0，记录交付节奏。', keywords: ['ledger', '正式发布', '版本历史', '里程碑', 'release'], importance: 4, project: 'ledger' }, as)).text.match(/id=([a-zA-Z0-9_-]+)/)?.[1]
+  if (!ledgerRelease || !orchardRelease || !ledgerAudit) throw new Error('plain project name fixture failed')
+  const plainNameHistory = await search({ query: 'ledger 当前最新正式版是哪个', k: 8 })
+  check('P584g 真实检索认识库中无分隔符的项目名，更晚的对照复盘不把别家版本塞给本项目', top(plainNameHistory) === ledgerRelease && plainNameHistory.rows[0]?.id !== ledgerAudit && plainNameHistory.rows[0]?.id !== orchardRelease, summary(plainNameHistory))
+  const inheritedForeign = PP.releaseVersions({ project: 'dsh-macro-memory', title: '', content: '本项目已发布 0.76.0。dsh-live2d 正式发布 1.6.13，随后版本：1.7.0。' })
+  check('P584h 别家发布的续列版本不能借本项目前一句的真实发布混进版本线', inheritedForeign.join(',') === '0.76.0', JSON.stringify(inheritedForeign))
 } finally {
   await eng.close()
   rmSync(tmp, { recursive: true, force: true })

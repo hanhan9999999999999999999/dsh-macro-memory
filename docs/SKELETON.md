@@ -23,7 +23,7 @@
 | `lib` | 2 | 313.4 KB |
 | `lib/core` | 18 | 211.2 KB |
 | `lib/dense` | 1 | 5.6 KB |
-| `lib/macro` | 67 | 1381.5 KB |
+| `lib/macro` | 67 | 1385.3 KB |
 | `lib/mcp` | 2 | 13.7 KB |
 | `lib/rerank` | 4 | 49.7 KB |
 | `lib/ui` | 2 | 32.3 KB |
@@ -89,7 +89,7 @@
 | `lib/macro/precomputed.js` | 16.5 | `hiddenSignature:67` `precomputedMode:76` `precomputedFile:81` `precomputedRuntime:129` `precomputedKey:171` `precomputedWatermark:222` `precomputedValid:236` `precomputedLookup:283` `precomputedBump:301` `precomputedStore:327` `PRECOMPUTED_HIT_THRESHOLD:383` `PRECOMPUTED_WINDOW_MS:384` |
 | `lib/macro/project-briefs.js` | 17.7 | `PAGE_MAX_CLAIMS:14` `PAGE_MAX_CITES:15` `PAGE_KEY_MAX:16` `PAGE_TEXT_MAX:17` `PAGE_TITLE_MAX:18` `PAGE_TOPIC_MAX:19` `PAGE_PROJECT_MAX:20` `PAGE_REASON_MAX:21` `classifyPageClaims:101` `listProjectPages:147` `readProjectPage:168` `saveProjectPage:195` `rollbackProjectPage:266` `projectPagesNote:293` `formatProjectPage:306` |
 | `lib/macro/project-registry.js` | 40.4 | `PROJECT_REGISTRY_FILE:25` `PROJECT_REGISTRY_VERSION:26` `PROJECT_ALIAS_MAX:27` `projectVariantKey:38` `isGlobalProjectName:51` `projectPathBareName:61` `projectRegistryPath:72` `readProjectRegistry:94` `writeProjectRegistry:165` `resolveProjectName:201` `expandProjectFilter:221` `projectGroups:278` `projectRepairPlan:448` `applyProjectRepair:716` `projectRepairText:794` `projectRepairSummary:892` `canonicalizeProjectField:900` `projectCanonicalNote:927` |
-| `lib/macro/projectprofile.js` | 15.8 | `PROFILE_MAX_CHARS:18` `PROFILE_GROUP_ORDER:21` `profileHead:44` `versionsIn:88` `releaseVersions:178` `buildProjectProfile:200` |
+| `lib/macro/projectprofile.js` | 18.1 | `PROFILE_MAX_CHARS:18` `PROFILE_GROUP_ORDER:21` `profileHead:44` `versionsIn:88` `releaseVersions:221` `buildProjectProfile:244` |
 | `lib/macro/projects.js` | 22.2 | `PROJECT_INDEX_LEVELS:25` `PROJECT_INDEX_LIMIT:28` `splitProjectNames:31` `projectAnchor:78` `projectAnchorLine:89` `canonicalProjectName:121` `storedProjectNames:131` `projectIndex:176` `suggestProjects:267` `projectIndexText:296` `projectScopeText:343` `projectAliasNote:383` `projectSuggestionText:420` `projectSearchMissText:447` |
 | `lib/macro/prompt.js` | 8.7 | `GUIDE_NAME:11` `GUIDE_ORDER:12` `GUIDE_MAX_CHARS:22` `GUIDE_MIN_HEADROOM:24` `GUIDE_TAIL_MARK:26` `GUIDE_TEXT:28` `NAV_TEXT:50` `guideBudget:76` `clampGuide:107` `buildFullGuide:124` |
 | `lib/macro/provenance.js` | 7.0 | `provenanceOf:59` `provenanceNote:116` |
@@ -109,7 +109,7 @@
 | `lib/macro/tools.js` | 6.9 | `createUnifiedTools:123` `createAliasTools:144` |
 | `lib/macro/topicpages.js` | 14.0 | `TOPIC_MIN_SHARED_KEYWORDS:30` `TOPIC_MIN_MEMBERS:31` `TOPIC_MIN_GRAPH_LINKS:32` `TOPIC_PAGE_MEMBER_MAX:41` `TOPIC_TITLE_MAX:43` `TOPIC_SUMMARY_MAX:45` `topicPagesMode:48` `keywordsOf:65` `topicRowsOf:114` `sharedKeywords:139` `buildTopicPages:162` `pageBytesOf:271` `coveredBytesOf:281` `inflateRatioOf:294` `topicNavOf:304` |
 | `lib/macro/tree.js` | 8.3 | `treeOf:48` `treeNote:150` |
-| `lib/macro/version-recall.js` | 9.2 | `planVersionRecall:31` `versionAllowsExpand:52` `versionSearchArgs:57` `combineVersionHits:71` `orderVersionHits:84` |
+| `lib/macro/version-recall.js` | 9.8 | `planVersionRecall:33` `versionAllowsExpand:54` `versionSearchArgs:59` `combineVersionHits:73` `versionEvidence:87` `orderVersionHits:94` |
 | `lib/macro/visibility.js` | 6.5 | `ownerStoreFor:59` `recordOwnerFor:76` `touchOwnerFor:95` `visibilityFor:111` `withVisibility:145` `hiddenHit:161` |
 | `lib/macro/vocab.js` | 11.3 | `VOCAB_LEVELS:20` `VOCAB_INDEX_LIMIT:23` `MIN_SUGGEST_SCORE:30` `keywordsOf:41` `cleanTerm:59` `termScore:128` `vocabIndex:162` `suggestTerms:247` `termMissText:273` |
 | `lib/macro/why.js` | 16.3 | `buildWhy:168` |
@@ -134,7 +134,7 @@
 | `memory_project` | `lib/macro/defs/project.js:413` |
 | `memory_read` | `lib/macro/defs/read.js:46` |
 | `memory_remember` | `lib/macro/defs/remember.js:580` |
-| `memory_search` | `lib/macro/defs/search.js:1808` |
+| `memory_search` | `lib/macro/defs/search.js:1820` |
 | `memory_update` | `lib/macro/defs/update.js:103` |
 
 ## 5. HTTP 路由面
@@ -210,14 +210,14 @@
 | `docs/ARCHITECTURE.md` | 26.2 |
 | `docs/BENCH-ZH.md` | 19.8 |
 | `docs/BLUEPRINT.md` | 14.3 |
-| `docs/CHANGELOG.md` | 1191.5 |
+| `docs/CHANGELOG.md` | 1194.0 |
 | `docs/CLAIMS-MATRIX.md` | 8.1 |
 | `docs/CONTRIBUTING.md` | 7.1 |
 | `docs/DECISIONS.md` | 19.6 |
 | `docs/DEVELOPMENT.md` | 14.0 |
-| `docs/EVAL-CLAIMS.md` | 412.3 |
+| `docs/EVAL-CLAIMS.md` | 413.3 |
 | `docs/GLOSSARY.md` | 16.3 |
-| `docs/INTERNAL.md` | 2768.9 |
+| `docs/INTERNAL.md` | 2772.6 |
 | `docs/INTRO.md` | 9.5 |
 | `docs/LIFECYCLE.md` | 2.3 |
 | `docs/MAC.md` | 12.2 |

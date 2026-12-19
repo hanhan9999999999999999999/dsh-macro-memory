@@ -1,3 +1,12 @@
+## 发版后维护（2026-12-19，未发版） · P584 发布版本归属同时看记录所属项目与明示主语
+
+- 来源：P583 完结后对真实库做只读复核，起点 HEAD `a9848bad`，备份 `D:\备份\20261219-150345-p584-release-subject\originals-head\files.zip`；真实插件版本仍 0.76.0。
+- 病与实据：`.analysis/p583-live-inspect.log` 中 eligible=9、withVersions=4，dsh-macro-memory 的 decisions 复盘条目提到「dsh-live2d 的1.6.13已发布到 GitHub Release正例」，被解析为本项目版本 1.6.13。旧 `releaseVersions(row)` 只按触发词前后的局部文字过滤，任何归属本行的 project 层记录都被默认为发布者；更晚的此类复盘可进入当前版及版本史排序。`.analysis/p584-red.log` 原实现 100 通过 / 5 失败：直接解析把外项目版本归给当前项目，混合归属多收 1.6.13，普通已知项目主语同样误收，真实引擎当前版/版本史由更晚复盘占据。补测续列版本时 `.analysis/p584-edge-red.log` 为 106 通过 / 1 失败。
+- 改法：`lib/macro/projectprofile.js` 的 `releaseVersions(row, options)` 新增 `knownProjects`、`ownerAliases` 选项，内部 `releaseOwnership` 建 owner/known 键集合，`foreignReleaseSubject` 在发布动作或版本之前的当前分句尾部识别明示主语。带分隔符的外部项目标识（如 dsh-live2d、other_app）、库中已知项目名、注册表别名若不是为本记录 owner 或其规范身份，就跳过该匹配；无分隔符的未知普通词不凭猜测拒绝；无主语沿用行归属。后续续列只在没有 foreignSeen 时继承，避免别家发布的后续版本借本项目前句正式发布混入。新导出在 `lib/macro/version-recall.js`：`versionEvidence(row,{registry,knownProjects})` 将命中行的归属别名规范后调用解析器，`orderVersionHits` 接受 `registry/knownProjects` 并使用它。`lib/macro/defs/search.js` 汇总库内项目与注册表别名，在 `prioritizeVersionHits`、`versionRecordRows`、`includeVersionRecords` 的版本识别与排序中传同一证据；移除直接 `releaseVersions` 调用。未改 schema、工具面、依赖、网络、客户端或正式库。
+- 验证：`tools/probe-search-versions.mjs` 新增 P584a–h。首次红 100/5，续列边界红 106/1，最终 `.analysis/p584-green-final.log` **107 passed / 0 failed，5613 ms**。覆盖零提取、显式本项目正例、混合归属、带分隔符与已知普通名、续列、真引擎 foreign-app 1.6.13 与更晚 dsh-macro-memory 复盘，以及 ledger 0.3.0 / orchard 1.8.0 两个普通名；`node --check` 三源码通过。相邻 `probe-project` 与 `probe-fusion` ALL PASS（`.analysis/p584-project.log`、`.analysis/p584-fusion.log`）。修后真实库只读复算 `.analysis/p584-live-inspect.log`：withVersions=3，dsh-macro-memory 两条均 0.76.0，dsh-live2d 的 1.6.13 保留在原主。
+- 读数：`tools/baselines.json` versions counts 99→107、ms 5615→5613；总计数 9,711→9,719，含根验证自身 1 条对外 9,720；总基线耗时 1080714 ms。同步 README、docs GLOSSARY／ONBOARDING／README／EVAL-CLAIMS、CHANGELOG、本台账、FIX 报告、check-all 说明并重生骨架。只做局部验证，未全量回归、未发版、未推送、未同步实装、未重启 DSH、未写正式记忆库。
+- 边界与还原：明示普通名依赖调用者提供的库/注册表已知名，未知且无分隔符的词无法判断；中文/引号/复杂句式仍是启发式；没有主语时沿用记录归属，不能从纯文本可靠识别所有反讽、假设或转述。还原三源码、版本探针、基线及文档到 a9848bad 后重跑版本专项即可，无数据迁移。
+
 ## 发版后维护（2026-12-19，未发版） · P583 否定、禁令与计划不进版本线；否定词与它修饰的动作限定在同一分句
 
 - 来源：P582 完结后继续用否定式检验 `releaseVersions`，发现句中未交付的常见说法仍可误当交付；起点 HEAD `d96dbfe2`，备份 `D:\备份\20261219-150017-p583-negated-release\originals-head\files.zip`。真实插件版本仍 0.76.0。
