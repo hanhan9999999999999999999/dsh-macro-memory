@@ -179,7 +179,7 @@ const STEPS = [
   ['tools/probe-bench-source.mjs', '评测读数要出处：写进 hit@N / MRR / recall@N 的数字却没说是哪把尺子量的，回执要提醒（remember 与 update 两条写路径都认）；普通数字、日期、版本号不吵（2026-12-13 P75）'],
   ['tools/probe-private.mjs', 'private 权限账：整条读、短 id 歧义清单、memory_update 写路径三条都要过 hidden——别人的 private 不许读出、不许列进 candidates、不许按 id 改动（2026-12-13 修读路径晚期过滤与写路径零校验）'],
   ['tools/probe-engine-close.mjs', '同进程多引擎：关掉一个引擎不许关掉别人工作区的库（closeAllDbs 是进程级的）；换全局目录只选目录、不许把旧目录搬走——临时 home 与临时库，不碰真库'],
-  ['tools/probe-p3-sec.mjs', '外壳与边界（P3 批）：CSP 与 ?api= 收窄、断连结算、UNC 拒绝、快照 key 归一、口令命中文件轮转、注入截断不劈代理对、路径解析、服务卸载幂等、P632 目录键完整摘要与旧路径兼容——纯函数与临时目录，不装引擎不联网'],
+  ['tools/probe-p3-sec.mjs', '外壳与边界（P3 批）：CSP 与 ?api= 收窄、断连结算、UNC 拒绝、快照 key 归一、口令命中文件轮转、注入截断不劈代理对、路径解析、服务卸载幂等、P632 目录键完整摘要与旧路径兼容、P633 首次访问复制旧目录隔离后续写入——纯函数与临时目录，不装引擎不联网'],
   ['tools/probe-reinject.mjs', '压缩后重放账：lean 默认只展开当前项目、其余项目给目录；written 最近 5 条全文 + 旧条目指针；full 逐位回退；injectedIds 记全'],
   ['tools/probe-edge-review.mjs', '轻量连接审查：提示词入口与 dream 首轮注入都在位，不启动 DSH、不碰真实库'],
   ['tools/probe-budget.mjs', '注入预算账：默认不限与旧拼法逐位相同、设上限后九档一律不超、压缩留查询句与首句、条目头不丢、压了必自述、极小上限只给骨架、段级预算保头尾、两档省 55%/65% 钉基线'],

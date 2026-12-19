@@ -11,8 +11,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { root } from './_root.mjs'
 import { dirKeyOf, legacyDirKeyOf, macroHome, neighborSeenPath, neighborSuspectPath, neighborFixesPath } from '../lib/macro/store.js'
-import { snapshotDir, versionDir } from '../lib/macro/snapshot.js'
-import { experienceInboxPath } from '../lib/macro/experience-inbox.js'
+import { snapshotDir, versionDir, listSnapshots, pruneSnapshots } from '../lib/macro/snapshot.js'
+import { experienceInboxPath, readExperienceInbox, offerExperience } from '../lib/macro/experience-inbox.js'
 import { recordSecretHits } from '../lib/macro/secret.js'
 import { normalizeWorkspacePath } from '../lib/core/trust.js'
 import { defaultDataDir, resolveDataDir } from '../lib/core/paths.js'
@@ -248,21 +248,39 @@ check(
     process.env.DSH_HOME = tmp
     const oldWs = 'E:/fixture/legacy-workspace'
     const oldPathKey = legacyDirKeyOf(oldWs, { path: true })
-    const oldFiles = [
-      [path.join(tmp, 'macro-memory', 'snapshots', oldPathKey), () => snapshotDir(oldWs)],
-      [path.join(tmp, 'macro-memory', 'versions', oldPathKey), () => versionDir(oldWs)],
-      [path.join(tmp, 'macro-memory', 'neighbor-seen', `${legacyDirKeyOf('legacy-session', { keep: 'head' })}.json`), () => neighborSeenPath('legacy-session')],
-      [path.join(tmp, 'macro-memory', 'neighbor-suspect', `${oldPathKey}.json`), () => neighborSuspectPath(oldWs)],
-      [path.join(tmp, 'macro-memory', 'neighbor-fixes', `${oldPathKey}.json`), () => neighborFixesPath(oldWs)],
-    ]
-    for (const [oldFile] of oldFiles) {
-      fs.mkdirSync(path.dirname(oldFile), { recursive: true })
-      fs.writeFileSync(oldFile, 'legacy')
+    const oldSnapDir = path.join(tmp, 'macro-memory', 'snapshots', oldPathKey)
+    const oldVersionDir = path.join(tmp, 'macro-memory', 'versions', oldPathKey)
+    for (const dir of [oldSnapDir, oldVersionDir]) {
+      fs.mkdirSync(dir, { recursive: true })
+      fs.writeFileSync(path.join(dir, 'legacy-marker'), 'legacy')
     }
-    const oldChoices = oldFiles.map(([oldFile, choose]) => [oldFile, choose()])
-    check('P632c 已有旧快照、版本目录和三类邻域账本仍沿原路径读写',
-      oldChoices.every(([oldFile, chosen]) => fs.existsSync(oldFile) && path.resolve(chosen) === path.resolve(oldFile)),
-      oldChoices.map(([, chosen]) => path.basename(chosen)).join(' | '))
+    const oldSeen = path.join(tmp, 'macro-memory', 'neighbor-seen', `${legacyDirKeyOf('legacy-session', { keep: 'head' })}.json`)
+    const oldSuspect = path.join(tmp, 'macro-memory', 'neighbor-suspect', `${oldPathKey}.json`)
+    const oldFixes = path.join(tmp, 'macro-memory', 'neighbor-fixes', `${oldPathKey}.json`)
+    for (const dir of [path.dirname(oldSeen), path.dirname(oldSuspect), path.dirname(oldFixes)]) fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(oldSeen, JSON.stringify({ sid: 'legacy-session', ids: ['legacy-seen-id'], edge: 0 }))
+    fs.writeFileSync(oldSuspect, JSON.stringify({ round: 2, edges: { 'legacy-a|legacy-b': { n: 1, first: 1, last: 2 } } }))
+    fs.writeFileSync(oldFixes, JSON.stringify({ at: '2026-12-19T00:00:00.000Z', fixes: {} }))
+    const snapCopy = snapshotDir(oldWs)
+    const verCopy = versionDir(oldWs)
+    const seenCopy = neighborSeenPath('legacy-session')
+    const suspectCopy = neighborSuspectPath(oldWs)
+    const fixesCopy = neighborFixesPath(oldWs)
+    const newRoot = path.join(tmp, 'macro-memory')
+    check('P632c 已有旧快照、版本目录和三类邻域账本首次访问复制到新键，旧件保持原样',
+      snapCopy === path.join(newRoot, 'snapshots', dirKeyOf(oldWs, { path: true })) &&
+      verCopy === path.join(newRoot, 'versions', dirKeyOf(oldWs, { path: true })) &&
+      seenCopy === path.join(newRoot, 'neighbor-seen', `${dirKeyOf('legacy-session', { keep: 'head' })}.json`) &&
+      suspectCopy === path.join(newRoot, 'neighbor-suspect', `${dirKeyOf(oldWs, { path: true })}.json`) &&
+      fixesCopy === path.join(newRoot, 'neighbor-fixes', `${dirKeyOf(oldWs, { path: true })}.json`) &&
+      fs.readFileSync(path.join(snapCopy, 'legacy-marker'), 'utf8') === 'legacy' &&
+      fs.readFileSync(path.join(verCopy, 'legacy-marker'), 'utf8') === 'legacy' &&
+      fs.readFileSync(seenCopy, 'utf8') === fs.readFileSync(oldSeen, 'utf8') &&
+      fs.readFileSync(suspectCopy, 'utf8') === fs.readFileSync(oldSuspect, 'utf8') &&
+      fs.readFileSync(fixesCopy, 'utf8') === fs.readFileSync(oldFixes, 'utf8') &&
+      fs.existsSync(path.join(oldSnapDir, 'legacy-marker')) && fs.existsSync(path.join(oldVersionDir, 'legacy-marker')) &&
+      fs.existsSync(oldSeen) && fs.existsSync(oldSuspect) && fs.existsSync(oldFixes),
+      [snapCopy, verCopy, seenCopy, suspectCopy, fixesCopy].map((p) => path.relative(newRoot, p)).join(' | '))
     const newWs = 'E:/fixture/new-workspace'
     check('P632d 新工作区使用独立的新格式路径，不借用旧目录',
       snapshotDir(newWs) === path.join(tmp, 'macro-memory', 'snapshots', dirKeyOf(newWs, { path: true })) &&
@@ -274,8 +292,88 @@ check(
     const absInbox = path.resolve(inboxWs)
     const oldInbox = path.join(tmp, 'macro-memory', 'experience-inbox', `${legacyDirKeyOf(absInbox, { path: true, max: 72 })}.json`)
     fs.mkdirSync(path.dirname(oldInbox), { recursive: true })
-    fs.writeFileSync(oldInbox, 'legacy')
-    check('P632e 体验收件箱的旧路径也继续可读', path.resolve(experienceInboxPath(inboxWs)) === path.resolve(oldInbox) && macroHome() === path.join(tmp, 'macro-memory'))
+    const legacyInbox = JSON.stringify({ version: 1, entries: [{ id: 'legacy-entry', status: 'pending' }] })
+    fs.writeFileSync(oldInbox, legacyInbox)
+    const inboxCopy = experienceInboxPath(inboxWs)
+    check('P632e 体验收件箱旧文件复制到新键后可读，旧文件未被替换',
+      inboxCopy === path.join(tmp, 'macro-memory', 'experience-inbox', `${dirKeyOf(absInbox, { path: true, max: 72 })}.json`) &&
+      fs.readFileSync(inboxCopy, 'utf8') === legacyInbox && fs.readFileSync(oldInbox, 'utf8') === legacyInbox &&
+      readExperienceInbox(inboxWs).entries[0]?.id === 'legacy-entry' && macroHome() === path.join(tmp, 'macro-memory'))
+
+    // P633：已经存在旧目录的碰撞工作区也必须在首次访问后各自持有独立副本。
+    const collisionOldKey = legacyDirKeyOf(a, { path: true })
+    const legacySnapshots = path.join(newRoot, 'snapshots', collisionOldKey)
+    const legacyVersions = path.join(newRoot, 'versions', collisionOldKey)
+    fs.mkdirSync(legacySnapshots, { recursive: true })
+    fs.mkdirSync(legacyVersions, { recursive: true })
+    fs.writeFileSync(path.join(legacyVersions, 'legacy-index.json'), '{"keep":12,"entries":[{"version":"0.77.0"}]}')
+    for (let i = 0; i < 9; i += 1) {
+      const buf = Buffer.alloc(2048)
+      buf.write('SQLite format 3\0', 0, 'latin1')
+      fs.writeFileSync(path.join(legacySnapshots, `memory-20261220-01000${i}.db`), buf)
+    }
+    const snapA = snapshotDir(a)
+    const snapB = snapshotDir(b)
+    const planBefore = fs.readdirSync(legacySnapshots).length
+    const removedA = pruneSnapshots(a, 7)
+    const afterA = listSnapshots(a).length
+    const legacyAfterA = fs.readdirSync(legacySnapshots).length
+    const verA = versionDir(a)
+    const verB = versionDir(b)
+    check('P633a 两个旧键碰撞的工作区各自复制独立快照与版本目录',
+      snapA === path.join(newRoot, 'snapshots', dirKeyOf(a, { path: true })) && snapB === path.join(newRoot, 'snapshots', dirKeyOf(b, { path: true })) &&
+      snapA !== snapB && verA !== verB && verA === path.join(newRoot, 'versions', dirKeyOf(a, { path: true })) && verB === path.join(newRoot, 'versions', dirKeyOf(b, { path: true })) &&
+      fs.readFileSync(path.join(verA, 'legacy-index.json'), 'utf8') === '{"keep":12,"entries":[{"version":"0.77.0"}]}' &&
+      fs.readFileSync(path.join(verB, 'legacy-index.json'), 'utf8') === '{"keep":12,"entries":[{"version":"0.77.0"}]}' &&
+      fs.existsSync(path.join(legacyVersions, 'legacy-index.json')),
+      `${path.basename(snapA)} | ${path.basename(snapB)}`)
+    check('P633b A 的轮转只清理自己的副本，不删除旧目录或 B 的九份快照',
+      planBefore === 9 && removedA === 2 && afterA === 7 && legacyAfterA === 9 && listSnapshots(b).length === 9,
+      `legacy=${planBefore}->${legacyAfterA} A=${afterA} removed=${removedA} B=${listSnapshots(b).length}`)
+    fs.writeFileSync(path.join(verA, 'A-only.tmp'), 'A')
+    check('P633c 版本目录后续写入不落入另一工作区或旧目录',
+      fs.existsSync(path.join(verA, 'A-only.tmp')) && !fs.existsSync(path.join(verB, 'A-only.tmp')) && !fs.existsSync(path.join(legacyVersions, 'A-only.tmp')))
+
+    const legacySuspect = path.join(newRoot, 'neighbor-suspect', `${collisionOldKey}.json`)
+    const legacyFixes = path.join(newRoot, 'neighbor-fixes', `${collisionOldKey}.json`)
+    fs.mkdirSync(path.dirname(legacySuspect), { recursive: true })
+    fs.writeFileSync(legacySuspect, JSON.stringify({ round: 9, edges: { 'edge-a|edge-b': { n: 3, first: 1, last: 9 } } }))
+    fs.writeFileSync(legacyFixes, JSON.stringify({ at: '2026-12-20T00:00:00.000Z', fixes: { 'edge-a|edge-b': { a: 'edge-a', b: 'edge-b', round: 9 } } }))
+    const susA = neighborSuspectPath(a)
+    const susB = neighborSuspectPath(b)
+    const fixA = neighborFixesPath(a)
+    const fixB = neighborFixesPath(b)
+    fs.writeFileSync(susA, JSON.stringify({ round: 10, edges: {} }))
+    check('P633d 旧错边账和修过账复制后，写入互不影响且旧账保持',
+      susA !== susB && fixA !== fixB && susA === path.join(newRoot, 'neighbor-suspect', `${dirKeyOf(a, { path: true })}.json`) &&
+      fixB === path.join(newRoot, 'neighbor-fixes', `${dirKeyOf(b, { path: true })}.json`) &&
+      JSON.parse(fs.readFileSync(susA, 'utf8')).round === 10 && JSON.parse(fs.readFileSync(susB, 'utf8')).round === 9 &&
+      JSON.parse(fs.readFileSync(fixA, 'utf8')).fixes['edge-a|edge-b'].round === 9 && JSON.parse(fs.readFileSync(fixB, 'utf8')).fixes['edge-a|edge-b'].round === 9 &&
+      JSON.parse(fs.readFileSync(legacySuspect, 'utf8')).round === 9 && fs.existsSync(legacyFixes))
+
+    const legacySeen = path.join(newRoot, 'neighbor-seen', `${legacyDirKeyOf(a, { keep: 'head' })}.json`)
+    fs.mkdirSync(path.dirname(legacySeen), { recursive: true })
+    fs.writeFileSync(legacySeen, JSON.stringify({ sid: a, ids: ['seen-a-0001'], edge: 1 }))
+    const seenA = neighborSeenPath(a)
+    const seenB = neighborSeenPath(b)
+    check('P633e 旧邻域已见账只复制给账内会话，另一个碰撞会话从空账开始',
+      seenA === path.join(newRoot, 'neighbor-seen', `${dirKeyOf(a, { keep: 'head' })}.json`) &&
+      seenB === path.join(newRoot, 'neighbor-seen', `${dirKeyOf(b, { keep: 'head' })}.json`) && seenA !== seenB &&
+      JSON.parse(fs.readFileSync(seenA, 'utf8')).ids[0] === 'seen-a-0001' && !fs.existsSync(seenB) &&
+      JSON.parse(fs.readFileSync(legacySeen, 'utf8')).sid === a)
+
+    const inboxA = path.resolve(a)
+    const inboxB = path.resolve(b)
+    const oldInboxKey = legacyDirKeyOf(inboxA, { path: true, max: 72 })
+    const sharedOldInbox = path.join(newRoot, 'experience-inbox', `${oldInboxKey}.json`)
+    fs.writeFileSync(sharedOldInbox, JSON.stringify({ version: 1, entries: [] }))
+    const inboxPathA = experienceInboxPath(a)
+    const inboxPathB = experienceInboxPath(b)
+    const added = offerExperience({ workspace: a, text: '以后都采用 P633 独立收件箱策略', kind: 'decision' })
+    check('P633f 碰撞工作区的旧体验收件箱各自复制，接受新候选不改变另一工作区或旧文件',
+      oldInboxKey === legacyDirKeyOf(inboxB, { path: true, max: 72 }) && inboxPathA !== inboxPathB &&
+      added.ok === true && added.added === true && readExperienceInbox(a).entries.length === 1 && readExperienceInbox(b).entries.length === 0 &&
+      JSON.parse(fs.readFileSync(sharedOldInbox, 'utf8')).entries.length === 0 && fs.existsSync(sharedOldInbox))
   } finally {
     if (oldHome === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = oldHome

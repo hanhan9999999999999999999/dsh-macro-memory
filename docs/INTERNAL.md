@@ -1,3 +1,12 @@
+## 发版后维护（2026-12-20，未发版） · P633 旧键副本隔离
+
+- 缺陷与边界：P632 的 existingOr 在新键缺失且旧键存在时返回旧路径，只修了新工作区命名，曾发生旧键碰撞的两个工作区仍共写同一快照目录、版本目录或邻域账本。旧实现隔离红测 `.analysis/p633-red3.log` 为 25 PASS / 8 FAIL；P633b 中 A 的 pruneSnapshots(a,7) 后旧目录剩 7 份（原 9）、A 剩 7、B 本应保留 9 却只剩 7，且 A 的轮转删除包含 B 刚创建的 Snapshot-0009。其它红断言覆盖已见账、错边/修过账、版本目录、体验收件箱仍路径共用。此处只报告隔离夹具事实，不推断线上已发生。
+- 最小改法：lib/macro/store.js 导出 adoptLegacyDir(next,legacy) 与 adoptLegacyFile；新件已存在或旧件缺失直接返回 next。旧目录首次访问复制到同父目录的唯一临时名（pid+UUID），完整递归复制后 renameSync 到新键；旧文件复制临时件后 linkSync 到新键（原子创建，不覆盖先到者），finally 只为自己的临时件收尾，失败时不回落到共享旧件写。snapshot.js 的 snapshotDir/versionDir 与 experience-inbox.js 经 adopt 副本继续；neighborSuspectPath/neighborFixesPath 同文件规则；neighborSeenPath 先核对旧 JSON 的 sid 等于当前会话才复制，不匹配/坏 JSON 不继承。旧件不删除不改写，没有批量迁移、schema/版本变化。
+- 兼容边界：旧件在 P633 前已经混入的资料没有归属标识，首次复制的是整个未拆分旧件；两个工作区可能各自得到含历史混写内容的副本。本次隔离后续新增、修改与删除，不承诺追溯清洗。pruneNeighborSeen 是原有显式缓存清理，只清理邻域已见缓存且沿用原规则，本次未改、未执行任何真实清理。
+- 定向红绿与耗时：tools/probe-p3-sec.mjs P632 27 条加 P633a–f，共 33 条，真人临时 DSH_HOME 真实文件及既有引擎入口。最终 `.analysis/p633-final.log` 33 PASS / 0 FAIL、exit0、1899ms。P633a 两碰撞旧目录首次复制后键独立；b A 轮转 removed=2，legacy=9→9/A=7/B=9；c 版本后续写不串；d suspect/fixes 独立且旧账原样；e seen 只给 sid 匹配的会话复制；f inbox 各复制、接受 A 候选后 A=1/B=0/旧=0。P632c/e 的旧“仍返回旧路径”验收更新为“返回新副本而非旧件，旧件仍读得出”。
+- 相邻验证：`.analysis/p633-snapshot.log` 71/71、`p633-snapshot-cli.log` 30/30、`p633-inbox.log` 30/30、`p633-storage.log` 14/14、`p633-neighbor.log` 159/159、`p633-project-readonly.log` 10/10，均独立 exit0；未跑全量。store/snapshot/experience-inbox/probe 与 check-all 的 node --check 通过，diff whitespace通过。
+- 读数与范围：tools/baselines.json 仅 probe-p3-sec counts 27→33、ms 1903→1899，budget 30000 不动；223 支合计 counts 10056、对外含根自证一条 10057，已有根 verify 基线 counts 保持 2039。当前文档读数更新、历史 P632 数值保留。只本地修改、未提交前备份为 D:\备份\20261220-015502-p633-legacy-collision\originals-head.zip（原 clean HEAD827f1e1b，路径见 .analysis/p633-backup-path.txt）。回滚优先解压该备份或单独还原修改源码、探针、基线、文档；测试仅临时目录，无数据库及正式账本迁移。未 push、发版、同步实装、重启或写正式库。
+
 ## 发版后维护（2026-12-20，未发版） · P632 目录键碰撞与旧路径兼容
 
 - 缺陷与边界：lib/macro/store.js 旧 dirKeyOf 对压平后的可读前缀截取 32 位 sha1；不同 Unicode 合法路径压平相同就共用路径。受影响入口为 snapshotDir、versionDir、neighborSeenPath、neighborSuspectPath、neighborFixesPath、experienceInboxPath。它需要两个路径满足确定的同尾/同头与摘要碰撞条件，不是普遍发作；本账只陈述隔离夹具中可复现的命名碰撞与串账风险。
