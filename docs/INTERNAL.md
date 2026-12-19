@@ -1,3 +1,12 @@
+## 发版后维护（2026-12-19，未发版） · P593 同文元数据写入不触发正文旁表
+
+- 起点 `739158c5`（P592 已本地提交），改前归档 `D:\备份\20261219-162354-p593-metadata-only-side-effects\originals-head\files.zip`。版本仍 0.76.0，未推送、发版、同步实装、写正式记忆库或重启 DSH。
+- 病与实据：`lib/macro/defs/update.js` 在 P592 放行同文加真实元数据的调用，但 `contentWritten` 只判断传了正文、更新成功且能回读。上游实际只写 status 或 importance；宏层仍重算语义槽位、重存正文指纹、走到期推导。真实引擎中，同文回显搭 `status: stale` 确使库状态变 stale，回执却写“正文改了，槽位跟着重算”，槽位和指纹 saved_at 前进；另一个夹具先由正文推断到期，再由 `expires_hint: none` 明确清除，随后同文搭 `importance: 4` 明明只改重要性，到期推导却又从正文恢复旧提醒。
+- 改法：`lib/macro/defs/update.js` 将局部条件改名为 `contentChanged` 并增加 `!sameContent`；它继续要求成功、非仅宏字段、实际回读行存在。到期推导、槽位、saveAnchor、敏感信息回执和自动证据都只看实际正文变化。显式 `evidence_level` 仍可按实际落库行核验；显式到期、links 等旁表操作不受影响。真实元数据变化与 P589 就地成功后才留底不变。没有改 vendor、schema、工具面、依赖、客户端或历史数据。
+- 判据：真实引擎 `tools/probe-update-revision.mjs` 由 35 扩到 41 条，P593a–f 覆盖真实 status 写入、回执、槽位与指纹时间、到期推断/清除夹具、同文搭 importance 真实写入，以及已清除提醒保持清除。旧实现 `.analysis/p593-red.log` **37 passed / 4 failed（a/b/c/f）**；修后 `.analysis/p593-timed-final.log` **41/41**，单独实测 **15974 ms**。首次修复后 P593a 的 revCount 断言抓出夹具既有问题：remember 自动流程已为该条留下一版，因此改为紧邻更新前取版本数、验证调用后不新增；产品代码未为此回退。
+- 相邻验证：`.analysis/p593-assurance.log` **31/31**、`.analysis/p593-anchors.log` **24/24**、`.analysis/p593-slots.log` **40/40**、`.analysis/p593-expiry.log` **ALL PASS**、`.analysis/p593-update-guard.log` **16 条**、`.analysis/p593-update-cli.log` **17/17** 均退出 0。只跑局部回归，未全量。
+- 读数：`tools/baselines.json` 的 update-revision counts 35→41、ms 18194→15974、budgetMs 60000 不变；基线 counts 合计 9777→**9783**、ms 合计 1099675→**1097455**，含根验证自身 1 条对外 **9784**，suite 仍 222。`tools/check-all.mjs` 说明同步，当前聚合计数与台账同步，历史旧数保留。
+
 ## 发版后维护（2026-12-19，未发版） · P592 同文更新保留其他字段的真实写入
 
 - 起点 `9850850e`（P591 已本地提交），改前归档 `D:\备份\20261219-161208-p592-restore-content\originals-head\files.zip`。版本仍 0.76.0，未推送、发版、同步实装、写正式记忆库或重启 DSH。

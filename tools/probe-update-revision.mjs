@@ -186,6 +186,39 @@ try {
   const p592LinkRow = readAll('SELECT content FROM fact WHERE id = ?', p592LinkId)[0]
   const p592Queued = readFileSync(join(home, 'macro-memory', 'pending-links.jsonl'), 'utf8').trim().split(/\r?\n/).map((line) => JSON.parse(line)).some((entry) => entry.a === p592LinkId && entry.b === p592LinkTargetId)
   check(p592LinkRow?.content === p592LinkText && p592Queued && p592LinkReply.includes('关联已排队 1 条') && !p592LinkReply.includes('这次没改'), 'P592g 相同正文搭 links：关联旁表照常写入，正文不变也能连邻居', JSON.stringify({ reply: p592LinkReply.slice(0, 300), row: p592LinkRow, queued: p592Queued }))
+  // P593：P592 放行的元数据更新不是正文重写。槽位/指纹与到期推导不能因同文回显被再次触发。
+  const p593SlotsText = '小李 今天 把发布脚本从 npm 换成了 pnpm，因为锁文件总是冲突'
+  const p593SlotsId = idOf(await remember(p593SlotsText, 'p593-metadata-slots', ['P593', '元数据', '槽位', '指纹']))
+  const p593SlotsRow = () => readAll('SELECT content, status, updated_at FROM fact WHERE id = ?', p593SlotsId)[0]
+  const p593SlotSidecar = () => readAll('SELECT subject, conclusion, saved_at FROM memory_slots WHERE memory_id = ?', p593SlotsId)[0]
+  const p593AnchorSidecar = () => readAll('SELECT hash, saved_at FROM memory_anchors WHERE memory_id = ?', p593SlotsId)[0]
+  await new Promise((resolve) => setTimeout(resolve, 25))
+  const p593SlotsBefore = p593SlotsRow()
+  const p593SlotBefore = p593SlotSidecar()
+  const p593AnchorBefore = p593AnchorSidecar()
+  const p593RevBefore = revisionCount({ workspace: ws, dir: '.dsh-meow', id: p593SlotsId })
+  const p593SlotsReply = await call('memory_update', { id: p593SlotsId, content: ` \n${p593SlotsText}\t `, status: 'stale' })
+  const p593SlotsAfter = p593SlotsRow()
+  const p593SlotAfter = p593SlotSidecar()
+  const p593AnchorAfter = p593AnchorSidecar()
+  check(p593SlotBefore?.subject === '小李' && p593AnchorBefore?.hash && p593SlotsAfter?.status === 'stale' && p593SlotsAfter?.content === p593SlotsBefore?.content && p593SlotsAfter?.updated_at !== p593SlotsBefore?.updated_at && revisionCount({ workspace: ws, dir: '.dsh-meow', id: p593SlotsId }) === p593RevBefore, 'P593a 同文回显搭 status 仍更新元数据：库内状态变了，正文与版本史不变', JSON.stringify({ reply: p593SlotsReply.slice(0, 380), before: p593SlotsBefore, after: p593SlotsAfter, slotBefore: p593SlotBefore, anchorBefore: p593AnchorBefore, revisionsBefore: p593RevBefore, revisionsAfter: revisionCount({ workspace: ws, dir: '.dsh-meow', id: p593SlotsId }) }))
+  check(!/正文改了|槽位跟着重算|槽位已清掉/.test(p593SlotsReply), 'P593b 元数据更新回执不声称正文改了或槽位重算', JSON.stringify({ reply: p593SlotsReply.slice(0, 420), sidecar: p593SlotAfter }))
+  check(p593SlotAfter?.saved_at === p593SlotBefore?.saved_at && p593AnchorAfter?.saved_at === p593AnchorBefore?.saved_at && p593AnchorAfter?.hash === p593AnchorBefore?.hash, 'P593c 同文元数据更新不重写槽位或刷新正文指纹时间', JSON.stringify({ slotBefore: p593SlotBefore, slotAfter: p593SlotAfter, anchorBefore: p593AnchorBefore, anchorAfter: p593AnchorAfter }))
+
+  const p593ExpiryText = 'P593 到期对照：2026-12-31 到期，要交发布验收报告。'
+  const p593ExpiryId = idOf(await remember(p593ExpiryText, 'p593-metadata-expiry', ['P593', '到期提醒', '发布验收']))
+  const p593ExpiryOf = () => readAll('SELECT expires_at, source, saved_at FROM memory_expiry WHERE memory_id = ?', p593ExpiryId)[0]
+  const p593ExpirySeeded = p593ExpiryOf()
+  const p593ExpiryClearedReply = await call('memory_update', { id: p593ExpiryId, expires_hint: 'none' })
+  const p593ExpiryCleared = p593ExpiryOf()
+  check(p593ExpirySeeded?.source === 'inferred' && p593ExpiryCleared === undefined && p593ExpiryClearedReply.includes('已清除'), 'P593d 到期对照夹具：先由正文认出提醒，再由调用方明确清除', JSON.stringify({ seeded: p593ExpirySeeded, cleared: p593ExpiryCleared, reply: p593ExpiryClearedReply.slice(0, 220) }))
+  await new Promise((resolve) => setTimeout(resolve, 25))
+  const p593ExpiryBefore = readAll('SELECT content, importance, updated_at FROM fact WHERE id = ?', p593ExpiryId)[0]
+  const p593ExpiryReply = await call('memory_update', { id: p593ExpiryId, content: `  ${p593ExpiryText}\n`, importance: 4 })
+  const p593ExpiryAfter = p593ExpiryOf()
+  const p593ExpiryRowAfter = readAll('SELECT content, importance, updated_at FROM fact WHERE id = ?', p593ExpiryId)[0]
+  check(p593ExpiryRowAfter?.importance === 4 && p593ExpiryRowAfter?.content === p593ExpiryText && p593ExpiryRowAfter?.updated_at !== p593ExpiryBefore?.updated_at, 'P593e 对照前提：正文未变但 importance 是真实元数据写入', JSON.stringify({ reply: p593ExpiryReply.slice(0, 300), before: p593ExpiryBefore, after: p593ExpiryRowAfter }))
+  check(p593ExpiryAfter === undefined && !p593ExpiryReply.includes('记下到期时间'), 'P593f 已清除的到期提醒不因同文元数据更新被重新推断或恢复', JSON.stringify({ expiry: p593ExpiryAfter ?? null, reply: p593ExpiryReply.slice(0, 380) }))
 } finally {
   if (eng) await eng.close()
   if (priorDshHome === undefined) delete process.env.DSH_HOME
