@@ -95,6 +95,8 @@
 - reflect.incidentAsk: 先判断：这是真事故，还是一次能自己恢复的抖动？真事故写 lesson（现象 → 根因 → 修法 → 下次的正确操作流程 → 下次怎么早发现）；抖动把结论补进已有条目，别为它新建噪声。
 - reflect.incidentRepeat: · 这不是第一次：{detail}。孤立抖动解释不了它——写 lesson（现象 → 根因 → 修法 → 下次的正确操作流程 → 下次怎么早发现），不要只补一句结论。
 - reflect.incidentNoFollowup: · 上一次也反思过，但事后什么都没写进记忆（账本记着 {count} 次）——那次反思等于白做，这次别只写感想。
+- reflect.incidentLessonGap: · 上一次反思只落了结果型记忆，没有可复用的 lesson（账本记着 {count} 次）——这次先 search 同题教训，补全适用条件和验证过的步骤，别只留项目流水账。
+- reflect.successHead: 【成功流程必记】本轮有 {shells} 次成功命令、{tools} 次成功的非记忆工具动作。别只写项目流水账或结果；必须把已验证的流程写入或追加到 lesson：适用条件、前置检查、按顺序的步骤与命令、每步成功判据、例外与回退。先搜重，已有同题条目就补全顺序，不另造重复条目。只写 project/fact 不算完成，也不能用「无需记忆」跳过。
 - reflect.unknownTool: 某个工具
 - conflict.kindVersion: 版本
 - conflict.kindDate: 日期

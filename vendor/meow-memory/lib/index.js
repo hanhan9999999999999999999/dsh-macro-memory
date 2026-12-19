@@ -15810,6 +15810,16 @@ function migrateLegacy(db, workspace, dir = ".dsh-meow") {
 // src/reflect.ts
 import { createUserMessage as createUserMessage2 } from "../../../lib/core/compat/dsh-llm.js";
 var REFLECT_MARKER = "[meow-memory-reflect]";
+// [local-patch 2026-12-19 P616] 只认真正落了 lesson 正文的回执：新建/合并，或 update 实际改了 content；改重要度、归档不算沉淀了流程。
+function confirmedLessonWrite(name, body) {
+  if (typeof body !== "string" || typeof name !== "string") return false;
+  if (name === "memory_remember") return /✅ (?:记忆已写入|已合并到已有条目)（lesson[，,）]/.test(body);
+  if (name === "memory_update") {
+    const m = /✅ 已更新（lesson[^）\n]*）：([^\n。]*)/.exec(body);
+    return m !== null && m[1].split(" / ").includes("content");
+  }
+  return false;
+}
 function scanTurn(events) {
   let startIdx = 0;
   for (let i = events.length - 1; i >= 0; i--) {
@@ -15833,9 +15843,12 @@ function scanTurn(events) {
   let worstTool;
   let memoryWrites = 0;
   let memoryWriteFails = 0;
+  let memoryLessonWritesOk = 0;
   // [local-patch 2026-12-13 P162] DSH 不把「命令退出码非 0」标成 isError，只把工具自己崩了标 true。
   // 于是「同一条命令连挂三次」这种最像卡死的情形从来没进过事故账：转录里 1,053 条非零退出、0 条 isError。
   let exitFails = 0;
+  let exitOk = 0;
+  let memoryNonMemoryOk = 0;
   let worstExitStreak = 0;
   let exitFailTool;
   const exitStreak = /* @__PURE__ */ new Map();
@@ -15888,9 +15901,9 @@ function scanTurn(events) {
       const res = e.data?.message;
       const called = callNames.get(res?.toolCallId);
       const name4 = typeof called === "string" ? called : typeof e.data?.name === "string" ? e.data.name : void 0;
+      const body = (res?.content ?? []).map((b) => typeof b?.text === "string" ? b.text : "").join("").trimEnd();
+      const exit = SHELL_TOOL_NAMES.has(name4) ? /\[exit code: (\d+)\]$/.exec(body) : null;
       if (SHELL_TOOL_NAMES.has(name4)) {
-        const body = (res?.content ?? []).map((b) => typeof b?.text === "string" ? b.text : "").join("").trimEnd();
-        const exit = /\[exit code: (\d+)\]$/.exec(body);
         if (exit !== null && Number(exit[1]) !== 0) {
           exitFails++;
           const streak = (exitStreak.get(name4) ?? 0) + 1;
@@ -15914,6 +15927,16 @@ function scanTurn(events) {
           worstFail = seen;
           worstTool = name5;
         }
+      } else if (SHELL_TOOL_NAMES.has(name4)) {
+        if (exit !== null && Number(exit[1]) === 0) {
+          exitOk++;
+          memoryNonMemoryOk++;
+        }
+      } else if (typeof name4 === "string" && !name4.startsWith("memory_")) {
+        memoryNonMemoryOk++;
+      }
+      if (res?.isError !== true && confirmedLessonWrite(name4, body)) {
+        memoryLessonWritesOk++;
       }
     }
   }
@@ -15929,7 +15952,10 @@ function scanTurn(events) {
     memoryWrites,
     memoryWriteFails,
     memoryWritesOk: Math.max(0, memoryWrites - memoryWriteFails),
+    memoryLessonWritesOk,
     exitFails,
+    exitOk,
+    memoryNonMemoryOk,
     worstExitStreak,
     exitFailTool,
     failedTools: [...failByTool.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4),
@@ -16058,11 +16084,24 @@ function incidentLines(incident, repeat) {
   if (repeat && repeat.count > 0) {
     lines.push(safeKeyed("reflect.incidentRepeat", "\u00b7 这不是第一次：{detail} 已经被同一类故障撞过。孤立抖动解释不了它，写 lesson（现象 → 根因 → 修法 → 下次的正确操作流程 → 下次怎么早发现），不要只补一句结论。", { detail: describeRepeat(repeat) }));
   }
-  if (repeat && repeat.unfixed > 0) {
-    lines.push(safeKeyed("reflect.incidentNoFollowup", "\u00b7 \u4e0a\u4e00\u6b21\u4e5f\u53cd\u601d\u8fc7\uff0c\u4f46\u4e8b\u540e\u4ec0\u4e48\u90fd\u6ca1\u5199\u8fdb\u8bb0\u5fc6\uff08\u8d26\u672c\u8bb0\u7740 {count} \u6b21\uff09\u2014\u2014\u90a3\u6b21\u53cd\u601d\u7b49\u4e8e\u767d\u505a\uff0c\u8fd9\u6b21\u522b\u53ea\u5199\u611f\u60f3\u3002", { count: repeat.unfixed }));
+  if (repeat && repeat.unfixedLesson > 0) {
+    lines.push(safeKeyed("reflect.incidentLessonGap", "· 上一次反思只落了结果型记忆，没有可复用的 lesson（账本记着 {count} 次）——这次先 search 同题教训，补全适用条件和验证过的步骤，别只留项目流水账。", { count: repeat.unfixedLesson }));
+  }
+  if (repeat && repeat.unfixed > (repeat.unfixedLesson ?? 0)) {
+    lines.push(safeKeyed("reflect.incidentNoFollowup", "\u00b7 \u4e0a\u4e00\u6b21\u4e5f\u53cd\u601d\u8fc7\uff0c\u4f46\u4e8b\u540e\u4ec0\u4e48\u90fd\u6ca1\u5199\u8fdb\u8bb0\u5fc6\uff08\u8d26\u672c\u8bb0\u7740 {count} \u6b21\uff09\u2014\u2014\u90a3\u6b21\u53cd\u601d\u7b49\u4e8e\u767d\u505a\uff0c\u8fd9\u6b21\u522b\u53ea\u5199\u611f\u60f3\u3002", { count: repeat.unfixed - (repeat.unfixedLesson ?? 0) }));
   }
   lines.push(safeKeyed("reflect.incidentAsk", "先判断：这是真事故，还是一次能自己恢复的抖动？真事故写 lesson（现象 → 根因 → 修法 → 下次的正确操作流程 → 下次怎么早发现）；抖动把结论补进已有条目，别为它新建噪声。"));
   return lines;
+}
+// [local-patch 2026-12-19 P616] 成功流程和事故一样要有可核对的落库产物：至少两次成功命令、三次成功非记忆动作，才按已验证的多步流程验收。
+var RUNBOOK_MIN_OK_SHELLS = 2;
+var RUNBOOK_MIN_OK_TOOLS = 3;
+function successRunbookNeeded(info) {
+  return Number(info?.exitOk ?? 0) >= RUNBOOK_MIN_OK_SHELLS && Number(info?.memoryNonMemoryOk ?? 0) >= RUNBOOK_MIN_OK_TOOLS;
+}
+function successRunbookLines(info) {
+  if (!successRunbookNeeded(info)) return [];
+  return [safeKeyed("reflect.successHead", "【成功流程必记】本轮有 {shells} 次成功命令、{tools} 次成功的非记忆工具动作。别只写项目流水账或结果；必须把已验证的流程写入或追加到 lesson：适用条件、前置检查、按顺序的步骤与命令、每步成功判据、例外与回退。先搜重，已有同题条目就补全顺序，不另造重复条目。只写 project/fact 不算完成，也不能用「无需记忆」跳过。", { shells: info.exitOk, tools: info.memoryNonMemoryOk })];
 }
 // [macro-fusion 0.2.135] 一次事故可能是抖动，同一件事第二次就不是了。可「第几次」没法从这一轮的
 // 上下文里看出来：反思发生在轮末，前几轮的失败早被窗口截断。所以落一本纯文本账（jsonl，一行一次
@@ -16101,6 +16140,7 @@ function readIncidentLedger(workspace, dir, now = Date.now()) {
       t: at,
       kinds: Array.isArray(row.kinds) ? row.kinds.filter((k) => typeof k === "string") : [],
       tool: typeof row.tool === "string" ? row.tool : void 0,
+      why: typeof row.why === "string" ? row.why : void 0,
       errors: Number(row.errors ?? 0)
     });
   }
@@ -16113,7 +16153,9 @@ function incidentRepeatOf(workspace, dir, incident, now = Date.now()) {
   const hasTool = typeof tool === "string" && tool !== "";
   const { rows } = readIncidentLedger(workspace, dir, now);
   const same = hasTool ? rows.filter((r) => r.tool === tool) : [];
-  const unfixed = rows.filter((r) => r.kinds.includes(NO_FOLLOWUP)).length;
+  const unfixedRows = rows.filter((r) => r.kinds.includes(NO_FOLLOWUP));
+  const unfixed = unfixedRows.length;
+  const unfixedLesson = unfixedRows.filter((r) => r.why === "lesson-missing").length;
   if (same.length < 1 && unfixed === 0) return void 0;
   const kinds = [];
   for (const r of same) for (const k of r.kinds) if (!kinds.includes(k)) kinds.push(k);
@@ -16124,7 +16166,8 @@ function incidentRepeatOf(workspace, dir, incident, now = Date.now()) {
     last: same.length > 0 ? same[same.length - 1].t : void 0,
     kinds,
     windowHours: Math.round(INCIDENT_WINDOW_MS / 36e5),
-    unfixed
+    unfixed,
+    unfixedLesson
   };
 }
 function describeRepeat(repeat) {
@@ -16178,6 +16221,7 @@ function readReflectPending(workspace, dir) {
     return {
       t: at,
       kinds: Array.isArray(row.kinds) ? row.kinds.filter((k) => typeof k === "string") : [],
+      requireLesson: row.requireLesson === true,
       tool: typeof row.tool === "string" ? row.tool : void 0,
       session: typeof row.session === "string" ? row.session : "",
       turn: Number.isFinite(Number(row.turn)) ? Number(row.turn) : void 0,
@@ -16193,6 +16237,7 @@ function writeReflectPending(workspace, dir, incident, session = "", turn, now =
     writeFileSync5(reflectPendingPath(workspace, dir), JSON.stringify({
       t: now,
       kinds: Array.isArray(incident?.kinds) ? incident.kinds : [],
+      requireLesson: incident?.requireLesson === true,
       tool: incident?.worstTool,
       session: typeof session === "string" ? session : "",
       turn: Number.isFinite(Number(turn)) ? Number(turn) : void 0,
@@ -16262,12 +16307,14 @@ function settleReflect(workspace, dir, info = {}, now = Date.now()) {
   if (pending.session !== "" && session !== "" && pending.session !== session) {
     return { ok: void 0, foreign: true, kinds: pending.kinds, session: pending.session };
   }
+  const requireLesson = pending.requireLesson === true || info?.requireLesson === true;
+  const lessonWritesOk = Math.max(0, Number(info?.lessonWritesOk ?? 0) || 0);
   clearReflectPending(workspace, dir);
-  if (writesOk === 0 && noNeed) return { ok: true, na: true, why: "no-need", kinds: pending.kinds, writes, writesOk };
-  if (writesOk > 0) return { ok: true, partial: writesFailed > 0, kinds: pending.kinds, writes, writesOk, writesFailed };
-  const why = writesFailed > 0 ? "writes-failed" : writes > 0 ? "writes-unknown" : "no-write";
+  if (writesOk === 0 && noNeed && !requireLesson) return { ok: true, na: true, why: "no-need", kinds: pending.kinds, writes, writesOk };
+  if (writesOk > 0 && (!requireLesson || lessonWritesOk > 0)) return { ok: true, partial: writesFailed > 0, kinds: pending.kinds, writes, writesOk, writesFailed, lessonWritesOk };
+  const why = requireLesson && (writesOk > 0 || noNeed) ? "lesson-missing" : writesFailed > 0 ? "writes-failed" : writes > 0 ? "writes-unknown" : "no-write";
   recordUnfixed(workspace, dir, { ...pending, why }, now);
-  return { ok: false, kinds: pending.kinds, tool: pending.tool, writes, writesOk, writesFailed, why };
+  return { ok: false, kinds: pending.kinds, tool: pending.tool, writes, writesOk, writesFailed, lessonWritesOk, why, ...(requireLesson ? { requireLesson: true } : {}) };
 }
 // [local-patch 2026-12-13 P162] 反思预算：原来只摘最后 3,000 字，长轮次（改十几个文件、跑几支探针）
 // 只剩结尾几句。主人明确要求「反思上给足预算」，抬到 12,000 字——一次反思的输入仍远小于一次全量回归。
@@ -16299,11 +16346,11 @@ function composeReflectText(prompt, turnText, extra = []) {
 ${raw.length > REFLECT_EXCERPT_CAP ? `…${raw.slice(-REFLECT_EXCERPT_CAP)}` : raw}` : reflectLabel("reflect.noExcerpt", "（本轮没有可摘录的对话文本；若上下文也看不到，直接回复「无需记忆」，不要声称消息为空。）");
   return [ `${REFLECT_MARKER} ${body}`, excerpt, ...extra.filter((line) => typeof line === "string" && line.trim().length > 0) ].join("\n\n");
 }
-function buildReflectMessage(workspace, turnText, dir = ".dsh-meow", incident, repeat) {
+function buildReflectMessage(workspace, turnText, dir = ".dsh-meow", incident, repeat, runbookInfo) {
   const db = getDb(workspace, dir);
   const prompt = resolveSlotText("reflect", { projectList: projectNamesText(db.listProjectNames()) });
   return createUserMessage2({
-    content: [{ type: "text", text: composeReflectText(prompt, turnText, incidentLines(incident, repeat)) }],
+    content: [{ type: "text", text: composeReflectText(prompt, turnText, [...incidentLines(incident, repeat), ...successRunbookLines(runbookInfo)]) }],
     source: PLUGIN_SOURCE
   });
 }
@@ -18008,7 +18055,7 @@ ${e.stack ?? ""}` : String(e)}
       }
       // [local-patch 2026-12-13 P153 - issue #2 B10] 反思那一轮自己就是「跟着写」的那一轮：
       // 它写进去的记忆必须当场算数，不能等下一轮——下一轮没写就把它判成「没跟进」是冤案。
-      const self = settleReflect(ws, resolved.projectDir, { session: sidTs, turn, writes: turnInfo.memoryWrites, writesOk: turnInfo.memoryWritesOk, writesFailed: turnInfo.memoryWriteFails, noNeed: reflectSaysNoNeed(turnInfo.replyText) });
+      const self = settleReflect(ws, resolved.projectDir, { session: sidTs, turn, writes: turnInfo.memoryWrites, writesOk: turnInfo.memoryWritesOk, writesFailed: turnInfo.memoryWriteFails, lessonWritesOk: turnInfo.memoryLessonWritesOk, noNeed: reflectSaysNoNeed(turnInfo.replyText) });
       if (self && (self.ok === true || self.ok === false || self.expired === true)) {
         try {
           appendDreamLog(ws, resolved.projectDir, `[${(/* @__PURE__ */ new Date()).toISOString()}] reflect settled-by-reflect-turn ok=${self.ok === true ? "yes" : self.ok === false ? "no" : "expired"} why=${self.why ?? "-"} writes=${self.writes ?? 0} okw=${self.writesOk ?? 0} failed=${self.writesFailed ?? 0}
@@ -18039,19 +18086,21 @@ ${e.stack ?? ""}` : String(e)}
     if (!sawNonMemory && INC.level === 0) return;
     const NEED = reflectNeed(INC, resolved.reflectTurns);
     if (consecutiveToolSteps(sessionEventsOf(agent.session)) < NEED) return;
-    const SETTLED = settleReflect(ws, resolved.projectDir, { session: sidTs, turn, writes: turnInfo.memoryWrites, writesOk: turnInfo.memoryWritesOk, writesFailed: turnInfo.memoryWriteFails, noNeed: reflectSaysNoNeed(turnInfo.replyText) });
+    const SETTLED = settleReflect(ws, resolved.projectDir, { session: sidTs, turn, writes: turnInfo.memoryWrites, writesOk: turnInfo.memoryWritesOk, writesFailed: turnInfo.memoryWriteFails, lessonWritesOk: turnInfo.memoryLessonWritesOk, noNeed: reflectSaysNoNeed(turnInfo.replyText) });
     if (SETTLED && SETTLED.ok === false) {
       try {
-        appendDreamLog(ws, resolved.projectDir, `[${(/* @__PURE__ */ new Date()).toISOString()}] reflect no-followup why=${SETTLED.why ?? "-"} kinds="${(SETTLED.kinds ?? []).join(",")}" writes=${SETTLED.writes ?? 0} ok=${SETTLED.writesOk ?? 0} failed=${SETTLED.writesFailed ?? 0}
+        appendDreamLog(ws, resolved.projectDir, `[${(/* @__PURE__ */ new Date()).toISOString()}] reflect no-followup why=${SETTLED.why ?? "-"} kinds="${(SETTLED.kinds ?? []).join(",")}" writes=${SETTLED.writes ?? 0} ok=${SETTLED.writesOk ?? 0} lessons=${SETTLED.lessonWritesOk ?? 0} failed=${SETTLED.writesFailed ?? 0}
 `);
       } catch {
       }
     }
+    const RUNBOOK = successRunbookNeeded(turnInfo);
     const REP = incidentRepeatOf(ws, resolved.projectDir, INC);
-    const message = buildReflectMessage(ws, turnText, resolved.projectDir, INC, REP);
-    if (INC.level >= 2) {
-      recordIncident(ws, resolved.projectDir, INC, sidTs);
-      writeReflectPending(ws, resolved.projectDir, INC, sidTs, turn);
+    const message = buildReflectMessage(ws, turnText, resolved.projectDir, INC, REP, RUNBOOK ? turnInfo : null);
+    if (INC.level >= 2 || RUNBOOK) {
+      const REQUIRED = { ...INC, requireLesson: INC.level >= 2 || RUNBOOK };
+      if (INC.level >= 2) recordIncident(ws, resolved.projectDir, INC, sidTs);
+      writeReflectPending(ws, resolved.projectDir, REQUIRED, sidTs, turn);
     }
     let reflectJob;
     try {
@@ -19652,6 +19701,8 @@ export {
   incidentLines,
   incidentOf,
   incidentRepeatOf,
+  successRunbookNeeded,
+  successRunbookLines,
   readIncidentLedger,
   recordIncident,
   recordUnfixed,

@@ -10248,13 +10248,14 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   )
   check(
     'FA 源码: 闸门先结算上一轮的待验卡，再判这一轮的事故',
-    meowSrc135.includes('const SETTLED = settleReflect(ws, resolved.projectDir, { session: sidTs, turn, writes: turnInfo.memoryWrites, writesOk: turnInfo.memoryWritesOk, writesFailed: turnInfo.memoryWriteFails, noNeed: reflectSaysNoNeed(turnInfo.replyText) });') &&
+    meowSrc135.includes('const SETTLED = settleReflect(ws, resolved.projectDir, { session: sidTs, turn, writes: turnInfo.memoryWrites, writesOk: turnInfo.memoryWritesOk, writesFailed: turnInfo.memoryWriteFails, lessonWritesOk: turnInfo.memoryLessonWritesOk, noNeed: reflectSaysNoNeed(turnInfo.replyText) });') &&
       meowSrc135.indexOf('const SETTLED = settleReflect(') < meowSrc135.indexOf('const REP = incidentRepeatOf(ws, resolved.projectDir, INC);'),
   )
   check(
     'FA 源码: 硬档既记账也留待验卡（没留卡就永远查不出「反思白做」）',
     meowSrc135.includes('recordIncident(ws, resolved.projectDir, INC, sidTs);') &&
-      meowSrc135.includes('writeReflectPending(ws, resolved.projectDir, INC, sidTs, turn);'),
+      meowSrc135.includes('const REQUIRED = { ...INC, requireLesson: INC.level >= 2 || RUNBOOK };') &&
+      meowSrc135.includes('writeReflectPending(ws, resolved.projectDir, REQUIRED, sidTs, turn);'),
   )
 
   const pkg135 = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))

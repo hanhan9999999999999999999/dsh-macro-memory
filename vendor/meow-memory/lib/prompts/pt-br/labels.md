@@ -92,6 +92,8 @@
 - reflect.incidentAsk: Decida primeiro: incidente real ou oscilação que se recuperou sozinha? Incidente real vira lesson (sintoma → causa raiz → correção → como perceber antes da próxima vez); oscilação entra numa entrada existente, sem virar ruído novo.
 - reflect.incidentRepeat: · Não é a primeira vez: {detail}. Uma oscilação isolada não explica isso — escreva uma lesson (sintoma → causa raiz → correção → como perceber antes da próxima vez) em vez de mais uma frase solta.
 - reflect.incidentNoFollowup: · Você já refletiu antes e não escreveu nada na memória depois ({count} vez(es) no registro) — aquela reflexão foi perdida; não pare em impressões desta vez.
+- reflect.incidentLessonGap: · A reflexão anterior só registrou resultados, sem uma lesson reutilizável ({count} vez(es) no registro). Pesquise lessons relacionadas primeiro e complete as condições e o procedimento verificado, em vez de deixar apenas um registro de projeto.
+- reflect.successHead: 【Fluxo de sucesso — obrigatório】Este turno teve {shells} comando(s) bem-sucedido(s) e {tools} ação(ões) de ferramenta bem-sucedida(s) fora da memória. Não pare num registro de projeto ou resultado; registre ou atualize uma lesson com o procedimento verificado: quando se aplica, pré-condições, passos e comandos em ordem, critério de sucesso de cada etapa, exceções e reversão. Pesquise antes; complemente uma entrada existente em vez de duplicar. Escrever apenas project/fact não basta, e "nenhuma memória necessária" não pode pular isto.
 - reflect.unknownTool: uma ferramenta
 - conflict.kindVersion: versão
 - conflict.kindDate: data

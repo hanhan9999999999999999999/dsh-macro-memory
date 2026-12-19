@@ -95,6 +95,8 @@
 - reflect.incidentAsk: Decide first: a real incident, or a blip that recovered on its own? A real incident gets a lesson (symptom → root cause → fix → the correct procedure next time → how to notice it earlier next time); a blip gets folded into an existing entry instead of becoming new noise.
 - reflect.incidentRepeat: · This is not the first time: {detail}. An isolated blip cannot explain it — write a lesson (symptom → root cause → fix → the correct procedure next time → how to notice it earlier next time) instead of one more one-liner.
 - reflect.incidentNoFollowup: · You reflected before and wrote nothing into memory afterwards ({count} time(s) in the ledger) — that reflection was wasted; don't stop at impressions this time.
+- reflect.incidentLessonGap: · Your previous reflection only recorded outcomes, not a reusable lesson ({count} time(s) in the ledger). Search for related lessons first, then fill in the conditions and verified procedure instead of leaving only a project log.
+- reflect.successHead: 【Successful workflow — required】This turn has {shells} successful command(s) and {tools} successful non-memory tool action(s). Do not stop at a project log or outcome; record or update a lesson with the verified procedure: when it applies, preconditions, ordered steps and commands, success criteria for each step, exceptions and rollback. Search first; extend an existing entry rather than duplicating it. Project/fact writes alone do not satisfy this, and "no memory needed" cannot skip it.
 - reflect.unknownTool: a tool
 - conflict.kindVersion: version
 - conflict.kindDate: date
