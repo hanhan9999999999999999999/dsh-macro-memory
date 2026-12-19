@@ -23,7 +23,7 @@
 | `lib` | 2 | 313.4 KB |
 | `lib/core` | 18 | 212.3 KB |
 | `lib/dense` | 1 | 5.6 KB |
-| `lib/macro` | 67 | 1425.5 KB |
+| `lib/macro` | 67 | 1425.6 KB |
 | `lib/mcp` | 2 | 13.7 KB |
 | `lib/rerank` | 4 | 49.7 KB |
 | `lib/ui` | 2 | 32.3 KB |
@@ -68,7 +68,7 @@
 | `lib/macro/cost.js` | 10.5 | `recordCall:60` `costScope:109` `readCost:141` `costReport:236` `withCost:241` |
 | `lib/macro/dreamledger.js` | 83.8 | `workspaceOfExec:21` `supersedeCommandOf:744` `hiddenToken:756` `readDreamPanel:1226` |
 | `lib/macro/evidence.js` | 4.3 | `evidenceOn:17` `degreesOf:25` `degreeFor:48` `fetchDegrees:71` |
-| `lib/macro/experience-inbox.js` | 10.2 | `INBOX_MAX_PENDING:7` `INBOX_MAX_ENTRIES:8` `INBOX_EXCERPT_MAX:9` `EXPERIENCE_KINDS:10` `classifyExperience:27` `experienceInboxPath:57` `readExperienceInbox:92` `offerExperience:99` `decideExperience:125` `createExperienceInbox:142` |
+| `lib/macro/experience-inbox.js` | 10.4 | `INBOX_MAX_PENDING:7` `INBOX_MAX_ENTRIES:8` `INBOX_EXCERPT_MAX:9` `EXPERIENCE_KINDS:10` `classifyExperience:27` `experienceInboxPath:58` `readExperienceInbox:93` `offerExperience:100` `decideExperience:126` `createExperienceInbox:143` |
 | `lib/macro/expiry.js` | 22.3 | `expiryOn:23` `parseExpiryHint:158` `inferExpiry:219` `expiryOf:241` `expiryClockOf:254` `expiryStateOf:271` `expiryDateOf:285` `expiryNote:296` `saveExpiry:323` `clearExpiry:341` `readExpiry:356` `readExpiries:403` `expiryNoteFor:438` `restoreExpirySnapshot:448` `expiryAfterWrite:475` |
 | `lib/macro/facade.js` | 4.2 | `createFacade:15` `wrapPlugin:127` |
 | `lib/macro/fakesites.js` | 4.9 | `EMPTY_DB_WAL_BYTES:15` `judgeEmptyDb:22` `judgeVersionDrift:45` `judgeConfigStale:65` `judgeMcpWorkspace:85` |
@@ -210,14 +210,14 @@
 | `docs/ARCHITECTURE.md` | 26.4 |
 | `docs/BENCH-ZH.md` | 19.8 |
 | `docs/BLUEPRINT.md` | 14.3 |
-| `docs/CHANGELOG.md` | 1339.2 |
+| `docs/CHANGELOG.md` | 1340.9 |
 | `docs/CLAIMS-MATRIX.md` | 8.1 |
 | `docs/CONTRIBUTING.md` | 7.1 |
 | `docs/DECISIONS.md` | 19.7 |
 | `docs/DEVELOPMENT.md` | 14.0 |
-| `docs/EVAL-CLAIMS.md` | 460.4 |
+| `docs/EVAL-CLAIMS.md` | 461.0 |
 | `docs/GLOSSARY.md` | 16.3 |
-| `docs/INTERNAL.md` | 2979.2 |
+| `docs/INTERNAL.md` | 2981.8 |
 | `docs/INTRO.md` | 9.7 |
 | `docs/LIFECYCLE.md` | 2.3 |
 | `docs/MAC.md` | 12.2 |

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
@@ -189,6 +190,27 @@ if (ready) {
   const positiveKept = [['不对，表名你记错了；应该是 memory_evidence。', 'correction'], ['不对，你记错了：之前说没通过是旧日志；现已复测通过，已经修好了。', 'correction'], ['已经修好了，独立复测全部通过。', 'verification'], ['回归测试全部通过，不过文档还没更新。', 'verification'], ['我决定了，以后都用本地 SQLite 保存项目记录。', 'decision']]
   const missedPositive = positiveKept.filter(([s, kind]) => inbox.classifyExperience(s)?.kind !== kind)
   ok('P563d 正对照：明确纠正、真实通过的结果与已拍板决定仍收；修复句中否定旧日志不掩盖纠正', missedPositive.length === 0, JSON.stringify({ missedPositive }))
+  const longPrefix = '我决定以后采用这套发布流程。' + '稳定的流程步骤'.repeat(60)
+  const wsClip = ws('clip')
+  const firstClip = inbox.offerExperience({ workspace: wsClip, text: `${longPrefix}最后确认用蓝色封面。`, kind: 'decision' })
+  const secondClip = inbox.offerExperience({ workspace: wsClip, text: `${longPrefix}最后确认用绿色封面。`, kind: 'decision' })
+  const clipEntries = entries(wsClip)
+  const clipRaw = readFileSync(inboxPath(wsClip), 'utf8')
+  ok('P662a 截断后摘录相同的两条候选按同一指纹去重，差异尾部不入台账也不占第二个额度', firstClip.added === true && secondClip.added === false && secondClip.reason === 'duplicate' && secondClip.entry?.id === firstClip.entry?.id && clipEntries.length === 1 && clipEntries[0].text.length <= maxChars && !clipRaw.includes('蓝色封面') && !clipRaw.includes('绿色封面'), JSON.stringify({ first: firstClip.added, second: { added: secondClip.added, reason: secondClip.reason }, count: clipEntries.length, len: clipEntries[0]?.text?.length }))
+  const wsInside = ws('inside-clip')
+  const insideA = inbox.offerExperience({ workspace: wsInside, text: '我决定以后统一用这套发布流程。' + '甲'.repeat(218) + '甲方案。', kind: 'decision' })
+  const insideB = inbox.offerExperience({ workspace: wsInside, text: '我决定以后统一用这套发布流程。' + '甲'.repeat(218) + '乙方案。', kind: 'decision' })
+  const insideEntries = entries(wsInside)
+  ok('P662b 正对照：截断窗口内仍有差异的两段决定保持不同指纹，均能入队', insideA.added === true && insideB.added === true && insideEntries.length === 2 && insideEntries[0].text !== insideEntries[1].text, JSON.stringify({ a: insideA.added, b: insideB.added, count: insideEntries.length }))
+  const wsLegacy = ws('legacy-fingerprint')
+  const legacyFull = `${longPrefix}从前确认用金色封面。`
+  const legacyText = Array.from(legacyFull).slice(0, maxChars).join('')
+  const legacyFingerprint = createHash('sha256').update(legacyFull.normalize('NFKC').toLocaleLowerCase('en-US').replace(/[\p{P}\p{S}\s]/gu, '')).digest('hex')
+  const legacyPath = inboxPath(wsLegacy)
+  mkdirSync(join(legacyPath, '..'), { recursive: true })
+  writeFileSync(legacyPath, JSON.stringify({ version: 1, entries: [{ id: 'legacy-clip-entry', kind: 'decision', text: legacyText, fingerprint: legacyFingerprint, status: 'pending', origin: 'user', eventId: 'old-event', receivedAt: 1 }] }))
+  const matchingLegacy = inbox.offerExperience({ workspace: wsLegacy, text: `${longPrefix}以后确认用银色封面。`, kind: 'decision' })
+  ok('P662c 旧版按全文算的存量指纹仍能认出相同摘录，不因升级重复入队', matchingLegacy.added === false && matchingLegacy.reason === 'duplicate' && matchingLegacy.entry?.id === 'legacy-clip-entry' && entries(wsLegacy).length === 1, JSON.stringify({ added: matchingLegacy.added, reason: matchingLegacy.reason, count: entries(wsLegacy).length }))
 }
 for (const dir of [home, scratch]) { try { rmSync(dir, { recursive: true, force: true }) } catch {} }
 console.log(`\n${pass} passed, ${fail} failed`)

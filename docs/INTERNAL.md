@@ -1,3 +1,10 @@
+## 发版后维护（2026-12-20，未发版） · P662 经验收件箱摘录指纹与存量兼容（内部台账）
+
+- 起点 clean HEAD d63fd35a，发布版本 0.78.0；改前备份 D:\备份\20261220-061424-p662-inbox-fingerprint\originals-head.zip（25,197,769 B），.analysis/p662-backup-path.txt 记录同路径。生产改动仅 lib/macro/experience-inbox.js。
+- 缺陷与证据：sanitize 先 normalizeRaw、脱敏并压空白，旧代码返回 text=clip(masked,240)，fingerprint=fingerprintOf(masked)。.analysis/p662-repro.mjs 隔离真实模块提交两条前缀超过 240 字、仅末尾颜色不同的决定：旧实现两条 added=true，落盘 entries=2、pending=2，两条 text 完全相等且长度 240，但 fingerprint 不同；尾部颜色词均未写入文件。问题在于去重身份与实际留存摘录不一致，会让同一可见候选占用多个待审名额，不是已证明的越权或尾部外泄。
+- 最小修法：const excerpt=clip(masked, INBOX_EXCERPT_MAX)，保存 text 与该摘录的 fingerprintOf 结果；offerExperience 查重先比保存指纹，不匹配时再检查存量条目可读的 text，对其 normalizeRaw 后重算指纹。后者只用于识别旧版全文指纹，不重写存量记录，也不改变指纹算法、脱敏或上限。生产净变化 +3/-2 行。
+- 红绿与相邻：tools/probe-experience-inbox.mjs 在既有分类段之后新增 P662a–c，共 30→33 条。a 共享长前缀但末尾蓝/绿不同的两条候选，第二条 duplicate、返回首条 ID、仅一条、摘录不超上限且原始文件不含两色尾部；b 在截断窗口内仍有甲/乙差异的正对照，两条不同且均入队；c 构造旧版全文 SHA-256 指纹的存量条目，再提交另一尾部的同摘录候选，应 duplicate 且账本仍一条。旧实现 .analysis/p662-red.log exit1，31 通过/2 失败，仅 a/c 失败；修后 .analysis/p662-green1.log、p662-green2.log 均 33 passed/0 failed、exit0，实测 7835/8193 ms，基线取 8193。相邻 tools/probe-p3-sec.mjs .analysis/p662-p3-sec.log 33 PASS/0 FAIL、exit0；其既有碰撞工作区收件箱隔离用例也通过。未跑全量。
+- 基线与文档：tools/baselines.json 只改 probe-experience-inbox counts30→33、ms6337→8193，budgetMs30000 不变；227 支 counts 合计 10238（含根验自身2039）、ms合计1204780，对外含根自证10239。README 中英、docs README/GLOSSARY/ONBOARDING、EVAL-CLAIMS 当前行、CHANGELOG/INTERNAL、reports/FIX 与 check-all 描述同步，保留历史读数；骨架随后重生。未 push、发版、同步实装、重启或写正式库；还原按备份恢复生产、探针、基线、文档并重生骨架。
 ## 发版后维护（2026-12-20，未发版） · P661 邻域错边账双端可见性收口（内部台账）
 
 - 起点 clean HEAD 5ff429e5，发布版本 0.78.0；改前备份 D:\备份\20261220-060328-p661-suspect-source-visibility\originals-head.zip（25,194,625 B），.analysis/p661-backup-path.txt 记录同路径。生产改动仅 lib/macro/neighbor.js。
