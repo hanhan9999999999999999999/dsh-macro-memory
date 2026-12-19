@@ -1,3 +1,12 @@
+## 发版后维护（2026-12-19，未发版） · P595 版本另存的新条接收显式状态
+
+- 起点 `dbab2b17`（P594 已本地提交），改前归档 `D:\备份\20261219-164422-p595-version-split-status\originals-head\files.zip`。版本仍 0.76.0，未推送、发版、同步实装或重启 DSH。
+- 病与实据：版本号改变时 vendor 的 `versionSplitUpdate` 会另存新条，但插入字段没有 status，新行默认 active；宏层又按旧条比较，省略与新条默认值无关的显式 status。真实引擎临时库中正文、重要性 4 和关键词已到新条，明确的 stale、archived 却丢失，回执与实际落库不符。
+- 改法：`vendor/meow-memory/lib/index.js` 的 `versionSplitUpdate` 插入新行时使用 `patch.status !== void 0 ? patch.status : "active"`，不继承旧状态。`lib/macro/defs/update.js` 将写入前比较命名 `sameStatusBefore`，在正文是真实变化的提交中，最终 `sameStatus` 不因旧条同值而省略显式状态；同文只改元数据的既有分支仍按原规则省掉重复状态。未改 schema、工具面、依赖、客户端或历史数据。
+- 判据：`tools/probe-update-revision.mjs` 由 55 扩到 64 条，P595a–i 覆盖真实另存、显式 stale、同调重要性与关键词、旧行整行不变、旧条也 stale 时仍显式写、不传状态默认 active、旧 stale 恢复 active、显式 archived、局部 patch 改版本号。旧实现 `.analysis/p595-red.log` **60 passed / 4 failed**；最终 `.analysis/p595-timed.log` **64/64、34211 ms**。
+- 相邻验证：合并探针 ALL PASS、更新守卫 16 条、私有更新 26 条，日志为 `.analysis/p595-*.log`，均退出 0；只跑局部回归，未运行全量。
+- 读数：`tools/baselines.json` 的 update-revision counts 55→64、ms 30663→34211，70000 ms 预算仍不少于实测两倍；基线合计 counts 9797→**9806**、ms 1112144→**1115692**，含根验证自身 1 条对外 **9807**，suite 仍 222。vendor 清单重生，聚合统计与台账同步，旧数仅保留在历史记录。恢复归档源码及旧清单即可回退，无数据库迁移。
+
 ## 发版后维护（2026-12-19，未发版） · P594 归一化后同值的元数据不空写
 
 - 起点 `4f8c4e48`（P593 已本地提交），改前归档 `D:\备份\20261219-163311-p594-noop-metadata\originals-head\files.zip`。版本仍 0.76.0，未推送、发版、同步实装、写正式记忆库或重启 DSH。

@@ -11252,6 +11252,8 @@ function versionSplitUpdate(db, found, patch, sessionId) {
     subcategory: found.row.subcategory,
     goal: patch.goal !== void 0 ? patch.goal : found.row.goal,
     importance: patch.importance !== void 0 ? patch.importance : found.row.importance,
+    // [0.77.0 · P595] 另存的是新版本行，显式状态要落在新行；未指定时保持默认 active，不继承旧条。
+    status: patch.status !== void 0 ? patch.status : "active",
     corrected: found.row.corrected,
     keywords: patch.keywords !== void 0 ? patch.keywords : found.row.keywords,
     source_session: sessionId

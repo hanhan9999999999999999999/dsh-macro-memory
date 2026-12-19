@@ -331,6 +331,60 @@ try {
   const p594NReply = await call('memory_update', { id: p594NId, goal: ' 上线验收 ' })
   const p594NAfter = p594NTopic()
   check(p594NAfter?.goal === '上线验收' && p594NAfter?.updated_at !== p594NBefore?.updated_at && p594NReply.includes('goal') && !p594NReply.includes('这次没改'), 'P594n topic 目标句确实变了：去空白后照常写入、更新时间并回执 goal', JSON.stringify({ reply: p594NReply.slice(0, 260), before: p594NBefore, after: p594NAfter }))
+  // P595：版本号不同会另存新条；调用方明确给的状态必须写到真正的新条上，不能被另存分支丢掉。
+  const p595Row = (id) => {
+    const row = readAll('SELECT id, content, status, importance, keywords, project, updated_at FROM fact WHERE id = ?', id)[0]
+    return row ? { ...row, keywords: JSON.parse(row.keywords) } : undefined
+  }
+  const p595Split = async (project, oldText, newText, status, initialStatus = status ?? 'stale') => {
+    const oldId = idOf(await remember(oldText, project, ['旧版词', '状态']))
+    const before = p595Row(oldId)
+    if (initialStatus !== 'active') await call('memory_update', { id: oldId, status: initialStatus })
+    const ready = p595Row(oldId)
+    const reply = await call('memory_update', { id: oldId, content: newText, ...(status === undefined ? {} : { status }) })
+    const rows = readAll('SELECT id, content, status, importance, keywords, project, updated_at FROM fact WHERE project = ?', project).map((row) => ({ ...row, keywords: JSON.parse(row.keywords) }))
+    return { oldId, before, ready, reply, newRow: rows.find((row) => row.id !== oldId), rows }
+  }
+
+  const p595Old = '版本 0.1.0 的发布检查：旧版逐项核对。'
+  const p595New = '版本 0.2.0 的发布检查：新版逐项核对。'
+  const p595Seed = await remember(p595Old, 'p595-explicit-stale', ['旧版词', '状态'])
+  const p595OldId = idOf(p595Seed)
+  await tick()
+  const p595Before = p595Row(p595OldId)
+  const p595Reply = await call('memory_update', { id: p595OldId, content: p595New, status: 'stale', importance: 4, keywords: ['新版词', '状态'] })
+  const p595RowsAfter = readAll('SELECT id, content, status, importance, keywords, project, updated_at FROM fact WHERE project = ?', 'p595-explicit-stale').map((row) => ({ ...row, keywords: JSON.parse(row.keywords) }))
+  const p595NewRow = p595RowsAfter.find((row) => row.id !== p595OldId)
+  check(p595Before?.status === 'active' && p595Before?.content === p595Old && p595NewRow?.content === p595New && p595NewRow?.id !== p595OldId && p595Reply.includes('版本并存'), 'P595a 夹具与正对照：版本号改变确实另存新条，新正文落在新条', JSON.stringify({ reply: p595Reply.slice(0, 240), rows: p595RowsAfter }).slice(0, 600))
+  check(p595NewRow?.status === 'stale', 'P595b 版本另存时调用方明确要求 stale：真正新建的新条必须是 stale', JSON.stringify({ requested: 'stale', got: p595NewRow?.status, reply: p595Reply.slice(0, 240) }))
+  check(p595NewRow?.importance === 4 && JSON.stringify(p595NewRow?.keywords) === JSON.stringify(['新版词', '状态']), 'P595c 版本另存同调的重要性与关键词也要写入新条，不能只更新正文', JSON.stringify({ importance: p595NewRow?.importance, keywords: p595NewRow?.keywords }))
+  check(JSON.stringify(p595Row(p595OldId)) === JSON.stringify(p595Before), 'P595d 版本另存不动旧条：正文、状态、重要性、关键词和更新时间全部保持原样', JSON.stringify({ before: p595Before, after: p595Row(p595OldId) }))
+
+  const p595Same = await p595Split('p595-explicit-same-stale', '版本 0.1.0 的收尾清单：旧版待复核。', '版本 0.2.0 的收尾清单：新版待复核。', 'stale')
+  check(p595Same.ready?.status === 'stale' && p595Same.newRow?.status === 'stale', 'P595e 旧条已经 stale、调用方又明确给 stale：新建的新版本仍须是 stale，不能因与旧条同值就被省略成默认 active', JSON.stringify({ ready: p595Same.ready?.status, got: p595Same.newRow?.status, reply: p595Same.reply.slice(0, 220) }))
+
+  const p595Default = await p595Split('p595-default-active', '版本 0.1.0 的归档清单：旧版不活跃。', '版本 0.2.0 的归档清单：新版继续处理。')
+  check(p595Default.newRow?.status === 'active' && p595Default.newRow?.importance === 2, 'P595f 未给 status 的版本另存保持原有默认 active，不擅自继承旧条的 stale', JSON.stringify({ oldBefore: p595Default.before?.status, ready: p595Default.ready?.status, got: p595Default.newRow?.status }))
+
+  const p595Active = await p595Split('p595-explicit-active', '版本 0.1.0 的发布单：旧版已结束。', '版本 0.2.0 的发布单：新版开始交付。', 'active', 'stale')
+  check(p595Active.ready?.status === 'stale' && p595Active.newRow?.status === 'active', 'P595g 旧条 stale、调用方明确恢复 active：新的版本行要写 active，旧条仍是 stale', JSON.stringify({ ready: p595Active.ready?.status, got: p595Active.newRow?.status }))
+
+  const p595ArchiveId = idOf(await remember('版本 0.1.0 的废止方案：旧文保留备查。', 'p595-explicit-archived', ['废止', '版本']))
+  await tick()
+  const p595ArchiveReply = await call('memory_update', { id: p595ArchiveId, content: '版本 0.2.0 的废止方案：新文替代并归档。', status: 'archived' })
+  const p595ArchiveRows = readAll('SELECT id, status, content FROM fact WHERE project = ?', 'p595-explicit-archived')
+  const p595ArchiveNew = p595ArchiveRows.find((row) => row.id !== p595ArchiveId)
+  check(p595ArchiveNew?.status === 'archived' && p595ArchiveRows.find((row) => row.id === p595ArchiveId)?.status === 'active', 'P595h status=archived 与版本另存同调时也要写进新条，旧条保持原状态', JSON.stringify({ rows: p595ArchiveRows, reply: p595ArchiveReply.slice(0, 180) }))
+
+  const p595PatchOld = '版本 0.1.0 的巡检要点：先核对旧表。'
+  const p595PatchId = idOf(await remember(p595PatchOld, 'p595-patch-same-stale', ['巡检', '版本']))
+  await call('memory_update', { id: p595PatchId, status: 'stale' })
+  await tick()
+  const p595PatchBefore = p595Row(p595PatchId)
+  const p595PatchReply = await call('memory_update', { id: p595PatchId, patch: [{ find: '版本 0.1.0', replace: '版本 0.2.0' }], status: 'stale' })
+  const p595PatchRows = readAll('SELECT id, status, content FROM fact WHERE project = ?', 'p595-patch-same-stale')
+  const p595PatchNew = p595PatchRows.find((row) => row.id !== p595PatchId)
+  check(p595PatchBefore?.status === 'stale' && p595PatchNew?.content === '版本 0.2.0 的巡检要点：先核对旧表。' && p595PatchNew?.status === 'stale' && p595Row(p595PatchId)?.content === p595PatchOld, 'P595i 局部 patch 改版本号也会另存：显式 stale 要落到新条，旧条状态与正文都不动', JSON.stringify({ rows: p595PatchRows, reply: p595PatchReply.slice(0, 220) }))
 } finally {
   if (eng) await eng.close()
   if (priorDshHome === undefined) delete process.env.DSH_HOME
