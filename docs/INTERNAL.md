@@ -1,3 +1,11 @@
+## 发版后维护（2026-12-20，未发版） · P641 历史读取不附当前槽位（内部台账）
+
+- 起点 clean HEAD 422b2430，发布版本仍 0.78.0。改生产源码前备份 D:\备份\20261220-030357-p641-asof-slots\originals-head.zip（25,113,991 B，git archive HEAD），路径记在 .analysis/p641-backup-path.txt；只在临时库复现，未写正式库。
+- 缺陷：lib/macro/defs/read.js 在 memory_read 的 as_of 回溯读中仍调用 slotsNote。vendor 正确返回旧正文，但 memory_slots 只保留当前正文切出的四格；回执把当前主体小李、事件换 pnpm、结论「锁文件总是冲突」贴在旧版小王与 yarn 的正文下面。旧实现 .analysis/p641-red.log 为 97 通过 / 1 失败，P641a 当前版正对照与 P641b 旧正文均通过，只有 P641c 暴露错配。这是历史版本说明的归因错误，不扩大为正文串库或权限泄漏。
+- 最小修法：按已验证的 as_of 字符串口径设 historical；只在显式历史回溯时省略槽位附注。当前版仍展示当前槽位，旧正文、版本链、来源/证据提醒、到期提醒、祖先/邻居与槽位表本身不改；不重写历史数据，不新增迁移。
+- 判据与相邻：tools/probe-update-revision.mjs 在 P611l 后新增 P641a/b/c，95→98，a 当前正文和当前槽位吻合，b 回溯正文是旧版而不是新版，c 旧回执不含「槽位：」或新版主体、结论。修后 .analysis/p641-green1.log 与 p641-green2.log 均 ALL PASS 98/98、exit0，实测 34543ms / 33872ms，基线记 33872ms。局部相邻：probe-slots 40/40、probe-asof-scope 13/13、probe-read-history 10/10、probe-chain-asof 全过，均 exit0；未跑全量。
+- 口径与还原：tools/baselines.json 只更新 probe-update-revision counts 95→98、ms 36413→33872，budgetMs 100000 不动；223 支 counts 合计 10086、ms 合计 1157195，对外含根验证自身一条 10087。README 中英、docs README/GLOSSARY/ONBOARDING/EVAL-CLAIMS 当前口径同更，CHANGELOG/INTERNAL/FIX 与 check-all 描述同步，骨架重生；历史读数保留。需还原时按备份恢复本次源码、探针、基线、文档并重生骨架；未推送、未发版、未同步实装或重启 DSH。
+
 ## 发版后维护（2026-12-20，未发版） · P640 注入账的面板聚合按可见记录收口
 - 起点 clean HEAD a5e4a289，发布版本仍 0.78.0。修改前备份 D:\备份\20261220-025219-p640-inject-panel-hidden\originals-head\files.zip（25,108,959 B，git archive HEAD），路径见 .analysis/p640-backup-path.txt。只操作隔离临时库；未动正式库、运行中 DSH 或实装树。
 - 缺陷：lib/macro/injectledger.js 的 readInjectPanel 仅末尾把正文 id 打码，此前 stats 全由隐藏条目也参与的 events 得出。别人 private 的条次、字数、落选原因、邻域及整轮原始长度进入当前执行者读数；原 maskedHiddenIds 并非完整范围边界。没有把聚合统计偏差表述成记忆正文泄漏。

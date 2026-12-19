@@ -280,6 +280,7 @@ const STEPS = [
   ['tools/probe-audit-hidden.mjs', '待补队列里别人 private 的那一对，id 不许出现在别人的审计里；P617 密钥扫描的额度、未扫数与热点也只按调用者可见行统计；P629 整理归属读账本时不选中含他人私密 id 的旧账，仍有可见来源时取过滤后最早一条'],
   ['tools/probe-nebula-hidden.mjs', '星图命中被 private 滤掉时，正文要说清有几条没给你看，不许说成图里没有'],
   ['tools/probe-inject-hidden.mjs', '注入账本里别人 private 的 id8 要遮掉并说明，自己那条照旧列出；P640 带隐藏范围的聚合也只计可按条确认可见的记录，不推算隐藏、整轮或旧账'],
+  ['tools/probe-update-revision.mjs', '改后正文与版本留底：P641 回溯读只展示旧正文，不附由当前正文切出的槽位；当前读仍展示当前槽位'],
   ['tools/probe-asof-scope.mjs', 'as_of 的适用面（2026-12-13 P98）：只有 memory_search / memory_read 认 as_of；memory_remember / update / project / link / admin / audit 收到它时必须在回执里明说「不生效」，不许装作照办了'],
   ['tools/probe-chain-asof.mjs', '取代链的时间口径（2026-12-13 P85）：memory_read 带 as_of 回溯到取代发生之前，链行不许说「已被人接手」；到取代之后必须回来——链是按那一刻的库算，不是按现在'],
   ['tools/probe-chain-hidden.mjs', '取代链的可见性（2026-12-13 P18）：接手者藏在别人的 private 里时，链要说「不在你能看到的范围」，不许说成「被删了或搬走了」——两种原因给出的建议相反，混成一句就是假话'],

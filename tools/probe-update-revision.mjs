@@ -555,6 +555,20 @@ try {
   const p611Evidence = readEvidence({ workspace: ws, dir: '.dsh-meow', id: p611Id })
   check(idOf(p611EvidenceReply) === p611Id && p611Evidence.row?.grade === 'verified' && p611Evidence.row?.ref === 'P611 同正文独立复核 A-1' && !p611EvidenceReply.includes('槽位：'), 'P611k 同正文合并不妨碍显式证据独立落账，仍不触发槽位重算', JSON.stringify({ reply: p611EvidenceReply.slice(-340), evidence: p611Evidence }))
   check(JSON.stringify(p611Slot(p611Id)) === JSON.stringify(p611EvidenceSlotBefore) && JSON.stringify(p611Anchor(p611Id)) === JSON.stringify(p611EvidenceAnchorBefore), 'P611l 显式证据更新独立于正文改写，不刷新槽位或正文指纹时间', JSON.stringify({ slotBefore: p611EvidenceSlotBefore, slotAfter: p611Slot(p611Id), anchorBefore: p611EvidenceAnchorBefore, anchorAfter: p611Anchor(p611Id) }))
+
+  const p641Old = '小王 昨天 把旧构建脚本从 npm 换成了 yarn，因为旧缓存总是冲突'
+  const p641New = '小李 今天 把发布脚本从 npm 换成了 pnpm，因为锁文件总是冲突'
+  const p641Seed = await remember(p641Old, 'p641-asof-slots', ['历史读取', '槽位', '版本'])
+  const p641Id = idOf(p641Seed)
+  await tick()
+  const p641Cut = Date.now()
+  await tick()
+  const p641Update = await call('memory_update', { id: p641Id, content: p641New })
+  const p641Current = await call('memory_read', { id: p641Id, neighbors: 0, budget: 2000 })
+  const p641Past = await call('memory_read', { id: p641Id, neighbors: 0, budget: 2000, as_of: new Date(p641Cut).toISOString() })
+  check(idOf(p641Seed) !== '' && stored(p641Id) === p641New && p641Current.includes(p641New) && p641Current.includes('槽位：主体 小李') && p641Current.includes('结论 锁文件总是冲突'), 'P641a 正对照：当前版正文与当前槽位一致', JSON.stringify({ current: p641Current.slice(0, 800) }))
+  check(p641Past.includes(p641Old) && !p641Past.includes(p641New), 'P641b 回溯读确实返回旧正文而不是当前版', JSON.stringify({ past: p641Past.slice(0, 800), update: p641Update.slice(0, 120) }))
+  check(p641Past.includes(p641Old) && !/槽位：|主体 小李|结论 锁文件总是冲突/.test(p641Past), 'P641c 回溯读不把当前正文切出的槽位贴在旧正文下', JSON.stringify({ past: p641Past.slice(-600) }))
 } finally {
   if (eng) await eng.close()
   if (priorDshHome === undefined) delete process.env.DSH_HOME
