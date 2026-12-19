@@ -8,6 +8,7 @@
  */
 import { at } from './_root.mjs'
 import { registerHooks } from 'node:module'
+import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -734,6 +735,62 @@ check('F3 过期条仍在榜上', demoted.rows.length === 2 && demoted.rows[1]?.
     cleared501,
   )
   try { rmSync(ws501, { recursive: true, force: true }) } catch {}
+}
+
+{
+  const tzChild = [
+    `import * as expiry from ${JSON.stringify(pathToFileURL(at('lib', 'macro', 'expiry.js')).href)}`,
+    'const end = (y, m, d) => new Date(y, m, d, 23, 59, 59, 999).getTime()',
+    'const pad = (n, w = 2) => String(n).padStart(w, \'0\')',
+    'const fmt = (t) => { const d = new Date(t); return d.getFullYear() + \'-\' + pad(d.getMonth() + 1) + \'-\' + pad(d.getDate()) + \' \' + pad(d.getHours()) + \':\' + pad(d.getMinutes()) + \':\' + pad(d.getSeconds()) + \'.\' + pad(d.getMilliseconds(), 3) }',
+    'const fall = new Date(2026, 10, 1, 12, 0, 0).getTime()',
+    'const spring = new Date(2026, 2, 8, 12, 0, 0).getTime()',
+    'const rows = []',
+    'const add = (when, group, hint, want, inferred = false) => {',
+    '  const actual = inferred ? expiry.inferExpiry(hint, when === \'fall\' ? fall : spring) : expiry.parseExpiryHint(hint, when === \'fall\' ? fall : spring)',
+    '  rows.push({ when, group, hint, want: fmt(want), actual: fmt(actual), ok: actual === want })',
+    '}',
+    'add(\'fall\', \'day\', \'明天\', end(2026, 10, 2))',
+    'add(\'fall\', \'day\', \'tomorrow\', end(2026, 10, 2))',
+    'add(\'fall\', \'day\', \'in 1 day\', end(2026, 10, 2))',
+    'add(\'fall\', \'moreDays\', \'后天\', end(2026, 10, 3))',
+    'add(\'fall\', \'moreDays\', \'大后天\', end(2026, 10, 4))',
+    'add(\'fall\', \'moreDays\', \'2天后\', end(2026, 10, 3))',
+    'add(\'fall\', \'moreDays\', \'in 2 days\', end(2026, 10, 3))',
+    'add(\'fall\', \'weeks\', \'1周后\', end(2026, 10, 8))',
+    'add(\'fall\', \'weeks\', \'7天后\', end(2026, 10, 8))',
+    'add(\'fall\', \'weeks\', \'in 1 week\', end(2026, 10, 8))',
+    'add(\'fall\', \'monday\', \'下周一\', end(2026, 10, 2))',
+    'add(\'fall\', \'monday\', \'next monday\', end(2026, 10, 2))',
+    'add(\'fall\', \'sunday\', \'下周日\', end(2026, 10, 8))',
+    'add(\'fall\', \'sunday\', \'next sunday\', end(2026, 10, 8))',
+    'add(\'fall\', \'infer\', \'明天要上线。\', end(2026, 10, 2), true)',
+    'add(\'fall\', \'infer\', \'下周一要交报告。\', end(2026, 10, 2), true)',
+    'add(\'spring\', \'control\', \'明天\', end(2026, 2, 9))',
+    'add(\'spring\', \'control\', \'1周后\', end(2026, 2, 15))',
+    'add(\'spring\', \'control\', \'下周一\', end(2026, 2, 9))',
+    'add(\'spring\', \'control\', \'下周日\', end(2026, 2, 15))',
+    'process.stdout.write(JSON.stringify(rows))',
+  ].join('\n')
+  const tzRun = spawnSync(process.execPath, ['--input-type=module', '-e', tzChild], {
+    env: { ...process.env, TZ: 'America/New_York' }, encoding: 'utf8',
+  })
+  let tzRows = []
+  let tzBroken = tzRun.status !== 0
+  try { tzRows = JSON.parse(tzRun.stdout) } catch { tzBroken = true }
+  const tzCheck = (label, when, group, count) => {
+    const rows = tzRows.filter((row) => row.when === when && row.group === group)
+    const ok = !tzBroken && rows.length === count && rows.every((row) => row.ok)
+    const detail = tzBroken ? `child status ${tzRun.status}: ${tzRun.stderr || tzRun.stdout}` : rows.map((row) => `${row.hint} => ${row.actual}（应为 ${row.want}）`).join('；')
+    check(label, ok, detail)
+  }
+  tzCheck('P651a 回拨日：美国纽约 2026-11-01 的明天/tomorrow 仍落到 11-02 日末', 'fall', 'day', 3)
+  tzCheck('P651b 回拨日：后天/大后天/N 天后按日历推进，不提前一天', 'fall', 'moreDays', 4)
+  tzCheck('P651c 回拨日：一周后的整天，不落到六号晚上', 'fall', 'weeks', 3)
+  tzCheck('P651d 回拨日：下周一仍是下一周的周一，不被减成当天', 'fall', 'monday', 2)
+  tzCheck('P651e 回拨日：下周日仍是下一周的周日，不退回周六', 'fall', 'sunday', 2)
+  tzCheck('P651f 回拨日：正文里的明天要上线、下周一要交报告也得到正确日历日', 'fall', 'infer', 2)
+  tzCheck('P651g 春跳正向对照：纽约 2026-03-08 的明天与下周日期保持正确', 'spring', 'control', 4)
 }
 
 console.log('---')
