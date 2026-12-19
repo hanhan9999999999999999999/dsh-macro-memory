@@ -205,7 +205,8 @@ export function* scanSteps(store) {
     for (const { level, table } of tableMap(db, config)) {
       const cols = tableCols(db, table)
       if (cols.length === 0) continue
-      const map = guessColumns(cols, config.columns || {})
+      // [local-patch 2026-12-20 P663] 单表映射接入公开的 levelField；显式 columns.level 优先。
+      const map = guessColumns(cols, { ...(config.columns || {}), level: config.columns?.level || config.levelField || undefined })
       if (!map.content && !map.title) continue
       const where = safeWhere(config.where)
       let rows

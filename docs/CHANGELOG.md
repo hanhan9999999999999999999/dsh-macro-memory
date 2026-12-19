@@ -1,3 +1,10 @@
+## 发版后维护（2026-12-20，未发版） · P663 星图 SQLite 适配器尊重自定义层名列
+
+- 起点与边界：clean HEAD 1d82c3ee，版本仍 0.78.0；改生产前备份 D:\备份\20261220-062128-p663-sqlite-level-field\originals-head.zip（25,200,608 B，git archive HEAD），路径记在 .analysis/p663-backup-path.txt。只在临时 SQLite 库复现，不改正式库或运行中的 DSH。
+- 缺陷：适配器公开配置了单表 levelField，但扫描时只把 config.columns 交给猜列，自动命中的 kind/level 会覆盖用户指定列。自定义 mem_kind=lesson/project 被标成 note/fact，错误进入层名、节点 id 与派生统计；数据仍可读取，不是已证明的内容泄漏。
+- 最小修法：向猜列传入 levelField，并保持显式 columns.level 优先；层名仍按现有逻辑去掉首尾空白并小写，空值回落 defaultLevel。自动识别、多表按表映射、其余字段、WHERE 与只读连接不变。
+- 判据与相邻：新增 probe-nebula-adapter-sqlite 8 条：自定义列读写、与通用 kind 并存、columns.level 优先、缺省自动识别、空值与 defaultLevel、常规字段、多表映射、旧 columns.level 写法。旧实现 5 过/3 败 exit1，修后两次 8/8 exit0（第二次 1750 ms）；定向 runner 1/1、8 条与基线一致；nebula 167/167、blueprint 68、path 18/18、ledger 24、diagnostics 11、工具账本 268 个归类与冒烟 14/14 全过。仅局部及根验，未跑全量。
+- 口径与还原：tools/baselines.json 新增该支 counts8/ms1750/budgetMs30000；228 支 counts 合计 10246（含根验证自身 2039）、ms 合计 1206530，对外含根自证 10247。vendor 清单重算后 nebula 67 文件 1,573,689 B，sha256 f452e6ceb187266a60e4960d3b1a13c45622ecbeea86fda10b2335940ad3a298。按备份还原源码、探针、基线与清单，文档还原并重生骨架；未推送、未发版、未同步实装、未重启 DSH、未写正式库。
 ## 发版后维护（2026-12-20，未发版） · P662 经验收件箱按保存摘录计算指纹
 
 - 起点与边界：clean HEAD d63fd35a，版本仍 0.78.0；改生产前备份 D:\备份\20261220-061424-p662-inbox-fingerprint\originals-head.zip（25,197,769 B，git archive HEAD），路径记在 .analysis/p662-backup-path.txt。只在隔离临时工作区复现，不改正式库或运行中的 DSH。

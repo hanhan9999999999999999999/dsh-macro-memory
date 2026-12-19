@@ -229,7 +229,8 @@
     "tools/probe-zh-sem.mjs": 6,
     "tools/smoke-blueprint.mjs": 33,
     "verify.mjs": 2039,
-    "tools/probe-injection-config.mjs": 15
+    "tools/probe-injection-config.mjs": 15,
+    "tools/probe-nebula-adapter-sqlite.mjs": 8
   },
   "ms": {
     "tools/check-client-bundle.mjs": 81,
@@ -458,7 +459,8 @@
     "tools/probe-zh-sem.mjs": 137,
     "tools/smoke-blueprint.mjs": 4768,
     "verify.mjs": 10372,
-    "tools/probe-injection-config.mjs": 7897
+    "tools/probe-injection-config.mjs": 7897,
+    "tools/probe-nebula-adapter-sqlite.mjs": 1750
   },
   "budgetMs": {
     "tools/check-client-bundle.mjs": 30000,
@@ -687,6 +689,7 @@
     "tools/probe-zh-sem.mjs": 30000,
     "tools/smoke-blueprint.mjs": 30000,
     "verify.mjs": 30000,
-    "tools/probe-injection-config.mjs": 30000
+    "tools/probe-injection-config.mjs": 30000,
+    "tools/probe-nebula-adapter-sqlite.mjs": 30000
   }
 }
