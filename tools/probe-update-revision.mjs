@@ -8,6 +8,8 @@ import { root } from './_root.mjs'
 const { createMacroEngine } = await import(pathToFileURL(join(root, 'lib', 'core', 'engine.js')).href)
 const { listRevisions, revisionCount, revisionRecord } = await import(pathToFileURL(join(root, 'lib', 'macro', 'revisions.js')).href)
 const { slotsOf } = await import(pathToFileURL(join(root, 'lib', 'macro', 'slots.js')).href)
+const { importJsonl } = await import(pathToFileURL(join(root, 'lib', 'macro', 'portability.js')).href)
+const { readExpiry } = await import(pathToFileURL(join(root, 'lib', 'macro', 'expiry.js')).href)
 
 let pass = 0
 const fails = []
@@ -425,6 +427,42 @@ try {
   const p597InlineRow = readAll('SELECT id, content, status FROM fact WHERE id = ?', p597InlineId)[0]
   const p597InlineHit = secretLedger().findLast((entry) => entry.kinds?.includes('openai'))
   check(p597InlineRow?.content === p597InlineText && p597InlineReply.includes('入库检测') && p597InlineHit?.id === p597InlineId, 'P597c 短前缀就地更新成功时，账本仍记实际落库的完整 id，短前缀只用于查找', JSON.stringify({ asked: p597InlineShort, persisted: p597InlineId, ledger: p597InlineHit, stored: p597InlineRow?.content?.slice(0, 30), reply: p597InlineReply.slice(-160) }))
+  // P604：导入保留原文首尾空白；回退到这份旧版是真实变化，但再回退到同一份旧版时上游会 trim 成当前正文。
+  const p604Id = 'p604restorepadded01'
+  const p604Old = 'P604 导入保留的原版事实，带首尾空白。'
+  const p604New = 'P604 后来更新的事实，用来产生第一份可回退旧版。'
+  const p604Line = JSON.stringify({ id: p604Id, level: 'fact', content: ` \t\n${p604Old}\n  `, project: 'p604-restore-space', importance: 2, keywords: ['回退', '原文空白'], created_at: Date.now() }) + '\n'
+  const p604Stamp = importJsonl({ workspace: ws, dir: '.dsh-meow', text: p604Line, dryRun: true }).stamp
+  const p604Import = importJsonl({ workspace: ws, dir: '.dsh-meow', text: p604Line, dryRun: false, apply: p604Stamp })
+  const p604Row = () => readAll('SELECT content, updated_at FROM fact WHERE id = ?', p604Id)[0]
+  check(p604Import.status === 'imported' && p604Row()?.content === ` \t\n${p604Old}\n  `, 'P604a 真实导入保留带首尾空白的原正文，作为回退来源', JSON.stringify({ status: p604Import.status, content: p604Row()?.content }))
+  const p604FirstReply = await call('memory_update', { id: p604Id, content: p604New })
+  check(p604Row()?.content === p604New && revisionRecord({ workspace: ws, dir: '.dsh-meow', id: p604Id, back: 1 })?.content === ` \t\n${p604Old}\n  `, 'P604b 对照：更新保存的旧版留底就是导入时的带空白原文', JSON.stringify({ stored: p604Row()?.content, saved: revisionRecord({ workspace: ws, dir: '.dsh-meow', id: p604Id, back: 1 })?.content }))
+  const p604BeforeFirstRestore = p604Row()
+  const p604RestoreFirst = await call('memory_update', { id: p604Id, restore: 1 })
+  const p604FirstRestored = p604Row()
+  check(p604FirstRestored?.content === p604Old && p604FirstRestored.updated_at > p604BeforeFirstRestore.updated_at && p604RestoreFirst.includes('已更新'), 'P604c 对照：第一次回退到带空白旧版，trim 后的正文确实从新版变回旧版，属于真实改写', JSON.stringify({ before: p604BeforeFirstRestore, after: p604FirstRestored, reply: p604RestoreFirst.slice(0, 120) }))
+  const p604Slots = () => readAll('SELECT subject, conclusion, saved_at FROM memory_slots WHERE memory_id = ?', p604Id)
+  const p604BeforeRepeat = { row: p604Row(), revs: revisionCount({ workspace: ws, dir: '.dsh-meow', id: p604Id }), slots: JSON.stringify(p604Slots()) }
+  await new Promise((resolve) => setTimeout(resolve, 25))
+  const p604Repeat = await call('memory_update', { id: p604Id, restore: 2 })
+  const p604AfterRepeat = { row: p604Row(), revs: revisionCount({ workspace: ws, dir: '.dsh-meow', id: p604Id }), slots: JSON.stringify(p604Slots()) }
+  check(p604AfterRepeat.row.content === p604BeforeRepeat.row.content && p604Repeat.includes('这次没改') && !p604Repeat.includes('已更新'), 'P604d 再次回退到按落库规则等同于当前正文的旧版，不冒充已更新', JSON.stringify({ before: p604BeforeRepeat.row.content, reply: p604Repeat.slice(0, 220) }))
+  check(p604AfterRepeat.row.updated_at === p604BeforeRepeat.row.updated_at && p604AfterRepeat.revs === p604BeforeRepeat.revs && p604AfterRepeat.slots === p604BeforeRepeat.slots, 'P604e 等同于当前正文的旧版回退不拨 updated_at、不增加留底、不重算槽位', JSON.stringify({ before: p604BeforeRepeat, after: p604AfterRepeat }))
+  const p604MetaId = 'p604metarestore01'
+  const p604MetaLine = JSON.stringify({ id: p604MetaId, level: 'fact', content: ` \n${p604Old}\n`, project: 'p604-meta-restore', importance: 2, keywords: ['回退', '到期'], expires_at: Date.now() + 30 * 86400000, created_at: Date.now() }) + '\n'
+  const p604MetaStamp = importJsonl({ workspace: ws, dir: '.dsh-meow', text: p604MetaLine, dryRun: true }).stamp
+  const p604MetaImport = importJsonl({ workspace: ws, dir: '.dsh-meow', text: p604MetaLine, dryRun: false, apply: p604MetaStamp })
+  await call('memory_update', { id: p604MetaId, content: p604New })
+  await call('memory_update', { id: p604MetaId, restore: 1 })
+  const p604LaterExpiry = await call('memory_update', { id: p604MetaId, expires_hint: '2027-03-15 到期' })
+  const p604ExpiryBefore = readExpiry({ workspace: ws, dir: '.dsh-meow', id: p604MetaId }).expiry
+  const p604MetaRevsBefore = revisionCount({ workspace: ws, dir: '.dsh-meow', id: p604MetaId })
+  const p604MetaRestore = await call('memory_update', { id: p604MetaId, restore: 2, importance: 4 })
+  const p604ExpiryAfter = readExpiry({ workspace: ws, dir: '.dsh-meow', id: p604MetaId }).expiry
+  const p604MetaRow = readAll('SELECT content, importance FROM fact WHERE id = ?', p604MetaId)[0]
+  check(p604MetaImport.status === 'imported' && p604ExpiryBefore !== null && p604MetaRow?.content === p604Old && p604MetaRow.importance === 4 && revisionCount({ workspace: ws, dir: '.dsh-meow', id: p604MetaId }) === p604MetaRevsBefore, 'P604f 同有效正文的旧版回退还带真实元数据修改时，只写重要度、不新增留底', JSON.stringify({ status: p604MetaImport.status, before: p604MetaRevsBefore, after: revisionCount({ workspace: ws, dir: '.dsh-meow', id: p604MetaId }), row: p604MetaRow, expiryReply: p604LaterExpiry.slice(-120) }))
+  check(p604ExpiryAfter !== null && p604ExpiryAfter.at === p604ExpiryBefore.at, 'P604g 正文没有改写的回退不顺带倒回较早的到期快照，保留用户后来单独设置的到期日', JSON.stringify({ before: p604ExpiryBefore, after: p604ExpiryAfter, reply: p604MetaRestore.slice(0, 260) }))
 } finally {
   if (eng) await eng.close()
   if (priorDshHome === undefined) delete process.env.DSH_HOME

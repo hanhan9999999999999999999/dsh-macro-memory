@@ -1,3 +1,11 @@
+## 发版后维护（2026-12-19，未发版） · P604 回退旧版按落库正文守卫，重复同文不拨时间也不倒回到期
+
+- 起点 `021ca462`（P603 已本地提交），改前归档 `D:\备份\20261219-174035-p604-restore-whitespace\originals-head\files.tar`。版本仍 0.76.0，未推送、发版、同步实装或重启 DSH。
+- 病与根因：`lib/macro/portability.js` 的 `importJsonl` 有意原样保留导入正文首尾空白；`lib/macro/defs/update.js` 的 `restore` 把 `revisionRecord().content` 原样赋给 `content`，上游却先 trim。第一次回退到带空白的旧版是从新版回到旧版，属于真改写；再次回退到同一份旧版时，上游落库仍是当前正文，但宏层按原始带空白字符串判为变化，于是进入写库和留底。另在 `expiry` 收尾，旧到期快照恢复只判断 reason 为 restore 且成功，没要求实际正文改变；当同有效正文的回退同时请求真实元数据修改时，会顺带写回早期到期。
+- 改法：回退取得的旧版正文同样 `.trim()`，与已统一规范化后的整段、局部更新走同一比较与留底路径。仅当 `contentChanged` 为真才恢复旧到期快照；正文没变的元数据修改保留后来设置的到期日，显式 expires_hint 仍按原逻辑优先。真恢复不改写语义、不改上游。
+- 判据：`tools/probe-update-revision.mjs` 74→81 条，真实 `importJsonl` 预览加 apply 后确实保留带空白的原文；更新保存这份旧版；第一次回退真实恢复旧正文并拨时间（正对照），第二次回退同一旧版应无写入；另一条导入带到期，恢复后单独设置较新到期日，再回退同有效旧版并改重要度，仅重要度落库。旧 `.analysis/p604-red-full.log` **77 passed / 4 failed**：d 回执仍称已更新，e 的 updated_at 前进且留底与槽位被刷新，f 混改仍多留一版，g 到期从 2027-03-15 倒回旧导入快照。修复后 `.analysis/p604-green.log` **81 passed / 0 failed，33084 ms**（Stopwatch wall_ms）；a–g 均过。
+- 相邻与读数：probe-update-cli、update-guard、update-private、revision-warn、revision-rotate、expiry-only、expiry、slots 全部退出 0（`.analysis/p604-<name>.log`）。counts 74→81、ms 31331→33084，预算 70000 不变；全库仍 223 支，总 counts 9876→9883、ms 1118966→1120719，含根验证自身 1 条对外 9877→9884。仅改宏更新层与局部探针，vendor 未改；骨架与文档同步。未跑全量，仅隔离临时库，无正式库写入。
+
 ## 发版后维护（2026-12-19，未发版） · P603 已入队后钩子报错不改写发送结果与梦境租约
 
 - 起点 `035e2ad1`（P602 已本地提交），改前归档 `D:\备份\20261219-173819-p603-enqueued-hook-error\originals-head\files.tar`。版本仍 0.76.0，未推送、发版、同步实装或重启 DSH。
