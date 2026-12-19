@@ -2,7 +2,7 @@
   "name": "macro-memory",
   "version": "0.0.0",
   "private": false,
-  "description": "一套记忆，所有 agent：以 meow-memory 的库为主库、dsh-memory-nebula 的星图为索引，合成 8 个 memory_* 统一工具 + 一段最小注入。可作 MCP 服务器、CLI、core 库或本地管理界面用；装 DSH 是体验最好的路，但不是唯一的路。",
+  "description": "一套记忆，所有 agent：七层 SQLite 主库配十个统一的 memory_* 工具，加一段最小常驻注入。记住事实、决定与经验，按需找回；归属与私密边界由机制守护，版本与账本可查。可作为 DSH 插件、MCP 服务器、CLI 或 core 库使用。",
   "type": "module",
   "license": "MIT",
   "repository": {

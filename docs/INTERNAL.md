@@ -1,4 +1,20 @@
-## 发版后维护（2026-12-19，未发版） · P613 两种内部追加不触发版本另存
+## 发版后维护（2026-12-19，未发版） · P615 组合更新的关键词截断与旧回执契约
+
+- 首次 0.77.0 里程碑全量 223 支结束 exit 1，十个红项逐一定位：五处是重写门面/调体积线后的文档与基线契约（宿主 schema 数字、README 平台段与规模表、工具闭包粗胖线），两处是发布后阶段才成立的装机版本/市场索引差异，一处宿主必全跑条件；余下两处是真回执回归，由 P614/P615 修掉。完整日志 `.analysis/release077-check-all.log`（并发时 42 支慢于基线只属提醒，没有把慢记成正常）。
+- `memory_update` 同一批传 `importance:-5` 与 26 个关键词：重要度从 4 夹到 1 的告警在，但关键词截断告警消失。根因是 `lib/macro/defs/update.js` 先把关键词截成 24 个，再与既存 24 个比较为同值并从 payload 省掉；上游看不见原始条数，无从来警报。修复为保留归一后的完整 `normalizedGaveKeywords`，只在同值且条数超限时生成本地 `keywordTrimLine`（明确给几个、只留前 24 个、其余没生效），随三处早返回与其他写入路径一起输出；真实写入路径、库值及 24 条上限未改。
+- `memory_remember` 对 `level:['rules']` 曾静默落 `fact`：P614 为归一字符串层名时把非字符串也替换成 `effectiveLevel`，绕过上游的形状告警。现仅缺省用有效层；合法字符串用 trim 后规范值；非法字符串及数组等显式错误形状原样交上游告警并仍按实际落库层做归属/合并。`memory_update` 的同值 `status` 早返回恢复原契约「status 已经是 active/stale」，仍不写库、不顶 `updated_at`。
+- 门面契约：README 补回三平台同一套 `profiles/<配置名>/node_modules` 说明与探针可读的「自证规模」行（223支 / 9,953条），可靠性段及中英市场说明保留实测宿主投影 schema 20,896 B；工具原 17 项 schema 合计 30,060 B、memory_search 单项 10,298 B 均未涨，外层闭包因 P608/P611/P613 真修复从 179,000 增到 179,979 B，粗胖线按既有约 0.5% 余量调到 180,900，并同步 `verify.mjs` 的固定判据及结构字面量。
+- 判据与读数：`probe-arg-shape` **374/374**、`probe-core` **116/116**（含 C18b）、`probe-update-private` **61/61**、`probe-update-cli` **17/17**、`probe-update-revision` **95/95**、`probe-platform` **23/23**、`probe-monotone` **10/10**、`probe-host` ALL PASS、`probe-toolsize` 5/5；根验证 `.analysis/p615-verify2.log` ALL PASS。`check-all` 的 ✓ 行显示根验证 2,040 含最终 `ALL PASS` 汇总行；`tools/baselines.json` 的 2,039 按既有口径只记逐条判据，根验证自身也按该口径计算，故不把含汇总行的机器展示数写成基线。总基线仍 223 支、合计 9,952，对外含根验证自身 1 条为 9,953。P614 已记的 private 61 条/2,685 ms 保留；不把并发变慢写进基线。最终全量 `.analysis/release077-final-check-all.log` 222/223 支通过，唯一失败是发布前 `check-market` 仍见 0.76.0，待 tag/Release 后更新；其它回归、装机、宿主与安全探针全过；全量提示的根验证展示计数与耗时波动不参与改基线。
+
+## 发版后维护（2026-12-19，未发版） · P614 保留无效层名的降级告警
+
+- 起点为 0.77.0 发布工作树（P613 之上，尚未提交）。里程碑全量首次运行在 `probe-fusion` AG2 两项失败：`memory_remember({ level: 'lessons', … })` 回执变成干净的成功写入，不再说明 `lessons` 不在七层里、实际被记进 `fact`。旧实现/回归版见 `.analysis/release077-fusion.log`，修复后定向复验 `.analysis/p614-fusion.log` **863 PASS、exit 0、Stopwatch 47936 ms**。
+- 根因：P609 为带空白的有效层名先做 `effectiveLevel`，同时把它对所有合法/非法输入都赋给上游 `payload.level`。上游原本会对非法层名发出降级警告，但收到已被替换成 `fact` 的字符串后，合法层分支直接通过；归属与落库层没错，用户可感知的纠错回执丢了。
+- 最小修：`lib/macro/defs/remember.js` 分开 `levelAsked`（字符串则 trim）与 `effectiveLevel`（仅有效枚举则采用，否则 fact）。宏层权限、合并与归属继续使用实际落库的 `effectiveLevel`；传给上游的 `payload.level` 对合法层发归一后的值，对无效字符串保留原值让上游照旧告警并落 fact，对未提供的调用保持 fact 默认。未改 vendor、schema、依赖、工具面或正式库。
+- 判据：`tools/probe-update-private.mjs` 原 59 条，新增 P609g/h 两条。旧实现 `.analysis/p614-red.log` **60 PASS / 1 FAIL（P609g）**，回执缺「不在七层里、被记进了 fact、不是按你说的层写好」；h 只证实实际没写 lessons，不能替代警告判据。修复后 `.analysis/p614-green.log`、随后单独计时 `.analysis/p614-timed.log` **ALL PASS — 61 passed，Stopwatch 2685 ms**；检查回执三处警告、实际 fact 与 lesson 行数、owner=B/scope=workspace/level=fact。融合探针原样复验 863/863，包含非法层的警告和合法层的写入正路径。
+- 读数：`tools/baselines.json` 的 `probe-update-private` counts 59→61、ms 1991→2685、budgetMs 30000 不变；融合探针基线 counts/ms 不变。全库仍 223 支，总 counts 9950→9952、ms 1125780→1126474，含根验证自身 1 条对外 9951→9953。仅局部红绿与融合复验；根验证与里程碑全量在收尾时重跑，正式版本由本次里程碑 0.76.0→0.77.0。
+
+## 发版后维护（2026-12-19，历史） · P613 两种内部追加不触发版本另存
 
 - 起点 `aff99cd2`（P612 已本地提交），工作树干净，版本 0.76.0。改前归档 `D:\备份\20261219-185400-p613-internal-append-version-split\originals-head\files.zip`，实际改动前未写产品源码或正式库。
 - 病与根因：`vendor/meow-memory/lib/index.js` 的 `updateTool` 调 `versionSplitUpdate`，只要旧条与新补丁的版本标签不同就另存新条并接管版本链，返回新 id；`lib/macro/defs/remember.js` 的 `consolidateAfterWrite` 与自动取代分支却用正文内联追加表达新信息，经内部 `flow.tryCall('memory_update', …)` 写入。追加句引用别的记忆标签如 `v1.2.3` 或 `2.0.0` 时，旧逻辑误判本条换代：原条留下原文且仍 active，语句落在新的 detached stale 副本，新副本的指纹、归属与读回和原条对不上。

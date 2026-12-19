@@ -1,0 +1,28 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+*{box-sizing:border-box}html,body{margin:0;padding:0}
+body{font-family:"Segoe UI","Microsoft YaHei UI","Microsoft YaHei",Arial,sans-serif;color:#eef6ff;background:#06101b;-webkit-font-smoothing:antialiased}
+.canvas{position:relative;width:1600px;overflow:hidden;background:radial-gradient(1100px 560px at 85% -12%,rgba(51,169,218,.18),transparent 68%),radial-gradient(950px 500px at 5% 110%,rgba(46,134,180,.16),transparent 65%),linear-gradient(135deg,#06101b 0%,#0a1625 54%,#0b1623 100%)}
+.canvas:before{content:"";position:absolute;inset:0;pointer-events:none;opacity:.24;background-image:linear-gradient(rgba(115,186,216,.12) 1px,transparent 1px),linear-gradient(90deg,rgba(115,186,216,.12) 1px,transparent 1px);background-size:48px 48px;mask-image:linear-gradient(to bottom,black,transparent 78%)}
+.kicker{font-size:17px;font-weight:700;letter-spacing:4px;color:#65dfd4;text-transform:uppercase}
+h1{margin:14px 0 0;font-size:58px;line-height:1.15;letter-spacing:-1.4px;font-weight:800}
+.sub{margin-top:16px;color:#a9bed1;font-size:23px;line-height:1.6}
+.accent{color:#5ee5d5}.amber{color:#ffca79}.rose{color:#ff99b1}.blue{color:#8dbdff}.violet{color:#bfa8ff}
+.panel{background:linear-gradient(145deg,rgba(24,46,67,.76),rgba(13,27,43,.84));border:1px solid rgba(132,193,218,.19);border-radius:22px;box-shadow:0 18px 45px rgba(0,0,0,.19)}
+.footer{position:absolute;left:84px;right:84px;bottom:30px;display:flex;align-items:center;justify-content:space-between;color:#7892a9;font-size:16px;letter-spacing:.4px}
+.dot{width:7px;height:7px;border-radius:50%;background:#54e2d5;display:inline-block;margin-right:9px;box-shadow:0 0 12px rgba(84,226,213,.8)}
+</style></head><body><div class="canvas" style="height:870px;width:1600px"><div style="padding:51px 78px 0"><div class="kicker">ARCHITECTURE · ONE SOURCE OF TRUTH</div><h1 style="font-size:55px">一份真库，三个入口</h1><div class="sub" style="font-size:22px">换宿主，不换记忆。写入、检索与权限判断，走同一套内核。</div></div>
+  <div style="display:flex;justify-content:space-between;padding:29px 130px 0"><div class="panel" style="width:406px;padding:19px 24px;border-color:#5ee5d536"><div style="color:#5ee5d5;font-size:24px;font-weight:750">DSH 插件</div><div style="color:#a6bbce;font-size:18px;margin-top:6px">原生工具 · 常驻注入 · 后台巩固</div></div><div class="panel" style="width:406px;padding:19px 24px;border-color:#8dbdff36"><div style="color:#8dbdff;font-size:24px;font-weight:750">MCP 宿主</div><div style="color:#a6bbce;font-size:18px;margin-top:6px">同一组工具，经 stdio 接入</div></div><div class="panel" style="width:406px;padding:19px 24px;border-color:#bfa8ff36"><div style="color:#bfa8ff;font-size:24px;font-weight:750">CLI / Core</div><div style="color:#a6bbce;font-size:18px;margin-top:6px">脚本、CI 与自建宿主复用</div></div></div>
+  <div style="text-align:center;color:#5d9ab0;font-size:28px;line-height:1;margin:8px 0">↓&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;↓&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;↓</div>
+  <div style="margin:6px 130px 0;text-align:center;padding:20px;border:1px solid #63d9d04d;border-radius:17px;background:linear-gradient(90deg,#15323a,#152b3c,#142438);font-size:24px;font-weight:650"><span class="accent">createMacroEngine</span><span style="color:#a7bfd2;font-weight:400"> &nbsp;·&nbsp; 10 个统一工具，同一套召回、归属与版本契约</span></div>
+  <div style="display:flex;gap:23px;margin:24px 130px 0;height:275px">
+    <div class="panel" style="flex:1.12;padding:24px 27px;border-color:#65dbc766">
+      <div style="display:flex;align-items:center;justify-content:space-between"><span style="font-size:27px;font-weight:750">记忆主库</span><span style="font-family:Consolas,monospace;color:#68e5d5;font-size:17px;border:1px solid #68e5d54a;border-radius:999px;padding:4px 11px">SQLite</span></div>
+      <div style="color:#9db8ca;font-size:18px;margin-top:7px">七层分工，只在这里落正文与状态</div>
+      <div style="margin-top:15px;display:flex;gap:9px"><div style="flex:1;border-radius:11px;padding:11px 11px;background:#62e3d50e;border:1px solid #62e3d536"><div style="font-family:Consolas,monospace;color:#69e4d6;font-size:17px">project</div><div style="font-size:17px;color:#c4d6e2;margin-top:3px">项目脉络</div></div><div style="flex:1;border-radius:11px;padding:11px 11px;background:#78b5ff0f;border:1px solid #78b5ff36"><div style="font-family:Consolas,monospace;color:#93c1ff;font-size:17px">topic</div><div style="font-size:17px;color:#c4d6e2;margin-top:3px">来龙去脉</div></div><div style="flex:1;border-radius:11px;padding:11px 11px;background:#bdabff10;border:1px solid #bdabff36"><div style="font-family:Consolas,monospace;color:#c6b3ff;font-size:17px">fact / lesson</div><div style="font-size:17px;color:#c4d6e2;margin-top:3px">事实与经验</div></div></div>
+    </div>
+    <div style="flex:.88;display:flex;flex-direction:column;gap:14px">
+      <div class="panel" style="flex:1;padding:18px 23px;border-left:2px solid #8dbdff"><div style="font-size:24px;font-weight:700;color:#9bc6ff">星图 · 可重建索引</div><div style="font-size:18px;color:#a9bdd0;margin-top:5px">读关联、画邻域、找证据链；丢了索引，可从主库重建。</div></div>
+      <div class="panel" style="flex:1;padding:18px 23px;border-left:2px solid #ffca79"><div style="font-size:24px;font-weight:700;color:#ffd28a">旁证 · 可追溯、可恢复</div><div style="font-size:18px;color:#a9bdd0;margin-top:5px">版本留底、注入账、快照与体检——解释发生了什么。</div></div>
+    </div>
+  </div>
+  <div class="footer" style="bottom:23px"><span><i class="dot"></i>主库是真相，索引和账本是旁证</span><span>本地优先 · 显式发布 · 不把记忆交给外部服务</span></div></div></body></html>

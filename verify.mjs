@@ -6649,11 +6649,12 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   // 2026-12-13 P106：165,900 → 168,000（P98–P105 的参数说明与隐私口径，实测 167,163）。
   // 2026-12-14 P204：168,000 → 176,000（P167–P203 的形状守卫回执，实测 175,208）。
   // 2026-12-15 0.70.0：176,000 → 179,000（P275–P279 新增用户可见说明，实测 178,045）。
+  // 2026-12-19 0.77.0：179,000 → 180,900（P608/P611/P613 合并边界与版本保护进工具闭包，实测 179,979；schema 仍 30,060）。
   check(
-    '脚本: 体积判据量的是 schema（30,450 + 单项 10,400），整字面量另有粗胖线 179,000',
+    '脚本: 体积判据量的是 schema（30,450 + 单项 10,400），整字面量另有粗胖线 180,900',
     probeSrc.includes('const BUDGET_BYTES = 30450') &&
       probeSrc.includes('const TOOL_BUDGET = { memory_search: 10400 }') &&
-      probeSrc.includes('const LITERAL_CEIL = 179000') &&
+      probeSrc.includes('const LITERAL_CEIL = 180900') &&
       probeSrc.includes('ok(sum <= BUDGET_BYTES') &&
       probeSrc.includes("'体积：单项 schema ' + name + ' 没有膨胀'"),
   )
@@ -10432,7 +10433,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   // [0.2.157] 回执从三条变四条：留底那句插在正文说明之后、链接与链之前。
   // [0.38.0] 第五条：入库检测那句（secretLine）——它必须和另外四条一起出，不能吞掉任何一条。
   // [0.59.2] 第六条之后再加一条槽位（slotsLine，排在最后），七条仍然要一起出、仍然不许只留一条。
-  check('FD 源码: 回执九条+证据两级一起出（正文说明 / 可见范围 / 留底 / 星图链接 / 链 / 入库检测 / 项目归一 / 到期 / 槽位 / 证据记录 / 证据未改），不许只留一条', updSrc.includes("return [saidFixed, scopeLine, ownershipLine, revNote, linked, linksSkipped, expirySkipped, chain, secretLine, projectLine, expiryLine, slotsLine, evidenceLine, evidenceSkipped].filter((one) => typeof one === 'string' && one.length > 0).join('\\n\\n')"))
+  check('FD 源码: 回执九条+证据两级一起出（正文说明 / 可见范围 / 留底 / 星图链接 / 链 / 入库检测 / 项目归一 / 到期 / 槽位 / 证据记录 / 证据未改），不许只留一条', updSrc.includes("return [saidFixed, keywordTrimLine, scopeLine, ownershipLine, revNote, linked, linksSkipped, expirySkipped, chain, secretLine, projectLine, expiryLine, slotsLine, evidenceLine, evidenceSkipped].filter((one) => typeof one === 'string' && one.length > 0).join('\\n\\n')"))
   check('FD 源码: meowDir 真的从装配处传下来（不是写死 .dsh-meow）', toolsSrc.includes('createUpdate({ flow, config, meowDir })') && toolsSrc.includes('createRead({ flow, config, meowDir })'))
   check(
     'FD 源码: 链是读出来的，不是维护出来的（不建表、不加列、不建索引）',

@@ -1,88 +1,38 @@
-<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8">
-<style>
-  * { margin:0; padding:0; box-sizing:border-box; }
-  body { width:1600px; height:620px; overflow:hidden;
-    background:
-      radial-gradient(900px 520px at 78% 18%, rgba(59,174,240,.30), transparent 62%),
-      radial-gradient(700px 460px at 92% 88%, rgba(43,217,195,.16), transparent 60%),
-      linear-gradient(140deg, #071522 0%, #0B1B2B 46%, #08131d 100%);
-    font-family:"Microsoft YaHei","Segoe UI",sans-serif; color:#E8F2FA; position:relative; }
-  .dots { position:absolute; inset:0; opacity:.5; }
-  .dots i { position:absolute; display:block; border-radius:50%; background:#7FD4FF; }
-  .edge { position:absolute; height:1px; background:linear-gradient(90deg, rgba(127,212,255,.55), rgba(127,212,255,0)); transform-origin:left center; }
-  .wrap { position:relative; display:flex; height:100%; padding:64px 76px; align-items:center; gap:40px; }
-  .left { width:960px; }
-  .kicker { font-size:19px; letter-spacing:.34em; color:#5FC8F5; text-transform:uppercase; margin-bottom:22px; }
-  h1 { font-size:96px; line-height:1.02; letter-spacing:-2px; font-weight:800;
-       background:linear-gradient(120deg,#FFFFFF 0%,#BEE9FF 52%,#6FD3F7 100%);
-       -webkit-background-clip:text; -webkit-text-fill-color:transparent; }
-  h1 small { display:block; font-size:40px; font-weight:600; letter-spacing:.02em; margin-top:14px;
-       background:linear-gradient(120deg,#9FE0FF,#5FC8F5); -webkit-background-clip:text; -webkit-text-fill-color:transparent; }
-  p.sub { margin-top:30px; font-size:26px; line-height:1.66; color:#A9C6DA; width:930px; }
-  p.sub b { color:#EAF6FF; font-weight:700; }
-  .chips { display:flex; gap:16px; margin-top:44px; }
-  .chip { padding:16px 22px; border-radius:16px; background:rgba(19,42,60,.72);
-     border:1px solid rgba(95,200,245,.28); box-shadow:inset 0 1px 0 rgba(255,255,255,.06); }
-  .chip .n { font-size:34px; font-weight:800; color:#FFFFFF; letter-spacing:-.5px; }
-  .chip .n em { font-size:19px; font-style:normal; color:#7FD4FF; margin-left:4px; }
-  .chip .t { margin-top:6px; font-size:16px; color:#8FAEC2; letter-spacing:.04em; }
-  .right { position:relative; width:520px; height:520px; flex:none; }
-  .ring { position:absolute; border-radius:50%; border:1px solid rgba(127,212,255,.20); }
-  .core { position:absolute; left:50%; top:50%; width:150px; height:150px; margin:-75px 0 0 -75px;
-     border-radius:50%; background:radial-gradient(circle at 34% 30%, #7FE3FF, #2A9BD6 45%, #135A85 100%);
-     box-shadow:0 0 60px rgba(95,200,245,.55), inset 0 0 30px rgba(255,255,255,.35); }
-  .core span { position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
-     font-size:40px; font-weight:800; color:#04202F; }
-  .tag { position:absolute; font-size:15px; color:#9FD9F7; background:rgba(9,29,44,.86);
-     border:1px solid rgba(95,200,245,.22); border-radius:999px; padding:7px 14px; white-space:nowrap; }
-</style></head>
-<body>
-  <div class="dots" id="dots"></div>
-  <div class="wrap">
-    <div class="left">
-      <div class="kicker">dsh · macro memory</div>
-      <h1>宏记忆<small>Macro Memory</small></h1>
-      <p class="sub">一个插件接管全部记忆：<b>9 个工具</b>、常驻注入只占 <b>1,277 字符</b>、检索 <b>2.9 毫秒</b>。<br>记得住事，也记得住分寸——该进的进来，不该进的写明为什么。</p>
-      <div class="chips">
-        <div class="chip"><div class="n">9<em>个</em></div><div class="t">统一工具（原来是 17 个）</div></div>
-        <div class="chip"><div class="n">−85<em>%</em></div><div class="t">每轮固定开销</div></div>
-        <div class="chip"><div class="n">2.9<em>ms</em></div><div class="t">单次检索 p50</div></div>
-      </div>
-    </div>
-    <div class="right" id="graph">
-      <div class="ring" style="left:50%;top:50%;width:520px;height:520px;margin:-260px 0 0 -260px"></div>
-      <div class="ring" style="left:50%;top:50%;width:390px;height:390px;margin:-195px 0 0 -195px"></div>
-      <div class="ring" style="left:50%;top:50%;width:270px;height:270px;margin:-135px 0 0 -135px"></div>
-      <div class="core"><span>记</span></div>
+<!doctype html><html><head><meta charset="utf-8"><style>
+*{box-sizing:border-box}html,body{margin:0;padding:0}
+body{font-family:"Segoe UI","Microsoft YaHei UI","Microsoft YaHei",Arial,sans-serif;color:#eef6ff;background:#06101b;-webkit-font-smoothing:antialiased}
+.canvas{position:relative;width:1600px;overflow:hidden;background:radial-gradient(1100px 560px at 85% -12%,rgba(51,169,218,.18),transparent 68%),radial-gradient(950px 500px at 5% 110%,rgba(46,134,180,.16),transparent 65%),linear-gradient(135deg,#06101b 0%,#0a1625 54%,#0b1623 100%)}
+.canvas:before{content:"";position:absolute;inset:0;pointer-events:none;opacity:.24;background-image:linear-gradient(rgba(115,186,216,.12) 1px,transparent 1px),linear-gradient(90deg,rgba(115,186,216,.12) 1px,transparent 1px);background-size:48px 48px;mask-image:linear-gradient(to bottom,black,transparent 78%)}
+.kicker{font-size:17px;font-weight:700;letter-spacing:4px;color:#65dfd4;text-transform:uppercase}
+h1{margin:14px 0 0;font-size:58px;line-height:1.15;letter-spacing:-1.4px;font-weight:800}
+.sub{margin-top:16px;color:#a9bed1;font-size:23px;line-height:1.6}
+.accent{color:#5ee5d5}.amber{color:#ffca79}.rose{color:#ff99b1}.blue{color:#8dbdff}.violet{color:#bfa8ff}
+.panel{background:linear-gradient(145deg,rgba(24,46,67,.76),rgba(13,27,43,.84));border:1px solid rgba(132,193,218,.19);border-radius:22px;box-shadow:0 18px 45px rgba(0,0,0,.19)}
+.footer{position:absolute;left:84px;right:84px;bottom:30px;display:flex;align-items:center;justify-content:space-between;color:#7892a9;font-size:16px;letter-spacing:.4px}
+.dot{width:7px;height:7px;border-radius:50%;background:#54e2d5;display:inline-block;margin-right:9px;box-shadow:0 0 12px rgba(84,226,213,.8)}
+</style></head><body><div class="canvas" style="height:620px;width:1600px">
+  <div style="position:absolute;left:84px;top:73px;width:850px">
+    <div class="kicker">dsh · macro memory</div>
+    <h1 style="font-size:122px"><span class="accent">宏记忆</span></h1>
+    <div style="margin-top:11px;font-size:37px;letter-spacing:1px;color:#b8cde0;font-weight:300">记得住，也说得清为什么记。</div>
+    <p class="sub" style="font-size:26px;max-width:790px;margin-top:22px">给 coding agent 的本地长期记忆：<br>把每次协作，接成一条可解释、可追溯的线。</p>
+    <div style="display:flex;gap:13px;margin-top:34px;flex-wrap:wrap">
+      <div style="padding:10px 19px;border-radius:999px;border:1px solid #61e6d744;background:#61e6d710;color:#61e6d7;font-weight:650;font-size:19px">10 个统一工具</div><div style="padding:10px 19px;border-radius:999px;border:1px solid #90bcff44;background:#90bcff10;color:#90bcff;font-weight:650;font-size:19px">1,280 字符常驻</div><div style="padding:10px 19px;border-radius:999px;border:1px solid #ffd08044;background:#ffd08010;color:#ffd080;font-weight:650;font-size:19px">2.9 ms 本机检索 p50</div>
     </div>
   </div>
-<script>
-  function rng(seed){ let s=seed; return () => (s = (s*1103515245+12345) & 0x7fffffff) / 0x7fffffff; }
-  const R = rng(20261125);
-  const dots = document.getElementById('dots');
-  const pts = [];
-  for (let i=0;i<150;i++){
-    const x = Math.round(R()*1580), y = Math.round(R()*600), r = +(R()*2.1+0.7).toFixed(1);
-    const o = +(R()*0.55+0.18).toFixed(2);
-    const d = document.createElement('i');
-    d.style.cssText = 'left:'+x+'px;top:'+y+'px;width:'+(r*2)+'px;height:'+(r*2)+'px;opacity:'+o;
-    dots.appendChild(d); pts.push([x,y]);
-  }
-  for (let i=0;i<pts.length;i+=3){
-    const a = pts[i], b = pts[(i*7+11)%pts.length];
-    const len = Math.hypot(b[0]-a[0], b[1]-a[1]);
-    if (len > 230) continue;
-    const e = document.createElement('div');
-    e.className = 'edge';
-    e.style.cssText = 'left:'+a[0]+'px;top:'+a[1]+'px;width:'+len+'px;transform:rotate('+Math.atan2(b[1]-a[1],b[0]-a[0])+'rad);opacity:.22';
-    dots.appendChild(e);
-  }
-  const tags = [['七层记忆', 306, 8], ['星图邻域', 6, 150], ['注入账', 348, 286], ['快照', 40, 402], ['共现学习', 300, 468]];
-  const g = document.getElementById('graph');
-  for (const t of tags){
-    const d = document.createElement('div'); d.className='tag'; d.textContent = t[0];
-    d.style.left = t[1] + 'px'; d.style.top = t[2] + 'px'; g.appendChild(d);
-  }
-</script>
-</body></html>
+  <div style="position:absolute;right:75px;top:55px;width:520px;height:510px">
+    <svg width="520" height="510" viewBox="0 0 520 510" fill="none">
+      <defs><radialGradient id="g"><stop stop-color="#60ecdf" stop-opacity=".55"/><stop offset="1" stop-color="#48b2de" stop-opacity="0"/></radialGradient><linearGradient id="r" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#5de8db"/><stop offset="1" stop-color="#5989eb"/></linearGradient></defs>
+      <circle cx="260" cy="250" r="226" fill="url(#g)" opacity=".52"/>
+      <circle cx="260" cy="250" r="154" stroke="#57d9d0" stroke-opacity=".27" stroke-width="1.4"/>
+      <circle cx="260" cy="250" r="129" stroke="#6bb6ff" stroke-opacity=".56" stroke-width="2"/>
+      <circle cx="260" cy="250" r="110" stroke="url(#r)" stroke-width="5" stroke-dasharray="570 121" stroke-linecap="round"/>
+      <circle cx="260" cy="250" r="105" fill="#0b2430" fill-opacity=".84"/>
+      <circle cx="213" cy="349" r="6" fill="#60eadd"/><circle cx="369" cy="190" r="5" fill="#79beff"/><circle cx="241" cy="142" r="4" fill="#ffd078"/>
+      <text x="260" y="303" text-anchor="middle" font-size="126" font-weight="500" fill="#b6fff4" font-family="KaiTi,STKaiti,serif">记</text>
+      <g stroke="#80d8e4" stroke-opacity=".28" stroke-width="1.4"><path d="M74 108l47 20M117 239l-44 4M87 374l54-36M219 487l21-48M383 462l-22-57M468 361l-60-33M468 75l-55 23"/></g>
+      <g fill="#7edfd9"><circle cx="74" cy="108" r="3"/><circle cx="117" cy="239" r="2.5"/><circle cx="87" cy="374" r="3"/><circle cx="219" cy="487" r="3"/><circle cx="383" cy="462" r="2.5"/><circle cx="468" cy="361" r="3"/><circle cx="468" cy="75" r="3"/></g>
+    </svg>
+    <div style="position:absolute;left:1px;top:178px;padding:8px 14px;border:1px solid #7fe6dc42;border-radius:11px;background:#0b1b2bdc;color:#7fe6dc;font-weight:650;font-size:17px;white-space:nowrap">七层分工</div><div style="position:absolute;right:0;top:97px;padding:8px 14px;border:1px solid #90c3ff42;border-radius:11px;background:#0b1b2bdc;color:#90c3ff;font-weight:650;font-size:17px;white-space:nowrap">归属与私密</div><div style="position:absolute;left:3px;bottom:63px;padding:8px 14px;border:1px solid #ffd08542;border-radius:11px;background:#0b1b2bdc;color:#ffd085;font-weight:650;font-size:17px;white-space:nowrap">星图与蓝图</div><div style="position:absolute;right:0;bottom:84px;padding:8px 14px;border:1px solid #ff9bb142;border-radius:11px;background:#0b1b2bdc;color:#ff9bb1;font-weight:650;font-size:17px;white-space:nowrap">版本可回看</div>
+  </div>
+  <div class="footer"><span><i class="dot"></i>本地 SQLite · 可查询 · 可恢复</span><span>meow-memory × dsh-memory-nebula</span></div></div></body></html>

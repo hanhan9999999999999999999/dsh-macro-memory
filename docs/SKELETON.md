@@ -3,7 +3,7 @@
 > 本文件由 `node tools/skeleton.mjs` 从源码扫描生成，**不要手改**。
 > 校验：`node tools/skeleton.mjs --check`（代码与文档不同步时 exit 1）。
 
-- 包名 / 版本：`dsh-macro-memory` @ `0.76.0`
+- 包名 / 版本：`dsh-macro-memory` @ `0.77.0`
 - 入口：`lib/index.js`
 - 规模：lib 96 个 JS 文件 · vendor 53 个 · docs 25 份 · 探针 220 支
 
@@ -23,7 +23,7 @@
 | `lib` | 2 | 313.4 KB |
 | `lib/core` | 18 | 211.6 KB |
 | `lib/dense` | 1 | 5.6 KB |
-| `lib/macro` | 67 | 1400.5 KB |
+| `lib/macro` | 67 | 1401.6 KB |
 | `lib/mcp` | 2 | 13.7 KB |
 | `lib/rerank` | 4 | 49.7 KB |
 | `lib/ui` | 2 | 32.3 KB |
@@ -207,18 +207,18 @@
 
 | 文档 | KB |
 | --- | --- |
-| `docs/ARCHITECTURE.md` | 26.2 |
+| `docs/ARCHITECTURE.md` | 26.4 |
 | `docs/BENCH-ZH.md` | 19.8 |
 | `docs/BLUEPRINT.md` | 14.3 |
-| `docs/CHANGELOG.md` | 1250.9 |
+| `docs/CHANGELOG.md` | 1256.0 |
 | `docs/CLAIMS-MATRIX.md` | 8.1 |
 | `docs/CONTRIBUTING.md` | 7.1 |
-| `docs/DECISIONS.md` | 19.6 |
+| `docs/DECISIONS.md` | 19.7 |
 | `docs/DEVELOPMENT.md` | 14.0 |
-| `docs/EVAL-CLAIMS.md` | 431.3 |
+| `docs/EVAL-CLAIMS.md` | 432.4 |
 | `docs/GLOSSARY.md` | 16.3 |
-| `docs/INTERNAL.md` | 2854.4 |
-| `docs/INTRO.md` | 9.5 |
+| `docs/INTERNAL.md` | 2859.8 |
+| `docs/INTRO.md` | 9.7 |
 | `docs/LIFECYCLE.md` | 2.3 |
 | `docs/MAC.md` | 12.2 |
 | `docs/NEBULA-UI-CONSTRAINTS.md` | 10.9 |
@@ -229,6 +229,6 @@
 | `docs/README.md` | 7.1 |
 | `docs/RECALL-SCHEMA.md` | 10.7 |
 | `docs/REJECTED.md` | 11.1 |
-| `docs/RELEASE.md` | 16.2 |
+| `docs/RELEASE.md` | 16.1 |
 | `docs/SECURITY.md` | 10.2 |
 | `docs/TESTING.md` | 10.9 |

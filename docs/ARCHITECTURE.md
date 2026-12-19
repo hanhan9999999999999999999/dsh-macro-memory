@@ -1,14 +1,14 @@
 # 架构
 
-本文描述 `dsh-macro-memory` 在 0.51.0 时的真实结构：有哪些层、每层负责什么、一次工具调用如何穿过它们、哪些边界不能越。
+本文描述 `dsh-macro-memory` 在 0.77.0 时的结构：有哪些层、每层负责什么、一次工具调用如何穿过它们、哪些边界不能越；历史读数与旧版行为见 [CHANGELOG](CHANGELOG.md)。
 
 先给结论：
 
 - 它是一个**融合层**，不是又一个记忆引擎。底层是 meow-memory（记忆库）与 nebula（星图），本仓库负责把两者拼成一个对 agent 友好的工具面。
-- 它有三张对外面：9 个 `memory_*` 工具、`/dream` 与 `/meow-trust` 命令、两个界面面板。
+- 它有三张对外面：10 个 `memory_*` 工具、`/dream` 与 `/meow-trust` 命令、两个界面面板。
 - 它有一个不依赖 DSH 的内核 `lib/core`，同一个内核同时服务 DSH 插件、MCP 服务、CLI 与独立 UI。
 - 它的写路径只有一条：所有写操作最终落到同一个 SQLite 库；读路径有本地检索、星图扩散、融合排序三层。
-- 它的注入分四层：常驻的 L0 手册（固定 1,277 字符）、L0.5 现状快照（每轮一行库存，走消息尾部）、命中注入（本轮检索结果）、每轮可选的星图邻域块（默认开，可关）。
+- 它的注入分四层：常驻的 L0 手册（实测 1,280 字符）、L0.5 现状快照（每轮一行库存，走消息尾部）、命中注入（本轮检索结果）、每轮可选的星图邻域块（默认开，可关）。
 
 ## 1. 全局分层
 
@@ -22,7 +22,7 @@ flowchart TB
   end
 
   subgraph Surface["对外面"]
-    T["9 个 memory_* 工具"]
+    T["10 个 memory_* 工具"]
     C["/dream · /meow-trust"]
     P["宏记忆 · 星图面板"]
   end
@@ -110,7 +110,7 @@ lib/
   macro/                融合层
     bridge.js           工具调用桥：执行、渲染、改口、脱敏
     facade.js           只改写 tools/systemPrompt/get/inject/plugin 的 ctx 代理
-    tools.js            9 个统一工具与旧名别名
+    tools.js            10 个统一工具与旧名别名
     defs/               每个工具的参数 schema 与说明
     prompt.js           L0 常驻手册与预算
     fusion.js           本地榜 + 星图榜 + RRF 融合
@@ -327,7 +327,7 @@ RRF 的好处是不用把两路的绝对分数校准到同一量纲；坏处是�
 
 ### 8.1 L0 常驻手册
 
-`lib/macro/prompt.js` 里的 `GUIDE_TEXT` 是每次会话都在的短说明，实测 1,277 字符，硬上限 `GUIDE_MAX_CHARS = 1400`。
+`lib/macro/prompt.js` 里的 `GUIDE_TEXT` 是每次会话都在的短说明，实测 1,280 字符，硬上限 `GUIDE_MAX_CHARS = 1400`。
 
 它只回答三件事：
 
@@ -413,12 +413,14 @@ ctx.systemPrompt.context({ name: 'macro-memory:ambient', order: 940, text })
 
 ### 10.1 工具面
 
-9 个工具，顺序固定：
+10 个工具，顺序固定：
 
 ```text
-memory_remember → memory_update → memory_search → memory_read
+memory_remember → memory_update → memory_search → memory_read → memory_graph
 → memory_project → memory_link → memory_dream → memory_admin → memory_audit
 ```
+
+只读的 `memory_graph` 用于沿星图探索邻居与证据：按 id 取正文并附邻域，不写库，也不取代 `memory_project` 的项目全景或 `memory_search` 的检索。
 
 顺序影响两件事：模型看到的工具列表顺序，以及 `withRequiredArgs` 的报错优先级。不要随意重排。
 
@@ -521,7 +523,7 @@ uninstall migrate serve attach detach share ui snapshot export import doctor sta
 
 读：本地榜 + 星图榜 → RRF 融合 → 分档/截断 → 脱敏 → 回执
 写：信任 → 版本门 → 单写者 → 留底 → 库 + 星图
-注入：L0 常驻（1,277 字）+ L0.5 现状快照（≤420 字，走消息尾部）+ 命中注入 + 每轮邻域（可选，默认 4 条/420 字）
+注入：L0 常驻（1,280 字）+ L0.5 现状快照（≤420 字，走消息尾部）+ 命中注入 + 每轮邻域（可选，默认 4 条/420 字）
 数据：memory.db 是唯一正文来源；星图/索引/缓存可重建
 ```
 

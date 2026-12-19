@@ -327,6 +327,14 @@ const p609OwnReply = text(await eng.call('memory_remember', {
 const p609OwnAfter = p609Own ? ownerRow422(p609Own) : {}
 const p609OwnARead = text(await eng.call('memory_read', { id: p609Own, neighbors: 0 }, A))
 ok(p609Own !== '' && p609OwnReply.includes('合并') && p609OwnAfter.owner === 'B' && p609OwnAfter.scope === 'private' && !p609OwnARead.includes('再补一条自己的复核备注'), 'P609f 乙带空白的 user 增补仍可并入自己的私密条目且保持私有（正对照）', `${JSON.stringify(p609OwnAfter)} ${p609OwnReply.slice(0, 140)}`)
+const p609BadText = 'P609 错层回归：调用者把 lesson 写成复数 lessons，回执必须明说降成了 fact。'
+const p609BadReply = text(await eng.call('memory_remember', {
+  content: p609BadText, level: 'lessons', project: 'p609-invalid', importance: 2, keywords: ['p609'],
+}, B))
+const p609BadId = String(db.db.prepare('SELECT id FROM fact WHERE content = ?').get(p609BadText)?.id ?? '')
+const p609BadOwner = p609BadId ? ownerRow422(p609BadId) : {}
+ok(p609BadId !== '' && p609BadReply.includes('不在七层里') && p609BadReply.includes('被记进了 fact') && p609BadReply.includes('这不是「按你说的层写好了」') && p609BadOwner.owner === 'B' && p609BadOwner.scope === 'workspace' && String(db.db.prepare('SELECT level FROM mem_owner WHERE id = ?').get(p609BadId)?.level ?? '') === 'fact', 'P609g 无效层仍由上游明说降成 fact，回执保留警告且归属按 fact', `${p609BadReply.slice(0, 180)} ${JSON.stringify(p609BadOwner)}`)
+ok(!p609BadReply.includes('已写入（lessons') && db.db.prepare('SELECT COUNT(*) AS n FROM lesson WHERE content = ?').get(p609BadText).n === 0, 'P609h 无效层不声称写进 lessons，实际只在 fact 表出现', p609BadReply.slice(0, 100))
 
 // [P610] 显式 private 的逐字同文也必须只和本人条目合并，不能把乙的私有标签、重要度和文档写进甲的公开行。
 const p610Text = 'P610 甲乙逐字同文的加密备份步骤：先导出恢复密钥，再校验校验和，最后离线保存。'

@@ -1,193 +1,217 @@
 # Macro Memory
 
-[简体中文](https://github.com/hanhan9999999999999999999/dsh-macro-memory/blob/main/README.md) · English
+[English](README.en.md) · [简体中文](README.md)
 
-**Long-term memory for coding agents that remembers — and can explain why.**
+**Remember well. Explain why.**
 
-Close a session and the context resets: yesterday's release checklist, last week's trap, the preference you said "don't ask me twice", all of it has to be repeated next time. Macro Memory is a local-first memory layer for coding agents. It writes what is worth keeping into a local SQLite database, recalls it on demand, and keeps a ledger of **why each memory was injected, why it was not, how many characters it cost, and who changed it**.
+Macro Memory is a local-first long-term memory layer for coding agents. It keeps durable preferences, facts, decisions and lessons in a local SQLite database, recalls only what this turn needs, and records why each entry was injected or skipped, how many characters it cost, and who changed it.
 
-**10 unified `memory_*` tools · 1,280 characters of always-on prompt · 2.9 ms median retrieval · one local database per workspace · works with DSH, Codex, Claude Code, Cursor, and any MCP host.**
+**Ten unified `memory_*` tools · a 1,280-character resident guide · 2.9 ms median local retrieval · one database per workspace · one shared engine for DSH, MCP and CLI.**
 
-![version](https://img.shields.io/npm/v/dsh-macro-memory?color=3BAEF0) ![downloads](https://img.shields.io/npm/dm/dsh-macro-memory?color=3BAEF0) ![license](https://img.shields.io/npm/l/dsh-macro-memory?color=2BD9C3) ![node](https://img.shields.io/badge/node-%E2%89%A524-0B1B2B) ![mcp](https://img.shields.io/badge/MCP-2025--06--18-3BAEF0) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2BD9C3) [![awesome-dsh-plugin](https://img.shields.io/badge/awesome--dsh--plugin-listed-2BD9C3)](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin)
+![version](https://img.shields.io/npm/v/dsh-macro-memory?color=3BAEF0) ![downloads](https://img.shields.io/npm/dm/dsh-macro-memory?color=3BAEF0) ![license](https://img.shields.io/npm/l/dsh-macro-memory?color=2BD9C3) ![node](https://img.shields.io/badge/node-%E2%89%A524-0B1B2B) ![mcp](https://img.shields.io/badge/MCP-2025--06--18-3BAEF0) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2BD9C3)
 
-Current version **0.76.0** · [Changelog](https://github.com/hanhan9999999999999999999/dsh-macro-memory/blob/main/docs/CHANGELOG.md) · [Evaluation claims](https://github.com/hanhan9999999999999999999/dsh-macro-memory/blob/main/docs/EVAL-CLAIMS.md) · Try it with one command: `npx -y dsh-macro-memory mcp`
+Current version **0.77.0** · [Changelog](docs/CHANGELOG.md) · [Evaluation claims](docs/EVAL-CLAIMS.md) · Try the MCP server: `npx -y dsh-macro-memory mcp`
 
-![Macro Memory](https://raw.githubusercontent.com/hanhan9999999999999999999/dsh-macro-memory/main/docs/images/hero.png)
+![Macro Memory: remember well and explain why](docs/images/hero-en.png)
 
-> If Macro Memory saved you from explaining the same thing twice, a GitHub star helps the next person find it. If something feels off, open an issue with your scenario — most improvements start from real usage.
+## The short tour
 
-## Why Macro Memory
+Five pictures explain the product: what you can call, what happens each turn, where memory lives, how privacy is preserved, and where your context budget went.
 
-Macro Memory goes beyond "can it remember?" to answer **"can you trust what it remembers?"** — a governance layer for an agent's memory:
+### 1. Ten tools, one clear toolbox
 
-- **Token-efficient by design** — ten unified tools instead of a pile of per-plugin tools, a 1,280-character resident manual, and local retrieval at a 2.9 ms median. Memories are recalled on demand, not dumped into the prompt.
-- **Auditable** — every injection round records which entries were picked, how many characters each took, and which gate rejected the others. For any single memory you can inspect its first write, revision history, supersession chain, conflict candidates, and project provenance.
-- **Hard to pollute** — seven-layer SQLite, hard project isolation, exact-duplicate merges, whole-passage supersession, expiry reminders, revision history, and snapshot restore. A hygiene scan reports duplicates, stale same-topic entries, padding, oversized entries, islands, and more.
-- **No host lock-in** — the DSH plugin, any MCP host, and the CLI share one core, one schema, and one local database. Change hosts without losing memory.
-- **Local-first** — writes go to local SQLite only, with no upload and no required service or native dependency. Semantic embedding and reranking are optional; when unavailable, retrieval falls back to lexical search and says why.
+![Ten memory functions grouped into write, recall, curate and operate](docs/images/tools-en.png)
 
-## What Macro Memory focuses on
+- **Write:** `remember` stores facts, preferences, decisions and lessons; `update` revises content, status, scope, keywords and evidence.
+- **Recall:** `search` ranks by keywords, salience and time; `read` returns full text, provenance and revisions; `graph` follows neighbors and evidence paths; `project` shows decisions, todo and progress in one view.
+- **Curate:** `link` connects, mutes a wrong edge or explains a path; `dream` consolidates, deduplicates and archives on your schedule.
+- **Operate:** `admin` exposes injection ledgers, budgets, health checks, snapshots and restore; `audit` is read-only diagnosis for stale facts, suspicious links and privacy risks.
 
-Macro Memory makes a deliberate trade-off: it focuses on memory as an observable, accountable system. Panels and `memory_admin` show each injection round, every rejection reason, each consolidation, and each budget; snapshots and read-only comparisons cover a damaged library; revisions and supersession chains cover bad writes.
+### 2. Four jobs for memory in every turn
 
-Clear boundaries:
+![Retrieve, filter, inject and record: four stages with inspectable numbers](docs/images/memory-flow-en.png)
 
-- It stores **memory entries written by the agent**; it does not index your codebase.
-- It is **single-machine, single-writer**, not a real-time shared store.
-- It **does not decide what is worth remembering** — the agent or you initiate writes, while Macro Memory enforces structure, merges, retrieval, and explanation.
+1. **Retrieve** candidates by keywords, salience and recency, then add graph neighbors within a strength floor.
+2. **Filter** with four gates: literal hits get a boost, the floor drops weak entries, and same-topic plus margin checks cut noise.
+3. **Inject** one compact 1,280-character field guide and the entries that fit this turn's fixed character budget.
+4. **Record** what entered, its character cost, what was blocked and which gate stopped it.
 
-## 60-second quick start
+Core retrieval stays local and calls no extra language model. The library can grow without growing the fixed guide.
 
-**DSH users:** install `dsh-macro-memory` from the marketplace (or run `npm i dsh-macro-memory`) and restart DSH. No configuration is needed; the plugin starts recording, recalling, and keeping ledgers immediately.
+### 3. One source of truth. Three ways in.
 
-**MCP hosts:**
+![DSH, MCP and CLI share createMacroEngine and a SQLite primary store, with rebuildable graph and audit evidence](docs/images/architecture-en.png)
+
+The workspace SQLite database is the authority for memory content and state. DSH, MCP hosts and CLI reuse the same `createMacroEngine`, ten tools and ownership rules. **Change hosts without changing your memory or its rules.**
+
+The graph is a rebuildable index. Revisions, injection ledgers, snapshots and health checks are evidence about what happened. An empty graph does not mean your memories disappeared; it means links have not been built yet.
+
+### 4. Share the workspace. Not the secrets.
+
+![Workspace facts are readable by collaborators, while private entries remain with their owner; explicit write, inheritance and sharing boundaries](docs/images/privacy-en.png)
+
+- **Scoped writes:** an explicit `private` remember only merges into the caller's own entry. Identical content owned by someone else becomes a private copy for the caller.
+- **Boundaries survive revisions:** a version split that allocates a new id inherits the original owner and visibility; `last_editor` records who actually wrote it.
+- **Collaboration is not ownership:** another agent may contribute public facts, but cannot narrow or widen the owner's scope. Someone else's private content stays out of your candidates, text, profile and recall.
+
+These are enforced in storage and tool logic, not left to prompt discipline.
+
+### 5. Every turn can be reconciled
+
+![Illustrative injection ledger with recent turned, injected, blocked and character counts](docs/images/token-budget.png)
+
+*Illustrative panel with sample numbers; your workspace supplies the real ledger.*
+
+| Question | Where to look | What you get |
+| --- | --- | --- |
+| **What is stored?** | `memory_search(mode="list")`, `memory_admin(action="stats")` | Seven layers, projects, status and size |
+| **What was used this turn?** | `memory_admin(action="inject")`, `action="why"` | Injection and drop records, reasons, provenance and revisions |
+| **Where did the budget go?** | `memory_admin(action="cost")`, `action="budget"` | Character budgets, truncation, tightening and historical cost |
+
+This is an inspectable memory layer, not a model-generated diary.
+
+## Scope and tradeoffs
+
+Macro Memory is for durable conventions across sessions, mistakes worth not repeating, scoped collaboration between agents, and local knowledge that should explain where a conclusion came from. It does **not** index your entire codebase, replace repository docs or upload memories to a hosted service.
+
+It is a **local single-writer** system, not real-time multi-machine replication. Sharing here means owner-scoped visibility inside the same local library. It records entries written by an agent or by you; it does not decide on its own that every chat message should become memory. Semantic vectors and reranking are optional: without them, lexical recall remains available and the fallback reason is reported.
+
+## Quick start
+
+**DSH:** install `dsh-macro-memory` from the plugin market or run `npm i dsh-macro-memory`, then restart DSH. No configuration is required for records, recall and ledgers to start working.
+
+**MCP hosts** such as Codex, Claude Code and Cursor:
 
 ```bash
 npx -y dsh-macro-memory mcp
 ```
 
-First write, search, and read:
+Use the same names from an MCP client:
 
 ```js
 memory_remember({
-  content: 'Clear http_proxy before a release; otherwise git push can hang for ten minutes with no output',
+  content: 'Clear http_proxy before releasing, otherwise git push may look stuck for ten minutes.',
   level: 'lesson', corrected: true, project: 'my-plugins',
-  keywords: ['git push', 'proxy', 'hang', 'release'],
-  importance: 4,
+  keywords: ['git push', 'proxy', 'hang', 'release'], importance: 4,
 })
-
-memory_search({ query: 'why is push stuck', budget: 800 })
-memory_search({ mode: 'list', project: 'my-plugins', status: 'active', sort: 'recent', k: 20 })
+memory_search({ query: 'push seems stuck', budget: 800 })
 memory_read({ id: '0mww…', neighbors: 6, budget: 1200 })
 ```
 
-No database setup or schema file is needed. The DSH plugin uses the host's library; a standalone CLI / MCP server creates a library in the current workspace on the first `memory_remember`. Search, project profiles, the graph, and snapshots all read from that one library.
+Or use the CLI directly:
 
-## New workspace shows no memories? Send `/meow-trust`
-
-**If memories seem to have vanished, nothing is injected, or reflection/dream never responds, check this first.** When a workspace already contains `.dsh-meow/` (copied from another directory, moved between machines, bundled with an old project, or someone else's memory library) and this machine has not trusted that path, the plugin treats it as an **untrusted external memory library**. Memory injection, retrieval, dreaming/reflection, writes, and all `memory_*` tools are paused. It may look like there is no memory, or the assistant may only say "nothing to remember / no reflection needed". **Existing data is not deleted.** The CLI / MCP engine likewise refuses reads and writes in an untrusted workspace.
-
-If this is your own project, confirm it by sending this in the DSH input box:
-
-```text
-/meow-trust
+```bash
+npx -y dsh-macro-memory search "push seems stuck"
+npx -y dsh-macro-memory read <id>
+npx -y dsh-macro-memory ui       # local management UI bound to 127.0.0.1
 ```
 
-It takes effect immediately; no restart and no data re-import are needed. For CLI / MCP, run `node bin/macro-memory.mjs trust --cwd <workspace>` (or `npx -y dsh-macro-memory trust "<workspace>"`); both surfaces share the same trusted-workspace list. Do not trust repositories you do not recognize; remove `.dsh-meow/` or switch to a clean workspace to keep memory disabled there.
+### A new workspace looks paused?
 
-The untrusted-workspace notice instructs the assistant to tell you how to recover in its first reply. If you only see "nothing to remember / no reflection needed" with no explanation, check whether the workspace is untrusted, and send `/meow-trust` if it is your project. See the trust gate in [Security](docs/SECURITY.md) and section 3.1 of [Operations](docs/OPERATIONS.md).
+Memory lives under the workspace's `.dsh-meow/`. On an unfamiliar project with a memory database, automatic injection and background consolidation wait for trust. After checking the directory, send `/meow-trust` in DSH, or pre-approve it from a shell:
 
-## Where to see what it remembers, spends, and skips
+```bash
+npx -y dsh-macro-memory trust "/path/to/project"
+```
 
-Many people install it and only notice the tools, assuming there is no place to inspect history. Three ledgers are always available:
+DSH and CLI/MCP share the trust list. If recall still seems absent, check the workspace path, trust status and [operations manual](docs/OPERATIONS.md) before touching the database. Non-DSH hosts do not receive DSH session hooks; schedule consolidation yourself or call `memory_dream` explicitly.
 
-1. **Browse all memories (not just this turn's matches)**
+## Seven layers, one database
 
-   ```js
-   memory_search({ mode: 'list', status: 'all', sort: 'recent', k: 50, offset: 0 })
-   ```
-
-   `mode:'list'` browses the library without keyword ranking. `status:'all'` includes stale (superseded) and archived entries; `project` / `level` / `days` are hard filters; `k` is at most 50; the header reports "total N, items x–y" so you can page through the full history with `offset`.
-
-2. **Inspect every injection round and why an entry was rejected**
-
-   ```js
-   memory_admin({ action: 'inject', limit: 20 })
-   memory_admin({ action: 'why', id: '0mww…' })
-   ```
-
-   The injection ledger lists each round's picked entries, their character counts, and rejection reasons (`literal` / `floor` / `margin` / window / suspect edge / budget). `why` shows a memory's first write, recall count, revision history, supersession chain, and conflicts. The DSH sidebar's "Macro Memory" panel includes an injection-ledger page, and "Macro Memory · Graph" visualizes connections and paths.
-
-3. **Inspect budgets, tool cost, and per-entry spending**
-
-   ```js
-   memory_admin({ action: 'inject_budget' })
-   memory_admin({ action: 'budget' })
-   memory_admin({ action: 'cost' })
-   ```
-
-   `inject_budget` shows defaults, overrides, and effective values for the five runtime budget segments. `budget` shows per-memory injection spending, reconciling estimated upper bounds against the measured `dream-debug.log`. `cost` shows recent tool-call argument/result characters, latency, and success rate. When `injectLeverage` is enabled, `inject` also appends "worth it / wasted" entries. The injection ledger records **actual characters** (the resident manual is 1,280 characters, about 0.4K tokens; exact token counts depend on the model tokenizer) — estimates are never presented as measurements.
-
-## The ten tools
-
-| Tool | What it does |
-| --- | --- |
-| `memory_remember` | Write a memory with level, project, keywords, importance, optional `expires_hint`; exact duplicates merge, whole-passage supersession keeps the old body in history |
-| `memory_update` | Patch one sentence, append, restore a revision; change tags, project, importance, expiry, or status |
-| `memory_search` | Lexical/semantic + graph search; modes `graph`, `bridge`, `similar`, `list`, `docScope`; hard filters for project/level/status/days; `as_of` time travel; `pack` adjacent results |
-| `memory_read` | Read the full body plus neighbors under a budget; body text is never truncated; explains supersession and expiry |
-| `memory_graph` | Focus one memory in chat: body, provenance notes, parent/child tree, up to 40 graph neighbors (`neighbors=6` by default, `0` for the card and link only), and a clickable `/api/memory-nebula/app?focus=<id>` deep link that opens the existing graph panel on that node. Read-only and visibility-aware; if the graph is unavailable it still returns the card and link and honestly reports that neighbors could not be fetched |
-| `memory_project` | Project overview with a generated profile (positioning, recent, shipped, version line, todos, health), six detail groups, or `group:"docs"`; `"*"` lists every project |
-| `memory_link` | Create typed links, explain the shortest evidence path, mute wrong automatic links, fix broken links in the pending queue |
-| `memory_dream` | Consolidate a session's memories into durable entries; dry-run or apply; ledger included |
-| `memory_admin` | Operations panels: `home`, `stats`, `hygiene`, `sources`, `why`, `ingest`, `cost`, `inject`, `inject_budget`, `budget`, `suspect`, `snapshot`, `dream`, `links`, `projects`, `guide` |
-| `memory_audit` | Read-only audit with structured findings (`code`, `severity`, `evidence`, `suggestedTool`, `suggestedArgs`, `requiresConfirmation`, `verifyBy`); scopes `all`, `budget`, `links`, `graph`, `snapshot`, `secret` |
-
-In addition to the tools, the plugin injects one compact resident manual and writes a per-round injection ledger. Memory panels are static iframes: they never enter the request prefix, the tool schema, or the resident prompt.
-
-## How it works
-
-1. **Candidates** — local retrieval (no LLM) + graph neighborhood + co-occurrence keyword expansion. A 1,200-entry library has a 2.9 ms median retrieval time.
-2. **Gates** — a literal gate (matching only a function word does not count), a score floor, a same-topic gate, and a margin gate (far below the top hit does not enter). Each rejection is recorded with a reason.
-3. **Injection** — resident manual + matching entries, packed by character budget; per-entry and per-session limits apply.
-4. **Ledger** — real character counts per picked entry, five rejection categories, and per-round totals.
-
-## Install, surfaces, and data
-
-| Surface | How to use | Notes |
+| Layer | What belongs there | Default scope |
 | --- | --- | --- |
-| DSH plugin | Install `dsh-macro-memory` from the marketplace or npm; restart DSH | Panels, slash commands `/dream` and `/meow-trust` |
-| MCP server | `npx -y dsh-macro-memory mcp` | Same tools and schema for any MCP host |
-| CLI | `macro-memory` (also `dsh-macro-memory`) | Same core; `macro-memory ui` starts a local UI on `127.0.0.1` with a one-time token |
+| `soul`, `user` | Lasting agent conduct; stable user context | `private` |
+| `rules` | Explicit constraints and red lines | `workspace` |
+| `project`, `fact`, `topic` | Project context, facts, decisions and background | `workspace` |
+| `lesson` | Mistakes, reusable procedures and corrections | `workspace` |
 
-The plugin, MCP server, and CLI share the same local SQLite core. `MACRO_MEMORY_HOME` can point all of them at the same data directory. By default each workspace keeps its own library; the graph sidecar is rebuildable; automatic snapshots and recovery metadata are kept alongside. Optional `@huggingface/transformers` / `onnxruntime-node` enable semantic retrieval and reranking; without them lexical retrieval works normally and reports why the optional layer is off.
+Defaults yield to explicit scope and ownership checks. Similar remembers can merge keywords and importance; metadata-only merges do not recompute content-derived sidecars or resurrect a cleared expiry. `update` keeps revisions, supports `as_of` reads and `restore`. `stale` and `archived` are lifecycle states, not deletion: superseded knowledge may still be evidence.
+
+## Ten tools
+
+| Tool | What it is for |
+| --- | --- |
+| `memory_remember` | Store facts, preferences, lessons and project context with optional provenance, expiry and correction flags. |
+| `memory_update` | Edit or append text, change salience/keywords/scope, set status, or restore a prior revision. |
+| `memory_search` | Daily recall, list browsing, `as_of` history, neighbor context, budgets and scoring explanations. |
+| `memory_read` | Read an id with neighbors, provenance, revision history, supersession chain and blueprint placement. |
+| `memory_graph` | Inspect a focus, tree, neighbors and evidence chain; get a deep link into the visual graph. |
+| `memory_project` | View a project's profile, structure, decisions, todo, progress and operations. |
+| `memory_link` | Create or remove edges, mute a wrong inferred edge, find the shortest evidence path. |
+| `memory_dream` | Preview or run consolidation, deduplication and archiving; background work can pause for a user interruption and resume. |
+| `memory_admin` | Read-only ledgers plus explicit operations: stats, why, inject, cost, budget, health, snapshots and restore. |
+| `memory_audit` | Read-only diagnosis of duplicates, conflicts, oversized entries, orphans, expiry and suspicious links. |
+
+The runtime schema is authoritative. DSH, MCP and CLI use the same tool implementations.
+
+### Controlled writes and recovery
+
+- Explicit expiry hints can be dates or review instructions and take precedence over inferred reminders; expiry prompts review rather than silently deleting memory.
+- `verified` / `disputed` evidence supports references. Automatic evidence follows actual content changes; explicit evidence may be added independently.
+- Sensitive content is redacted when recorded in bypass accounting, without copying secrets into receipts.
+- Version splits preserve ownership and visibility; merging into someone else's shared entry records the actual editor without letting that editor change the original owner's boundary.
+
+## Projects, graph and blueprints
+
+`memory_project` groups project decisions, todo and progress across sessions, while `memory_search` can still filter by project, layer, status and age. The graph is a supporting index, never a replacement for the primary store's content, state or access checks.
+
+The **blueprint** editor in the graph panel lets you arrange a tree before committing it. Drafts stay in the graph sidecar and never enter recall. Publishing requires explicit confirmation and a preview of creates, updates and attachments; published nodes are ordinary memories. Publish history supports rollback, skips entries changed after publication, and does not silently overwrite newer edits. Graph display and blueprints belong to `dsh-memory-nebula`; content and state remain owned by the `meow-memory` store.
+
+## One engine, several surfaces
+
+| Surface | How to use it | What you get |
+| --- | --- | --- |
+| DSH plugin | Plugin market or `npm i dsh-macro-memory` | Native tools, resident guide, background dream/reflect, panels, `/dream` and `/meow-trust` |
+| MCP | `npx -y dsh-macro-memory mcp` | Ten tools and instructions over stdio JSON-RPC; protocol revisions include 2025-06-18 |
+| CLI / standalone binary | `macro-memory search/update/read/ui…` or a Release asset | Scripting, CI, local inspection and hosts without Node |
+
+Homebrew: `brew install hanhan9999999999999999999/tap/macro-memory`. Releases include standalone Windows, macOS and Linux binaries with checksums. See the [operations manual](docs/OPERATIONS.md) for platform details and recovery procedures.
+
+Useful human-facing commands:
+
+```bash
+macro-memory injection                 # the actual resident guide sent to the model
+macro-memory ambient --chars 600       # preview the per-turn status snapshot
+macro-memory update <id> --append "Add a detail"
+macro-memory update <id> --restore 1    # restore the previous revision
+macro-memory forget <id> --stale       # mark completed; not a physical delete
+macro-memory stats --json              # separate store and graph counts
+```
+
+## Install and data locations
+
+Requires Node.js 24 or newer for the built-in `node:sqlite`. No mandatory native addon and no install script.
+
+| Use | Location |
+| --- | --- |
+| DSH library | `<DSH_HOME>/storages/meow-memory/.dsh-meow/memory.db`, one per workspace |
+| DSH plugin data | Windows `%DSH_HOME%\macro-memory`; macOS/Linux `~/.dsh/macro-memory` |
+| Standalone CLI/MCP | Windows `%APPDATA%\macro-memory`; macOS `~/Library/Application Support/macro-memory`; Linux `$XDG_DATA_HOME/macro-memory` |
+| Override standalone data root | `MACRO_MEMORY_HOME` |
+
+On macOS, DSH's `app.asar` is integrity-checked. Macro Memory leaves the host bundle untouched and installs through its plugin profile. Confirm where a library lives and whether it needs a backup before deleting a workspace.
 
 ## Performance and evaluation
 
-| Metric | Reading |
-| --- | --- |
-| Tools exposed | 10 unified `memory_*` tools |
-| Resident prompt | 1,280 characters (about 0.4K tokens) |
-| Tool schema | 20,896 bytes |
-| Retrieval latency | 2.9 ms median on a 1,200-entry library (local, no LLM) |
-| Cold start | about 3.2 s |
-| Large library | about 29 ms per query on 2,000 entries |
-| Self-checks | 209 probe scripts, 8,600+ executable assertions (see [evaluation claims](https://github.com/hanhan9999999999999999999/dsh-macro-memory/blob/main/docs/EVAL-CLAIMS.md) for the current baseline) |
-| Platforms | Windows, macOS, Linux with Node >= 24 |
+All figures come from a frozen workload on one machine, with only the system under test changed. Definitions and reproduction details are in [evaluation claims](docs/EVAL-CLAIMS.md).
 
-Retrieval quality, reranking results, and the full measurement methodology live in [EVAL-CLAIMS.md](https://github.com/hanhan9999999999999999999/dsh-macro-memory/blob/main/docs/EVAL-CLAIMS.md) and [TESTING.md](https://github.com/hanhan9999999999999999999/dsh-macro-memory/blob/main/docs/TESTING.md). Chinese cross-encoder reranking is positive on the full unpacked evaluation set (hit@1 0.3605 → 0.4886, MRR 0.4879 → 0.5998, before union reranking); when the reranker is present, dense voting is disabled for Chinese by default because dense + CE together degraded results.
+| Metric | Measurement | Conditions |
+| --- | --- | --- |
+| Resident guide | **1,280 characters** | Fixed guide each turn, excluding selected entries |
+| Retrieval latency | **2.9 ms median** | 1,200-entry library on Windows 11 |
+| First cold query | **3.2 s** | 2,660-entry library, including about 0.4 s schema setup |
+| Batched insert | **29 ms for 2,000 rows** | One transaction; not an end-to-end generation benchmark |
 
-## Reliability and honest limits
+Current source checks contain **223 probe scripts and 9,951 executable assertions**. Run affected probes while developing; reserve the full suite for milestones and release validation. Recall benchmarks are retrieval measurements, not a claim about end-to-end task success.
 
-- **Snapshots and recovery** — automatic snapshots, read-only comparison before restore, and refusal to restore empty shells. Consolidation and pruning can be run in dry-run mode first.
-- **Hygiene** — duplicate, stale same-topic, needs-update, padding, oversized, unread, island, self-echo, recall-but-never-read, write-heavy, and generic-keyword classes, plus cross-workspace copies reported separately.
-- **Provenance and time travel** — `memory_search({as_of})` reads the version effective at a past moment; `memory_admin({action:"why"})` shows first write, recall count, revision history, supersession chain, and conflicts. Old libraries need no migration.
-- **Privacy filtering** — `private` entries from another agent do not enter retrieval candidates, direct reads, project profiles, `why`, injection (first-round snapshot, per-round hits, compression replay), consolidation ledgers, or graph recall/bridge/inspect/link/path/stats/hygiene. `private` is a visibility boundary inside shared workspaces, **not an OS-level security boundary**.
-- **Graceful fallback** — a missing model, missing dependency, damaged graph, or damaged library falls back to lexical retrieval with an explanation instead of throwing or leaving half-written state.
-- **Limits** — it stores agent-written memory entries, not an arbitrary codebase index; it is single-machine, single-writer; it does not auto-select what is worth remembering; it is still pre-1.0, and the detailed changelog is in Chinese.
+## Reliability by design
 
-## Development
+- **One authority:** SQLite owns content and status. Graph data and blueprint drafts are sidecars with explicit publication.
+- **Ownership-aware:** `private`, `workspace` and `global` scopes are enforced across writes, merges and version splits. Editing another owner's shared memory does not silently transfer ownership.
+- **History stays inspectable:** revisions, supersession, stale/archive states, snapshots and read-only health checks keep a path back without silently erasing earlier conclusions.
+- **Resumable background work:** interrupted consolidation and reflection keep durable jobs and pending messages; a failed post-enqueue callback cannot release a lease for work already queued.
+- **Not a secrets vault:** sensitive writes are redacted in bypass ledgers, but this is an agent memory tool. Do not intentionally store passwords, tokens or private keys as ordinary memories.
 
-The authoritative full documentation is in Chinese: [docs/SKELETON.md](https://github.com/hanhan9999999999999999999/dsh-macro-memory/blob/main/docs/SKELETON.md) (generated project map), [docs/TESTING.md](https://github.com/hanhan9999999999999999999/dsh-macro-memory/blob/main/docs/TESTING.md), [docs/CHANGELOG.md](https://github.com/hanhan9999999999999999999/dsh-macro-memory/blob/main/docs/CHANGELOG.md), and [reports/](https://github.com/hanhan9999999999999999999/dsh-macro-memory/tree/main/reports).
+## Project and license
 
-```bash
-node build.mjs                              # rebuild client bundles
-node tools/skeleton.mjs                     # regenerate docs/SKELETON.md
-node tools/probe-fusion.mjs                 # focused probe for the fusion layer
-node tools/check-all.mjs                    # full self-check suite (211 probes)
-node tools/sync-trees.mjs --apply           # sync work tree to installed trees
-node verify.mjs                             # static + documentation consistency check
-```
-
-## Documentation
-
-- [docs/SKELETON.md](https://github.com/hanhan9999999999999999999/dsh-macro-memory/blob/main/docs/SKELETON.md) — generated project skeleton and export index
-- [docs/TESTING.md](https://github.com/hanhan9999999999999999999/dsh-macro-memory/blob/main/docs/TESTING.md) — probes, baselines, and how failures are proven
-- [docs/EVAL-CLAIMS.md](https://github.com/hanhan9999999999999999999/dsh-macro-memory/blob/main/docs/EVAL-CLAIMS.md) — evaluation claims and measurement details
-- [docs/CHANGELOG.md](https://github.com/hanhan9999999999999999999/dsh-macro-memory/blob/main/docs/CHANGELOG.md) — every change, reading, and rollback
-- [docs/BLUEPRINT.md](https://github.com/hanhan9999999999999999999/dsh-macro-memory/blob/main/docs/BLUEPRINT.md) — editable memory blueprints published as memory trees
-- [reports/](https://github.com/hanhan9999999999999999999/dsh-macro-memory/tree/main/reports) — audit and fix reports
-
-## License and bundled components
-
-MIT. Macro Memory bundles and extends [meow-memory](https://github.com/Phant0Meow/dsh-meow-memory) and [dsh-memory-nebula](https://github.com/Phant0Meow/dsh-memory-nebula); see [LICENSE](https://github.com/hanhan9999999999999999999/dsh-macro-memory/blob/main/LICENSE) and the third-party table in the Chinese README for details.
+Macro Memory combines the local memory engine from `meow-memory` with the graph and panels from `dsh-memory-nebula`. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md), [vendor/VENDOR.json](vendor/VENDOR.json) and [LICENSE](LICENSE). Development checks: `node verify.mjs` for structural invariants; `node tools/check-all.mjs` only at milestones; `node tools/check-release.mjs` for release gates. Documentation map: [docs/README.md](docs/README.md).
