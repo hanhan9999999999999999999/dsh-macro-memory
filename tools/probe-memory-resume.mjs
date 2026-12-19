@@ -1,0 +1,205 @@
+// [P598] 用户插话打断后台整理/反思时，保存未完成的任务，在后续用户轮收尾重排，正常完成不重发。
+import { mkdtempSync, mkdirSync, rmSync, existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { root } from './_root.mjs'
+
+const scratch = mkdtempSync(join(tmpdir(), 'p598-resume-'))
+process.env.DSH_HOME = join(scratch, 'home')
+mkdirSync(process.env.DSH_HOME, { recursive: true })
+const M = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
+let pass = 0
+let fail = 0
+const ok = (name, cond, detail = '') => {
+  if (cond) { pass++; console.log(`PASS  ${name}${detail ? ` · ${detail}` : ''}`) }
+  else { fail++; console.log(`FAIL  ${name}${detail ? ` · ${detail}` : ''}`) }
+}
+const dir = '.dsh-meow'
+const wsOf = (tag) => { const ws = mkdtempSync(join(scratch, `ws-${tag}-`)); mkdirSync(join(ws, dir), { recursive: true }); return ws }
+const textOf = (m) => typeof m === 'string' ? m : (Array.isArray(m?.content) ? m.content.map((b) => typeof b === 'string' ? b : b?.text ?? '').join('\n') : '')
+const agentOf = (ws, sid, sent, failSend = false) => ({
+  session: { header: { id: sid, cwd: ws } },
+  followup(m) { if (failSend) throw new Error('probe: queue unavailable'); sent.push({ via: 'followup', m }) },
+  steer(m) { if (failSend) throw new Error('probe: steer unavailable'); sent.push({ via: 'steer', m }) },
+})
+const userEvent = { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: '先回答主人的临时问题' }] } }
+const pluginEvent = { type: 'user/message', data: { source: { kind: 'plugin:meow-memory' }, content: [{ type: 'text', text: '[meow-memory-reflect] 后台任务' }] } }
+const ctx = { logger: { info() {}, warn() {}, error() {}, debug() {} } }
+const cleanup = []
+try {
+  // D1–D8：梦境保存组号；被插话时保持租约，下一用户轮续做的是同一组，随后仍逐组完成。
+  const ws = wsOf('dream'); cleanup.push(ws)
+  const sid = 'p598-dream'
+  const db = M.getDb(ws, dir)
+  db.insert({ level: 'fact', content: 'P598 梦境分组夹具：用于验证用户插话后的续做。', project: '全局', source_session: sid })
+  const sent = []
+  const agent = agentOf(ws, sid, sent)
+  const trace = {}
+  const started = M.startWindowDream(ctx, agent, ws, dir, () => {}, 30, trace)
+  ok('D1 真启动一轮梦境并保存任务', started === true && sent.length === 1 && textOf(sent[0].m).includes('[meow-memory-dream]'), `sent=${sent.length}`)
+  let job = M.readBackgroundJob(db, 'dreamresume', sid)
+  ok('D2 初始任务持久化为 queued/group0', job?.status === 'queued' && job?.group === 0 && job?.id, JSON.stringify(job))
+  const rounds = [{ kind: 'project-summary', projects: ['甲'] }, { kind: 'project-summary', projects: ['乙'] }, { kind: 'project-summary', projects: ['丙'] }]
+  db.setDreamMeta(`dreamplan:${sid}`, JSON.stringify(rounds))
+  M.noteBackgroundTurnStart(agent, dir, textOf(sent[0].m))
+  ok('D3 后台消息开跑标记 running', M.readBackgroundJob(db, 'dreamresume', sid)?.status === 'running')
+  M.noteBackgroundUserEvent(agent, dir, userEvent)
+  job = M.readBackgroundJob(db, 'dreamresume', sid)
+  ok('D4 真用户插话改为 waiting，保留原组', job?.status === 'waiting' && job?.interruptedByUser === true && job?.group === 0, JSON.stringify(job))
+  ok('D5 被打断不等于整理完成', db.getWindow(sid)?.last_dream_time === null && db.getDreamLease(sid)?.group_idx === 0)
+  const resumed1 = M.resumePausedDream(agent, dir)
+  job = M.readBackgroundJob(db, 'dreamresume', sid)
+  const r1 = textOf(sent[1]?.m)
+  ok('D6 下一轮续排原组，带原分组标识和续做说明', resumed1 && sent[1]?.via === 'followup' && r1.includes('[meow-dream-group 1/3') && r1.includes('【续做】'), sent[1]?.via)
+  ok('D7 续排后是 queued、组号不跳、租约不重领', job?.status === 'queued' && job?.group === 0 && job?.started === false && job?.attempts === 1 && db.getDreamLease(sid)?.group_idx === 0, JSON.stringify(job))
+  M.noteBackgroundTurnStart(agent, dir, r1)
+  M.advanceDream(agent, dir, () => {})
+  job = M.readBackgroundJob(db, 'dreamresume', sid)
+  ok('D8 完成原组后正常推进并排下一组', job?.group === 1 && job?.status === 'queued' && textOf(sent[2]?.m).includes('[meow-dream-group 2/3'), `sent=${sent.length}`)
+  M.noteBackgroundTurnStart(agent, dir, textOf(sent[2].m))
+  M.noteBackgroundUserEvent(agent, dir, userEvent)
+  ok('D9 后续组再次被插话也保存当前组', M.readBackgroundJob(db, 'dreamresume', sid)?.status === 'waiting' && M.readBackgroundJob(db, 'dreamresume', sid)?.group === 1)
+  ok('D10 第二次续做仍是第 2/3 组，不回到开头', M.resumePausedDream(agent, dir) && textOf(sent[3]?.m).includes('[meow-dream-group 2/3') && M.readBackgroundJob(db, 'dreamresume', sid)?.attempts === 2)
+  M.noteBackgroundTurnStart(agent, dir, textOf(sent[3].m))
+  M.advanceDream(agent, dir, () => {})
+  M.noteBackgroundTurnStart(agent, dir, textOf(sent[4].m))
+  M.advanceDream(agent, dir, () => {})
+  ok('D11 最后一组正常完成才封存并清任务', db.getDreamLease(sid) === null && db.getWindow(sid)?.last_dream_time > 0 && M.readBackgroundJob(db, 'dreamresume', sid) === undefined, `sent=${sent.length}`)
+  ok('D12 正常完成后不再续跑/重发', M.resumePausedDream(agent, dir) === false && sent.length === 5)
+
+  // D13–D14：显式取消（无用户消息）也只转 waiting，不把已做过的组封存成 aborted；后续用户轮可续做同一组。
+  const wsAbort = wsOf('abort'); cleanup.push(wsAbort)
+  const sidAbort = 'p598-abort'
+  const dbAbort = M.getDb(wsAbort, dir)
+  dbAbort.insert({ level: 'fact', content: 'P598 取消续做夹具：后台任务被中断时不能假装已经整理完成。', project: '全局', source_session: sidAbort })
+  const sentAbort = []
+  const agentAbort = agentOf(wsAbort, sidAbort, sentAbort)
+  M.startWindowDream(ctx, agentAbort, wsAbort, dir, () => {}, 30, {})
+  M.noteBackgroundTurnStart(agentAbort, dir, textOf(sentAbort[0].m))
+  M.pauseBackgroundTurn(agentAbort, dir)
+  M.noteBackgroundUserEvent(agentAbort, dir, pluginEvent)
+  ok('D13 后台取消后保留 waiting 和租约，未封存成已完成', dbAbort.getWindow(sidAbort)?.last_dream_time === null && dbAbort.getDreamLease(sidAbort) !== null && M.readBackgroundJob(dbAbort, 'dreamresume', sidAbort)?.status === 'waiting')
+  ok('D14 后续用户轮可重新排原组', M.resumePausedDream(agentAbort, dir) && sentAbort.length === 2 && textOf(sentAbort[1].m).includes('[meow-dream-group 1/1') && textOf(sentAbort[1].m).includes('【续做】'))
+
+  // R1–R10：反思保存原始报文；失败可重试，成功排队不重复；后续写入真正完成才清任务。
+  const wsR = wsOf('reflect'); cleanup.push(wsR)
+  const sidR = 'p598-reflect'
+  const dbR = M.getDb(wsR, dir)
+  const raw = M.createUserMessage ? M.createUserMessage({ content: [{ type: 'text', text: '[meow-memory-reflect] 原始任务\n\n【最近一轮摘录】\n请整理 P598 的教训。' }], source: { kind: 'plugin:meow-memory' } }) : { role: 'user', content: [{ type: 'text', text: '[meow-memory-reflect] 原始任务\n\n【最近一轮摘录】\n请整理 P598 的教训。' }], source: { kind: 'plugin:meow-memory' } }
+  const rjob = M.queueReflectBackground(dbR, sidR, raw)
+  ok('R1 发反思前先持久化原始报文', rjob?.kind === 'reflect' && rjob?.status === 'queued' && rjob?.message?.includes('P598 的教训') && M.readBackgroundJob(dbR, 'reflectresume', sidR)?.id === rjob.id)
+  const sentR = []
+  const agentR = agentOf(wsR, sidR, sentR)
+  M.noteBackgroundTurnStart(agentR, dir, textOf(raw))
+  M.noteBackgroundUserEvent(agentR, dir, userEvent)
+  ok('R2 反思执行中被真用户插话，保存 waiting', M.readBackgroundJob(dbR, 'reflectresume', sidR)?.status === 'waiting' && M.readBackgroundJob(dbR, 'reflectresume', sidR)?.interruptedByUser === true)
+  const badSent = []
+  ok('R3 暂时排不进队列时保留 waiting，不丢任务', M.resumePausedReflect(agentOf(wsR, sidR, badSent, true), dir) === false && badSent.length === 0 && M.readBackgroundJob(dbR, 'reflectresume', sidR)?.status === 'waiting' && M.readBackgroundJob(dbR, 'reflectresume', sidR)?.attempts === 1)
+  ok('R4 队列恢复后重排原报文并附续做说明', M.resumePausedReflect(agentR, dir) && sentR.length === 1 && sentR[0].via === 'followup' && textOf(sentR[0].m).includes('P598 的教训') && textOf(sentR[0].m).includes('【续做】') && textOf(sentR[0].m).includes('[meow-memory-reflect]'))
+  job = M.readBackgroundJob(dbR, 'reflectresume', sidR)
+  ok('R5 已排队后不重复发送', job?.status === 'queued' && job?.attempts === 2 && M.resumePausedReflect(agentR, dir) === false && sentR.length === 1)
+  M.noteBackgroundUserEvent(agentR, dir, pluginEvent)
+  ok('R6 插件自己的消息不冒充用户插话', M.readBackgroundJob(dbR, 'reflectresume', sidR)?.status === 'queued')
+  M.noteBackgroundTurnStart(agentR, dir, textOf(sentR[0].m))
+  ok('R7 重排报文真正开跑后标记 running', M.readBackgroundJob(dbR, 'reflectresume', sidR)?.status === 'running')
+  ok('R8 仅在后台任务完成路径清理后不再重发', M.clearBackgroundJob(dbR, 'reflectresume', sidR, job.id) && M.readBackgroundJob(dbR, 'reflectresume', sidR) === undefined && M.resumePausedReflect(agentR, dir) === false && sentR.length === 1)
+  const wrongId = M.queueReflectBackground(dbR, sidR, raw)
+  ok('R9 旧任务的迟到清理不会删掉新任务', M.clearBackgroundJob(dbR, 'reflectresume', sidR, 'older-job') === false && M.readBackgroundJob(dbR, 'reflectresume', sidR)?.id === wrongId.id)
+  M.clearBackgroundJob(dbR, 'reflectresume', sidR, wrongId.id)
+  const wsOther = wsOf('other'); cleanup.push(wsOther)
+  const dbOther = M.getDb(wsOther, dir)
+  const otherJob = M.queueReflectBackground(dbOther, sidR, raw)
+  ok('R10 不同工作区的同名会话各自保存，不串消息', otherJob?.id && M.readBackgroundJob(dbOther, 'reflectresume', sidR)?.message.includes('P598') && M.readBackgroundJob(dbR, 'reflectresume', sidR) === undefined)
+
+  // H1–H8：挂载实际插件事件处理，取消后的新用户轮自动续排；验证的不是单独调用 helper。
+  const noop = () => {}
+  const hookHandlers = new Map()
+  const hookTools = new Map()
+  const hookBase = {
+    webServer: { register: noop, registerRoutes: noop, route: noop },
+    connection: { on: noop }, settings: { get: () => undefined, set: noop, watch: noop, installSection: noop },
+    configEditor: { register: noop }, reflect: { get: () => undefined }, session: null,
+    commands: { register: noop, list: () => [] }, sessionPersistence: { list: async () => [] },
+    tools: { register(def) { hookTools.set(def.name, def); return () => hookTools.delete(def.name) }, get: (name) => hookTools.get(name), list: () => [...hookTools.keys()] },
+    systemPrompt: { section: () => noop, context: () => noop, tools: noop },
+    logger: { warn: noop, info: noop, error: noop, debug: noop },
+    effect(fn) { try { fn() } catch {} return noop },
+    on(name, fn) { if (!hookHandlers.has(name)) hookHandlers.set(name, []); hookHandlers.get(name).push(fn); return noop },
+  }
+  const hookCtx = new Proxy(hookBase, { get(target, key) { return key in target ? target[key] : noop } })
+  await (M.default ?? M).apply(hookCtx, { homeDir: process.env.DSH_HOME, promptLang: 'zh' })
+  const onHook = (name, p) => Promise.all((hookHandlers.get(name) ?? []).map((fn) => fn(p)))
+  const hookAgent = (ws, sid) => {
+    const events = []
+    const sent = []
+    const agent = { session: { id: sid, header: { id: sid, cwd: ws }, events }, followup(m) { sent.push({ via: 'followup', m }) }, steer(m) { sent.push({ via: 'steer', m }) } }
+    const emit = async (type, data) => { const event = { type, data, time: Date.now() }; events.push(event); await Promise.all((hookHandlers.get('session/event') ?? []).map((fn) => fn(agent.session, event))) }
+    return { agent, events, sent, emit }
+  }
+
+  const wsH = wsOf('hook-dream'); cleanup.push(wsH)
+  const sidH = 'p598-hook-dream'
+  const dbH = M.getDb(wsH, dir)
+  dbH.insert({ level: 'fact', content: 'P598 真实钩子夹具：三组整理在第二组被用户打断后要继续。', project: '全局', source_session: sidH })
+  const dh = hookAgent(wsH, sidH)
+  M.startWindowDream(ctx, dh.agent, wsH, dir, noop, 30, {})
+  dbH.setDreamMeta(`dreamplan:${sidH}`, JSON.stringify([{ kind: 'project-summary', projects: ['甲'] }, { kind: 'project-summary', projects: ['乙'] }, { kind: 'project-summary', projects: ['丙'] }]))
+  await dh.emit('turn/start', { turn: 1 })
+  await dh.emit('user/message', { source: dh.sent[0].m.source, content: dh.sent[0].m.content })
+  ok('H1 真事件识别后台消息已开跑', M.readBackgroundJob(dbH, 'dreamresume', sidH)?.status === 'running')
+  await onHook('agent/turn-stopping', { agent: dh.agent, turn: 1 })
+  ok('H2 真 turn-stopping 正常推进到下一组', dh.sent.length === 2 && dh.sent[1].via === 'steer' && textOf(dh.sent[1].m).includes('[meow-dream-group 2/3') && M.readBackgroundJob(dbH, 'dreamresume', sidH)?.status === 'queued' && M.readBackgroundJob(dbH, 'dreamresume', sidH)?.group === 1)
+  await dh.emit('turn/start', { turn: 2 })
+  await dh.emit('user/message', { source: dh.sent[1].m.source, content: dh.sent[1].m.content })
+  await dh.emit('user/message', { source: { kind: 'user' }, content: [{ type: 'text', text: '先回答临时问题' }] })
+  await dh.emit('turn/end', { reason: { kind: 'aborted' } })
+  const hAbort = M.readBackgroundJob(dbH, 'dreamresume', sidH)
+  ok('H3 真用户插话及取消保留 waiting、当前组和租约', hAbort?.status === 'waiting' && hAbort?.interruptedByUser === true && hAbort?.group === 1 && !!dbH.getDreamLease(sidH) && dbH.getWindow(sidH)?.last_dream_time === null, JSON.stringify(hAbort))
+  await dh.emit('turn/start', { turn: 3 })
+  await dh.emit('user/message', { source: { kind: 'user' }, content: [{ type: 'text', text: '处理我的问题' }] })
+  await onHook('agent/turn-stopping', { agent: dh.agent, turn: 3 })
+  const hResume = M.readBackgroundJob(dbH, 'dreamresume', sidH)
+  ok('H4 正常用户轮收尾自动续排同组', dh.sent.length === 3 && dh.sent[2].via === 'followup' && textOf(dh.sent[2].m).includes('[meow-dream-group 2/3') && textOf(dh.sent[2].m).includes('【续做】'), dh.sent[2]?.via)
+  ok('H5 续排写回持久状态而非再次封存', hResume?.status === 'queued' && hResume?.group === 1 && hResume?.attempts === 1 && dbH.getWindow(sidH)?.last_dream_time === null)
+  await dh.emit('user/message', { source: dh.sent[2].m.source, content: dh.sent[2].m.content })
+  await onHook('agent/turn-stopping', { agent: dh.agent, turn: 3 })
+  await dh.emit('user/message', { source: dh.sent[3].m.source, content: dh.sent[3].m.content })
+  await onHook('agent/turn-stopping', { agent: dh.agent, turn: 3 })
+  ok('H6 真钩子续做后最终封存并清任务', dh.sent.length === 4 && dbH.getDreamLease(sidH) === null && dbH.getWindow(sidH)?.last_dream_time > 0 && M.readBackgroundJob(dbH, 'dreamresume', sidH) === undefined)
+
+  const wsHR = wsOf('hook-reflect'); cleanup.push(wsHR)
+  const sidHR = 'p598-hook-reflect'
+  const dbHR = M.getDb(wsHR, dir)
+  const rawHR = { role: 'user', content: [{ type: 'text', text: '[meow-memory-reflect] 请整理原定教训。\n\n【最近一轮摘录】\nP598 钩子夹具。' }], source: { kind: 'plugin:meow-memory' } }
+  M.queueReflectBackground(dbHR, sidHR, rawHR)
+  const rh = hookAgent(wsHR, sidHR)
+  await rh.emit('turn/start', { turn: 10 })
+  await rh.emit('user/message', { source: rawHR.source, content: rawHR.content })
+  ok('H7 真事件识别反思开跑', M.readBackgroundJob(dbHR, 'reflectresume', sidHR)?.status === 'running')
+  await rh.emit('user/message', { source: { kind: 'user' }, content: [{ type: 'text', text: '回答完再继续' }] })
+  await rh.emit('turn/end', { reason: { kind: 'aborted' } })
+  ok('H8 反思被插话取消后保留 waiting', M.readBackgroundJob(dbHR, 'reflectresume', sidHR)?.status === 'waiting' && rh.sent.length === 0)
+  await rh.emit('turn/start', { turn: 11 })
+  await rh.emit('user/message', { source: { kind: 'user' }, content: [{ type: 'text', text: '先回答我' }] })
+  await onHook('agent/turn-stopping', { agent: rh.agent, turn: 11 })
+  ok('H9 正常用户轮收尾自动续排原反思报文', rh.sent.length === 1 && rh.sent[0].via === 'followup' && textOf(rh.sent[0].m).includes('P598 钩子夹具') && textOf(rh.sent[0].m).includes('【续做】') && M.readBackgroundJob(dbHR, 'reflectresume', sidHR)?.status === 'queued', `sent=${rh.sent.length}`)
+  await rh.emit('user/message', { source: rh.sent[0].m.source, content: rh.sent[0].m.content })
+  ok('H10 续排反思真正开跑时转为 running', M.readBackgroundJob(dbHR, 'reflectresume', sidHR)?.status === 'running')
+  await onHook('agent/turn-stopping', { agent: rh.agent, turn: 11 })
+  ok('H11 反思正常结束清任务且不多发', rh.sent.length === 1 && M.readBackgroundJob(dbHR, 'reflectresume', sidHR) === undefined)
+  await onHook('agent/turn-stopping', { agent: rh.agent, turn: 11 })
+  ok('H12 清完后的下一拍不复活任务', rh.sent.length === 1 && M.readBackgroundJob(dbHR, 'reflectresume', sidHR) === undefined)
+  const wsClean = wsOf('hook-clean'); cleanup.push(wsClean)
+  const cleanAgent = { session: { id: 'p598-clean', header: { id: 'p598-clean', cwd: wsClean }, events: [] } }
+  M.noteBackgroundUserEvent(cleanAgent, dir, userEvent)
+  const dbAfterUser = existsSync(join(wsClean, dir, 'memory.db'))
+  M.pauseBackgroundTurn(cleanAgent, dir)
+  ok('H13 无记忆库的工作区不因用户事件或取消而建库', !dbAfterUser && !existsSync(join(wsClean, dir, 'memory.db')), `afterUser=${dbAfterUser} afterAbort=${existsSync(join(wsClean, dir, 'memory.db'))}`)
+} finally {
+  for (const ws of cleanup) { try { M.getDb(ws, dir).close?.() } catch {} }
+  try { rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }) } catch {}
+}
+console.log('---')
+console.log(`probe-memory-resume: ${pass} passed, ${fail} failed`)
+process.exit(fail === 0 ? 0 : 1)

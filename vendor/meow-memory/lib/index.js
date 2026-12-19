@@ -1457,6 +1457,7 @@ var MemoryDb = class {
     this.clearDreamFailure(sessionId);
     this.delDreamMeta(`dreamplan:${sessionId}`);
     this.delDreamMeta(`dreamunsent:${sessionId}`); // [local-patch 2026-12-13 P151] 收尾/释放都清掉「没送出去的那一组」，别让它跨窗口重试
+    this.delDreamMeta(`dreamresume:${sessionId}`);
   }
   /** dream 失败释放：只清租约，**不动 last_dream_time**——窗口保持「待整理」状态，
    *  下个检查周期 windowNeedsDream 仍成立即自动重试。
@@ -1467,6 +1468,7 @@ var MemoryDb = class {
     this.db.prepare(`UPDATE windows SET dream_owner = NULL, dream_started_at = NULL, dream_progress_at = NULL, dream_group_idx = NULL, dream_T = NULL WHERE session_id = ?`).run(sessionId);
     this.delDreamMeta(`dreamplan:${sessionId}`);
     this.delDreamMeta(`dreamunsent:${sessionId}`);
+    this.delDreamMeta(`dreamresume:${sessionId}`);
   }
   // ── dream 失败计数（issue #36）──────────────────────────────────────────────
   // 存 dream_meta（KV，跨实例/重启共享）：`dreamfail_c:<sid>` = 连续失败次数、
@@ -14826,6 +14828,181 @@ function sendMemoryTurn(agent, msg, workspace, dir, tag) {
     return false;
   }
 }
+// [local-patch 2026-12-19 P598] 后台反思/梦境在用户插话时只暂停，不冒充完成；进展留在 SQLite。
+var BACKGROUND_RESUME_NOTE = "【续做】上一轮后台记忆任务被用户插话打断；用户的问题已另行处理。现在继续原任务：先复核已经写入的结果与仍未完成的步骤，避免重复写入；沿用原定范围与判据，完成后汇报原任务的结果。";
+function backgroundJobKey(prefix, sessionId) {
+  return `${prefix}:${sessionId}`;
+}
+function readBackgroundJob(db, prefix, sessionId) {
+  try {
+    const raw = db.getDreamMeta(backgroundJobKey(prefix, sessionId));
+    if (typeof raw !== "string") return void 0;
+    const job = JSON.parse(raw);
+    if (!job || typeof job !== "object" || job.session !== sessionId || typeof job.id !== "string" || job.id === "") return void 0;
+    return job;
+  } catch {
+    return void 0;
+  }
+}
+function writeBackgroundJob(db, prefix, job) {
+  job.updatedAt = Date.now();
+  db.setDreamMeta(backgroundJobKey(prefix, job.session), JSON.stringify(job));
+  return job;
+}
+function clearBackgroundJob(db, prefix, sessionId, id) {
+  try {
+    const cur = readBackgroundJob(db, prefix, sessionId);
+    if (id !== void 0 && cur !== void 0 && cur.id !== id) return false;
+    db.delDreamMeta(backgroundJobKey(prefix, sessionId));
+    return true;
+  } catch {
+    return false;
+  }
+}
+function newBackgroundJob(kind, sessionId, extra = {}) {
+  return { id: Date.now() + "-" + randomUUID().slice(0, 8), kind, session: sessionId, status: "queued", started: false, interruptedByUser: false, attempts: 0, createdAt: Date.now(), updatedAt: Date.now(), ...extra };
+}
+function queueReflectBackground(db, sessionId, message) {
+  const text = Array.isArray(message?.content) ? message.content.filter((b) => b?.type === "text" && typeof b.text === "string").map((b) => b.text).join("\n") : "";
+  if (text.trim() === "") return void 0;
+  const job = newBackgroundJob("reflect", sessionId, { message: text });
+  return writeBackgroundJob(db, "reflectresume", job);
+}
+function withBackgroundResumeNote(msg, note = BACKGROUND_RESUME_NOTE) {
+  let added = false;
+  const content = Array.isArray(msg?.content) ? msg.content.map((block) => {
+    if (!added && block?.type === "text" && typeof block.text === "string") {
+      added = true;
+      return { ...block, text: block.text + "\n\n" + note };
+    }
+    return block;
+  }) : [];
+  return { ...msg, content };
+}
+function markBackgroundJob(agent, dir, kind, patch) {
+  const sid = agent?.session?.header?.id;
+  const ws = agent?.session?.header?.cwd;
+  if (typeof sid !== "string" || typeof ws !== "string" || ws.length === 0) return;
+  if (!existsSync9(memoryDbPath(ws, dir))) return;
+  const db = getDb(ws, dir);
+  const prefix = kind === "dream" ? "dreamresume" : "reflectresume";
+  const job = readBackgroundJob(db, prefix, sid);
+  if (job === void 0) return;
+  if (typeof patch === "function") patch(job);
+  else Object.assign(job, patch);
+  writeBackgroundJob(db, prefix, job);
+}
+function noteBackgroundUserEvent(agent, dir, event) {
+  const data = event?.data;
+  const isUser = event?.type === "user/message" && data?.source?.kind === "user";
+  if (!isUser || typeof agent?.session?.header?.id !== "string") return;
+  for (const kind of ["dream", "reflect"]) {
+    try {
+      markBackgroundJob(agent, dir, kind, (job) => {
+        if (job.status === "running" || job.status === "queued") {
+          job.status = "waiting";
+          job.interruptedByUser = true;
+        }
+      });
+    } catch {
+    }
+  }
+}
+function noteBackgroundTurnStart(agent, dir, text) {
+  if (typeof text !== "string") return;
+  for (const [kind, markers] of [["dream", [DREAM_MARKER, DREAM_DELEGATE_MARKER]], ["reflect", [REFLECT_MARKER, REFLECT_DELEGATE_MARKER, REFLECT_DONE_DELEGATE_MARKER]]]) {
+    if (!markers.some((marker) => text.includes(marker))) continue;
+    try {
+      markBackgroundJob(agent, dir, kind, (job) => {
+        job.status = "running";
+        job.started = true;
+        job.interruptedByUser = false;
+      });
+    } catch {
+    }
+  }
+}
+function pauseBackgroundTurn(agent, dir) {
+  for (const kind of ["dream", "reflect"]) {
+    try {
+      markBackgroundJob(agent, dir, kind, (job) => {
+        if (job.status === "running" || job.status === "queued") job.status = "waiting";
+      });
+    } catch {
+    }
+  }
+}
+function resumePausedDream(agent, dir = ".dsh-meow", onDreamState, tag = "dream resume") {
+  const sid = agent?.session?.header?.id;
+  const ws = agent?.session?.header?.cwd;
+  if (typeof sid !== "string" || typeof ws !== "string" || ws.length === 0) return false;
+  const db = getDb(ws, dir);
+  const job = readBackgroundJob(db, "dreamresume", sid);
+  if (job === void 0 || job.status !== "waiting") return false;
+  const lease = db.getDreamLease(sid);
+  if (lease === null) {
+    clearBackgroundJob(db, "dreamresume", sid, job.id);
+    return false;
+  }
+  if (Date.now() - lease.progress_at > DREAM_LEASE_MS) {
+    recoverInterruptedDream(db, sid, ws, dir);
+    return false;
+  }
+  let rounds;
+  try {
+    rounds = JSON.parse(db.getDreamMeta(`dreamplan:${sid}`) ?? "null");
+  } catch {
+    return false;
+  }
+  if (!Array.isArray(rounds) || rounds.length === 0) return false;
+  const rawUnsent = String(db.getDreamMeta(`dreamunsent:${sid}`) ?? "");
+  const unsent = rawUnsent.startsWith("g") ? Number(rawUnsent.slice(1)) : NaN;
+  const idx = Number.isInteger(unsent) ? unsent : Number(job.group);
+  if (!Number.isInteger(idx) || idx < 0 || idx >= rounds.length) return false;
+  const msg = withBackgroundResumeNote(buildDreamMessage(db, sid, lease.T, rounds, idx));
+  job.attempts = Number(job.attempts ?? 0) + 1;
+  if (!sendMemoryTurn(agent, msg, ws, dir, `${tag} group=${idx + 1}/${rounds.length} sid=${shortSessionId(sid)}`)) {
+    job.status = "waiting";
+    writeBackgroundJob(db, "dreamresume", job);
+    return false;
+  }
+  job.status = "queued";
+  job.started = false;
+  job.interruptedByUser = false;
+  writeBackgroundJob(db, "dreamresume", job);
+  armDreamHeartbeat(sid, ws, dir);
+  try {
+    appendDreamLog(ws, dir, `[${(/* @__PURE__ */ new Date()).toISOString()}] dream resumed-after-interjection sid=${shortSessionId(sid)} group=${idx + 1}/${rounds.length} attempt=${job.attempts}
+`);
+  } catch {
+  }
+  return true;
+}
+function resumePausedReflect(agent, dir = ".dsh-meow") {
+  const sid = agent?.session?.header?.id;
+  const ws = agent?.session?.header?.cwd;
+  if (typeof sid !== "string" || typeof ws !== "string" || ws.length === 0) return false;
+  const db = getDb(ws, dir);
+  const job = readBackgroundJob(db, "reflectresume", sid);
+  if (job === void 0 || job.status !== "waiting" || typeof job.message !== "string" || job.message.trim() === "") return false;
+  const msg = createUserMessage2({ content: [{ type: "text", text: job.message + "\n\n" + BACKGROUND_RESUME_NOTE }], source: PLUGIN_SOURCE });
+  job.attempts = Number(job.attempts ?? 0) + 1;
+  if (!sendMemoryTurn(agent, msg, ws, dir, `reflect resume sid=${shortSessionId(sid)}`)) {
+    job.status = "waiting";
+    writeBackgroundJob(db, "reflectresume", job);
+    return false;
+  }
+  job.status = "queued";
+  job.started = false;
+  job.interruptedByUser = false;
+  writeBackgroundJob(db, "reflectresume", job);
+  try {
+    appendDreamLog(ws, dir, `[${(/* @__PURE__ */ new Date()).toISOString()}] reflect resumed-after-interjection sid=${shortSessionId(sid)} attempt=${job.attempts}
+`);
+  } catch {
+  }
+  return true;
+}
 var DREAM_HEARTBEAT_MS = 6e4;
 var HEARTBEAT_MAX_MS = 6 * 36e5;
 var dreamHeartbeats = /* @__PURE__ */ new Map();
@@ -14891,6 +15068,7 @@ function startWindowDream(ctx, agent, workspace, dir = ".dsh-meow", onDreamState
   // 「这一轮看到几条」，而不是等收尾再从 dream_log 里读。第三个参数是加法，
   // 老消费方（只认 state）忽略它照样工作。
   onDreamState?.(sessionId, "dreaming", { plan: digest });
+  writeBackgroundJob(db, "dreamresume", newBackgroundJob("dream", sessionId, { group: 0 }));
   const msg = buildDreamMessage(db, sessionId, T2, rounds, 0);
   if (!sendMemoryTurn(agent, msg, workspace, dir, `dream start sid=${shortSessionId(sessionId)}`)) {
     db.releaseDream(sessionId);
@@ -14940,6 +15118,14 @@ function advanceDream(agent, dir = ".dsh-meow", onDreamState, rulesReviewDays = 
     if (safeSteer(agent, msg, ws, dir, `${tag} retry`)) {
       db.delDreamMeta(`dreamunsent:${sessionId}`);
       db.touchDreamLease(sessionId);
+      const job = readBackgroundJob(db, "dreamresume", sessionId);
+      if (job !== void 0) {
+        job.status = "queued";
+        job.started = false;
+        job.interruptedByUser = false;
+        job.attempts = Number(job.attempts ?? 0) + 1;
+        writeBackgroundJob(db, "dreamresume", job);
+      }
       dreamLog(ws, dir, `${tag} retried-after-unsent`);
     } else {
       dreamLog(ws, dir, `${tag} retry-failed`);
@@ -14955,8 +15141,18 @@ function advanceDream(agent, dir = ".dsh-meow", onDreamState, rulesReviewDays = 
       // 只有「有 steer 通道但这次抛错」才算没送出去；本来就没有 steer 的宿主（例如只给 followup 的
       // 测试夹具或纯 CLI 场景）沿用旧行为——不记标记，下一拍照常收尾，否则 dream_log 永远写不进去。
       const steerable = typeof agent?.steer === 'function';
-      if (safeSteer(agent, msg, ws, dir, tag)) dreamLog(ws, dir, `${tag} steered`);
+      const delivery = safeSteer(agent, msg, ws, dir, tag);
+      if (delivery) dreamLog(ws, dir, `${tag} steered`);
       else if (steerable) db.setDreamMeta(`dreamunsent:${sessionId}`, `g${nextIdx}`); // 带 g 前缀：dream_meta 是 NUMERIC 亲和，纯数字会被存成整数、getDreamMeta 只认字符串
+      const job = readBackgroundJob(db, "dreamresume", sessionId);
+      if (job !== void 0) {
+        job.group = nextIdx;
+        job.status = delivery ? "queued" : steerable ? "waiting" : "running";
+        job.started = false;
+        job.interruptedByUser = false;
+        if (!delivery) job.attempts = Number(job.attempts ?? 0) + 1;
+        writeBackgroundJob(db, "dreamresume", job);
+      }
     }
     return;
   }
@@ -17410,8 +17606,26 @@ ${e.stack ?? ""}` : String(e)}
           const msgText = (data?.content ?? []).filter((b) => b.type === "text" && typeof b.text === "string").map((b) => b.text ?? "").join(" ");
           if (msgText.includes(REFLECT_MARKER) || msgText.includes(DREAM_MARKER) || msgText.includes(REFLECT_DELEGATE_MARKER) || msgText.includes(DREAM_DELEGATE_MARKER) || msgText.includes(REFLECT_DONE_DELEGATE_MARKER)) {
             isPluginTurn.set(sid, true);
+            if (typeof cwd === "string") {
+              try {
+                noteBackgroundTurnStart({ session: { header: { id: sid, cwd } } }, resolved.projectDir, msgText);
+              } catch {
+              }
+            }
             return;
           }
+        }
+        if (typeof cwd === "string") {
+          try {
+            noteBackgroundUserEvent({ session: { header: { id: sid, cwd } } }, resolved.projectDir, event);
+          } catch {
+          }
+        }
+      }
+      if (t === "turn/end" && (event.data?.reason?.kind === "aborted" || event.data?.reason?.kind === "interrupted") && typeof cwd === "string") {
+        try {
+          pauseBackgroundTurn({ session: { header: { id: sid, cwd } } }, resolved.projectDir);
+        } catch {
         }
       }
       if (t === "turn/end" && event.data?.reason?.kind === "error") {
@@ -17674,7 +17888,7 @@ ${e.stack ?? ""}` : String(e)}
       }
     }
     if (endReason === "aborted" || endReason === "interrupted") {
-      if (dreamTurn) abortDream(agent, resolved.projectDir, signalDreamState);
+      if (dreamTurn) pauseBackgroundTurn(agent, resolved.projectDir);
       return;
     }
     if (dreamTurn) {
@@ -17685,12 +17899,28 @@ ${e.stack ?? ""}` : String(e)}
         }
         return;
       }
+      try {
+        const job = wsTs && sidTs ? readBackgroundJob(getDb(wsTs, resolved.projectDir), "dreamresume", sidTs) : void 0;
+        if (job !== void 0 && (job.interruptedByUser === true || job.status === "waiting")) {
+          pauseBackgroundTurn(agent, resolved.projectDir);
+          resumePausedDream(agent, resolved.projectDir, signalDreamState);
+          return;
+        }
+      } catch {
+      }
       advanceDream(agent, resolved.projectDir, signalDreamState, resolved.dream.rulesReviewDays);
       return;
     }
     if (wsTs !== null) {
       try {
         if (isUntrustedMemoryWorkspace(wsTs) || workspaceDisabled(wsTs) || existsSync9(memoryDbPath(wsTs, resolved.projectDir)) && getDb(wsTs, resolved.projectDir).getMemoryScope(sidTs).dream) return;
+      } catch {
+      }
+      try {
+        if (wsTs && sidTs && readBackgroundJob(getDb(wsTs, resolved.projectDir), "dreamresume", sidTs)?.status === "waiting") {
+          resumePausedDream(agent, resolved.projectDir, signalDreamState);
+          return;
+        }
       } catch {
       }
     }
@@ -17701,6 +17931,25 @@ ${e.stack ?? ""}` : String(e)}
     const { sawToolCall, sawNonMemory, lastToolName, sawReflect, turnText, userText } = turnInfo;
     if (sawReflect) {
       reflectQueuedTurn.delete(sidTs);
+      let reflectJob;
+      try {
+        if (wsTs) reflectJob = readBackgroundJob(getDb(wsTs, resolved.projectDir), "reflectresume", sidTs);
+      } catch {
+      }
+      if (reflectJob !== void 0 && (reflectJob.interruptedByUser === true || reflectJob.status === "waiting")) {
+        pauseBackgroundTurn(agent, resolved.projectDir);
+        try {
+          resumePausedReflect(agent, resolved.projectDir);
+        } catch {
+        }
+        return;
+      }
+      if (wsTs) {
+        try {
+          clearBackgroundJob(getDb(wsTs, resolved.projectDir), "reflectresume", sidTs, reflectJob?.id);
+        } catch {
+        }
+      }
       // [local-patch 2026-12-13 P153 - issue #2 B10] 反思那一轮自己就是「跟着写」的那一轮：
       // 它写进去的记忆必须当场算数，不能等下一轮——下一轮没写就把它判成「没跟进」是冤案。
       const self = settleReflect(ws, resolved.projectDir, { session: sidTs, turn, writes: turnInfo.memoryWrites, writesOk: turnInfo.memoryWritesOk, writesFailed: turnInfo.memoryWriteFails, noNeed: reflectSaysNoNeed(turnInfo.replyText) });
@@ -17714,6 +17963,13 @@ ${e.stack ?? ""}` : String(e)}
       return;
     }
     if (turn !== void 0 && reflectQueuedTurn.get(sidTs) === turn) return;
+    try {
+      if (wsTs && readBackgroundJob(getDb(wsTs, resolved.projectDir), "reflectresume", sidTs)?.status === "waiting") {
+        resumePausedReflect(agent, resolved.projectDir);
+        return;
+      }
+    } catch {
+    }
     const CUE = reflectCueHit(userText);
     // [macro-fusion 0.2.134] 事故比「干了几步」优先：记忆工具自己挂了、或这一轮以错误收场时，
     // 哪怕整轮只碰过 memory_*，也要当场反思——那正是最该被记住的一次。
@@ -17741,6 +17997,11 @@ ${e.stack ?? ""}` : String(e)}
       recordIncident(ws, resolved.projectDir, INC, sidTs);
       writeReflectPending(ws, resolved.projectDir, INC, sidTs, turn);
     }
+    let reflectJob;
+    try {
+      reflectJob = queueReflectBackground(getDb(ws, resolved.projectDir), sidTs, message);
+    } catch {
+    }
     if (sendMemoryTurn(agent, message, ws, resolved.projectDir, `reflect sid=${shortSessionId(sidTs)}`)) {
       if (turn !== void 0) {
         reflectQueuedTurn.set(sidTs, turn);
@@ -17759,6 +18020,11 @@ ${e.stack ?? ""}` : String(e)}
       }
       ctx.logger.info(`meow-memory: reflect sent as standalone turn (cue=${CUE}, need=${NEED}, incident=${INC.kinds.join(",") || "none"}, lastTool=${lastToolName ?? "none"})`);
     } else {
+      if (reflectJob !== void 0) {
+        reflectJob.status = "waiting";
+        reflectJob.attempts = 1;
+        writeBackgroundJob(getDb(ws, resolved.projectDir), "reflectresume", reflectJob);
+      }
       ctx.logger.warn("meow-memory: reflect \u53D1\u9001\u5931\u8D25\uFF08\u672C\u8F6E\u4E0D\u53CD\u601D\uFF0C\u4E0B\u8F6E\u91CD\u8BD5\uFF09");
     }
     if (Date.now() - t0 > 20) perf(`turn-stopping slow ${Date.now() - t0}ms`);
@@ -19423,6 +19689,16 @@ export {
   pickKeeper,
   seedTrustedWorkspaces,
   sendMemoryTurn,
+  readBackgroundJob,
+  writeBackgroundJob,
+  clearBackgroundJob,
+  newBackgroundJob,
+  queueReflectBackground,
+  noteBackgroundUserEvent,
+  noteBackgroundTurnStart,
+  pauseBackgroundTurn,
+  resumePausedDream,
+  resumePausedReflect,
   sessionEventsOf,
   sessionsFile,
   setActiveHomeDir,

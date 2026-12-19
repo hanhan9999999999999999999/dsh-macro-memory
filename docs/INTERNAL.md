@@ -1,3 +1,13 @@
+## 发版后维护（2026-12-19，未发版） · P598 用户插话后续跑未完成的后台记忆任务
+
+- 起点 `cdddb538`（P597 已本地提交）；改前归档 `D:\备份\20261219-170711-p598-resume-background-turns\originals-head\files.zip`。版本仍 0.76.0，未推送、发版、同步实装或重启 DSH。
+- 病与设计：后台 dream 已发组消息后遇用户消息/取消，原路径依赖队列或把 abort 当封存；反思原任务也没有持久记录。宿主取消待办后不能假设旧消息仍在队列里，因此把“已发到哪组、租约是否还在、待发的原反思快照”写到本工作区现有 dream_meta 小记录，用户轮完成时只重排可恢复的工作。
+- 改法：`vendor/meow-memory/lib/index.js` 新增 background job 读写/CAS 清理、dream/reflect 入队与发送失败保留、事件标记与 normal turn-stopping 自动续排；完成后 clear。dream 保留原租约、T 与当前组；reflect 保留原消息和摘录，附【续做】说明先复核已写结果。事件标记先用 `memoryDbPath(ws,dir)` 判库是否存在，不对无记忆库的工作区调用 `getDb`。不改 schema、工具面、召回、客户端或正式库。
+- 判据：`tools/probe-memory-resume.mjs` 共 37 条（D/R helper + H 真实钩子）。临时挂载实际插件 `apply` 接收事件；真实 dream 启动、原生 turn-stopping 正常推进、取消时 waiting、下一个真实用户轮自动 followup 同组、续做后最终封存；真实 reflect 事件标记开跑、取消保留、自动恢复原报文、完成后不重发。H13 初版红：`.analysis/p598-sideeffect-red.log` 36 通过 / 1 失败（无库工作区被事件建库）；加存在性守卫后 `.analysis/p598-green.log`、最终计时文件 `.analysis/p598-timed.log` **37/37、4252 ms**。
+- 边界：只用真实插件回调和模拟 host agent/session 的隔离临时库，没有操作真实 DSH 进程、实装树或正式会话；续排不重新领取租约，不改已送组号，因此保守地至多重复执行当前组，靠续做提示复核已落库结果，不宣称严格一次执行。
+- 相邻验证：`probe-dream-unsent`（8 通过）、`probe-dream-empty`（10 通过）、`probe-dream-slim`（16/16）、`probe-dream-panel`、`probe-dream-supersedes`、`probe-reflect-settle`（18 通过）、`probe-reflect-message` 均退出 0，日志 `.analysis/p598-probe-*.log`。未跑全量回归。
+- 读数：`tools/baselines.json` 新增该分支 37 条 / 4252 ms / budgetMs 30000；基线计数 9816→**9853**、耗时 1112812→**1117064 ms**，含根验证自身 1 条对外 **9854**；suite 222→223。`tools/check-all.mjs` STEPS、inject 分组、说明同步；`vendor/VENDOR.json` 重生，文档和骨架同步。恢复归档源码、旧清单并去掉新增探针可回退，无数据库迁移。
+
 ## 发版后维护（2026-12-19，未发版） · P597 入库检测账跟随实际落库身份
 
 - 起点 `6d9164d1`（P596 已本地提交），改前归档 `D:\备份\20261219-165058-p596-version-split-document\originals-head\files.zip`。版本仍 0.76.0，未推送、发版、同步实装或重启 DSH。
