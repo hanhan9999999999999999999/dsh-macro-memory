@@ -21,7 +21,7 @@
 | 目录 | 文件数 | 体量 |
 | --- | --- | --- |
 | `lib` | 2 | 313.4 KB |
-| `lib/core` | 18 | 211.6 KB |
+| `lib/core` | 18 | 212.2 KB |
 | `lib/dense` | 1 | 5.6 KB |
 | `lib/macro` | 67 | 1423.4 KB |
 | `lib/mcp` | 2 | 13.7 KB |
@@ -44,7 +44,7 @@
 | `lib/core/daemon.js` | 16.1 | `MAC_LABEL:20` `LINUX_SERVICE:21` `WIN_TASK_NAME:22` `WIN_LEGACY_TASK_NAME:24` `winTaskName:30` `daemonSpec:147` `installDaemon:262` `uninstallDaemon:321` `daemonStatus:400` |
 | `lib/core/dbbroken.js` | 1.4 | `isDbBrokenError:11` `dbBrokenHelp:16` |
 | `lib/core/engine.js` | 35.0 | `DEFAULT_TOOL_WAIT_MS:38` `CORE_NAME:41` `makeExec:50` `createMacroEngine:115` |
-| `lib/core/fence.js` | 8.3 | `FENCE_BEGIN:14` `FENCE_END:15` `FENCE_VERSION:16` `detectEol:38` `renderBlock:47` `locateAll:66` `locate:93` `spliceBlock:102` `stripBlock:161` `looksEmpty:172` |
+| `lib/core/fence.js` | 9.0 | `FENCE_BEGIN:14` `FENCE_END:15` `FENCE_VERSION:16` `detectEol:38` `renderBlock:47` `locateAll:66` `locate:105` `spliceBlock:114` `stripBlock:173` `looksEmpty:184` |
 | `lib/core/foreign-private.js` | 6.0 | `foreignPrivateIds:96` `clearForeignPrivateCache:152` |
 | `lib/core/index.js` | 2.6 | — |
 | `lib/core/jsonl.js` | 2.0 | `appendLine:38` |
@@ -210,14 +210,14 @@
 | `docs/ARCHITECTURE.md` | 26.4 |
 | `docs/BENCH-ZH.md` | 19.8 |
 | `docs/BLUEPRINT.md` | 14.3 |
-| `docs/CHANGELOG.md` | 1309.8 |
+| `docs/CHANGELOG.md` | 1312.3 |
 | `docs/CLAIMS-MATRIX.md` | 8.1 |
 | `docs/CONTRIBUTING.md` | 7.1 |
 | `docs/DECISIONS.md` | 19.7 |
 | `docs/DEVELOPMENT.md` | 14.0 |
-| `docs/EVAL-CLAIMS.md` | 452.7 |
+| `docs/EVAL-CLAIMS.md` | 453.0 |
 | `docs/GLOSSARY.md` | 16.3 |
-| `docs/INTERNAL.md` | 2934.0 |
+| `docs/INTERNAL.md` | 2936.6 |
 | `docs/INTRO.md` | 9.7 |
 | `docs/LIFECYCLE.md` | 2.3 |
 | `docs/MAC.md` | 12.2 |

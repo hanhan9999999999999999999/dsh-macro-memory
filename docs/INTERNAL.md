@@ -1,3 +1,11 @@
+## 发版后维护（2026-12-20，未发版） · P648 围栏标记按最近开头配对，禁止重叠区间
+
+- 起点 clean HEAD 2b00e9d0，发布版本仍 0.78.0。改生产源码前备份 D:\备份\20261220-040351-p648-fence-overlap\originals-head.zip（25,140,853 B，git archive HEAD），路径记在 .analysis/p648-backup-path.txt；纯函数夹具只在内存/临时目录中操作，未读取或修改真实工作区规矩文件、正式库或 DSH 进程。
+- 复现与根因：源文本由用户前缀（含行首 `<!-- macro-memory:begin sep="0" v="1" -->`、说明“这一段是用户自己的说明。”和换行）、renderBlock(L0) 的真实块、用户后缀组成。旧 locateAll 返回 start=18/end=297 与 start=74/end=297 两个 broken:false 块；stripBlock反序删除后只剩用户前两行，removed:true/broken:false 却吞掉说明与后缀。spliceBlock 的刷新结果也把孤立示例后的说明当旧块内容删除。问题在区间配对，不在换行回收、标记识别或调用者权限；普通无孤立标记的文件未受影响。
+- 生产 diff：仅 lib/core/fence.js 的标记扫描/配对逻辑，24 行新增、12 行删除。BEGIN_ALL/END_ALL 用 g 扫描（分别重置 lastIndex），组装统一 marker 列表按 start 排序；BEGIN 入栈，END 取栈顶最近未配对项并清空栈，产出非重叠块。循环遗留且从未成对的 BEGIN 才标 broken/strayBegin；有完整配对时不把用户示例报坏块，没有完整配对时保持旧 broken 行为。未删旧 BEGIN_RE/END_RE 导出相关常量，不改 renderBlock、removeBlockAt、lookup/CLI/agents-file 或其他模块。
+- 红绿与相邻：探针只追加 P648a–c，39→42。旧树用改前备份解包、仅复制新探针，.analysis/p648-red.log 退出1：39 PASS/3 FAIL，P648a看到两个重叠块，b/c丢说明；所有旧断言保持通过。当前实现独立跑 .analysis/p648-green.log 退出0：42 PASS/0 FAIL，P648a仅 [{start:74,end:297,broken:false}]，b保留整段 before、孤立示例说明和后缀，c按原位置替换并保留 before/after。独立定时两跑 823ms/852ms，基线记852ms（原431ms），预算30000ms不改。相邻 probe-core 116 PASS/0 FAIL、exit0；其余局部检查只认实际存在的脚本输出，未跑全量。
+- 总账与还原：223支 counts 10119→10122、ms 1166403→1166824；verify.mjs 自身 counts 2039 不动，README 等对外健康口径含根自证1条为10123。当前口径同步，历史P647读数保留；骨架由生成器重生。还原用整树备份恢复 fence.js、probe-fence、baselines、文档后重生骨架。此次是本地维护，version仍0.78.0；不push、不发版、不同步实装、不重启DSH、不写正式库。
+
 ## 发版后维护（2026-12-20，未发版） · P647 项目别名表满额时整批拒绝而非截断假报成功
 
 - 起点 clean HEAD 99ee71a8，发布版本仍 0.78.0。改生产源码前备份 D:\备份\20261220-035340-p647-project-alias-cap\originals-head.zip（25,136,778 B，git archive HEAD），路径记在 .analysis/p647-backup-path.txt；只在隔离临时工作区与合成别名表上复现，未读改正式库。

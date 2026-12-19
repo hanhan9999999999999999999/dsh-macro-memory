@@ -1,3 +1,11 @@
+## 复现修复：P648（2026-12-20，未发版） · 围栏只认不重叠的真块，保住孤立示例之间的用户正文
+
+- 起点 clean HEAD 2b00e9d0，发布版本仍 0.78.0。改生产源码前备份 D:\备份\20261220-040351-p648-fence-overlap\originals-head.zip（25,140,853 B，git archive HEAD），路径记在 .analysis/p648-backup-path.txt；用纯字符串和隔离临时目录复现，未读改真实用户文件或正式库。
+- 缺陷与边界：lib/core/fence.js 的 locateAll 原先为每个行首 begin 独立寻找后面的首个 end。在一个真正的受管块之前，若有用户手写但未配对的示例 begin，两个 begin 都指向同一个 end，产生重叠块。stripBlock 从后往前按旧区间删除时，会把孤立示例后的说明、两标记之间的正文乃至真正块后的用户结尾一并删掉并回报 removed；spliceBlock 刷新时把从示例 begin 到真正 end 的范围整段当成旧块，替换掉中间说明。只有孤立 begin 在真实块之前才触发；行中标记、sep="N" 等非受管示例已有保护，本次不改其规则。
+- 最小修法：locateAll 收集并按位置排序全部行首 begin/end 标记，每个 end 只与当前最近且未配对的 begin 成对，成对后清空较早的外层候选，所以完整块之间不重叠；没有真实配对时仍按旧契约把孤立 begin 报 broken 并原样保留。摘块继续只移除真实块及其自身换行，刷新继续原地替换真实块，保留块前孤立示例、说明和块后正文；不改围栏格式、版本、CLI、写入路径或权限边界。
+- 判据与相邻：tools/probe-fence.mjs 新增 P648a–c，39→42，覆盖孤立示例与真实块相邻时只定位一个非重叠块、摘除逐字保留说明和结尾只用受管块、刷新只替换受管块并保留示例说明及块后正文。旧实现 .analysis/p648-red.log 为 39 通过 / 3 失败（仅 a/b/c 红），其余旧用例全过；修后 .analysis/p648-green.log 为 42 PASS / 0 FAIL、exit0，独立计时 823ms / 852ms，基线记 852ms。相邻 probe-core 为 116 PASS / 0 FAIL、exit0；未跑全量。
+- 口径与还原：tools/baselines.json 只改 probe-fence counts 39→42、ms 431→852，budgetMs 30000 不动；223 支 counts 合计 10122、ms 合计 1166824，对外含根验证自身一条为 10123。当前文档口径同步，历史读数保留；骨架重生。需还原时按备份恢复本次源码、探针、基线、文档并重生骨架；未推送、未发版、未同步实装、未重启 DSH，不写正式库。
+
 ## 发版后维护（2026-12-20，未发版） · P647 项目别名表满额时整批拒绝而非截断假报成功
 
 - 起点 clean HEAD 99ee71a8，发布版本仍 0.78.0。改生产源码前备份 D:\备份\20261220-035340-p647-project-alias-cap\originals-head.zip（25,136,778 B，git archive HEAD），路径记在 .analysis/p647-backup-path.txt；只在隔离临时工作区与合成别名表上复现，未读改正式库。

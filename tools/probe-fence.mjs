@@ -390,5 +390,26 @@ check(
   fs.rmSync(base528, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
 }
 
+// ── P648 真正成对的块之前若有孤立示例 begin：不得重叠配对吞用户正文 ──
+{
+  const real648 = renderBlock(L0)
+  const before648 = '# 用户规矩\n保留我写的半截示例：\n<!-- macro-memory:begin sep="0" v="1" -->\n这一段是用户自己的说明。\n\n'
+  const after648 = '\n\n用户结尾。\n'
+  const src648 = `${before648}${real648}${after648}`
+  const blocks648 = locateAll(src648)
+  check('P648a 孤立示例 begin 不另起重叠块：只认真正成对的受管块',
+    blocks648.length === 1 && !blocks648[0].broken && src648.slice(blocks648[0].start, blocks648[0].end) === real648,
+    JSON.stringify(blocks648.map((one) => ({ start: one.start, end: one.end, broken: one.broken }))))
+  const strip648 = stripBlock(src648)
+  check('P648b 摘块保留孤立示例、说明与块后正文，只移除受管块',
+    strip648.removed && strip648.text.includes(before648) && strip648.text.includes('用户结尾。') && !strip648.text.includes('memory_search / memory_read'),
+    JSON.stringify(strip648.text))
+  const refreshed648 = spliceBlock(src648, '新的运行手册')
+  check('P648c 刷新保留孤立示例、说明与块后正文，只替换受管块',
+    refreshed648.action === 'replaced' && refreshed648.text.startsWith(before648) && refreshed648.text.endsWith(after648) &&
+      refreshed648.text.includes('新的运行手册') && !refreshed648.text.includes('memory_search / memory_read'),
+    JSON.stringify(refreshed648.text))
+}
+
 console.log(`\n${pass} PASS / ${fail} FAIL`)
 process.exit(fail === 0 ? 0 : 1)
