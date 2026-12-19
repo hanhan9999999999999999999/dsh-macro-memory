@@ -1,3 +1,10 @@
+## 发版后维护（2026-12-20，未发版） · P654 星图会话账本三类状态共用同一保留窗口
+
+- 起点 clean HEAD 70bf32b0，发布版本仍 0.78.0。改源码前备份 D:\备份\20261220-045943-p654-ledger-retention\originals-head.zip（25,168,074 B，git archive HEAD），路径记在 .analysis/p654-backup-path.txt；仅用隔离临时目录验收，不碰运行中的 DSH 或正式库。
+- 缺陷与边界：vendor/dsh-memory-nebula/lib/host/ledger.js 原只把 injected 截到最近 2000 条，seen 与 external 两图无限增长，已被挤出的 uid 仍永久算已见；重标旧 uid 也不移回注入队列尾。ledgerStats 把 _global.json 冷却表计成会话。这是账本留存与统计口径错误，不涉及记忆正文或权限放宽。
+- 最小修法：用统一 boundedLedger 在读取时给有界视图，并在 markSeen 落盘时按最近时间 / 注入位置保留至多 2000 条；重标会移到尾部，已淘汰的旧编号可重新触达，internal 与 external 各记自己的来源。已有超限旧文件在下一次有效标记时归一；冷却表不计会话。保留原有标记回执、账本路径、冷却时长、小账本和恰好 2000 条的行为。
+- 判据与相邻：新增 tools/probe-nebula-ledger.mjs。旧实现红测 13 过 / 11 败、exit1；修后最终两次独立执行均 24/24、exit0，计时 1238ms / 395ms，基线记 395ms。通过 check-all 定向运行，实测 24 条与基线一致。相邻 probe-nebula 167/167、probe-nebula-hidden 24/24、probe-nebula-routes 4/4、probe-nebula-diagnostics 11/11 均 exit0；未跑全量。
+- 口径与还原：tools/baselines.json 新增 probe-nebula-ledger counts 24、ms 395、budgetMs 30000；226 支 counts 合计 10193（含根验证自身 2039）、ms 合计 1193570，对外含根自证一条为 10194。当前文档读数同步、历史保留，vendor/VENDOR.json 只更新 nebula 的统计与哈希，SKELETON 重生。还原按备份恢复本次源码与厂商清单、基线，撤回新增探针和文档改动后重生骨架；未推送、未发版、未同步实装、未重启 DSH、未写正式库。
 ## 发版后维护（2026-12-20，未发版） · P653 星图诊断脱敏覆盖含空格的完整路径
 
 - 起点 clean HEAD 0e85b5ea，发布版本仍 0.78.0。改源码前备份 D:\备份\20261220-044808-p653-diagnostics-redaction\originals-head.zip（25,162,501 B，git archive HEAD），路径记在 .analysis/p653-backup-path.txt；仅用内存错误报告与内存堆栈验收，不碰运行中的 DSH 或正式库。

@@ -1,3 +1,10 @@
+## 发版后维护（2026-12-20，未发版） · P654 星图会话账本三类状态共用同一保留窗口
+
+- 起点 clean HEAD 70bf32b0，版本仍 0.78.0；改前备份 D:\备份\20261220-045943-p654-ledger-retention\originals-head.zip（25,168,074 B），.analysis/p654-backup-path.txt 记录同目录；只读 vendor/dsh-memory-nebula/lib/host/ledger.js 及调用面，验收只用隔离临时 DSH_HOME 下的合成 uid，不运行真实会话写入。
+- 复现与根因：原 markSeen 只 slice(-2000) injected；.analysis/p654-repro.mjs 单批 2500 个 uid 后 injected=2000，但 seen=2500、external=2500，落盘 147079B。其 seenSet 取 seen/external 的键，所以被移出最近窗口的旧 uid 永远不再候选，重新标记也只写时间戳，不会回到 injected 尾部。ledgerStats 直接统计目录所有 json，仅写冷却时也报 sessions=1。
+- 生产 diff：只改 vendor/dsh-memory-nebula/lib/host/ledger.js，新增 MAX_LEDGER_ITEMS=2000 与 boundedLedger(raw)。它规整 seen/external/injected，合并键后超过上限按时间戳、注入列表末位、原始顺序升序取最近 2000，三个视图共用该窗口；external 是新窗口的子集，内部重标不会冒写 external。readLedger 返回有界视图，markSeen 先把目标从 injected 移除再压到尾部，归一后随原账本一起原子写；updatedAt、sessionId 和未知账本字段保留。ledgerStats 只排除精确的 _global.json。无数据库迁移、不改冷却逻辑或任何公共签名。
+- 红绿与工具接入：新增 tools/probe-nebula-ledger.mjs，28 项判据里 24 个 PASS 标签（其余条件并入同一标签），P654a–x 覆盖单批超限、落盘、seenSet 翻窗、重标、exact 2000 正对照、小账本、来源不混写、冷却统计。旧实现 .analysis/p654-red.log exit1，13 过/11 败；故障断言 cdefijk lmn vw 均红，正对照过。首轮修后夹具误把内部重标当成应补写 external，并误要求 external 每张图都满 2000；核对来源语义后改为窗口为上限且全局淘汰同步可见，最终两轮 .analysis/p654-green1.log、p654-green2.log 都 24/24、exit0，冷1238ms、热395ms，基线记395ms。check-all --only=probe-nebula-ledger 通过、1/1、24 条与基线一致，日志 .analysis/p654-harness.log。
+- 相邻与总账：probe-nebula 167/167、probe-nebula-hidden 24/24、probe-nebula-routes 4/4、probe-nebula-diagnostics 11/11 均 exit0；未跑全量。tools/baselines.json 只新增 probe-nebula-ledger counts 24、ms 395、budgetMs 30000，226 支 counts 合计10193、ms合计1193570，根 verify.mjs 自测2039不动，对外含自证一条10194。vendor/VENDOR.json 重生仅 nebula：67文件，1,573,505B，sha256 ac739c81a8e09cb33d07a97dcd361e4476aecc80c8750e7a8cd15b9ef6a9d32f。当前文档与骨架同步，历史读数不改；还原按备份恢复 ledger.js、VENDOR.json、baseline等并撤新增探针与文档后重生骨架，未 push、发版、同步实装、重启或写正式库。
 ## 发版后维护（2026-12-20，未发版） · P653 支持诊断完整脱敏含空格和撇号的绝对路径
 
 - 起点 clean HEAD 0e85b5ea，版本仍 0.78.0；改前备份 D:\备份\20261220-044808-p653-diagnostics-redaction\originals-head.zip（25,162,501 B），.analysis/p653-backup-path.txt 记录同目录；只读研究调用面，实际验收只用内存输入、合成报告与堆栈，不运行 --diagnose 去读真实数据。

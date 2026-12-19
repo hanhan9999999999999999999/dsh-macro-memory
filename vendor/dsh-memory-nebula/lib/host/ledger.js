@@ -25,6 +25,45 @@ import { nebulaHome } from './adapters/util.js'
 export const GLOBAL_COOLDOWN_MS = 7 * 24 * 3600 * 1000
 /** 单文件最大读取（防呆：账本不该有几十 MB） */
 const MAX_LEDGER_BYTES = 4 * 1024 * 1024
+// [local-patch 2026-12-20 P654] 保留窗口约束所有已见集合，不是只裁展示用的数组。
+const MAX_LEDGER_ITEMS = 2000
+
+function boundedLedger(raw) {
+  const map = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {})
+  const seen = map(raw.seen)
+  const external = map(raw.external)
+  const injectedAll = Array.isArray(raw.injected) ? raw.injected.filter((u) => typeof u === 'string' && u.length > 0) : []
+  const pos = new Map()
+  for (let i = 0; i < injectedAll.length; i++) pos.set(injectedAll[i], i)
+  const ids = new Set([...Object.keys(seen), ...Object.keys(external), ...pos.keys()])
+  let kept = ids
+  if (ids.size > MAX_LEDGER_ITEMS) {
+    const stamp = (v) => {
+      const n = Number(v)
+      return Number.isFinite(n) && n > 0 ? n : 0
+    }
+    const ranked = [...ids].map((uid, seq) => ({
+      uid,
+      at: Math.max(stamp(seen[uid]), stamp(external[uid])),
+      pos: pos.has(uid) ? pos.get(uid) : -1,
+      seq,
+    }))
+    ranked.sort((a, b) => a.at - b.at || a.pos - b.pos || a.seq - b.seq)
+    kept = new Set(ranked.slice(-MAX_LEDGER_ITEMS).map((x) => x.uid))
+  }
+  const seenOut = {}
+  const externalOut = {}
+  for (const uid of Object.keys(seen)) if (kept.has(uid)) seenOut[uid] = seen[uid]
+  for (const uid of Object.keys(external)) if (kept.has(uid)) externalOut[uid] = external[uid]
+  const injected = []
+  const added = new Set()
+  for (const uid of injectedAll) {
+    if (!kept.has(uid) || added.has(uid)) continue
+    injected.push(uid)
+    added.add(uid)
+  }
+  return { seen: seenOut, external: externalOut, injected }
+}
 
 export function injectedDir() {
   return join(nebulaHome(), 'injected')
@@ -84,12 +123,9 @@ function writeJson(file, value) {
  */
 export function readLedger(sessionId) {
   const raw = readJson(ledgerFile(sessionId)) || {}
-  const seen = raw.seen && typeof raw.seen === 'object' ? raw.seen : {}
-  const external = raw.external && typeof raw.external === 'object' ? raw.external : {}
+  const bounded = boundedLedger(raw)
   return {
-    seen,
-    external,
-    injected: Array.isArray(raw.injected) ? raw.injected : [],
+    ...bounded,
     updatedAt: Number(raw.updatedAt) || 0,
   }
 }
@@ -106,17 +142,18 @@ export function markSeen(sessionId, uids, by = 'nebula:inject') {
   const file = ledgerFile(sessionId)
   const cur = readJson(file) || {}
   const now = Date.now()
-  cur.seen = cur.seen && typeof cur.seen === 'object' ? cur.seen : {}
-  cur.injected = Array.isArray(cur.injected) ? cur.injected : []
+  const base = boundedLedger(cur)
   const external = String(by).startsWith('external')
-  if (external) cur.external = cur.external && typeof cur.external === 'object' ? cur.external : {}
   for (const uid of list) {
-    cur.seen[uid] = now
-    if (external) cur.external[uid] = now
-    if (!cur.injected.includes(uid)) cur.injected.push(uid)
+    base.seen[uid] = now
+    if (external) base.external[uid] = now
+    base.injected = base.injected.filter((one) => one !== uid)
+    base.injected.push(uid)
   }
-  // 账本别无限长：只留最近 2000 条
-  if (cur.injected.length > 2000) cur.injected = cur.injected.slice(-2000)
+  const next = boundedLedger(base)
+  cur.seen = next.seen
+  cur.external = next.external
+  cur.injected = next.injected
   cur.updatedAt = now
   cur.sessionId = String(sessionId || '')
   writeJson(file, cur)
@@ -189,5 +226,5 @@ export function ledgerStats() {
   } catch {
     files = []
   }
-  return { dir, sessions: files.length, cooldown: readCooldown().size }
+  return { dir, sessions: files.filter((n) => n !== '_global.json').length, cooldown: readCooldown().size }
 }
