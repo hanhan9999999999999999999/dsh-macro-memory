@@ -1,3 +1,9 @@
+## 发版后维护（2026-12-19，未发版） · P619 梦境对子账的隐藏判定统一为双向识别
+
+- 缺陷与边界：lib/macro/dreamledger.js 的 hiddenToken 原只检查 hidden.has(s) 或 s.startsWith(隐藏项)，所以账本里的 8 位短 id 对上可见性账里的完整隐藏 id 会漏挡。当前上游 readDreamRecords 已按 dreamHiddenKeys 用相似的长短前缀规则过滤包含隐藏 id 的整条 dream_log 行，因此正常入口暂时读不到这类行；本次修的是重复的纵深守卫，不宣称已发生外部泄露，也不改上游整行过滤。
+- 最小修法：让已存在的模块辅助函数 hiddenToken 采用 lib/macro/shared.js 的 hiddenHit，保留原函数名并新增命名导出供定向探针核对；移除自己那份单向循环。仍不写库，不改工具参数、schema、依赖、缓存、版本或客户端。
+- 判据与读数：tools/probe-dream-panel.mjs 增加 P619a–d：完整隐藏 id 对账本短 id 应隐藏；短隐藏 id 对完整 id 仍隐藏；共享 8 位前缀的另一条完整 id 不误藏；完整 id 对自身隐藏。旧实现 .analysis/p619-red.log 为 20 PASS / 1 FAIL，仅 P619a 失败；修复后 .analysis/p619-green.log 为 21 PASS / 0 FAIL、exit 0；首轮冷启动加 shell 计时 1252 ms，随后三次直接运行约 498–585 ms，沿用基线 584 ms。相邻 dream-slim 16/16、dream-supersedes 6/6、dream-unsent 8/8、dream-empty 10/10，均无失败且退出码为 0。
+- 读数与边界：probe-dream-panel 基线只改断言数 17→21，耗时沿用 584 ms、预算 30000 不变；全库仍 223 支，合计断言 9973→9977、耗时基线 1129629 ms 不变，对外含根验证自身 1 条由 9974→9978。仅局部隔离验证，未跑全量；0.77.0 已发布内容不动，未再发版、推送、同步实装、重启 DSH 或写正式库。
 ## 发版后维护（2026-12-19，未发版） · P618 现状快照缓存键不靠可碰撞的 32 位指纹
 
 - 触发与现状：现状快照按工作区、目录、字数上限和隐藏集合的 32 位多项式指纹缓存，默认 TTL 20 秒。指纹同值但实际 hidden 不同，后一位执行者会直接命中前一位的 text。这里加固的是缓存身份，不改可见性过滤、快照正文、TTL 或装配接口。

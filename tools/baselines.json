@@ -73,7 +73,7 @@
     "tools/probe-docid.mjs": 8,
     "tools/probe-docscope-budget.mjs": 3,
     "tools/probe-dream-empty.mjs": 10,
-    "tools/probe-dream-panel.mjs": 17,
+    "tools/probe-dream-panel.mjs": 21,
     "tools/probe-dream-slim.mjs": 16,
     "tools/probe-dream-supersedes.mjs": 6,
     "tools/probe-dream-unsent.mjs": 8,

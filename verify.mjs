@@ -1091,7 +1091,7 @@ function makeHostCtx() {
   // `mkdtempSync(tmpdir())` 建在系统 temp，脚本里一个仓内路径都不拼。
   'tools/probe-vocab.mjs': '只经相对 import 取引擎与词表（0.51.10），临时库在系统 temp',
   // [local-patch 2026-12-13 P133] 同款：dream 面板探针只经相对 import 取引擎与面板函数，临时库建在系统 temp。
-  'tools/probe-dream-panel.mjs': '只经相对 import 取引擎与 readDreamPanel（P133），临时库在系统 temp',
+  'tools/probe-dream-panel.mjs': '只经相对 import 取引擎与 readDreamPanel、hiddenToken（P133/P619），临时库在系统 temp',
   }
   const needRoot = steps.filter((f) => !(f in NO_ROOT))
   const notImported = needRoot.filter((f) => !/from '[^']*_root\.mjs'/.test(read(f)))

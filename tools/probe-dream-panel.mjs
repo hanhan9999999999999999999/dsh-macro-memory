@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as Meow from '../vendor/meow-memory/lib/index.js'
-import { readDreamPanel } from '../lib/macro/dreamledger.js'
+import { hiddenToken, readDreamPanel } from '../lib/macro/dreamledger.js'
 
 let pass = 0
 let fail = 0
@@ -119,6 +119,14 @@ ok(
     p362Body.includes('两条都还在、也都没动过') && !p362Body.includes('查不到了'),
   p362Body.split('\n').filter((l) => l.includes('上一轮') || l.includes('⇄') || l.includes('两条都还在')).join(' | '),
 )
+
+const full619 = '0mp619aa-11112222333344445555666677778888'
+const other619 = '0mp619aa-99998888777766665555444433332222'
+const short619 = full619.slice(0, 8)
+ok('P619a 完整隐藏 id 能挡住梦境对子账里的短 id', hiddenToken(new Set([full619]), short619))
+ok('P619b 短隐藏 id 仍能挡住完整 id', hiddenToken(new Set([short619]), full619))
+ok('P619c 同前缀的另一条完整 id 不误判为隐藏', !hiddenToken(new Set([full619]), other619))
+ok('P619d 完整 id 对自身保持隐藏', hiddenToken(new Set([full619]), full619))
 
 console.log(fail === 0 ? 'ALL PASS' : `FAILURES: ${fail}`)
 try { rmSync(ws, { recursive: true, force: true }) } catch {}
