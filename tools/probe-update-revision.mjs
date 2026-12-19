@@ -102,6 +102,41 @@ try {
   check(p590PatchReply.includes('槽位：') && p590PatchReply.includes('结论 新目录从未出现清理失败') && !p590PatchReply.includes('结论 旧目录总会清理失败'), 'P590i 局部 patch 的结果也按实际落库正文更新槽位，不沿用旧结论', JSON.stringify(p590PatchReply.split('\n').filter((l) => /槽位|留底|指纹/.test(l))))
   const p590PatchSlots = readAll('SELECT subject, conclusion FROM memory_slots WHERE memory_id = ?', p590PatchId)
   check(p590PatchSlots.length === 1 && p590PatchSlots[0].conclusion === '新目录从未出现清理失败', 'P590j 局部 patch 后槽位表里是新结论', JSON.stringify(p590PatchSlots))
+
+  // P591：上游先 trim 再落库，守卫、旧文案比较、留底和证据必须拿同一份「实际会落库的正文」判断。
+  const p591Fact = 'P591 规范化对照：旧读数已经校准。'
+  const p591FactId = idOf(await remember(p591Fact, 'p591-normalize', ['规范化', '对照', '尾随空白']))
+  const factStamp = () => readAll('SELECT content, updated_at FROM fact WHERE id = ?', p591FactId)[0]
+  const p591FactBefore = factStamp()
+  const p591FactReply = await call('memory_update', { id: p591FactId, content: `  \n${p591Fact}\t   ` })
+  const p591FactAfter = factStamp()
+  check(p591FactReply.includes('这次没改') && p591FactAfter?.content === p591FactBefore?.content && p591FactAfter?.updated_at === p591FactBefore?.updated_at && revisionCount({ workspace: ws, dir: '.dsh-meow', id: p591FactId }) === 0, 'P591a 整段正文只多首尾空白，规范化后没改：不写库、不拨更新时间、不留假版本', JSON.stringify({ reply: p591FactReply.slice(0, 200), before: p591FactBefore, after: p591FactAfter, revisions: revisionCount({ workspace: ws, dir: '.dsh-meow', id: p591FactId }) }))
+
+  const p591PatchBefore = factStamp()
+  const p591PatchReply = await call('memory_update', { id: p591FactId, patch: [{ find: '已经校准。', replace: '已经校准。   \n ' }] })
+  const p591PatchAfter = factStamp()
+  check(p591PatchReply.includes('这次没改') && p591PatchAfter?.content === p591PatchBefore?.content && p591PatchAfter?.updated_at === p591PatchBefore?.updated_at && revisionCount({ workspace: ws, dir: '.dsh-meow', id: p591FactId }) === 0, 'P591b 局部替换的结果只有尾随空白：同样当无改动，不生成可退的重复旧版', JSON.stringify({ reply: p591PatchReply.slice(0, 200), before: p591PatchBefore, after: p591PatchAfter, revisions: revisionCount({ workspace: ws, dir: '.dsh-meow', id: p591FactId }) }))
+
+  const p591Long = 'P591 防误删：这是一条超过四十字的运维事实，包含交接步骤、原始日志、回滚检查、健康读数以及复核记录，任何压缩都不能把关键约束删掉。'
+  const p591Short = '只留一小段。'
+  const p591DirectId = idOf(await remember(p591Long, 'p591-shrink', ['防误删', '整段', '首尾空白']))
+  const p591DirectBefore = readAll('SELECT content, updated_at FROM fact WHERE id = ?', p591DirectId)[0]
+  const p591DirectReply = await call('memory_update', { id: p591DirectId, content: p591Short + ' '.repeat(240) })
+  const p591DirectAfter = readAll('SELECT content, updated_at FROM fact WHERE id = ?', p591DirectId)[0]
+  check(p591DirectReply.includes('这次没改') && p591DirectReply.includes('少了') && p591DirectAfter?.content === p591Long && p591DirectAfter?.updated_at === p591DirectBefore?.updated_at && revisionCount({ workspace: ws, dir: '.dsh-meow', id: p591DirectId }) === 0, 'P591c 整段换短稿再用尾随空白垫长，不能穿过防误删闸门', JSON.stringify({ reply: p591DirectReply.slice(0, 240), before: p591DirectBefore, after: p591DirectAfter }))
+
+  const p591PatchGuardId = idOf(await remember(p591Long, 'p591-shrink-patch', ['防误删', '局部', '尾随空白']))
+  const p591PatchGuardBefore = readAll('SELECT content, updated_at FROM fact WHERE id = ?', p591PatchGuardId)[0]
+  const p591PatchGuardReply = await call('memory_update', { id: p591PatchGuardId, patch: [{ find: p591Long, replace: p591Short + '\n'.repeat(80) }] })
+  const p591PatchGuardAfter = readAll('SELECT content, updated_at FROM fact WHERE id = ?', p591PatchGuardId)[0]
+  check(p591PatchGuardReply.includes('这次没改') && p591PatchGuardReply.includes('少了') && p591PatchGuardAfter?.content === p591Long && p591PatchGuardAfter?.updated_at === p591PatchGuardBefore?.updated_at && revisionCount({ workspace: ws, dir: '.dsh-meow', id: p591PatchGuardId }) === 0, 'P591d 局部替换把整段砍短再用换行垫长，同样受防误删闸门保护', JSON.stringify({ reply: p591PatchGuardReply.slice(0, 240), before: p591PatchGuardBefore, after: p591PatchGuardAfter }))
+
+  const p591EvBefore = readAll('SELECT content, updated_at FROM fact WHERE id = ?', p591DirectId)[0]
+  const p591EvReply = await call('memory_update', { id: p591DirectId, content: ` ${p591Long}\n`, evidence_level: 'verified', evidence_ref: 'P591 独立复核读数 B-9' })
+  const p591EvRow = readAll('SELECT grade, ref FROM memory_evidence WHERE memory_id = ?', p591DirectId)[0]
+  const p591EvLog = readAll('SELECT reason FROM memory_evidence_log WHERE memory_id = ? ORDER BY id DESC LIMIT 1', p591DirectId)[0]
+  const p591EvFact = readAll('SELECT content, updated_at FROM fact WHERE id = ?', p591DirectId)[0]
+  check(p591EvReply.includes('只更新了宏层证据等级') && p591EvRow?.grade === 'verified' && p591EvRow?.ref === 'P591 独立复核读数 B-9' && p591EvLog?.reason === 'update' && p591EvFact?.content === p591Long && p591EvFact?.updated_at === p591EvBefore?.updated_at && revisionCount({ workspace: ws, dir: '.dsh-meow', id: p591DirectId }) === 0, 'P591e 正文实际没变但显式附新依据：只更新证据旁表，不声称重写正文或留假版本', JSON.stringify({ reply: p591EvReply.slice(0, 260), ev: p591EvRow, log: p591EvLog, before: p591EvBefore, after: p591EvFact }))
 } finally {
   if (eng) await eng.close()
   try { rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) } catch {}
