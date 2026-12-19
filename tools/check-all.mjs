@@ -136,7 +136,7 @@ const STEPS = [
   ['tools/probe-hygiene.mjs', '写入端通胀量尺：真库数 read_count（检索不冒充读）/ 自证率与层通胀的阳性与阴性对照'],
   ['tools/probe-supersede.mjs', '自动取代量尺：桩 flow 数调用——off 不检索 / suggest 一个字不写库 / apply 才标 stale / 五类判据各有阴性对照'],
   ['tools/probe-entity.mjs', '实体层与动态跳数量尺：四类硬事实 / 层不进图 / 软边第二跳按词面收 / 硬边照走 / 缓存往返自愈'],
-  ['tools/probe-ppr.mjs', '0.73.1 PPR 多路径关联扩散（借鉴 spatial-memory-engine）：默认零改动 / 多路节点反超单路 / 旧漏召回被捞回 / ppr-only 保留位上限 / dynamicHops 与跨工作区约束 / 500 节点封顶 / NEBULA_PPR 开关'],
+  ['tools/probe-ppr.mjs', '0.73.1 PPR 多路径关联扩散（借鉴 spatial-memory-engine）：默认零改动 / 多路节点反超单路 / 旧漏召回被捞回 / ppr-only 保留位上限 / dynamicHops 与跨工作区约束 / 500 节点封顶 / NEBULA_PPR 开关 / P664 满额召回为可见的跨工作区候选补位，同时保护 PPR-only 名额且不计隐藏项'],
   ['tools/probe-cooc.mjs', '共现自学习扩词量尺：词源是 keywords 不是切片 / 同条 2 跨文档 1 / 三道门 / 真进召回 / 库越大越准 / 开关与缓存口径位'],
   ['tools/probe-adapt.mjs', '跨领域适应力量尺：5 个陌生领域 × 12 条，换场景换说法 hit@3 / 阴性与消融 / 两遍只补位不翻盘'],
   ['tools/probe-decl.mjs', '声明对端账：同域词面干扰三条（md01 / tw01 / yy07）——平权与字段加成的落差、歧义类名折扣、对照表不吃加成、单字桥只补 OOV 且不参与已有字面证据、八开关归位退回 0.6.38 并归因到 F25 邻近先验、一句话的对照也当桥（F34）'],

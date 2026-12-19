@@ -564,17 +564,36 @@ export function recall(graph, query, opts = {}) {
   } else {
     picked = scored.slice(0, limit)
   }
-  if (crossWorkspace && seedWs.size > 0) {
-    const have = picked.filter((x) => x.across).length
-    if (have < 2) {
-      for (const cand of scored) {
-        if (picked.length >= limit) break
-        if (!cand.across || picked.includes(cand)) continue
+  if (crossWorkspace && seedWs.size > 0 && limit > 1) {
+    const reserveN = usePpr ? Math.min(limit - 1, Math.max(1, Math.floor(limit / 5))) : 0
+    const want = Math.min(2, limit)
+    const hiddenNode = (x) => Boolean(isHidden && isHidden(nodes[x.i].id))
+    const usableAcross = (x) => x.across && !hiddenNode(x)
+    let have = picked.filter(usableAcross).length
+    let changed = false
+    for (const cand of scored) {
+      if (have >= want) break
+      if (!usableAcross(cand) || picked.includes(cand)) continue
+      if (picked.length < limit) {
         picked.push(cand)
-        if (picked.filter((x) => x.across).length >= 2) break
+        have += 1
+        changed = true
+        continue
       }
-      picked.sort((a, b) => b.total - a.total)
+      const keptPprOnly = picked.filter((x) => x.pprOnly && !hiddenNode(x)).length
+      let drop = -1
+      for (let i = 0; i < picked.length; i++) {
+        const held = picked[i]
+        if (usableAcross(held)) continue
+        if (usePpr && cand.pprOnly && keptPprOnly >= reserveN && !held.pprOnly) continue
+        if (drop < 0 || held.total < picked[drop].total) drop = i
+      }
+      if (drop < 0) continue
+      picked[drop] = cand
+      have += 1
+      changed = true
     }
+    if (changed) picked.sort((a, b) => b.total - a.total)
   }
 
   // [0.34.0] 同题折叠：库里同一句话常以多个副本存在（写入合并只在显式 overwrite 时生效，
