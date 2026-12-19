@@ -4,7 +4,7 @@
 
 先给结论：
 
-- 版本号默认落在**六份文件、七处命中**：`package.json`、`lib/index.js`、`tools/baselines.json`、Homebrew formula、`README.md`（两处）、`docs/EVAL-CLAIMS.md`。`vendor/dsh-memory-nebula/package.json` 是随包引擎版本，单独管理，不在默认清单里。
+- 版本号默认落在**八份文件、九处命中**：`package.json`、`lib/index.js`、`tools/baselines.json`、Homebrew formula、`README.md`（两处）、`README.en.md`、`docs/README.md`、`docs/EVAL-CLAIMS.md`。`vendor/dsh-memory-nebula/package.json` 是随包引擎版本，单独管理，不在默认九处里；需要同批落盘时用 `--nebula <引擎版本>` 指定独立目标。
 - 发版由 tag 触发；`release.yml` 先跑 CI 子集，再打四平台二进制，最后发两个 npm 包。
 - formula 的四个 sha256 必须从当次构建的 `SHA256SUMS.txt` 灌进去，不能手抄。
 - 市场索引要把 `git` 源钉到 40 位 commit；钉错等于把用户指向不存在的代码。
@@ -20,7 +20,7 @@
 
 预发布版本不进市场索引，不打正式 tag。市场只认正式版本。
 
-## 2. 六份文件、七处命中
+## 2. 八份文件、九处命中
 
 `tools/bump-version.mjs` 的规则：
 
@@ -44,7 +44,7 @@
 | --- | --- | --- |
 | `vendor/dsh-memory-nebula/package.json` | `version` | 跟上游引擎版本走，不跟本插件主版本；0.50.0 时为 `1.11.79` |
 
-要动它，先改版本号，再跑 `node tools/make-vendor-manifest.mjs`，然后 `node tools/sync-trees.mjs --apply`。不要用 `bump-version --nebula` 把它写成主版本号：当前实现只把该文件纳入同一批，实际仍写入主版本号，不接收独立的引擎版本。
+要动它，可以在同一次落盘里用 `node tools/bump-version.mjs <插件 x.y.z> --apply --nebula <引擎 x.y.z>`：主版本九处只写插件目标，`vendor/dsh-memory-nebula/package.json` 只写 `--nebula` 后的独立引擎目标。`--nebula` 缺值、给的不是三段版本号、参数写错、给两个主版本，或和 `--check` 混用，都会在写盘前被拒。落盘后跑 `node tools/make-vendor-manifest.mjs`，再 `node tools/sync-trees.mjs --apply`；`--check` 仍只核对插件主版本九处。
 
 演练，不写盘：
 

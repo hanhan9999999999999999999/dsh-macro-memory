@@ -38,7 +38,7 @@ export const MANUAL_TOOLS = [
     file: 'tools/bump-version.mjs',
     smoke: true,
     args: ['--check'],
-    why: '发版时把版本号一次落全（九处必改点写死在脚本里）；--check 只读不写盘，适合随时跑',
+    why: '发版时把版本号一次落全（九处必改点写死在脚本里）；--nebula 按独立引擎目标落盘，不混写主版本，非法参数写盘前拒绝；--check 只读不变，适合随时跑',
   },
   {
     file: 'tools/cost-baseline.mjs',

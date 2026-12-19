@@ -32,6 +32,9 @@
  *   C23b 阴性对照：改成浅克隆必须被点名
  *   C28 全量排在发布面体检之前，且发布面 always() 跑（发布面先红不许把全量吃掉）
  *   C28b 缺 deep.json 时说「没跑到全量」，不许把没跑栽成「判据红了」
+ *   C30 版本检查覆盖英文 README 与 docs 总览，九处对齐
+ *   C31 --nebula 用独立引擎目标，主版本与引擎各写各的
+ *   C32 非法版本参数/未知选项/多余版本/--check 混用一律拒绝且不改盘
  *
  * 诚实说明：这一支是**静态判据**——它证「文件里该有的都在」，证不了「GitHub 上跑得过」。
  * 第一次 push 之后的真实运行记录才算数（与 build-sea 那次同样的教训：静态判据证材料对）。
@@ -41,7 +44,7 @@
 import { existsSync, readFileSync, readdirSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { root } from './_root.mjs'
 import { NATIVE_CRASH_CODES, isNativeCrash } from './native-crash.mjs'
 
@@ -618,6 +621,36 @@ check(
   const output = `${bump.stdout ?? ''}${bump.stderr ?? ''}`
   const covered = bump.status === 0 && output.includes('README.en 首段「Current version」') && output.includes('docs/README 的「当前版本」')
   check('C30 版本号检查覆盖英文 README 与 docs 总览，且当前九处对齐', covered, covered ? 'bump-version --check 九处通过' : output.split('\n').filter((line) => line.startsWith('FAIL')).join('；') || `exit ${bump.status}`)
+}
+
+{
+  const c31 = mkdtempSync(join(tmpdir(), 'macro-bump-'))
+  try {
+    for (const rel of ['package.json', 'lib/index.js', 'tools/baselines.json', 'packaging/homebrew/macro-memory.rb', 'README.md', 'README.en.md', 'docs/README.md', 'docs/EVAL-CLAIMS.md', 'docs/CHANGELOG.md', 'tools/bump-version.mjs', 'vendor/dsh-memory-nebula/package.json']) {
+      mkdirSync(dirname(join(c31, rel)), { recursive: true })
+      writeFileSync(join(c31, rel), readFileSync(join(root, rel)))
+    }
+    writeFileSync(join(c31, 'docs/CHANGELOG.md'), '> **98.76.0 里程碑**\n\n' + readFileSync(join(c31, 'docs/CHANGELOG.md'), 'utf8'))
+    const runBump = (...args) => spawnSync(process.execPath, [join(c31, 'tools/bump-version.mjs'), ...args], { cwd: c31, encoding: 'utf8' })
+    const applied = runBump('98.76.0', '--nebula', '1.11.80', '--apply')
+    const mainVer = JSON.parse(readFileSync(join(c31, 'package.json'), 'utf8')).version
+    const engineVer = JSON.parse(readFileSync(join(c31, 'vendor/dsh-memory-nebula/package.json'), 'utf8')).version
+    const mainDocs = ['README.md', 'README.en.md', 'docs/README.md'].map((rel) => readFileSync(join(c31, rel), 'utf8'))
+    const independent = applied.status === 0 && mainVer === '98.76.0' && engineVer === '1.11.80' && mainDocs[0].includes('当前版本 **98.76.0**') && mainDocs[1].includes('Current version **98.76.0**') && mainDocs[2].includes('- 当前版本：`98.76.0`')
+    check('C31 --nebula 以独立引擎版本落盘，主版本九处与引擎各归各', independent, `exit ${applied.status} · 主 ${mainVer} · 引擎 ${engineVer}`)
+
+    const guarded = ['package.json', 'vendor/dsh-memory-nebula/package.json'].map((rel) => readFileSync(join(c31, rel), 'utf8')).join('|')
+    const rejected = [runBump('98.77.0', '--nebula'), runBump('98.77.0', '--nebula', 'banana'), runBump('98.76.0', '--bogus'), runBump('--check', '--nebula', '1.11.80'), runBump('98.77.0', '98.78.0')]
+    const unchanged = ['package.json', 'vendor/dsh-memory-nebula/package.json'].map((rel) => readFileSync(join(c31, rel), 'utf8')).join('|') === guarded
+    const allRejected = rejected.every((r) => r.status !== 0)
+    check('C32 缺值/非法引擎版本、未知参数、额外版本与 --check 混用都拒绝且不改盘', allRejected && unchanged, `exit ${rejected.map((r) => r.status).join(',')} · 门面${unchanged ? '未动' : '被改'}`)
+  } finally {
+    try {
+      rmSync(c31, { recursive: true, force: true })
+    } catch {
+      /* ignore */
+    }
+  }
 }
 
 console.log('')

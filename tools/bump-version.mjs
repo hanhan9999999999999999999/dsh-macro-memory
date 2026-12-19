@@ -27,9 +27,35 @@ const SEMVER = /^\d+\.\d+\.\d+$/
 const argv = process.argv.slice(2)
 const APPLY = argv.includes('--apply')
 const CHECK = argv.includes('--check')
-const nebulaAt = argv.indexOf('--nebula')
-const nebulaVer = nebulaAt >= 0 ? argv[nebulaAt + 1] : ''
-const ver = argv.find((a) => SEMVER.test(a) && a !== nebulaVer) ?? ''
+function usageFail(message) {
+  console.error(message)
+  console.error('用法：node tools/bump-version.mjs <插件 x.y.z> [--apply] [--nebula <引擎 x.y.z>] | --check')
+  process.exit(1)
+}
+let nebulaVer = ''
+let sawNebula = false
+const positional = []
+for (let i = 0; i < argv.length; i += 1) {
+  const arg = argv[i]
+  if (arg === '--apply' || arg === '--check') continue
+  if (arg === '--nebula') {
+    if (sawNebula) usageFail('--nebula 只能出现一次')
+    sawNebula = true
+    const next = argv[i + 1]
+    if (!SEMVER.test(next ?? '')) usageFail('--nebula 后面要紧跟独立的三段引擎版本号，例如 --nebula 1.11.80')
+    nebulaVer = next
+    i += 1
+    continue
+  }
+  if (SEMVER.test(arg)) {
+    positional.push(arg)
+    continue
+  }
+  usageFail(`不认识的参数：${arg}`)
+}
+if (CHECK && (APPLY || sawNebula || positional.length > 0)) usageFail('--check 只核对当前主版本的九处版本号，不接受版本参数、--apply 或 --nebula')
+if (!CHECK && positional.length !== 1) usageFail('要给出且只给出一个插件主版本号，例如 0.78.0')
+const ver = positional[0] ?? ''
 
 /** 每条规则：file、人读的 label、定位用的正则、以及怎么把命中的那一段换成新版本号。 */
 const RULES = [
@@ -97,6 +123,7 @@ function plan(rules, target) {
   const rows = []
   const files = new Map()
   for (const rule of rules) {
+    const desired = rule.target ?? target
     const p = join(ROOT, rule.file)
     if (!existsSync(p)) {
       rows.push({ ...rule, state: 'missing', hits: 0 })
@@ -110,9 +137,9 @@ function plan(rules, target) {
       // 不能只看命中串里有没有目标版本号——EVAL-CLAIMS 的长行正文里可能已经提到 0.56.2，
       // 但版本列还是 0.56.1；includes(target) 会把这一处误判成 already，版本列就漏改。
       const one = text.match(new RegExp(rule.re.source, rule.re.flags))[0]
-      const applied = (rule.apply ?? swapDefault)(one, target)
+      const applied = (rule.apply ?? swapDefault)(one, desired)
       rows.push({ ...rule, state: applied === one ? 'already' : 'change', hits })
-    } else if (hits === 0 && text.includes(target)) rows.push({ ...rule, state: 'already', hits })
+    } else if (hits === 0 && text.includes(desired)) rows.push({ ...rule, state: 'already', hits })
     else rows.push({ ...rule, state: hits === 0 ? 'anchor-gone' : 'ambiguous', hits })
   }
   return { rows, files }
@@ -121,9 +148,10 @@ function plan(rules, target) {
 function write(rules, target) {
   const byFile = new Map()
   for (const rule of rules) {
+    const desired = rule.target ?? target
     const p = join(ROOT, rule.file)
     const text = byFile.has(rule.file) ? byFile.get(rule.file) : readFileSync(p, 'utf8')
-    const next = text.replace(new RegExp(rule.re.source, rule.re.flags), (m) => (rule.apply ?? swapDefault)(m, target))
+    const next = text.replace(new RegExp(rule.re.source, rule.re.flags), (m) => (rule.apply ?? swapDefault)(m, desired))
     byFile.set(rule.file, next)
   }
   for (const [file, text] of byFile) writeFileSync(join(ROOT, file), text)
@@ -143,13 +171,12 @@ if (CHECK) {
   process.exit(bad.length === 0 ? 0 : 1)
 }
 
-if (!SEMVER.test(ver)) {
-  console.error('用法：node tools/bump-version.mjs <x.y.z> [--apply] [--nebula <x.y.z>] [--check]')
-  process.exit(1)
-}
 const current = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version
 
-const rules = nebulaVer ? [...RULES, NEBULA_RULE] : RULES
+const rules = [
+  ...RULES.map((rule) => ({ ...rule, target: ver })),
+  ...(nebulaVer ? [{ ...NEBULA_RULE, target: nebulaVer }] : []),
+]
 const { rows } = plan(rules, ver)
 let bad = 0
 for (const r of rows) {
@@ -157,9 +184,9 @@ for (const r of rows) {
   if (tag === 'FAIL') bad += 1
   const note =
     r.state === 'change'
-      ? `命中 1 次`
+      ? `命中 1 次 → ${r.target ?? ver}`
       : r.state === 'already'
-        ? '已经是目标版本'
+        ? `已经是目标版本 ${r.target ?? ver}`
         : r.state === 'missing'
           ? '文件不存在'
           : r.state === 'anchor-gone'

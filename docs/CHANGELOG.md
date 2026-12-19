@@ -17,6 +17,18 @@
 >
 > **还原。** 代码与文档起点见 `D:\备份\20261219-133558-p575-project-filter\originals-head\p575-before.zip`（HEAD `eef62f6d`）；实装差异旧件另存 `D:\备份\20261219-135800-p575-0760-sync\`。恢复对应文件与 0.75.0 版本基线即可回退，不涉及正式记忆或数据库迁移。
 
+> **发版后维护（2026-12-19，未发版）** · `--nebula` 独立引擎目标与发布文档九处口径收口（P581）
+>
+> **一、病。** ① `tools/bump-version.mjs` 的用法与帮助写着可带 `--nebula <引擎版本>`，但实现只把引擎文件并入同一批规则，所有规则共用插件主版本作目标。夹具里执行 `0.78.0 --nebula 1.11.80 --apply` 退 0，主版本到 0.78.0，引擎却被错写成 0.78.0，独立目标 1.11.80 完全没用上。② 参数解析按 `argv.find` 猜位置：`--nebula` 缺值会被当作没给，非法引擎版本、不认识的旗标、多给一个主版本都不会在写盘前拒绝，`--check --nebula ...` 也静默忽略。③ P580 虽把规则表与检查标签改成九处，`docs/RELEASE.md` 开头摘要与第 2 节标题仍写“六份文件、七处命中”，第 47 行也仍说 `--nebula` 是坏的。
+>
+> **二、改法。** `bump-version.mjs` 显式解析参数：`--apply`/`--check`、`--nebula` 必须紧跟一个三段版本号；未知参数、重复 `--nebula`、主版本不是恰好一个、`--check` 混用版本或 `--apply`/`--nebula` 都在写盘前退出 1。每条规则带自己的 `target`：主版本九处只写插件目标，`NEBULA_RULE` 只写 `nebulaVer`；`plan` 与 `write` 都按规则目标试写/落盘，演练回执直接标出每处将写成的版本。发布文档改为“八份文件、九处命中”，补全 `--nebula` 正常用法与拒绝条件；手动工具说明、probe-ci 注释同步。无新工具、依赖、schema、网络或数据库变更。
+>
+> **三、隔离证据。** 起点 HEAD `0f8f3f2a` 归档到 `.analysis/p581-fixture`，仅加演练版本 `0.78.0` 的 CHANGELOG 标题。旧版 dry-run 退 0 称“10 处都能改到”（`.analysis/p581-red-old-dry.log`），`--apply` 退 0 写 9 个文件（`.analysis/p581-red-old-apply.log`），实读夹具 `package.json=0.78.0`、`vendor/dsh-memory-nebula/package.json=0.78.0`，复现串写。另起 `.analysis/p581-fixture-new` 放入新版脚本：dry-run 退 0，末条为引擎 `命中 1 次 → 1.11.80`（`.analysis/p581-green-dry.log`）；`--apply` 退 0 写 9 个文件（`.analysis/p581-green-apply.log`），实读主版本 0.78.0、引擎 1.11.80；再次 `--apply` 仍退 0 且两者不变（`.analysis/p581-green-reapply.log`）。缺值、非法值、未知旗标、`--check` 混用 `--nebula`、多给主版本五问全退 1（`.analysis/p581-bad-*.log`），主版本与引擎文件保持原样。真实仓库 `bump-version --check` 九处 PASS、仍 0.76.0。
+>
+> **四、回归与边界。** `tools/probe-ci.mjs` 新增 C31（临时夹具运行新旧语义，断言主版本 98.76.0、引擎 1.11.80、三份公开文档写主版本且不是引擎号）与 C32（五种坏输入全退非零、主版本与引擎逐字不变）。最终 **42/42**、1316 ms（`.analysis/p581-probe-ci-final.log`）；基线 `probe-ci` 计数 40→42、耗时 992→1448 ms，总计 9,699→9,701，含根验证自身 1 条对外 9,702。同步 README、docs GLOSSARY/ONBOARDING/README/EVAL-CLAIMS、手动工具说明、RELEASE、probe 注释与台账并重生骨架。真实版本仍 0.76.0，未发版、未重启 DSH、未更新实装树。
+>
+> **五、还原。** 改前 HEAD 原件归档 `D:\备份\20261219-144729-p581-nebula-version\originals-head\files.tar`。把 `tools/bump-version.mjs`、`tools/probe-ci.mjs`、`tools/manual-tools.mjs`、`tools/baselines.json`、`docs/RELEASE.md` 与相关文档还原到 `0f8f3f2a` 后重跑 `node tools/probe-ci.mjs`；夹具演练从未触碰真实版本或正式记忆。
+
 > **发版后维护（2026-12-19，未发版）** · 版本号守卫纳入英文 README 与文档总览（P580）
 >
 > **一、病与改法。** P579 顺手改正的 `README.en.md` 与 `docs/README.md` 两处过期版本号，源头是 `tools/bump-version.mjs` 只维护七处锚点，漏掉这两份公开现状说明；`check-release.mjs` 又复用同一清单，因此 0.76.0 发布体检全绿却没看到它们还停在 0.75.0。现在把 `README.en.md` 首段「Current version **X.Y.Z**」与 `docs/README.md` 的「- 当前版本：`X.Y.Z`」加入同一组版本规则，变成九处（分布在八份文件）；`--apply` 会随主版本一并写入，`--check` 与发布体检会一起拦住漂移。`check-release`、手动工具账本与发布文档的“七处”口径同步改为“九处”。无新工具、依赖、schema、网络或数据库变更。

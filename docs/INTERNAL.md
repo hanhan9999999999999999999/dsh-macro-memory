@@ -1,3 +1,14 @@
+## 发版后维护（2026-12-19，未发版） · P581 `--nebula` 独立引擎目标与发版文档九处口径收口
+
+- 来源：P580 后在 `tools/bump-version.mjs` 看到 `--nebula` 的实现与用法不符，并复查 `docs/RELEASE.md` 发现开头摘要与第 2 节标题还写旧七处、第 47 行仍警告 `--nebula` 写错。P581 一起收口，不另立发版。
+- 起点：HEAD `0f8f3f2a`；备份归档 `D:\备份\20261219-144729-p581-nebula-version\originals-head\files.tar`。真实插件版本保持 0.76.0，vendor 引擎保持 1.11.79，未改 manifest、未同步实装树。
+- 解析改为显式遍历：`--nebula` 必须带独立三段引擎版本；未知参数、重复 --nebula、主版本数不为1、`--check` 混用其它版本/开关都 usageFail exit1。CHECK 只查主版本九处。每条规则 `target` 各自绑定，`plan`/`write` 以 `rule.target ?? fallback` 为准；演练回执 `命中1次 → 目标` 或 `已经是目标版本 目标`。
+- 红证：`.analysis/p581-fixture` 从 HEAD 解包，仅加 `> **0.78.0 里程碑**`。旧脚本 `0.78.0 --nebula 1.11.80` 演练 exit0 称10处（`.analysis/p581-red-old-dry.log`）；`--apply` exit0 写9文件（`.analysis/p581-red-old-apply.log`），实读 package0.78.0、vendor0.78.0——引擎目标1.11.80被错写为主版本。
+- 绿证：`.analysis/p581-fixture-new` 从备份解包并覆盖新脚本，仅加0.78.0标题。演练 exit0 引擎末行 `命中1次 →1.11.80`（`.analysis/p581-green-dry.log`）；apply exit0 写9文件（`.analysis/p581-green-apply.log`），实读主0.78.0/引擎1.11.80；二次 apply exit0（`.analysis/p581-green-reapply.log`）两者不变。坏输入五条：`0.78.0 --nebula`、`0.78.0 --nebula banana`、`0.78.0 --bogus`、`--check --nebula 1.11.80`、`0.78.0 0.79.0 --nebula 1.11.80` 全exit1且夹具文件未动，日志 `.analysis/p581-bad-*.log`。
+- 回归：probe-ci 增加 C31/C32 临时夹具检查（与上述隔离夹具相互独立），旧语义会在 C31 失败、宽松解析会在 C32 失败。最终42/42、1316ms（`.analysis/p581-probe-ci-final.log`，前次42/42 1448ms `.analysis/p581-probe-ci.log`）；baseline probe-ci counts40→42、ms992→1448；总基线计数9701、对外含根verify自身9702。真实仓库 bump --check九处PASS仍0.76.0，verify全绿、skeleton同步。
+- 文档：RELEASE 第7/23/47行旧六份七处与坏实现说明改为八份九处和正确用法/拒绝条件；manual-tools bump 条目与 probe-ci 头注释更新；CHANGELOG/INTERNAL/EVAL/聚合统计同步。
+- 还原：恢复上述源码/文档/基线至0f8f3f2a并重跑probe-ci；没有记忆库/实装/发行变更。
+
 ## 发版后维护（2026-12-19，未发版） · P580 版本号守卫补齐英文 README 与 docs 总览
 
 - 来源：P579 附带发现并手工改正 `README.en.md` 与 `docs/README.md` 的现状版本落后一版。追根因不是单纯手误：`tools/bump-version.mjs` 的 RULES 只有七条，`tools/check-release.mjs` 直接复用 `--check`，所以发布检查 0.76.0 时两处都漏网。设计口径是维护一份完整清单，而不是在检查器另抄一遍。
