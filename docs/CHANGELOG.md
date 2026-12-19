@@ -1,3 +1,10 @@
+## 发版后维护（2026-12-20，未发版） · P670 星图出处空结果不再占缓存
+
+- 起点与边界：clean HEAD 8e016893，版本仍 0.78.0；改生产前备份 D:\备份\20261220-074630-p670-origin-null-cache\originals-head.zip（25,235,761 B，git archive HEAD），路径记在 .analysis/p670-backup-path.txt。只在隔离夹具与临时输出验证，不改正式库或运行中的 DSH。
+- 缺陷：记忆详情的出处缓存无条件保存 origin，包括 null。转写尚未落盘时先读一次详情，之后真实转写出现、索引刷新甚至转写模块直接调用已经能读出原句，同一 Nebula 的详情仍返回 null，直到整张图重建才可能消失。影响仅详情的「主人当时说了什么」缺失，不丢记忆正文，也不扩大可见范围。
+- 最小修法：详情层仅在 originOfMemory 返回非空值时写入 _originCache。转写模块原本就只缓存非空结果；其解码、最近消息选择、时间容差与详情其它字段均未改。
+- 判据与相邻：新增 probe-nebula-origin P670a–g，临时 DSH_HOME 里真实写入 zstd 会话转写，覆盖转写未出现时正常返回空、稍后落盘后解码正确、同一引擎两次读取应补回且稳定、新引擎与正常非空缓存正对照。旧实现 5/7，P670d/e 两次返回 null；修后两次 7/7 exit0，定向 check-all 通过，外部计时 1518 ms。相邻 probe-nebula 167/167、probe-breadcrumb 93/93 通过。仅局部及根验，未跑全量。
+- 口径与还原：tools/baselines.json 新增 probe-nebula-origin counts7/ms1518/budgetMs30000；232 项合计 counts 10301（含根验证自身 2039），对外含根自证 10302。vendor 清单重生后 nebula 67 文件 1,576,108 B，sha256 b8b8030d1d7053e82dabf03264a92cb43431b3cb3351a8bc3bd55b6baa788381；其余 vendor 未动。还原按备份恢复 nebula.js、撤回新探针并回退基线、清单、check-all 与文档后重生骨架；未推送、未发版、未同步实装、未重启 DSH、未写正式库。
 ## 发版后维护（2026-12-20，未发版） · P669 星图离线快照的关注切片保留起点
 
 - 起点与边界：clean HEAD 5ef49102，版本仍 0.78.0；改生产前备份 D:\备份\20261220-073312-p669-focus-trim\originals-head.zip（25,229,298 B，git archive HEAD），路径记在 .analysis/p669-backup-path.txt。只在隔离夹具与临时输出验证，不改正式库或运行中的 DSH。

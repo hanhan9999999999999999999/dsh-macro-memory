@@ -1445,7 +1445,8 @@ export class Nebula extends EventEmitter {
           origin = this._originCache.get(key)
         } else {
           origin = this._originOfMemory({ sessionId: sid, createdAt: at })
-          this._originCache?.set(key, origin)
+          // [local-patch 2026-12-20 P670] 转写可能稍后才落盘；空结果不缓存，留给下次详情读取重查。
+          if (origin) this._originCache?.set(key, origin)
         }
       }
     } catch {}
