@@ -1,3 +1,10 @@
+## 发版后维护（2026-12-20，未发版） · P640 注入账的面板聚合按可见记录收口
+- 起点 clean HEAD a5e4a289，发布版本仍 0.78.0。修改前备份 D:\备份\20261220-025219-p640-inject-panel-hidden\originals-head\files.zip（25,108,959 B，git archive HEAD），路径见 .analysis/p640-backup-path.txt。只操作隔离临时库；未动正式库、运行中 DSH 或实装树。
+- 缺陷：lib/macro/injectledger.js 的 readInjectPanel 仅末尾把正文 id 打码，此前 stats 全由隐藏条目也参与的 events 得出。别人 private 的条次、字数、落选原因、邻域及整轮原始长度进入当前执行者读数；原 maskedHiddenIds 并非完整范围边界。没有把聚合统计偏差表述成记忆正文泄漏。
+- 最小修法：新增 hasHiddenKeys 与 readVisibleInjectPanel，由 readInjectPanel 在解析日志后分流；有隐藏范围时只遍历 hit=yes 且 hasPicks 的可见 picks，以及可按条过滤的 drops；按可见条聚合条次、字数、byPick、drops、top 列表与最近明细，全部用 hiddenHit（含短 id）。整轮 textLen/bytes/gated/bodyCut/邻域/旧无 picks 行不计，不拿整轮长度反推。无可见条目时保留零值与略去说明，明说隐藏、整轮、邻域不纳入；无隐藏范围保留原口径。未改引擎注入、预算、日志写入、schema、公开正文/工具输入输出约束或 vendor。
+- 判据：tools/probe-inject-hidden.mjs 在 P385 后新增 P640a–e（10→15）：a 混合轮可见字数和条次、保留可见 id；b 不泄隐藏 id8/字数/条次/落选原因/会话 id；c 整轮总字数、旧无 picks、邻域、gate 原始计数和文本不混入；d 仅统计可见落选原因并保留合法 top；e 短隐藏前缀、空集合兼容。旧实现 .analysis/p640-red.log 与 p640-red2.log 为 10 通过 / 5 失败；测试先后纠正过泛化提示、并列排序和总 drops 数，未放宽检查。修后 .analysis/p640-green4.log、p640-green5.log 均 15 passed,0 failed exit0；单测计时 7980ms、5566ms，基线记 5566ms。
+- 相邻与边界：.analysis/p640-probe-injectlog.log ALL PASS 86/86 exit0；probe-leverage 24/24；probe-inject-budget 63/63；probe-spend 35/35；probe-inject-hidden 15/15，均独立 exit0。仅局部，未跑全量。带隐藏范围时读数是日志中明确可见的按条记账小计，不宣称日志里隐藏条没有发生过，也不从不可归属旧账猜测总量。lib/macro/ledgerroute.js 的 HTTP 账本仍读活跃工作区原始全量面板、由宿主路由承载调用方边界，未在本支修改或判为泄漏，后续单查。
+- 读数：tools/baselines.json 的 probe-inject-hidden counts10→15、ms5285→5566、budget30000不动；223 支基线 counts 合计10083、ms合计1159736；当前对外口径含根自证一条为10084。README 中英、docs README/GLOSSARY/ONBOARDING/EVAL-CLAIMS 当前口径、CHANGELOG/INTERNAL 及 FIX 台账同步，check-all 描述更新，docs/SKELETON.md 最终重生；历史读数保留。未推送、发版、同步实装、重启或写正式库。
 ## 发版后维护（2026-12-20，未发版） · P639 注入花费的日志实测按可见条目计
 
 - 起点 clean HEAD 42739c56，发布版本仍 0.78.0。修改前备份 `D:\备份\20261220-024344-p639-spend-hidden-measure\originals-head.zip`（25,104,800 B），路径见 `.analysis/p639-backup-path.txt`。另查 tokencost/cost 未发现本支可复现扩围。

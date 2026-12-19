@@ -9,6 +9,7 @@ import { at } from './_root.mjs'
 
 const { createMacroEngine } = await import(pathToFileURL(at('lib', 'core', 'engine.js')).href)
 const { createAdmin } = await import(pathToFileURL(at('lib', 'macro', 'defs', 'admin.js')).href)
+const { readInjectPanel } = await import(pathToFileURL(at('lib', 'macro', 'injectledger.js')).href)
 const ws = mkdtempSync(join(tmpdir(), 'probe-inject-hidden-'))
 const eng = await createMacroEngine({ dataDir: ws, homeDir: ws, projectDir: '.dsh-meow', meow: { autoMigrate: false } })
 eng.trust(ws)
@@ -19,7 +20,7 @@ const text = (r) => String(r?.text ?? '')
 let pass = 0
 const fails = []
 const check = (name, fn) => {
-  try { fn(); pass += 1; console.log('PASS', name) } catch (err) { fails.push(name); console.log('FAIL', name, String(err?.message ?? err).split('\n')[0]) }
+  try { fn(); pass += 1; console.log('PASS', name) } catch (err) { fails.push(name); console.log('FAIL', name, String(err?.message ?? err).replace(/\s*\n\s*/g, ' | ')) }
 }
 
 try {
@@ -101,6 +102,82 @@ try {
   check('P385 隐藏 id 含正则元字符时也要照样遮掉，不能因转义失效漏出去', () => {
     assert.ok(!dotBody.includes('ghost.id'), '带点的隐藏 id 漏出面板：' + dotBody.slice(0, 500))
     assert.match(dotBody, /不在你的可见范围/)
+  })
+
+  // P640：共享日志的计数与字数同样来自别人的 private；只在隐藏 id 上打码不够。
+  const hide = secret.slice(0, 8)
+  const openId = open.slice(0, 8)
+  const scopedLog = [
+    `[2026-12-13T10:00:10.000Z] hit-chain sid=private-session textLen=360 hit=yes floor=0.2 gated=1 bodyCut=1 repeated=1 released=7 picks=${hide}:220:full:0:fact drops=${hide}:0.41:private-leak-reason`,
+    '[2026-12-13T10:00:10.100Z] neighbor-chain sid=private-session ids=7 chars=999 weak=1 offtopic=0 flagged=0 deduped=0 max=3 cap=0 turnCap=9000 turnSpent=0',
+    `[2026-12-13T10:00:11.000Z] hit-chain sid=mixed-session textLen=400 hit=yes floor=0.2 gated=2 bodyCut=1 repeated=1 released=3 picks=${hide}:180:full:0:fact,${openId}:40:full:0:fact drops=${hide}:0.42:private-leak-reason,${openId}:0.31:floor`,
+    '[2026-12-13T10:00:11.100Z] neighbor-chain sid=mixed-session ids=4 chars=888 weak=0 offtopic=0 flagged=0 deduped=0 max=3 cap=0 turnCap=9000 turnSpent=0',
+    `[2026-12-13T10:00:12.000Z] hit-chain sid=visible-session textLen=120 hit=yes floor=0.2 gated=0 picks=${openId}:60:squeeze:0:fact drops=${openId}:0.32:budget`,
+    '[2026-12-13T10:00:12.500Z] hit-chain sid=legacy-session textLen=777 hit=yes',
+    `[2026-12-13T10:00:13.000Z] hit-skip sid=skip-session reason=floor gated=4 drops=${hide}:0.20:floor`,
+    '[2026-12-13T10:00:14.000Z] neighbor-fix sid=private-session a=private-session b=secret-peer via=mute cleared=5',
+  ].join('\n') + '\n'
+  writeFileSync(join(ws, '.dsh-meow', 'dream-debug.log'), scopedLog, 'utf8')
+  const scopedConfig = { injectFloor: 0.12, injectBodyMax: 77, injectSessionBudget: 0, injectRepeatSim: 0.01, injectReinjectTurns: 3, hitTopK: 1 }
+  const readScoped = (hidden) => readInjectPanel({ workspace: ws, dir: '.dsh-meow', limit: 20, config: scopedConfig, hidden })
+  const panel = readScoped(new Set([secret]))
+  const scopedBody = panel.body
+
+  check('P640a 隐藏范围下，注入账只汇总可按条确认可见的 picks', () => {
+    assert.equal(panel.stats.scoped, true)
+    assert.equal(panel.stats.rounds, 2)
+    assert.equal(panel.stats.hits, 2)
+    assert.equal(panel.stats.chars, 100)
+    assert.deepEqual(panel.stats.byPick, [{ id: openId, times: 2, chars: 100 }])
+    assert.equal(panel.chars, 100)
+    assert.equal(panel.rounds, 2)
+    assert.ok(scopedBody.includes(openId), '可见条目应保留：' + scopedBody.slice(0, 500))
+    assert.match(scopedBody, /注入 40 字/)
+    assert.match(scopedBody, /注入 60 字/)
+  })
+
+  check('P640b 别人的 private 条次、字数与落选原因都不出现在正文或结构化读数', () => {
+    const structured = JSON.stringify(panel.stats)
+    for (const leaked of [hide, secret, '220', '180', 'private-leak-reason', 'private-session']) {
+      assert.ok(!scopedBody.includes(leaked), `正文漏出 ${leaked}：` + scopedBody.slice(0, 800))
+      assert.ok(!structured.includes(leaked), `stats 漏出 ${leaked}：` + structured)
+    }
+  })
+
+  check('P640c 整轮开销、邻域与无按条归属的旧账不推算，也不计入可见总数', () => {
+    const structured = JSON.stringify(panel.stats)
+    for (const raw of ['360', '400', '777', '999', '888', '9000', 'gated=4', '邻域注入：', 'mixed-session', 'visible-session', 'legacy-session']) {
+      assert.ok(!scopedBody.includes(raw), `正文仍报整轮数 ${raw}：` + scopedBody.slice(0, 900))
+      assert.ok(!structured.includes(raw), `stats 仍报整轮数 ${raw}：` + structured)
+    }
+    assert.equal(panel.stats.neighbor, null)
+    assert.match(scopedBody, /按条/)
+    assert.match(scopedBody, /略去/)
+    assert.match(scopedBody, /不等于/)
+  })
+
+  check('P640d 可见落选条按条统计，隐藏落选与它所在的整轮不混进来', () => {
+    assert.equal(panel.stats.drops.rounds, 2)
+    assert.equal(panel.stats.drops.items, 2)
+    assert.equal(panel.stats.drops.unique, 1)
+    assert.deepEqual(panel.stats.drops.byReason, [{ reason: 'budget', count: 1 }, { reason: 'floor', count: 1 }])
+    assert.ok(scopedBody.includes('落选') && scopedBody.includes(openId))
+  })
+
+  check('P640e 隐藏短前缀同样收口；空范围保持原口径作为对照', () => {
+    const short = readScoped(new Set([hide]))
+    assert.equal(short.stats.scoped, true)
+    assert.equal(short.stats.chars, 100)
+    assert.ok(!short.body.includes(hide))
+    for (const none of [null, new Set()]) {
+      const full = readScoped(none)
+      assert.equal(full.stats.scoped, undefined)
+      assert.equal(full.stats.chars, 1657)
+      assert.equal(full.stats.injected, 4)
+      assert.equal(full.stats.neighbor.chars, 1887)
+      assert.equal(full.stats.drops.items, 5)
+      assert.ok(full.body.includes(hide))
+    }
   })
 } finally {
   try { rmSync(ws, { recursive: true, force: true }) } catch {}
