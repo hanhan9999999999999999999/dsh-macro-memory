@@ -1,3 +1,11 @@
+## 发版后维护（2026-12-19，未发版） · P610 显式私密逐字同文须另存调用者自己的条目
+
+- 起点 `391b1331`（P609 已本地提交），改前归档 `D:\备份\20261219-182706-p610-private-exact-duplicate\originals-head\files.zip`。版本仍 0.76.0，未推送、发版、同步实装或重启 DSH。
+- 病与根因：`lib/macro/defs/remember.js` 在显式 private 时安装 P608 合并守卫，但同文比较命中就 `return true`，绕过了“调用者必须拥有该行”的检查；上游 `applyMerge` 对逐字同文仍可把乙传入的关键词、重要度与文档字段并入甲行。真实复现中甲公开 workspace 行被追加乙方私密关键词、重要度从 2 提到 4、文档改成乙的私密文档并推进 updated_at；owner 仍甲、scope 仍 workspace，乙没有自己的副本。不是单纯回执文案错误，而是私密元数据进入他人公开行且未落调用者的私有副本。
+- 改法：移除宏层显式 private 守卫对逐字同文的无条件放行，与其他私密合并一样只接受调用者自己拥有的行；跨所有者的逐字同文交给宏层另存路径建立乙的 private 条目。公开协作（非 private）同文合并、本人私密重复照旧。P607a 旧断言曾要求“乙明确 private 但同文仍并入甲行并记乙为编辑”，与现在的隔离契约冲突，已改为核乙私有副本与甲行不变；P607b/c 改为原共享行归属、范围、元数据、编辑人和对乙可见性保持；P607d–f、P608 与 P609 的其余保护保持。本项是有意收紧旧规则，历史 P607/P608 报告保留原判断并以此为准。
+- 判据：`tools/probe-update-private.mjs` 54→59 条，真实引擎双执行者隔离临时库。旧 `.analysis/p610-red.log` 四项失败（P610a–d），第五项普通公开同文正对照通过；修复后 `.analysis/p610-green2.log` **59/59、1991 ms**。新增断言核到落库字段：甲行正文、关键词、重要度、doc_id、doc_title、updated_at 均不变；乙新行正文保留、重要度 4、含乙的私密标签、文档归属乙的私密文档、owner=B、scope/visibility=private；甲读乙私密 id 不可见，乙可读原正文；普通 workspace 同文仍合并。起初复现草稿的临时库清理受锁，改正式探针后正常清理，非产品红。
+- 相邻与读数：probe-private、private-arg、merge、supersede、scope-change、share、slots、anchors 全部退出 0（`.analysis/p610-*.log`）；共享 83 PASS / 0 FAIL、范围变更 40/40、槽位 40/40、锚点 24/24，其余 ALL PASS。仅改宏层 remember 与定向探针，不改 vendor/schema/依赖/客户端。baseline probe-update-private counts54→59、ms2078→1991，预算 30000 不变；全库仍 223 支，总 counts9913→9918、ms1123762→1123675，含根验证自身 1 条对外 9914→9919。仅局部探针，未跑全量、未写正式库。
+
 ## 发版后维护（2026-12-19，未发版） · P609 remember 的层级别须先归一再决定默认私有边界
 
 - 起点 `0adf7d14`（P608 已本地提交），改前归档 `D:\备份\20261219-181831-p609-padded-level-scope\originals-head\files.zip`。版本仍 0.76.0，未推送、发版、同步实装或重启 DSH。

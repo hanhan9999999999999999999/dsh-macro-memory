@@ -194,7 +194,7 @@ const read606iB = text(await eng.call('memory_read', { id: new606i, neighbors: 0
 ok(new606i !== '' && new606i !== p606i && own606i.owner === 'A' && own606i.scope === 'private' && own606i.visibility === 'private', 'P606i 显式重申与原条相同的 private，另存新条也保留原归属', `new=${new606i.slice(0, 8)} ${JSON.stringify(own606i)} ${upd606i.slice(0, 100)}`)
 ok(!read606iB.includes('P606 丁显式重申私密的记录新版'), 'P606j 显式重申 private 后其他 agent 仍读不到新版', read606iB.slice(0, 100))
 
-// [P607] remember 相同内容会合并到已有条目，但调用者给的 scope 只能改自己拥有的旧条目；不能借合并收窄或放宽别人的边界。
+// [P607/P610] 不要求 private 的同文可合并，但合并请求不能借机收窄或放宽别人拥有的旧条目；显式 private 按 P610 另存本人副本。
 const p607aText = 'P607 甲：发布窗口定在周五晚九点，这条共享事实只应有一份。'
 const p607a = idOf(await eng.call('memory_remember', {
   content: p607aText, project: 'p607', importance: 3, keywords: ['p607', '窗口'], scope: 'workspace',
@@ -204,10 +204,12 @@ const p607aReply = text(await eng.call('memory_remember', {
 }, B))
 const p607aOwner = ownerRow422(p607a)
 const p607aEditor = String(db.db.prepare('SELECT last_editor FROM mem_owner WHERE id = ?').get(p607a)?.last_editor ?? '')
+const p607aNew = String(db.db.prepare('SELECT id FROM fact WHERE content = ?').all(p607aText).map((r) => r.id).find((id) => id !== p607a) ?? '')
+const p607aNewOwner = p607aNew ? ownerRow422(p607aNew) : {}
 const p607aBRead = text(await eng.call('memory_read', { id: p607a, neighbors: 0 }, B))
-ok(p607a !== '' && p607aReply.includes('合并') && p607aEditor === 'B', 'P607a 乙重复记住同一共享事实确实合并，编辑人记为乙（前置）', `id=${p607a.slice(0, 8)} ${JSON.stringify(p607aOwner)} editor=${p607aEditor || '(无)'} ${p607aReply.slice(0, 100)}`)
-ok(p607aOwner.owner === 'A' && p607aOwner.scope === 'workspace' && p607aOwner.visibility === 'workspace', 'P607b 乙合并时要求 private 不能把甲拥有的共享条目收窄', JSON.stringify(p607aOwner))
-ok(p607aBRead.includes(p607aText), 'P607c 合并后原共享事实仍对乙可读，不会出现甲拥有却按乙的 private 藏起来', p607aBRead.slice(0, 120))
+ok(p607a !== '' && p607aReply.includes('已写入') && p607aNew !== '' && p607aNew !== p607a && p607aNewOwner.owner === 'B' && p607aNewOwner.scope === 'private', 'P607a/P610 乙显式 private 重复同一共享事实时另存自己的私密副本', `old=${p607a.slice(0, 8)} new=${p607aNew.slice(0, 8)} ${JSON.stringify(p607aNewOwner)} ${p607aReply.slice(0, 100)}`)
+ok(p607aOwner.owner === 'A' && p607aOwner.scope === 'workspace' && p607aOwner.visibility === 'workspace' && p607aEditor === 'A', 'P607b 乙要求 private 不改甲拥有的共享条目的归属、范围或编辑人', `${JSON.stringify(p607aOwner)} editor=${p607aEditor || '(无)'}`)
+ok(p607aBRead.includes(p607aText), 'P607c 原共享事实仍按甲的 workspace 边界对乙可读', p607aBRead.slice(0, 120))
 
 const p607dText = 'P607 丁：值班表只有这一份，不能由合并请求放宽到全局。'
 const p607d = idOf(await eng.call('memory_remember', {
@@ -325,6 +327,39 @@ const p609OwnReply = text(await eng.call('memory_remember', {
 const p609OwnAfter = p609Own ? ownerRow422(p609Own) : {}
 const p609OwnARead = text(await eng.call('memory_read', { id: p609Own, neighbors: 0 }, A))
 ok(p609Own !== '' && p609OwnReply.includes('合并') && p609OwnAfter.owner === 'B' && p609OwnAfter.scope === 'private' && !p609OwnARead.includes('再补一条自己的复核备注'), 'P609f 乙带空白的 user 增补仍可并入自己的私密条目且保持私有（正对照）', `${JSON.stringify(p609OwnAfter)} ${p609OwnReply.slice(0, 140)}`)
+
+// [P610] 显式 private 的逐字同文也必须只和本人条目合并，不能把乙的私有标签、重要度和文档写进甲的公开行。
+const p610Text = 'P610 甲乙逐字同文的加密备份步骤：先导出恢复密钥，再校验校验和，最后离线保存。'
+const p610Row = (id) => db.db.prepare('SELECT content, importance, keywords, project, doc_id, doc_title, updated_at FROM fact WHERE id = ?').get(id) ?? {}
+const p610Old = idOf(await eng.call('memory_remember', {
+  content: p610Text, project: 'p610', importance: 2, keywords: ['公开词'], scope: 'workspace', docId: 'p610-public-doc', docTitle: '公开文档',
+}, A))
+const p610Before = p610Row(p610Old)
+await new Promise((resolve) => setTimeout(resolve, 25))
+const p610Reply = text(await eng.call('memory_remember', {
+  content: p610Text, project: 'p610', importance: 4, keywords: ['乙的私密标签'], scope: 'private', docId: 'p610-b-private-doc', docTitle: '乙的私密文档',
+}, B))
+const p610New = String(db.db.prepare('SELECT id FROM fact WHERE content = ?').all(p610Text).map((r) => r.id).find((id) => id !== p610Old) ?? '')
+const p610After = p610Row(p610Old)
+const p610NewRow = p610Row(p610New)
+const p610NewOwner = p610New ? ownerRow422(p610New) : {}
+const p610ReadA = p610New ? text(await eng.call('memory_read', { id: p610New, neighbors: 0 }, A)) : ''
+const p610ReadB = p610New ? text(await eng.call('memory_read', { id: p610New, neighbors: 0 }, B)) : ''
+ok(p610Reply.includes('已写入') && p610New !== '' && p610New !== p610Old, 'P610a 乙显式 private 的逐字同文另存自己的条目，不并入甲的公开行', `old=${p610Old.slice(0, 8)} new=${p610New.slice(0, 8)} ${p610Reply.slice(0, 140)}`)
+ok(p610Old !== '' && JSON.stringify(p610After) === JSON.stringify(p610Before), 'P610b 甲的公开行内容、标签、重要度、文档归属与更新时间全部保持原样', `before=${JSON.stringify(p610Before)} after=${JSON.stringify(p610After)}`)
+ok(p610New !== '' && p610NewRow.content === p610Text && p610NewRow.importance === 4 && String(p610NewRow.keywords).includes('乙的私密标签') && p610NewRow.doc_id === 'p610-b-private-doc' && p610NewRow.doc_title === '乙的私密文档' && p610NewOwner.owner === 'B' && p610NewOwner.scope === 'private' && p610NewOwner.visibility === 'private', 'P610c 乙的新条保留自己的重要度、标签、文档与私有归属', `${JSON.stringify(p610NewRow)} ${JSON.stringify(p610NewOwner)}`)
+ok(p610New !== '' && !p610ReadA.includes(p610Text) && !p610ReadB.includes('乙的私密标签') && p610ReadB.includes(p610Text), 'P610d 乙写回的私密副本甲读不到，乙可读自己的新条', `A=${p610ReadA.slice(0, 100)} B=${p610ReadB.slice(0, 160)}`)
+
+const p610PublicText = 'P610 公开逐字同文对照：今晚发布前核对备份校验和、值班联系人和回滚窗口，所有事项已经记录在共享清单里。'
+const p610PublicOld = idOf(await eng.call('memory_remember', {
+  content: p610PublicText, project: 'p610-public', importance: 2, keywords: ['旧公开词'], scope: 'workspace',
+}, A))
+const p610PublicReply = text(await eng.call('memory_remember', {
+  content: p610PublicText, project: 'p610-public', importance: 2, keywords: ['新公开词'], scope: 'workspace',
+}, B))
+const p610PublicAfter = p610Row(p610PublicOld)
+const p610PublicOwner = ownerRow422(p610PublicOld)
+ok(p610PublicReply.includes('合并') && String(p610PublicAfter.keywords).includes('新公开词') && p610PublicOwner.owner === 'A' && p610PublicOwner.scope === 'workspace' && p610PublicOwner.visibility === 'workspace', 'P610e 不要求 private 的逐字同文仍按公开协作规则合并（正对照）', `${p610PublicReply.slice(0, 120)} ${JSON.stringify(p610PublicAfter)} ${JSON.stringify(p610PublicOwner)}`)
 
 let bad = 0
 for (const one of results) {
