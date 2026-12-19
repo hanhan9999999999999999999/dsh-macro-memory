@@ -11772,7 +11772,7 @@ function applyMerge(db, level, merged, asked) {
   if (!projKept && asked.project) patch.project = asked.project;
   if (asked.subcategory && level === "project") patch.subcategory = asked.subcategory;
   if (asked.goal && level === "topic") patch.goal = asked.goal;
-  if (level === "lesson" && asked.corrected) patch.corrected = 1;
+  if (level === "lesson" && asked.corrected && !holdContent) patch.corrected = 1;
   let revKept = 0;
   let revSnapshotFailed = "";
   if (!holdContent && patch.content !== oldContent) {
@@ -11804,6 +11804,9 @@ function applyMerge(db, level, merged, asked) {
     } else {
       parts.push("旧正文这次没留成底（留底表写不进去），要保留旧说法就先把旧正文抄一份");
     }
+  }
+  if (level === "lesson" && asked.corrected && holdContent) {
+    parts.push("纠正没有记到旧条目上：这次的新正文没进库，旧条目的 corrected 标记保持原样；要更正旧条目的措辞，先读回原文，再用 overwrite: true 写入确认后的完整版本")
   }
   if (projKept) {
     parts.push(`归属没改：这条原属「${projOld}」，这次给的是「${asked.project}」——合并不会搬走归属，要换归属请先归档再重写`);

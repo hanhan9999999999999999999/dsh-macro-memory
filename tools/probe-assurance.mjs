@@ -223,6 +223,39 @@ const oldLessonEv = oldLesson ? evidence(oldLesson.id) : null
 const oldLessonRead = oldLesson ? await run('memory_read', { id: oldLesson.id, neighbors: 0 }) : ''
 check('P587f 教训被自动取代后按层退回待证候选，依据清空且读回不报旁路过期', supLessonReceipt.includes('已标 stale') && supLessonReceipt.includes('没有自动沿用') && supLessonReceipt.includes('原证据等级「已核验」') && supLessonReceipt.includes('现在记为「待证候选」') && oldLessonNow?.status === 'stale' && oldLessonNow.content.includes('（已被取代：') && oldLessonEv?.grade === 'candidate' && oldLessonEv?.ref === '' && oldLessonEv?.hash === hashOf(oldLessonNow.content) && logOf(oldLesson.id).at(-1)?.reason === 'content_changed' && oldLessonRead.includes('证据等级：待证候选') && !oldLessonRead.includes('证据记录已过期') && !oldLessonRead.includes('证据等级：已核验'), JSON.stringify({ receipt: supLessonReceipt.slice(-240), ev: oldLessonEv, actual: oldLessonNow ? hashOf(oldLessonNow.content) : '' }))
 
+// P588：较短的新稿被旧教训包含时，上游合法地保留旧正文；这次没入库的纠正或证据声明不能改写旧行的可信度。
+const heldOldText = 'P588 合并纠错：发布前逐项核对配置与回滚点，保留原始日志；变更后检查健康状态，失败立即回滚，不省略任何一步，也不拿旧回执替代本轮复核，并把读数写进交接记录。'
+const heldShortText = 'P588 合并纠错：发布前逐项核对配置与回滚点，保留原始日志；变更后检查健康状态，失败立即回滚，不省略任何一步，也不拿旧回执替代本轮复核。'
+const heldProject = 'p588-held-correction'
+await run('memory_remember', { content: heldOldText, level: 'lesson', project: heldProject, keywords: ['p588check', 'p588rollback', 'p588journal'], importance: 2 })
+const heldOld = q('SELECT id, content, corrected FROM lesson WHERE content = ?', heldOldText)[0]
+const heldReceipt = heldOld ? await run('memory_remember', { content: heldShortText, level: 'lesson', project: heldProject, keywords: ['p588check', 'p588rollback', 'p588journal'], importance: 2, corrected: true }) : ''
+const heldNow = heldOld ? q('SELECT id, content, corrected FROM lesson WHERE id = ?', heldOld.id)[0] : null
+const heldEv = heldOld ? evidence(heldOld.id) : null
+const heldRead = heldOld ? await run('memory_read', { id: heldOld.id, neighbors: 0 }) : ''
+check('P588a 短稿的纠正没写入时，旧正文与 corrected 标记保持原样，证据仍为待证候选', heldReceipt.includes('内容没换') && heldReceipt.includes('纠正没有记到旧条目上') && heldNow?.content === heldOldText && heldNow?.corrected === 0 && heldEv?.grade === 'candidate' && heldEv?.ref === '' && heldEv?.hash === hashOf(heldOldText) && heldRead.includes('证据等级：待证候选') && !heldRead.includes('证据等级：已核验'), JSON.stringify({ receipt: heldReceipt.slice(-360), row: heldNow, ev: heldEv }))
+
+const explicitOldText = 'P588 显式证据：变更前保存配置文件与回滚命令，执行后观察健康检查，异常立即恢复，不以口头确认代替原始记录，并把对照复测结果写进交接记录。'
+const explicitShortText = 'P588 显式证据：变更前保存配置文件与回滚命令，执行后观察健康检查，异常立即恢复，不以口头确认代替原始记录，并把结果写进交接记录。'
+const explicitProject = 'p588-held-explicit'
+await run('memory_remember', { content: explicitOldText, level: 'lesson', project: explicitProject, keywords: ['p588config', 'p588restore', 'p588health'], importance: 2 })
+const explicitOld = q('SELECT id, content, corrected FROM lesson WHERE content = ?', explicitOldText)[0]
+const explicitReceipt = explicitOld ? await run('memory_remember', { content: explicitShortText, level: 'lesson', project: explicitProject, keywords: ['p588config', 'p588restore', 'p588health'], importance: 2, evidence_level: 'verified', evidence_ref: 'P588 仅复核了短稿 A-2' }) : ''
+const explicitNow = explicitOld ? q('SELECT id, content, corrected FROM lesson WHERE id = ?', explicitOld.id)[0] : null
+const explicitEv = explicitOld ? evidence(explicitOld.id) : null
+check('P588b 显式核验的是未入库短稿时，不改写旧教训的候选等级与依据', explicitReceipt.includes('内容没换') && explicitReceipt.includes('证据等级没有改') && explicitNow?.content === explicitOldText && explicitNow?.corrected === 0 && explicitEv?.grade === 'candidate' && explicitEv?.ref === '' && explicitEv?.hash === hashOf(explicitOldText), JSON.stringify({ receipt: explicitReceipt.slice(-360), row: explicitNow, ev: explicitEv }))
+
+const sameCorrection = heldOld ? await run('memory_remember', { content: heldOldText, level: 'lesson', project: heldProject, keywords: ['p588check', 'p588rollback', 'p588journal'], importance: 2, corrected: true }) : ''
+const sameNow = heldOld ? q('SELECT id, corrected FROM lesson WHERE id = ?', heldOld.id)[0] : null
+const sameEv = heldOld ? evidence(heldOld.id) : null
+check('P588c 对照：原样重申同一条教训仍能记下纠正并绑定这段实际正文', sameCorrection.includes('已核验') && sameNow?.corrected === 1 && sameEv?.grade === 'verified' && sameEv?.ref.includes('corrected=true') && sameEv?.hash === hashOf(heldOldText), JSON.stringify({ receipt: sameCorrection.slice(-220), row: sameNow, ev: sameEv }))
+
+const factCorrectionText = 'P588 事实层不接受纠正标记：这只是 agent 自报的运行读数。'
+const factCorrectionReceipt = await run('memory_remember', { content: factCorrectionText, level: 'fact', project: 'p588-fact-correction', keywords: ['p588reading', 'p588fact', 'p588grade'], importance: 2, corrected: true })
+const factCorrection = q('SELECT id, content FROM fact WHERE content = ?', factCorrectionText)[0]
+const factCorrectionEv = factCorrection ? evidence(factCorrection.id) : null
+check('P588d 纠正参数用于 fact 时上游不采纳，证据保持自报而不是已核验', factCorrectionEv?.grade === 'reported' && factCorrectionEv?.ref === '' && factCorrectionEv?.hash === hashOf(factCorrectionText) && !factCorrectionReceipt.includes('证据等级：已核验'), JSON.stringify({ receipt: factCorrectionReceipt.slice(-220), ev: factCorrectionEv }))
+
 const oldDb = new DatabaseSync(dbFile)
 try { oldDb.exec('DROP TABLE memory_evidence_log; DROP TABLE memory_evidence;') } finally { oldDb.close() }
 const oldRead = await run('memory_read', { id: f1.id, neighbors: 0 })

@@ -1,3 +1,13 @@
+## 发版后维护（2026-12-19，未发版） · P588 未入库新稿的纠正与证据不记到旧正文
+
+- 起点 `d4571d1e`（P587 已本地提交）；备份 `D:\备份\20261219-153249-p588-correction-provenance\originals-head\files.zip`。版本仍 0.76.0，未 push、发版、同步实装或写正式库。
+- 病与复现：`vendor/meow-memory/lib/index.js` 的 `applyMerge` 在 `holdContent`（较短且相似度未近乎逐字的未授权缩改）时保留旧正文，却仅凭 `asked.corrected` 给旧 lesson 写 `corrected=1`。宏层 `lib/macro/defs/remember.js` 则对显式证据无视正文是否被采用，把新短稿的核验依据记到旧正文；`corrected=true` 用在 fact 时上游已明确丢弃该参数，宏层仍自动补成 verified。探索初版文本差异过大，实际走新建加自动取代，非目标分支；缩为只删末句的近似短稿后，P588a/b/d 在真实工具和临时 SQLite 稳定红：`.analysis/p588-red-close.log` **28 passed / 3 failed**。P588c 原样重申对照始终通过。
+- 改法：`applyMerge` 仅 `asked.corrected && !holdContent` 才设 `corrected=1`；保留旧教训时回执追加「纠正没有记到旧条目上」，说明旧标记不变及要确认整体改写可用 `overwrite:true`。宏层仅在 `!contentKept`（回读实际正文等于本次提交）时保存/更新证据；`correctedSeed` 还需实际上游层为 lesson。保留不同旧文时跳过证据写入，保留旧等级/依据/指纹；若调用者显式给了 evidence_level 则回执明确「证据等级没有改」及 memory_update 的后续方式。自动报告保持安静，已纠正的原样重申仍走 verified；未改其他正文/schema/提取逻辑，不改客户端、不重建 bundle；因改了随插件提供的引擎文件，已重生成 `vendor/VENDOR.json` 记账（原账本另存于同一备份目录的 `vendor-manifest-head.zip`）。
+- 验证：绿测 `.analysis/p588-green.log` **31/31 ALL PASS**，最终计时 `.analysis/p588-timed.log` **31/31、3605 ms**。P588a 旧条仍 corrected=0/candidate/ref空且指纹绑定旧正文；b 显式 verified 不提升旧条；c 同文 corrected 仍 verified；d fact 记 reported/ref空。相邻 `.analysis/p588-neighbor-merge.log` probe-merge、`.analysis/p588-neighbor-consolidate.log` probe-consolidate 均退出 0；未跑全量。
+- 读数：`tools/baselines.json` assurance counts27→31、ms3572→3605；基线总计数9738→**9742**、总ms1081448→**1081481**；含根验证自身1条对外 **9743**。README、docs README/GLOSSARY/ONBOARDING/EVAL-CLAIMS、CHANGELOG、本台账、FIX 报告、check-all 说明与骨架同步；仍只本地提交。
+- 附带文档卫生：提交前 `tools/doctor.mjs` 发现 P580 历史台账写了已清理的临时对照脚本文件名，检查器把它当成内部脚本缺失；已改为不含该临时文件名的说明。四份 vendor 账本指纹及基线版本检查全过；修复后体检只余两处实装树尚未同步（本次不安装、不重启）。
+- 边界与还原：本次只改 retained-old 分支与声明绑定；没有迁移或清除已有 corrected 标记、不自动猜测用户真正想改哪一版；不把 overwrite 下由用户确认的新正文等同于已核验事实，仍按实际落库正文与显式声明登记。恢复两份源码、探针、基线文档到起点即可，无 DB 迁移。
+
 ## 发版后维护（2026-12-19，未发版） · P587 自动巩固与取代同步证据
 
 - 起点 `dd3c0505`（P586 已本地提交）；HEAD 原件与改动副本归档 `D:\备份\20261219-152843-p587-auto-evidence\`。版本仍 0.76.0，未 push、发版、同步实装、写正式记忆库。
@@ -73,7 +83,7 @@
 
 - 来源：P579 附带发现并手工改正 `README.en.md` 与 `docs/README.md` 的现状版本落后一版。追根因不是单纯手误：`tools/bump-version.mjs` 的 RULES 只有七条，`tools/check-release.mjs` 直接复用 `--check`，所以发布检查 0.76.0 时两处都漏网。设计口径是维护一份完整清单，而不是在检查器另抄一遍。
 - 修复：`tools/bump-version.mjs` 新增两规则：`README.en.md` 的 `Current version **X.Y.Z**` 与 `docs/README.md` 的 `^- 当前版本：`X.Y.Z`。九处分布在八份文件（README.md 两处）。同步 `check-release` 的“九处版本号一致”标签与注释、`manual-tools` 说明、`docs/RELEASE.md` 表格与“九处”口径。未触碰 `--nebula` 既有行为；无新工具、schema、依赖、网络或 DB。
-- 红证：`.analysis/p580-fixture` 由 HEAD `ebf37afb` 的 git archive 解出；复制旧脚本为夹具 `tools/old-bump.mjs`，覆盖新脚本，`node .analysis/p580-mutate.cjs .analysis/p580-fixture` 仅把夹具两份文档改回 0.75.0。旧 `--check` 退 0（`.analysis/p580-red-old-check.log`）；新 `--check` 退 1（`.analysis/p580-red-new-check.log`），两条 FAIL：`README.en 首段「Current version」（change，命中 1）`、`docs/README 的「当前版本」（change，命中 1）`。
+- 红证：`.analysis/p580-fixture` 由 HEAD `ebf37afb` 的 git archive 解出；把 HEAD 的旧版版本检查脚本原样放进夹具作对照，再以新版覆盖，`node .analysis/p580-mutate.cjs .analysis/p580-fixture` 仅把夹具两份文档改回 0.75.0（临时旧脚本属于可清理的夹具，不是仓库脚本）。旧 `--check` 退 0（`.analysis/p580-red-old-check.log`）；新 `--check` 退 1（`.analysis/p580-red-new-check.log`），两条 FAIL：`README.en 首段「Current version」（change，命中 1）`、`docs/README 的「当前版本」（change，命中 1）`。
 - 绿证：真实仓库 `node tools/bump-version.mjs --check` 九处 PASS，版本0.76.0。夹具追加仅演练用 CHANGELOG 标题 `> **0.77.0 里程碑**` 后：dry-run `node tools/bump-version.mjs 0.77.0` 退0、报9处可改（`.analysis/p580-dry-run.log`）；`--apply` 退0、写8文件（`.analysis/p580-apply.log`：package.json、lib/index.js、tools/baselines.json、packaging/homebrew/macro-memory.rb、README.md、README.en.md、docs/README.md、docs/EVAL-CLAIMS.md）；夹具复检退0且版本一致0.77.0（`.analysis/p580-green-check.log`），rg确认两处文档均0.77.0。真实仓库版本未变0.76.0，未发版。
 - 回归：`tools/probe-ci.mjs` 结尾新增 C30，用 spawnSync 真跑 bump-version --check，要求 exit0 且 stdout 同时含两个新标签；运行40/40、实测992 ms、`.analysis/p580-probe-ci.log`。基线 `probe-ci` counts 39→40、ms 326→992；总基线计数9,698→9,699，对外含根验证自身9700。文档同步并重生 SKELETON、verify全绿；基线/文档更新见 CHANGELOG P580。
 - 还原：起点归档 `D:\备份\20261219-144523-p580-version-surfaces\originals-head\files.zip`；还原 tools/bump-version.mjs、check-release.mjs、manual-tools.mjs、probe-ci.mjs、docs/RELEASE.md、baselines 与文档后重跑 probe-ci。临时 `.analysis/p580-fixture` 为隔离证据，无正式记忆写入。
