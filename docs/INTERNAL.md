@@ -1,3 +1,11 @@
+## 发版后维护（2026-12-19，未发版） · P621 自动反思只把轮末仍存活的 lesson 算作沉淀
+
+- 缺陷与根因：P616/P620 的成功流程与硬事故反思要求至少一条 lesson 真正写成。厂商 scanTurn 的成功计数只看 memory_remember/update 的非错误回执是否暗示 lesson 正文写入，confirmedLessonWrite 对 memory_update 只要出现 content 就算成功，不读取落库后的状态。同一次调用带 status:stale/archived、给已归档旧条仅补正文、或写活后在轮末归档，都会被算成可复用教训；settleReflect 因而给出成功，不记 lesson-missing。P620 已接通真实钩子，但仍继承这个“回执≠最终有效”的漏洞。
+- 最小修法：只改 vendor/meow-memory/lib/index.js 的内部轮次核算。confirmedLessonWrite 返回回执中的 lesson id（仅正文相关写入）；scanTurn 记录这些 ref，可选读取真实 lesson 表，在轮末按唯一 id 且 status=active 重新验收后计数。真实 turnStoppingCore 把本轮工作区的只读数据库句柄传入，数据库不可读时不放大成功数。老调用不传 db 时保留原始回执计数以兼容原有单测；不改变任何写工具、回执、schema、提示词、依赖、版本或客户端。
+- 定向红绿：tools/probe-reflect-settle.mjs 32→38 条，隔离真实引擎和 SQLite。旧实现 .analysis/p621-settle-red2.log 为 33/38，P621b–f 五红（改正文并 stale、改正文并 archived、给已归档条补正文、两写一归档、先活后归档仍被计数）；真实仍 active 的正对照通过。修复后 .analysis/p621-settle-green.log 38/38、冷启动 Stopwatch 1339ms，六例终态与计数一致。
+- 真实接线：tools/probe-memory-resume.mjs 66→67 条，新增 P621g，在第二真实插件实例的 turn-stopping 流程里由真实引擎写入 lesson 后再以 content/status 标 stale；旧行为会把该回执当成功，修复后账本记 no-followup/why=lesson-missing，待验卡清除。整支 .analysis/p621-memory-resume-green.log 67/67、Stopwatch 9409ms；相邻 probe-reflect-message 与 probe-fusion（863 条）均 exit 0。
+- 读数与边界：baseline 仅两项：reflect-settle 32→38、955→1339ms；memory-resume 66→67、8081→9409ms。仍 223 支，合计 counts 9983→9990、ms 1131556→1133268，对外含根验证自身 1 条 9984→9991。仅跑局部，不发版、不推送、不同步实装、不重启 DSH、不写正式库。改前备份见 .analysis/p621-backup-path.txt，从备份还原四个原文件并重生 vendor 清单与骨架即可回退。
+
 ## 发版后维护（2026-12-19，未发版） · P620 自动反思按事件触发，不再被过早开关或普通节拍截断
 
 - 缺陷与根因：vendor/meow-memory/lib/index.js 的真实轮末处理器在 reflectAllowed 前有 if (!resolved.reflect) return，配置关闭时连事故与用户纠正也永远到不了豁免；reflectAllowed 的纯函数测试一直绿，掩盖了这条不可达路径。consecutiveToolSteps 只累计连续的非记忆工具调用，memory_* 会把计数清零，所以单次记忆工具失败虽然 incident.level=2、NEED=1，仍因零步被挡。P616 的成功流程提示与待验卡门槛只在 helper 层验证；真实入口仍要求默认七步节拍，两项成功命令加一项成功核验只有三步，照样静默，不建卡。

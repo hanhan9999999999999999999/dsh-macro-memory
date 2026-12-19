@@ -15812,15 +15812,32 @@ import { createUserMessage as createUserMessage2 } from "../../../lib/core/compa
 var REFLECT_MARKER = "[meow-memory-reflect]";
 // [local-patch 2026-12-19 P616] 只认真正落了 lesson 正文的回执：新建/合并，或 update 实际改了 content；改重要度、归档不算沉淀了流程。
 function confirmedLessonWrite(name, body) {
-  if (typeof body !== "string" || typeof name !== "string") return false;
-  if (name === "memory_remember") return /✅ (?:记忆已写入|已合并到已有条目)（lesson[，,）]/.test(body);
-  if (name === "memory_update") {
-    const m = /✅ 已更新（lesson[^）\n]*）：([^\n。]*)/.exec(body);
-    return m !== null && m[1].split(" / ").includes("content");
+  if (typeof body !== "string" || typeof name !== "string") return null;
+  if (name === "memory_remember") {
+    const m = /✅ (?:记忆已写入|已合并到已有条目)（lesson[，,]\s*id=([^）\n]+)）/.exec(body);
+    return m === null ? null : { id: m[1].trim() };
   }
-  return false;
+  if (name === "memory_update") {
+    const m = /✅ 已更新（lesson ([^）\n]+)）：([^\n。]*)/.exec(body);
+    if (m === null || !m[2].split(" / ").includes("content")) return null;
+    return { id: m[1].trim() };
+  }
+  return null;
 }
-function scanTurn(events) {
+// [local-patch 2026-12-19 P621] 回执只证明这次写过，验收要看轮末库里仍是 active 的 lesson：
+// 同轮写完随即归档、或给已经归档的旧条补正文，都不等于留下了可复用的教训。
+function activeLessonWrites(db, refs) {
+  let n = 0;
+  for (const ref of refs) {
+    try {
+      const rows = db.p("SELECT id, status FROM lesson WHERE substr(id, 1, ?) = ?").all(ref.id.length, ref.id);
+      if (rows.length === 1 && rows[0].status === "active") n++;
+    } catch {
+    }
+  }
+  return n;
+}
+function scanTurn(events, lessonDb) {
   let startIdx = 0;
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i];
@@ -15844,6 +15861,7 @@ function scanTurn(events) {
   let memoryWrites = 0;
   let memoryWriteFails = 0;
   let memoryLessonWritesOk = 0;
+  const memoryLessonRefs = [];
   // [local-patch 2026-12-13 P162] DSH 不把「命令退出码非 0」标成 isError，只把工具自己崩了标 true。
   // 于是「同一条命令连挂三次」这种最像卡死的情形从来没进过事故账：转录里 1,053 条非零退出、0 条 isError。
   let exitFails = 0;
@@ -15935,11 +15953,14 @@ function scanTurn(events) {
       } else if (typeof name4 === "string" && !name4.startsWith("memory_")) {
         memoryNonMemoryOk++;
       }
-      if (res?.isError !== true && confirmedLessonWrite(name4, body)) {
+      const lessonRef = res?.isError === true ? null : confirmedLessonWrite(name4, body);
+      if (lessonRef !== null) {
         memoryLessonWritesOk++;
+        memoryLessonRefs.push(lessonRef);
       }
     }
   }
+  if (lessonDb) memoryLessonWritesOk = activeLessonWrites(lessonDb, memoryLessonRefs);
   return {
     sawToolCall,
     sawNonMemory,
@@ -18029,7 +18050,12 @@ ${e.stack ?? ""}` : String(e)}
     }
     const ws = workspaceOfAgent(agent);
     if (!ws) return;
-    const turnInfo = scanTurn(sessionEventsOf(agent.session));
+    let lessonDb;
+    try {
+      lessonDb = getDb(ws, resolved.projectDir);
+    } catch {
+    }
+    const turnInfo = scanTurn(sessionEventsOf(agent.session), lessonDb);
     const { sawToolCall, sawNonMemory, lastToolName, sawReflect, turnText, userText } = turnInfo;
     if (sawReflect) {
       reflectQueuedTurn.delete(sidTs);

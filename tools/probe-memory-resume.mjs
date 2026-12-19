@@ -9,6 +9,7 @@ const scratch = mkdtempSync(join(tmpdir(), 'p598-resume-'))
 process.env.DSH_HOME = join(scratch, 'home')
 mkdirSync(process.env.DSH_HOME, { recursive: true })
 const M = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
+const { createMacroEngine } = await import(pathToFileURL(join(root, 'lib', 'core', 'engine.js')).href)
 let pass = 0
 let fail = 0
 const ok = (name, cond, detail = '') => {
@@ -451,6 +452,38 @@ try {
   for (let i = 0; i < 7; i++) await call620(gCadence, 'read', `cd${i}`, '资料内容')
   await onHook('agent/turn-stopping', { agent: gCadence.agent, turn: 1 })
   ok('P620f 没有可复用成功流程的连续七步仍按普通节拍反思，不强塞 runbook', gCadence.sent.length === 1 && textOf(gCadence.sent[0].m).includes('[meow-memory-reflect]') && !textOf(gCadence.sent[0].m).includes('本轮有 2 次成功命令') && M.readReflectPending(wsCadence, dir) === undefined, `sent=${gCadence.sent.length}`)
+
+  // P621：真实的轮末钩子要拿落库后的最终状态验收，不能把回执里曾出现 content 的已归档行当成已沉淀。
+  const gRetired = agent620('retired-lessons')
+  await begin620(gRetired, 1, '先处理这次记忆工具事故，再继续回答')
+  await call620(gRetired, 'memory_search', 'p621err', 'Error: database busy', true)
+  await hook620('agent/turn-stopping', { agent: gRetired.agent, turn: 1 })
+  const retiredPrompt = gRetired.sent[0]?.m
+  const retiredPending = M.readReflectPending(gRetired.ws, dir)
+  const engRetired = await createMacroEngine({ homeDir: join(scratch, 'p621-home'), projectDir: dir, meow: { autoMigrate: false, autoSupersede: 'off', consolidate: 'off' } })
+  try {
+    await engRetired.trust(gRetired.ws)
+    const retiredCall = (name, args) => engRetired.call(name, args, { cwd: gRetired.ws, agentId: 'A', sessionId: gRetired.sid })
+    const retiredWrite = await retiredCall('memory_remember', {
+      content: '临时安装排障：先读出故障机器的目录与路径，确认包确实落到了目标位置，再决定是否重新运行安装脚本。',
+      level: 'lesson', project: 'p621-hook-retired', keywords: ['安装', '排障', '目录', '验收'], importance: 3,
+    })
+    const retiredId = /id=([^）]+)/.exec(String(retiredWrite?.text ?? ''))?.[1]
+    const retiredUpdate = await retiredCall('memory_update', {
+      id: retiredId, status: 'stale',
+      content: '临时安装排障：先读出故障机器的目录与路径，确认包确实落到了目标位置，再决定是否重新运行安装脚本。这条做法已过时，改用新流程。',
+    })
+    await gRetired.emit('turn/start', { turn: 2 })
+    await gRetired.emit('user/message', { source: retiredPrompt?.source, content: retiredPrompt?.content })
+    await call620(gRetired, 'memory_remember', 'p621r1', retiredWrite?.text)
+    await call620(gRetired, 'memory_update', 'p621r2', retiredUpdate?.text)
+    await hook620('agent/turn-stopping', { agent: gRetired.agent, turn: 2 })
+    const retiredStatus = M.getDb(gRetired.ws, dir).p('SELECT status FROM lesson WHERE id = ?').get(retiredId)?.status
+    const retiredLedger = M.readIncidentLedger(gRetired.ws, dir).rows
+    ok('P621g 真轮末钩子发现教训同轮已标 stale，不把成功回执算成已沉淀', retiredPending?.requireLesson === true && retiredStatus === 'stale' && /content \/ status/.test(String(retiredUpdate?.text ?? '')) && retiredLedger.some((r) => r.why === 'lesson-missing') && retiredLedger.some((r) => Array.isArray(r.kinds) && r.kinds.includes('memory-error')) && M.readReflectPending(gRetired.ws, dir) === undefined, JSON.stringify({ status: retiredStatus, why: retiredLedger.map((r) => r.why).filter(Boolean), pending: !!M.readReflectPending(gRetired.ws, dir) }))
+  } finally {
+    await engRetired.close()
+  }
 } finally {
   for (const ws of cleanup) { try { M.getDb(ws, dir).close?.() } catch {} }
   try { rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }) } catch {}

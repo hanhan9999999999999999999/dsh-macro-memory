@@ -6,6 +6,7 @@ import { root } from './_root.mjs'
 
 const Meow = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
 const { settleReflect, writeReflectPending, readReflectPending } = Meow
+const { createMacroEngine } = await import(pathToFileURL(join(root, 'lib', 'core', 'engine.js')).href)
 
 let pass = 0
 let fail = 0
@@ -162,6 +163,74 @@ ok(naOver?.ok === true && naOver?.na === void 0 && naOver?.partial === false, 'B
     return settleReflect(ws, dir, { session: 'sess-A', turn: 27, writes: 2, writesOk: 2, lessonWritesOk: wordsOnly.memoryLessonWritesOk - 1 })
   })()
   ok(metadataGap?.ok === false && metadataGap?.why === 'lesson-missing', 'P616n 只改 lesson 元数据不能冒充流程正文已跟进', JSON.stringify(metadataGap))
+}
+
+// [P621] 验收看轮末真实存活的 lesson，不把刚写的教训随即归档、或给已归档条目补正文，算成可复用产出。
+{
+  const lessonHome = join(box, 'p621-home')
+  const lessonWs = join(box, 'p621-ws')
+  mkdirSync(lessonHome, { recursive: true })
+  mkdirSync(lessonWs, { recursive: true })
+  const eng = await createMacroEngine({ homeDir: lessonHome, projectDir: dir, meow: { autoMigrate: false, autoSupersede: 'off', consolidate: 'off' } })
+  try {
+    await eng.trust(lessonWs)
+    const db = Meow.getDb(lessonWs, dir)
+    const run = (name, args) => eng.call(name, args, { cwd: lessonWs, agentId: 'A', sessionId: 'p621' })
+    const finalStatus = (id) => db.p('SELECT status FROM lesson WHERE id = ?').get(id)?.status
+    const transcript = (steps) => {
+      const list = [{ type: 'turn/start', data: {} }]
+      for (const [id, name, args, receipt] of steps) {
+        list.push({ type: 'assistant/message', data: { message: { content: [{ type: 'tool-call', id, name, arguments: JSON.stringify(args) }] } } })
+        list.push({ type: 'tool/result', data: { message: { toolCallId: id, isError: false, content: [{ type: 'text', text: String(receipt?.text ?? '') }] } } })
+      }
+      return list
+    }
+    const newLesson = async (project, stepId, content) => {
+      const args = { content, level: 'lesson', project, keywords: ['教训','步骤','验收',project], importance: 3 }
+      const receipt = await run('memory_remember', args)
+      const id = /id=([^）]+)/.exec(String(receipt?.text ?? ''))?.[1]
+      return { id, args, receipt, step: [stepId, 'memory_remember', args, receipt] }
+    }
+    const revise = async (id, content, status) => {
+      const args = { id, content, ...(status ? { status } : {}) }
+      return { args, receipt: await run('memory_update', args) }
+    }
+    const okA = await newLesson('p621-active', 'a1', 'P621 正向控制：先执行定向探针，再核对标准退出码；确认全部断言通过之后，才整理临时验证目录。')
+    const a = Meow.scanTurn(transcript([okA.step]), db)
+    ok(finalStatus(okA.id) === 'active' && a.memoryLessonWritesOk === 1, 'P621a 真实新建且仍 active 的 lesson 计入验收', JSON.stringify({ status: finalStatus(okA.id), lessons: a.memoryLessonWritesOk }))
+
+    const stale = await newLesson('p621-stale', 'b1', '发布前应当逐项核对 Homebrew 的四个校验值。如果镜像摘要与 GitHub Release 资产对不上，先停下查明差异来源，不要覆盖现有标签或重发同版本。')
+    const staleUpdate = await revise(stale.id, stale.args.content + ' 验收时逐项对照，不以旧清单为准。', 'stale')
+    const b = Meow.scanTurn(transcript([stale.step, ['b2', 'memory_update', staleUpdate.args, staleUpdate.receipt]]), db)
+    ok(finalStatus(stale.id) === 'stale' && /content \/ status/.test(staleUpdate.receipt.text) && b.memoryLessonWritesOk === 0, 'P621b 同轮改正文又标 stale，实际已下线不算写好', JSON.stringify({ status: finalStatus(stale.id), lessons: b.memoryLessonWritesOk }))
+
+    const archived = await newLesson('p621-archive', 'c1', '处理 SQLite 锁冲突时，先确认连接是否仍然打开，再检查事务深度。回滚失败后应停止提交，防止半批数据被误当成完整成功结果。')
+    const archivedUpdate = await revise(archived.id, archived.args.content + ' 恢复前重新确认事务层级。', 'archived')
+    const c = Meow.scanTurn(transcript([archived.step, ['c2', 'memory_update', archivedUpdate.args, archivedUpdate.receipt]]), db)
+    ok(finalStatus(archived.id) === 'archived' && /content \/ status/.test(archivedUpdate.receipt.text) && c.memoryLessonWritesOk === 0, 'P621c 同轮改正文又归档，不算留下可复用教训', JSON.stringify({ status: finalStatus(archived.id), lessons: c.memoryLessonWritesOk }))
+
+    const beforeArchive = await newLesson('p621-old-archive', 'd1', '排查隐私泄露回归时，建立甲乙两个独立执行者；乙的公开条目不应因为甲写入私密摘要而改变正文，归属检查必须读实际数据库。')
+    const retireArgs = { id: beforeArchive.id, status: 'archived' }
+    const retireReceipt = await run('memory_update', retireArgs)
+    const lateRevision = await revise(beforeArchive.id, beforeArchive.args.content + ' 对照端要读到真实变化。')
+    const d = Meow.scanTurn(transcript([beforeArchive.step, ['d2', 'memory_update', retireArgs, retireReceipt], ['d3', 'memory_update', lateRevision.args, lateRevision.receipt]]), db)
+    ok(finalStatus(beforeArchive.id) === 'archived' && /✅ 已更新（lesson/.test(lateRevision.receipt.text) && d.memoryLessonWritesOk === 0, 'P621d 给已归档 lesson 补正文但没恢复 active，仍不算活教训', JSON.stringify({ status: finalStatus(beforeArchive.id), lessons: d.memoryLessonWritesOk }))
+
+    const keep = await newLesson('p621-keep', 'e1', '渲染长图若边缘裁切，先量画布实际高度和内边距，再看字体行高是否挤压卡片。修正后重新截取中英文两版并逐张目检。')
+    const drop = await newLesson('p621-drop', 'e2', 'npm 发布出现 E409 时，先查看流水线日志和 registry 的 dist-tags。包若已经进入异步处理就等待它收敛，不要为了消除报错再次上传同一个版本。')
+    const dropUpdate = await revise(drop.id, drop.args.content + ' 以线上元数据为最终准。', 'archived')
+    const e = Meow.scanTurn(transcript([keep.step, drop.step, ['e3', 'memory_update', dropUpdate.args, dropUpdate.receipt]]), db)
+    ok(finalStatus(keep.id) === 'active' && finalStatus(drop.id) === 'archived' && e.memoryLessonWritesOk === 1, 'P621e 同轮一活一归档，只计仍可用的那条', JSON.stringify({ keep: finalStatus(keep.id), drop: finalStatus(drop.id), lessons: e.memoryLessonWritesOk }))
+
+    const trailing = await newLesson('p621-trailing', 'f1', 'PowerShell 日志重定向若混入 NativeCommandError，核实进程真实退出码再判定。工具失败与测试预期为红应分开记账，不能用管道吞掉失败。')
+    const activeEdit = await revise(trailing.id, trailing.args.content + ' 修复后必须重跑同一探针。')
+    const trailingRetire = { id: trailing.id, status: 'archived' }
+    const trailingRetireReceipt = await run('memory_update', trailingRetire)
+    const f = Meow.scanTurn(transcript([trailing.step, ['f2', 'memory_update', activeEdit.args, activeEdit.receipt], ['f3', 'memory_update', trailingRetire, trailingRetireReceipt]]), db)
+    ok(finalStatus(trailing.id) === 'archived' && f.memoryLessonWritesOk === 0, 'P621f 先写 active 再在轮末归档，最终无活教训不通过', JSON.stringify({ status: finalStatus(trailing.id), lessons: f.memoryLessonWritesOk }))
+  } finally {
+    await eng.close()
+  }
 }
 
 try { rmSync(box, { recursive: true, force: true }) } catch {}
