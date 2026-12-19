@@ -1,3 +1,11 @@
+## 发版后维护（2026-12-19，未发版） · P600 用户暂停的梦境跨租约到期仍可续做
+
+- 起点 `6bdc6489`（P599 已本地提交），改前归档 `D:\备份\20261219-172500-p600-paused-lease\originals-head\files.zip`。版本仍 0.76.0，未推送、发版、同步实装或重启 DSH。
+- 病与根因：P598 把用户插话暂停的 dream 持久化为 waiting，但后台心跳在进程退出后不再存在，同一进程的心跳也会在长龄后停。`resumePausedDream` 与 `dreamSweepOnce` 对超过 `DREAM_LEASE_MS` 的租约直接 `recoverInterruptedDream`，后者会封存有进展任务或记零进展任务失败，并释放租约、清掉待恢复任务。用户离开超过 30 分钟或重启后再回来，续排入口就找不到原任务；这是隔离夹具证实的恢复边界，不把它等同于短期内必定触发。
+- 改法：`vendor/meow-memory/lib/index.js` 的 `dreamSweepOnce` 只对 `readBackgroundJob(db,"dreamresume",sessionId)?.status === "waiting"` 的暂停任务跳过超时回收，仍正常处理真失联的 running/queued 租约；`resumePausedDream` 发现 waiting 的旧 progress_at 时先 `db.touchDreamLease(sid)`，失败不发送，成功才继续原组校验与续排。不改租约常量、心跳周期、组推进、CAS、发送失败保留、schema、工具面或依赖。
+- 判据：`tools/probe-memory-resume.mjs` 43→46 条。P600a 将已暂停任务 progress_at 改到 31 分钟前并让窗口保持活跃，真实 `dreamSweepOnce` 后任务仍 waiting、租约仍在且无封存时间；P600b 恢复发送原组续做报文并续租，attempts 不增；P600c 另一份无暂停标记的 running 过期租约仍被回收。旧 `.analysis/p600-red.log` 43 通过 / 2 失败，最终 `.analysis/p600-timed.log` **46 passed / 0 failed、4488 ms**。
+- 相邻与读数：probe-dream-unsent、dream-empty、dream-slim、dream-panel、dream-supersedes、reflect-settle、reflect-message 全部退出 0（`.analysis/p600-<name>.log`）。counts 43→46、ms 4723→4488；全库仍 223 支，总 counts 9859→9862、ms 1117535→1117300，含根验证自身 1 条对外 9860→9863。`vendor/VENDOR.json` 重生、骨架及聚合文档同步。未跑全量；仅隔离夹具，无正式库写入。
+
 ## 发版后维护（2026-12-19，未发版） · P599 梦境续跑后接力完成待恢复的反思
 
 - 起点 `b34481ea`（P598 已本地提交），改前归档 `D:\备份\20261219-171633-p599-turn-no-create\originals-head\files.zip`。版本仍 0.76.0，未推送、发版、同步实装或重启 DSH。

@@ -233,6 +233,36 @@ try {
   await both.emit('user/message', { source: both.sent[3].m.source, content: both.sent[3].m.content })
   await onHook('agent/turn-stopping', { agent: both.agent, turn: 5 })
   ok('H19 接力续排的反思正常开跑并完成清理', both.sent.length === 4 && M.readBackgroundJob(dbBoth, 'reflectresume', sidBoth) === undefined, `sent=${both.sent.length}`)
+
+  // P600：用户主动插话留下的 waiting 不是僵尸租约。暂停超过普通租约/心跳上限或经历重启后，巡检不能封存清任务，用户回来后应续原组。
+  const wsExpired = wsOf('paused-expired'); cleanup.push(wsExpired)
+  const sidExpired = 'p600-paused-expired'
+  const dbExpired = M.getDb(wsExpired, dir)
+  dbExpired.insert({ level: 'fact', content: 'P600 长暂停夹具：用户离开很久回来后仍要继续原组。', project: '全局', source_session: sidExpired })
+  const expired = hookAgent(wsExpired, sidExpired)
+  M.startWindowDream(ctx, expired.agent, wsExpired, dir, noop, 30, {})
+  dbExpired.setDreamMeta(`dreamplan:${sidExpired}`, JSON.stringify([{ kind: 'project-summary', projects: ['暂停前'] }, { kind: 'project-summary', projects: ['暂停后'] }]))
+  M.noteBackgroundTurnStart(expired.agent, dir, textOf(expired.sent[0].m))
+  M.noteBackgroundUserEvent(expired.agent, dir, userEvent)
+  const staleAt = Date.now() - 31 * 60 * 1000
+  dbExpired.db.prepare('UPDATE windows SET dream_progress_at = ? WHERE session_id = ?').run(staleAt, sidExpired)
+  dbExpired.touchWindow(sidExpired, wsExpired, Date.now())
+  M.dreamSweepOnce({ get: () => undefined }, { enabled: true, idleMinutes: 0 }, dir, new Map([[sidExpired, wsExpired]]), noop)
+  ok('P600a 长时间暂停的 waiting 任务不被超时巡检误回收', M.readBackgroundJob(dbExpired, 'dreamresume', sidExpired)?.status === 'waiting' && !!dbExpired.getDreamLease(sidExpired) && dbExpired.getWindow(sidExpired)?.last_dream_time === null, JSON.stringify(M.readBackgroundJob(dbExpired, 'dreamresume', sidExpired)))
+  ok('P600b 用户回来续排的是原组并恢复有效租约', M.resumePausedDream(expired.agent, dir) === true && expired.sent.length === 2 && textOf(expired.sent[1].m).includes('[meow-dream-group 1/2') && textOf(expired.sent[1].m).includes('【续做】') && M.readBackgroundJob(dbExpired, 'dreamresume', sidExpired)?.status === 'queued' && dbExpired.getDreamLease(sidExpired)?.group_idx === 0 && Date.now() - dbExpired.getDreamLease(sidExpired)?.progress_at <= 30 * 60 * 1000, `sent=${expired.sent.length}`)
+
+  // 阴性对照：没有用户暂停标记的真实失联 running 租约仍由原巡检回收，不能借 P600 无限保活。
+  const wsZombie = wsOf('stale-running'); cleanup.push(wsZombie)
+  const sidZombie = 'p600-stale-running'
+  const dbZombie = M.getDb(wsZombie, dir)
+  dbZombie.insert({ level: 'fact', content: 'P600 失联租约对照：没有暂停标记就不能保活。', project: '全局', source_session: sidZombie })
+  const zombie = hookAgent(wsZombie, sidZombie)
+  M.startWindowDream(ctx, zombie.agent, wsZombie, dir, noop, 30, {})
+  M.noteBackgroundTurnStart(zombie.agent, dir, textOf(zombie.sent[0].m))
+  dbZombie.db.prepare('UPDATE windows SET dream_progress_at = ? WHERE session_id = ?').run(staleAt, sidZombie)
+  dbZombie.touchWindow(sidZombie, wsZombie, Date.now())
+  M.dreamSweepOnce({ get: () => undefined }, { enabled: true, idleMinutes: 0 }, dir, new Map([[sidZombie, wsZombie]]), noop)
+  ok('P600c 真正失联的 running 租约仍按原规则释放', dbZombie.getDreamLease(sidZombie) === null && M.readBackgroundJob(dbZombie, 'dreamresume', sidZombie) === undefined, JSON.stringify(M.readBackgroundJob(dbZombie, 'dreamresume', sidZombie)))
 } finally {
   for (const ws of cleanup) { try { M.getDb(ws, dir).close?.() } catch {} }
   try { rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }) } catch {}

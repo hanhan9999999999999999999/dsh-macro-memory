@@ -14945,8 +14945,8 @@ function resumePausedDream(agent, dir = ".dsh-meow", onDreamState, tag = "dream 
     return false;
   }
   if (Date.now() - lease.progress_at > DREAM_LEASE_MS) {
-    recoverInterruptedDream(db, sid, ws, dir);
-    return false;
+    // [local-patch 2026-12-19 P600] waiting 是用户主动暂停留下的未完成任务，不是失联的僵尸租约；用户回来时续租而不是封存。
+    if (!db.touchDreamLease(sid)) return false;
   }
   let rounds;
   try {
@@ -15594,6 +15594,8 @@ function dreamSweepOnce(ctx, cfg, dir, windowIndex2, onDreamState, workspaceDisa
     const lease = db.getDreamLease(sessionId);
     dreamLog(workspace, dir, `check sid=${shortSessionId(sessionId)} active=${lease !== null} idle=${Math.round((Date.now() - w.last_event_time) / 1e3)}s`);
     if (lease !== null) {
+      // [local-patch 2026-12-19 P600] 用户插话暂停的任务没有进程在跑，心跳可以停；超时巡检不能把持久化的 waiting 当成完成或失败，等用户回来续租。
+      if (readBackgroundJob(db, "dreamresume", sessionId)?.status === "waiting") continue;
       if (Date.now() - lease.progress_at > DREAM_LEASE_MS) {
         recoverInterruptedDream(db, sessionId, workspace, dir);
         const wAfter = db.getWindow(sessionId);
