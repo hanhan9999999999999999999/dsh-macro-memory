@@ -231,6 +231,62 @@ ok(naOver?.ok === true && naOver?.na === void 0 && naOver?.partial === false, 'B
     'P624g 证据有硬上限：保留开头与最近验收，中间明示省略数量，不把整轮工具日志灌进上下文',
     JSON.stringify({ length: manySteps.length, omitted: manySteps.find((s) => s.omitted > 0)?.omitted }),
   )
+
+  // P625：同一工作区可同时跑多个会话，每张待验卡各有主人；新卡不许覆盖别人的欠账。
+  const multiNow = Date.now()
+  const multiIncidentA = { kinds: ['tool-error'], worstTool: 'memory_remember', requireLesson: true }
+  const multiIncidentB = { kinds: ['cmd-stuck'], worstTool: 'pwsh', requireLesson: true }
+  writeReflectPending(ws, dir, multiIncidentA, 'sess-A', 40, multiNow)
+  writeReflectPending(ws, dir, multiIncidentB, 'sess-B', 42, multiNow + 1)
+  const cardA = readReflectPending(ws, dir, 'sess-A')
+  const cardB = readReflectPending(ws, dir, 'sess-B')
+  ok(
+    cardA?.session === 'sess-A' && cardA?.tool === 'memory_remember' && cardA?.requireLesson === true && cardB?.session === 'sess-B' && cardB?.tool === 'pwsh' && cardB?.requireLesson === true,
+    'P625a 同一工作区两个会话各自保留待验卡，后写的新卡不覆盖前一张',
+    JSON.stringify({ a: cardA?.session, aTool: cardA?.tool, b: cardB?.session, bTool: cardB?.tool }),
+  )
+  const settledA = settleReflect(ws, dir, { session: 'sess-A', turn: 41, writes: 2, writesOk: 2, writesFailed: 0, lessonWritesOk: 1 }, multiNow + 2)
+  ok(
+    settledA?.ok === true && settledA?.foreign !== true && JSON.stringify(settledA?.kinds) === '["tool-error"]' && settledA?.lessonWritesOk === 1,
+    'P625b 甲会话按自己的卡结账，不被乙会话的新事故误判成 foreign 或错记欠账',
+    JSON.stringify(settledA),
+  )
+  ok(
+    readReflectPending(ws, dir, 'sess-B')?.session === 'sess-B' && readReflectPending(ws, dir, 'sess-A') === undefined,
+    'P625c 甲结清只移除自己的卡，乙的待验责任原样保留',
+    JSON.stringify({ a: readReflectPending(ws, dir, 'sess-A')?.session, b: readReflectPending(ws, dir, 'sess-B')?.session }),
+  )
+  const settledB = settleReflect(ws, dir, { session: 'sess-B', turn: 43, writes: 1, writesOk: 1, writesFailed: 0, lessonWritesOk: 1 }, multiNow + 3)
+  ok(
+    settledB?.ok === true && JSON.stringify(settledB?.kinds) === '["cmd-stuck"]' && readReflectPending(ws, dir, 'sess-B') === undefined,
+    'P625d 乙会话随后也按自己的卡独立结清，两张卡生命周期互不污染',
+    JSON.stringify(settledB),
+  )
+  writeReflectPending(ws, dir, multiIncidentA, 'sess-A', 44, multiNow + 4)
+  const foreignB = settleReflect(ws, dir, { session: 'sess-B', turn: 45, writes: 5, writesOk: 5, writesFailed: 0, lessonWritesOk: 1 }, multiNow + 5)
+  ok(
+    foreignB?.foreign === true && foreignB?.ok === undefined && readReflectPending(ws, dir, 'sess-A')?.session === 'sess-A',
+    'P625e 别的会话仍不能代结账；乙的写入不消耗甲的待验卡',
+    JSON.stringify(foreignB),
+  )
+  writeReflectPending(ws, dir, multiIncidentA, 'sess-A', 46, multiNow + 6 - 25 * 60 * 60 * 1000)
+  writeReflectPending(ws, dir, { kinds: ['cmd-stuck'], worstTool: 'pwsh' }, 'sess-B', 47, multiNow + 6)
+  const expiredA = settleReflect(ws, dir, { session: 'sess-A', turn: 48, writes: 0 }, multiNow + 6)
+  ok(
+    expiredA?.expired === true && readReflectPending(ws, dir, 'sess-B')?.session === 'sess-B',
+    'P625f 清理过期的甲卡时不误伤乙的新卡，过期只归过期卡的主人',
+    JSON.stringify({ expired: expiredA?.expired, b: readReflectPending(ws, dir, 'sess-B')?.session }),
+  )
+  settleReflect(ws, dir, { session: 'sess-B', turn: 49, writes: 1, writesOk: 1, writesFailed: 0 }, multiNow + 7)
+  writeFileSync(join(ws, dir, 'reflect-pending.json'), JSON.stringify({ t: multiNow + 8, kinds: ['turn-error'], tool: 'legacy', session: 'sess-legacy', requireLesson: true }))
+  const legacy625 = settleReflect(ws, dir, { session: 'sess-legacy', turn: 50, writes: 1, writesOk: 1, writesFailed: 0, lessonWritesOk: 1 }, multiNow + 9)
+  let legacy625Remain = false
+  try { readFileSync(join(ws, dir, 'reflect-pending.json')); legacy625Remain = true } catch {}
+  ok(
+    legacy625?.ok === true && JSON.stringify(legacy625?.kinds) === '["turn-error"]' && !legacy625Remain && readReflectPending(ws, dir) === undefined,
+    'P625g 旧版遗留的未分会话卡仍可正常读取和结清，迁入多会话后不留旧文件回魂',
+    JSON.stringify({ settled: legacy625?.ok, kinds: legacy625?.kinds, legacy625Remain }),
+  )
 }
 
 // [P621] 验收看轮末真实存活的 lesson，不把刚写的教训随即归档、或给已归档条目补正文，算成可复用产出。

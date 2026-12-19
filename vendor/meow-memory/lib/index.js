@@ -16318,12 +16318,17 @@ function recordIncident(workspace, dir, incident, sid, now = Date.now()) {
 // 库里一字未动，下一个会话拿着同一份烂代码再来一遍。所以发反思时留一张待验卡，
 // 到下一轮收尾时查这一轮有没有真的写进记忆（memory_remember / memory_update）。
 // 没写就记一条 no-followup：下一轮再出事故时，报文里会直接点名「上次反思等于白做」。
-function reflectPendingPath(workspace, dir) {
-  return join9(workspace, dir || ".dsh-meow", REFLECT_PENDING);
+// [local-patch 2026-12-19 P625] 待验卡原来全工作区共用一个文件，后结束的乙会覆盖
+// 还没结账的甲。按会话分卡；空会话和旧版遗留仍读写原生 reflect-pending.json。
+function reflectPendingPath(workspace, dir, session = "") {
+  const dirPath = join9(workspace, dir || ".dsh-meow");
+  if (typeof session !== "string" || session === "") return join9(dirPath, REFLECT_PENDING);
+  const tag = createHash("sha256").update(session).digest("hex").slice(0, 24);
+  return join9(dirPath, `reflect-pending-${tag}.json`);
 }
-function readReflectPending(workspace, dir) {
+function readReflectPendingFile(file) {
   try {
-    const row = JSON.parse(readFileSync8(reflectPendingPath(workspace, dir), "utf8"));
+    const row = JSON.parse(readFileSync8(file, "utf8"));
     const at = Number(row?.t);
     if (!Number.isFinite(at) || at <= 0) return void 0;
     return {
@@ -16339,15 +16344,37 @@ function readReflectPending(workspace, dir) {
     return void 0;
   }
 }
+function readReflectPending(workspace, dir, session) {
+  const asked = typeof session === "string" ? session : "";
+  if (asked !== "") {
+    const own = readReflectPendingFile(reflectPendingPath(workspace, dir, asked));
+    if (own !== void 0) return own;
+    const legacy = readReflectPendingFile(reflectPendingPath(workspace, dir));
+    return legacy !== void 0 && (legacy.session === "" || legacy.session === asked) ? legacy : void 0;
+  }
+  // 不带会话是旧查询口径：优先旧卡，否则看最近写入的一张；settleReflect 用它判断 foreign。
+  let best = readReflectPendingFile(reflectPendingPath(workspace, dir));
+  try {
+    const dirPath = join9(workspace, dir || ".dsh-meow");
+    for (const name of readdirSync4(dirPath)) {
+      if (!/^reflect-pending-[0-9a-f]{24}\.json$/.test(name)) continue;
+      const row = readReflectPendingFile(join9(dirPath, name));
+      if (row !== void 0 && (!best || row.t > best.t)) best = row;
+    }
+  } catch {
+  }
+  return best;
+}
 function writeReflectPending(workspace, dir, incident, session = "", turn, now = Date.now()) {
   try {
+    const owner = typeof session === "string" ? session : "";
     mkdirSync6(join9(workspace, dir || ".dsh-meow"), { recursive: true });
-    writeFileSync5(reflectPendingPath(workspace, dir), JSON.stringify({
+    writeFileSync5(reflectPendingPath(workspace, dir, owner), JSON.stringify({
       t: now,
       kinds: Array.isArray(incident?.kinds) ? incident.kinds : [],
       requireLesson: incident?.requireLesson === true,
       tool: incident?.worstTool,
-      session: typeof session === "string" ? session : "",
+      session: owner,
       turn: Number.isFinite(Number(turn)) ? Number(turn) : void 0,
       plan: Array.isArray(incident?.kinds) ? incident.kinds : []
     }));
@@ -16356,13 +16383,26 @@ function writeReflectPending(workspace, dir, incident, session = "", turn, now =
     return false;
   }
 }
-function clearReflectPending(workspace, dir) {
-  try {
-    unlinkSync(reflectPendingPath(workspace, dir));
-    return true;
-  } catch {
-    return false;
+function clearReflectPending(workspace, dir, session = "") {
+  let removed = false;
+  const asked = typeof session === "string" ? session : "";
+  if (asked !== "") {
+    try {
+      unlinkSync(reflectPendingPath(workspace, dir, asked));
+      removed = true;
+    } catch {
+    }
   }
+  const legacyPath = reflectPendingPath(workspace, dir);
+  try {
+    const legacy = readReflectPendingFile(legacyPath);
+    if (legacy !== void 0 && (asked === "" || legacy.session === "" || legacy.session === asked)) {
+      unlinkSync(legacyPath);
+      removed = true;
+    }
+  } catch {
+  }
+  return removed;
 }
 function appendLedgerRow(workspace, dir, row) {
   const file = incidentLedgerPath(workspace, dir);
@@ -16401,15 +16441,16 @@ function recordUnfixed(workspace, dir, pending, now = Date.now()) {
 // 现在卡上带 session/turn/plan：同一窗口的那一轮按「成功 / 写失败 / 一个字没写」分，
 // 别的窗口的卡不替它结账（留着给它的主人），过期就说过期，不冒充「无需写」。
 function settleReflect(workspace, dir, info = {}, now = Date.now()) {
-  const pending = readReflectPending(workspace, dir);
+  const session = typeof info?.session === "string" ? info.session : "";
+  let pending = readReflectPending(workspace, dir, session);
+  if (pending === void 0 && session !== "") pending = readReflectPending(workspace, dir);
   const noNeed = info?.noNeed === true;
   if (!pending) return void 0;
-  const session = typeof info?.session === "string" ? info.session : "";
   const writes = Math.max(0, Number(info?.writes ?? 0) || 0);
   const writesOk = Math.max(0, Number(info?.writesOk ?? writes) || 0);
   const writesFailed = Math.max(0, Number(info?.writesFailed ?? 0) || 0);
   if (now - pending.t > INCIDENT_WINDOW_MS) {
-    clearReflectPending(workspace, dir);
+    clearReflectPending(workspace, dir, pending.session || session);
     return { ok: void 0, expired: true, kinds: pending.kinds, ageMs: now - pending.t };
   }
   if (pending.session !== "" && session !== "" && pending.session !== session) {
@@ -16417,7 +16458,7 @@ function settleReflect(workspace, dir, info = {}, now = Date.now()) {
   }
   const requireLesson = pending.requireLesson === true || info?.requireLesson === true;
   const lessonWritesOk = Math.max(0, Number(info?.lessonWritesOk ?? 0) || 0);
-  clearReflectPending(workspace, dir);
+  clearReflectPending(workspace, dir, pending.session || session);
   if (writesOk === 0 && noNeed && !requireLesson) return { ok: true, na: true, why: "no-need", kinds: pending.kinds, writes, writesOk };
   if (writesOk > 0 && (!requireLesson || lessonWritesOk > 0)) return { ok: true, partial: writesFailed > 0, kinds: pending.kinds, writes, writesOk, writesFailed, lessonWritesOk };
   const why = requireLesson && (writesOk > 0 || noNeed) ? "lesson-missing" : writesFailed > 0 ? "writes-failed" : writes > 0 ? "writes-unknown" : "no-write";

@@ -1,3 +1,10 @@
+## 发版后维护（2026-12-19，未发版） · P625 多会话反思待验卡隔离
+
+- 设计缺陷：vendor/meow-memory/lib/index.js 原把同工作区的显式事故与成功流程责任卡放在共用 .dsh-meow/reflect-pending.json。P153 允许发现别窗口的卡时不结账，却不能阻止后写覆盖，且卡只有一份；A 的卡被 B 覆盖，B 结清后 A 的责任永久消失，后续也不会记未跟进。这不是验收门槛太松，而是并发责任没有独立槽位。
+- 最小改法：仅改 vendor/meow-memory/lib/index.js 的内部待验卡存取。reflectPendingPath 为有会话 id 的卡使用 SHA-256 前 24 位摘要文件 reflect-pending-<hex>.json，空会话仍用旧单卡；读取优先本人的分卡，再读无主/本人的旧卡，无所属 id 的旧查询保留读取更新一张兼容；写入按会话落到自己的位置。清除只动指定会话自己的文件或兼容旧卡。settleReflect 先读本人卡，读不到再用无主查询识别 foreign 后保持不结账；过期与正常结算只清卡上会话对应的文件。公开工具参数、schema、依赖与数据库都没有变化。
+- 定向红绿：tools/probe-reflect-settle.mjs 56→63 条，隔离真实引擎与数据库。旧实现 .analysis/p625-red.log 为 59 PASS / 4 FAIL exit1：P625a/b 甲读回乙的卡、c 甲清后原卡已丢、f 甲过期判断拿到乙活卡；d 正常乙结清、e foreign 不代结、g legacy 卡仍可结与删是保留正对照。修复后 .analysis/p625-green3.log 为 ALL PASS 63/63 exit0，隔离 Stopwatch .analysis/p625-timed2.log 5897ms。相邻 .analysis/p625-fusion.log ALL PASS exit0、.analysis/p625-message.log 反思消息探针 exit0、.analysis/p625-cmd-stuck.log 10/10 exit0。未跑全量。
+- 读数与边界：tools/baselines.json 仅本支 counts 56→63、ms 4896→5897、budgetMs 30000 不动；vendor/VENDOR.json 重生为 meow 47 文件 / 2,651,812 B / sha256 81f91a7308d53824…，其它厂商不变；skeleton 235 行。全库仍 223 支、counts 10,022、ms 1,144,366，含根验证自身一条对外 10,023。只改厂商内部待验卡、探针、清单、骨架、基线与文档；未改公开工具、schema、提示词、客户端、版本、正式库或实装目录，未提交、未发版、未推送、未重启 DSH。改前备份路径见 .analysis/p625-backup-path.txt；回退按清单恢复并重生 vendor 清单与骨架，无数据迁移。
+
 ## 发版后维护（2026-12-19，未发版） · P624 成功流程反思的有界证据卡
 
 - 设计缺口：P616–P623 已让反思按真实成功事件触发，并要求把成功流程写成 active lesson；但 turnText 只收用户与助手文字，不含工具调用参数和结果，且末尾只留 12,000 字。长轮里关键命令与成功回显被截走后，卡片仍只有计数，执行者被要求提供可复用顺序却缺少第一手依据，这是设计缺口不是再多一条提醒能补的。
