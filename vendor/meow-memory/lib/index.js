@@ -11256,6 +11256,10 @@ function versionSplitUpdate(db, found, patch, sessionId) {
     status: patch.status !== void 0 ? patch.status : "active",
     corrected: found.row.corrected,
     keywords: patch.keywords !== void 0 ? patch.keywords : found.row.keywords,
+    // [0.77.0 · P596] 版本另存仍是同一条记忆的新版本；长文归属与旧标题属于上下文，不随新正文另起一篇。
+    title: found.row.title,
+    doc_id: found.row.doc_id,
+    doc_title: found.row.doc_title,
     source_session: sessionId
   });
   const old8 = uniqueShortId(db, found.level, found.row.id);

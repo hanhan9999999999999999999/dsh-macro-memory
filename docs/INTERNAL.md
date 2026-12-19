@@ -1,3 +1,12 @@
+## 发版后维护（2026-12-19，未发版） · P596 版本另存继承长文文档归属
+
+- 起点 `7d19b254`（P595 已本地提交），改前归档 `D:\备份\20261219-165058-p596-version-split-document\originals-head\files.zip`。版本仍 0.76.0，未推送、发版、同步实装或重启 DSH。
+- 病与实据：带 `docId` / `docTitle` 的 fact 经真实 `memory_remember` 写入后，再以只改版本号的正文调用 `memory_update`；vendor 的 `versionSplitUpdate` 确实另存新行，但插入对象没有 title、doc_id、doc_title，源码默认全为 null。复现 `.analysis/p596-repro.log`：旧行仍挂 handbook-release-notes、展示《发布手册》，新版 id 的 doc_id/doc_title 都为 null；随后 `memory_search({docScope})` 只列旧版，共 1 条。整篇文档和项目文档视图因此把刚写入的新版本当普通条目。
+- 改法：`vendor/meow-memory/lib/index.js` 的 `versionSplitUpdate` 插入新行时从 `found.row` 继承 title、doc_id、doc_title。旧行完全不更新；正文、显式状态、目标、重要性与关键词沿用 P595 规则，不迁历史数据、不改 schema/工具面/依赖/客户端。
+- 判据：`tools/probe-update-revision.mjs` 由 64 扩到 71 条，P596a–g 覆盖带文档归属的旧版夹具、另存成新行、新行继承两字段、旧行整行不变、按 docId 与按标题分别整篇取回两版、普通独立条目无归属时新行字段仍为 null。旧实现 `.analysis/p596-red.log` **68 passed / 3 failed**，仅 c/e/f 失败；修复后 `.analysis/p596-green.log` **71/71、32648 ms**。
+- 相邻验证：probe-doc、probe-docid、probe-docscope-budget 全部通过，合并 ALL PASS、更新守卫 16 条通过，日志为 `.analysis/p596-*.log`，均退出 0；仅局部回归，未运行全量。
+- 读数：`tools/baselines.json` 的 update-revision counts 64→71、ms 34211→32648，70000 ms 预算仍不少于实测两倍；基线合计 counts 9806→**9813**、ms 1115692→**1114129**，含根验证自身 1 条对外 **9814**，suite 仍 222。vendor 清单需重生，聚合统计与台账同步，旧数仅保留在历史记录。恢复归档源码及旧 vendor 清单即可回退，无数据库迁移。
+
 ## 发版后维护（2026-12-19，未发版） · P595 版本另存的新条接收显式状态
 
 - 起点 `dbab2b17`（P594 已本地提交），改前归档 `D:\备份\20261219-164422-p595-version-split-status\originals-head\files.zip`。版本仍 0.76.0，未推送、发版、同步实装或重启 DSH。

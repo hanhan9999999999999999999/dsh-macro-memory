@@ -8,8 +8,8 @@
       "name": "meow-memory",
       "version": "0.33.0",
       "files": 47,
-      "bytes": 2619325,
-      "sha256": "6c9f06ad0a6e0bc5b65f58c7c036e27c029a20aa8a6f145725fae01296e05cc6"
+      "bytes": 2619564,
+      "sha256": "a0e88570237fcf328d2f84ac3e2e6672079af205eeb8190fec86ad414f0fd65a"
     },
     {
       "dir": "vendor/dsh-memory-nebula",

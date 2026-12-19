@@ -385,6 +385,29 @@ try {
   const p595PatchRows = readAll('SELECT id, status, content FROM fact WHERE project = ?', 'p595-patch-same-stale')
   const p595PatchNew = p595PatchRows.find((row) => row.id !== p595PatchId)
   check(p595PatchBefore?.status === 'stale' && p595PatchNew?.content === '版本 0.2.0 的巡检要点：先核对旧表。' && p595PatchNew?.status === 'stale' && p595Row(p595PatchId)?.content === p595PatchOld, 'P595i 局部 patch 改版本号也会另存：显式 stale 要落到新条，旧条状态与正文都不动', JSON.stringify({ rows: p595PatchRows, reply: p595PatchReply.slice(0, 220) }))
+  // P596：长文条目改版本号后另存的新条仍是同一篇文档的成员，文档归属不能丢。
+  const p596Row = (id) => readAll('SELECT id, content, title, doc_id, doc_title, status, importance, keywords, project, updated_at FROM fact WHERE id = ?', id)[0]
+  const p596DocId = 'p596-field-handbook'
+  const p596DocTitle = '巡检发布手册'
+  const p596Old = '版本 0.1.0 的巡检要点：先核对旧表。'
+  const p596New = '版本 0.2.0 的巡检要点：先核对旧表。'
+  const p596OldId = idOf(await call('memory_remember', { content: p596Old, level: 'fact', project: 'p596-doc-split', keywords: ['巡检', '发布手册'], importance: 2, docId: p596DocId, docTitle: p596DocTitle }))
+  const p596Before = p596Row(p596OldId)
+  check(p596Before?.doc_id === p596DocId && p596Before?.doc_title === p596DocTitle, 'P596a 夹具：带文档归属的旧版条目先完整落库', JSON.stringify(p596Before))
+  const p596Reply = await call('memory_update', { id: p596OldId, content: p596New })
+  const p596Rows = readAll('SELECT id, content, title, doc_id, doc_title, status, importance, keywords, project, updated_at FROM fact WHERE project = ?', 'p596-doc-split')
+  const p596NewRow = p596Rows.find((row) => row.id !== p596OldId)
+  check(p596Reply.includes('版本并存') && p596NewRow?.content === p596New && p596NewRow?.id !== p596OldId, 'P596b 对照：改版本号确实另存新条，新正文在新条', JSON.stringify({ reply: p596Reply.slice(0, 220), rows: p596Rows }))
+  check(p596NewRow?.doc_id === p596DocId && p596NewRow?.doc_title === p596DocTitle, 'P596c 另存的新版本继承原条目的 doc_id 与 doc_title，不脱离所属长文', JSON.stringify({ expected: { doc_id: p596DocId, doc_title: p596DocTitle }, got: p596NewRow }))
+  check(JSON.stringify(p596Row(p596OldId)) === JSON.stringify(p596Before), 'P596d 版本另存保留新条文档归属的同时，旧条的文档字段和其余字段原样不动', JSON.stringify({ before: p596Before, after: p596Row(p596OldId) }))
+  const p596Scope = await call('memory_search', { docScope: p596DocId })
+  check(p596Scope.includes('共 2 条') && p596Scope.includes(p596Old) && p596Scope.includes(p596New), 'P596e 按 docId 整篇取回同时包含旧版与另存的新版', p596Scope.slice(0, 480))
+  const p596TitleScope = await call('memory_search', { docScope: p596DocTitle })
+  check(p596TitleScope.includes('共 2 条') && p596TitleScope.includes(p596Old) && p596TitleScope.includes(p596New), 'P596f 按文档标题也能取回同篇的旧版与新版', p596TitleScope.slice(0, 420))
+  const p596PlainId = idOf(await remember('版本 0.1.0 的独立要点：不属于任何文档。', 'p596-plain-split', ['独立', '版本']))
+  const p596PlainReply = await call('memory_update', { id: p596PlainId, content: '版本 0.2.0 的独立要点：不属于任何文档。' })
+  const p596PlainNew = readAll('SELECT title, doc_id, doc_title FROM fact WHERE project = ? AND id <> ?', 'p596-plain-split', p596PlainId)[0]
+  check(p596PlainReply.includes('版本并存') && p596PlainNew?.doc_id === null && p596PlainNew?.doc_title === null && p596PlainNew?.title === null, 'P596g 无文档归属的版本另存仍保持空文档字段，不虚构归属', JSON.stringify({ reply: p596PlainReply.slice(0, 180), got: p596PlainNew }))
 } finally {
   if (eng) await eng.close()
   if (priorDshHome === undefined) delete process.env.DSH_HOME
