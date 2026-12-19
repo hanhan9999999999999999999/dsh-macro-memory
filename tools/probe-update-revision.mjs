@@ -10,6 +10,7 @@ const { listRevisions, revisionCount, revisionRecord } = await import(pathToFile
 const { slotsOf } = await import(pathToFileURL(join(root, 'lib', 'macro', 'slots.js')).href)
 const { importJsonl } = await import(pathToFileURL(join(root, 'lib', 'macro', 'portability.js')).href)
 const { readExpiry } = await import(pathToFileURL(join(root, 'lib', 'macro', 'expiry.js')).href)
+const { readEvidence } = await import(pathToFileURL(join(root, 'lib', 'macro', 'assurance.js')).href)
 
 let pass = 0
 const fails = []
@@ -479,6 +480,81 @@ try {
   const p605RichAfter = stored(p605RichId)
   const p605RichSlots = readAll('SELECT * FROM memory_slots WHERE memory_id = ?', p605RichId)
   check(p605RichBefore.length === 1 && p605RichAfter === '天是蓝的。' && p605RichSlots.length === 0 && /槽位已清掉/.test(p605RichReply), 'P605b 原有槽位遇到无法重算的新正文时仍真正删除，并如实报告已清掉', JSON.stringify({ before: p605RichBefore, after: p605RichSlots, content: p605RichAfter, reply: p605RichReply }))
+
+  // P611：remember 的合并可能只改元数据；contentKept 表示“请求正文没覆盖旧正文”，不是“这次没改正文”。
+  const p611Fact = (id) => readAll('SELECT content, importance, keywords, updated_at FROM fact WHERE id = ?', id)[0]
+  const p611Slot = (id) => readAll('SELECT subject, conclusion, saved_at FROM memory_slots WHERE memory_id = ?', id)[0]
+  const p611Anchor = (id) => readAll('SELECT hash, saved_at FROM memory_anchors WHERE memory_id = ?', id)[0]
+  const p611Text = '小李 今天 把发布脚本从 npm 换成了 pnpm，因为锁文件总是冲突。'
+  const p611Id = idOf(await remember(p611Text, 'p611-meta', ['旧标签']))
+  const p611Seeded = p611Fact(p611Id)
+  const p611SlotSeeded = p611Slot(p611Id)
+  const p611AnchorSeeded = p611Anchor(p611Id)
+  check(p611Id !== '' && p611Seeded?.content === p611Text && p611SlotSeeded?.subject === '小李' && p611AnchorSeeded?.hash, 'P611c 新条目正对照：首次 remember 正常建立槽位与正文指纹', JSON.stringify({ id: p611Id, row: p611Seeded, slot: p611SlotSeeded, anchor: p611AnchorSeeded }))
+  await tick()
+  const p611Reply = await call('memory_remember', { content: p611Text, project: 'p611-meta', importance: 4, keywords: ['新标签'], scope: 'workspace' })
+  const p611Merged = p611Fact(p611Id)
+  const p611SlotAfter = p611Slot(p611Id)
+  const p611AnchorAfter = p611Anchor(p611Id)
+  check(idOf(p611Reply) === p611Id && p611Merged?.content === p611Text && p611Merged?.importance === 4 && p611Merged?.keywords.includes('新标签') && p611Merged?.updated_at !== p611Seeded?.updated_at, 'P611a 同正文 remember 仍真实合并元数据：重要度与关键词落库、更新时间前进', JSON.stringify({ reply: p611Reply.slice(0, 360), before: p611Seeded, after: p611Merged }))
+  check(!p611Reply.includes('槽位：') && JSON.stringify(p611SlotAfter) === JSON.stringify(p611SlotSeeded) && JSON.stringify(p611AnchorAfter) === JSON.stringify(p611AnchorSeeded), 'P611b 同正文合并只改元数据：不输出槽位、不重写槽位或刷新指纹时间', JSON.stringify({ reply: p611Reply.slice(-260), slotBefore: p611SlotSeeded, slotAfter: p611SlotAfter, anchorBefore: p611AnchorSeeded, anchorAfter: p611AnchorAfter }))
+
+  const p611ExpiryText = 'P611 到期复核：2026-12-31 到期，要交发布验收报告。'
+  const p611ExpiryId = idOf(await remember(p611ExpiryText, 'p611-expiry', ['P611', '到期复核']))
+  const p611ExpirySeeded = readExpiry({ workspace: ws, dir: '.dsh-meow', id: p611ExpiryId }).expiry
+  await call('memory_update', { id: p611ExpiryId, expires_hint: 'none' })
+  await tick()
+  const p611ExpiryBefore = p611Fact(p611ExpiryId)
+  const p611ExpirySlotBefore = p611Slot(p611ExpiryId)
+  const p611ExpiryAnchorBefore = p611Anchor(p611ExpiryId)
+  const p611ExpiryReply = await call('memory_remember', { content: p611ExpiryText, project: 'p611-expiry', importance: 4, keywords: ['同文元数据'], scope: 'workspace' })
+  const p611ExpiryAfter = readExpiry({ workspace: ws, dir: '.dsh-meow', id: p611ExpiryId }).expiry
+  const p611ExpiryRowAfter = p611Fact(p611ExpiryId)
+  check(p611ExpirySeeded?.source === 'inferred' && p611ExpiryRowAfter?.importance === 4 && p611ExpiryRowAfter?.updated_at !== p611ExpiryBefore?.updated_at, 'P611d 到期对照前提：首次推断提醒，明确清除后同正文合并仍真实写入元数据', JSON.stringify({ seeded: p611ExpirySeeded, before: p611ExpiryBefore, after: p611ExpiryRowAfter }))
+  check(p611ExpiryAfter === null && !p611ExpiryReply.includes('记下到期时间') && !p611ExpiryReply.includes('槽位：') && JSON.stringify(p611Slot(p611ExpiryId)) === JSON.stringify(p611ExpirySlotBefore) && JSON.stringify(p611Anchor(p611ExpiryId)) === JSON.stringify(p611ExpiryAnchorBefore), 'P611e 已清除的到期提醒不因同正文合并恢复，槽位与指纹时间保持原样', JSON.stringify({ expiry: p611ExpiryAfter, reply: p611ExpiryReply.slice(-360) }))
+
+  const p611RewriteOld = 'P611 近文改写对照：发布脚本已经从 npm 切换为 pnpm，因为锁文件总是发生冲突。'
+  const p611RewriteNew = 'P611 近文改写对照：发布脚本已经从 npm 切换为 pnpm，因为锁文件总是发生冲突！'
+  const p611RewriteId = idOf(await remember(p611RewriteOld, 'p611-rewrite', ['P611', '对照']))
+  await tick()
+  const p611RewriteSlotBefore = p611Slot(p611RewriteId)
+  const p611RewriteAnchorBefore = p611Anchor(p611RewriteId)
+  const p611RewriteReply = await call('memory_remember', { content: p611RewriteNew, project: 'p611-rewrite', importance: 2, keywords: ['对照'], scope: 'workspace' })
+  const p611RewriteSlotAfter = p611Slot(p611RewriteId)
+  const p611RewriteAnchorAfter = p611Anchor(p611RewriteId)
+  check(idOf(p611RewriteReply) === p611RewriteId && p611RewriteReply.includes('合并') && stored(p611RewriteId) === p611RewriteNew, 'P611f 近文改写正对照：标点确实改变落库正文，仍走已有条目合并', JSON.stringify({ reply: p611RewriteReply.slice(0, 280), stored: stored(p611RewriteId) }))
+  check(p611RewriteSlotAfter?.saved_at !== p611RewriteSlotBefore?.saved_at && p611RewriteAnchorAfter?.saved_at !== p611RewriteAnchorBefore?.saved_at && p611RewriteAnchorAfter?.hash !== p611RewriteAnchorBefore?.hash && p611RewriteAnchorAfter?.hash === p611Anchor(p611RewriteId)?.hash, 'P611g 真正改变正文的近文合并照常重算槽位、刷新指纹时间与摘要', JSON.stringify({ slotBefore: p611RewriteSlotBefore, slotAfter: p611RewriteSlotAfter, anchorBefore: p611RewriteAnchorBefore, anchorAfter: p611RewriteAnchorAfter }))
+
+  const p611HoldOld = '小陈 今晚 把发布流水线从旧仓库迁移到新集群，因为旧磁盘经常报错，还整理了回滚清单。'
+  const p611HoldNew = '小陈 今晚 把发布流水线从旧仓库迁移到集群，因为旧磁盘经常报错，还整理了回滚清单。'
+  const p611HoldId = idOf(await remember(p611HoldOld, 'p611-hold', ['P611', '保留旧稿']))
+  await tick()
+  const p611HoldSlotBefore = p611Slot(p611HoldId)
+  const p611HoldAnchorBefore = p611Anchor(p611HoldId)
+  const p611HoldReply = await call('memory_remember', { content: p611HoldNew, project: 'p611-hold', importance: 2, keywords: ['新增标签'], scope: 'workspace' })
+  const p611HoldRow = p611Fact(p611HoldId)
+  check(stored(p611HoldId) === p611HoldOld && p611HoldRow?.keywords.includes('新增标签') && p611HoldReply.includes('内容没换'), 'P611h 被拒短稿没有覆盖旧正文，但关键词的真实元数据合并照常完成', JSON.stringify({ reply: p611HoldReply.slice(0, 360), row: p611HoldRow }))
+  check(!p611HoldReply.includes('槽位：') && JSON.stringify(p611Slot(p611HoldId)) === JSON.stringify(p611HoldSlotBefore) && JSON.stringify(p611Anchor(p611HoldId)) === JSON.stringify(p611HoldAnchorBefore), 'P611i 被拒短稿合并元数据也不重算旧槽位、不刷新旧正文指纹时间', JSON.stringify({ reply: p611HoldReply.slice(-280), slotBefore: p611HoldSlotBefore, slotAfter: p611Slot(p611HoldId), anchorBefore: p611HoldAnchorBefore, anchorAfter: p611Anchor(p611HoldId) }))
+
+  const p611SecretText = 'P611 入库检测去重：恢复用的测试令牌 sk-proj-AbCdEf0123456789AbCdEf0123456789 已放进保险箱，日常写入只记类型与行号。'
+  const p611SecretReply = await remember(p611SecretText, 'p611-secret', ['P611', '入库检测'])
+  const p611SecretId = idOf(p611SecretReply)
+  const p611SecretLines = () => {
+    try { return readFileSync(join(ws, '.dsh-meow', 'secret-hits.jsonl'), 'utf8').trim().split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line)).filter((one) => one.id === p611SecretId) } catch { return [] }
+  }
+  await tick()
+  const p611SecretBefore = p611SecretLines().length
+  const p611SecretAnchorBefore = p611Anchor(p611SecretId)
+  const p611SecretAgain = await call('memory_remember', { content: p611SecretText, project: 'p611-secret', importance: 4, keywords: ['不重复记账'], scope: 'workspace' })
+  check(p611SecretId !== '' && p611SecretReply.includes('入库检测') && p611SecretBefore === 1 && p611SecretAgain.includes('合并') && p611Fact(p611SecretId)?.importance === 4 && p611SecretLines().length === 1 && JSON.stringify(p611Anchor(p611SecretId)) === JSON.stringify(p611SecretAnchorBefore), 'P611j 同正文合并只改元数据：敏感入库账不重复记，正文指纹不刷新', JSON.stringify({ first: p611SecretReply.slice(-140), again: p611SecretAgain.slice(0, 280), ledgerBefore: p611SecretBefore, ledgerAfter: p611SecretLines().length }))
+
+  await tick()
+  const p611EvidenceSlotBefore = p611Slot(p611Id)
+  const p611EvidenceAnchorBefore = p611Anchor(p611Id)
+  const p611EvidenceReply = await call('memory_remember', { content: p611Text, project: 'p611-meta', importance: 4, keywords: ['新标签'], scope: 'workspace', evidence_level: 'verified', evidence_ref: 'P611 同正文独立复核 A-1' })
+  const p611Evidence = readEvidence({ workspace: ws, dir: '.dsh-meow', id: p611Id })
+  check(idOf(p611EvidenceReply) === p611Id && p611Evidence.row?.grade === 'verified' && p611Evidence.row?.ref === 'P611 同正文独立复核 A-1' && !p611EvidenceReply.includes('槽位：'), 'P611k 同正文合并不妨碍显式证据独立落账，仍不触发槽位重算', JSON.stringify({ reply: p611EvidenceReply.slice(-340), evidence: p611Evidence }))
+  check(JSON.stringify(p611Slot(p611Id)) === JSON.stringify(p611EvidenceSlotBefore) && JSON.stringify(p611Anchor(p611Id)) === JSON.stringify(p611EvidenceAnchorBefore), 'P611l 显式证据更新独立于正文改写，不刷新槽位或正文指纹时间', JSON.stringify({ slotBefore: p611EvidenceSlotBefore, slotAfter: p611Slot(p611Id), anchorBefore: p611EvidenceAnchorBefore, anchorAfter: p611Anchor(p611Id) }))
 } finally {
   if (eng) await eng.close()
   if (priorDshHome === undefined) delete process.env.DSH_HOME

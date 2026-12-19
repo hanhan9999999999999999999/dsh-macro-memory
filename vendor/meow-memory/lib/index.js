@@ -11819,7 +11819,10 @@ function applyMerge(db, level, merged, asked) {
   if (projKept) {
     parts.push(`归属没改：这条原属「${projOld}」，这次给的是「${asked.project}」——合并不会搬走归属，要换归属请先归档再重写`);
   }
-  return `这条并进了已有条目 ${merged.id}（内容重复度 ≥${Math.round(DEDUP_THRESHOLD * 100)}%）：${parts.join("；")}。这是「合并」，不是「新写一条」。`;
+  return {
+    note: `这条并进了已有条目 ${merged.id}（内容重复度 ≥${Math.round(DEDUP_THRESHOLD * 100)}%）：${parts.join("；")}。这是「合并」，不是「新写一条」。`,
+    contentChanged: !holdContent && patch.content !== oldContent
+  };
 }
 // [macro-fusion 0.9.0] 回执原来只印 `id.slice(0, 8)`。那 8 位是 base36 时间戳前缀，
 //   精度 36 ms——两条记忆在同一窗口里写入，前 8 位一模一样（同一个坑在
@@ -12076,11 +12079,11 @@ function rememberTool(dir) {
         }
       }
       if (merged) {
-        const mergeNote = applyMerge(db, level, merged, { content, project, subcategory, goal, corrected, importance, keywords, overwrite });
+        const mergeInfo = applyMerge(db, level, merged, { content, project, subcategory, goal, corrected, importance, keywords, overwrite });
         attachDoc(merged.id);
         markWritten(workspace, source_session ?? "unknown", [merged.id], dir);
         const after = db.findById(merged.id)?.row;
-        return {
+        const mergedResult = {
           ok: true,
           id: merged.id,
           level,
@@ -12090,12 +12093,14 @@ function rememberTool(dir) {
           ...docPatch.doc_id ? { docId: docPatch.doc_id } : {},
           ...docPatch.doc_title ? { docTitle: docPatch.doc_title } : {},
           dropped,
-          note: noteOf(mergeNote)
+          note: noteOf(mergeInfo.note)
         };
+        Object.defineProperty(mergedResult, "__macroContentChanged", { value: mergeInfo.contentChanged, enumerable: false });
+        return mergedResult;
       }
       const contained = containmentUpgrade(mergePool, { content, project, subcategory, goal, corrected, importance, keywords, overwrite });
       if (contained) {
-        const mergeNote = applyMerge(db, level, contained.row, {
+        const mergeInfo = applyMerge(db, level, contained.row, {
           content,
           project,
           subcategory,
@@ -12108,7 +12113,7 @@ function rememberTool(dir) {
         attachDoc(contained.row.id);
         markWritten(workspace, source_session ?? "unknown", [contained.row.id], dir);
         const afterC = db.findById(contained.row.id)?.row;
-        return {
+        const containedResult = {
           ok: true,
           id: contained.row.id,
           level,
@@ -12118,8 +12123,10 @@ function rememberTool(dir) {
           ...docPatch.doc_id ? { docId: docPatch.doc_id } : {},
           ...docPatch.doc_title ? { docTitle: docPatch.doc_title } : {},
           dropped,
-          note: noteOf([contained.note, mergeNote].filter((s) => s.length > 0).join("\n"))
+          note: noteOf([contained.note, mergeInfo.note].filter((s) => s.length > 0).join("\n"))
         };
+        Object.defineProperty(containedResult, "__macroContentChanged", { value: mergeInfo.contentChanged, enumerable: false });
+        return containedResult;
       }
       const row = db.insert({
         level,

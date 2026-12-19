@@ -1,3 +1,11 @@
+## 发版后维护（2026-12-19，未发版） · P611 remember 的正文旁表只随真实正文改写更新
+
+- 起点 `76138108`（P610 已本地提交），改前归档 `D:\备份\20261219-183139-p611-remember-merge-sidecars\originals-head\files.zip`。版本仍 0.76.0，未推送、发版、同步实装或重启 DSH。
+- 病与根因：`lib/macro/defs/remember.js` 只按 `contentKept = storedContent !== askedContent` 判断是否碰旧正文，无法区分“这次写入真的改了正文”和“同文合并仅改元数据”。旧复现中 importance 2→4、keywords 增加、content 与更新行不变，但槽位和正文指纹的 saved_at 都被刷新，已明确清除的到期提醒在合并后重新出现，敏感入库账再加一行。另一个被拒短稿分支 `contentKept=true` 仍走 `saveAnchor`，虽正文未被覆盖也刷新旧指纹。
+- 改法：vendor `applyMerge(db,level,merged,asked)` 仍返回原有 note，但内部改为 `{ note, contentChanged: !holdContent && patch.content !== oldContent }`，以写前旧正文和最终有效补丁严格比较，不靠相似度阈值；`rememberTool` 的两个合并主分支把该值放在非枚举内部属性 `__macroContentChanged`，新建 insert 不挂标记。宏层 `contentChanged = Boolean(newId && !contentKept && main.value?.__macroContentChanged !== false)`，新建 fallback 为真，合并时尊重上游真实结果。到期仅在正文真实变化或调用方显式给 expires_hint 时处理；槽位、自动证据、敏感账仅随真实正文变化；正文锚点也可由显式非空 source_quote/source_ref 单独补。合并拒换且没有显式声明时保留旧证据；显式证据等级独立于正文是否改写，人工 verified/ref 与用户纠正仍可入账。vendor 对工具调用者的公开回执字段未改，schema、依赖、客户端未改。
+- 判据：`tools/probe-update-revision.mjs` 83→95 条，真实引擎、临时 home/ws 与 SQLite。P611a 元数据 merge 真写库；b 不输出槽位、槽位及 anchor 的 saved_at/hash 不变；c 新建仍创建旁表；d/e 先推断到期再明确清除，随后同正文 importance 4 的元数据合并不恢复提醒或刷新槽位/指纹；f/g 标点近文改写仍合并同一行并改变落库正文，真实改写重算槽位、刷新指纹与摘要；h/i 防误删拒换的短稿保留旧正文，同时关键词元数据真合并，不用旧槽位冒充新稿且不刷新指纹时间；j 带合规假测试凭据的内容首次记敏感账，之后同正文合并只改元数据不重复记；k/l 同正文合并的显式 verified/ref 与单独 memory_update 显式证据均可独立落账、不触发槽位重算与指纹时间刷新。起初测试把 readExpiry 返回的 null 误断言为 undefined，改为 null 后产品行为通过；假短稿一度相似度不足被上游当新条，是夹具设计，换成仅少一字的近文且独立项目验证。旧最终红 `.analysis/p611-red4.log` 89 通过/6 失败；修复后 `.analysis/p611-green2.log` **95/95、Stopwatch 36413 ms**。
+- 相邻与读数：`probe-merge` ALL PASS（退出0，有既有临时目录留给系统回收提示）、`probe-slots` 40/40、`probe-anchors` 24/24、`probe-expiry` ALL PASS、`probe-assurance` 31/31、`probe-redact` 75/75、`probe-update-private` 59/59，均 exit 0，日志 `.analysis/p611-*.log`。仅局部，未全量、未写正式库。baseline probe-update-revision counts83→95、ms35009→36413，budgetMs100000不变；总 suites 223、counts9918→9930、ms1123675→1125079，含根验证自身 1 条对外 9919→9931。`node tools/make-vendor-manifest.mjs` 已重生 vendor/VENDOR.json（meow-memory 47 文件 / 2634555 B / 52497b52b644faa1）。
+
 ## 发版后维护（2026-12-19，未发版） · P610 显式私密逐字同文须另存调用者自己的条目
 
 - 起点 `391b1331`（P609 已本地提交），改前归档 `D:\备份\20261219-182706-p610-private-exact-duplicate\originals-head\files.zip`。版本仍 0.76.0，未推送、发版、同步实装或重启 DSH。
