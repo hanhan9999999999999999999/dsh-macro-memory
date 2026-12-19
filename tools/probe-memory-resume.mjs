@@ -358,6 +358,28 @@ try {
   await onHook('agent/turn-stopping', { agent: rd.agent, turn: 1, signal: new AbortController().signal })
   await rd.emit('turn/end', { turn: 1, reason: { kind: 'error', error: { code: 'TRANSPORT', message: 'late transport notification' } } })
   ok('P602f 已完成并清理的反思不会被迟到错误事件复活', rd.sent.length === 0 && M.readBackgroundJob(dbRDone, 'reflectresume', sidRDone) === undefined)
+  // P603：宿主 followup 已接收消息后，委派模型的入队后钩子出错不能倒过来冒充“消息未发送”，否则会释放仍在运行的梦境租约。
+  const wsEnqueue = wsOf('enqueue-hook-error'); cleanup.push(wsEnqueue)
+  const sidEnqueue = 'p603-enqueue-hook-error'
+  const dbEnqueue = M.getDb(wsEnqueue, dir)
+  dbEnqueue.insert({ level: 'fact', content: 'P603 入队后钩子夹具：消息已交给宿主，后置模型切换报错不能释放本轮梦境租约。', project: '全局', source_session: sidEnqueue })
+  const enqueued = hookAgent(wsEnqueue, sidEnqueue)
+  let hookCalls = 0
+  M.setMemoryTurnEnqueuedHookForTest(() => { hookCalls++; throw new Error('probe: delegate model unavailable') })
+  try {
+    const startedAfterHookError = M.startWindowDream(ctx, enqueued.agent, wsEnqueue, dir, noop, 30, {})
+    const queuedJob = M.readBackgroundJob(dbEnqueue, 'dreamresume', sidEnqueue)
+    ok('P603a followup 已接收后的委派钩子抛错，不把后台消息误报为未发送', startedAfterHookError === true && enqueued.sent.length === 1 && hookCalls === 1, `started=${startedAfterHookError} sent=${enqueued.sent.length} hooks=${hookCalls}`)
+    ok('P603b 已入队的梦境保留租约、计划和 queued 任务，不留下无租约的幽灵轮次', dbEnqueue.getDreamLease(sidEnqueue) !== null && String(dbEnqueue.getDreamMeta('dreamplan:' + sidEnqueue) ?? '').length > 2 && queuedJob?.status === 'queued' && dbEnqueue.getWindow(sidEnqueue)?.last_dream_time === null, JSON.stringify({ lease: !!dbEnqueue.getDreamLease(sidEnqueue), job: queuedJob?.status }))
+    const before = dbEnqueue.getDreamLease(sidEnqueue)
+    const calledOnFailure = []
+    M.setMemoryTurnEnqueuedHookForTest(() => { calledOnFailure.push(true) })
+    const refusedAgent = { session: { header: { id: sidEnqueue, cwd: wsEnqueue } }, followup() { throw new Error('probe: host queue refused') } }
+    const refusedDelivered = M.sendMemoryTurn(refusedAgent, { role: 'user', content: [{ type: 'text', text: '[meow-memory-dream] rejected' }] }, wsEnqueue, dir, 'P603 refusal control')
+    ok('P603c followup 自身拒绝时仍返回未发送，且不调用入队后钩子、不动已有租约', refusedDelivered === false && calledOnFailure.length === 0 && dbEnqueue.getDreamLease(sidEnqueue) !== null && before?.group_idx === dbEnqueue.getDreamLease(sidEnqueue)?.group_idx, `delivered=${refusedDelivered} hooks=${calledOnFailure.length}`)
+  } finally {
+    M.setMemoryTurnEnqueuedHookForTest(void 0)
+  }
 } finally {
   for (const ws of cleanup) { try { M.getDb(ws, dir).close?.() } catch {} }
   try { rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }) } catch {}

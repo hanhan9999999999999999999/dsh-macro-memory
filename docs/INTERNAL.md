@@ -1,3 +1,11 @@
+## 发版后维护（2026-12-19，未发版） · P603 已入队后钩子报错不改写发送结果与梦境租约
+
+- 起点 `035e2ad1`（P602 已本地提交），改前归档 `D:\备份\20261219-173819-p603-enqueued-hook-error\originals-head\files.tar`。版本仍 0.76.0，未推送、发版、同步实装或重启 DSH。
+- 病与根因：`vendor/meow-memory/lib/index.js` 的 `sendMemoryTurn` 把 `agent.followup(msg)` 与同步的 `memoryTurnEnqueuedHook(agent)` 放在同一个 try。配置 delegate.model 时，钩子会读取当前路由并调用 `agent.model.select`；followup 接收成功而钩子抛错时，catch 记录 followup-failed 并返回 false。`startWindowDream` 随即 `releaseDream`，清掉租约、计划、续跑任务，宿主却已持有那条消息；它之后仍会开一轮，变成没有租约的幽灵任务。其他续排调用也会错记发送失败并重复等待，尽管消息已经入队。
+- 改法：先单独 try 宿主 followup，失败才回报 false，且不调用入队后钩子。成功接收后再单独 try 委派钩子；若钩子出错，仅记录 enqueued-hook-failed 日志与警告，不传播异常，返回 true。调用方因此保留真实队列对应的 queued 状态、租约和计划；委派模型切换失败属于降级，不能倒推消息未入队。
+- 判据：`tools/probe-memory-resume.mjs` 57→60 条，真实插件模块、隔离临时库；安装会抛错的测试入队钩子。旧 `.analysis/p603-red.log` 为 57 passed / 3 failed：a 显示 started=false、sent=1、hooks=1；b 显示租约和任务已被清；c 的 followup 拒绝对照也失败，是 a 已丢失租约造成的级联前置条件，根证为 a/b。修复后 `.analysis/p603-green.log` **60 passed / 0 failed，6154 ms**（Stopwatch wall_ms）：a 返回成功且只入队一次；b 租约、dreamplan、queued 任务均保留；c followup 自身拒绝仍返回 false、不调用钩子且已有租约不变。
+- 相邻与读数：probe-dream-unsent、dream-empty、dream-slim、dream-panel、dream-supersedes、reflect-settle、reflect-message 全部退出 0（`.analysis/p603-<name>.log`）。counts 57→60、ms 6883→6154，预算 30000 不变；全库仍 223 支，总 counts 9873→9876、ms 1119695→1118966，含根验证自身 1 条对外 9874→9877。`vendor/VENDOR.json` 重生、骨架及聚合文档同步。未跑全量；仅隔离夹具，无正式库写入。
+
 ## 发版后维护（2026-12-19，未发版） · P602 反思轮运行错误的持久任务即时转回等待
 
 - 起点 `66c21bef`（P601 已本地提交），改前归档 `D:\备份\20261219-173420-p602-resume-review\originals-head\files.tar`。版本仍 0.76.0，未推送、发版、同步实装或重启 DSH。

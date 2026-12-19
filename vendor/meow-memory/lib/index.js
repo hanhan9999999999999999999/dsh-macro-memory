@@ -14819,14 +14819,21 @@ function sendMemoryTurn(agent, msg, workspace, dir, tag) {
   if (typeof followup !== "function") return safeSteer(agent, msg, workspace, dir, tag);
   try {
     followup.call(agent, msg);
-    memoryTurnEnqueuedHook?.(agent);
-    return true;
   } catch (error) {
     const text = error instanceof Error ? error.message : String(error);
     dreamLog(workspace, dir, `${tag} followup-failed err=${text}`);
     console.warn(`[meow-memory] ${tag}: agent.followup failed, memory task skipped (${text})`);
     return false;
   }
+  // [local-patch 2026-12-19 P603] 消息交给宿主即已入队；入队后的委派模型切换出错只能记降级，不能倒过来让调用方释放仍在队列里的任务。
+  try {
+    memoryTurnEnqueuedHook?.(agent);
+  } catch (error) {
+    const text = error instanceof Error ? error.message : String(error);
+    dreamLog(workspace, dir, `${tag} enqueued-hook-failed err=${text}`);
+    console.warn(`[meow-memory] ${tag}: memory turn was queued, but delegate hook failed (${text})`);
+  }
+  return true;
 }
 // [local-patch 2026-12-19 P598] 后台反思/梦境在用户插话时只暂停，不冒充完成；进展留在 SQLite。
 var BACKGROUND_RESUME_NOTE = "【续做】上一轮后台记忆任务被用户插话打断；用户的问题已另行处理。现在继续原任务：先复核已经写入的结果与仍未完成的步骤，避免重复写入；沿用原定范围与判据，完成后汇报原任务的结果。";
