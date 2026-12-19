@@ -1810,5 +1810,70 @@ ok(partialAudit.includes('project_scan_failed') && !partialAudit.includes('这�
   try { rmSync(ws514, { recursive: true, force: true }) } catch {}
 }
 
+// ── [local-patch 2026-12-20 P647] 别名表到上限不许悄悄丢新别名，还回执「已更新」──
+{
+  const ws647 = mkdtempSync(join(tmpdir(), 'probe-project-p647-'))
+  mkdirSync(join(ws647, DIR), { recursive: true })
+  const db647 = Meow.getDb(ws647, DIR)
+  const now647 = Date.UTC(2026, 11, 20, 4)
+  db647.p('INSERT INTO fact (id,title,content,importance,keywords,status,hit_count,read_count,created_at,updated_at,project) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+    .run('p647row-0001', '', '正文保持不变。', 2, '["P647"]', 'active', 0, 0, now647, now647, 'macro647')
+  db647.__mutRev = (db647.__mutRev ?? 0) + 1
+  const make647 = (count) => {
+    const out = {}
+    for (let i = 0; i < count; i += 1) {
+      const id = String(i).padStart(3, '0')
+      out[`seed-${id}`] = { canonical: `target-${id}`, from: `seed-${id}`, source: 'manual', by: 'fixture', updatedAt: now647 }
+    }
+    return out
+  }
+  const reg647 = G.projectRegistryPath({ workspace: ws647, dir: DIR })
+  const first647 = G.writeProjectRegistry({ workspace: ws647, dir: DIR }, { aliases: make647(G.PROJECT_ALIAS_MAX) })
+  const reread647 = G.readProjectRegistry({ workspace: ws647, dir: DIR })
+  ok(first647.ok && Object.keys(reread647.aliases).length === G.PROJECT_ALIAS_MAX,
+    'P647a 正对照：恰好 500 条别名可以完整落盘，仍保留旧上限', `ok=${first647.ok} count=${Object.keys(reread647.aliases).length}`)
+
+  const before647 = readFileSync(reg647, 'utf8')
+  const fullPlan647 = G.projectRepairPlan({ workspace: ws647, dir: DIR, aliases: [{ from: 'macro647', to: 'canonical647' }], self: 'fixture' })
+  const fullResult647 = G.applyProjectRepair(fullPlan647)
+  const rowFull647 = db647.p('SELECT project, content, updated_at FROM fact WHERE id = ?').get('p647row-0001')
+  const rereadFull647 = G.readProjectRegistry({ workspace: ws647, dir: DIR })
+  ok(fullResult647.applied === 0 && fullResult647.rows === 0 && fullResult647.registryWritten === false &&
+    String(fullResult647.error).includes('500') && rowFull647.project === 'macro647' && rowFull647.content === '正文保持不变。' && rowFull647.updated_at === now647 &&
+    readFileSync(reg647, 'utf8') === before647 && Object.keys(rereadFull647.aliases).length === G.PROJECT_ALIAS_MAX &&
+    !Object.hasOwn(rereadFull647.aliases, G.projectVariantKey('macro647')),
+  'P647b 满 500 条再新增别名：明确报上限，原表字节不变，记忆行与时间原样', JSON.stringify({ applied: fullResult647.applied, registryWritten: fullResult647.registryWritten, error: fullResult647.error, project: rowFull647.project }))
+  db647.p('UPDATE fact SET project = ?, updated_at = ? WHERE id = ?').run('macro647', now647, 'p647row-0001')
+  db647.__mutRev = (db647.__mutRev ?? 0) + 1
+  const admin647 = A.createAdmin({
+    flow: { call: async () => ({ text: '' }), applyLinks: async () => '' },
+    bridge: {},
+    config: {},
+    meowDir: () => DIR,
+  })
+  const overflowReply647 = String(await admin647.execute({ action: 'projects', apply: true, aliases: [{ from: 'macro647', to: 'canonical647' }] }, { agent: { session: { header: { cwd: ws647 } } } }))
+  const afterOverflowReply647 = db647.p('SELECT project FROM fact WHERE id = ?').get('p647row-0001')
+  ok(overflowReply647.includes('500') && overflowReply647.includes('这次没改完') && !overflowReply647.includes('别名表已更新') && !overflowReply647.includes('项目名已归一') && !overflowReply647.includes('已改 1 条') && afterOverflowReply647.project === 'macro647', 'P647c 溢出失败的真实管理回执说明没改完，不算成功', overflowReply647.split('\n').filter((line) => line.includes('500') || line.includes('没改完')).join(' / '))
+
+  db647.p('UPDATE fact SET project = ?, updated_at = ? WHERE id = ?').run('macro647', now647, 'p647row-0001')
+  db647.__mutRev = (db647.__mutRev ?? 0) + 1
+  const makeRoom647 = G.writeProjectRegistry({ workspace: ws647, dir: DIR }, { aliases: make647(G.PROJECT_ALIAS_MAX - 1) })
+  const roomPlan647 = G.projectRepairPlan({ workspace: ws647, dir: DIR, aliases: [{ from: 'macro647', to: 'canonical647' }], self: 'fixture' })
+  const roomResult647 = G.applyProjectRepair(roomPlan647)
+  const rowRoom647 = db647.p('SELECT project, updated_at FROM fact WHERE id = ?').get('p647row-0001')
+  const rereadRoom647 = G.readProjectRegistry({ workspace: ws647, dir: DIR })
+  const nextWrite647 = G.canonicalizeProjectField('macro647', { workspace: ws647, dir: DIR }).value
+  ok(makeRoom647.ok && roomResult647.applied === 1 && roomResult647.registryWritten === true && roomResult647.error === '' &&
+    rowRoom647.project === 'canonical647' && rowRoom647.updated_at === now647 && Object.keys(rereadRoom647.aliases).length === G.PROJECT_ALIAS_MAX &&
+    rereadRoom647.aliases[G.projectVariantKey('macro647')]?.canonical === 'canonical647' && nextWrite647 === 'canonical647',
+  'P647d 正对照：499 条时新增第 500 条可同时落表和改行，下一次写入照常归一', JSON.stringify({ applied: roomResult647.applied, count: Object.keys(rereadRoom647.aliases).length, nextWrite: nextWrite647 }))
+
+  const ws647d = mkdtempSync(join(tmpdir(), 'probe-project-p647-direct-'))
+  const direct647 = G.writeProjectRegistry({ workspace: ws647d, dir: DIR }, { aliases: make647(G.PROJECT_ALIAS_MAX + 1) })
+  ok(direct647.ok === false && String(direct647.error).includes('500') && !existsSync(G.projectRegistryPath({ workspace: ws647d, dir: DIR })),
+    'P647e 直接写超过上限也整批拒绝，不截断成前 500 条还报成功', JSON.stringify(direct647))
+  try { rmSync(ws647d, { recursive: true, force: true }) } catch {}
+}
+
 console.log(failures === 0 ? 'ALL PASS' : `FAILURES: ${failures}`)
 if (failures !== 0) process.exitCode = 1

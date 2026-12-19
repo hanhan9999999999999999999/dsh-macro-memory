@@ -1,3 +1,11 @@
+## 发版后维护（2026-12-20，未发版） · P647 项目别名表满额时整批拒绝而非截断假报成功
+
+- 起点 clean HEAD 99ee71a8，发布版本仍 0.78.0。改生产源码前备份 D:\备份\20261220-035340-p647-project-alias-cap\originals-head.zip（25,136,778 B，git archive HEAD），路径记在 .analysis/p647-backup-path.txt；只在隔离临时工作区与合成别名表上复现，未读改正式库。
+- 缺陷与边界：lib/macro/project-registry.js 的 readProjectRegistry 允许最多 500 条别名，旧 writeProjectRegistry 到 500 条直接 break，但 mergeAliases 会继续把新别名并入计划。满额时第 501 条使计划把可见记忆行改成新名并返回 registryWritten:true，实际文件只保存前 500 条，回执仍称别名表已更新；下次写入读不到新别名又把旧名写回。属于项目身份持久化与回执不一致，不改正文、状态、更新时间或正式注册表。
+- 最小修法：writeProjectRegistry 先按规范化后的唯一键收集有效别名，若数量超过 PROJECT_ALIAS_MAX=500 就在原子写之前整批拒绝，返回 ok:false 及明确上限、意图数与未写入说明；不再悄悄截断。applyProjectRepair 面对失败不进入改行事务，原别名文件字节、数据库行与 updated_at 均保持原样，真实 memory_admin projects apply 回执追加「这次没改完」。恰好 500 条、499 条增到 500 条与下一次写入口归一的正常路径保持不变，不改上限、schema、查询或解析规则。
+- 判据与相邻：tools/probe-project.mjs 新增 P647a–e，273→278，覆盖恰好 500 条正对照、满额新增时明确报错且原表字节/记忆行/时间原样、真实管理回执不冒充成功、499→500 条可正常落表和改行且下一次写入归一、直接写 501 条整批拒绝且不创建文件。旧实现 .analysis/p647-red3.log 为 274 通过 / 3 失败（b/c/e），a/d 正对照通过；修后两次独立全过，单独运行实测 20887ms / 22242ms，正式统计环境 --only=probe-project 记 278 条、20.6s。相邻 probe-project-alias、project-filter、project-pages、project-readonly、project-scope 同轮全过；未跑全量。
+- 口径与还原：tools/baselines.json 只改 probe-project counts 273→278、ms 15985→20600，budgetMs 64000 不动；223 支 counts 合计 10119、ms 合计 1166403，对外含根验证自身一条为 10120。当前文档口径同步，历史读数保留；骨架重生。需还原时按备份恢复本次源码、探针、基线、文档并重生骨架；未推送、未发版、未同步实装、未重启 DSH，不写正式库。
+
 ## 发版后维护（2026-12-20，未发版） · P646 注入增益账先按可见范围过滤再取窗口（内部台账）
 
 - 起点 clean HEAD ca1f20b7，发布版本仍 0.78.0。改生产源码前备份 D:\备份\20261220-034523-p646-leverage-hidden-window\originals-head.zip（25,132,905 B，git archive HEAD），路径记在 .analysis/p646-backup-path.txt；只在隔离临时目录用合成日志复现，未读改正式库。

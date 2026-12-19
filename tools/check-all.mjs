@@ -101,7 +101,7 @@ const STEPS = [
   ['tools/param-audit.mjs', '参数级覆盖：原参数与必填都没退化'],
   ['tools/probe-toolsize.mjs', '工具清单与体积：17 个原工具一个不少、参数没有膨胀'],
   ['tools/probe-tools.mjs', '工具账本：每个脚本有归属、_root 导出不许白用、只读脚本真跑一遍'],
-  ['tools/probe-project.mjs', '项目全景预算账：短回执原样 / 超上限给目录 / budget=0 全量 / group·limit 出口 / 空回答不压'],
+  ['tools/probe-project.mjs', '项目全景预算账：短回执原样 / 超上限给目录 / budget=0 全量 / group·limit 出口 / 空回答不压；P647 别名表 500 条满额新增整批拒绝，原表与行原样、不假报成功'],
   ['tools/probe-restore-live.mjs', '复原活库前先体检源库、源库指到活库本身要拦住、dry-run 不写盘'],
   ['tools/probe-import-links.mjs', '导入的连线：对端在库里也接上，接不上的要进回执，重复边合并'],
   ['tools/probe-import-coerce.mjs', '导入时被兜底改写的字段与同文件重复的 id 都要逐行说出来'],
