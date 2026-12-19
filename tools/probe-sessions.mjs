@@ -14,7 +14,7 @@
  * 另有两处接线断言（S11/S12）：面板真的把这段话说出来，且「没说 apply」时一个文件都没动。
  */
 import { root } from './_root.mjs'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -133,6 +133,33 @@ function seed(dir, name, { size = 40, ago = 0 } = {}) {
     'S9 归档里已有同名 → 加 -1 后缀，谁也不覆盖',
     ad.moved === 1 && existsSync(join(dupArchive, 'same.json')) && existsSync(join(dupArchive, 'same-1.json')),
     readdirSync(dupArchive).join(','),
+  )
+
+  const full = wsWithSessions()
+  seed(full.dir, 'same.json', { ago: 50 * HOUR })
+  writeFileSync(join(full.dir, 'same.json'), 'fresh-source', 'utf8')
+  const fullArchive = R.sessionsArchiveRoot(full.ws, '.dsh-meow')
+  mkdirSync(fullArchive, { recursive: true })
+  writeFileSync(join(fullArchive, 'same.json'), 'original-archive', 'utf8')
+  for (let i = 1; i <= 999; i++) writeFileSync(join(fullArchive, `same-${i}.json`), `archive-${i}`, 'utf8')
+  const exhausted = R.applySessionPrune({ root: full.dir, archiveRoot: fullArchive, names: ['same.json'] })
+  ok(
+    'P636a 归档重名后缀耗尽：拒绝移动，不覆盖 occupied 的 same-999.json 或历史归档',
+    exhausted.moved === 0 && exhausted.errors.some((e) => e.startsWith('archive-exhausted')) &&
+      readFileSync(join(full.dir, 'same.json'), 'utf8') === 'fresh-source' &&
+      readFileSync(join(fullArchive, 'same-999.json'), 'utf8') === 'archive-999',
+    `moved=${exhausted.moved} errors=${exhausted.errors.join('；')}`,
+  )
+  const stillFull = R.applySessionPrune({ root: full.dir, archiveRoot: fullArchive, names: ['same.json'] })
+  rmSync(join(fullArchive, 'same-100.json'))
+  const freeSlot = R.applySessionPrune({ root: full.dir, archiveRoot: fullArchive, names: ['same.json'] })
+  ok(
+    'P636b 对照：只有空出的后缀才可移动，移后源、旧归档与新归档内容各自保留',
+    stillFull.moved === 0 && freeSlot.moved === 1 && !existsSync(join(full.dir, 'same.json')) &&
+      readFileSync(join(fullArchive, 'same-100.json'), 'utf8') === 'fresh-source' &&
+      readFileSync(join(fullArchive, 'same.json'), 'utf8') === 'original-archive' &&
+      readFileSync(join(fullArchive, 'same-999.json'), 'utf8') === 'archive-999',
+    `first=${stillFull.moved} second=${freeSlot.moved} errors=${freeSlot.errors.join('；')}`,
   )
 
   const escDir = join(tmpRoot, 'never-' + Date.now())

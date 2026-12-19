@@ -1,3 +1,10 @@
+## 发版后维护（2026-12-20，未发版） · P636 会话归档满槽不覆盖
+
+- 起点 HEAD 978f5ccd，发布版本仍 0.78.0。修改前备份 `D:\备份\20261220-022441-p636-archive-collision\originals-head\files.zip`。
+- lib/macro/reclaim.js applySessionPrune：候选归档名循环后若仍 existsSync(to)，记 archive-exhausted 并 continue；不再 renameSync 到占用名。tools/probe-sessions.mjs 新增 P636a/b：1000 个占用名时拒绝移动且源与 same-999.json 字节保留；仍有占用时第二次仍拒绝，空出 same-100.json 后才移动至该槽并验证旧归档与新源内容。
+- 红测 .analysis/p636-red.log 39 过 2 失败（旧实现覆盖旧归档且后续正对照无法移动）；修后 .analysis/p636-green1/2.log 均 41/41，计时 .analysis/p636-green2.log 3021ms。node --check 源码及探针通过。未跑全量。
+- tools/baselines.json 仅 probe-sessions counts 39→41、ms 1491→3021；223 支合计 counts 10064、ms 1152516，根 counts 2039 不动，对外含根自证 10065。README 中英、docs 当前口径与 EVAL 健康行同步，历史数字保留；未改运行时实装、正式库、发布版本或远端。
+
 ## 发版后维护（2026-12-20，未发版） · P635 主题聚页成员逐对满足关键词门槛
 
 - 缺陷与边界：lib/macro/topicpages.js buildTopicPages 的说明约定同项目、两两共享至少两词、至少三人；旧实现却拿当前组的关键词并集 creds 给候选计 hit，加入后继续扩张并集。宽词表桥条可把与某一条仅共享一个词、与其余成员不达标的条目挤进同页。缺陷只在默认关闭的主题导航成组质量，非隐私或召回正文越权。
