@@ -74,6 +74,41 @@ mkdirSync(file)
     broken.body.split('\n')[0].slice(0, 90))
 }
 
+// ── P657 成本账损坏行：JSON 语法合法但形状不对的值不能伪装成完整调用记录 ──
+rmSync(file, { recursive: true, force: true })
+rmSync(archive, { force: true })
+{
+  const goodA = { tool: 'good-a', ok: true, argsChars: 2, resultChars: 8, ms: 1 }
+  const goodB = { tool: 'good-b', ok: false, argsChars: 3, resultChars: 9, ms: 2 }
+  writeFileSync(file, [JSON.stringify(goodA), 'null', JSON.stringify(goodB), '[]', '"junk"', '7'].join('\n') + '\n', 'utf8')
+  let mixed = null
+  let mixedError = ''
+  try { mixed = cost.readCost(10) } catch (e) { mixedError = e.message }
+  check('P657a 混合损坏行不抛错，只计两条对象记录并区分失败',
+    mixed !== null && mixed.totals.calls === 2 && mixed.totals.failed === 1 && mixed.totals.argsChars === 5 && mixed.totals.resultChars === 17 && mixed.totals.ms === 3 &&
+      mixed.stats.byTool.map((b) => b.name).join(',') === 'good-a,good-b',
+    mixed ? JSON.stringify(mixed.totals) : mixedError)
+  check('P657b 坏形状计入坏行，不再冒充已统计记录',
+    mixed !== null && mixed.scope.includes('统计最近 2 次调用') && mixed.scope.includes('另有 4 行解析不出来，一行都没算进去'),
+    mixed ? mixed.scope : mixedError)
+  writeFileSync(file, ['null', '[]', '"junk"', '7'].join('\n') + '\n', 'utf8')
+  let bad = null
+  let badError = ''
+  try { bad = cost.readCost(10) } catch (e) { badError = e.message }
+  check('P657c 全是坏形状时仍报账本损坏，统计为零而不是一条完整记录',
+    bad !== null && bad.stats.calls === 0 && bad.body.includes('成本账本里有 4 行，但一行都解析不出来（4 行坏行）'),
+    bad ? bad.body : badError)
+  const currentGood = { tool: 'after-archive-bad', ok: true, argsChars: 1, resultChars: 4, ms: 2 }
+  writeFileSync(archive, 'null\n', 'utf8')
+  writeFileSync(file, JSON.stringify(currentGood) + '\n', 'utf8')
+  let cross = null
+  let crossError = ''
+  try { cross = cost.readCost(10) } catch (e) { crossError = e.message }
+  check('P657d 归档代的坏形状同样隔离，当前代正常记录不受影响',
+    cross !== null && cross.stats.calls === 1 && cross.stats.byTool[0]?.name === 'after-archive-bad' && cross.scope.includes('另有 1 行解析不出来'),
+    cross ? cross.scope : crossError)
+}
+
 console.log('---')
 console.log(fail === 0 ? `ALL PASS（${pass} 条）` : `${pass} 通过 / ${fail} 失败`)
 try { rmSync(tmp, { recursive: true, force: true, maxRetries: 5 }) } catch {}

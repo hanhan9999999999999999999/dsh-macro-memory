@@ -1,3 +1,10 @@
+## 发版后维护（2026-12-20，未发版） · P657 成本账隔离形状不对的损坏记录
+
+- 起点与边界：clean HEAD 1b4ffcae，版本仍 0.78.0；改前备份 D:\备份\20261220-053037-p657-cost-shape\originals-head.zip（25,182,133 B，git archive HEAD），路径记在 .analysis/p657-backup-path.txt。只在隔离临时目录做账本，不碰正式库或运行中的 DSH。
+- 缺陷：lib/macro/cost.js 的 readCostDetail 把 JSON.parse 的任意结果当调用记录。成本账当前代或归档代混入合法 JSON 的 null、数组、字符串、数字时，null 使 readCost 抛 TypeError，其余坏形状会被算成工具 ? 的一次调用并扭曲汇总和坏行口径；语法正确不代表记录完整，旧逻辑只识别语法坏行。
+- 最小修法：读入当前代与归档代后都只保留非 null、非数组的对象作成本记录，其余从 entries 移出并加到 badLines；保留原始 lines、entries 顺序、正常对象字段读取、两代合并、轮转、空账、读取错误、limit 与统计版式，不扩大成通用 JSONL 解析器改造。
+- 判据与相邻：复用 tools/probe-cost-rotate.mjs，新增 P657a–d，共 7→11 条，覆盖当前代混合六行（两条对象、四条坏形状）、全坏四行及归档代 null 配合当前代正常记录；旧实现 7 过 / 4 败、exit1，新实现两次 11/11 exit0，另计时 1069ms 入基线。相邻 probe-append-torn 6/6、probe-ledger-route 48 条、probe-fusion 全过；仅局部及根验，未跑全量。
+- 口径与还原：tools/baselines.json 只改 probe-cost-rotate counts 7→11、ms 104→1069（budgetMs 30000 不动）；227 支 counts 合计 10212（已含根验证自身 2039），对外含根自证一条为 10213；ms 合计 1202432。无 vendor 改动。还原按备份恢复 cost.js、探针和基线，撤回文档新块后重生骨架；未推送、未发版、未同步实装、未重启 DSH、未写正式库。
 ## 发版后维护（2026-12-20，未发版） · P656 未注入的轮次也推进重新候选窗口
 
 - 起点 clean HEAD c019e08f，发布版本仍 0.78.0。改源码前备份 D:\备份\20261220-051910-p656-idle-reinject-round\originals-head.zip（25,178,855 B，git archive HEAD），路径记在 .analysis/p656-backup-path.txt；仅用隔离临时目录与合成记忆验收，不碰运行中的 DSH 或正式库。

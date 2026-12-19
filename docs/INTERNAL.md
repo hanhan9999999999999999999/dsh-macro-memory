@@ -1,3 +1,11 @@
+## 发版后维护（2026-12-20，未发版） · P657 成本账隔离形状不对的损坏记录
+
+- 起点 clean HEAD 1b4ffcae，发布版本 0.78.0；源码改动前备份 D:\备份\20261220-053037-p657-cost-shape\originals-head.zip（25,182,133 B），.analysis/p657-backup-path.txt 记录同路径。.analysis/p657-repro.mjs 临时账本一条正常、一条 null、一条正常，旧实现实际输出 THREW TypeError Cannot read properties of null (reading argsChars) 并 exit1。
+- 根因：lib/macro/store.js 的 readJsonlDetail 只按 JSON.parse 是否抛错区分好行坏行，结果可以是任何 JSON 值。cost.js 原先将此通用结果直接当调用对象数组，null 的字段读取抛错；数组、字符串和数字虽不抛错，却以未定义工具名、零字符零耗时进入 calls、byTool、scope.good 计算。两代共用 readCostDetail，所以归档代同样受影响；不是数据库正文泄露或成本记录丢失。
+- 生产 diff：lib/macro/cost.js 增本地 helper costRecordsOnly(detail)，对每代 entries 只保留 entry !== null && typeof entry === object && !Array.isArray(entry)，badLines 加剔除数并保留 lines、exists、unreadable、error。readCostDetail 仅对 current/archive 的 readJsonlDetail 结果套此规范化。未改 recordCall、轮转阈值、写失败诊断、costScope、返回 schema、其它账本解析；合法对象仍沿用原有宽松数值归一。
+- 红绿：tools/probe-cost-rotate.mjs 保留 R1–R5 七条旧判据，新增 P657a–d。a 当前代正常 A、null、失败正常 B、[]、字符串、数字混排，应不抛错且 calls2/failed1/args5/result17/ms3/byTool顺序 A,B；b 同账 scope 报统计2条、另有4行解析不出；c 仅四条坏形状报成本账本4行且一行都解析不出来；d 归档代 null、当前代一条正常记录，保留该条且 scope 报另1行坏。旧实现 .analysis/p657-red.log 7过/4败 exit1；修后 node --check 过，.analysis/p657-green1.log、p657-green2.log、p657-green3.log 均 ALL PASS 11条 exit0；g3 另计时1069ms记为基线。
+- 相邻：probe-append-torn 6/6 exit0；probe-ledger-route 48条 exit0；probe-fusion 完整结束 ALL PASS exit0（.analysis/p657-append.log、p657-ledger.log、p657-fusion.log）。未跑全量，也未把直接调用 readCost 的错误当作运行中 DSH 数据库已损坏的证据。
+- 基线、文档与还原：tools/baselines.json 只改 probe-cost-rotate counts 7→11、ms104→1069、budgetMs30000不动；227支 counts合计10212（含根验证自身2039）、ms合计1202432，对外含根自证1条为10213；更新当前文档口径并保留旧历史，骨架重生，无 vendor 清单变化。还原按备份恢复 lib/macro/cost.js、tools/probe-cost-rotate.mjs、tools/baselines.json，撤回文档与骨架生成更改；未 push、未发版、未同步实装、未重启 DSH、未写正式库。
 ## 发版后维护（2026-12-20，未发版） · P656 未注入的轮次也推进重新候选窗口
 
 - 起点 clean HEAD c019e08f，版本仍 0.78.0；改前备份 D:\备份\20261220-051910-p656-idle-reinject-round\originals-head.zip（25,178,855 B），.analysis/p656-backup-path.txt 记录同路径。验收只用临时 DSH_HOME 下的合成事实与真实 pre-step 钩子，不改运行中的 DSH 或正式库。
