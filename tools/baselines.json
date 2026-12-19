@@ -221,7 +221,7 @@
     "tools/probe-assurance.mjs": 21,
     "tools/probe-experience-inbox.mjs": 30,
     "tools/probe-project-pages.mjs": 28,
-    "tools/probe-search-versions.mjs": 76,
+    "tools/probe-search-versions.mjs": 78,
     "tools/probe-search-hygiene.mjs": 7,
     "tools/probe-project-filter.mjs": 13
   },
@@ -444,7 +444,7 @@
     "tools/probe-assurance.mjs": 2818,
     "tools/probe-experience-inbox.mjs": 6337,
     "tools/probe-project-pages.mjs": 2865,
-    "tools/probe-search-versions.mjs": 5887,
+    "tools/probe-search-versions.mjs": 5229,
     "tools/probe-search-hygiene.mjs": 5226,
     "tools/probe-project-filter.mjs": 2370
   },

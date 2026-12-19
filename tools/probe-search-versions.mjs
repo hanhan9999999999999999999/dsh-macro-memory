@@ -282,6 +282,19 @@ try {
   const depBodyVersions = PP.releaseVersions({ title: '', content: '升级 Node.js 依赖：Node.js 版本 22.11.0 通过兼容性验证。' })
   const noteInRelease = PP.releaseVersions({ title: '0.76.0 发布记录', content: '0.76.0 正式发布：兼容 Node.js 版本 22.11.0，并修复旧版工具。' })
   check('P577c 标题与正文里的外部产品版本不算项目发布，真实发布记录里顺带提到的依赖版本也不混入', depTitleVersions.length === 0 && depBodyVersions.length === 0 && noteInRelease.join(',') === '0.76.0', JSON.stringify({ depTitleVersions, depBodyVersions, noteInRelease }))
+
+  const alphaOverview = (await eng.call('memory_remember', { level: 'project', subcategory: 'overview', content: 'alpha-fixture 里程碑：正式发布 9.9.0，提供稳定版核心能力，版本历史从这里开始。', keywords: ['alpha-fixture', '正式发布', '版本历史', '历代版本', '里程碑', '版本线'], importance: 4, project: 'alpha-fixture' }, as)).text.match(/id=([a-zA-Z0-9_-]+)/)?.[1]
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  const betaMixed = (await eng.call('memory_remember', { level: 'project', subcategory: 'ops', content: 'beta-fixture 正式发布 0.12.0，版本历史新增检索，历代版本更迭由此记录，最新版本。', keywords: ['beta-fixture', '正式发布', '版本历史', '历代版本', '里程碑', '版本线'], importance: 4, project: 'beta-fixture' }, as)).text.match(/id=([a-zA-Z0-9_-]+)/)?.[1]
+  if (!alphaOverview || !betaMixed) throw new Error('mixed seed fixture failed')
+  const mixedSeed = await search({ query: '版本历史', project: 'alpha-fixture, beta-fixture', k: 5 })
+  const mixedSeedIds = mixedSeed.rows.map((x) => x.id)
+  check('P578a 两个项目范围内，主检索带回的旧高版本概览与本次补入的新低版本发布记录按时间排，不让 9.9.0 压住更新发布的 0.12.0', mixedSeedIds.indexOf(betaMixed) >= 0 && mixedSeedIds.indexOf(betaMixed) < mixedSeedIds.indexOf(alphaOverview), summary(mixedSeed))
+  const deltaOverview = (await eng.call('memory_remember', { level: 'project', subcategory: 'overview', content: 'delta-fixture 里程碑：正式发布 0.5.0，交付稳定版核心能力。', keywords: ['delta-fixture', '正式发布', '版本历史', '里程碑'], importance: 4, project: 'delta-fixture' }, as)).text.match(/id=([a-zA-Z0-9_-]+)/)?.[1]
+  if (!deltaOverview) throw new Error('overview-only fixture failed')
+  const seedOnly = await search({ query: '版本历史', project: 'alpha-fixture, delta-fixture', k: 5 })
+  const seedOnlyIds = seedOnly.rows.map((x) => x.id)
+  check('P578b 主检索已有两个项目的发布概览、且没有可补的 ops 记录时，也按记录时间排新近而不是按跨项目版本号', seedOnlyIds.join(',') === [deltaOverview, alphaOverview].join(','), summary(seedOnly))
 } finally {
   await eng.close()
   rmSync(tmp, { recursive: true, force: true })

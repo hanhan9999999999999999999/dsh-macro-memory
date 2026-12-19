@@ -1,3 +1,11 @@
+## 发版后维护（2026-12-19，未发版） · P578 跨项目时间序读取最终候选的全部发布记录
+
+- 来源：继续查版本召回。P571–P572 修了“只在一处”的范围，但 P578 发现新近判断只数补入的 ops 发布记录，不看主检索已经带回的其他项目版本概览；于是多项目范围内旧高版本仍能压住新低版本，且没有可补 ops 时会直接返回旧排序。
+- 代码：`lib/macro/defs/search.js` 的 `includeVersionRecords` 先合并 `releases` 与 `scopedSeed` 成 `candidates`，再只对 `level==='project'` 且有 `releaseVersions` 的候选取 `versionOwnersKey` 求不同项目数；多于一个按 `updated_at` 降序（`orderVersionHits(...,{recency:true})`），单项目仍按语义版本。移除 `releases.length === 0 && scopedSeed === seed` 的提前返回，空发布概览也能重排；`ordered.length===0` 仍回退原结果。过滤、隐藏、状态/层/时间窗/hidden 等边界未动。
+- 红绿：`tools/probe-search-versions.mjs` 新增 P578a（多项目范围，旧 alpha 9.9.0 概览早于 beta 的 0.12.0 ops 发布，应 beta 在前）与 P578b（两个项目的发布只在 overview、无可补 ops，应较新的 delta 0.5.0 在旧 alpha 9.9.0 前）。旧代码 76 通过 / 2 失败（`.analysis/p578-red.log`）；修后 **78/78**、计时 5,229 ms（`.analysis/p578-timed.log`）。相邻 `probe-project`、`probe-fusion` 退出码 0（`.analysis/p578-project.log`、`.analysis/p578-fusion.log`）。
+- 基线与文档：`tools/baselines.json` 的 versions 76→78、耗时 5,887→5,229 ms；基线合计 9,685→9,687，含根验证自身 1 条对外 9,688。同步 README、docs GLOSSARY/ONBOARDING/README/EVAL-CLAIMS、本台账与 CHANGELOG，重生 SKELETON。版本仍 0.76.0；未发版、未重启 DSH、未全量回归。
+- 限制：新近按记忆行 `updated_at`；单项目保持语义版本最高为当前；仅识别已知登记项目名。还原：`D:\备份\20261219-143637-p578-version-recency\originals-head\files.zip` 内为改前 HEAD 原件，`worktree\` 与同目录补丁为本轮进行中快照；还原本轮两文件重跑版本专项即可。
+
 ## 发版后维护（2026-12-19，未发版） · P577 项目版本线不混入外部依赖版本
 
 - 先验伪假设：曾怀疑 `orderVersionHits` 的新近模式会压住用户请求的版本，检查 `lib/macro/defs/search.js` 的 `includeVersionRecords` 后确认该模式只在 `plan.kind` 为 `history/current` 时使用，显式版本号查询走 `release` 分支，不触发这条路径。
