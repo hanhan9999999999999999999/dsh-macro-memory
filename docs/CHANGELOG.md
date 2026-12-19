@@ -1,3 +1,10 @@
+## 发版后维护（2026-12-20，未发版） · P643 取代链的证据随版本读取
+
+- 起点 clean HEAD 7af679ca，发布版本仍 0.78.0。改生产源码前备份 D:\备份\20261220-032303-p643-chain-version-evidence\originals-head.zip（25,121,132 B，git archive HEAD），路径记在 .analysis/p643-backup-path.txt；只在临时库复现，未写正式库。
+- 缺陷与边界：lib/macro/chain.js 判断「谁接手了谁」时，只拿当前正文首行核对接手句。接手条后来改首行，旧条里保存的原标题证据会对不上，当前读和回溯读都漏掉已存在的链；历史读还拿当前状态展示旧条；合并给既有条目补上接手句后，回溯到合并前也会把后来才有的关系算进去。是谱系证据的时间归因错误，不改写关系或历史数据，不扩大为正文串库或权限泄漏。
+- 最小修法：按 asOf 用版本表取当时的正文与状态来读接手句；核对标记开头时，检查目标截至该时刻已记录的历史版本，当前读也保留后续版本没有覆盖的旧标题证据；同秒前缀消歧用同一口径，历史缺失时保守略过。保留原解析、阈值、回执格式与可见范围，不写库、不改 schema，也不追补或清洗旧记录。
+- 判据与相邻：tools/probe-chain-asof.mjs 新增 P643a–g，11→18，覆盖改标题后当前链仍在、归档后回溯显示当时状态与旧标题、合并给旧条加链后当前有而此前没有，并保留原对照。旧实现 .analysis/p643-red.log 为 15 通过 / 3 失败（b、d、g）；修后 .analysis/p643-green1.log 与 p643-green2.log 均 ALL PASS 18/18、exit0，实测 3041ms / 2794ms，基线记 2794ms。局部相邻 probe-chain-hidden 12/12、probe-supersede 48 条、probe-read-history 10/10、probe-asof-scope 与 probe-update-revision 98/98 均通过。根验证原有两条按字面匹配旧 headMatch 调用的静态断言随重构改查新入口与同一开头核对，行为判据不变；随后根验全过。未跑全量。
+- 口径与还原：tools/baselines.json 只改 probe-chain-asof counts 11→18、ms 1482→2794，budgetMs 30000 不动；223 支 counts 合计 10098、ms 合计 1159874，对外含根验证自身一条 10099。当前文档口径同步，历史读数保留；骨架重生。需还原时按备份恢复本次源码、探针、基线、文档并重生骨架；未推送、未发版、未同步实装、未重启 DSH。
 ## 发版后维护（2026-12-20，未发版） · P642 邻域错边账读侧不暴露隐藏端点
 
 - 起点 clean HEAD 7cf79ff6，发布版本仍 0.78.0。改生产源码前备份 D:\备份\20261220-031552-p642-neighbor-suspect-hidden\originals-head.zip（25,117,500 B，git archive HEAD），路径记在 .analysis/p642-backup-path.txt；只在隔离临时工作区复现，未写正式库。

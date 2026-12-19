@@ -102,6 +102,40 @@ check('N2 as_of 的邻居要按那一刻的版本：旧文在、新文不在', p
 const p97Now = await call('memory_search', { query: '回溯邻居', context: 2, k: 5 })
 check('N3 不带 as_of 时照旧带邻居（正对照）', String(p97Now?.text ?? '').includes('回溯邻居丙'))
 
+// [local-patch 2026-12-20 P643] 关系证据来自标记写入时的版本：接手条改标题不抹掉历史，后来的接手也不倒灌到过去。
+const p643 = { project: 'p643-evidence', importance: 2, keywords: ['p643', '链证据', '标题修正'] }
+const idA = idOf((await call('memory_remember', { ...p643, content: 'P643甲根方案：发版只放在周一。' }))?.text)
+await new Promise((r) => setTimeout(r, 40))
+const rB = await call('memory_remember', { ...p643, content: 'P643乙旧标题：发版改到周二。', supersedes: [idA] })
+const idB = idOf(rB?.text)
+const bBefore = String((await call('memory_read', { id: idB, neighbors: 0 }))?.text ?? '')
+check('P643a 建立关系后，读接手条列出旧条', bBefore.includes('这条接手过 1 条') && bBefore.includes(idA.slice(0, 8)), bBefore.split('\n').find((l) => l.includes('⛓')) ?? '（没有链行）')
+await new Promise((r) => setTimeout(r, 40))
+const cutP643 = Date.now()
+await new Promise((r) => setTimeout(r, 40))
+const editedB = await call('memory_update', { id: idB, content: 'P643乙新标题：最终把发版改到周三。' })
+const bAfter = String((await call('memory_read', { id: idB, neighbors: 0 }))?.text ?? '')
+check('P643b 接手条后来改了首行，已建立的关系仍在', editedB?.text?.includes('已更新') && bAfter.includes('P643乙新标题') && bAfter.includes('这条接手过 1 条') && bAfter.includes(idA.slice(0, 8)), bAfter.split('\n').find((l) => l.includes('⛓')) ?? '（没有链行）')
+await call('memory_update', { id: idA, status: 'archived' })
+const bPast = String((await call('memory_read', { id: idB, neighbors: 0, as_of: new Date(cutP643).toISOString() }))?.text ?? '')
+const bPastChain = bPast.split('\n').find((l) => l.includes('⛓')) ?? ''
+check('P643c 回溯读到改标题之前的正文', bPast.includes('P643乙旧标题') && !bPast.includes('P643乙新标题'), bPast.split('\n').find((l) => l.includes('P643乙')) ?? '')
+check('P643d 回溯时列出当时已接手的关系，状态也取当时而非后来的 archived', bPastChain.includes('这条接手过 1 条') && bPastChain.includes(idA.slice(0, 8)) && !bPastChain.includes('archived'), bPastChain || '（没有链行）')
+
+const idC = idOf((await call('memory_remember', { ...p643, content: 'P643丙旧方案：缓存每天午夜清空。' }))?.text)
+await new Promise((r) => setTimeout(r, 40))
+const dContent = 'P643丁原方案：缓存只保留七天，过期再清理。'
+const idD = idOf((await call('memory_remember', { ...p643, content: dContent }))?.text)
+await new Promise((r) => setTimeout(r, 40))
+const cutD = Date.now()
+await new Promise((r) => setTimeout(r, 40))
+const mergedD = await call('memory_remember', { ...p643, content: dContent, overwrite: true, supersedes: [idC] })
+check('P643e 夹具：合并写入复用此前已存在的丁条', idOf(mergedD?.text) === idD && mergedD?.text?.includes(idC.slice(0, 8)), String(mergedD?.text ?? '').slice(0, 180))
+const dNow = String((await call('memory_read', { id: idD, neighbors: 0 }))?.text ?? '')
+check('P643f 正对照：现在读丁条，确实已经接手丙条', dNow.includes('这条接手过 1 条') && dNow.includes(idC.slice(0, 8)), dNow.split('\n').find((l) => l.includes('⛓')) ?? '（没有链行）')
+const dPast = String((await call('memory_read', { id: idD, neighbors: 0, as_of: new Date(cutD).toISOString() }))?.text ?? '')
+check('P643g 回溯到丁条接手丙条之前：旧正文照读，不出现后来的接手关系', dPast.includes('P643丁原方案') && !dPast.includes('⛓') && !dPast.includes('这条接手过'), dPast.split('\n').filter((l) => l.includes('⛓') || l.includes('P643丁')).join(' | ').slice(0, 260))
+
 engine.close()
 console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURE(S)`)
 process.exit(failures === 0 ? 0 : 1)

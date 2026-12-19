@@ -12266,11 +12266,13 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     C2.headMatch('链诚实探针乙：0.2.139 交付态，链要', '链诚实探针乙：0.2.139 交付态，链要说出接…') === true &&
       C2.headMatch('一条完全不同的开头', '链诚实探针乙') === false &&
       C2.headMatch('', '任意') === false &&
-      chainSrc2.includes('headMatch(headOf(one.row.content), mark.head)'),
+      chainSrc2.includes('historyHeadMatches(db, one.row, mark.head, cut)') &&
+      chainSrc2.includes('headMatch(headOf(ver.content), markHead)'),
   )
   check(
     'FE 消歧: 反方向也按开头核对（否则会把「记着我兄弟」当成「记着我」）',
-    chainSrc2.includes('headMatch(myHead, mark2.head)'),
+    chainSrc2.includes('historyHeadMatches(db, self, mark2.head, cut)') &&
+      chainSrc2.includes('historyHeadMatches(db, one.row, mark.head, cut)'),
   )
   check(
     'FE 源码: 缺席有专门一句话（不许拿「已被人接手」冒充）',
