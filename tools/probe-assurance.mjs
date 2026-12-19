@@ -178,6 +178,51 @@ const cf = q('SELECT id, corrected FROM lesson WHERE content = ?', FIX_LESSON)[0
 const cfEv = cf ? evidence(cf.id) : null
 check('E20 用户纠正过的新教训可自动记已核验并保留纠正标记和依据', correctedRemember.includes('已核验') && correctedRemember.includes('用户纠正') && cf?.corrected === 1 && cfEv?.grade === 'verified' && cfEv?.ref.includes('corrected=true') && cfEv?.hash === hashOf(FIX_LESSON), JSON.stringify({ receipt: correctedRemember.slice(-170), row: cf, ev: cfEv }))
 
+// P587：自动巩固和自动取代替人合法改写时，证据旁表也必须跟上正文；新生成的摘要不能缺证。
+const CKW = ['p587calibration', 'p587coolant', 'p587torque']
+const CP = 'p587-consolidate'
+const c1Text = 'P587 巩固甲：冷却泵低速档扭矩取三次读数中位数。'
+const c2Text = 'P587 巩固乙：冷却泵高速档先预热两分钟。'
+const c3Text = 'P587 巩固丙：冷却泵传感器漂移超过阈值即暂停。'
+await run('memory_remember', { content: c1Text, level: 'fact', project: CP, keywords: CKW, importance: 2, evidence_level: 'verified', evidence_ref: 'P587 台架复测 A-17' })
+await run('memory_remember', { content: c2Text, level: 'fact', project: CP, keywords: CKW, importance: 2 })
+await run('memory_remember', { content: c3Text, level: 'fact', project: CP, keywords: CKW, importance: 2 })
+const c4Text = 'P587 巩固丁：冷却泵温度梯度用双探头测量。'
+const c4Receipt = await run('memory_remember', { content: c4Text, level: 'fact', project: CP, keywords: CKW, importance: 2 })
+const cRows = q("SELECT id, content FROM fact WHERE project = ? AND content LIKE 'P587 巩固%' ORDER BY created_at, id", CP)
+const c1Row = cRows.find((r) => r.content.startsWith(c1Text))
+const c1Ev = c1Row ? evidence(c1Row.id) : null
+const c1Log = c1Row ? logOf(c1Row.id).at(-1) : null
+const c1Read = c1Row ? await run('memory_read', { id: c1Row.id, neighbors: 0 }) : ''
+check('P587a 自动巩固不改写原核验：旧已核验事实随合法追加降为自报、重绑当前指纹并留日志', c4Receipt.includes('已自动落一条巩固摘要') && c4Receipt.includes('没有自动沿用') && c4Receipt.includes('原证据等级「已核验」') && c4Receipt.includes('现在记为「agent自报」') && c1Row?.content !== c1Text && c1Ev?.grade === 'reported' && c1Ev?.ref === '' && c1Ev?.hash === hashOf(c1Row.content) && c1Log?.from_grade === 'verified' && c1Log?.to_grade === 'reported' && c1Log?.reason === 'content_changed', JSON.stringify({ fired: c4Receipt.includes('已自动落一条巩固摘要'), ev: c1Ev, hash: c1Row ? hashOf(c1Row.content) : '', log: c1Log }))
+check('P587b 巩固后的旧条按当前正文显示自报等级，读回不再报成旁路过期', c1Read.includes('证据等级：agent自报') && c1Read.includes(hashOf(c1Row.content)) && !c1Read.includes('证据记录已过期') && !c1Read.includes('证据等级：已核验'), c1Read.slice(-230))
+const cTouched = cRows.filter((r) => r.content.includes('（已巩固进：'))
+check('P587c 自动巩固追加过的三条旧记录证据指纹全部跟随实际正文', cTouched.length === 3 && cTouched.every((r) => evidence(r.id)?.hash === hashOf(r.content)), JSON.stringify(cTouched.map((r) => ({ id: r.id.slice(0, 8), grade: evidence(r.id)?.grade, ok: evidence(r.id)?.hash === hashOf(r.content) }))))
+const cTopic = q('SELECT id, content FROM topic WHERE project = ? ORDER BY updated_at DESC, id DESC', CP).find((r) => r.content.includes('P587 巩固（') || r.content.includes(`巩固（${CP}）`))
+const cTopicEv = cTopic ? evidence(cTopic.id) : null
+const cTopicRead = cTopic ? await run('memory_read', { id: cTopic.id, neighbors: 0 }) : ''
+check('P587d 自动生成的巩固摘要登记为自报而不是无证据记录或继承已核验', cTopicEv?.grade === 'reported' && cTopicEv?.ref === '' && cTopicEv?.hash === hashOf(cTopic.content) && cTopicRead.includes('证据等级：agent自报') && cTopicRead.includes(hashOf(cTopic.content)) && logOf(cTopic.id)[0]?.reason === 'consolidate', JSON.stringify({ topic: cTopic?.id?.slice(0, 8), ev: cTopicEv, logs: cTopic ? logOf(cTopic.id) : [] }))
+
+const oldFactText = 'P587 取代甲：冷却水流量上限为八升每分钟。'
+await run('memory_remember', { content: oldFactText, level: 'fact', project: 'p587-supersede', keywords: ['p587flow', 'p587limit', 'p587valve'], importance: 2, evidence_level: 'verified', evidence_ref: 'P587 原始计量单 F-3' })
+const oldFact = q('SELECT id, content FROM fact WHERE content = ?', oldFactText)[0]
+const revisedFactText = 'P587 取代甲：冷却水流量上限修订为十升每分钟。'
+const supFactReceipt = oldFact ? await run('memory_remember', { content: revisedFactText, level: 'fact', project: 'p587-supersede', keywords: ['p587flow', 'p587limit', 'p587valve'], importance: 2, supersedes: [oldFact.id] }) : ''
+const oldFactNow = oldFact ? q('SELECT id, content, status FROM fact WHERE id = ?', oldFact.id)[0] : null
+const oldFactEv = oldFact ? evidence(oldFact.id) : null
+const oldFactRead = oldFact ? await run('memory_read', { id: oldFact.id, neighbors: 0 }) : ''
+check('P587e 自动取代给旧已核验事实追加退位句时同步降为自报、重绑当前正文并留原因', supFactReceipt.includes('已标 stale') && supFactReceipt.includes('没有自动沿用') && supFactReceipt.includes('原证据等级「已核验」') && supFactReceipt.includes('现在记为「agent自报」') && oldFactNow?.status === 'stale' && oldFactNow.content.includes('（已被取代：') && oldFactEv?.grade === 'reported' && oldFactEv?.ref === '' && oldFactEv?.hash === hashOf(oldFactNow.content) && logOf(oldFact.id).at(-1)?.reason === 'content_changed' && oldFactRead.includes('证据等级：agent自报') && !oldFactRead.includes('证据记录已过期') && !oldFactRead.includes('证据等级：已核验'), JSON.stringify({ receipt: supFactReceipt.slice(-240), ev: oldFactEv, actual: oldFactNow ? hashOf(oldFactNow.content) : '' }))
+
+const oldLessonText = 'P587 取代乙：任何回滚都先核对原始日志再重跑专项。'
+await run('memory_remember', { content: oldLessonText, level: 'lesson', project: 'p587-supersede-lesson', keywords: ['p587rollback', 'p587journal', 'p587recheck'], importance: 2, evidence_level: 'verified', evidence_ref: 'P587 复盘签字 L-8' })
+const oldLesson = q('SELECT id, content FROM lesson WHERE content = ?', oldLessonText)[0]
+const revisedLessonText = 'P587 取代乙：回滚前先保存原始日志，修正后重跑专项并核对读数。'
+const supLessonReceipt = oldLesson ? await run('memory_remember', { content: revisedLessonText, level: 'lesson', project: 'p587-supersede-lesson', keywords: ['p587rollback', 'p587journal', 'p587recheck'], importance: 2, supersedes: [oldLesson.id] }) : ''
+const oldLessonNow = oldLesson ? q('SELECT id, content, status FROM lesson WHERE id = ?', oldLesson.id)[0] : null
+const oldLessonEv = oldLesson ? evidence(oldLesson.id) : null
+const oldLessonRead = oldLesson ? await run('memory_read', { id: oldLesson.id, neighbors: 0 }) : ''
+check('P587f 教训被自动取代后按层退回待证候选，依据清空且读回不报旁路过期', supLessonReceipt.includes('已标 stale') && supLessonReceipt.includes('没有自动沿用') && supLessonReceipt.includes('原证据等级「已核验」') && supLessonReceipt.includes('现在记为「待证候选」') && oldLessonNow?.status === 'stale' && oldLessonNow.content.includes('（已被取代：') && oldLessonEv?.grade === 'candidate' && oldLessonEv?.ref === '' && oldLessonEv?.hash === hashOf(oldLessonNow.content) && logOf(oldLesson.id).at(-1)?.reason === 'content_changed' && oldLessonRead.includes('证据等级：待证候选') && !oldLessonRead.includes('证据记录已过期') && !oldLessonRead.includes('证据等级：已核验'), JSON.stringify({ receipt: supLessonReceipt.slice(-240), ev: oldLessonEv, actual: oldLessonNow ? hashOf(oldLessonNow.content) : '' }))
+
 const oldDb = new DatabaseSync(dbFile)
 try { oldDb.exec('DROP TABLE memory_evidence_log; DROP TABLE memory_evidence;') } finally { oldDb.close() }
 const oldRead = await run('memory_read', { id: f1.id, neighbors: 0 })

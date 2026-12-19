@@ -1,3 +1,12 @@
+## 发版后维护（2026-12-19，未发版） · P587 自动巩固与取代同步证据
+
+- 起点 `dd3c0505`（P586 已本地提交）；HEAD 原件与改动副本归档 `D:\备份\20261219-152843-p587-auto-evidence\`。版本仍 0.76.0，未 push、发版、同步实装、写正式记忆库。
+- 病与实据：真实隔离引擎写三条同主题事实后自动巩固，旧条回执称已追加巩固句，但旧 evidence 的 hash 仍是改前正文，`memory_read` 报“证据记录已过期”；已核验事实与教训的指纹均如此。自动生成的摘要可被 `memory_read` 读到、能登记归属，却没有 evidence 与日志。原因是 `consolidateAfterWrite` / `markSuperseded` 经 `flow.tryCall('memory_update',…)` 的内部受信改写直接落库，绕过宏层 `saveEvidence`；`saveAnchor` 只保存撤销旧正文，不更新证据。P587a–f 在 `tools/probe-assurance.mjs` 隔离库落地，旧实现红测 `.analysis/p587-red.log` **21 passed / 6 failed**。
+- 改 `lib/macro/defs/remember.js`：新增 `syncAutoEvidence({exec,meowDir,id,content,level,reason})`，仅在某次写入被确认成功后，以 `currentRow` 回读实际 `id/content/level` 再 `saveEvidence`；登记失败返回 `evidenceSavedNote`，只有 `saved.changed && saved.demoted` 且旧等级为 verified/disputed 才在回执附降级提示，普通 reported 或候选改写不刷屏。自动摘要归属成功后登记 topic/reported，归属失败与已归档摘要不强留证据；旧条在 `patched.value?.ok===true` 且 saveAnchor 成功后同步 consolidate/supersede 证据并附警告。手动 supersedes 复用 markSuperseded，同样覆盖；手动 update 原有路径不改。无 schema、工具面、依赖、客户端、网络或正式库改动。
+- 判据：首轮新码仅 P587b 红，原因是测试把回执里的降级句误要求到 read 正文；修正为读回必须显示当前指纹与 agent 自报、不报已核验或旁路过期，警告由写入回执断言。最终 `.analysis/p587-green.log` **27/27 ALL PASS，3572 ms**；P587a 日志为 verified→reported/content_changed，e 为旧 fact verified→reported，f 为旧 lesson verified→candidate，d 为自动摘要 reported/ref 空/reason consolidate。相邻 `.analysis/p587-probe-*.log` 八支全部退出 0，分别覆盖证据、巩固、巩固范围、取代、更新守卫、私有更新、锚点、修订提醒。
+- 读数：`tools/baselines.json` assurance counts21→27、ms2818→3572；基线总计数9732→**9738**、总ms1080694→1081448；含根验证自身1条对外 **9739**。README、docs README/GLOSSARY/ONBOARDING/EVAL-CLAIMS、CHANGELOG、本台账、FIX 报告、check-all 说明与骨架同步；根验证核对文档与实测相等。仍只本地提交。
+- 边界与还原：不补写历史自动摘要的证据，不改写已有证据；读回只认当前指纹，不把无证据或旧核验冒充已核验。恢复 `remember.js`、`probe-assurance.mjs`、基线与文档即可回退，无 DB 迁移。
+
 ## 发版后维护（2026-12-19，未发版） · P586 项目画像与版本检索共用发布归属证据
 
 - 起点 `dd3c0505`（P585 已本地提交）；备份 `D:\备份\20261219-151500-p586-profile-version-context\originals-head\files.zip`。版本仍 0.76.0，未 push、未发版、未同步实装、未写正式记忆库。
