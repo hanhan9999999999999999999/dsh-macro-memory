@@ -1,3 +1,11 @@
+## 发版后维护（2026-12-20，未发版） · P646 注入增益账先按可见范围过滤再取窗口（内部台账）
+
+- 起点 clean HEAD ca1f20b7，发布版本仍 0.78.0。改生产源码前备份 D:\备份\20261220-034523-p646-leverage-hidden-window\originals-head.zip（25,132,905 B，git archive HEAD），路径记在 .analysis/p646-backup-path.txt；只在隔离临时目录用合成日志复现，未读改正式库。
+- 缺陷与边界：lib/macro/leverage.js 原先先从整份日志取最近窗口、算好全部轮数与老格式/缺基线条数，再只遮掉私有 pickedRows。于是只有隐藏条时，回执仍直接报出私有轮数与条次；混合账把私有的老格式条次和缺基线条次算进说明；后来的私有注入还会占满窗口，把较早的可见增益整段挤掉。属于按调用方隐藏范围收口前的聚合统计与配额偏差，不是正文或标题泄漏；不改日志、库、读计数或引擎。
+- 最小修法：leverageRows 接收 hidden，启用非空隐藏范围时逐轮先剔除匹配的隐藏条次，只保留仍有可见按条记录的轮，再算行、老格式和缺基线条数并截末窗；隐藏的 rc0=-1 与老格式记录同样不进可见轮数。readLeveragePanel 传递 hidden，去掉先出全量统计再计 hiddenEntries 的旧路。收窄视角无可见记录时只说明可见范围里没有可核对记录、省略不等于没发生，不报告隐藏记录规模；有记录时照常计算可见增益，确有隐藏条剔除才补充已略去且不计入的说明。未传 hidden 或空 Set 保持旧全量账与对照，8 位短隐藏 id 也生效，不改阈值、分组归因、schema 或写入。
+- 判据与相邻：tools/probe-leverage.mjs 新增 P646a–f，29→35，覆盖纯隐藏不泄轮数/条次/字数/id、混合只算三个可见轮并保留正确增益、窗口不被私有轮挤占、无隐藏与空集正对照旧口径、短隐藏 id、纯隐藏老格式或缺基线不借诊断泄露存在与规模。旧实现 .analysis/p646-red.log 为 30 通过 / 5 失败（a/b/c/e/f），d 正对照通过；修后 .analysis/p646-green3.log 与 p646-green4.log 均 ALL PASS 35/35、exit0，实测 2006ms / 2032ms，基线记 2032ms。局部相邻最终通过：probe-inject-hidden 15/15、probe-injectlog 86/86、probe-inject 17/17、probe-spend 35/35、probe-inject-budget 63/63；未跑全量。
+- 口径与还原：tools/baselines.json 只改 probe-leverage counts 29→35、ms 1630→2032，budgetMs 30000 不动；223 支 counts 合计 10114、ms 合计 1161788，对外含根验证自身一条为 10115。当前文档口径同步，历史读数保留；骨架重生。需还原时按备份恢复本次源码、探针、基线、文档并重生骨架；未推送、未发版、未同步实装、未重启 DSH，不写正式库。
+
 ## 发版后维护（2026-12-20，未发版） · P645 梦境面板按可见范围报覆盖与实时进度（内部台账）
 
 - 起点 clean HEAD c929e276，发布版本仍 0.78.0。改生产源码前备份 D:\备份\20261220-033654-p645-dream-span-hidden\originals-head.zip（25,128,377 B，git archive HEAD），路径记在 .analysis/p645-backup-path.txt；只在隔离临时目录复现，未写正式库。

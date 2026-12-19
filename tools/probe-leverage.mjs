@@ -199,6 +199,56 @@ const wsMain = makeWs('main', lines)
   ok('P644e 窗口取末两轮基线 1、2，终值 3：窗口内只算 1+1=2 次', bodyE.includes('最近 2 轮里 2 条次共 200 字，之后真被读到 2 次') && bodyE.includes('2 条次里 2 条次之后被读过（100%）') && bodyE.includes('p644ffff 2 次注入 / 200 字 → 2 次读'), bodyE)
 }
 
+// ── P646：隐藏条先出账，再取窗口；私有的轮次、条次、字数不能挤掉可见增益 ──
+{
+  const h1 = 'p646hid1-' + '1'.repeat(32)
+  const h2 = 'p646hid2-' + '2'.repeat(32)
+  const h3 = 'p646hid3-' + '3'.repeat(32)
+  const H = new Set([h1, h2, h3])
+  const onlyHidden = makeWs('p646-hidden-only', [hitLine(0, 'p646hid1:100:full:0:fact'), hitLine(1, 'p646hid1:100:full:0:fact')])
+  const bodyA = LV.readLeveragePanel({ workspace: onlyHidden, dir, config: {}, hidden: H, counts: new Map([['p646hid1', 2]]) }).body
+  ok('P646a 只有隐藏条：不报私有轮数/条次/字数或 id，只说明可见范围里没有可核对记录',
+    /可见范围/.test(bodyA) && /省略不等于没发生/.test(bodyA) && !/2 轮|2 条次|100 字|真被读到|p646hid1/.test(bodyA), bodyA)
+
+  const mixed = makeWs('p646-mixed', [
+    hitLine(0, 'p646hid1:100:full:0:fact'),
+    hitLine(1, 'p646vis1:200:full:0:fact'),
+    hitLine(2, 'p646hid2:77:full'),
+    hitLine(3, 'p646hid3:99:full:-1'),
+    hitLine(4, 'p646vis2:66:full'),
+    hitLine(5, 'p646vis3:55:full:-1'),
+  ])
+  const countsB = new Map([['p646vis1', 1]])
+  const scopedB = LV.readLeveragePanel({ workspace: mixed, dir, config: {}, hidden: H, counts: countsB })
+  ok('P646b 混合日志只算 3 个可见轮；可见条的已读、老格式 1 条、缺基线 1 条，均不含私有条',
+    scopedB.body.includes('最近 3 轮里 1 条次共 200 字，之后真被读到 1 次') &&
+      scopedB.body.includes('另有 1 条次是老格式（没有 rc0 基线，1 轮）') &&
+      scopedB.body.includes('另有 1 条次注入时读不到库（rc0=-1）') &&
+      !/6 轮|2 条次是老格式|2 条次注入时读不到库|p646hid|p646vis2|p646vis3/.test(scopedB.body) && /仅可见/.test(scopedB.scope),
+    scopedB.body + '\n' + scopedB.scope)
+
+  const crowded = makeWs('p646-crowded', [
+    hitLine(0, 'p646vis1:100:full:0:fact'),
+    hitLine(1, 'p646hid1:100:full:0:fact'),
+    hitLine(2, 'p646hid1:100:full:0:fact'),
+  ])
+  const bodyC = LV.readLeveragePanel({ workspace: crowded, dir, config: { injectLeverageWindow: 2 }, hidden: H, counts: countsB }).body
+  ok('P646c 窗口只数可见轮：后来的两条私有记录不把较早的可见增益挤出末 2 轮',
+    bodyC.includes('最近 1 轮里 1 条次共 100 字，之后真被读到 1 次') && !/2 轮|2 条次|p646hid/.test(bodyC), bodyC)
+
+  const plain = LV.readLeveragePanel({ workspace: mixed, dir, config: {}, hidden: null, counts: countsB }).body
+  const empty = LV.readLeveragePanel({ workspace: mixed, dir, config: {}, hidden: new Set(), counts: countsB }).body
+  ok('P646d 正对照：没有隐藏范围与空隐藏集仍按全量旧口径，6 轮、2 条老格式、2 条缺基线',
+    plain === empty && plain.includes('最近 6 轮里 1 条次共 200 字') && plain.includes('另有 2 条次是老格式（没有 rc0 基线，2 轮）') && plain.includes('另有 2 条次注入时读不到库（rc0=-1）'), plain)
+
+  const bodyE = LV.readLeveragePanel({ workspace: onlyHidden, dir, config: {}, hidden: new Set(['p646hid1']), counts: new Map([['p646hid1', 2]]) }).body
+  ok('P646e 隐藏账只给短 id 也先过滤，不泄漏私有轮数或字数', /可见范围/.test(bodyE) && !/2 轮|2 条次|100 字|真被读到|p646hid1/.test(bodyE), bodyE)
+
+  const legacyHidden = makeWs('p646-hidden-legacy', [hitLine(0, 'p646hid2:77:full'), hitLine(1, 'p646hid3:99:full:-1')])
+  const bodyF = LV.readLeveragePanel({ workspace: legacyHidden, dir, config: {}, hidden: H, counts: countsB }).body
+  ok('P646f 只有隐藏的老格式或缺基线记录时，不借旧格式诊断泄露其存在、轮数或读数', /可见范围/.test(bodyF) && !/三段式|rc0 = -1|2 轮|1 轮|77|99|p646hid/.test(bodyF), bodyF)
+}
+
 console.log('')
 console.log(`ALL PASS：${pass}/${pass + fail}`)
 if (fail > 0) {
