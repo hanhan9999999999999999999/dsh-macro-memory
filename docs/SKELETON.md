@@ -29,7 +29,7 @@
 | `lib/ui` | 2 | 32.3 KB |
 | `vendor/cosmokit` | 1 | 16.8 KB |
 | `vendor/dsh-memory-nebula` | 48 | 1329.6 KB |
-| `vendor/meow-memory` | 2 | 1246.0 KB |
+| `vendor/meow-memory` | 2 | 1246.2 KB |
 | `vendor/schemastery` | 2 | 45.9 KB |
 
 ## 3. 模块清单（lib/**，导出名:行号）

@@ -228,6 +228,43 @@ ok(naOver?.ok === true && naOver?.na === void 0 && naOver?.partial === false, 'B
     const trailingRetireReceipt = await run('memory_update', trailingRetire)
     const f = Meow.scanTurn(transcript([trailing.step, ['f2', 'memory_update', activeEdit.args, activeEdit.receipt], ['f3', 'memory_update', trailingRetire, trailingRetireReceipt]]), db)
     ok(finalStatus(trailing.id) === 'archived' && f.memoryLessonWritesOk === 0, 'P621f 先写 active 再在轮末归档，最终无活教训不通过', JSON.stringify({ status: finalStatus(trailing.id), lessons: f.memoryLessonWritesOk }))
+
+    // [P622] PTC 的 tool/ptc-dispatch 是自带 isError/content 的结算事件，和 tool/result 同一口径，不能一出现就当成成功。
+    const ptc = (name, text, isError = false) => ({ type: 'tool/ptc-dispatch', data: { rootCallId: 'run622', parentCallId: 'run622', subCallId: 'run622:ptc:1', name, arguments: {}, isError, content: [{ type: 'text', text: String(text) }] } })
+    const ptcStarted = { type: 'turn/start', data: {} }
+    const tcFail = Meow.scanTurn([ptcStarted, ptc('memory_remember', 'Error: database is locked', true)])
+    ok(tcFail.memoryWrites === 1 && tcFail.memoryWriteFails === 1 && tcFail.memoryWritesOk === 0 && tcFail.memoryErrors === 1 && tcFail.toolErrors === 1, 'P622a PTC 内失败的记忆写入不算成功', JSON.stringify({ writes: tcFail.memoryWrites, failed: tcFail.memoryWriteFails, ok: tcFail.memoryWritesOk, memoryErrors: tcFail.memoryErrors, toolErrors: tcFail.toolErrors }))
+
+    writeReflectPending(ws, dir, { kinds: ['memory-error'], worstTool: 'memory_remember', requireLesson: true }, 'sess-A', 30)
+    const tcBadSettle = settleReflect(ws, dir, { session: 'sess-A', turn: 31, writes: tcFail.memoryWrites, writesOk: tcFail.memoryWritesOk, writesFailed: tcFail.memoryWriteFails, lessonWritesOk: tcFail.memoryLessonWritesOk })
+    ok(tcBadSettle?.ok === false && tcBadSettle?.why === 'writes-failed' && tcBadSettle?.writesOk === 0 && tcBadSettle?.writesFailed === 1, 'P622b PTC 写入全失败时反思结账不冒充一成一败', JSON.stringify(tcBadSettle))
+
+    const tcLesson = await newLesson('p622-live', 'tc1', 'PTC 内的记忆写入要先读取真实结算内容，再核对最终有效的教训；不能只凭派发事件出现就记成功。')
+    const tcGood = Meow.scanTurn([ptcStarted, ptc('memory_remember', tcLesson.receipt.text)], db)
+    ok(tcGood.memoryWrites === 1 && tcGood.memoryWritesOk === 1 && tcGood.memoryLessonWritesOk === 1 && tcGood.toolErrors === 0 && finalStatus(tcLesson.id) === 'active', 'P622c PTC 内新建并存活于库中的 lesson 才计有效沉淀', JSON.stringify({ writes: tcGood.memoryWrites, ok: tcGood.memoryWritesOk, lessons: tcGood.memoryLessonWritesOk, errors: tcGood.toolErrors, status: finalStatus(tcLesson.id) }))
+
+    writeReflectPending(ws, dir, { kinds: ['cmd-stuck'], worstTool: 'pwsh', requireLesson: true }, 'sess-A', 32)
+    const tcGoodSettle = settleReflect(ws, dir, { session: 'sess-A', turn: 33, writes: tcGood.memoryWrites, writesOk: tcGood.memoryWritesOk, writesFailed: tcGood.memoryWriteFails, lessonWritesOk: tcGood.memoryLessonWritesOk })
+    ok(tcGoodSettle?.ok === true && tcGoodSettle?.lessonWritesOk === 1 && tcGoodSettle?.partial === false, 'P622d PTC 内真实写好 lesson 后反思才验收通过', JSON.stringify(tcGoodSettle))
+
+    const tcMetaArgs = { id: tcLesson.id, importance: 4 }
+    const tcMetaReceipt = await run('memory_update', tcMetaArgs)
+    const tcMeta = Meow.scanTurn([ptcStarted, ptc('memory_update', tcMetaReceipt.text)], db)
+    ok(tcMeta.memoryWritesOk === 1 && tcMeta.memoryLessonWritesOk === 0, 'P622e PTC 内只改 lesson 重要度不算补写教训正文', JSON.stringify({ ok: tcMeta.memoryWritesOk, lessons: tcMeta.memoryLessonWritesOk }))
+
+    const tcRetired = await newLesson('p622-retired', 'tc2', '发布后核对两个 npm 包的 dist-tags，再整理市场索引和发行说明；遇到异步发布时先查日志和线上标签。')
+    const tcRetireEdit = await revise(tcRetired.id, tcRetired.args.content + ' 重发前先确认服务端版本状态。', 'stale')
+    const tcRetire = Meow.scanTurn([ptcStarted, ptc('memory_update', tcRetireEdit.receipt.text)], db)
+    ok(finalStatus(tcRetired.id) === 'stale' && tcRetire.memoryWritesOk === 1 && tcRetire.memoryLessonWritesOk === 0, 'P622f PTC 回执称改了 lesson 正文但轮末已下线，不算有效教训', JSON.stringify({ status: finalStatus(tcRetired.id), lessons: tcRetire.memoryLessonWritesOk }))
+
+    const tcShellOk = Meow.scanTurn([ptcStarted, ptc('pwsh', 'done\n[exit code: 0]')])
+    ok(tcShellOk.exitOk === 1 && tcShellOk.exitFails === 0 && tcShellOk.memoryNonMemoryOk === 1 && tcShellOk.toolErrors === 0, 'P622g PTC 内成功的命令计成功动作', JSON.stringify({ exitOk: tcShellOk.exitOk, exitFails: tcShellOk.exitFails, actions: tcShellOk.memoryNonMemoryOk }))
+    const tcShellBad = Meow.scanTurn([ptcStarted, ptc('pwsh', 'failed\n[exit code: 1]')])
+    ok(tcShellBad.exitOk === 0 && tcShellBad.exitFails === 1 && tcShellBad.memoryNonMemoryOk === 0 && tcShellBad.toolErrors === 0, 'P622h PTC 内非零退出不算成功动作', JSON.stringify({ exitOk: tcShellBad.exitOk, exitFails: tcShellBad.exitFails, actions: tcShellBad.memoryNonMemoryOk }))
+    const tcToolBad = Meow.scanTurn([ptcStarted, ptc('read', 'ENOENT', true)])
+    ok(tcToolBad.exitOk === 0 && tcToolBad.memoryNonMemoryOk === 0 && tcToolBad.toolErrors === 1, 'P622i PTC 内失败的普通工具不冒充成功', JSON.stringify({ okTools: tcToolBad.memoryNonMemoryOk, errors: tcToolBad.toolErrors }))
+    const tcFlow = Meow.scanTurn([ptcStarted, ptc('edit', 'updated'), ptc('pwsh', 'first\n[exit code: 0]'), ptc('pwsh', 'second\n[exit code: 0]')])
+    ok(tcFlow.exitOk === 2 && tcFlow.memoryNonMemoryOk === 3 && Meow.successRunbookNeeded(tcFlow) === true, 'P622j PTC 内多步改动与两次成功复核触发成功流程沉淀', JSON.stringify({ exitOk: tcFlow.exitOk, actions: tcFlow.memoryNonMemoryOk, needed: Meow.successRunbookNeeded(tcFlow) }))
   } finally {
     await eng.close()
   }

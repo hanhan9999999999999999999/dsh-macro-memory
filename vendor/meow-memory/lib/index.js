@@ -15903,23 +15903,23 @@ function scanTurn(events, lessonDb) {
           replyTexts.push(block.text);
         }
       }
-    } else if (e?.type === "tool/ptc-dispatch") {
-      const name2 = e.data?.name;
-      if (typeof name2 === "string") {
-        sawToolCall = true;
-        lastToolName = name2;
-        if (!name2.startsWith("memory_")) sawNonMemory = true;
-        if (name2 === "memory_remember" || name2 === "memory_update") memoryWrites++;
-      }
     } else if (e?.type === "tool/call") {
       const callId2 = e.data?.callId;
       const name3 = e.data?.name;
       if (typeof callId2 === "string" && typeof name3 === "string") callNames.set(callId2, name3);
-    } else if (e?.type === "tool/result") {
-      const res = e.data?.message;
-      const called = callNames.get(res?.toolCallId);
+    } else if (e?.type === "tool/result" || e?.type === "tool/ptc-dispatch") {
+      // [local-patch 2026-12-19 P622] PTC 子调用在这里结算：必须按自身 isError/content 计成败，不能因出现派发就记成功。
+      const ptc = e.type === "tool/ptc-dispatch";
+      const res = ptc ? e.data : e.data?.message;
+      const called = ptc ? res?.name : callNames.get(res?.toolCallId);
       const name4 = typeof called === "string" ? called : typeof e.data?.name === "string" ? e.data.name : void 0;
       const body = (res?.content ?? []).map((b) => typeof b?.text === "string" ? b.text : "").join("").trimEnd();
+      if (ptc && typeof name4 === "string") {
+        sawToolCall = true;
+        lastToolName = name4;
+        if (!name4.startsWith("memory_")) sawNonMemory = true;
+        if (name4 === "memory_remember" || name4 === "memory_update") memoryWrites++;
+      }
       const exit = SHELL_TOOL_NAMES.has(name4) ? /\[exit code: (\d+)\]$/.exec(body) : null;
       if (SHELL_TOOL_NAMES.has(name4)) {
         if (exit !== null && Number(exit[1]) !== 0) {

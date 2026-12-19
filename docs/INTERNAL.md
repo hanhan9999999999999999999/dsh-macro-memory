@@ -1,3 +1,11 @@
+## 发版后维护（2026-12-19，未发版） · P622 PTC 子调用按真实结算结果计反思
+
+- 缺陷与根因：vendor/meow-memory/lib/index.js 的 scanTurn 对 tool/ptc-dispatch 单独乐观计数，只要 name 是 memory_remember/update 就加 memoryWrites；它不读 isError/content。PTC 的实际结算事件自带这两项成败与正文，旧路径却只认原生 tool/result，因此失败写入被当成功，成功写入、工具错误、shell 退出码和成功动作/有效 lesson 都无法被真实反思验收识别。P621 的终态核验只覆盖已被正确计数的回执，P616/P620 的失败/成功门槛也拿不到 PTC 的真实结果。
+- 最小修法：仅改 vendor 的 scanTurn。把 tool/ptc-dispatch 与 tool/result 汇入同一个结果分支，PTC 从事件自身 data 取 name、isError、content，清空原始 tool/result 标志不重复计数。沿用现有错误、退出码、成功动作、正文写入与真实数据库 active 核验。公开工具、schema、提示词、原生路径、版本与客户端不变。
+- 定向红绿：tools/probe-reflect-settle.mjs 38→48 条，真实 eng/db，用引擎的真实写回执装进 PTC 结算信封。旧实现 .analysis/p622-red.log 为 40 PASS / 8 FAIL：失败写入误成功、结算 why 应为 writes-failed、有效新 lesson 的写入状态/计数未确认、有效沉淀被误拒、成功 shell、失败 shell、工具错误、成功流程门槛。修复后 .analysis/p622-green.log 48/48、shell 计时 5423ms；只改事实/重要性、同轮 stale 的原边界仍绿。
+- 相邻验证：probe-cmd-stuck 10/10、probe-reflect-message PASS、probe-memory-resume 67/67、probe-fusion 全部通过，均 exit 0，各日志见 .analysis/p622-*.log。并发时段相邻耗时只作本轮观测，不覆盖基线。
+- 读数与边界：tools/baselines.json 仅 probe-reflect-settle counts 38→48、ms 1339→5423。全库仍 223 支，合计 counts 10,000、ms 1,137,352，对外含根验证自身 1 条 10,001。只跑局部，不发版、不推送、不同步实装、不重启 DSH、不写正式库。改前备份见 .analysis/p622-backup-path.txt；还原改动并重生清单与骨架即可回退。
+
 ## 发版后维护（2026-12-19，未发版） · P621 自动反思只把轮末仍存活的 lesson 算作沉淀
 
 - 缺陷与根因：P616/P620 的成功流程与硬事故反思要求至少一条 lesson 真正写成。厂商 scanTurn 的成功计数只看 memory_remember/update 的非错误回执是否暗示 lesson 正文写入，confirmedLessonWrite 对 memory_update 只要出现 content 就算成功，不读取落库后的状态。同一次调用带 status:stale/archived、给已归档旧条仅补正文、或写活后在轮末归档，都会被算成可复用教训；settleReflect 因而给出成功，不记 lesson-missing。P620 已接通真实钩子，但仍继承这个“回执≠最终有效”的漏洞。
