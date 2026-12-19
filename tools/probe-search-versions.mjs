@@ -248,6 +248,40 @@ try {
   const explicitMulti = await search({ query: '版本历史', project: 'other-app, tiny-app', k: 5 })
   const explicitMultiIds = explicitMulti.rows.map((x) => x.id)
   check('P574b 显式多项目过滤列出两个项目的版本，并按时间排新近', explicitMultiIds.join(',') === [tinyRelease, otherRelease].join(','), summary(explicitMulti))
+
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  const globalResult = await eng.call('memory_remember', { level: 'project', subcategory: 'ops', content: '全局平台正式发布 9.0.0：公共依赖升级。', keywords: ['全局', '发布', '版本', '9.0.0', '里程碑'], importance: 4, project: '全局' }, as)
+  const globalRelease = globalResult.text.match(/id=([a-zA-Z0-9_-]+)/)?.[1]
+  if (!globalRelease) throw new Error(`global release seed failed: ${globalResult.text.slice(0, 200)}`)
+  const mixedResult = await eng.call('memory_remember', { level: 'project', subcategory: 'ops', content: 'dsh-macro-memory,全局 版本 0.73.9：多项目发布记录。', keywords: ['dsh-macro-memory', '发布', '版本', '0.73.9'], importance: 4, project: 'dsh-macro-memory,全局' }, as)
+  const mixedRelease = mixedResult.text.match(/id=([a-zA-Z0-9_-]+)/)?.[1]
+  if (!mixedRelease) throw new Error(`mixed release seed failed: ${mixedResult.text.slice(0, 200)}`)
+
+  const namedGlobal = await search({ query: 'dsh-macro-memory 的版本历史', k: 8 })
+  const namedGlobalIds = namedGlobal.rows.map((x) => x.id)
+  check('P576a 点名项目查版本史时，更晚发布的全局项目记录不混入也不压住本项目版本', namedGlobalIds.slice(0, 3).join(',') === [latest, previous1, previous0].join(',') && !namedGlobalIds.includes(globalRelease) && namedGlobalIds.includes(mixedRelease), summary(namedGlobal))
+  const namedGlobalCurrent = await search({ query: 'dsh-macro-memory 现在最新正式版是哪个', k: 5 })
+  check('P576b 点名项目问当前正式版时，全局公告的更高版本号不顶掉本项目最高版本', top(namedGlobalCurrent) === latest && !namedGlobalCurrent.rows.some((x) => x.id === globalRelease), summary(namedGlobalCurrent))
+  const explicitGlobal = await search({ query: '版本历史', project: 'dsh-macro-memory', k: 8 })
+  const explicitGlobalIds = explicitGlobal.rows.map((x) => x.id)
+  check('P576c 显式 project 过滤同样排除全局项目记录，并保留共享真实项目的多项目发布记录', explicitGlobalIds.slice(0, 3).join(',') === [latest, previous1, previous0].join(',') && !explicitGlobalIds.includes(globalRelease) && explicitGlobalIds.includes(mixedRelease), summary(explicitGlobal))
+  const globalOnly = await search({ query: '版本历史', project: 'global', k: 8 })
+  const globalOnlyIds = globalOnly.rows.map((x) => x.id)
+  check('P576d 显式查询 global 时只列全局口径的发布记录，不混入具体项目，且中文全局标记与之同口径', top(globalOnly) === globalRelease && !globalOnlyIds.includes(latest) && !globalOnlyIds.includes(mixedRelease), summary(globalOnly))
+
+  const depRelease = (await eng.call('memory_remember', { level: 'project', subcategory: 'ops', content: 'dep-app 正式发布 1.4.0：稳定版交付。', keywords: ['dep-app', '发布', '版本', '1.4.0', '里程碑'], importance: 4, project: 'dep-app' }, as)).text.match(/id=([a-zA-Z0-9_-]+)/)?.[1]
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  const depNote = (await eng.call('memory_remember', { level: 'project', subcategory: 'ops', content: '升级 Node.js 依赖：Node.js 版本 22.11.0 通过兼容性验证，未发布插件新版本。', keywords: ['Node.js', '依赖', '22.11.0', '兼容性'], importance: 3, project: 'dep-app' }, as)).text.match(/id=([a-zA-Z0-9_-]+)/)?.[1]
+  if (!depRelease || !depNote) throw new Error('dependency fixture seed failed')
+  const depCurrent = await search({ query: 'dep-app 现在最新正式版是哪个', k: 8 })
+  check('P577a 项目 ops 里的 Node.js 版本号不是插件发布记录，更晚的依赖核验不能顶掉真实最新版', top(depCurrent) === depRelease && !depCurrent.rows.some((x) => x.id === depNote), summary(depCurrent))
+  const depHistory = await search({ query: 'dep-app 的版本历史', k: 8 })
+  check('P577b 点名项目查版本史，不把依赖核验列成该项目的发布版本', !depHistory.rows.some((x) => x.id === depNote), summary(depHistory))
+  const PP = await import(pathToFileURL(join(root, 'lib', 'macro', 'projectprofile.js')).href)
+  const depTitleVersions = PP.releaseVersions({ title: '升级 Node.js 依赖到 22.11.0 的兼容性验证', content: '验证环境与依赖升级，未发布插件新版本。' })
+  const depBodyVersions = PP.releaseVersions({ title: '', content: '升级 Node.js 依赖：Node.js 版本 22.11.0 通过兼容性验证。' })
+  const noteInRelease = PP.releaseVersions({ title: '0.76.0 发布记录', content: '0.76.0 正式发布：兼容 Node.js 版本 22.11.0，并修复旧版工具。' })
+  check('P577c 标题与正文里的外部产品版本不算项目发布，真实发布记录里顺带提到的依赖版本也不混入', depTitleVersions.length === 0 && depBodyVersions.length === 0 && noteInRelease.join(',') === '0.76.0', JSON.stringify({ depTitleVersions, depBodyVersions, noteInRelease }))
 } finally {
   await eng.close()
   rmSync(tmp, { recursive: true, force: true })

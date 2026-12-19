@@ -17,6 +17,26 @@
 >
 > **还原。** 代码与文档起点见 `D:\备份\20261219-133558-p575-project-filter\originals-head\p575-before.zip`（HEAD `eef62f6d`）；实装差异旧件另存 `D:\备份\20261219-135800-p575-0760-sync\`。恢复对应文件与 0.75.0 版本基线即可回退，不涉及正式记忆或数据库迁移。
 
+> **发版后维护（2026-12-19，未发版）** · 项目版本线不混入外部依赖版本（P577）
+>
+> **一、病与改法。** 项目画像与版本检索的发布记录提取曾无条件收取标题或正文中的语义版本号，于是活跃运维记录“升级 Node.js 依赖：Node.js 版本 22.11.0 通过兼容性验证，未发布插件新版本。”被当成项目发布了 22.11.0，且因更新时间更晚而盖过真实的当前版本；真实发布记录顺带提到的 Node.js 版本也会混进版本线。现在 `lib/macro/projectprofile.js` 只把与发布动作或版本标签绑定的版本号算作发布，识别“未发布”等否定，并排除紧邻外部产品（Node.js、Electron、npm、DSH 等）的版本；普通正文里的裸版本不再仅凭邻接“版本/修复/升级”等词入账。
+>
+> **二、判据与红绿。** `tools/probe-search-versions.mjs` 新增 P577a–c，通过真实 SQLite 与融合引擎验证更晚的 Node.js 依赖运维记录不再顶掉 dep-app 的真实 1.4.0，并直接校验画像提取只留下真实发布版本。修前 `.analysis/p577-red.log` **73 通过 / 3 失败**，修后 `.analysis/p577-timed.log` **76/76、5,887 ms**（`.analysis/p577-green.log` 同结果）。相邻 `probe-project`（微调后复跑）、`probe-fusion` 均 ALL PASS；五个改动 JS 文件 `node --check` 通过。
+>
+> **三、真实库只读核对与范围。** 临时只读快照上，修复前后活跃项目的版本事实都只有 `dsh-macro-memory` 的 0.76.0 两条（ops 发布记录与 overview 最新正式发布），新的外部依赖过滤未误伤真实记录。版本专项 73→76 条；`tools/baselines.json` 该支 count=76、ms=5887，合计 9,682→9,685、耗时口径同步，对外含根验证自身 1 条为 9,686。当前健康计数与 `tools/check-all.mjs` 探针说明同步；未发版、未重启 DSH、未同步实装或写正式库，版本仍为 0.76.0。
+>
+> **四、备份与还原。** 改前工作树快照 `D:\备份\20261219-143300-p577-release-version-semantics\worktree\`、上一提交原样归档 `originals-head.zip` 与未提交差异 `uncommitted-p576-p577.patch`。退回本轮时恢复 `lib/macro/projectprofile.js`、`tools/probe-search-versions.mjs`、`tools/baselines.json`、`tools/check-all.mjs` 及本轮文档，重生骨架并重跑版本专项；不涉及数据库迁移。仅回退 P577 时保留 P576 的 `lib/macro/defs/search.js` 修改，可先备份后从 `originals-head.zip` 取回 `projectprofile.js`，再把探针与计数恢复到 P576 的 73 条口径。
+
+> **发版后维护（2026-12-19，未发版）** · 项目限定的版本史排除全局公告（P576）
+>
+> **一、病与改法。** P571–P574 已支持版本检索的项目归属、别名与多项目新近排序，但 `versionRowCoversProject` 仍把 `project` 为空或任一纯全局标记（`global`、中文“全局”）的记录当作所有项目的通配。项目里一旦写入“全局平台正式发布 9.0.0”的公共公告，点名某个具体项目问版本历史或最新正式版时，它会因 9.0.0 更高而压住本项目真实的 0.75.0；显式 `project=dsh-macro-memory` 同样受影响。现在只有范围包含全局时，空归属或纯全局归属记录才参与比较；`dsh-macro-memory,全局` 这类多项目记录仍按其中的真实项目归属参与；查询 `global` 仍只比较全局口径，中文“全局”同口径。没有新增工具、schema、依赖、模型、vendor 或网络调用，正式库未写入。
+>
+> **二、判据。** `tools/probe-search-versions.mjs` 用真实 SQLite 与融合引擎在已有三个项目版本记录之后，先写全局公告 `9.0.0`，再写共享公告 `dsh-macro-memory,全局 0.73.9`，新增 P576a–d 四条。旧实现 **70 通过 / 3 失败**，点名项目的版本史、当前正式版和显式项目过滤均被全局公告顶到第一；修正后 **73/73**，计时运行 **5,538 ms**。相邻 `probe-fusion` **ALL PASS**（47.7 s），覆盖普通融合检索与工具接线。
+>
+> **三、口径、范围与限制。** 这次解决的是“纯全局公告不是具体项目的版本”；多项目共享记录只要包含具体项目仍参与，不因同带全局标记而被删除。项目版本的跨项目排序仍以记录 `updated_at` 为最近更新时间代理，不等同软件真实发布时间；未登记项目昵称仍不保证口语识别。相对上一轮，版本专项由 69 增至 73 条；基线合计 9,678→9,682，对外含根验证自身 1 条为 9,683；基线记录的版本专项耗时 5,538 ms。本轮未发版、未重启 DSH、未同步实装树，版本保持 0.76.0，下一里程碑统一发 0.77.0。
+>
+> **四、还原。** 起点归档在 `D:\备份\20261219-142307-p576-global-release-scope`，含改动前的 `search.js`、`probe-search-versions.mjs`、`baselines.json` 与文档。恢复 `lib/macro/defs/search.js`、`tools/probe-search-versions.mjs`、`tools/check-all.mjs`、基线及同轮文档为归档原件，重跑版本专项即可；不涉及正式记忆或数据库迁移。
+
 > **发版后维护（2026-12-19，未发版）** · 显式项目过滤按同一身份覆盖存量拼写（P575）
 >
 > **一、病与改法。** 项目别名能修复版本检索，却绕过普通检索的 `project` 过滤：项目 `other-app` 登记旧别名 `pantry` 后，库里同时有旧 `pantry`、旧大小写 `Other_App` 和归一新写入 `other-app`，显式 `project=pantry` 只返回旧名，`project=other-app` 漏掉存量旧拼写。现在 `lib/macro/project-registry.js` 的 `expandProjectFilter` 只把显式过滤展开成同一项目身份的库存实际写法（注册旧名、规范名与安全变体）；`memory_search` 默认本地/图桥路径、`mode=list` 与星图本地复核共用，回执仍显示调用者原名。`lib/macro/projects.js` 的 `storedProjectNames` 用固定五层的 `SELECT DISTINCT project` 只读项目名，不取正文、计数或样本；库不存在、SQL 不可用与异常保底回空，未知项目保持硬过滤，不新增工具、schema、依赖或迁移。

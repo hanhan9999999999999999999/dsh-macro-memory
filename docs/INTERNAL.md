@@ -1,3 +1,21 @@
+## 发版后维护（2026-12-19，未发版） · P577 项目版本线不混入外部依赖版本
+
+- 先验伪假设：曾怀疑 `orderVersionHits` 的新近模式会压住用户请求的版本，检查 `lib/macro/defs/search.js` 的 `includeVersionRecords` 后确认该模式只在 `plan.kind` 为 `history/current` 时使用，显式版本号查询走 `release` 分支，不触发这条路径。
+- 真缺陷：`lib/macro/projectprofile.js` 的 `releaseVersions(row)` 原先直接用 `versionsIn(title)` 收标题里的任意语义版本、收正文开头版本，并对“发布/发版/版本/里程碑/升级/修复/release/bump”等邻接词后的版本一概纳入。活跃项目运维记录“升级 Node.js 依赖：Node.js 版本 22.11.0 通过兼容性验证，未发布插件新版本。”被提取成 22.11.0；当它比真实发布记录更晚时，项目画像和版本线的当前版本被假记录占用。
+- 修法：同文件新增发布动作/否定/前后置语义与外部产品词表。`positiveReleaseText` 去掉“未/没/没有/尚未…发布”等否定表达；`releaseVersions` 对标题、正文开头与正文中后置/前置版本分别判定——只有行为像发布声明、版本号带 `v` 前缀或紧跟明确发布/更新动作，并且版本号不紧随外部依赖名时才入账。保留“v0.12.0：核销队列…”这类旧夹具所需的显式版本标签，不把普通技术版本当插件版本。
+- 夹具与红绿：`tools/probe-search-versions.mjs` 追加 P577a–c，并直接导入 `releaseVersions`。先种 dep-app 1.4.0 发布记录，再延后 20 ms 种更晚的 Node.js 22.11.0 兼容性验证运维记录；P577a 查当前正式版必须仍是 1.4.0，P577b 查版本史不得列出 22.11.0，P577c 校验外部依赖在标题/正文、真实发布记录顺带提及 Node.js 版本时的提取清单。修前 `.analysis/p577-red.log` **73 通过 / 3 失败**；中途发现旧 `v0.12.0：…` 夹具被误伤，收窄为保留显式 v 标签后，`.analysis/p577-green.log`、`.analysis/p577-timed.log` **76/76、5,887 ms**。相邻 `probe-project` 微调后复跑 ALL PASS（`.analysis/p577-project-final.log`），`probe-fusion` ALL PASS（`.analysis/p577-fusion.log`），语法检查通过。
+- 真实库只读核对：`.analysis/p577-live-inspect.mjs` 以只读方式查正式工作区活跃 project 层的 overview/decisions/ops 共 8 条，修复前按原规则只有 `dsh-macro-memory` 0.76.0 的两条合法版本事实（ops 发布记录 `0mxu1500l-…` 与 overview 最新正式发布 `0mxu14zib-…`）；修复后同口径仍为两条，没有误删正式库数据，也未向正式库写入。
+- 基线与文档：`tools/baselines.json` 的 `tools/probe-search-versions.mjs` counts 73→76、ms 5538→5887；基线合计 counts 9,682→9,685、ms 1,079,517→1,079,866；对外含 `verify.mjs` 自身 1 条为 9,686。`tools/check-all.mjs` 说明更新；README、docs README/GLOSSARY/ONBOARDING 的当前健康计数与 EVAL-CLAIMS 健康基线同步，CHANGELOG/INTERNAL 与本报告留账。
+- 备份与还原：本轮快照 `D:\备份\20261219-143300-p577-release-version-semantics\`，含改前工作树 `worktree\`、提交 HEAD 的 `originals-head.zip` 与 `uncommitted-p576-p577.patch`；仅退回 P577 时恢复 `projectprofile.js`、版本探针与基线/文档，保留 P576 的 search.js 修复；不含数据迁移，不重启 DSH，不写正式库，未同步实装，版本保持 0.76.0。
+
+## 发版后维护（2026-12-19，未发版） · P576 项目限定的版本史排除全局公告
+
+- 来源与边界：0.76.0 发布后按同一链路继续审计版本召回。上一轮 P573–P574 修复项目身份与多项目排序，但归属比较仍把空项目或纯全局标记视作所有项目的通配；隔离真实引擎红测证明，更晚写入的“全局平台正式发布 9.0.0”会排在点名项目的真实 0.75.0 之前。只改 `lib/macro/defs/search.js` 的 `versionRowCoversProject` 与探针/基线/文档，无新工具、schema、依赖、模型、vendor 或正式库写入。
+- 改法：`versionScopeNames` 产出范围名称后，`versionRowCoversProject` 先判断范围是否含全局身份；`raw==''` 仅查询范围含全局时返回真；拆分字段后若全部是全局标记也只在范围含全局时参与；否则只把非全局 owner 按注册表归一后与范围内的非全局身份比较。于是纯全局公告和空归属对具体项目不可见，`dsh-macro-memory,全局` 混合记录因含真实项目仍参与，显式或口语查询全局仍同口径。
+- 夹具与红绿：`tools/probe-search-versions.mjs` 在原有项目版本与别名夹具后等待 20 ms，写 `project:'全局'`、内容“全局平台正式发布 9.0.0：公共依赖升级。”的公告，再写 `project:'dsh-macro-memory,全局'`、内容“dsh-macro-memory,全局 版本 0.73.9：多项目发布记录。”的混合记录。P576a 点名项目版本史 Top3 为真实最新两版与旧版，不含纯全局但含混合记录；P576b 点名项目当前正式版 Top1 为项目最新且不含全局；P576c 显式 `project=dsh-macro-memory` 同；P576d 显式 `project=global` Top1 为中文全局公告且不含项目/混合记录（验证 `global` 与“全局”同口径）。修前 `.analysis/p576-red.log` **70 通过 / 3 失败**（P576a–c），修后 `.analysis/p576-green.log`、`.analysis/p576-timed.log` **73/73、5,538 ms**。相邻 `node tools/probe-fusion.mjs` **ALL PASS**，47.7 s（`.analysis/p576-fusion-neighbor.log`）。五个相关 JS 文件 `node --check` 通过。
+- 基线：`tools/baselines.json` 的 `tools/probe-search-versions.mjs` counts 69→73、ms 5,191→5,538；基线 counts 合计 9,678→9,682、ms 合计 1,079,170→1,079,517（verify.mjs 2039 条另在其 ms 7099），对外含根 verify 顶层 9,683。`tools/check-all.mjs` 的版本探针说明更新。README、docs README/GLOSSARY/ONBOARDING、EVAL-CLAIMS 当前健康计数与 CHANGELOG、本台账同步，骨架重生后核对。
+- 局限与还原：排序的新近仍是记录更新时间代理，不是可靠软件发布时间；口语识别只认登记/显式项目名与别名。起点备份 `D:\备份\20261219-142307-p576-global-release-scope`（search.js、probe-search-versions.mjs、baselines.json、FIX、CHANGELOG、INTERNAL）；回退覆盖这些原件并重生成骨架/跑版本专项即可。没有数据库迁移，未同步实装、未重启 DSH、未发版，版本保持 0.76.0，里程碑合并后再发 0.77.0。
+
 ## 2026-12-19 · 0.76.0 里程碑验收与发布
 
 - 范围：P569–P575 的版本演进/正式版召回、项目身份别名、多项目记录时间序、显式项目过滤展开；详见下方各轮账。无工具数量、schema、依赖、vendor 或正式记忆写入，不重启 DSH。
