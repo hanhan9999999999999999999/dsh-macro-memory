@@ -1,3 +1,10 @@
+## 发版后维护（2026-12-20，未发版） · P653 星图诊断脱敏覆盖含空格的完整路径
+
+- 起点 clean HEAD 0e85b5ea，发布版本仍 0.78.0。改源码前备份 D:\备份\20261220-044808-p653-diagnostics-redaction\originals-head.zip（25,162,501 B，git archive HEAD），路径记在 .analysis/p653-backup-path.txt；仅用内存错误报告与内存堆栈验收，不碰运行中的 DSH 或正式库。
+- 缺陷与边界：vendor/dsh-memory-nebula/lib/host/diagnostics.js 的 redact 原用空白字符当路径终点。Windows、Unix、UNC 绝对路径中目录名、用户名或共享名带空格时，只换掉第一段，graph.lastError、各来源的 error 与人读 formatDiagnostics 文本残留后续目录和文件名；带撇号的目录也会中途截断。这是标称“不含路径”的支持诊断在相关错误出现时夹带本机目录细节的缺陷，未发现正式库内容被带出；不改来源读取、授权范围或记忆数据。
+- 最小修法：两处路径正则允许普通空格和名字内部紧跟字母的撇号，仍在换行、中英文冒号、引号或括号处停下；在另一条绝对路径或已有占位符前截断，保留连接词与末尾空白。普通错误说明、无空格路径、裸数据库文件名，以及报告字段、长度上限、接口均不变。
+- 判据与相邻：新增 tools/probe-nebula-diagnostics.mjs。首版 8 条在旧实现为 3 过 / 5 败、exit1（.analysis/p653-red.log）；补入撇号目录与双向混合路径后共 11 条，修后两次独立执行均 11/11、exit0，计时 1173ms / 87ms，基线记 87ms；通过 check-all 定向运行，实测 11 条与基线一致。相邻 probe-nebula 167/167、probe-nebula-hidden 24/24、probe-nebula-routes 4/4、probe-nebula-path 18/18、probe-tools 重跑通过；未跑全量。
+- 口径与还原：tools/baselines.json 新增 probe-nebula-diagnostics counts 11、ms 87、budgetMs 30000；225 支 counts 合计 10169（含根验证自身 2039）、ms 合计 1193175，对外含根自证一条为 10170。当前文档读数同步、历史保留，vendor/VENDOR.json 只更新 nebula 的统计与哈希，SKELETON 重生。还原按备份恢复本次源码与厂商清单、基线，撤回新增探针和文档改动后重生骨架；未推送、未发版、未同步实装、未重启 DSH、未写正式库。
 ## 发版后维护（2026-12-20，未发版） · P652 清除到期提醒是幂等空操作，不虚报清除失败
 
 - 起点 clean HEAD 50b345c4，发布版本仍 0.78.0。改源码前备份 D:\备份\20261220-044139-p652-clear-expiry-receipt\originals-head.zip（25,158,445 B，git archive HEAD），路径记在 .analysis/p652-backup-path.txt；仅在临时工作区和隔离探针库验收，不碰运行中的 DSH 或正式库。
