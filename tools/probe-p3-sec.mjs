@@ -10,7 +10,9 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { root } from './_root.mjs'
-import { dirKeyOf } from '../lib/macro/store.js'
+import { dirKeyOf, legacyDirKeyOf, macroHome, neighborSeenPath, neighborSuspectPath, neighborFixesPath } from '../lib/macro/store.js'
+import { snapshotDir, versionDir } from '../lib/macro/snapshot.js'
+import { experienceInboxPath } from '../lib/macro/experience-inbox.js'
 import { recordSecretHits } from '../lib/macro/secret.js'
 import { normalizeWorkspacePath } from '../lib/core/trust.js'
 import { defaultDataDir, resolveDataDir } from '../lib/core/paths.js'
@@ -229,6 +231,55 @@ check(
       /const start = run\(spec\.installCmd\[1\]\[0\], spec\.installCmd\[1\]\[1\]\)[\s\S]{0,160}if \(start\.status === 0\)/.test(daemonSrc),
     )
     check('P436b 源级：激活失败会写入 warning', /warning = String\(start\.stderr/.test(daemonSrc))
+  }
+}
+
+// ── P632 工作区目录键不能靠 32 位截断区分持久化数据 ─────────────────
+{
+  const a = 'e:/p/洂丆一一一一一一'
+  const b = 'e:/p/计下一一一一一一'
+  const ka = dirKeyOf(a, { path: true })
+  const kb = dirKeyOf(b, { path: true })
+  check('P632a 不同工作区即使压平后可读段相同也不共用目录键', ka !== kb, `${ka} vs ${kb}`)
+  check('P632b 新目录键保留 64 位摘要后缀', /-[0-9a-f]{16}$/.test(ka) && /-[0-9a-f]{16}$/.test(kb), `${ka} | ${kb}`)
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'macro-p632-'))
+  const oldHome = process.env.DSH_HOME
+  try {
+    process.env.DSH_HOME = tmp
+    const oldWs = 'E:/fixture/legacy-workspace'
+    const oldPathKey = legacyDirKeyOf(oldWs, { path: true })
+    const oldFiles = [
+      [path.join(tmp, 'macro-memory', 'snapshots', oldPathKey), () => snapshotDir(oldWs)],
+      [path.join(tmp, 'macro-memory', 'versions', oldPathKey), () => versionDir(oldWs)],
+      [path.join(tmp, 'macro-memory', 'neighbor-seen', `${legacyDirKeyOf('legacy-session', { keep: 'head' })}.json`), () => neighborSeenPath('legacy-session')],
+      [path.join(tmp, 'macro-memory', 'neighbor-suspect', `${oldPathKey}.json`), () => neighborSuspectPath(oldWs)],
+      [path.join(tmp, 'macro-memory', 'neighbor-fixes', `${oldPathKey}.json`), () => neighborFixesPath(oldWs)],
+    ]
+    for (const [oldFile] of oldFiles) {
+      fs.mkdirSync(path.dirname(oldFile), { recursive: true })
+      fs.writeFileSync(oldFile, 'legacy')
+    }
+    const oldChoices = oldFiles.map(([oldFile, choose]) => [oldFile, choose()])
+    check('P632c 已有旧快照、版本目录和三类邻域账本仍沿原路径读写',
+      oldChoices.every(([oldFile, chosen]) => fs.existsSync(oldFile) && path.resolve(chosen) === path.resolve(oldFile)),
+      oldChoices.map(([, chosen]) => path.basename(chosen)).join(' | '))
+    const newWs = 'E:/fixture/new-workspace'
+    check('P632d 新工作区使用独立的新格式路径，不借用旧目录',
+      snapshotDir(newWs) === path.join(tmp, 'macro-memory', 'snapshots', dirKeyOf(newWs, { path: true })) &&
+      versionDir(newWs) === path.join(tmp, 'macro-memory', 'versions', dirKeyOf(newWs, { path: true })) &&
+      neighborSeenPath('new-session') === path.join(tmp, 'macro-memory', 'neighbor-seen', `${dirKeyOf('new-session', { keep: 'head' })}.json`) &&
+      neighborSuspectPath(newWs) === path.join(tmp, 'macro-memory', 'neighbor-suspect', `${dirKeyOf(newWs, { path: true })}.json`) &&
+      neighborFixesPath(newWs) === path.join(tmp, 'macro-memory', 'neighbor-fixes', `${dirKeyOf(newWs, { path: true })}.json`))
+    const inboxWs = path.join(tmp, 'inbox-workspace')
+    const absInbox = path.resolve(inboxWs)
+    const oldInbox = path.join(tmp, 'macro-memory', 'experience-inbox', `${legacyDirKeyOf(absInbox, { path: true, max: 72 })}.json`)
+    fs.mkdirSync(path.dirname(oldInbox), { recursive: true })
+    fs.writeFileSync(oldInbox, 'legacy')
+    check('P632e 体验收件箱的旧路径也继续可读', path.resolve(experienceInboxPath(inboxWs)) === path.resolve(oldInbox) && macroHome() === path.join(tmp, 'macro-memory'))
+  } finally {
+    if (oldHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = oldHome
+    fs.rmSync(tmp, { recursive: true, force: true })
   }
 }
 

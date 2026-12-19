@@ -1,3 +1,11 @@
+## 发版后维护（2026-12-20，未发版） · P632 目录键碰撞与旧路径兼容
+
+- 缺陷与边界：lib/macro/store.js 旧 dirKeyOf 对压平后的可读前缀截取 32 位 sha1；不同 Unicode 合法路径压平相同就共用路径。受影响入口为 snapshotDir、versionDir、neighborSeenPath、neighborSuspectPath、neighborFixesPath、experienceInboxPath。它需要两个路径满足确定的同尾/同头与摘要碰撞条件，不是普遍发作；本账只陈述隔离夹具中可复现的命名碰撞与串账风险。
+- 最小改法：store.js 提取 dirKeyParts 保留既有的路径归一、字符压平与头/尾截取；dirKeyOf 改为对完整规范化 text 取 SHA-256 前 16 位 hex，legacyDirKeyOf 仅供已有路径回退。existingOr 优先新路径，只有新路径不存在且旧路径已存在才继续用旧路径。snapshot.js、experience-inbox.js 及 store.js 三类邻域路径按此兼容；没有搬迁、删除或 schema 变化。
+- 定向红绿：tools/probe-p3-sec.mjs 22→27。旧 .analysis/p632-red.log 为 22 PASS / 2 FAIL：不同路径拿到同一键、后缀只有 8 位；新 .analysis/p632-green3.log 为 27/27。P632c–e 用隔离 DSH_HOME 真实验证旧快照/版本目录及五类旧文件仍可读，新输入使用独立新键。相邻 probe-neighbor N9 原断言钉 8 位，更新为 16 位并保留行为校验后 159/159；probe-snapshot 71/71、probe-snapshot-cli 30/30、probe-experience-inbox 30/30、probe-storage-boundary 14/14。
+- 读数与范围：tools/baselines.json 仅改 probe-p3-sec 的 counts 22→27、ms 107→1903；全库仍 223 支，合计 counts 10050、ms 1148475，含根验证自身一条对外 10051。旧历史维护记录的 8 位 sha1 与旧断言数字保留为当时事实。局部验证，不发版、不推送、不同步实装、不重启、不写正式库。
+- 还原：修改前 clean HEAD565950ce 的 originals-head.zip 备份路径在 .analysis/p632-backup-path.txt。恢复 lib/macro/store.js、snapshot.js、experience-inbox.js、相关探针、基线、文档并重生骨架即可；无数据迁移，无需手动删除任何账本。
+
 ## 发版后维护（2026-12-19，未发版） · P629–P631 归属可见性、关系地图与人工连线即时可见
 
 - 缺陷与边界：① P629 memory_why 的整理归属直查 dream_log，旧式或未带运行身份的账行可能引用别人的私密记忆 id；可见条目因此选中该账并把摘要当来源。普通私有账已由账本 SQL 整行过滤，问题限旧式共享日志与过滤不一致的输入，不声称已发生线上泄漏。② P630 memory_graph 直接回传厂商的原始邻居文本，关联类型、权重和证据需要重新解读，且不提供最相关邻居的有界摘要；无邻居时容易被误认为星图无结果。③ P630 多邻居测试发现 P631：memory_link 收到已固化连线回执且持久层已有该边，但 memory_graph 的详情少列刚连的邻居；根因是星图就地策展只改边集合并刷新签名，没有重建详情优先使用的邻接索引。

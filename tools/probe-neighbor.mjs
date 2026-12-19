@@ -327,11 +327,10 @@ const recall = [
     NB.injectedIdsOf([{ role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '看 [0mwq3aa9] 这条' }] }]).size === 0)
 
   // 账本路径：会话 id 可能带冒号/斜杠，直接当文件名在 Windows 上写不进去。
-  // 0.59.2 起尾部钉 8 位 sha1：只换下划线的话，中文/纯符号的 id 会退化成同一个键（两个字都变 `_`），
-  // 两个工作区的邻域账本互相覆盖——与快照目录撞名是同一个病。
+  // 只换下划线的话，中文/纯符号的 id 会退化成同一个键；P632 把目录键从截断的 sha1 换成 64 位 sha256。
   const seenPath = STORE.neighborSeenPath('probe:0643/x y')
-  ok('N9 账本路径：非法字符换成下划线、尾部钉 8 位摘要、落在 macroHome()/neighbor-seen/ 下',
-    /neighbor-seen[\\/]probe_0643_x_y-[0-9a-f]{8}\.json$/.test(seenPath) && seenPath.includes('macro-memory'),
+  ok('N9 账本路径：非法字符换成下划线、尾部钉 64 位摘要、落在 macroHome()/neighbor-seen/ 下',
+    /neighbor-seen[\\/]probe_0643_x_y-[0-9a-f]{16}\.json$/.test(seenPath) && seenPath.includes('macro-memory'),
     seenPath)
   // 非 ASCII 与纯符号 id 不许撞名：旧口径下这两个都会压成 `_`
   ok('N9 非 ASCII 账本名不再互相撞车（中文与纯符号各自拿到不同的文件）',
