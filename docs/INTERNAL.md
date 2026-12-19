@@ -1,3 +1,14 @@
+## 发版后维护（2026-12-19，未发版） · P586 项目画像与版本检索共用发布归属证据
+
+- 起点 `dd3c0505`（P585 已本地提交）；备份 `D:\备份\20261219-151500-p586-profile-version-context\originals-head\files.zip`。版本仍 0.76.0，未 push、未发版、未同步实装、未写正式记忆库。
+- 病与实据：`memory_project` 的 `buildProjectProfile` 调 `releaseVersions` 时没有传 `registry/knownProjects`。P586a 真实引擎在临时库以 `budget:800` 打开画像，`profile-fixture` 的 ops 写自己正式发布 `1.2.0`，更晚的 decisions 写「项目回看：ledger 上周正式发布 2.4.0。」；旧画像版本线包含两条，检索侧却排除后者。此前不传 budget 时返回纯引擎原文，是默认配置未开启画像，不是缺陷，测试已改为显式给预算。
+- 改 `lib/macro/projectprofile.js`：`releaseOwnership` 可选接收 `registry`，行自己的项目名和 `ownerAliases` 同时登记原名和解析后规范身份；遍历别名表把解析到己方规范身份的 key/from/canonical 也登记为己方拼写，别家记录说同一个词仍以外来看待。`registry` 为空时保留原行为；`knownProjects` 仍排除已归己的键。`buildProjectProfile` 接收并转发 `registry/knownProjects`，版本线逐行用同一套 `releaseVersions`；筛选与排序规则未改。
+- 改 `lib/macro/version-recall.js`、`lib/macro/defs/search.js`、`lib/macro/defs/project.js`：`versionEvidence` 直接把 `registry/knownProjects` 交给解析器，删去一份手写别名收集；`versionKnownProjects` 从 search 局部函数提为 version-recall 导出，search 与 project 共用。`memory_project` 用 `readProjectRegistry` 和轻量 `storedProjectNames` 准备当前工作区证据，再传画像；没有全量载入正文，不改工具面、schema、依赖、客户端或正式库。
+- 测 `tools/probe-search-versions.mjs` P586a–d：真实引擎分别写 `profile-fixture` 的己方发布与 `ledger` 复盘、`report-fixture` 用别家别名 `pantry` 的复盘、`other-app` 用同一个己方别名的真实发布；画像预算开启后核对版本线正反例及同一更新时点检索。旧实现 `.analysis/p586-red-profile.log` **118 passed / 2 failed**（a、b）；`.analysis/p586-red-detail.log` 与 `.analysis/p586-red.log` 是预算未开启的探索诊断，不计红测。修后 `.analysis/p586-green.log`、`.analysis/p586-timed.log` **120 passed / 0 failed，5593 ms**。四源码和探针语法通过。
+- 相邻 `.analysis/p586-alias.log`、`p586-filter.log`、`p586-pages.log`、`p586-readonly.log`、`p586-read-history.log`、`p586-project.log`、`p586-project-scope.log`、`p586-fusion.log` 对应探针均退出 0。未跑全量；没有新真实库读数声明，本轮实证来自隔离的真实引擎。
+- 读数：`tools/baselines.json` versions counts116→120、ms5600→5593；基线计数总9728→**9732**、总ms1080701→1080694；含根验证自身1条对外 **9733**。README、docs README/GLOSSARY/ONBOARDING/EVAL-CLAIMS、CHANGELOG、本台账、FIX 报告、check-all 说明与骨架同步；仍只本地提交。
+- 边界与还原：画像是既有文本归属启发式的第二个消费者，不扩大为完整语义理解；无明示主语时仍以记录归属为准；主语修饰、别名身份、否定计划与外部依赖规则保持。回退恢复四个宏层文件、版本探针、基线与文档到 `dd3c0505`，无 DB 迁移。
+
 ## 发版后维护（2026-12-19，未发版） · P585 发布主语识别修订与同身份别名正例
 
 - 起点 `213011bd`（P584 已本地提交）；备份 `D:\备份\20261219-151130-p585-release-subject-modifiers\originals-head\files.zip`。真实发布仍 0.76.0，未 push/发版；正式库只读。

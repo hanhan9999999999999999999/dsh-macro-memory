@@ -462,6 +462,26 @@ try {
   if (!aliasAppRelease || !aliasNotesAudit) throw new Error('plain-name attribution fixture failed')
   const plainActorHistory = await search({ query: 'alias-notes 的版本历史', k: 8 })
   check('P585i 真实检索中无分隔符外部项目名后跟修饰语，同样不从另一项目的复盘生成发布记录', top(plainActorHistory) !== aliasNotesAudit, summary(plainActorHistory))
+
+  const profileVersionBlock = (text) => String(text ?? '').match(/版本线：[\s\S]*?(?=\r?\n(?:待办：|体检：))/)?.[0] ?? ''
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  const profileRelease = (await eng.call('memory_remember', { level: 'project', subcategory: 'ops', content: 'profile-fixture 正式发布 1.2.0：交付项目全景。', keywords: ['profile-fixture', '正式发布', '版本线'], importance: 4, project: 'profile-fixture' }, as)).text.match(/id=([a-zA-Z0-9_-]+)/)?.[1]
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  const profileAudit = (await eng.call('memory_remember', { level: 'project', subcategory: 'decisions', content: '项目回看：ledger 上周正式发布 2.4.0。', keywords: ['profile-fixture', '正式发布', '版本线'], importance: 4, project: 'profile-fixture' }, as)).text.match(/id=([a-zA-Z0-9_-]+)/)?.[1]
+  const aliasForeignAudit = (await eng.call('memory_remember', { level: 'project', subcategory: 'decisions', content: '对照记录：pantry 上周正式发布 2.4.0。', keywords: ['report-fixture', '正式发布', '版本线'], importance: 4, project: 'report-fixture' }, as)).text.match(/id=([a-zA-Z0-9_-]+)/)?.[1]
+  const aliasOwn = (await eng.call('memory_remember', { level: 'project', subcategory: 'decisions', content: 'pantry 上周正式发布 2.4.1。', keywords: ['other-app', '正式发布', '版本线'], importance: 4, project: 'other-app' }, as)).text.match(/id=([a-zA-Z0-9_-]+)/)?.[1]
+  if (!profileRelease || !profileAudit || !aliasForeignAudit || !aliasOwn) throw new Error('profile version context fixture failed')
+  const profileMain = await eng.call('memory_project', { project: 'profile-fixture', budget: 800 }, as)
+  const pfLine = profileVersionBlock(profileMain.text)
+  check('P586a 项目画像版本线不把已识别为别家的发布算成本项目版本', pfLine.includes('1.2.0') && !pfLine.includes('2.4.0'), JSON.stringify({ pfLine, text: profileMain.text.slice(0, 700) }))
+  const profileAliasForeign = await eng.call('memory_project', { project: 'report-fixture', budget: 800 }, as)
+  const pfForeignLine = profileVersionBlock(profileAliasForeign.text)
+  check('P586b 项目画像认识登记别名的真正归属，别家别名发布不生成自己的版本线', !pfForeignLine.includes('2.4.0'), pfForeignLine || profileAliasForeign.text.slice(0, 360))
+  const profileAliasOwn = await eng.call('memory_project', { project: 'other-app', budget: 800 }, as)
+  const pfOwnLine = profileVersionBlock(profileAliasOwn.text)
+  check('P586c 项目画像仍把同身份登记别名明示发布算进本项目版本线', pfOwnLine.includes('2.4.1'), pfOwnLine || profileAliasOwn.text.slice(0, 360))
+  const profileSearch = await search({ query: 'profile-fixture 的版本历史', k: 8 })
+  check('P586d 同一更新时点下检索与画像都不把外部发布复盘当当前项目发布', top(profileSearch) === profileRelease && profileSearch.rows[0]?.id !== profileAudit, summary(profileSearch))
 } finally {
   await eng.close()
   rmSync(tmp, { recursive: true, force: true })
