@@ -114,7 +114,7 @@ ok(full416.includes('已更新') && rowContent(p416a).includes('完整 id 的更
 
 // [local-patch 2026-12-16 P422] visibility 不是调用参数，也不是改了 scope 之后留下的旧值：
 // 旁表里 scope 与 visibility 必须一起走，否则导出/导入会带着自相矛盾的归属。
-const ownerRow422 = (id) => db.db.prepare('SELECT scope, visibility FROM mem_owner WHERE id = ?').get(id) ?? {}
+const ownerRow422 = (id) => db.db.prepare('SELECT owner, scope, visibility FROM mem_owner WHERE id = ?').get(id) ?? {}
 const p422a = idOf(await eng.call('memory_remember', {
   content: 'P422 甲：调用参数里硬塞的 visibility 不该绕过 scope',
   project: 'p422', importance: 2, keywords: ['p422'], scope: 'workspace', visibility: 'private',
@@ -135,6 +135,64 @@ const p422c = idOf(await eng.call('memory_remember', {
 text(await eng.call('memory_update', { id: p422c, scope: 'private' }, A))
 const row422c = ownerRow422(p422c)
 ok(row422c.scope === 'private' && row422c.visibility === 'private', 'P422c scope 收窄到 private 时两边一起收紧（正对照）', `scope=${row422c.scope || '(无)'} visibility=${row422c.visibility || '(无)'}`)
+
+// [P606] 版本另存会换 id；延续同一条记忆的归属边界，不能把 private 新版变成无主的共享条目。
+const p606a = idOf(await eng.call('memory_remember', {
+  content: '版本 0.1.0：P606 甲的私密发布预案',
+  project: 'p606', importance: 3, keywords: ['p606', '版本'], scope: 'private',
+}, A))
+const upd606a = text(await eng.call('memory_update', {
+  id: p606a, content: '版本 0.2.0：P606 甲的私密发布预案新版',
+}, A))
+const new606a = db.db.prepare('SELECT id FROM fact WHERE content = ?').get('版本 0.2.0：P606 甲的私密发布预案新版')?.id ?? ''
+const own606a = ownerRow422(new606a)
+ok(new606a !== '' && new606a !== p606a && upd606a.includes('版本并存'), 'P606a 未传 scope 的私密版本更新确实另存新条（正对照）', upd606a.slice(0, 140))
+ok(own606a.owner === 'A' && own606a.scope === 'private' && own606a.visibility === 'private', 'P606b 新版本继承原私密条目的 owner 与 scope/visibility', `new=${new606a.slice(0, 8)} owner=${own606a.owner || '(无)'} scope=${own606a.scope || '(无)'} visibility=${own606a.visibility || '(无)'}`)
+const read606aB = text(await eng.call('memory_read', { id: new606a, neighbors: 0 }, B))
+const read606aA = text(await eng.call('memory_read', { id: new606a, neighbors: 0 }, A))
+ok(!read606aB.includes('P606 甲的私密发布预案新版') && read606aA.includes('P606 甲的私密发布预案新版'), 'P606c 新版只对原作者可读，其他 agent 按不可见处理', `B=${read606aB.slice(0, 100)} A=${read606aA.slice(0, 100)}`)
+const oldOwn606a = ownerRow422(p606a)
+ok(oldOwn606a.scope === 'private' && oldOwn606a.owner === 'A' && rowContent(p606a).includes('版本 0.1.0'), 'P606d 旧版仍归 A 私有且正文未动', `old=${JSON.stringify(oldOwn606a)}`)
+
+const p606e = idOf(await eng.call('memory_remember', {
+  content: '版本 0.1.0：P606 乙的共享发布清单',
+  project: 'p606', importance: 2, keywords: ['p606', '版本'], scope: 'workspace',
+}, A))
+const upd606e = text(await eng.call('memory_update', {
+  id: p606e, content: '版本 0.2.0：P606 乙的共享发布清单新版', scope: 'workspace',
+}, B))
+const new606e = db.db.prepare('SELECT id FROM fact WHERE content = ?').get('版本 0.2.0：P606 乙的共享发布清单新版')?.id ?? ''
+const own606e = ownerRow422(new606e)
+const editor606e = String(db.db.prepare('SELECT last_editor FROM mem_owner WHERE id = ?').get(new606e)?.last_editor ?? '')
+ok(new606e !== '' && new606e !== p606e && upd606e.includes('版本并存'), 'P606e 共享条目由另一 agent 更新版本时照常另存', upd606e.slice(0, 120))
+ok(own606e.owner === 'A' && own606e.scope === 'workspace' && own606e.visibility === 'workspace' && editor606e === 'B', 'P606f 共享版本延续原作者与范围，只把最后编辑人记为实际执行者', `new=${new606e.slice(0, 8)} ${JSON.stringify(own606e)} editor=${editor606e || '(无)'}`)
+
+const p606g = idOf(await eng.call('memory_remember', {
+  content: '版本 0.1.0：P606 丙的私密转共享记录',
+  project: 'p606', importance: 2, keywords: ['p606', '版本'], scope: 'private',
+}, A))
+const upd606g = text(await eng.call('memory_update', {
+  id: p606g, content: '版本 0.2.0：P606 丙的私密转共享记录新版', scope: 'workspace',
+}, A))
+const new606g = db.db.prepare('SELECT id FROM fact WHERE content = ?').get('版本 0.2.0：P606 丙的私密转共享记录新版')?.id ?? ''
+const own606g = ownerRow422(new606g)
+const read606gB = text(await eng.call('memory_read', { id: new606g, neighbors: 0 }, B))
+const read606gOldB = text(await eng.call('memory_read', { id: p606g, neighbors: 0 }, B))
+ok(new606g !== '' && new606g !== p606g && own606g.scope === 'workspace' && own606g.visibility === 'workspace', 'P606g 显式放宽为 workspace 时新版本按请求公开', `new=${new606g.slice(0, 8)} ${JSON.stringify(own606g)} ${upd606g.slice(0, 100)}`)
+ok(upd606g.includes('可见范围已改成 workspace') && read606gB.includes('P606 丙的私密转共享记录新版') && !read606gOldB.includes('P606 丙的私密转共享记录新版'), 'P606h 放宽只作用新版本，旧版本仍不向其他 agent 公开', `Bnew=${read606gB.slice(0, 100)} Bold=${read606gOldB.slice(0, 100)}`)
+
+const p606i = idOf(await eng.call('memory_remember', {
+  content: '版本 0.1.0：P606 丁显式重申私密的记录',
+  project: 'p606', importance: 2, keywords: ['p606', '版本'], scope: 'private',
+}, A))
+const upd606i = text(await eng.call('memory_update', {
+  id: p606i, content: '版本 0.2.0：P606 丁显式重申私密的记录新版', scope: 'private',
+}, A))
+const new606i = db.db.prepare('SELECT id FROM fact WHERE content = ?').get('版本 0.2.0：P606 丁显式重申私密的记录新版')?.id ?? ''
+const own606i = ownerRow422(new606i)
+const read606iB = text(await eng.call('memory_read', { id: new606i, neighbors: 0 }, B))
+ok(new606i !== '' && new606i !== p606i && own606i.owner === 'A' && own606i.scope === 'private' && own606i.visibility === 'private', 'P606i 显式重申与原条相同的 private，另存新条也保留原归属', `new=${new606i.slice(0, 8)} ${JSON.stringify(own606i)} ${upd606i.slice(0, 100)}`)
+ok(!read606iB.includes('P606 丁显式重申私密的记录新版'), 'P606j 显式重申 private 后其他 agent 仍读不到新版', read606iB.slice(0, 100))
 
 let bad = 0
 for (const one of results) {

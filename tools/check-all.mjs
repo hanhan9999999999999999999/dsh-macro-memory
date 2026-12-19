@@ -109,7 +109,7 @@ const STEPS = [
   ['tools/probe-dream-supersedes.mjs', '整理账本那句「一次做完」给的 id 不能被切回 8 位'],
   ['tools/probe-round-args.mjs', 'k / content_max 给小数要说清按几条几条算，整数不多话'],
   ['tools/probe-mute-missing.mjs', '静音时星图还没巡到：要说清等一轮再试，不许报成摘掉 N 跳'],
-  ['tools/probe-update-private.mjs', '被别人拒掉的更新不许留底、不许改 last_editor，也不许说「留底了」'],
+  ['tools/probe-update-private.mjs', '被别人拒掉的更新不许留底、不许改 last_editor，也不许说「留底了」；P606：版本号变化另存新条时继承原条目的 owner 与可见范围，私密新版仍只对原作者开放，共享新版保留原 owner、记下实际编辑者，显式改范围只作用新版本且旧版边界不动'],
   ['tools/probe-link-visibility.mjs', '别人 private 的目标不许连、不许排队——星图是共享的，排进去会被所有者补上'],
   ['tools/probe-project-scope.mjs', '项目全景对别人的 private 项目不许下「库里一条都没有」的结论，只能按可见范围说'],
   ['tools/probe-project-readonly.mjs', '项目全景只读边界（P552）：空工作区查项目、全局组、文档和预算提示都不建库或会话文件；已有库仍正常读内容并记查询'],

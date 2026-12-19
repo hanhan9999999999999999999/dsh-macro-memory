@@ -1,3 +1,11 @@
+## 发版后维护（2026-12-19，未发版） · P606 版本另存继承归属与私密范围
+
+- 起点 `04cc9def`（P605 已本地提交），改前归档 `D:\备份\20261219-175537-p606-version-scope\originals-head\files.tar`。版本仍 0.76.0，未推送、发版、同步实装或重启 DSH。
+- 病与根因：`vendor/meow-memory/lib/index.js` 的 versionSplitUpdate 在版本标签变化时另存新行。宏更新层的 `touchOwnerFor` 只更新已有归属，不插入；只有显式改 scope 的 commitScope 会给新 id 记边界。于是私密原作者更新版本时，新条 owner 为空、旧宏层隔离找不到记录，另一执行者能直接读出新版。问题在归属延续缺失，不是正文或向量索引泄露。
+- 改法：`lib/macro/visibility.js` 新增导出 `inheritOwnerFor(exec, meowDir, fromId, toId, { level } = {})`：只在 from/to 不同、目标尚无归属且来源有有效 owner 时写入；记录继承的 owner、scope、visibility、level 与真实 editor=self，返回 ok/inherited；失败沿用 owner store 的 lost 隔离记录机制。`lib/macro/defs/update.js` 在成功回读且新旧 id 不同时调用它；原有 touchOwnerFor 继续记录实际编辑者。显式新 scope 已由 commitScope 写下归属，继承函数不覆盖；warning 记到回执，原正文写入保留。未改 vendor、schema、依赖、客户端或工具协议。
+- 判据：`tools/probe-update-private.mjs` 26→36 条，真实引擎创建临时库、两个执行者。P606a–j 覆盖私密旧版更新为新版、继承 owner=A/private、B 读不到而 A 能读、旧版整行保持、共享原条目另人写新版保留原 owner 并记 editor=B、私密旧版显式公开只作用新版、旧版仍不可见、显式重申相同 private 仍继承、B 仍不可读。旧 `.analysis/p606-red2.log` 33 passed / 3 failed（b/c/f）：新行归属全空，B 读到新正文。最初夹具的 ownerRow 漏选 owner、另存回执文案假设有误，修正后为有效红。修后 `.analysis/p606-green.log` 36/36、5527 ms。
+- 相邻与读数：probe-update-revision 83/83、update-cli 17/17、update-guard 16 条、scope-change 40/40、fresh-visibility 21/21、foreign-private 28/28、link-visibility 22/22 全退出 0（`.analysis/p606-*.log`）；未跑全量。只向隔离临时库写入。baseline probe-update-private 26→36、960→5527 ms；总 counts 9885→9895、ms 1122644→1127211、含根 verify 自身 1 条对外 9896、223 支。`verify.mjs` 的 FD 源码检查固定枚举更新回执，已将新增的 `ownershipLine` 纳入；随后根验证在 `.analysis/p606-verify.log` ALL PASS，MT068 文档 9896 / 实测 9896（其它 7856 + 本支 2039 + 1）。
+
 ## 发版后维护（2026-12-19，未发版） · P605 没有旧槽位时不虚报已清掉
 
 - 起点 `1ca6440f`（P604 已本地提交），改前归档 `D:\备份\20261219-174818-p605-slot-receipt\originals-head\files.tar`。版本仍 0.76.0，未推送、发版、同步实装或重启 DSH。
