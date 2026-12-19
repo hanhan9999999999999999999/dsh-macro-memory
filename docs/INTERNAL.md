@@ -1,3 +1,14 @@
+## 发版后维护（2026-12-19，未发版） · P585 发布主语识别修订与同身份别名正例
+
+- 起点 `213011bd`（P584 已本地提交）；备份 `D:\备份\20261219-151130-p585-release-subject-modifiers\originals-head\files.zip`。真实发布仍 0.76.0，未 push/发版；正式库只读。
+- 复现：新增 `versionEvidence` 后没有覆盖主语识别的两个空档。P584 的 `foreignReleaseSubject` 只取紧邻发布动词前尾词。因此「dsh-live2d 昨天在 GitHub 正式发布 1.6.13」「ledger 上周正式发布 2.4.0」、以及「dsh-live2d 先完成回归测试，随后正式发布 1.6.13」仍会归到当前记录所属项目。另 `versionEvidence` 只把记录自己的 project 名解析为 ownerAliases，没有收入注册表里解析到该 canonical 的其他别名；别家记录说这个别名也误当自己。`.analysis/p585-red.log` 初版 **113 通过 / 3 失败**（P585a/f/h）。
+- 改 `lib/macro/projectprofile.js`：`releaseOwnership(row,options)` 保留规范化 owners、具有原拼写的 ownNames，并把已知外来项目单列。拆出 `tailReleaseActor` 处理紧邻尾词（识 owner、已知外来名或带分隔符 token）；新增 `leadingReleaseActor` 去引导连接词后识别分句开头主语（本项目/我们等己方代词、己方原名/别名、已知外来原名或带分隔符的外部 ASCII 标识）。`foreignReleaseSubject(text,index,ownership)` 先查紧邻尾词，未决则看最近句界后的各分句开头主语，后出现的明确主语覆盖先前状态，最后一个决定发布归属。保留 `PLANNED_BEFORE/UNSHIPPED_AFTER/EXTERNAL_BEFORE` 等旧守卫。四个版本匹配循环改为传 `text,m.index`，不再只传 `clauseBefore`；续列仍受 `foreignSeen` 保护。这样外部主语与动词间有状语、逗号后省略主语能识别；本项目修复外项目兼容性这类宾语不因出现在前句就阻断。`releaseVersions(row,options)` API 未改，选项语义多了 ownerAliases 的原拼写用途。
+- 改 `lib/macro/version-recall.js`：`versionEvidence(row,{registry,knownProjects})` 先求行拥有者规范身份集合，再遍历注册表别名条目 [key,from,canonical]，若 resolve 后身份属于该集合，就把它也加入 ownerAliases；识别别家和己方共用拼写时看身份，不是看到注册表词就全算己方。`orderVersionHits` 调用同一 evidence，无排序规则变化。未改 schema/工具面/依赖/网络/客户端。
+- 测：`tools/probe-search-versions.mjs` 新增 P585a–i（9 条，其中 a 聚合四个直接案例）：a 修饰语四例旧输出分别 ["1.6.13"],["1.6.13"],["2.4.0"],["1.6.13"]，修后全空；b 己方跨逗号继承 0.76.1；c 外来开头但后句显式己方覆盖 0.76.1；d 己方修复外来兼容性这个宾语后发布 0.76.1；e 直接传 ownerAliases=['pantry'] 时归同身份；f versionEvidence 经 registry 验证 canonical other-app 用别名 pantry 正例收、notes-app 用同别名反例排除（红时两者都收，实施中途真实引擎又暴露未登记的带连字符外来主语需直接识别）；g/h 真引擎 studio-app 0.4.0 + 更晚 dsh-live2d 带修饰语复盘，当前版与版本史先真交付不先复盘；i 真引擎 alias-notes 无己方发布/其它项目 global-app 的复盘不成为其发布。红 `.analysis/p585-red.log` 113/3；最终 `.analysis/p585-green-final.log` **116 passed / 0 failed，5600 ms**。
+- 相邻回归 `.analysis/p585-project.log` probe-project 与 `.analysis/p585-fusion.log` probe-fusion 均 ALL PASS（exit0）；真实库只读 `.analysis/p585-live-inspect.log` eligible=9 withVersions=3，同 P584 无新增误伤。
+- 读数：`tools/baselines.json` versions counts107→116、ms5613→5600；总基线计数原9719→**9728**（含根验证自身1条对外 **9729**），总ms1080714→1080701。聚合文档与EVAL/CHANGELOG/INTERNAL/FIX/check-all说明/骨架均已同步。只局部验证，未全量、未发版、未推送、未同步实装、未重启 DSH。
+- 边界：这是对项目主语和归属谓词的显式启发式，不是完整句法/语义分析；并列主语、被动句、引号里的转述、反讽和未知无分隔符普通名仍可能判不出，宁保守不收。已知项目名由 active project 记录与注册表提供；未识别不扩写为任意短词。无数据迁移，还原备份到213011bd即可。
+
 ## 发版后维护（2026-12-19，未发版） · P584 发布版本归属同时看记录所属项目与明示主语
 
 - 来源：P583 完结后对真实库做只读复核，起点 HEAD `a9848bad`，备份 `D:\备份\20261219-150345-p584-release-subject\originals-head\files.zip`；真实插件版本仍 0.76.0。

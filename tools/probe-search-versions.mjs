@@ -422,6 +422,46 @@ try {
   check('P584g 真实检索认识库中无分隔符的项目名，更晚的对照复盘不把别家版本塞给本项目', top(plainNameHistory) === ledgerRelease && plainNameHistory.rows[0]?.id !== ledgerAudit && plainNameHistory.rows[0]?.id !== orchardRelease, summary(plainNameHistory))
   const inheritedForeign = PP.releaseVersions({ project: 'dsh-macro-memory', title: '', content: '本项目已发布 0.76.0。dsh-live2d 正式发布 1.6.13，随后版本：1.7.0。' })
   check('P584h 别家发布的续列版本不能借本项目前一句的真实发布混进版本线', inheritedForeign.join(',') === '0.76.0', JSON.stringify(inheritedForeign))
+
+  const actorOptions = { knownProjects: ['dsh-macro-memory', 'dsh-live2d', 'ledger', 'orchard'] }
+  const actorRow = (content) => ({ project: 'dsh-macro-memory', title: '项目复盘', content })
+  const actorCases = [
+    '交付复盘：dsh-live2d 昨天在 GitHub 正式发布 1.6.13。',
+    'dsh-live2d 于12月18日正式发布了 1.6.13。',
+    'ledger 上周正式发布 2.4.0。',
+    'dsh-live2d 先完成回归测试，随后正式发布 1.6.13。',
+  ].map((content) => PP.releaseVersions(actorRow(content), actorOptions))
+  check('P585a 外部主语与发布动词之间有时间、地点或方式修饰语时仍不归给本项目', actorCases.every((versions) => versions.length === 0), JSON.stringify(actorCases))
+  const inheritedOwn = PP.releaseVersions(actorRow('本项目已完成回归测试，随后正式发布 0.76.1。'), actorOptions)
+  check('P585b 本项目主语跨逗号继承，后续真实发布仍识别', inheritedOwn.join(',') === '0.76.1', JSON.stringify(inheritedOwn))
+  const overriddenOwn = PP.releaseVersions(actorRow('dsh-live2d 先完成回归测试，随后 dsh-macro-memory 正式发布 0.76.1。'), actorOptions)
+  check('P585c 前句主语是别家、发布分句明确换成本项目时只认后者', overriddenOwn.join(',') === '0.76.1', JSON.stringify(overriddenOwn))
+  const objectNotSubject = PP.releaseVersions(actorRow('本项目修复了 dsh-live2d 的兼容性问题，随后正式发布 0.76.1。'), actorOptions)
+  check('P585d 前句把别家项目作为宾语或议题，不阻断本项目随后真实发布', objectNotSubject.join(',') === '0.76.1', JSON.stringify(objectNotSubject))
+  const ownAlias = PP.releaseVersions({ project: 'other-app', title: '', content: 'pantry 上周正式发布 2.4.0。' }, { ownerAliases: ['pantry'], knownProjects: ['other-app', 'pantry'] })
+  check('P585e 发布句主语是本项目的已登记别名时照常归给同一项目', ownAlias.join(',') === '2.4.0', JSON.stringify(ownAlias))
+  const actorAliasRegistry = { aliases: { pantry: { canonical: 'other-app', from: 'pantry' } } }
+  const resolvedOwnAlias = versionPolicy.versionEvidence({ project: 'other-app', title: '', content: 'pantry 上周正式发布 2.4.0。' }, { registry: actorAliasRegistry, knownProjects: ['pantry', 'other-app', 'notes-app'] })
+  const resolvedForeignAlias = versionPolicy.versionEvidence({ project: 'notes-app', title: '', content: 'pantry 上周正式发布 2.4.0。' }, { registry: actorAliasRegistry, knownProjects: ['pantry', 'other-app', 'notes-app'] })
+  check('P585f versionEvidence 把同身份别名视为本项目、别家项目使用同名别名仍排除', resolvedOwnAlias.join(',') === '2.4.0' && resolvedForeignAlias.length === 0, JSON.stringify({ resolvedOwnAlias, resolvedForeignAlias }))
+
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  const studioRelease = (await eng.call('memory_remember', { level: 'project', subcategory: 'ops', content: 'studio-app 正式发布 0.4.0：基础版交付。', keywords: ['studio-app', '正式发布', '最新正式版', '版本历史', '里程碑', 'release'], importance: 4, project: 'studio-app' }, as)).text.match(/id=([a-zA-Z0-9_-]+)/)?.[1]
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  const studioAudit = (await eng.call('memory_remember', { level: 'project', subcategory: 'decisions', content: '项目复盘：dsh-live2d 昨天在 GitHub 正式发布 1.6.13。', keywords: ['studio-app', '正式发布', '最新正式版', '版本历史', '里程碑', 'release'], importance: 4, project: 'studio-app' }, as)).text.match(/id=([a-zA-Z0-9_-]+)/)?.[1]
+  if (!studioRelease || !studioAudit) throw new Error('studio audit fixture failed')
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  const studioCurrent = await search({ query: 'studio-app 当前最新正式版是哪个', k: 6 })
+  const studioHistory = await search({ query: 'studio-app 的版本历史', k: 10 })
+  check('P585g 真实检索中带修饰语的外部发布复盘不能成为本项目的当前正式版', top(studioCurrent) === studioRelease && studioCurrent.rows[0]?.id !== studioAudit, JSON.stringify({ studioRelease, studioAudit, rows: studioCurrent.rows }))
+  check('P585h 真实版本史中该复盘不参与项目发布排序，本项目的已交付版本仍排在前', top(studioHistory) === studioRelease && studioHistory.rows[0]?.id !== studioAudit, JSON.stringify({ studioRelease, studioAudit, rows: studioHistory.rows }))
+
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  const aliasAppRelease = (await eng.call('memory_remember', { level: 'project', subcategory: 'ops', content: 'global-app 正式发布 3.2.0：交付新版。', keywords: ['alias-notes', 'global-app', '正式发布', '版本历史'], importance: 4, project: 'global-app' }, as)).text.match(/id=([a-zA-Z0-9_-]+)/)?.[1]
+  const aliasNotesAudit = (await eng.call('memory_remember', { level: 'project', subcategory: 'decisions', content: '项目复盘：global-app 上周正式发布 3.2.0。', keywords: ['alias-notes', '正式发布', '版本历史'], importance: 4, project: 'alias-notes' }, as)).text.match(/id=([a-zA-Z0-9_-]+)/)?.[1]
+  if (!aliasAppRelease || !aliasNotesAudit) throw new Error('plain-name attribution fixture failed')
+  const plainActorHistory = await search({ query: 'alias-notes 的版本历史', k: 8 })
+  check('P585i 真实检索中无分隔符外部项目名后跟修饰语，同样不从另一项目的复盘生成发布记录', top(plainActorHistory) !== aliasNotesAudit, summary(plainActorHistory))
 } finally {
   await eng.close()
   rmSync(tmp, { recursive: true, force: true })
