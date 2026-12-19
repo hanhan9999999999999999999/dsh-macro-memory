@@ -283,6 +283,46 @@ try {
   const noteInRelease = PP.releaseVersions({ title: '0.76.0 发布记录', content: '0.76.0 正式发布：兼容 Node.js 版本 22.11.0，并修复旧版工具。' })
   check('P577c 标题与正文里的外部产品版本不算项目发布，真实发布记录里顺带提到的依赖版本也不混入', depTitleVersions.length === 0 && depBodyVersions.length === 0 && noteInRelease.join(',') === '0.76.0', JSON.stringify({ depTitleVersions, depBodyVersions, noteInRelease }))
 
+  const planNote = (await eng.call('memory_remember', { level: 'project', subcategory: 'ops', content: '计划发布 2.0.0：草稿仍在评审，尚未发布。', keywords: ['dep-app', '发布', '版本', '2.0.0', '计划'], importance: 4, project: 'dep-app' }, as)).text.match(/id=([a-zA-Z0-9_-]+)/)?.[1]
+  if (!planNote) throw new Error('planned release fixture seed failed')
+  const plannedCurrent = await search({ query: 'dep-app 现在最新正式版是哪个', k: 8 })
+  check('P582a 更晚的发布计划不能顶掉该项目已经落地的正式版', top(plannedCurrent) === depRelease, summary(plannedCurrent))
+  const plannedHistory = await search({ query: 'dep-app 的版本历史', k: 8 })
+  check('P582b 发布计划不是发布记录，版本史先列已落地版本', top(plannedHistory) === depRelease && plannedHistory.rows[0]?.id !== planNote, summary(plannedHistory))
+  const unshipped = [
+    { title: '0.77.0 尚未发布（候选草稿）', content: '仍在验收。' },
+    { title: '', content: '计划发布 0.77.0，目前仍在验收。' },
+    { title: '', content: '将于下个迭代发布 0.77.0，还未进入发版流程。' },
+    { title: '0.77.0 发布计划', content: '待评审。' },
+    { title: '', content: '正式发布 0.77.0 的草案还在评审，等待确认。' },
+    { title: 'v0.77.0 正在开发，尚未发布。', content: '' },
+    { title: '', content: '计划发布 v0.78.0，等待评审。' },
+  ].map((row) => PP.releaseVersions(row))
+  check('P582c 草稿、候选和计划中的版本不算已发布版本', unshipped.every((versions) => versions.length === 0), JSON.stringify(unshipped))
+  const incidental = [
+    { title: '0.76.0 发布记录', content: '0.76.0 正式发布：Node.js 运行时升级到 22.11.0，并修复旧版工具。' },
+    { title: '', content: '本版本 0.76.0 正式发布，同时将 Electron 运行时升级到 38.1.0。' },
+    { title: '', content: '0.76.0 正式发布，修复版本 0.75.0 的兼容问题。' },
+    { title: '', content: '0.76.0 正式发布，之前版本 0.75.0 有缺陷。' },
+  ].map((row) => PP.releaseVersions(row))
+  check('P582d 发布记录的依赖升级、受影响旧版本只是旁述，不占用该记录的发布版本', incidental.every((versions) => versions.join(',') === '0.76.0'), JSON.stringify(incidental))
+  const mixedProfile = PP.buildProjectProfile({
+    project: 'mixed-release',
+    groups: new Map([['ops', [{ level: 'project', short: 'mixed01', row: { id: 'mixed01', title: '0.76.0 发布记录', content: '0.76.0 正式发布：Node.js 运行时升级到 22.11.0，并修复旧版工具。', subcategory: 'ops', status: 'active', updated_at: Date.now() } }]]]),
+    maxChars: 1200,
+  })
+  check('P582e 项目画像的版本线只出现该项目本次发布的 0.76.0，不把依赖或旧缺陷版本列为里程碑', mixedProfile.includes('- 0.76.0 ·') && !mixedProfile.includes('- 22.11.0 ·') && !mixedProfile.includes('- 0.75.0 ·'), mixedProfile.split('\n').filter((line) => line.startsWith('- ') || line.includes('版本线')).join(' | ').slice(0, 280))
+  const shipped = [
+    { title: '', content: '已经发布了 v0.76.0，修复旧版工具。' },
+    { title: '', content: 'v0.76.0 已正式上线，并提供版本说明。' },
+    { title: '', content: '0.76.0 里程碑：交付新版本。' },
+    { title: '', content: '项目里程碑升级到 v0.76.0。' },
+    { title: '', content: '版本 0.76.0：发布记录与升级说明。' },
+    { title: '', content: '截至 2026-12-12 的记录，1.6.13 已发布到 GitHub Release；后续状态要重新核实。' },
+  ].map((row) => PP.releaseVersions(row))
+  const shippedExpected = ['0.76.0', '0.76.0', '0.76.0', '0.76.0', '0.76.0', '1.6.13']
+  check('P582f 明确说明已经发布、已上线、里程碑升级或发布记录的版本仍被识别，收紧规则不靠一律丢句', shipped.length === shippedExpected.length && shipped.every((versions, i) => versions.join(',') === shippedExpected[i]), JSON.stringify(shipped))
+
   const alphaOverview = (await eng.call('memory_remember', { level: 'project', subcategory: 'overview', content: 'alpha-fixture 里程碑：正式发布 9.9.0，提供稳定版核心能力，版本历史从这里开始。', keywords: ['alpha-fixture', '正式发布', '版本历史', '历代版本', '里程碑', '版本线'], importance: 4, project: 'alpha-fixture' }, as)).text.match(/id=([a-zA-Z0-9_-]+)/)?.[1]
   await new Promise((resolve) => setTimeout(resolve, 30))
   const betaMixed = (await eng.call('memory_remember', { level: 'project', subcategory: 'ops', content: 'beta-fixture 正式发布 0.12.0，版本历史新增检索，历代版本更迭由此记录，最新版本。', keywords: ['beta-fixture', '正式发布', '版本历史', '历代版本', '里程碑', '版本线'], importance: 4, project: 'beta-fixture' }, as)).text.match(/id=([a-zA-Z0-9_-]+)/)?.[1]

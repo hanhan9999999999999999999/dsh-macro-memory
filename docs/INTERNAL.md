@@ -1,3 +1,14 @@
+## 发版后维护（2026-12-19，未发版） · P582 项目版本线只认明确交付的发布，排除计划与旁述依赖
+
+- 来源：复查 P577 的发布版本提取规则，发现弱标记「升级／版本／修复／里程碑／修复」仍把计划、依赖／受影响旧版算入 `releaseVersions`；被 `includeVersionRecords`、`prioritizeVersionHits` 与项目画像共用影响排序。起点 HEAD `e0589187`，备份 `D:\备份\20261219-145821-p582-release-provenance\`，包含 HEAD 归档、改动快照与 patch；真实版本仍 0.76.0。
+- 旧实现与临时复现：旧解析器对标题“0.77.0 尚未发布”等直接取标题版本，对内容“计划发布 0.77.0”等以弱词取版本；对“0.76.0 正式发布：Node.js 运行时升级到 22.11.0，并修复旧版工具。”返回 `[0.76.0,22.11.0,0.75.0]`。隔离脚本 `.analysis/p582-repro.mjs` 与真引擎夹具提供红证，不依赖英文大小写或某个固定测试句的硬编码。
+- 修复：`lib/macro/projectprofile.js` 的 `releaseVersions(row)` 不再对整行任意语义版本做弱关联。改为显式发布语义：`VERSION_AFTER_RELEASE_RE`（发布／发版／上线／推出的前置版本号）、`VERSION_BEFORE_RELEASE_RE`（版本号后接可选的已／已经与正式等修饰及发布／上线／released／release／changelog，排除计划／草案／待定／准备及“发布前”）、`MILESTONE_RELEASE_RE`（里程碑已升级／更新／发布／迭代到版本）、`RELEASE_LABEL_RE`（版本 x.y.z 后短句内明确写发布记录／发布说明等，只在该整句不含草稿计划等时有效）、`VERSION_CONTINUATION_RE`（前置版本已经确认交付后，同段后续／随后／之后／依次／相继等承接的版本）。标题开头版本与正文显式 v 版本开头的兼容规则保留，但仍拒绝未交付的尾语。
+- 边界：前后否定和计划词按子句检查，`clauseBefore` 在最近句号、分号、逗号、问号、叹号、换行处截断；`EXTERNAL_BEFORE` 保留已知外部产品上下文，`PLANNED_BEFORE`／`UNSHIPPED_AFTER` 排除尚未交付，`NON_SUBJECT_BEFORE` 排除“修复／回滚／兼容／影响／降级／移除旧版本 x.y.z”把受影响版本误当发布。不恢复旧通配“升级到”模糊句；这是精度优先的取舍，不宣称感知发布真实时间。未改排序、过滤器、schema、工具、依赖、网络、vendor 或客户端。
+- 红绿：`tools/probe-search-versions.mjs` 新增 P582a–f。旧版 `.analysis/p582-red.log` **89 通过 / 5 失败**：P582a/b 是更晚计划 2.0.0 顶掉真实 dep-app 1.4.0（改用高于真实版计划，确保能独立击穿语义排序）；P582c 返回七个草稿版本；P582d 返回依赖与旧版；P582e 画像版本线列出 22.11.0 排在 0.76.0 前。最终 `.analysis/p582-timed.log` **95 通过 / 0 失败，5,843 ms**。相邻 `probe-project` 与 `probe-fusion` 全通过，日志 `.analysis/p582-project.log`、`.analysis/p582-fusion.log`；相关 JS 语法检查通过。
+- 真实库只读抽查：`.analysis/p577-live-inspect.mjs` 与 `.analysis/p582-live-row.mjs` 只读正式 `.dsh-meow/memory.db`，不写记忆。9 条合格项目事实中有版本的由 2 到 3：保留 dsh-macro-memory 的 `0mxu1500l`（运维，0.76.0）和 `0mxu14zib`（概览，0.76.0）；新增 `0mxtmrvfb-d0d77374b3484a10b9975072fb`（dsh-live2d，最终概述，updated_at 1797637198295，1.6.13 已发布到 GitHub Release）。这是旧版漏掉的真实已交付说明，不是把草稿或依赖误报；没有正式库写入。
+- 基线与文档：versions counts 89→95、ms 5650→5843，总和 9,701→9,707，含根验证自身 1 条对外 9,708。同步 `tools/baselines.json`、`tools/check-all.mjs` 探针说明、README、docs README／GLOSSARY／ONBOARDING／EVAL-CLAIMS、CHANGELOG、本台账、FIX 报告并重生骨架；全部为发版后维护，不开新版本。
+- 还原：将 `lib/macro/projectprofile.js`、版本探针、基线及文档恢复起点归档，再运行版本专项；无数据库迁移。未全量回归、未发版、未推送、未同步实装、未重启 DSH。
+
 ## 发版后维护（2026-12-19，未发版） · P581 `--nebula` 独立引擎目标与发版文档九处口径收口
 
 - 来源：P580 后在 `tools/bump-version.mjs` 看到 `--nebula` 的实现与用法不符，并复查 `docs/RELEASE.md` 发现开头摘要与第 2 节标题还写旧七处、第 47 行仍警告 `--nebula` 写错。P581 一起收口，不另立发版。
