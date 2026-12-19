@@ -271,6 +271,70 @@ ok('K21 拿不到工作区 → 独立文案，不装成「没花过」', S.readS
   ok('K27 隐藏账里存 8 位短 id 也挡得住（回执印的就是短 id），且不误伤别人', !short.body.includes('短 id 用例') && short.body.includes('贵的短条') && short.body.includes('5 条 ·'), `${freshId.slice(0, 8)} | ${short.body.split('\n')[1]?.trim()}`)
 }
 
+// ── P639 日志实测也要按执行者的可见范围结账，不能从旁边的聚合数旁路 ─────────────
+{
+  const scopedWs = mkdtempSync(join(tmpRoot, 'scoped-'))
+  const scopedDb = Meow.getDb(scopedWs, '.dsh-meow')
+  scopedDb.insert({ level: 'fact', content: 'P639 别人的私密：保险柜第二层密码。', project: 'p639', scope: 'private' })
+  scopedDb.insert({ level: 'fact', content: 'P639 公开乙：周五交稿。', project: 'p639' })
+  scopedDb.insert({ level: 'fact', content: 'P639 公开丙：周一评审。', project: 'p639' })
+  scopedDb.p("UPDATE fact SET hit_count = 2 WHERE content LIKE 'P639 公开乙%'").run()
+  const privateId = String(scopedDb.p("SELECT id FROM fact WHERE content LIKE 'P639 别人的私密%'").get().id)
+  const privateTag = privateId.slice(0, 8)
+  const publicTag = 'p639pubb'
+  const thirdTag = 'p639pubc'
+  const logPath = join(scopedWs, '.dsh-meow', 'dream-debug.log')
+  const hitLine = (sid, len, picks) =>
+    `[2026-12-20T02:00:00.000Z] hit-chain pid=1 sid=${sid} textLen=${len} hit=yes floor=0 qfloor=0 gated=0 body=240 bodyCut=0 sim=1 repeated=0 margin=0 released=0 reinject=0 picks=${picks} drops=- spent=${len}/∞\n`
+  writeFileSync(
+    logPath,
+    hitLine('p639-private', 100, `${privateTag}:77:full:0`) +
+      hitLine('p639-mixed', 180, `${privateTag}:77:full:0,${publicTag}:50:full:0`) +
+      hitLine('p639-public', 130, `${publicTag}:50:full:0,${thirdTag}:60:full:0`) +
+      hitLine('p639-legacy', 70, '-'),
+  )
+  const cfg = { injectTurnMaxChars: 8000, injectMaxChars: 0, injectBodyMax: 240 }
+  const all = S.readSpendPanel({ workspace: scopedWs, config: cfg })
+  ok(
+    'P639a 不给隐藏范围时保留原实测口径：四轮（含一行无按条记录）共 480 字、五条次',
+    all.body.includes('4 轮命中注入共 480 字 / 平均 120 字每轮') && all.body.includes('5 条次'),
+    all.body.split('\n').find((x) => x.includes('日志实测：')),
+  )
+  const own = S.readSpendPanel({ workspace: scopedWs, config: cfg, hidden: new Set([privateId]) })
+  ok(
+    'P639b 隐藏别人的 private 后，日志实测只计可见：两轮共 160 字（50+110）、三条次，不把整行混合注入或旧行算进去',
+    own.body.includes('2 轮命中注入共 160 字 / 平均 80 字每轮') && own.body.includes('3 条次') &&
+      !own.body.includes('4 轮命中注入') && !own.body.split('\n').find((x) => x.includes('日志实测')).includes('480 字'),
+    own.body.split('\n').find((x) => x.includes('日志实测')),
+  )
+  ok(
+    'P639c 过滤后明说这是日志中可见条目的字数、缺归属的旧行不推算；私密标题和 id 都不出现，公开条目仍在榜单',
+    own.body.includes('只计日志中可见的条目字数') && own.body.includes('缺按条记录') &&
+      !own.body.includes('保险柜') && !own.body.includes(privateId) && own.body.includes('P639 公开乙'),
+    own.body.split('\n').find((x) => x.includes('日志实测')),
+  )
+  const onlyPrivateWs = mkdtempSync(join(tmpRoot, 'private-only-'))
+  const onlyDb = Meow.getDb(onlyPrivateWs, '.dsh-meow')
+  onlyDb.insert({ level: 'fact', content: 'P639 唯一私密正文', project: 'p639', scope: 'private' })
+  const onlyId = String(onlyDb.p("SELECT id FROM fact WHERE content LIKE 'P639 唯一私密正文%'").get().id)
+  writeFileSync(join(onlyPrivateWs, '.dsh-meow', 'dream-debug.log'), hitLine('p639-only', 100, `${onlyId.slice(0, 8)}:77:full:0`))
+  const onlyBody = S.readSpendPanel({ workspace: onlyPrivateWs, hidden: new Set([onlyId]) }).body
+  const viaPrivate = String(await adminOf().execute({ action: 'budget' }, { ...wsOf(onlyPrivateWs), visibility: { hidden: new Set([onlyId]) } }) ?? '')
+  ok(
+    'P639d 只有别人私密的日志轮次时，面板不声称「还没有一轮注入成功」，也不报 1 轮或 100 字；admin 接线同样过滤',
+    onlyBody.includes('你的可见范围内没有可计入的注入轮次') && !onlyBody.includes('还没有一轮注入成功') && !onlyBody.includes('1 轮命中注入') && !onlyBody.includes('100 字') &&
+      viaPrivate.includes('你的可见范围内没有可计入的注入轮次') && !viaPrivate.includes('P639 唯一私密正文'),
+    onlyBody.split('\n').find((x) => x.includes('日志实测：')),
+  )
+  const shortHidden = S.readSpendPanel({ workspace: scopedWs, config: cfg, hidden: new Set([privateTag]) })
+  ok(
+    'P639e 隐藏账存八位短 id 也能滤掉对应 picks；空隐藏集则保留全部实测',
+    shortHidden.body.includes('2 轮命中注入共 160 字') && !shortHidden.body.includes('480 字') &&
+      S.readSpendPanel({ workspace: scopedWs, config: cfg, hidden: new Set() }).body.includes('4 轮命中注入共 480 字'),
+    shortHidden.body.split('\n').find((x) => x.includes('日志实测')),
+  )
+}
+
 Meow.closeAllDbs?.()
 if (fail > 0) {
   console.log('\n失败清单：\n  - ' + bad.join('\n  - '))

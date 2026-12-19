@@ -1,3 +1,11 @@
+## 发版后维护（2026-12-20，未发版） · P639 注入花费的日志实测按可见条目计
+
+- 起点 clean HEAD 42739c56，发布版本仍 0.78.0。修改前备份 `D:\备份\20261220-024344-p639-spend-hidden-measure\originals-head.zip`（25,104,800 B），路径见 `.analysis/p639-backup-path.txt`。另查 tokencost/cost 未发现本支可复现扩围。
+- 缺陷：lib/macro/spend.js measuredInject(ws,dir) 读取整份 dream-debug.log，仅按 hit=yes 求 e.len 与 picks 长度，未应用调用者 hidden；readSpendPanel 的标题汇总额与同面板过滤后的估算口径混在一起。纯私密夹具旧面板写日志实测 1 轮命中共 100 字，P639b/c/e 也红，旧码 .analysis/p639-red.log exit1 31通过/4失败（a 无隐藏正对照旧绿）。常见日志只记前八条 picks 和短 8 位 id，不能把 textLen 当可见整轮字数。
+- 最小修法：measuredInject 接收 hidden，保留无范围时旧行为；有有效隐藏 id 时 scoped=true，逐命中行取 recorded picks，用现成 hiddenHit 过滤，只加总可见已记录条目的 chars/条次；无可见记录的行不计轮数，混合轮不以 textLen 补差，缺 picks 的旧行不推算。readSpendPanel 传 hidden，明说日志中可见条目字数与覆盖边界，空可见命中时区分日志尚无命中与当前可见范围无可计轮次。未改估算规则、日志写入、引擎、工具输入或原始行。
+- 验收：tools/probe-spend.mjs 新 P639a–e 30→35；a 无 hidden 保存四轮480字5条次；b hidden private 仅可见2轮160字(50+110)3条次；c 明示可见口径、不泄标题/id、公开条在榜；d 只有私密日志时不误报并核对 admin 接线；e 短8隐藏有效、空集保持原口径。测试夹具曾修合成公开短 id 避免同毫秒前缀冲突、给公开条命中次数2以入榜、只看日志实测行避免误匹配“>480 字”提示；均非生产改动。修后 .analysis/p639-green1.log、p639-green2.log 均35/35 exit0，两次实测3137ms/2214ms，基线保存2214ms。相邻 .analysis/p639-inject-hidden.log10/10、p639-injectlog.log86/86、p639-inject-budget.log63/63、p639-cost.log ALL PASS，全部 exit0。仅局部，未全量；公开测字数小计不等于完整注入总额，短id同前缀只可能保守少计。
+- 读数与范围：tools/baselines.json probe-spend counts30→35、ms1124→2214、budget30000不动；223支合计 counts10078、ms1159455，根counts2039不动，对外含根自证1=10079，历史记录保留。README中英、docs README/GLOSSARY/ONBOARDING/EVAL-CLAIMS当前口径及CHANGELOG/INTERNAL同步，check-all描述更新，骨架重生。未同步实装、未重启DSH、未写正式库、未push或发版。
+
 ## 发版后维护（2026-12-20，未发版） · P638 覆盖导入预览计数与实际模式对齐
 
 - 起点 clean HEAD 5083390d，发布版本仍 0.78.0。修改前备份 `D:\备份\20261220-023759-p638-import-overwrite-preview\originals-head\files.zip`（25,101,059 B），路径记录 `.analysis/p638-backup-path.txt`。
