@@ -17847,8 +17847,13 @@ ${e.stack ?? ""}` : String(e)}
   };
   const reflectQueuedTurn = /* @__PURE__ */ new Map();
   const MAX_REFLECT_TRACKED = 512;
-  ctx.on("agent/turn-stopping", ({ agent, turn }) => {
+  ctx.on("agent/turn-stopping", ({ agent, turn, signal }) => {
     try {
+      // [local-patch 2026-12-19 P601] 前置异步收尾钩子挂起时可能发生取消；已中止的回调只保存暂停，不能推进或封存后台任务。
+      if (signal?.aborted) {
+        pauseBackgroundTurn(agent, resolved.projectDir);
+        return;
+      }
       turnStoppingCore(agent, turn);
     } catch (e) {
       try {

@@ -1,3 +1,11 @@
+## 发版后维护（2026-12-19，未发版） · P601 已中止的收尾回调只保存后台任务暂停
+
+- 起点 `9ae54004`（P600 已本地提交），改前归档 `D:\备份\20261219-173023-p601-aborted-stopping\originals-head.zip`。版本仍 0.76.0，未推送、发版、同步实装或重启 DSH。
+- 病与根因：托管层 `dsh-agent-loop` 在追加 completed 的 `turn/end` 前等待 `agent/turn-stopping` 串行广播，payload 带本回合的 AbortSignal。`dsh-agent/lib/types/dispatch.js` 的异步 serial 与 cordis 的 `await Reflect.apply` 允许前面挂起的异步监听器让出执行；此时用户取消可以先发生，轮到本插件时 signal 已 aborted。旧插件回调只取 `{agent,turn}`，仍走正常收尾：`advanceDream` 推进租约、重给下一组或 `finalizeDream` 封存，反思则 `clearBackgroundJob` 后落完成。宿主在广播返回后的 `signal.throwIfAborted()` 才把回合记为 aborted，已经太迟。这是带前置异步收尾钩子的可达竞态；不是声称单监听同步路径也会在两个语句之间被抢占。
+- 改法：`vendor/meow-memory/lib/index.js` 的 `ctx.on("agent/turn-stopping", ({agent,turn,signal}) => …)` 在调用 `turnStoppingCore` 前检查 `signal?.aborted`；为真就 `pauseBackgroundTurn(agent, resolved.projectDir)` 并立即 return。它只把 running/queued 的持久任务改为 waiting，不推进、不封存、不发消息；turn/end aborted 的既有事件处理仍幂等。正常 signal 或旧宿主未带 signal 的路径完全沿用原逻辑；不改托管层、取消语义、租约、组推进、schema、工具面、依赖或正式库。
+- 判据：`tools/probe-memory-resume.mjs` 46→51 条，复用真实 apply 注册的回调与临时库。P601a/b：运行中的两组梦境收到已中止信号后，发送数不增、任务 waiting 且组号/租约仍为 0、未封存；turn/end aborted 后正常用户轮用未中止信号收尾，followup 带【续做】续排第 1/2 组、attempts=1。P601c/d/e：运行中的反思在已中止收尾后保留 waiting 与原报文；正常用户轮续排原摘录 jobs queued；续做真正以正常信号结束才清理。旧 `.analysis/p601-red.log` 四项失败（a/b/c/d；e 是修后正常收尾路径的对照），输出梦境 `sent=2 job=queued/1` 而应为 waiting/0，反思 `job=undefined`；修后 `.analysis/p601-green.log` **51 passed / 0 failed、4916 ms**。
+- 相邻与读数：probe-dream-unsent、dream-empty、dream-slim、dream-panel、dream-supersedes、reflect-settle、reflect-message 全部退出 0（`.analysis/p601-<name>.log`）。counts 46→51、ms 4488→4916，预算 30000 不变；全库仍 223 支，总 counts 9862→9867、ms 1117300→1117728，含根验证自身 1 条对外 9863→9868。`vendor/VENDOR.json` 重生、骨架及聚合文档同步。未跑全量；仅隔离夹具，无正式库写入。
+
 ## 发版后维护（2026-12-19，未发版） · P600 用户暂停的梦境跨租约到期仍可续做
 
 - 起点 `6bdc6489`（P599 已本地提交），改前归档 `D:\备份\20261219-172500-p600-paused-lease\originals-head\files.zip`。版本仍 0.76.0，未推送、发版、同步实装或重启 DSH。

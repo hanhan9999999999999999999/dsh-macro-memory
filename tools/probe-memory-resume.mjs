@@ -263,6 +263,52 @@ try {
   dbZombie.touchWindow(sidZombie, wsZombie, Date.now())
   M.dreamSweepOnce({ get: () => undefined }, { enabled: true, idleMinutes: 0 }, dir, new Map([[sidZombie, wsZombie]]), noop)
   ok('P600c 真正失联的 running 租约仍按原规则释放', dbZombie.getDreamLease(sidZombie) === null && M.readBackgroundJob(dbZombie, 'dreamresume', sidZombie) === undefined, JSON.stringify(M.readBackgroundJob(dbZombie, 'dreamresume', sidZombie)))
+
+  // P601：取消竞态下，turn-stopping 可能带着已经中止的 signal 才轮到这个回调。不能把已取消的梦境组算完成，也不能把反思清掉。
+  const wsAbortD = wsOf('aborted-stopping-dream'); cleanup.push(wsAbortD)
+  const sidAbortD = 'p601-aborted-stopping-dream'
+  const dbAbortD = M.getDb(wsAbortD, dir)
+  dbAbortD.insert({ level: 'fact', content: 'P601 取消耗时夹具：尚未完成的梦境组不能因迟到的收尾回调而跳组。', project: '全局', source_session: sidAbortD })
+  const ad = hookAgent(wsAbortD, sidAbortD)
+  M.startWindowDream(ctx, ad.agent, wsAbortD, dir, noop, 30, {})
+  dbAbortD.setDreamMeta(`dreamplan:${sidAbortD}`, JSON.stringify([{ kind: 'project-summary', projects: ['取消前'] }, { kind: 'project-summary', projects: ['取消后'] }]))
+  await ad.emit('turn/start', { turn: 1 })
+  await ad.emit('user/message', { source: ad.sent[0].m.source, content: ad.sent[0].m.content })
+  const abortD = new AbortController()
+  abortD.abort('P601 probe: user canceled while an earlier stopping hook was pending')
+  await onHook('agent/turn-stopping', { agent: ad.agent, turn: 1, signal: abortD.signal })
+  const heldD = M.readBackgroundJob(dbAbortD, 'dreamresume', sidAbortD)
+  ok('P601a 已中止的收尾不推进梦境组，改为保存 waiting', ad.sent.length === 1 && heldD?.status === 'waiting' && heldD?.group === 0 && dbAbortD.getDreamLease(sidAbortD)?.group_idx === 0 && dbAbortD.getWindow(sidAbortD)?.last_dream_time === null, `sent=${ad.sent.length} job=${heldD?.status}/${heldD?.group}`)
+  await ad.emit('turn/end', { turn: 1, reason: { kind: 'aborted', reason: 'user-interject' } })
+  await ad.emit('turn/start', { turn: 2 })
+  await ad.emit('user/message', { source: { kind: 'user' }, content: [{ type: 'text', text: '取消已经结束，先回答这个问题' }] })
+  await onHook('agent/turn-stopping', { agent: ad.agent, turn: 2, signal: new AbortController().signal })
+  const resumedD = M.readBackgroundJob(dbAbortD, 'dreamresume', sidAbortD)
+  ok('P601b 取消结束后正常用户轮仍续做刚才被打断的原组', ad.sent.length === 2 && ad.sent[1].via === 'followup' && textOf(ad.sent[1].m).includes('[meow-dream-group 1/2') && textOf(ad.sent[1].m).includes('【续做】') && resumedD?.status === 'queued' && resumedD?.group === 0 && resumedD?.attempts === 1, `sent=${ad.sent.length} job=${resumedD?.status}/${resumedD?.group}`)
+
+  const wsAbortR = wsOf('aborted-stopping-reflect'); cleanup.push(wsAbortR)
+  const sidAbortR = 'p601-aborted-stopping-reflect'
+  const dbAbortR = M.getDb(wsAbortR, dir)
+  const rawAbortR = { role: 'user', content: [{ type: 'text', text: '[meow-memory-reflect] P601 被取消的反思原任务。\n\n【最近一轮摘录】\n取消之后还要接着整理。' }], source: { kind: 'plugin:meow-memory' } }
+  M.queueReflectBackground(dbAbortR, sidAbortR, rawAbortR)
+  const ar = hookAgent(wsAbortR, sidAbortR)
+  await ar.emit('turn/start', { turn: 10 })
+  await ar.emit('user/message', { source: rawAbortR.source, content: rawAbortR.content })
+  const abortR = new AbortController()
+  abortR.abort('P601 probe: user canceled while an earlier stopping hook was pending')
+  await onHook('agent/turn-stopping', { agent: ar.agent, turn: 10, signal: abortR.signal })
+  const heldR = M.readBackgroundJob(dbAbortR, 'reflectresume', sidAbortR)
+  ok('P601c 已中止的收尾保留原反思 waiting，不误清任务', heldR?.status === 'waiting' && heldR?.message.includes('被取消的反思原任务') && ar.sent.length === 0, `job=${heldR?.status} sent=${ar.sent.length}`)
+  await ar.emit('turn/end', { turn: 10, reason: { kind: 'aborted', reason: 'user-interject' } })
+  await ar.emit('turn/start', { turn: 11 })
+  await ar.emit('user/message', { source: { kind: 'user' }, content: [{ type: 'text', text: '先处理我的问题' }] })
+  await onHook('agent/turn-stopping', { agent: ar.agent, turn: 11, signal: new AbortController().signal })
+  const resumedR = M.readBackgroundJob(dbAbortR, 'reflectresume', sidAbortR)
+  ok('P601d 后续正常用户轮续排刚才被取消的原反思', ar.sent.length === 1 && ar.sent[0].via === 'followup' && textOf(ar.sent[0].m).includes('取消之后还要接着整理') && textOf(ar.sent[0].m).includes('【续做】') && resumedR?.status === 'queued' && resumedR?.attempts === 1, `sent=${ar.sent.length} job=${resumedR?.status}`)
+  await ar.emit('turn/start', { turn: 12 })
+  await ar.emit('user/message', { source: ar.sent[0].m.source, content: ar.sent[0].m.content })
+  await onHook('agent/turn-stopping', { agent: ar.agent, turn: 12, signal: new AbortController().signal })
+  ok('P601e 只有未中止的正常收尾才清理已完成的续做反思', ar.sent.length === 1 && M.readBackgroundJob(dbAbortR, 'reflectresume', sidAbortR) === undefined)
 } finally {
   for (const ws of cleanup) { try { M.getDb(ws, dir).close?.() } catch {} }
   try { rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }) } catch {}

@@ -238,7 +238,7 @@ const STEPS = [
   ['tools/probe-dream-panel.mjs', '整理面板的 limit / page 被夹值或落回默认时要讲出来，别把「夹完的数」说成「你要的」'],
   ['tools/probe-dream-slim.mjs', '整理不许涨（0.9.3 · W7 / F17）：dream 收尾要能点数「这一轮把库变重了还是变轻了」——条数与字数两个量纲都在同一刻取、只数 active、差额写进留痕与回执（净增与净减各一句，三语齐），压掉的字能看见'],
   ['tools/probe-dream-empty.mjs', '空窗口不开空梦（0.65.0-dev · P30）：collectDreamRounds 不再无条件塞一个空 topic 轮——零记忆时 startWindowDream 回 noRounds、一条消息都不发、不留半开租约、盖上 last_dream_time；有记忆时照常开工（正对照）；源码形状钉住 topic 轮只在真有 topic 时进清单'],
-  ['tools/probe-memory-resume.mjs', '后台记忆任务遇用户插话后续跑（P598–P600）：dream/reflect 的持久化进展、同组原报文续排、发送失败保留、正常完成清理不多发；真实 session/event 与 turn-stopping 验证取消后新用户轮自动续排；dream 多组运行时 reflect 等待，最后一组正常完成后接力续排且不重投；P600 用户暂停超租约后巡检不误回收、回来续租原组，真失联 running 租约仍释放。无库时直接暂停助手不建库，完整会话跟踪的既有事件仍可能初始化空库'],
+  ['tools/probe-memory-resume.mjs', '后台记忆任务遇用户插话后续跑（P598–P601）：dream/reflect 的持久化进展、同组原报文续排、发送失败保留、正常完成清理不多发；真实 session/event 与 turn-stopping 验证取消后新用户轮自动续排；dream 多组运行时 reflect 等待，最后一组正常完成后接力续排且不重投；P600 用户暂停超租约后巡检不误回收、回来续租原组，真失联 running 租约仍释放；P601 已中止信号下的收尾只保存 waiting，不误推进梦境组或误清反思，之后正常用户轮仍续做。无库时直接暂停助手不建库，完整会话跟踪的既有事件仍可能初始化空库'],
   ['tools/probe-debt-fix.mjs', '死链二次 pass（0.9.3 · W7 / F18）：queue 里指向不存在目标的连线要能自己收拾——活着的进「再等」、查不出来的进「没查成」一条都不动（读没读成 ≠ 目标没了）、唯一接手者就改指并留着用户原话、没接手者或两个接手者才摘除；改指与摘除都幂等、落盘返回真条数；fixDebt 是独立动作（不需要 a/b、不进 runLink 的四参签名）、坏动作提示里也教它'],
   ['tools/probe-relink-pass.mjs', 'dream 收尾自动修死链（0.51.11 · W7 / F18）：relinkPass 默认关——队列有死链也不碰、连星图都不问；开启但空队列不白跑；开启后唯一接手者改指并保留用户原话、无接手者摘除；修图抛错时 dream 主回执完整保留、队列原样；空回执仍走原来的提示；只认 on（大小写/空格不敏感），yes 一律当关'],
   ['tools/probe-fixdebt-real-flow.mjs', '死链二次 pass 的真实 async 链路（0.60.2 · P2）：用 createLinkFlow + 假 bridge 而不是同步假 flow——目标在库进「再等」且不再多问接手者、目标不存在才摘除、读库抛错记「没查成」不误摘、读到没有但问接手者抛错也留成没查成、flow 缺席整份不动；exec 真的传进 memory_read'],
