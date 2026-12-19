@@ -578,6 +578,32 @@ const row = (over = {}) => ({
   )
 }
 
+// ── [local-patch 2026-12-19 P618] 隐私缓存键不能用可碰撞的 32 位指纹 ─────────
+{
+  const secret618 = 'secret-fd1df660'
+  const decoy618 = 'hidden-8e2a250f'
+  const meow618 = {
+    memoryDbPath: (ws, dir) => join(ws, dir, 'memory.db'),
+    getDb: () => fakeDb({
+      rules: [
+        row({ id: decoy618, title: 'P618 自己的可见占位', importance: 4 }),
+        row({ id: secret618, title: 'P618 只该给另一位看的私密规则', importance: 4 }),
+      ],
+    }),
+  }
+  let hidden618 = new Set([decoy618])
+  const amb618 = createAmbient({
+    enabled: true, maxChars: 800, ttlMs: 60000, dirOf: () => '.dsh-meow', meow: meow618,
+    existsSync: () => true, now: () => NOW, hiddenOf: () => hidden618, log: () => {},
+  })
+  const ctx618 = { agent: { session: { header: { cwd: 'C:\\p618-ws' } } } }
+  const first618 = amb618.decl.text(ctx618)
+  check('P618a 第一位执行者隐藏占位条后，正常看到自己的私密规则', first618.includes('P618 只该给另一位看的私密规则') && !first618.includes('P618 自己的可见占位'), first618)
+  hidden618 = new Set([secret618])
+  const second618 = amb618.decl.text(ctx618)
+  check('P618b 碰撞指纹的两位执行者不共用快照：第二位看不到对方私密规则，且看到自己的可见占位', !second618.includes('P618 只该给另一位看的私密规则') && second618.includes('P618 自己的可见占位'), second618)
+}
+
 // ── 汇总 ───────────────────────────────────────────────────────────────────
 const failed = results.filter((r) => !r.ok)
 console.log('---')

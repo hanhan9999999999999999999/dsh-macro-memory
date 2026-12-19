@@ -1,3 +1,9 @@
+## 发版后维护（2026-12-19，未发版） · P618 现状快照缓存键不靠可碰撞的 32 位指纹
+
+- 触发与现状：现状快照按工作区、目录、字数上限和隐藏集合的 32 位多项式指纹缓存，默认 TTL 20 秒。指纹同值但实际 hidden 不同，后一位执行者会直接命中前一位的 text。这里加固的是缓存身份，不改可见性过滤、快照正文、TTL 或装配接口。
+- 最小修法：lib/macro/ambient.js 引入 node:crypto createHash；hiddenSig 将隐藏 id 转字符串、去重排序，以 JSON 编码保留长度与边界，取完整 SHA-256，非空键保留元素数；空集仍返回 0。只给本次缓存记录加 P618 注释，没有新增导出、参数、依赖、schema 或客户端改动。
+- 判据与读数：tools/probe-ambient.mjs 新增控制编号的两个真实指纹碰撞反例（secret-fd1df660 / hidden-8e2a250f，旧签名同为 1:1081869895）及同一 createAmbient 的两个执行者视图。隔离 fakeDb 中先让甲隐藏自己的占位规则、看到自己的私密规则，再让乙隐藏那条私密规则。旧实现 .analysis/p618-red.log **93/94，仅 P618b 失败**：乙收到甲的私密规则且看不到自己的占位规则。修复后 .analysis/p618-green.log **94/94 PASS，exit 0，WALL 11635 ms**。相邻 .analysis/p618-ambient-view.log ALL PASS、.analysis/p618-precomputed.log 70/70、.analysis/p618-inject-hidden.log 10/10、.analysis/p618-fresh-visibility.log 21/21、.analysis/p618-foreign-private.log 28/28。这里证明的是控制 ID 的缓存撞键再返错视图，不宣称自然随机生产 ID 已发生该碰撞。
+- 读数与边界：probe-ambient 基线 92→94 条、11178→11635 ms、预算不变；全库 223 支、合计 9971→9973 条 / 1129172→1129629 ms、对外含根验证自身 1 条 9974。仅局部验证，未全量；未改版本、未重新发版或推送、未同步实装、未重启 DSH、未写正式库。
 ## 发版后维护（2026-12-19，未发版） · P617 密钥扫描的截断统计也必须按可见范围过滤
 
 - 触发与现状：发版后继续检查运行期只读诊断，发现 memory_audit 的 scope=secret 虽已用 hidden 过滤证据行，但每层的 total、超出上限的项目热点与未扫数量仍先按全层统计。另一个执行者的 private 记录会占用扫描名额，还能把它所属私密项目名写进未扫热点。这里只改了实际向调用者生成回执的 secretFindings；蓝图草稿的 sidecar 扫描是工作区级诊断，未借机改变其语义。
