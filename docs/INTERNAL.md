@@ -1,3 +1,10 @@
+## 发版后维护（2026-12-20，未发版） · P649 共享拒写与执行失败状态沿调用链透传
+
+- 起点 clean HEAD a5454290c7cf223ece47dbc6a091393d1da7cbc0，发布版本仍 0.78.0。生产编辑前备份 D:\备份\20261220-041218-p649-shared-status\originals-head.zip（25,144,294 B，git archive HEAD），记录在 .analysis/p649-backup-path.txt；测试夹具仅临时目录、临时回环端口、合成回执与进程内流，不碰正式库、运行进程、实装树。
+- 复现与根因：lib/core/client.js 的 sharedCall 在 HTTP 200 分支返回 {mode,requestId,text,value,deduped,flushed}，未携带响应 JSON 的 refused；lib/core/engine.js 的 call 将 share.refused===true 放顶层，于是假值被明确写成 false；客户端处理 ok:false 时虽标 failed:true，引擎顶层却只返回 text/value/refused/share，未透传 failed；lib/mcp/server.js 只检查 out.refused===true。真实服务拒写或服务端执行报错，因此会在 MCP 结果中丢掉错误标记。只确证状态表达，不把它写成绕过拒写或正文被改。
+- 生产 diff：仅三个小改点。client.js sharedCall 成功返回加 refused: res.json.refused === true；engine.js 的 call 顶层保留 refused 与 failed 两个布尔值（两者由 share 对应字段严格等于 true 得来），JSDoc 补可选字段；mcp/server.js 在 out.refused===true || out.failed===true 时置 result.isError=true。不改 serve 的 handleCall、reject/error 响应、requestId 去重、客户端离线补交、工具实现或数据库 schema。
+- 红绿与相邻：tools/probe-serve.mjs 顶部引入 PassThrough/Writable，在关闭引擎前新增 P649a–f，46→52。临时回环服务器先回 ok:true/refused:true，后回 ok:false/error/text；真实共享客户端、引擎和真实 stdio 分发分别检查拒写、异常及 isError，普通共享成功作对照。旧树 .analysis/p649-red.log exit1：合计 52、PASS 47 / FAIL 5，a/b/c/e/f 分别丢 refused、顶层 refused=false、isError、failed 与 isError，d 服务端异常客户端 failed 正对照旧已正确；原 46 条全过。修后 .analysis/p649-green1.log 与 p649-green2.log 均 52 PASS / 0 FAIL、exit0，独立计时 58281ms / 61345ms，基线保存后者。相邻 probe-mcp 12/12、probe-share 83/83、probe-host 全过，均 exit0；未跑全量。
+- 总账与还原：tools/baselines.json 只改 probe-serve counts 46→52、ms 37178→61345，budgetMs 149000 不变；223 支 counts 10122→10128、ms 1166824→1190991，verify.mjs 自身 counts 2039 不动，README 等对外含根自证一条为 10129。当前口径同步，历史 P648 读数保留；骨架由生成器重生。还原按备份恢复三个源码、探针、基线、文档并重生骨架；本地维护不发版、不 push、不同步实装、不重启 DSH、不写正式库。
 ## 发版后维护（2026-12-20，未发版） · P648 围栏标记按最近开头配对，禁止重叠区间
 
 - 起点 clean HEAD 2b00e9d0，发布版本仍 0.78.0。改生产源码前备份 D:\备份\20261220-040351-p648-fence-overlap\originals-head.zip（25,140,853 B，git archive HEAD），路径记在 .analysis/p648-backup-path.txt；纯函数夹具只在内存/临时目录中操作，未读取或修改真实工作区规矩文件、正式库或 DSH 进程。

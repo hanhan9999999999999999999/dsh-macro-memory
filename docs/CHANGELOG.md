@@ -1,3 +1,10 @@
+## 发版后维护（2026-12-20，未发版） · P649 共享拒写与执行失败状态透传至 MCP
+
+- 起点 clean HEAD a5454290，发布版本仍 0.78.0。改生产源码前备份 D:\备份\20261220-041218-p649-shared-status\originals-head.zip（25,144,294 B，git archive HEAD），路径记在 .analysis/p649-backup-path.txt；用隔离临时目录、回环模拟 HTTP 服务与真实 stdio 分发夹具复现，未读改正式库或运行中的服务。
+- 缺陷与边界：共享客户端收到 200 的拒写回执时只回传 text/value/share，漏传 refused；共享服务报错时客户端标了 failed，引擎只保留在 share 里，MCP 也只认顶层 refused。结果真实拒写或执行异常沿共享通道回来后在 MCP 被当成普通成功回执，调用方单看 isError 会误判。属于错误/拒写状态透传丢失，不声称发生越权写入、正文泄露或数据丢失，直连异常与正常写入不受影响。
+- 最小修法：lib/core/client.js 的成功回执保留 refused；lib/core/engine.js 顶层回执同时保留 refused 与 failed；lib/mcp/server.js 在任一为 true 时设置 isError。服务端拒写、执行失败、幂等重发、待补交队列及数据库写入逻辑均不改，普通成功回执仍不带失败标记。
+- 判据与相邻：tools/probe-serve.mjs 新增 P649a–f，46→52，覆盖客户端拒写、引擎顶层拒写与正文保留、MCP 拒写标记、客户端服务异常、引擎顶层异常、MCP 异常标记。旧实现 .analysis/p649-red.log 为 47 通过 / 5 失败，原 46 条全过；修后两次独立运行均 52 PASS / 0 FAIL、exit0，计时 58281ms / 61345ms，基线记 61345ms。相邻 probe-mcp 12/12、probe-share 83/83、probe-host 全过，均 exit0；未跑全量。
+- 口径与还原：tools/baselines.json 只改 probe-serve counts 46→52、ms 37178→61345，budgetMs 149000 不动；223 支 counts 合计 10128、ms 合计 1190991，对外含根验证自身一条为 10129。当前文档口径同步，历史读数保留；骨架重生。需还原时按备份恢复本次源码、探针、基线、文档并重生骨架；未推送、未发版、未同步实装、未重启 DSH，不写正式库。
 ## 复现修复：P648（2026-12-20，未发版） · 围栏只认不重叠的真块，保住孤立示例之间的用户正文
 
 - 起点 clean HEAD 2b00e9d0，发布版本仍 0.78.0。改生产源码前备份 D:\备份\20261220-040351-p648-fence-overlap\originals-head.zip（25,140,853 B，git archive HEAD），路径记在 .analysis/p648-backup-path.txt；用纯字符串和隔离临时目录复现，未读改真实用户文件或正式库。

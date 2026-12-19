@@ -21,6 +21,7 @@ import fs from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
 import { spawn } from 'node:child_process'
 import http from 'node:http'
+import { PassThrough, Writable } from 'node:stream'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -632,6 +633,68 @@ check('V8b 端口不再接受连接', portDead, urlBefore)
     check('P534b 超龄且原 PID 已退出，旧锁仍可回收', recovered?.pid === process.pid && !existsSync(deadLock), `pid=${recovered?.pid} lockGone=${!existsSync(deadLock)}`)
   } finally {
     if (recovered) await recovered.close('probe-p534-dead')
+  }
+}
+
+// P649：共享调用必须把服务端拒写/执行失败带到引擎与 MCP，不能把错误回执当成功结果。
+{
+  const { serveStdio } = await mod('lib/mcp/server.js')
+  let p649Phase = 'refused'
+  const p649Srv = http.createServer((req, res) => {
+    req.resume()
+    req.on('end', () => {
+      const reply = p649Phase === 'refused'
+        ? { ok: true, tool: 'memory_search', refused: true, text: 'P649 服务端拒写回执', value: null }
+        : { ok: false, tool: 'memory_search', error: 'p649-service-boom', text: '服务端原始失败说明', value: null }
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(reply))
+    })
+  })
+  await new Promise((resolve) => p649Srv.listen(0, '127.0.0.1', resolve))
+  const p649Data = join(tmp, 'p649-data')
+  mkdirSync(p649Data, { recursive: true })
+  const p649Info = { url: `http://127.0.0.1:${p649Srv.address().port}`, token: 'p649-probe-token', pid: process.pid, version: 'probe' }
+  client.writeServeInfo(p649Data, p649Info)
+  const sharedEng = await createMacroEngine({ ...engineOpts, dataDir: p649Data })
+  const p649Args = { query: 'p649 status', k: 1 }
+  try {
+    const rawRefused = await client.sharedCall({ dataDir: p649Data, tool: 'memory_search', args: p649Args, cwd: ws, agentId: 'codex' })
+    check('P649a 共享客户端保留服务端拒写标记', rawRefused.mode === 'shared' && rawRefused.refused === true, `mode=${rawRefused.mode} refused=${String(rawRefused.refused)}`)
+    const engRefused = await sharedEng.call('memory_search', p649Args, as('codex'))
+    check('P649b 引擎调用保留共享层拒写标记', engRefused.share?.mode === 'shared' && engRefused.refused === true, `refused=${String(engRefused.refused)} text=${String(engRefused.text).slice(0, 24)}`)
+
+    p649Phase = 'failed'
+    const rawFailed = await client.sharedCall({ dataDir: p649Data, tool: 'memory_search', args: p649Args, cwd: ws, agentId: 'codex' })
+    check('P649d 共享客户端保留服务端执行失败标记', rawFailed.mode === 'shared' && rawFailed.failed === true && !rawFailed.refused, `failed=${String(rawFailed.failed)} refused=${String(rawFailed.refused)}`)
+    const engFailed = await sharedEng.call('memory_search', p649Args, as('codex'))
+    check('P649e 引擎调用保留共享层执行失败标记', engFailed.share?.mode === 'shared' && engFailed.failed === true, `failed=${String(engFailed.failed)} shareFailed=${String(engFailed.share?.failed)} text=${String(engFailed.text).slice(0, 24)}`)
+
+    p649Phase = 'refused'
+    const input = new PassThrough()
+    let stdout = ''
+    const output = new Writable({ write(chunk, _enc, cb) { stdout += String(chunk); cb() } })
+    const serving = serveStdio({ engine: sharedEng, input, output, cwd: ws })
+    const ask = (id, query) => input.write(`${JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'memory_search', arguments: { query, k: 1 } } })}\n`)
+    const awaitReply = async (id) => {
+      for (let i = 0; i < 200; i += 1) {
+        const line = stdout.split('\n').find((raw) => raw.includes(`"id":${JSON.stringify(id)}`))
+        if (line) return JSON.parse(line).result
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+      return null
+    }
+    ask('p649-mcp-refused', 'p649 status')
+    const mcpRefused = await awaitReply('p649-mcp-refused')
+    p649Phase = 'failed'
+    ask('p649-mcp-failed', 'p649 status')
+    const mcpFailed = await awaitReply('p649-mcp-failed')
+    input.end()
+    await serving
+    check('P649c MCP 把共享服务拒写标成工具错误', mcpRefused?.isError === true && /拒写回执/.test(String(mcpRefused?.content?.[0]?.text ?? '')), `isError=${String(mcpRefused?.isError)}`)
+    check('P649f MCP 把共享服务执行失败标成工具错误', mcpFailed?.isError === true && /执行失败/.test(String(mcpFailed?.content?.[0]?.text ?? '')), `isError=${String(mcpFailed?.isError)} text=${String(mcpFailed?.content?.[0]?.text ?? '').slice(0, 32)}`)
+  } finally {
+    try { await sharedEng.close() } catch {}
+    await new Promise((resolve) => p649Srv.close(resolve))
   }
 }
 
