@@ -16352,14 +16352,16 @@ function readReflectPending(workspace, dir, session) {
     const legacy = readReflectPendingFile(reflectPendingPath(workspace, dir));
     return legacy !== void 0 && (legacy.session === "" || legacy.session === asked) ? legacy : void 0;
   }
-  // 不带会话是旧查询口径：优先旧卡，否则看最近写入的一张；settleReflect 用它判断 foreign。
-  let best = readReflectPendingFile(reflectPendingPath(workspace, dir));
+  // 不带会话是旧口径：旧卡若存在就是它自己的；没有旧卡才查看命名卡供 settleReflect 判 foreign。
+  const legacy = readReflectPendingFile(reflectPendingPath(workspace, dir));
+  if (legacy !== void 0) return legacy;
+  let best;
   try {
     const dirPath = join9(workspace, dir || ".dsh-meow");
     for (const name of readdirSync4(dirPath)) {
       if (!/^reflect-pending-[0-9a-f]{24}\.json$/.test(name)) continue;
       const row = readReflectPendingFile(join9(dirPath, name));
-      if (row !== void 0 && (!best || row.t > best.t)) best = row;
+      if (row !== void 0 && (best === void 0 || row.t > best.t)) best = row;
     }
   } catch {
   }
@@ -16396,7 +16398,7 @@ function clearReflectPending(workspace, dir, session = "") {
   const legacyPath = reflectPendingPath(workspace, dir);
   try {
     const legacy = readReflectPendingFile(legacyPath);
-    if (legacy !== void 0 && (asked === "" || legacy.session === "" || legacy.session === asked)) {
+    if (legacy !== void 0 && (asked === "" || legacy.session === asked)) {
       unlinkSync(legacyPath);
       removed = true;
     }
@@ -16450,15 +16452,15 @@ function settleReflect(workspace, dir, info = {}, now = Date.now()) {
   const writesOk = Math.max(0, Number(info?.writesOk ?? writes) || 0);
   const writesFailed = Math.max(0, Number(info?.writesFailed ?? 0) || 0);
   if (now - pending.t > INCIDENT_WINDOW_MS) {
-    clearReflectPending(workspace, dir, pending.session || session);
+    clearReflectPending(workspace, dir, pending.session);
     return { ok: void 0, expired: true, kinds: pending.kinds, ageMs: now - pending.t };
   }
-  if (pending.session !== "" && session !== "" && pending.session !== session) {
+  if (pending.session !== "" && pending.session !== session) {
     return { ok: void 0, foreign: true, kinds: pending.kinds, session: pending.session };
   }
   const requireLesson = pending.requireLesson === true || info?.requireLesson === true;
   const lessonWritesOk = Math.max(0, Number(info?.lessonWritesOk ?? 0) || 0);
-  clearReflectPending(workspace, dir, pending.session || session);
+  clearReflectPending(workspace, dir, pending.session);
   if (writesOk === 0 && noNeed && !requireLesson) return { ok: true, na: true, why: "no-need", kinds: pending.kinds, writes, writesOk };
   if (writesOk > 0 && (!requireLesson || lessonWritesOk > 0)) return { ok: true, partial: writesFailed > 0, kinds: pending.kinds, writes, writesOk, writesFailed, lessonWritesOk };
   const why = requireLesson && (writesOk > 0 || noNeed) ? "lesson-missing" : writesFailed > 0 ? "writes-failed" : writes > 0 ? "writes-unknown" : "no-write";

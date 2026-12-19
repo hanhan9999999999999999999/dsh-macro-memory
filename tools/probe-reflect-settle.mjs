@@ -287,6 +287,40 @@ ok(naOver?.ok === true && naOver?.na === void 0 && naOver?.partial === false, 'B
     'P625g 旧版遗留的未分会话卡仍可正常读取和结清，迁入多会话后不留旧文件回魂',
     JSON.stringify({ settled: legacy625?.ok, kinds: legacy625?.kinds, legacy625Remain }),
   )
+  // P626：命名卡结清不能顺带移除另一张真正无主的旧格式卡；但本人确实抽到无主卡时仍要正常结清。
+  const compatWs = join(box, 'p626-ws')
+  mkdirSync(join(compatWs, dir), { recursive: true })
+  const compatNow = Date.now()
+  writeReflectPending(compatWs, dir, { kinds: ['tool-error'], worstTool: 'memory_remember', requireLesson: true }, '', 51, compatNow)
+  writeReflectPending(compatWs, dir, multiIncidentB, 'sess-A', 52, compatNow + 1)
+  const ownSettled = settleReflect(compatWs, dir, { session: 'sess-A', turn: 53, writes: 1, writesOk: 1, writesFailed: 0, lessonWritesOk: 1 }, compatNow + 2)
+  let unownedRemain = false
+  try { const raw = JSON.parse(readFileSync(join(compatWs, dir, 'reflect-pending.json'), 'utf8')); unownedRemain = raw.session === '' && raw.kinds?.[0] === 'tool-error' } catch {}
+  ok(ownSettled?.ok === true && JSON.stringify(ownSettled?.kinds) === '["cmd-stuck"]' && unownedRemain && readReflectPending(compatWs, dir, 'sess-A')?.session === '', 'P626a 甲结清自己的命名卡，只移除甲的责任，无主旧卡原样保留', JSON.stringify({ settled: ownSettled?.ok, kinds: ownSettled?.kinds, unownedRemain }))
+  writeReflectPending(compatWs, dir, { kinds: ['turn-error'], worstTool: 'legacy', requireLesson: true }, '', 54, compatNow + 3)
+  const adopted = settleReflect(compatWs, dir, { session: 'sess-A', turn: 55, writes: 1, writesOk: 1, writesFailed: 0, lessonWritesOk: 1 }, compatNow + 4)
+  let adoptedRemain = true
+  try { readFileSync(join(compatWs, dir, 'reflect-pending.json')) } catch { adoptedRemain = false }
+  ok(adopted?.ok === true && JSON.stringify(adopted?.kinds) === '["turn-error"]' && !adoptedRemain && readReflectPending(compatWs, dir, 'sess-A') === undefined, 'P626b 没有自己命名卡时仍可结清抽中的无主旧卡，不留下回魂文件', JSON.stringify({ settled: adopted?.ok, kinds: adopted?.kinds, adoptedRemain }))
+  writeReflectPending(compatWs, dir, { kinds: ['retry-storm'], worstTool: 'pwsh' }, '', 56, compatNow + 5)
+  writeReflectPending(compatWs, dir, multiIncidentA, 'sess-A', 57, compatNow + 5 - 25 * 60 * 60 * 1000)
+  const expiredOwn = settleReflect(compatWs, dir, { session: 'sess-A', turn: 58, writes: 0 }, compatNow + 6)
+  let expiredUnownedRemain = false
+  try { expiredUnownedRemain = JSON.parse(readFileSync(join(compatWs, dir, 'reflect-pending.json'), 'utf8')).kinds?.[0] === 'retry-storm' } catch {}
+  ok(expiredOwn?.expired === true && expiredUnownedRemain && readReflectPending(compatWs, dir, 'sess-A')?.session === '', 'P626c 清理甲自己的过期卡也不误删无主旧卡', JSON.stringify({ expired: expiredOwn?.expired, expiredUnownedRemain }))
+  const anonymousWs = join(box, 'p626-anonymous-ws')
+  mkdirSync(join(anonymousWs, dir), { recursive: true })
+  writeReflectPending(anonymousWs, dir, multiIncidentB, 'sess-B', 60, compatNow + 7)
+  const anonymousTry = settleReflect(anonymousWs, dir, { turn: 61, writes: 1, writesOk: 1, writesFailed: 0, lessonWritesOk: 0 }, compatNow + 8)
+  ok(anonymousTry?.foreign === true && anonymousTry?.ok === undefined && readReflectPending(anonymousWs, dir, 'sess-B')?.session === 'sess-B', 'P626d 没有会话身份的结账不能冒领最近一张有主命名卡', JSON.stringify({ result: anonymousTry, bRemains: readReflectPending(anonymousWs, dir, 'sess-B')?.session }))
+  const mixedWs = join(box, 'p626-mixed-ws')
+  mkdirSync(join(mixedWs, dir), { recursive: true })
+  writeReflectPending(mixedWs, dir, { kinds: ['turn-error'], worstTool: 'legacy', requireLesson: true }, '', 62, compatNow + 9)
+  writeReflectPending(mixedWs, dir, multiIncidentB, 'sess-B', 63, compatNow + 10)
+  const mixedTry = settleReflect(mixedWs, dir, { turn: 64, writes: 1, writesOk: 1, writesFailed: 0, lessonWritesOk: 1 }, compatNow + 11)
+  let ownerCardRemains = false
+  try { ownerCardRemains = JSON.parse(readFileSync(join(mixedWs, dir, 'reflect-pending.json'), 'utf8')).kinds?.[0] === 'turn-error' } catch {}
+  ok(mixedTry?.ok === true && JSON.stringify(mixedTry?.kinds) === '["turn-error"]' && readReflectPending(mixedWs, dir, 'sess-B')?.session === 'sess-B' && !ownerCardRemains, 'P626e 无会话旧卡与较新的有主卡并存时，各自按归属结清，不由时间戳决定冒领', JSON.stringify({ result: mixedTry, ownerCardRemains, bRemains: readReflectPending(mixedWs, dir, 'sess-B')?.session }))
 }
 
 // [P621] 验收看轮末真实存活的 lesson，不把刚写的教训随即归档、或给已归档条目补正文，算成可复用产出。

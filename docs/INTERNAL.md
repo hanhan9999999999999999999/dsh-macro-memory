@@ -1,3 +1,9 @@
+## 发版后维护（2026-12-19，未发版） · P626 反思待验卡归属收口
+
+- 缺陷与根因：P625 分文件后，clearReflectPending 对非空 asked 会删自己的命名卡，但读取 legacy 时把 legacy.session === "" 也当成可删；settleReflect 两处又传 pending.session || session，于是抽中本人的命名卡也会把别人的无主旧卡一并删掉。另一路，无会话查询先拿 legacy 作 best，却允许更新的命名卡替换它；settle 的 foreign 检查还明确放过 session === ""，所以无会话调用可把最近一张有主卡当自己的结算清掉，与无主旧卡并存时也先拿有主卡而不是旧卡。根因是“抽中了哪张卡、属于谁、该清谁”没有分开，不能用调用者身份或时间戳代替卡片归属。
+- 最小改法：仅改 vendor/meow-memory/lib/index.js 待验卡内部函数。readReflectPending 无会话时若旧格式卡存在就返回它；没有旧卡才看命名卡，用于 foreign 识别。settleReflect 的 foreign 判断去掉 session 非空豁免，任何有主卡与当前会话不符都只返回 foreign，不清理、不记欠账。正常结清与过期清理均以 pending.session 作为清除归属，不再回退调用者 session；clearReflectPending 删除 legacy 的条件只保留 asked === "" 或 legacy.session === asked。旧无主卡被本人抽中时 pending.session 为空，仍可清除；命名卡只清自己；不迁移文件、不改公开 API/schema/提示词。
+- 定向红绿：tools/probe-reflect-settle.mjs 63→68（P626a–e），隔离真实引擎和临时目录。旧实现 .analysis/p626-red2.log 为 64 PASS / 4 FAIL exit1：a 甲结清命名卡后无主旧卡消失；c 清理甲过期卡同样误删；d 无会话调用把有主卡当自己的并按 lesson-missing 结掉；e 无主旧卡与较新有主卡并存时，旧实现冒领有主卡且旧卡留下。b 无自己命名卡时接手并清理无主旧卡为兼容正对照。修复后 .analysis/p626-green-3.log 为 ALL PASS 68/68 exit0；三次实测 2653/1761/1696ms，基线取首次 2653ms。相邻 .analysis/p626-memory-resume.log 真实轮末钩子 67/67 exit0，.analysis/p626-fusion.log ALL PASS exit0，.analysis/p626-reflect-message.log exit0。未跑全量。
+- 读数与边界：tools/baselines.json 仅本支 counts 63→68、ms 5897→2653、budgetMs 30000 不动；vendor/VENDOR.json 重生 meow 47 文件 / 2,651,820 B / sha256 f2a3ff0ee7970565…，其它厂商不变；skeleton 235 行且 --check 通过。全库仍 223 支、counts 10,027、ms 1,141,122，含根验证自身一条对外 10,028。只改厂商内部待验卡、探针、清单、骨架、基线、文档；未改版本、数据库、公开工具、提示词、客户端、正式库或实装目录，未推送、未发版、未重启 DSH。改前备份路径见 .analysis/p626-backup-path.txt（clean HEAD tar）；回退按备份恢复生产、探针、基线与文档并重生 vendor 清单与骨架，无数据迁移。
 ## 发版后维护（2026-12-19，未发版） · P625 多会话反思待验卡隔离
 
 - 设计缺陷：vendor/meow-memory/lib/index.js 原把同工作区的显式事故与成功流程责任卡放在共用 .dsh-meow/reflect-pending.json。P153 允许发现别窗口的卡时不结账，却不能阻止后写覆盖，且卡只有一份；A 的卡被 B 覆盖，B 结清后 A 的责任永久消失，后续也不会记未跟进。这不是验收门槛太松，而是并发责任没有独立槽位。
