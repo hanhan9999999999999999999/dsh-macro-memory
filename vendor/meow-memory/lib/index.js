@@ -16136,9 +16136,11 @@ var RUNBOOK_DETAIL_CAP = 300;
 var RUNBOOK_OUTCOME_CAP = 220;
 function runbookEvidenceText(value, cap, fromEnd = false) {
   let s = String(value ?? "");
+  s = s.replace(/\b([a-z][a-z0-9+.-]*:\/\/)([^\s/@?#:]+:[^\s/@?#]+)@/gi, "$1[redacted]@");
   s = s.replace(/\b(Authorization)\s*:\s*(?:(?:Bearer|Basic|Token)\s+)?[^\s,;&]+/gi, "$1: [redacted]");
   s = s.replace(/\b(Bearer)\s+[A-Za-z0-9._~+\/-]{8,}=*/gi, "$1 [redacted]");
-  s = s.replace(/\b(api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|github[_-]?token|npm[_-]?token|password|passwd|secret)\b(\s*[:=]\s*)(["']?)([^"'\s,;&]+)/gi, "$1$2$3[redacted]");
+  s = s.replace(/\b([A-Za-z0-9_.-]*(?:api[_-]?key|access[_-]?key|private[_-]?key|credentials?|token|secret|passwd|password|cookie))\b(\s*[:=]\s*)(["']?)([^"'\s,;&]+)/gi, "$1$2$3[redacted]");
+  s = s.replace(/(\s--?[A-Za-z0-9_-]*(?:token|secret|password|passwd|api[-_]?key|access[-_]?key|credential|cookie)(?:=|\s+))(["']?)[^\s"']+/gi, "$1$2[redacted]");
   s = s.replace(/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g, "[redacted]");
   s = s.replace(/\bgithub_pat_[A-Za-z0-9_]{20,}\b/g, "[redacted]");
   s = s.replace(/\b(?:sk-|npm_)[A-Za-z0-9_-]{16,}\b/g, "[redacted]");

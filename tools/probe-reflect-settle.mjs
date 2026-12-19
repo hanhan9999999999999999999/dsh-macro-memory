@@ -232,6 +232,48 @@ ok(naOver?.ok === true && naOver?.na === void 0 && naOver?.partial === false, 'B
     JSON.stringify({ length: manySteps.length, omitted: manySteps.find((s) => s.omitted > 0)?.omitted }),
   )
 
+  // P627：反思证据脱敏须覆盖通用环境变量、命令行开关、驼峰键和 URL 用户信息，常规命令保持可读。
+  const fixtureApiToken = ['p627', 'api', 'token', 'fixture'].join('_')
+  const fixtureAwsSecret = ['p627', 'aws', 'secret', 'fixture'].join('_')
+  const fixtureCliToken = ['p627', 'cli', 'token', 'fixture'].join('_')
+  const fixtureCliPassword = ['p627', 'cli', 'password', 'fixture'].join('_')
+  const fixtureClientSecret = ['p627', 'client', 'secret', 'fixture'].join('_')
+  const fixtureCamelToken = ['p627', 'camel', 'token', 'fixture'].join('_')
+  const fixtureUrlPass = ['p627', 'url', 'password', 'fixture'].join('_')
+  const commonCredFlow = Meow.scanTurn([
+    started,
+    call('c1', 'pwsh', { command: `export API_TOKEN='${fixtureApiToken}'; export AWS_SECRET_ACCESS_KEY=${fixtureAwsSecret}; tool login --token '${fixtureCliToken}' --password=${fixtureCliPassword} --client-secret "${fixtureClientSecret}" --accessToken "${fixtureCamelToken}"; node verify.mjs` }),
+    result('c1', `refreshToken=${fixtureCamelToken}\nALL PASS verification\n[exit code: 0]`),
+  ])
+  const commonCredText = JSON.stringify(commonCredFlow.runbookSteps ?? [])
+  ok(
+    commonCredText.includes('[redacted]') && commonCredText.includes('node verify.mjs') && ![fixtureApiToken, fixtureAwsSecret, fixtureCliToken, fixtureCliPassword, fixtureClientSecret, fixtureCamelToken].some((v) => commonCredText.includes(v)),
+    'P627a 成功证据脱敏覆盖通用环境变量、命令行开关、蛇形/驼峰凭据键及成功回显中的密钥值',
+    commonCredText.slice(0, 900),
+  )
+  const urlCredFlow = Meow.scanTurn([
+    started,
+    call('c2', 'pwsh', { command: `curl 'https://fixture-user:${fixtureUrlPass}@example.invalid/api?access_token=${fixtureApiToken}&mode=smoke'` }),
+    result('c2', 'HTTP 200 smoke ok\n[exit code: 0]'),
+  ])
+  const urlCredText = JSON.stringify(urlCredFlow.runbookSteps ?? [])
+  ok(
+    urlCredText.includes('[redacted]') && !urlCredText.includes(fixtureUrlPass) && !urlCredText.includes('fixture-user') && !urlCredText.includes(fixtureApiToken) && urlCredText.includes('example.invalid') && urlCredText.includes('mode=smoke'),
+    'P627b URL 里的用户信息和查询令牌不进入反思证据，主机、普通查询参数与成功回显仍保留',
+    urlCredText,
+  )
+  const benignFlow = Meow.scanTurn([
+    started,
+    call('c3', 'pwsh', { command: 'node tools/check-tokenizer.mjs --tokenizer parity && echo tokens-ready' }),
+    result('c3', 'tokens-ready\n[exit code: 0]'),
+  ])
+  const benignText = JSON.stringify(benignFlow.runbookSteps ?? [])
+  ok(
+    benignText.includes('check-tokenizer.mjs --tokenizer parity') && benignText.includes('echo tokens-ready') && benignText.includes('tokens-ready') && !benignText.includes('[redacted]'),
+    'P627c 普通 tokenizer/tokens 文案不被泛化成脱敏，正常步骤与成功回显保持可读',
+    benignText,
+  )
+
   // P625：同一工作区可同时跑多个会话，每张待验卡各有主人；新卡不许覆盖别人的欠账。
   const multiNow = Date.now()
   const multiIncidentA = { kinds: ['tool-error'], worstTool: 'memory_remember', requireLesson: true }

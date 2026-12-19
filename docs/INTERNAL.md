@@ -1,3 +1,10 @@
+## 发版后维护（2026-12-19，未发版） · P627 反思证据卡的通用凭据脱敏
+
+- 缺陷与边界：P624 的成功流程证据卡会取成功命令及其回显，已有有界截断和一组凭据卫生规则，但旧 runbookEvidenceText 只识别固定凭据名称。通用 `API_TOKEN`、`AWS_SECRET_ACCESS_KEY` 赋值，`--token VALUE` / `--client-secret VALUE` 等常见 CLI 凭据开关，以及 URL `https://user:password@host/` 的用户信息仍原样留在卡里。P624 明确不宣称完备防泄漏，本项是具体可复现的覆盖缺口，不是已发生泄漏报告。
+- 最小改法：仅改 vendor/meow-memory/lib/index.js 的 runbookEvidenceText。保留顺序脱敏、截断与原有规则；在截断之前补 URL userinfo、泛化的敏感键赋值、后缀为 token/secret/password/passwd/api-key/access-key/credential/cookie 的 CLI 开关。不把普通 tokenizer/tokens 文案误判成凭据；不改证据门槛、顺序、条数、上限、提示词、公开工具、schema、依赖或版本，也不自动写 lesson。
+- 定向红绿：tools/probe-reflect-settle.mjs 68→71（P627a–c），用动态拼装的假凭据。旧实现 .analysis/p627-red.log exit1，69 PASS / 2 FAIL：a 的命令变量与开关值、b 的 URL 密码未被遮住；c 普通 tokenizer/token 文案正对照通过。修复后 .analysis/p627-green2.log 为 ALL PASS 71/71 exit0，实测 2175ms；相邻 .analysis/p627-resume.log 真实轮末钩子 67/67 exit0，.analysis/p627-fusion.log ALL PASS exit0，.analysis/p627-message.log 反思消息通过，.analysis/p627-toolsize.log 工具体积预算通过。未跑全量。
+- 读数与边界：tools/baselines.json 只改本支 counts 68→71、ms 2653→2175、budgetMs 30000 不变；vendor/VENDOR.json 重生 meow 47 文件 / 2,652,069 B / sha256 5978d30be5690786…，其余厂商不变；skeleton 235 行且 --check 通过。全库仍 223 支、counts 10,030、ms 1,140,644，含根验证自身一条对外 10,031。只改厂商内部脱敏函数、探针、清单、骨架、基线与文档；未改版本、数据库、公开工具、提示词、客户端、正式库或实装目录，未推送、未发版、未重启 DSH。改前备份见 .analysis/p627-backup-path.txt。
+
 ## 发版后维护（2026-12-19，未发版） · P626 反思待验卡归属收口
 
 - 缺陷与根因：P625 分文件后，clearReflectPending 对非空 asked 会删自己的命名卡，但读取 legacy 时把 legacy.session === "" 也当成可删；settleReflect 两处又传 pending.session || session，于是抽中本人的命名卡也会把别人的无主旧卡一并删掉。另一路，无会话查询先拿 legacy 作 best，却允许更新的命名卡替换它；settle 的 foreign 检查还明确放过 session === ""，所以无会话调用可把最近一张有主卡当自己的结算清掉，与无主旧卡并存时也先拿有主卡而不是旧卡。根因是“抽中了哪张卡、属于谁、该清谁”没有分开，不能用调用者身份或时间戳代替卡片归属。
