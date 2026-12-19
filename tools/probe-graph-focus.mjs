@@ -87,6 +87,78 @@ try {
   const clientSrc = readFileSync(join(root, 'lib/core/client.js'), 'utf8')
   check('G13 memory_graph 在客户端只读集合中（服务断线时不会排进待补写队列）', /READONLY_TOOLS\s*=\s*new Set\(\[[^\]]*'memory_graph'/.test(clientSrc), 'READONLY_TOOLS')
 
+  check('P630a 工具说明和常驻手册讲清关系视角与时机（问关系先用它，单纯全文用 memory_read）',
+    /关系地图/.test(graphDef?.description ?? '') && /memory_read/.test(graphDef?.description ?? '') && /关系地图/.test(GUIDE_TEXT) && /(为何|为什么).*先.*memory_graph|memory_graph.*先.*(问|用)/.test(GUIDE_TEXT) && GUIDE_TEXT.length <= 1280,
+    `len=${GUIDE_TEXT.length} desc=${graphDef?.description ?? ''}`)
+  check('P630b 关系地图把边类型译成人话、保留权重证据，并声明权重不是真伪判断',
+    text.includes('关系地图') && text.includes('人工连线') && !text.includes('[explicit 1.00]') && /证据：/.test(text) && /权重.*不是.*真伪|关联强度.*不是.*真伪/.test(text),
+    text.slice(-320))
+  check('P630c 最相关的可读邻居自动带上有界摘要，不必再逐条开 memory_read',
+    /摘要：/.test(text) && text.includes('和 A 相邻的珊瑚礁记忆'),
+    text.slice(-420))
+
+  const wC = await eng.call('memory_remember', { content: 'P630 邻居丙：潮汐表最后更新在冬至，用来核对珊瑚观测日期。', project: '探针', keywords: ['星图聚焦', '潮汐表'], importance: 2, level: 'fact' }, exec)
+  const wD = await eng.call('memory_remember', { content: 'P630 邻居丁：浮标电量偏低，阴天时充电效率会下降。', project: '探针', keywords: ['星图聚焦', '浮标电量'], importance: 2, level: 'fact' }, exec)
+  const wE = await eng.call('memory_remember', { content: 'P630 邻居戊：夜航日志需要同时记录风速与能见度。', project: '探针', keywords: ['星图聚焦', '夜航日志'], importance: 2, level: 'fact' }, exec)
+  const idOf = (w) => /id=([0-9a-z][0-9a-z-]{5,})/.exec(w.text)?.[1] ?? ''
+  const idsRest = [idOf(wC), idOf(wD), idOf(wE)]
+  const linkReceipts630 = []
+  for (const id of idsRest) linkReceipts630.push(String((await eng.call('memory_link', { a: idA, b: id, action: 'link', note: 'P630 多条邻居' }, exec)).text ?? ''))
+  const db630 = new DatabaseSync(join(ws, '.dsh-meow', 'memory.db'), { readOnly: true })
+  const counters630 = () => Object.fromEntries(['fact'].map((t) => [t, db630.prepare(`SELECT id, hit_count, read_count, last_accessed_at FROM ${t} WHERE id IN (?,?,?,?,?) ORDER BY id`).all(idA, idB, ...idsRest)]))
+  const before630 = counters630()
+  const wide = await eng.call('memory_graph', { id: idA, neighbors: 6 }, exec)
+  const wideText = String(wide.text ?? '')
+  const after630 = counters630()
+  db630.close()
+  const previewCount630 = (wideText.match(/摘要：/g) || []).length
+  check('P630d 多条邻居全部列关系，但自动摘要有上限：最多三条，不把整片邻居正文灌进上下文',
+    idsRest.length === 3 && idsRest.every((id) => id && wideText.includes(id)) && previewCount630 === 3 && linkReceipts630.every((t) => t.includes('已固化连线')),
+    `ids=${idsRest.length} previews=${previewCount630} seen=${JSON.stringify(idsRest.map((id) => wideText.includes(id)))}`)
+  check('P630e 带邻居摘要的关系地图仍是只读：中心及邻居的命中、阅读和最近访问计数都不变',
+    JSON.stringify(before630) === JSON.stringify(after630),
+    `${JSON.stringify(before630)} -> ${JSON.stringify(after630)}`)
+
+  const visibleId = '0mvisibl-abcdefabcdefabcdefabcdefab'
+  const secretId = '0msecret-abcdefabcdefabcdefabcdefab'
+  const extraId = '0mnowhy00-abcdefabcdefabcdefabcdefab'
+  const previewAsked = []
+  const mapFlow = {
+    call: async (name, args) => {
+      if (name !== 'memory_read') return { text: '非读取调用', value: {} }
+      previewAsked.push(args.id)
+      if (args.id === visibleId) return { text: '可见邻居摘要全文', value: { id: visibleId, found: true, content: '可见邻居摘要：潮汐表已核对，下一次观测在清晨。' } }
+      if (args.id === extraId) return { text: '无文字证据邻居全文', value: { id: extraId, found: true, content: '无文字证据邻居摘要：需要人工确认是否真的相关。' } }
+      return { text: '中心卡片正文', value: { id: '0mcenter0-abcdefabcdefabcdefabcdefab', found: true, content: '中心卡片正文' } }
+    },
+    flushLinks: async () => {},
+    tryCall: async () => ({
+      entry: { name: 'nebula_inspect' }, def: {}, value: undefined,
+      text: [
+        '## 连接到的记忆（3/3）',
+        '- [semantic 0.66] 可见邻居  ·  probe-graph  ·  fact',
+        `  id: ${visibleId}`, '  证据：共享关键词：潮汐表',
+        '- [semantic 0.62] 私密邻居  ·  probe-graph  ·  fact',
+        `  id: ${secretId}`, '  证据：共享关键词：只给甲',
+        '- [hebbian 0.40] 无证据邻居  ·  probe-graph  ·  fact',
+        `  id: ${extraId}`,
+      ].join('\n'),
+    }),
+  }
+  const mapOut = String(await createGraph({ flow: mapFlow, config: {}, meowDir: () => '.dsh-meow' }).execute(
+    { id: '0mcenter0-abcdefabcdefabcdefabcdefab', neighbors: 6 }, { cwd: ws, visibility: { hidden: new Set([secretId]) } }) ?? '')
+  const triedSecret = previewAsked.includes(secretId)
+  check('P630f 关系地图再次守私密：隐藏邻居不展示、不取摘要；无文字证据时如实说明而不编造',
+    !triedSecret && !mapOut.includes(secretId) && !mapOut.includes('只给甲') && mapOut.includes('可见邻居摘要') && mapOut.includes('无文字证据邻居摘要') && /未提供文字证据/.test(mapOut) && previewAsked.includes(visibleId) && previewAsked.includes(extraId),
+    `asked=${JSON.stringify(previewAsked)} tail=${mapOut.slice(-280)}`)
+
+  const iso = await eng.call('memory_remember', { content: 'P630 孤岛：单独记录的一次月相，没有直接相连的其它条目。', project: '探针-孤岛', keywords: ['月相观察'], importance: 2, level: 'fact' }, exec)
+  const idIso = /id=([0-9a-z][0-9a-z-]{5,})/.exec(iso.text)?.[1] ?? ''
+  const isoOut = String((await eng.call('memory_graph', { id: idIso, neighbors: 6 }, exec)).text ?? '')
+  check('P630g 没有直接邻居时说清边界并给出下一步（不把孤立误报为星图没查到）',
+    idIso.length > 0 && /没有直接相连|没有直接邻居|暂无直接/.test(isoOut) && /memory_search/.test(isoOut) && !/这次没查成|图里没有 id|没有邻居段/.test(isoOut),
+    isoOut.slice(-220))
+
   let p549Flushes = 0
   const p549Flow = {
     call: async () => ({ text: 'P549 只读正文', value: { id: '0mp549aa-abcdefabcdefabcdefabcdefab', content: 'P549 只读正文', status: 'active' } }),

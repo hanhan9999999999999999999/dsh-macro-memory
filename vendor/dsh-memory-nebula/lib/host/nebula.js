@@ -2114,6 +2114,7 @@ export class Nebula extends EventEmitter {
       const na = g.nodes[s]
       const nb = g.nodes[t]
       this.#syncEdgeStats()
+      this.#buildIndex()
       void na
       void nb
       this._hygiene = null

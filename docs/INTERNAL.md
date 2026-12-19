@@ -1,3 +1,11 @@
+## 发版后维护（2026-12-19，未发版） · P629–P631 归属可见性、关系地图与人工连线即时可见
+
+- 缺陷与边界：① P629 memory_why 的整理归属直查 dream_log，旧式或未带运行身份的账行可能引用别人的私密记忆 id；可见条目因此选中该账并把摘要当来源。普通私有账已由账本 SQL 整行过滤，问题限旧式共享日志与过滤不一致的输入，不声称已发生线上泄漏。② P630 memory_graph 直接回传厂商的原始邻居文本，关联类型、权重和证据需要重新解读，且不提供最相关邻居的有界摘要；无邻居时容易被误认为星图无结果。③ P630 多邻居测试发现 P631：memory_link 收到已固化连线回执且持久层已有该边，但 memory_graph 的详情少列刚连的邻居；根因是星图就地策展只改边集合并刷新签名，没有重建详情优先使用的邻接索引。
+- 最小改法：lib/macro/provenance.js 的 provenanceOf 接受 hidden，改走 db.recentDreamsPage 的可见性过滤，稳定选取过滤后最早一份整理账；defs/read.js、defs/why.js 与关系地图传调用者范围。lib/macro/defs/graph.js 把厂商行归并为类型译义、权重仅作排序线索、原始文字证据和最多三个可读邻居各不超过 180 字的单行摘要；二次过滤隐藏对象，孤立时给继续搜索/核对关系的提示，全程只读不更新访问计数、不添加工具或参数；lib/macro/prompt.js 的引导压缩并突出按关系查看。vendor/dsh-memory-nebula/lib/host/nebula.js 在策展后的 restamp 重建邻接索引。未改存储 schema、版本、正式库、实装目录或 DSH 进程。
+- 定向红绿：P629 在 tools/probe-audit-hidden.mjs 15→18，旧 .analysis/p629-red.log 为 16 passed / 2 failed（P629b/c），修后 .analysis/p629-green.log 18/18，计时 .analysis/p629-timed.log 实测 9852ms。P630/P631 在 tools/probe-graph-focus.mjs 16→23：旧输出 .analysis/p630-red.log 17/23，六项关系地图断言红；实现后仅 P630d 仍红，定位为星图索引未刷新；就地重建索引后 .analysis/p630-green5.log 23/23，计时 .analysis/p630-timed.log 5353ms；相邻 .analysis/p631-graph.log 的 probe-graph ALL PASS。上述均隔离临时库，未跑全量。
+- 读数与边界：tools/baselines.json 仅改两支，audit-hidden 的 counts 15→18、ms 8573→9852；graph-focus 的 counts 16→23、ms 5273→5353；预算不变。全库仍 223 支、合计 counts 10045、ms 1143406，含根验证自身一条对外 10046。vendor/VENDOR.json 重生，星图 67 文件 / 1,571,258 B / sha256 ffbeb6a352dc29d8…；meow 未改。骨架 235 行并复核 --check。只改归属、关系地图、提示、星图内部索引、探针、清单、基线与文档。0.77.0 已发布内容保持；本地维护未推送、发版、同步实装、重启或写正式库。
+- 还原：P629/P630 工作树改前备份见 .analysis/p630-backup-path.txt，原星图文件另存并记在 .analysis/p631-backup-path.txt（原文件 125295 B）；恢复对应源码、探针、基线、文档后重生 vendor 清单和骨架即可，无数据库迁移。
+
 ## 发版后维护（2026-12-19，未发版） · P628 项目版本线的已知项目名单按可见口径
 
 - 缺陷与边界：项目画像的版本线以 knownProjects 识别发布句中的外部项目主语，但 lib/macro/defs/project.js 从 storedProjectNames 取五层库存全部 DISTINCT project，未传 hidden。lib/macro/projects.js:131 的轻量名单因此把别人的私密项目名也算作已知外部项目。同一个 B 的公开 project/ops 行「Atlas 1.2.3 已发布，加入可检索目录。」在 A 没有 Atlas 时生成 【版本线：- 1.2.3 · …】；A 新增项目名 Atlas 的 private 行后，B 再读同一项目，版本线被当成外部发布而消失。这是可复现的跨执行者完整性错误及项目名猜测侧信道；P628c 验证正文和别人的画像没有直接出现在 B 的输出里。显式工作区别名属于另一份人为登记的共享配置，本项没有改它的语义。

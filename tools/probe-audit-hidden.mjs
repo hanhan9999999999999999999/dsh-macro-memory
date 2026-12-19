@@ -121,6 +121,33 @@ try {
   check('P617e 正对照：甲看自己的私密项目仍可见，自己可见的 4 条未扫照常计入', () => {
     assert.ok(aMemo617.includes('未看 4 条') && aMemo617.includes(vault617), aMemo617.match(/未看[^\n]*/)?.[0] ?? aMemo617.slice(0, 260))
   })
+
+  // [local-patch 2026-12-19 P629] 来源归属直读旧 dream_log：甲引用自己私密 id 的旧账
+  // 不应被乙的 memory_why 选中，更不能把该轮摘要当作乙公开条目的整理来源。
+  const bobReply629 = await eng.call('memory_remember', {
+    content: 'P629 乙的公开交付：先校验证据，再记录验收结果。', level: 'fact', project: 'p629-visible',
+    keywords: ['公开', '交付', '证据', '验收', '记录', '检查', '边界', 'p629'], importance: 1,
+  }, as('B'))
+  const bobId629 = idOf(bobReply629)
+  assert.ok(bobId629 !== '', '乙公开夹具应成功落库：' + text(bobReply629).slice(0, 120))
+  const raw629 = new DatabaseSync(join(ws, '.dsh-meow', 'memory.db'))
+  const created629 = Number(raw629.prepare('SELECT created_at FROM fact WHERE id = ?').get(bobId629)?.created_at ?? 0)
+  assert.ok(created629 > 0, '公开夹具应带写入时间')
+  const insLog629 = raw629.prepare('INSERT INTO dream_log (run_at, summary, changes, note) VALUES (?, ?, ?, ?)')
+  insLog629.run(created629 + 1000, `window dream done: legacy-alice-p629 groups=1 stamped=1 ref ${h1}`, '{}', '')
+  insLog629.run(created629 + 2000, 'window dream done: visible-bob-p629 groups=2 stamped=2', '{}', '')
+  raw629.close()
+  const aliceWhy629 = text(await eng.call('memory_admin', { action: 'why', id: bobId629 }, as('A')))
+  const bobWhy629 = text(await eng.call('memory_admin', { action: 'why', id: bobId629 }, as('B')))
+  check('P629a 正对照：甲看得到引用自己私密 id 的旧账，仍用最早的整理来源', () => {
+    assert.ok(aliceWhy629.includes('legacy-alice-p629'), aliceWhy629.split('\n').filter((x) => x.includes('整理归属')).join('\n'))
+  })
+  check('P629b 乙的 memory_why 不引用含别人私密 id 的旧账，更不把它的摘要当来源', () => {
+    assert.ok(!bobWhy629.includes('legacy-alice-p629') && !bobWhy629.includes(h1), bobWhy629.split('\n').filter((x) => x.includes('整理归属')).join('\n'))
+  })
+  check('P629c 乙仍能看到过滤后第一份可见整理账，不是把全部来源说明抹掉', () => {
+    assert.ok(bobWhy629.includes('visible-bob-p629'), bobWhy629.split('\n').filter((x) => x.includes('整理归属')).join('\n'))
+  })
 } finally {
   try { rmSync(ws, { recursive: true, force: true }) } catch {}
 }
