@@ -219,6 +219,118 @@ try {
   const p593ExpiryRowAfter = readAll('SELECT content, importance, updated_at FROM fact WHERE id = ?', p593ExpiryId)[0]
   check(p593ExpiryRowAfter?.importance === 4 && p593ExpiryRowAfter?.content === p593ExpiryText && p593ExpiryRowAfter?.updated_at !== p593ExpiryBefore?.updated_at, 'P593e 对照前提：正文未变但 importance 是真实元数据写入', JSON.stringify({ reply: p593ExpiryReply.slice(0, 300), before: p593ExpiryBefore, after: p593ExpiryRowAfter }))
   check(p593ExpiryAfter === undefined && !p593ExpiryReply.includes('记下到期时间'), 'P593f 已清除的到期提醒不因同文元数据更新被重新推断或恢复', JSON.stringify({ expiry: p593ExpiryAfter ?? null, reply: p593ExpiryReply.slice(0, 380) }))
+  // P594：上游会规范化 project/importance/keywords/goal。请求归一后等于库里现值时，不能把重复赋值当成真实更新。
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 15))
+  const p594Fact = (id) => readAll('SELECT content, status, project, importance, keywords, updated_at FROM fact WHERE id = ?', id)[0]
+  const p594Kw = (id, table = 'fact') => JSON.parse(String(readAll(`SELECT keywords FROM ${table} WHERE id = ?`, id)[0]?.keywords ?? '[]'))
+  const p594AId = idOf(await remember('P594 项目同值：仍是这个项目，不该再拨一次更新时间。', 'p594-project-same', ['P594', '项目同值']))
+  await tick()
+  const p594ABefore = p594Fact(p594AId)
+  const p594AReply = await call('memory_update', { id: p594AId, project: 'p594-project-same' })
+  const p594AAfter = p594Fact(p594AId)
+  check(p594ABefore?.project === 'p594-project-same' && p594AAfter?.project === p594ABefore?.project && p594AAfter?.updated_at === p594ABefore?.updated_at && p594AReply.includes('这次没改') && !p594AReply.includes('✅ 已更新'), 'P594a 项目归属完全同值：不写库、不拨 updated_at，也不回执已更新', JSON.stringify({ reply: p594AReply.slice(0, 260), before: p594ABefore, after: p594AAfter }))
+
+  const p594BId = idOf(await remember('P594 项目别名：书写变体归一到已存项目后没有变化。', 'p594-alias-case', ['P594', '项目归一']))
+  await tick()
+  const p594BBefore = p594Fact(p594BId)
+  const p594BReply = await call('memory_update', { id: p594BId, project: ' P594_ALIAS_CASE ' })
+  const p594BAfter = p594Fact(p594BId)
+  check(p594BAfter?.project === p594BBefore?.project && p594BAfter?.updated_at === p594BBefore?.updated_at && p594BReply.includes('这次没改') && !p594BReply.includes('✅ 已更新') && !p594BReply.includes('项目名已归一'), 'P594b 项目别名归一后仍是库里的写法：不重复写，也不补一条并未发生的归一说明', JSON.stringify({ reply: p594BReply.slice(0, 260), before: p594BBefore, after: p594BAfter }))
+
+  const p594CId = idOf(await remember('P594 重要性同值：已经是 2，再给 2 不算调整。', 'p594-importance-same', ['P594', '重要性同值']))
+  await tick()
+  const p594CBefore = p594Fact(p594CId)
+  const p594CReply = await call('memory_update', { id: p594CId, importance: 2 })
+  const p594CAfter = p594Fact(p594CId)
+  check(p594CAfter?.importance === 2 && p594CAfter?.updated_at === p594CBefore?.updated_at && p594CReply.includes('这次没改') && !p594CReply.includes('✅ 已更新'), 'P594c importance 与现值相同：不写库、不拨更新时间', JSON.stringify({ reply: p594CReply.slice(0, 260), before: p594CBefore, after: p594CAfter }))
+
+  const p594DId = idOf(await remember('P594 关键词规范化：空白与分隔符归一后跟原来一致。', 'p594-keywords-same', ['alpha', 'beta']))
+  await tick()
+  const p594DBefore = p594Fact(p594DId)
+  const p594DReply = await call('memory_update', { id: p594DId, keywords: [' alpha ', 'beta\n'] })
+  const p594DAfter = p594Fact(p594DId)
+  check(JSON.stringify(p594Kw(p594DId)) === JSON.stringify(['alpha', 'beta']) && p594DAfter?.updated_at === p594DBefore?.updated_at && p594DReply.includes('这次没改') && !p594DReply.includes('✅ 已更新'), 'P594d 关键词经 trim/分隔符归一后次序和内容都没变：不写库、不拨更新时间', JSON.stringify({ reply: p594DReply.slice(0, 260), before: p594DBefore, keywords: p594Kw(p594DId), after: p594DAfter }))
+
+  const p594BaseKw = Array.from({ length: 24 }, (_, i) => `p594kw${String(i + 1).padStart(2, '0')}`)
+  const p594EId = idOf(await remember('P594 关键词上限：第 24 个之后的新词没有进入有效补丁。', 'p594-keywords-cap', p594BaseKw))
+  await tick()
+  const p594EBefore = p594Fact(p594EId)
+  const p594EReply = await call('memory_update', { id: p594EId, keywords: [...p594BaseKw.map((k) => ` ${k} `), 'p594kw25', 'p594kw26'] })
+  const p594EAfter = p594Fact(p594EId)
+  check(JSON.stringify(p594Kw(p594EId)) === JSON.stringify(p594BaseKw) && p594EAfter?.updated_at === p594EBefore?.updated_at && p594EReply.includes('这次没改') && !p594EReply.includes('✅ 已更新'), 'P594e 超过 24 个的新词会被上游截掉，归一后的有效关键词完全同值时不空写', JSON.stringify({ reply: p594EReply.slice(0, 260), before: p594EBefore, count: p594Kw(p594EId).length, after: p594EAfter }))
+
+  const p594FId = idOf(await call('memory_remember', { content: 'P594 目标同值：发布验收的目标句保留，不重复写。', level: 'topic', project: 'p594-goal-same', keywords: ['P594', '目标同值'], importance: 2, goal: '发布验收' }))
+  await tick()
+  const p594FTopic = () => readAll('SELECT goal, updated_at FROM topic WHERE id = ?', p594FId)[0]
+  const p594FBefore = p594FTopic()
+  const p594FReply = await call('memory_update', { id: p594FId, goal: '  发布验收  ' })
+  const p594FAfter = p594FTopic()
+  check(p594FBefore?.goal === '发布验收' && p594FAfter?.goal === p594FBefore?.goal && p594FAfter?.updated_at === p594FBefore?.updated_at && p594FReply.includes('这次没改') && !p594FReply.includes('✅ 已更新'), 'P594f topic 目标句去首尾空白后同值：不改库、不拨更新时间', JSON.stringify({ reply: p594FReply.slice(0, 260), before: p594FBefore, after: p594FAfter }))
+
+  const p594GId = idOf(await remember('P594 清除归属：第一次真正清空，重复清除不该再算一次改动。', 'p594-clear-project', ['P594', '清空归属']))
+  await tick()
+  const p594GBefore = p594Fact(p594GId)
+  const p594GClear = await call('memory_update', { id: p594GId, project: '   ' })
+  const p594GCleared = p594Fact(p594GId)
+  await tick()
+  const p594GRepeat = await call('memory_update', { id: p594GId, project: ' \n ' })
+  const p594GAfter = p594Fact(p594GId)
+  check(p594GCleared?.project === null && p594GCleared?.updated_at !== p594GBefore?.updated_at && p594GAfter?.project === null && p594GAfter?.updated_at === p594GCleared?.updated_at && p594GRepeat.includes('这次没改') && !p594GRepeat.includes('✅ 已更新'), 'P594g 归属为空时再次清空：第一次是真改，第二次不写库也不拨更新时间', JSON.stringify({ clear: p594GClear.slice(0, 180), repeat: p594GRepeat.slice(0, 220), before: p594GBefore, cleared: p594GCleared, after: p594GAfter }))
+
+  const p594HId = idOf(await remember('P594 混合更新：只有状态和重要性真的变，同值字段不该混进已更新列表。', 'p594-mixed', ['mix-a', 'mix-b']))
+  await tick()
+  const p594HBefore = p594Fact(p594HId)
+  const p594HReply = await call('memory_update', { id: p594HId, project: 'p594-mixed', importance: 4, keywords: [' mix-a ', 'mix-b\n'], status: 'stale' })
+  const p594HAfter = p594Fact(p594HId)
+  check(p594HAfter?.status === 'stale' && p594HAfter?.importance === 4 && p594HAfter?.updated_at !== p594HBefore?.updated_at && p594HAfter?.project === p594HBefore?.project && JSON.stringify(p594Kw(p594HId)) === JSON.stringify(['mix-a', 'mix-b']) && p594HReply.includes('status') && p594HReply.includes('importance') && !p594HReply.includes('project') && !p594HReply.includes('keywords'), 'P594h 同一调用混有真实状态/重要性修改和同值项目/关键词：只写并只报真实变化的两项', JSON.stringify({ reply: p594HReply.slice(0, 300), before: p594HBefore, after: p594HAfter }))
+
+  const p594IText = 'P594 同文同行：正文和元数据都保持原样，不能靠回显拨动更新时间。'
+  const p594IId = idOf(await remember(p594IText, 'p594-holo-same', ['keep-a', 'keep-b']))
+  await tick()
+  const p594IBefore = p594Fact(p594IId)
+  const p594IReply = await call('memory_update', { id: p594IId, content: p594IText, status: 'active', project: 'p594-holo-same', importance: 2, keywords: ['keep-a', 'keep-b'] })
+  const p594IAfter = p594Fact(p594IId)
+  check(p594IAfter?.updated_at === p594IBefore?.updated_at && p594IAfter?.content === p594IText && p594IReply.includes('这次没改') && !p594IReply.includes('✅ 已更新'), 'P594i 同正文加全部同值元数据：不写库、不拨更新时间，如实说没改', JSON.stringify({ reply: p594IReply.slice(0, 300), before: p594IBefore, after: p594IAfter }))
+
+  const p594JId = idOf(await remember('P594 同值元数据加新证据：库字段不写，证据旁表仍要更新。', 'p594-evidence-only', ['P594', '证据同值']))
+  await tick()
+  const p594JBefore = p594Fact(p594JId)
+  const p594JReply = await call('memory_update', { id: p594JId, importance: 2, evidence_level: 'verified', evidence_ref: 'P594 独立复核读数 E-8' })
+  const p594JAfter = p594Fact(p594JId)
+  const p594JEv = readAll('SELECT grade, ref FROM memory_evidence WHERE memory_id = ?', p594JId)[0]
+  const p594JLog = readAll('SELECT reason FROM memory_evidence_log WHERE memory_id = ? ORDER BY id DESC LIMIT 1', p594JId)[0]
+  check(p594JAfter?.updated_at === p594JBefore?.updated_at && p594JEv?.grade === 'verified' && p594JEv?.ref === 'P594 独立复核读数 E-8' && p594JLog?.reason === 'update' && p594JReply.includes('证据等级') && !p594JReply.includes('✅ 已更新'), 'P594j 只给同值 importance 和显式证据：证据真的更新且记 update，行本身不写也不拨时间', JSON.stringify({ reply: p594JReply.slice(0, 320), evidence: p594JEv, log: p594JLog, before: p594JBefore, after: p594JAfter }))
+
+  const p594KId = idOf(await remember('P594 同值元数据加新关联：库字段不写，连线照常排队。', 'p594-link-only', ['P594', '关联同值']))
+  const p594KTarget = idOf(await remember('P594 关联目标：用于核对同值元数据混合更新时旁表仍工作。', 'p594-link-target', ['P594', '目标同值']))
+  await tick()
+  const p594KBefore = p594Fact(p594KId)
+  const p594KReply = await call('memory_update', { id: p594KId, importance: 2, links: [p594KTarget] })
+  const p594KAfter = p594Fact(p594KId)
+  const p594KQueued = readFileSync(join(home, 'macro-memory', 'pending-links.jsonl'), 'utf8').trim().split(/\r?\n/).map((line) => JSON.parse(line)).some((entry) => entry.a === p594KId && entry.b === p594KTarget)
+  check(p594KAfter?.updated_at === p594KBefore?.updated_at && p594KQueued && p594KReply.includes('关联已排队 1 条') && !p594KReply.includes('✅ 已更新'), 'P594k 只给同值 importance 和 links：关联排队，库行不写不拨时间', JSON.stringify({ reply: p594KReply.slice(0, 320), before: p594KBefore, after: p594KAfter, queued: p594KQueued }))
+
+  const p594LId = idOf(await remember('P594 关键词顺序：顺序是有效值，交换顺序不是同值更新。', 'p594-keywords-order', ['alpha', 'beta']))
+  await tick()
+  const p594LBefore = p594Fact(p594LId)
+  const p594LReply = await call('memory_update', { id: p594LId, keywords: ['beta', 'alpha'] })
+  const p594LAfter = p594Fact(p594LId)
+  check(JSON.stringify(p594Kw(p594LId)) === JSON.stringify(['beta', 'alpha']) && p594LAfter?.updated_at !== p594LBefore?.updated_at && p594LReply.includes('keywords') && !p594LReply.includes('这次没改'), 'P594l 关键词只交换顺序：归一后确实不同，仍写库并如实报告 keywords', JSON.stringify({ reply: p594LReply.slice(0, 260), before: p594LBefore, after: p594LAfter }))
+
+  const p594MId = idOf(await remember('P594 关键词重复：上游保留重复项，多给一个重复词确实是变化。', 'p594-keywords-dupe', ['alpha', 'beta']))
+  await tick()
+  const p594MBefore = p594Fact(p594MId)
+  const p594MReply = await call('memory_update', { id: p594MId, keywords: ['alpha', 'beta', 'beta'] })
+  const p594MAfter = p594Fact(p594MId)
+  check(JSON.stringify(p594Kw(p594MId)) === JSON.stringify(['alpha', 'beta', 'beta']) && p594MAfter?.updated_at !== p594MBefore?.updated_at && p594MReply.includes('keywords') && !p594MReply.includes('这次没改'), 'P594m 多一个重复关键词：保留上游不去重的语义，真实写入不误判成同值', JSON.stringify({ reply: p594MReply.slice(0, 260), before: p594MBefore, after: p594MAfter }))
+
+  const p594NId = idOf(await call('memory_remember', { content: 'P594 目标实际修改：从发布验收改成上线验收，必须真的写进去。', level: 'topic', project: 'p594-goal-real', keywords: ['P594', '目标修改'], importance: 2, goal: '发布验收' }))
+  await tick()
+  const p594NTopic = () => readAll('SELECT goal, updated_at FROM topic WHERE id = ?', p594NId)[0]
+  const p594NBefore = p594NTopic()
+  const p594NReply = await call('memory_update', { id: p594NId, goal: ' 上线验收 ' })
+  const p594NAfter = p594NTopic()
+  check(p594NAfter?.goal === '上线验收' && p594NAfter?.updated_at !== p594NBefore?.updated_at && p594NReply.includes('goal') && !p594NReply.includes('这次没改'), 'P594n topic 目标句确实变了：去空白后照常写入、更新时间并回执 goal', JSON.stringify({ reply: p594NReply.slice(0, 260), before: p594NBefore, after: p594NAfter }))
 } finally {
   if (eng) await eng.close()
   if (priorDshHome === undefined) delete process.env.DSH_HOME

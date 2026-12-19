@@ -19147,6 +19147,12 @@ async function searchHybrid(query, docs, opts = {}) {
 // 核导出表，一个 } 就把正则提前截断ÿ07（上一版踩过：四件导出全报 false）。
 export {
   CONFIG_DEFAULTS,
+  // [P594] 宏层比较「请求落库后的有效值」时复用同一套规范化，避免两个写入口各算各的。
+  coerceNumber,
+  normalizeKeywords,
+  IMPORTANCE_MIN,
+  IMPORTANCE_MAX,
+  KEYWORD_CAP,
   // [macro-gain 0.58.0] 长度惩罚是纯函数，探针直接钉「同分只按长度换位」，不用造库。
   applyLengthPenalty,
   clearDenseCache,

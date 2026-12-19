@@ -1,3 +1,12 @@
+## 发版后维护（2026-12-19，未发版） · P594 归一化后同值的元数据不空写
+
+- 起点 `4f8c4e48`（P593 已本地提交），改前归档 `D:\备份\20261219-163311-p594-noop-metadata\originals-head\files.zip`。版本仍 0.76.0，未推送、发版、同步实装、写正式记忆库或重启 DSH。
+- 病与实据：上游对 project/importance/keywords/goal 做规范化，手动更新却只对 content/status 做同值判断，其余重复赋值仍写库并更新 updated_at。真实引擎中精确同项目、带空白的别名回归同值、同重要性、关键词去空白后同序列、截断 24 个后的重复词、topic 目标带空白均报已更新并拨时间；已清空的归属再次清空也写；混合调用报告了没有变化的项目与关键词。
+- 改法：`lib/macro/defs/update.js` 在任何早退或提交前回读当前行，使用上游导出的 `coerceNumber`、`normalizeKeywords`、`IMPORTANCE_MIN/MAX`、`KEYWORD_CAP` 和现有项目归一逻辑计算有效值。project 同规范值省略并清掉假归一说明；importance 按上游取整并夹到 1..4 比较；关键词按上游规范化、截断后逐项含顺序比较，保留重复；goal 按 topic 实际 trim 后比较。只有有效变化才提交并列入回执；纯同值仍保留显式证据/关联/可见范围路径。`vendor/meow-memory/lib/index.js` 仅导出已有纯规范化符号，未改其行为；`vendor/VENDOR.json` 重生。未改 schema、工具面、依赖、客户端、数据库或历史数据。
+- 判据：真实引擎 `tools/probe-update-revision.mjs` 由 41 扩到 55 条，P594a–n 覆盖上述重复赋值、重复清空、混合更新、同值加证据、同值加关联，以及关键词换序/加重复、topic 目标真实变化等对照。旧实现 `.analysis/p594-red.log` **44 passed / 11 failed**；中间误把关键词数组字符串化导致四红已修正为直接数组比较；最终 `.analysis/p594-timed.log` **55/55、30663 ms**。
+- 相邻验证：证据 31/31、锚点 24/24、更新守卫 16 条、更新 CLI 17/17、私有更新 26 条、合并探针 ALL PASS，日志为 `.analysis/p594-*.log`，均退出 0。只跑局部回归，未运行全量。
+- 读数：`tools/baselines.json` 的 update-revision counts 41→55、ms 15974→30663、budgetMs 60000→70000；实测已超过旧预算的两倍门槛 61326 ms，首次根验证的预算自检据此变红，调整后通过；基线合计 counts 9783→**9797**、ms 1097455→**1112144**，含根验证自身 1 条对外 **9798**，suite 仍 222。`tools/check-all.mjs`、当前聚合统计与台账同步，历史记录旧数保留。恢复归档源码与清单即可回退，无数据库迁移。
+
 ## 发版后维护（2026-12-19，未发版） · P593 同文元数据写入不触发正文旁表
 
 - 起点 `739158c5`（P592 已本地提交），改前归档 `D:\备份\20261219-162354-p593-metadata-only-side-effects\originals-head\files.zip`。版本仍 0.76.0，未推送、发版、同步实装、写正式记忆库或重启 DSH。
