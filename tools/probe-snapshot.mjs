@@ -342,6 +342,71 @@ ok('S11 拿不到工作区 → no-ws', S.takeSnapshot({ workspace: '   ' }).stat
     )
   }
 
+  // P623：空快照的分支也必须用可见口径；不然「零条可见快照 + 新写可见条」漏报清空，
+  // 「空快照 + 只有隐藏条」又会把隐藏条的存在念给别的执行者听。
+  {
+    const { ws: p623iso, db: p623db } = wsWith(0)
+    p623db.insert({ level: 'fact', content: 'P623 别人的私密快照底稿：内部窗口 8f21', project: '全局' })
+    const aId = String(p623db.db.prepare("SELECT id FROM fact WHERE content LIKE '%P623 别人的私密%'").get()?.id ?? '')
+    const snap = S.takeSnapshot({ workspace: p623iso, dir: '.dsh-meow' })
+    p623db.insert({ level: 'fact', content: 'P623 可见的新事实：公开结果 4bc7', project: '全局' })
+    const openIso = S.compareWithLive({ workspace: p623iso, dir: '.dsh-meow' })
+    const blindIso = S.compareWithLive({ workspace: p623iso, dir: '.dsh-meow', hidden: new Set([aId]) })
+    const blindIsoLines = S.compareLines(blindIso).join('\n')
+    ok(
+      'P623a 快照物理上只有隐藏条、之后新写可见条：可见口径看到快照 0 条 / 现库 1 条',
+      Boolean(aId) && snap.status === 'taken' && openIso.snapshot.total === 1 && openIso.live.total === 2 && blindIso.scoped === true && blindIso.snapshot.total === 0 && blindIso.live.total === 1,
+      JSON.stringify({ snap: snap.status, aId, open: [openIso.snapshot?.total, openIso.live?.total], blind: [blindIso.snapshot?.total, blindIso.live?.total] }),
+    )
+    ok(
+      'P623b 可见快照为空且现库还有可见新条 → 跟真空壳一样给 snapshot-empty，不能只报新写',
+      blindIso.status === 'snapshot-empty' && blindIso.scoped === true && blindIso.live.total === 1 && blindIso.snapshot.total === 0 && blindIsoLines.includes('你能看到的') && blindIsoLines.includes('全清掉'),
+      JSON.stringify({ status: blindIso.status, line: blindIsoLines }),
+    )
+    ok(
+      'P623c 可见口径只说可见的 1 条且不念隐藏底稿；不隐藏的正对照仍看到快照 1 条、现库 2 条',
+      !blindIsoLines.includes('私密快照底稿') && !blindIsoLines.includes(aId) && !blindIsoLines.includes('现库 2 条') && blindIsoLines.includes('你能看到的 1 条') && openIso.status === 'ok' && openIso.added.total === 1,
+      blindIsoLines.slice(0, 240),
+    )
+
+    const { ws: p623ghost, db: p623gdb } = wsWith(0)
+    const ghostSnap = S.takeSnapshot({ workspace: p623ghost, dir: '.dsh-meow' })
+    p623gdb.insert({ level: 'fact', content: 'P623 空壳快照之后只落了别人的私密记录：9e4a', project: '全局' })
+    const gId = String(p623gdb.db.prepare("SELECT id FROM fact WHERE content LIKE '%空壳快照之后%'").get()?.id ?? '')
+    const openGhost = S.compareWithLive({ workspace: p623ghost, dir: '.dsh-meow' })
+    const blindGhost = S.compareWithLive({ workspace: p623ghost, dir: '.dsh-meow', hidden: new Set([gId]) })
+    const blindGhostLines = S.compareLines(blindGhost).join('\n')
+    ok(
+      'P623d 前提：这是同 schema 合法空快照，随后库里只多了隐藏条；看不见它的执行者可见库是 0 条',
+      ghostSnap.status === 'taken' && Boolean(gId) && openGhost.status === 'snapshot-empty' && openGhost.live.total === 1 && blindGhost.live.total === 0 && blindGhost.snapshot.total === 0,
+      JSON.stringify({ ghostSnap: ghostSnap.status, gId, open: [openGhost.status, openGhost.live?.total], blind: [blindGhost.status, blindGhost.live?.total] }),
+    )
+    ok(
+      'P623e 看不见的私密行不触发「退空壳会把 Visible 库清空」的告警，也不借状态泄露隐藏条存在',
+      blindGhost.status === 'ok' && blindGhost.scoped === true && blindGhost.added.total === 0 && blindGhost.removed.total === 0 && !blindGhostLines.includes('清掉') && !blindGhostLines.includes('空 schema') && blindGhostLines.includes('一致：0 条'),
+      JSON.stringify({ status: blindGhost.status, line: blindGhostLines }),
+    )
+    ok(
+      'P623f 正对照：不隐藏时仍走原 snapshot-empty 文案，真正的空壳风险没有被改没',
+      openGhost.status === 'snapshot-empty' && openGhost.scoped === false && S.compareLines(openGhost).join('\n').includes('退它等于把现库 1 条全清掉'),
+      S.compareLines(openGhost).join('\n'),
+    )
+
+    const { ws: p623both, db: p623bdb } = wsWith(0)
+    p623bdb.insert({ level: 'fact', content: 'P623 快照里外都只有隐藏条：c85d', project: '全局' })
+    const bId = String(p623bdb.db.prepare("SELECT id FROM fact WHERE content LIKE '%快照里外都只有隐藏%'").get()?.id ?? '')
+    S.takeSnapshot({ workspace: p623both, dir: '.dsh-meow' })
+    p623bdb.insert({ level: 'fact', content: 'P623 第二条隐藏账：d96e', project: '全局' })
+    const bSecond = String(p623bdb.db.prepare("SELECT id FROM fact WHERE content LIKE '%第二条隐藏账%'").get()?.id ?? '')
+    const blindBoth = S.compareWithLive({ workspace: p623both, dir: '.dsh-meow', hidden: new Set([bId, bSecond]) })
+    const blindBothLines = S.compareLines(blindBoth).join('\n')
+    ok(
+      'P623g 两边可见都为零时不虚报清空：一致 0 条，隐藏新写也不计数',
+      blindBoth.status === 'ok' && blindBoth.scoped === true && blindBoth.live.total === 0 && blindBoth.snapshot.total === 0 && blindBoth.added.total === 0 && blindBothLines.includes('一致：0 条') && !blindBothLines.includes('全清掉'),
+      JSON.stringify({ status: blindBoth.status, line: blindBothLines }),
+    )
+  }
+
   // 一份都没有 / 一份都打不开
   const { ws: nws } = wsWith(1)
   ok('S26 没有快照的工作区 → no-snapshot，不出对比行', S.compareWithLive({ workspace: nws, dir: '.dsh-meow' }).status === 'no-snapshot')

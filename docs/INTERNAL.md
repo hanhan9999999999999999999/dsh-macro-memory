@@ -1,3 +1,10 @@
+## 发版后维护（2026-12-19，未发版） · P623 快照空壳判定按可见口径
+
+- 缺陷与根因：`lib/macro/snapshot.js compareWithLive` 先构造按 hidden 过滤的 `liveView` / `snapView`，但 `snapshot-empty` 早返回仍判断原始 `snapShape.total === 0 && liveShape.total > 0`。①甲的 private 留在一份快照里，乙随后写可见新条：物理快照非空使分支不触发，乙只看到“之后新写”，漏掉可见快照为空、恢复将清掉自己可见数据的警告。②物理空快照后只有甲的隐藏写入：乙可见现库 0 条，却得到强清空告警；不同可见性对应的状态还揭示隐藏条存在。
+- 最小修法：分支改用 scoped views 的 `snapView.total === 0 && liveView.total > 0`，返回的 live/snapshot 本就是 views，`scoped` 标记不变。`compareLines` 对 scoped 空壳用明确的口径：“按你能看到的算…可能只含别人的 private，或空 schema / 坏库…把现库里你能看到的 N 条全清掉”；非 scoped 原文字与行为不变。不碰真实库、恢复、所有权、工具、schema、缓存或客户端。
+- 定向红绿：`tools/probe-snapshot.mjs` 64→71 条，真实 SQLite/Meow 临时工作区。P623a 验证物理快照只含隐藏 A 条、之后 B 写可见条时可见口径为 0→1；b/c 要可见空壳警告只说 B 的 1 条且不念 A 标题/id；d/e/f 验证合法空快照后仅 A 隐藏写入时 B 是 ok/0，而非 snapshot-empty/1，全可见正对照仍保留真实空壳警告；g 两边可见皆零时一致且不虚报。旧 `.analysis/p623-red.log` **68 PASS / 3 FAIL（b/c/e）** exit1；修后 `.analysis/p623-green2.log` **71/71 ALL PASS exit0**；冷启动重测 `.analysis/p623-timed2.log` Stopwatch 15857ms，取该值更新耗时。相邻 `probe-snapshot-cli` **30/30 exit0**，日志 `.analysis/p623-snapshot-cli.log`。仅局部，未跑全量。
+- 读数与边界：仅 `probe-snapshot` counts 64→71、ms 9317→15857，budgetMs 38000 不动；全库仍 223 支，合计 counts 10,000→10,007、ms 1,137,352→1,143,892，含根验证自身 1 条对外 10,001→10,008。只改宏快照比较层、探针、基线、文档；0.77.0已发布内容不动，未提交/发版/推送/同步实装/重启DSH/写正式库。备份路径见 `.analysis/p623-backup-path.txt`（clean HEAD zip）；回退源码/探针/基线/文档并重生骨架即可。
+
 ## 发版后维护（2026-12-19，未发版） · P622 PTC 子调用按真实结算结果计反思
 
 - 缺陷与根因：vendor/meow-memory/lib/index.js 的 scanTurn 对 tool/ptc-dispatch 单独乐观计数，只要 name 是 memory_remember/update 就加 memoryWrites；它不读 isError/content。PTC 的实际结算事件自带这两项成败与正文，旧路径却只认原生 tool/result，因此失败写入被当成功，成功写入、工具错误、shell 退出码和成功动作/有效 lesson 都无法被真实反思验收识别。P621 的终态核验只覆盖已被正确计数的回执，P616/P620 的失败/成功门槛也拿不到 PTC 的真实结果。
