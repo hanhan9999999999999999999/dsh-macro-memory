@@ -1,3 +1,12 @@
+## 发版后维护（2026-12-19，未发版） · P579 点名版本的口语改动问法补齐
+
+- 来源：继续审计点名旧版本的排序边界。先验证“明确点名旧版本 0.1.0，跨项目按 P578 新近排序会不会压住它”，结果没有排序反转：`includeVersionRecords` 只接管 `history/current`，带版本号的 `release/version` 仍走 `prioritizeVersionHits` 的语义序，不会进入 recency 分支。属排除的假设，不记成修复。继续查意图识别发现真正的口语缺口。
+- 病：`lib/macro/version-recall.js` `planVersionRecall` 在 versions 非空且非裸版本时只认 `EXPLICIT_HISTORY`；“0.75.0 修了什么”“0.74.1 改了啥”“0.75.0 有哪些改进”“What did 0.75.0 fix?”等自然问法返回 null，普通检索在噪声事实下只列排查笔记而漏掉正式发布记录。隔离复现 `.analysis/p579-intent-repro.mjs`：旧输出 5 条口语中文全为 plan:null 且 Top 全是 consumer-app fact noise，标准“更新了什么/修复了什么”才返回发布记录。
+- 改法：保留版本号分支与非版本号路径边界；有具体版本号时 `if (!EXPLICIT_HISTORY.test(text) && !CHANGE_READOUT.test(text)) return null`，复用已有的变更读法；扩充该读法的中文同义动词（改进/改善/优化/调整/增强/提升/完善）、名词（改进/改善/优化/增强/新功能/新特性/新能力等）与英文 what/which 问法（fix/improve/optimize/enhance/resolve/adjust/refine 等）。`asksVersionEvolution` 共用该读法，无版本号的原有负例 P570c 仍通过。
+- 红绿：`tools/probe-search-versions.mjs` 新增 P579a–f 六条中文，初版旧实现 78 通过 / 6 失败（`.analysis/p579-red.log`）；第一轮只扩中文后 82 通过 / 2 失败（缺 improve/optimize 动词），补齐后加入 P579g–j 四条英文修复/改进问法与 P579k 技术依赖负例。最终 **89/89**、计时 5,650 ms（`.analysis/p579-timed.log`）；相邻 `probe-read-history` 10/10、`probe-arg-shape` 374 条通过。
+- 基线与文档：versions counts 78→89、ms 5,229→5,650；基线合计 9,687→9,698，含根验证自身 1 条对外 9,699。同步 README、docs GLOSSARY/ONBOARDING/README/EVAL-CLAIMS、本台账、CHANGELOG、报告，并校正 README.en 与 docs/README 的当前版本 0.75.0→0.76.0。重生 SKELETON。未发版、未重启 DSH、未全量回归。
+- 限制：只识别点名具体版本号的修复/改进问法；不改变 release 排序规则，不把无版本号技术属性问题改写为版本召回；口语别名覆盖有限。还原：起点归档 `D:\备份\20261219-144115-p579-version-colloquial\originals-head\files.zip`，还原版本召回与探针后重跑专项，正式库与证据不动。
+
 ## 发版后维护（2026-12-19，未发版） · P578 跨项目时间序读取最终候选的全部发布记录
 
 - 来源：继续查版本召回。P571–P572 修了“只在一处”的范围，但 P578 发现新近判断只数补入的 ops 发布记录，不看主检索已经带回的其他项目版本概览；于是多项目范围内旧高版本仍能压住新低版本，且没有可补 ops 时会直接返回旧排序。

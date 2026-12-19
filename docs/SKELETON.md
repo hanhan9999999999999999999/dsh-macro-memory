@@ -23,7 +23,7 @@
 | `lib` | 2 | 313.4 KB |
 | `lib/core` | 18 | 211.2 KB |
 | `lib/dense` | 1 | 5.6 KB |
-| `lib/macro` | 67 | 1378.8 KB |
+| `lib/macro` | 67 | 1379.1 KB |
 | `lib/mcp` | 2 | 13.7 KB |
 | `lib/rerank` | 4 | 49.7 KB |
 | `lib/ui` | 2 | 32.3 KB |
@@ -109,7 +109,7 @@
 | `lib/macro/tools.js` | 6.9 | `createUnifiedTools:123` `createAliasTools:144` |
 | `lib/macro/topicpages.js` | 14.0 | `TOPIC_MIN_SHARED_KEYWORDS:30` `TOPIC_MIN_MEMBERS:31` `TOPIC_MIN_GRAPH_LINKS:32` `TOPIC_PAGE_MEMBER_MAX:41` `TOPIC_TITLE_MAX:43` `TOPIC_SUMMARY_MAX:45` `topicPagesMode:48` `keywordsOf:65` `topicRowsOf:114` `sharedKeywords:139` `buildTopicPages:162` `pageBytesOf:271` `coveredBytesOf:281` `inflateRatioOf:294` `topicNavOf:304` |
 | `lib/macro/tree.js` | 8.3 | `treeOf:48` `treeNote:150` |
-| `lib/macro/version-recall.js` | 8.9 | `planVersionRecall:31` `versionAllowsExpand:52` `versionSearchArgs:57` `combineVersionHits:71` `orderVersionHits:84` |
+| `lib/macro/version-recall.js` | 9.2 | `planVersionRecall:31` `versionAllowsExpand:52` `versionSearchArgs:57` `combineVersionHits:71` `orderVersionHits:84` |
 | `lib/macro/visibility.js` | 6.5 | `ownerStoreFor:59` `recordOwnerFor:76` `touchOwnerFor:95` `visibilityFor:111` `withVisibility:145` `hiddenHit:161` |
 | `lib/macro/vocab.js` | 11.3 | `VOCAB_LEVELS:20` `VOCAB_INDEX_LIMIT:23` `MIN_SUGGEST_SCORE:30` `keywordsOf:41` `cleanTerm:59` `termScore:128` `vocabIndex:162` `suggestTerms:247` `termMissText:273` |
 | `lib/macro/why.js` | 16.3 | `buildWhy:168` |
@@ -210,14 +210,14 @@
 | `docs/ARCHITECTURE.md` | 26.2 |
 | `docs/BENCH-ZH.md` | 19.8 |
 | `docs/BLUEPRINT.md` | 14.3 |
-| `docs/CHANGELOG.md` | 1177.0 |
+| `docs/CHANGELOG.md` | 1179.7 |
 | `docs/CLAIMS-MATRIX.md` | 8.1 |
 | `docs/CONTRIBUTING.md` | 7.1 |
 | `docs/DECISIONS.md` | 19.6 |
 | `docs/DEVELOPMENT.md` | 14.0 |
-| `docs/EVAL-CLAIMS.md` | 408.3 |
+| `docs/EVAL-CLAIMS.md` | 409.1 |
 | `docs/GLOSSARY.md` | 16.3 |
-| `docs/INTERNAL.md` | 2753.6 |
+| `docs/INTERNAL.md` | 2756.3 |
 | `docs/INTRO.md` | 9.5 |
 | `docs/LIFECYCLE.md` | 2.3 |
 | `docs/MAC.md` | 12.2 |

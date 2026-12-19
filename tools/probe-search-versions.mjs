@@ -295,6 +295,30 @@ try {
   const seedOnly = await search({ query: '版本历史', project: 'alpha-fixture, delta-fixture', k: 5 })
   const seedOnlyIds = seedOnly.rows.map((x) => x.id)
   check('P578b 主检索已有两个项目的发布概览、且没有可补的 ops 记录时，也按记录时间排新近而不是按跨项目版本号', seedOnlyIds.join(',') === [deltaOverview, alphaOverview].join(','), summary(seedOnly))
+
+  for (const [name, query, expected] of [
+    ['P579a', '0.75.0 修了什么', latest],
+    ['P579b', '0.74.1 改了啥', previous1],
+    ['P579c', '0.74.0 改了哪些', previous0],
+    ['P579d', '0.75.0 有哪些改进', latest],
+    ['P579e', '0.74.1 改进了什么', previous1],
+    ['P579f', '0.74.0 优化了哪些', previous0],
+  ]) {
+    const plan = versionPolicy.planVersionRecall(query)
+    const r = await search({ query, k: 5 })
+    check(`${name} 点名版本的口语改动问法仍优先返回对应正式发布记录：${query}`, plan?.kind === 'release' && plan.versions.length === 1 && top(r) === expected && r.rows[0]?.scope.includes('project'), `${JSON.stringify(plan)} / ${summary(r)}`)
+  }
+  for (const [name, query, expected] of [
+    ['P579g', 'What did 0.75.0 fix?', latest],
+    ['P579h', 'What was fixed in 0.74.1?', previous1],
+    ['P579i', 'What did 0.74.0 improve?', previous0],
+    ['P579j', 'Which bugs were fixed in 0.75.0?', latest],
+  ]) {
+    const plan = versionPolicy.planVersionRecall(query)
+    const r = await search({ query, k: 5 })
+    check(`${name} 英文点名版本的口语修复/改进问法仍优先返回对应发布记录：${query}`, plan?.kind === 'release' && plan.versions.length === 1 && top(r) === expected && r.rows[0]?.scope.includes('project'), `${JSON.stringify(plan)} / ${summary(r)}`)
+  }
+  check('P579k 问某版本升级了哪些依赖仍是技术属性问法，不套发布记录改写', versionPolicy.planVersionRecall('Which dependencies did 0.75.0 upgrade?') === null)
 } finally {
   await eng.close()
   rmSync(tmp, { recursive: true, force: true })
