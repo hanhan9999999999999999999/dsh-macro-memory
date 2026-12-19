@@ -408,6 +408,23 @@ try {
   const p596PlainReply = await call('memory_update', { id: p596PlainId, content: '版本 0.2.0 的独立要点：不属于任何文档。' })
   const p596PlainNew = readAll('SELECT title, doc_id, doc_title FROM fact WHERE project = ? AND id <> ?', 'p596-plain-split', p596PlainId)[0]
   check(p596PlainReply.includes('版本并存') && p596PlainNew?.doc_id === null && p596PlainNew?.doc_title === null && p596PlainNew?.title === null, 'P596g 无文档归属的版本另存仍保持空文档字段，不虚构归属', JSON.stringify({ reply: p596PlainReply.slice(0, 180), got: p596PlainNew }))
+  // P597：入库检测账本必须指向真正记住敏感正文的落库行，不能沿用旧条 id 或调用方输入的短前缀。
+  const secretLedger = () => readFileSync(join(ws, '.dsh-meow', 'secret-hits.jsonl'), 'utf8').trim().split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line))
+  const p597Key = 'sk-proj-AbCdEf0123456789AbCdEf0123456789'
+  const p597OldId = idOf(await remember('版本 0.1.0 的接入说明：先核对测试环境。', 'p597-split-secret', ['接入', '测试环境']))
+  const p597NewText = `版本 0.2.0 的接入说明：测试凭据 ${p597Key} 仅用于隔离夹具。`
+  const p597SplitReply = await call('memory_update', { id: p597OldId, content: p597NewText })
+  const p597NewRow = readAll('SELECT id, content FROM fact WHERE project = ? AND id <> ?', 'p597-split-secret', p597OldId)[0]
+  const p597SplitHit = p597NewRow ? secretLedger().findLast((entry) => entry.kinds?.includes('openai')) : null
+  check(p597NewRow?.id !== p597OldId && p597NewRow?.content === p597NewText && p597SplitReply.includes('入库检测') && p597SplitHit?.id === p597NewRow.id, 'P597a 版本另存后的入库检测账记录新条的实际 id，不记在没有装入新正文的旧条名下', JSON.stringify({ oldId: p597OldId, persisted: p597NewRow?.id, ledger: p597SplitHit, reply: p597SplitReply.slice(-220) }))
+  check(p597SplitReply.includes('入库检测') && p597SplitReply.includes(p597Key) === false && JSON.stringify(p597SplitHit ?? {}).includes(p597Key) === false, 'P597b 入库检测回执与账本照旧只报类型和行号，不复述测试密钥', JSON.stringify({ ledger: p597SplitHit }))
+  const p597InlineId = idOf(await remember('接入说明：先核对测试环境，再保存巡检结果。', 'p597-inline-secret', ['接入', '巡检结果']))
+  const p597InlineShort = p597InlineId.slice(0, 12)
+  const p597InlineText = `接入说明：测试凭据 ${p597Key} 仅用于隔离夹具；先核对测试环境。`
+  const p597InlineReply = await call('memory_update', { id: p597InlineShort, content: p597InlineText })
+  const p597InlineRow = readAll('SELECT id, content, status FROM fact WHERE id = ?', p597InlineId)[0]
+  const p597InlineHit = secretLedger().findLast((entry) => entry.kinds?.includes('openai'))
+  check(p597InlineRow?.content === p597InlineText && p597InlineReply.includes('入库检测') && p597InlineHit?.id === p597InlineId, 'P597c 短前缀就地更新成功时，账本仍记实际落库的完整 id，短前缀只用于查找', JSON.stringify({ asked: p597InlineShort, persisted: p597InlineId, ledger: p597InlineHit, stored: p597InlineRow?.content?.slice(0, 30), reply: p597InlineReply.slice(-160) }))
 } finally {
   if (eng) await eng.close()
   if (priorDshHome === undefined) delete process.env.DSH_HOME

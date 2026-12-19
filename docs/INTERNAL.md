@@ -1,3 +1,12 @@
+## 发版后维护（2026-12-19，未发版） · P597 入库检测账跟随实际落库身份
+
+- 起点 `6d9164d1`（P596 已本地提交），改前归档 `D:\备份\20261219-165058-p596-version-split-document\originals-head\files.zip`。版本仍 0.76.0，未推送、发版、同步实装或重启 DSH。
+- 病与实据：`lib/macro/defs/update.js` 的 `secretNote` 收的是 `persistedContent`，id 却取原始的 `args.id`。真实引擎写含隔离测试凭据的正文：① 版本 0.1.0 更新到 0.2.0，实际新 id 为 `0mxu6rh6h-c78da33ebba841fa874b7a5cfe`，告警正常但 `secret-hits.jsonl` 记录旧 id `0mxu6rh5x-587b7addadab4ac6aa2f2b6a99`；② 用合法短前缀 `0mxu6rh6t-1c` 就地更新，实际完整行 id 是 `0mxu6rh6t-1c37fb13d0ba40dbb1ff54b3fd`，账本却只记短前缀。结果是按条目 id 查检测记录时指向另一行或找不到规范键。
+- 改法：仅把该分支的 `id` 改为 `persistedRow.id`，与槽位、锚点、证据的实际行身份一致；扫描规则、内容、提示措辞与其他写路不变，不迁移历史日志、不改 schema/依赖/客户端。
+- 判据：`tools/probe-update-revision.mjs` 由 71 扩到 74 条，P597a 新条落库且告警与账本 id 对齐；P597b 回执与账本不复述测试密钥；P597c 短前缀落库后账本记完整 id。旧实现 `.analysis/p597-red-final.log` **72 passed / 2 failed**；修后 `.analysis/p597-green.log` **74/74、31331 ms**。
+- 相邻验证：probe-redact **75/75**；更新守卫 **16 条**、更新 CLI 日志位于 `.analysis/p597-*.log`，退出 0。仅局部回归，未运行全量。
+- 读数：`tools/baselines.json` update-revision counts 71→74、ms 32648→31331，70000 ms 预算仍不少于实测两倍；基线合计 counts 9813→**9816**、ms 1114129→**1112812**，含根验证自身 1 条对外 **9817**，suite 仍 222。聚合统计与台账同步，旧数仅保留在历史记录。恢复归档源码即可回退，无数据库迁移。
+
 ## 发版后维护（2026-12-19，未发版） · P596 版本另存继承长文文档归属
 
 - 起点 `7d19b254`（P595 已本地提交），改前归档 `D:\备份\20261219-165058-p596-version-split-document\originals-head\files.zip`。版本仍 0.76.0，未推送、发版、同步实装或重启 DSH。
