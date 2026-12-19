@@ -202,6 +202,7 @@ const STEPS = [
   ['tools/probe-length-penalty.mjs', '长度惩罚账（0.58.0）：默认 0 与坏值返回原引用、没超 cap 一个位置不动、同分长条目后移、0.06 分差仍保住而 0.01 被反超、请求值夹到 0.1、一条不少且不回写 h.score、同分同长按原下标、调用点在 margin 之后与第一次渲染之前、capRef 与 zod/resolver 口径一致'],
   ['tools/probe-revision-rotate.mjs', '轮转清理失败不能冒充「一条都没留成底」（issue #2 B3）：留底写成功、DELETE 失败时回执要说「能退 N 版、只是清理没做成」；真写不进去时才算 save-failed'],
   ['tools/probe-update-guard.mjs', 'lesson 重写闸（0.58.0 · PLAN-GAIN P1-2）：整段替换 lesson 默认退回「这次没改」且正文逐字不动、带 rewrite: true 才写进去、fact 与短 lesson 不受影响、patch 不算重写、CLI 真有 --rewrite 且 update.js 在留底前调 rewriteGuard'],
+  ['tools/probe-update-revision.mjs', '更新留底跟随实际落库（P589）：上游版本并存另存新条时未被覆盖的旧条不留假底、新条不继承假退路；数据库拒写或抛错时旧条及旁表保持原样；真正就地改写仍留旧正文一版，留底失败与轮转告警照旧'],
   ['tools/probe-snapshot.mjs', '库快照账：首份是一致副本（拿快照数得出原条数）、库没变/没到间隔两条闸就不写盘、真存时新→旧并按 keep 轮转、面板念份数与 tools\\restore-live-db.mjs 复原命令、没有库/没有工作区各有独立出口、一个字节都不写进 .dsh-meow、守卫透传 decision 且按 cwd 存、坏库只回 error 不抛且旧快照仍能退、admin(snapshot) 出正文、对比念得出「之后新写几条 / 丢了几条会带回来」、坏的最新那份被跳过且复原命令不指向它、空壳快照单独报 snapshot-empty'],
   ['tools/probe-snapshot-cli.mjs', '快照四门的 CLI 形态（0.16.0 W2）：真起子进程跑 list/now/diff/restore——空工作区四门各有话说不抛栈、now 只读活库不改它、list 印份数与对比行且 --json 是 count/keep/items/compare 结构、diff 方向不许反（报新写不是报丢了）、restore 不给 --apply 时印完整方案且库 sha+mtime 一个字节不变、裸 --apply 与 --apply --yes 一律拒、抄错一位被拒且报「盘上没有对得上」、--apply=<stamp> 对上也只给方案不覆盖活库、空 stamp 绝不滑进出方案那条路、全路径与纯时间戳两种抄法都认、两份 DSH_HOME 互不串门'],
   ['tools/probe-sessions.mjs', '会话账占地（0.27.0 · W2-6）：库外两个抽屉里的第一个——`.dsh-meow/sessions/` 每会话一本账，只增不减。十八条判据：空目录与空工作区各有话说（不抛、不说「坏了」）、只认 `*.json` 且必须是文件、24 小时保护压过「0 天 0 个」、保留规则取并集（老的但在最近 N 天内不动）、最大文件数之外的老账按最老先收、apply 后源减目标增且字节数对得上、归档重名加 `-1` 后缀、名字含分隔符或 `..` 一律拒、不存在的记 skipped 不算错、空清单不建目录、面板出「会话账 / 规则 / 可收」三行且不说 apply 就一个不动、note 报「挪走 N 个」、分组按前缀（qs/sf/other）、采样保留 3 份、默认 14 天 500 个。移动不是删除——这是主人红线的落点'],
@@ -440,6 +441,7 @@ const GROUPS = {
     "tools/probe-delete.mjs",
     "tools/probe-export.mjs",
     "tools/probe-update-guard.mjs",
+    "tools/probe-update-revision.mjs",
     "tools/probe-update-cli.mjs",
     "tools/probe-stats-cli.mjs",
     "tools/probe-snapshot-cli.mjs"

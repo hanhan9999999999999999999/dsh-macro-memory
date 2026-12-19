@@ -1,3 +1,14 @@
+## 发版后维护（2026-12-19，未发版） · P589 留底只跟随真实就地更新
+
+- 起点 `3eccc020`（P588 已本地提交），工作树干净。改前归档 `D:\备份\20261219-153913-p589-update-revision-provenance\originals-head\files.zip`，包含 HEAD 的 `lib/macro/defs/update.js`、基线、检查入口、相关文档及报告。版本仍 0.76.0，未推送、发版、同步实装、写正式记忆库或重启 DSH。
+- 病与实据：`update.js` 在 `flow.call('memory_update', payload, exec)` 之前调用 `saveRevision`。真实引擎临时库复现：`版本 0.1.0` 改到 `0.2.0` 时上游版本并存，新条另存，旧条正文不变；旧条却已有 1 版留底，新条 0 版，回执写「改之前那一版留底了（这条现在能退 1 版）」。临时表 BEFORE UPDATE 触发器强制拒写时，调用抛出错误、实际旧正文仍在，但旧条也已多出 1 版留底，`restore:1` 只得到与现文相同的假历史。正常就地改写对照组为 1 版正确旧正文。
+- 改 `lib/macro/defs/update.js`：在已通过本地 guard 后只记录 `pendingRevision` 快照，不在上游调用前写库。上游返回并计算 `updateFailed` / `vendorNoFields` 后，仅当 `!updateFailed && !vendorNoFields && pendingRevision !== null && main.value?.id === pendingRevision.id` 才执行 `saveRevision(pendingRevision)`，沿用原 P151/P155/P557 三路警告与真实 kept 计数。另存新条返回新 id、ok:false、抛错都不留底；若正文相同仍提前返回且不额外留底。后续槽位、锚点、证据、到期写入仍在宏层确认正文落库后进行。未改 vendor、schema、工具面、依赖、客户端或自动路径。
+- 判据：新增 `tools/probe-update-revision.mjs`，真实 SQLite 引擎 + 临时目录，从 `_root.mjs` 取根后加载被测模块，覆盖版本并存旧/新 ID 与正文、留底数、回执可退声明、新条 restore：无；强制上游拒写后正文不变、无假底、restore 无退路；正常就地改写一组留底且回执如实。旧实现 `.analysis/p589-red.log` **9 passed / 4 failed**（P589d、f、k、l）；修后首次暴露 `rowId` 仅内层作用域，改成比较 `pendingRevision.id` 后 `.analysis/p589-green.log` / `.analysis/p589-green-root.log` / `.analysis/p589-timed.log` **13/13 ALL PASS，1263 ms**。
+- 根验证接线：首次 `verify.mjs` 指出新探针须从 `_root.mjs` 取根，并发现旧 FQ 静态断言仍要求 `saveRevision` 在 `flow.call('memory_update')` 之前。已修正探针导入，并把 FQ 口径改为“上游确认同一个 ID 成功就地写成后才留底”；原 `verify.mjs` 归档在同目录 `verify-head.zip`。最终 `.analysis/p589-verify-final.log` **ALL PASS**，MT068 文档 9,756 = 实测 9,756（其它 7,716 + 根验证自身 2,039 + 1），根验证断言条数未变。
+- 相邻回归：`.analysis/p589-*.log`：revision-warn 9 条、revision-rotate 12 条、update-guard 16 条、update-private 26 条、merge ALL PASS、expiry ALL PASS、expiry-only 7 条、assurance 31 条、update-cli 17 条，均退出 0。只跑局部相关探针，未做全量回归。
+- 读数：`tools/baselines.json` 新增 `tools/probe-update-revision.mjs`：counts 13、ms 1263、budgetMs 30000；`tools/check-all.mjs` STEPS 与 write 列表已登记。总 counts 9742→9755，总 ms 1081481→1082744；加根 verify 自身断言对外 **9,756**，suite 221→222。README、docs README/GLOSSARY/ONBOARDING/EVAL-CLAIMS、CHANGELOG、本台账、FIX 报告与骨架同步；当前计数用脚本定点替换，历史数字保留。
+- 边界与还原：不迁移或清理既有历史留底，不改版本并存或自动写入策略，不更改上游错误传播；恢复 `update.js` 与 `verify.mjs`、删除新增探针、还原基线/检查入口/文档即可回退，无数据库迁移。
+
 ## 发版后维护（2026-12-19，未发版） · P588 未入库新稿的纠正与证据不记到旧正文
 
 - 起点 `d4571d1e`（P587 已本地提交）；备份 `D:\备份\20261219-153249-p588-correction-provenance\originals-head\files.zip`。版本仍 0.76.0，未 push、发版、同步实装或写正式库。

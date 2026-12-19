@@ -10474,7 +10474,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
 }
 
 // FQ（0.2.157）：可更新性的另一半——按句改（便宜）＋改前留一版（改坏了能退）。
-// 这一组钉四件事：局部修改的参数只在融合层、留底在写之前、闸门常量只有一个出口、
+// 这一组钉四件事：局部修改的参数只在融合层、留底跟随确认后的就地改写、闸门常量只有一个出口、
 // 留底表不许污染「被读过」。
 {
   const revPath = join(root, 'lib', 'macro', 'revisions.js')
@@ -10494,8 +10494,11 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
       !/'patch'/.test(updSrc157.slice(updSrc157.indexOf('pick(payloadArgs, ['), updSrc157.indexOf('pick(payloadArgs, [') + 400)),
   )
   check(
-    'FQ 留底: 写之前先留底（写成功而留底失败＝改坏了没退路）',
-    updSrc157.indexOf('saveRevision(') < updSrc157.indexOf("flow.call('memory_update'"),
+    'FQ 留底: 上游确认同一个 id 成功就地写成后才留底（另存新条或拒写不留假退路）',
+    updSrc157.includes("let pendingRevision = null") &&
+      updSrc157.includes("flow.call('memory_update'") &&
+      updSrc157.indexOf("flow.call('memory_update'") < updSrc157.indexOf('saveRevision(pendingRevision)') &&
+      /!updateFailed && !vendorNoFields && pendingRevision !== null && main\.value\?\.id === pendingRevision\.id/.test(updSrc157),
   )
   check(
     'FQ 闸门: 缩水门槛与留底上限是常量，只有一个出口（探针与清理都读它）',
