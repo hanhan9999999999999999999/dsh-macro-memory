@@ -1,3 +1,10 @@
+## 发版后维护（2026-12-20，未发版） · P665 文件来源只在确有遗漏时报告截断
+
+- 起点与边界：clean HEAD 9d49532e，版本仍 0.78.0；改生产前备份 D:\备份\20261220-064700-p665-walk-exact-cap\originals-head.zip（25,210,371 B，git archive HEAD），路径记在 .analysis/p665-backup-path.txt。只在临时目录复现，不改正式库或运行中的 DSH。
+- 缺陷：星图文件扫描器把「返回数恰好等于 maxFiles」当成截断，导致恰好读完全部笔记的用户在来源列表与聚合 warnings 里收到「其余没有进图」的假警告；上限已满时忽略项和超出深度的文件也可能被误算成遗漏。没有证据表明真实超限时漏读或已有文件丢失。
+- 最小修法：遍历到上限后继续识别范围内是否还有下一份合格且未见的文件；只有这时才停止并置 truncated，返回内容始终不超过上限。命中扩展名过滤、隐藏/忽略目录、深度限制或 stat 失败的文件不算可读遗漏；删除对数量等于上限的推断，不改变适配器字段或警告文案。
+- 判据与相邻：新增 probe-nebula-adapter-walk 共 9 条，覆盖恰好、低于、真正超过上限、深度排除、子目录额度用尽的兄弟文件，以及 notes.detect/scan 与 scanAll 聚合 warnings。旧树最终探针 5/9 exit1，失败为 a/d/f/g；修后两次 9/9 exit0（873 ms、219 ms，基线取首跑 873 ms）。定向 runner 1/1 通过；相邻 probe-nebula-adapter-sqlite 8/8、probe-nebula 167/167、probe-nebula-hidden 24 均通过。仅局部及根验，未跑全量。
+- 口径与还原：tools/baselines.json 新增该支 counts9、ms873、budgetMs30000；229 支 counts 合计 10268（含根验证自身 2039）、ms 合计 1207433，对外含根自证 10269。vendor 清单重算后 nebula 67 文件 1,574,541 B，sha256 d9dcf710dad1439cd0f1653bda2f0b4fdcea8aae5c832b89f08482d9412e034f；其余 vendor 未动。按备份还原 util.js 与探针，还原基线及清单，文档回退并重生骨架；未推送、未发版、未同步实装、未重启 DSH、未写正式库。
 ## 发版后维护（2026-12-20，未发版） · P664 满额召回为可见的跨工作区候选保留位置
 
 - 起点与边界：clean HEAD f0d744af，版本仍 0.78.0；改生产前备份 D:\备份\20261220-063341-p664-cross-recall-backfill\originals-head.zip（25,205,405 B，git archive HEAD），路径记在 .analysis/p664-backup-path.txt。只在合成图与临时内存数据复现，不改正式库或运行中的 DSH。

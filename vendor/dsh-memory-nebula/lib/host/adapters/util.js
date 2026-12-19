@@ -117,9 +117,10 @@ export function walkFiles(dir, opts = {}) {
   const skip = opts.skipDirs || new Set(['node_modules', '.git', 'dist', 'build', '.cache', '__pycache__'])
   const out = []
   const seen = new Set()
+  let truncated = false
 
   const visit = (current, depth) => {
-    if (out.length >= maxFiles) return
+    if (truncated) return
     let names
     try {
       names = readdirSync(current, { withFileTypes: true })
@@ -127,7 +128,7 @@ export function walkFiles(dir, opts = {}) {
       return
     }
     for (const ent of names) {
-      if (out.length >= maxFiles) return
+      if (truncated) return
       const p = join(current, ent.name)
       if (ent.isDirectory()) {
         if (skip.has(ent.name) || ent.name.startsWith('.')) continue
@@ -146,6 +147,10 @@ export function walkFiles(dir, opts = {}) {
       }
       if (seen.has(p)) continue
       seen.add(p)
+      if (out.length >= maxFiles) {
+        truncated = true
+        return
+      }
       out.push({ file: p, rel: relative(dir, p).replace(/\\/g, '/'), size: st.size, mtimeMs: st.mtimeMs })
     }
   }
@@ -154,7 +159,7 @@ export function walkFiles(dir, opts = {}) {
   // 静默截断会让用户以为「我的笔记都在图里」（1.11.40）。
   if (opts.stats) {
     opts.stats.scanned = out.length
-    opts.stats.truncated = out.length >= maxFiles
+    opts.stats.truncated = truncated
   }
   return out
 }
