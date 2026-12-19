@@ -286,6 +286,46 @@ const p608OwnPublicContent = String(db.db.prepare('SELECT content FROM fact WHER
 const p608OwnPublicReadA = text(await eng.call('memory_read', { id: p608OwnPublicId, neighbors: 0 }, A))
 ok(p608OwnPublicReply.includes('合并') && p608OwnPublicContent === p608OwnPublicNext && p608OwnPublicAfter.owner === 'B' && p608OwnPublicAfter.scope === 'private' && !p608OwnPublicReadA.includes('改为私密'), 'P608f 乙给自己写的共享笔记增补并同时收窄为 private，仍可原地合并生效', `${JSON.stringify(p608OwnPublicAfter)} ${p608OwnPublicReply.slice(0, 140)}`)
 
+// [P609] level 在写归属、默认范围和合并守卫前就必须按上游落库规则归一；带首尾空白的 user 仍是 user。
+const p609aText = 'P609 乙的个人默认范围记录：只给自己留一份交接备忘，里面写明了复核顺序、回滚口令和联系人，请不要让其他人的检索看到这些私人安排。'
+const p609aReply = text(await eng.call('memory_remember', {
+  content: p609aText, level: ' user ', project: 'p609-a', importance: 2, keywords: ['p609'],
+}, B))
+const p609aId = db.db.prepare('SELECT id FROM user WHERE content = ?').get(p609aText)?.id ?? ''
+const p609aOwner = p609aId ? ownerRow422(p609aId) : {}
+const p609aARead = text(await eng.call('memory_read', { id: p609aId, neighbors: 0 }, A))
+const p609aLevel = p609aId ? String(db.db.prepare('SELECT level FROM mem_owner WHERE id = ?').get(p609aId)?.level ?? '') : ''
+ok(p609aId !== '' && p609aReply.includes('已写入') && p609aLevel === 'user' && p609aOwner.owner === 'B' && p609aOwner.scope === 'private' && p609aOwner.visibility === 'private', 'P609a 带空白的 user 按默认 private 记归属，不降成 workspace', `${p609aReply.slice(0, 120)} level=${p609aLevel} ${JSON.stringify(p609aOwner)}`)
+ok(p609aId !== '' && !p609aARead.includes(p609aText), 'P609b 乙默认 private 的 user 条目对甲实际不可见', p609aARead.slice(0, 120))
+
+const p609Base = 'P609 甲发布的共享部署说明：今晚十点开始发布，甲负责检查和切换，乙负责回滚验证和数据校验，所有步骤和联系人见共享值班清单，大家按既定窗口执行。'
+const p609Secret = '乙的私人口令是蓝鲸七号。'
+const p609Shared = idOf(await eng.call('memory_remember', {
+  content: p609Base, level: 'user', project: 'p609-b', importance: 2, keywords: ['p609'], scope: 'workspace',
+}, A))
+const p609Padded = text(await eng.call('memory_remember', {
+  content: `${p609Base}补充：${p609Secret}`, level: ' user ', project: 'p609-b2', importance: 2, keywords: ['p609'],
+}, B))
+const p609New = db.db.prepare('SELECT id FROM user WHERE content = ?').get(`${p609Base}补充：${p609Secret}`)?.id ?? ''
+const p609SharedAfter = db.db.prepare('SELECT content FROM user WHERE id = ?').get(p609Shared)?.content ?? ''
+const p609SharedARead = text(await eng.call('memory_read', { id: p609Shared, neighbors: 0 }, A))
+ok(p609Shared !== '' && p609New !== '' && p609New !== p609Shared && p609Padded.includes('已写入'), 'P609c 乙带空白的默认 private user 增补另落新条，不并入甲公开条目', `old=${p609Shared.slice(0, 8)} new=${p609New.slice(0, 8)} ${p609Padded.slice(0, 130)}`)
+ok(p609SharedAfter === p609Base && !p609SharedARead.includes(p609Secret), 'P609d 甲的公开 user 原文不变，甲看不到乙的私密口令', `content=${p609SharedAfter.slice(0, 100)} read=${p609SharedARead.slice(0, 100)}`)
+const p609NewOwner = p609New ? ownerRow422(p609New) : {}
+ok(p609New !== '' && p609NewOwner.owner === 'B' && p609NewOwner.scope === 'private' && p609NewOwner.visibility === 'private', 'P609e 乙另落的 user 新条由乙私有并由乙编辑', JSON.stringify(p609NewOwner))
+
+const p609OwnBase = 'P609 乙自己的私人发布草稿：第一栏列负责人和备份窗口，第二栏列回滚演练步骤，第三栏列上线后的观察指标和交接提醒，暂时只留给自己核对。'
+const p609Own = idOf(await eng.call('memory_remember', {
+  content: p609OwnBase, level: 'user', project: 'p609-d', importance: 2, keywords: ['p609'], scope: 'private',
+}, B))
+const p609OwnNext = `${p609OwnBase}再补一条自己的复核备注。`
+const p609OwnReply = text(await eng.call('memory_remember', {
+  content: p609OwnNext, level: ' user ', project: 'p609-d', importance: 2, keywords: ['p609'],
+}, B))
+const p609OwnAfter = p609Own ? ownerRow422(p609Own) : {}
+const p609OwnARead = text(await eng.call('memory_read', { id: p609Own, neighbors: 0 }, A))
+ok(p609Own !== '' && p609OwnReply.includes('合并') && p609OwnAfter.owner === 'B' && p609OwnAfter.scope === 'private' && !p609OwnARead.includes('再补一条自己的复核备注'), 'P609f 乙带空白的 user 增补仍可并入自己的私密条目且保持私有（正对照）', `${JSON.stringify(p609OwnAfter)} ${p609OwnReply.slice(0, 140)}`)
+
 let bad = 0
 for (const one of results) {
   if (one.ok) console.log(`PASS ${one.name}`)

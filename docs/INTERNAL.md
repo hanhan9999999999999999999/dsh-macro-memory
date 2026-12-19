@@ -1,3 +1,11 @@
+## 发版后维护（2026-12-19，未发版） · P609 remember 的层级别须先归一再决定默认私有边界
+
+- 起点 `0adf7d14`（P608 已本地提交），改前归档 `D:\备份\20261219-181831-p609-padded-level-scope\originals-head\files.zip`。版本仍 0.76.0，未推送、发版、同步实装或重启 DSH。
+- 病与根因：`vendor/meow-memory/lib/index.js` 的 rememberTool 对 `level` 先 trim 再查入 LEVELS，带空白的 ` user ` 实际存为 `user`；`lib/core/owner.js` 的 `normalizeScope(undefined, raw)` 却用未 trim 的层，查不到默认范围就回落 workspace。宏层 P608 同样以 `normalizeScope(args.scope,args.level)` 决定是否安装私有合并过滤，于是带空白的 ` user ` 或 ` soul ` 被错当 workspace，既不保护私密增补，也把默认私密条记成公开；后续接收层级别参数的下游读法同样拿到原始空白值。
+- 改法：`lib/macro/defs/remember.js` 在执行入口计算一次 `effectiveLevel`：字符串先 trim，必须是上游 LEVELS 中的有效层，否则按上游默认 fact。payload 写归一后的 level；pattern_key 层判断、P608 私有合并守卫、两次 recordOwnerFor、wantedScope（私有记账失败时归档判定）、槽位/证据回退层、supersedeAdvice 与 salience 提示统一用 effectiveLevel。上游和 owner 的通用规范化不动；仅改宏层与定向探针。
+- 判据：`tools/probe-update-private.mjs` 48→54 条，真实引擎、甲乙两执行者、隔离临时库。旧 `.analysis/p609-red.log` 49 通过 / 5 失败：带空白 user 的默认“个人记录”归属却为 workspace、甲可读；乙的私密增补被合并进甲的公开 user 行，旧正文被扩写为含乙口令且甲可读，新私密副本未创建。修复后 `.analysis/p609-green2.log` **54/54、2078 ms**；显式 private 归本人增补的原正对照仍通过。首次绿跑 P609a 夹具用了不投影 level 的旧 helper，改直接查 mem_owner.level 后转绿，产品归属本身已正确，不记产品回归。
+- 相邻与读数：probe-private、probe-private-arg、probe-merge、probe-supersede、probe-scope-change、probe-slots、probe-anchors、probe-assurance、probe-update-cli、probe-update-guard、probe-update-revision 均退出 0（`.analysis/p609-*.log`）。仅局部，未跑全量、未写正式库。baseline probe-update-private counts48→54、ms2119→2078，预算不变；总 counts9907→9913、ms1123803→1123762，仍 223 支，含根验证自身 1 条对外 9914。
+
 ## 发版后维护（2026-12-19，未发版） · P608 显式私密增补不得借相似合并扩写别人的共享条目
 
 - 起点 `7d4373cf`（P607 已本地提交），改前归档 `D:\备份\20261219-181124-p608-private-merge-containment\originals-head\files.zip`。版本仍 0.76.0，未推送、发版、同步实装或重启 DSH。
