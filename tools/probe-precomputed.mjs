@@ -690,6 +690,41 @@ async function ask(tool, extra = {}) {
   )
 }
 
+// ── P660：合法 JSON 里的坏容器形状不能让检索异常或让缓存永久失效 ───────────
+{
+  const shapes = [
+    ['stats-null', null, {}],
+    ['entries-null', {}, null],
+    ['stats-array', [], {}],
+    ['entries-array', {}, []],
+  ]
+  for (let i = 0; i < shapes.length; i += 1) {
+    const [tag, stats, entries] = shapes[i]
+    writeFileSync(cacheFile, JSON.stringify({ version: 3, stats, entries }), 'utf8')
+    const tool = toolWith('on')
+    localCalls = 0
+    const errors = []
+    const texts = []
+    for (let n = 0; n < 4; n += 1) {
+      try {
+        texts.push(await tool.execute({ query: `P660 坏容器恢复问句 ${tag}`, expand: false }, exec))
+      } catch (e) {
+        errors.push(String(e?.message ?? e))
+      }
+    }
+    check(
+      `P660${'abcdefgh'[i * 2]} ${tag} 下真实检索正常返回、不抛异常`,
+      errors.length === 0 && texts.length === 4 && texts.every((text) => typeof text === 'string'),
+      `returned=${texts.length} errors=${errors.length} ${errors[0] ?? ''}`,
+    )
+    check(
+      `P660${'abcdefgh'[i * 2 + 1]} ${tag} 下坏缓存被替换，第四次命中缓存`,
+      localCalls === 3 && texts.length === 4 && !texts.slice(0, 3).some((text) => text.includes('cached')) && texts[3].includes('cached'),
+      `calls=${localCalls} cached=${texts.map((text) => text.includes('cached')).join(',')}`,
+    )
+  }
+}
+
 try {
   db.close()
 } catch {}

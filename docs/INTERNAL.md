@@ -1,3 +1,11 @@
+## 发版后维护（2026-12-20，未发版） · P660 预计算缓存坏容器恢复
+
+- 起点 clean HEAD 73f734c9，发布版本 0.78.0；改动前备份 D:\备份\20261220-055635-p660-precomputed-shapes\originals-head.zip（25,191,969 B），.analysis/p660-backup-path.txt 记录同路径。.analysis/p660-red.log 对真实搜索工具复现：stats:null 四次均在搜索完成计数时抛 Cannot read properties of null，entries:null 四次均在查缓存时抛同类异常；stats:[] 与 entries:[] 四次都返回但无一 cached，localCalls 均为 4，而非正常的 3。
+- 根因：readStore 原条件 typeof got.stats !== 'object' / typeof got.entries !== 'object' 把 JSON null、数组视作合法。precomputedBump 直接读 store.stats[pre.key]，precomputedLookup 直接读 store.entries[pre.key]，precomputedStore 直接写命名键；缓存本应可在损坏时丢弃并由下一次检索重建，坏形状却越过了只在解析失败和版本不符时启用的回退。
+- 生产 diff：仅 lib/macro/precomputed.js 增加三个短函数的形状助手 isMap（非 null、typeof object、非数组），readStore 的容器检查改用 !isMap(got.stats) || !isMap(got.entries)，命中即返回既有 emptyStore。总计 +5/-1 行；不改变有效 JSON 对象、字段版本、统计上限、条目上限、阈值、失效条件、隐藏签名、落盘原子性与错误静默语义。
+- 红绿：tools/probe-precomputed.mjs 在 P516 后新增 P660a–h，按 stats-null、entries-null、stats-array、entries-array 四形状各建隔离缓存；同一真实工具连续四次不同标签问句，每次断言都返回字符串且无异常，断言调用流只走三次且前三无 cached、第四有 cached。旧实现 72 过/6 败 exit1，a–d 因异常失败，e/g 的返回正对照通过但 f/h 缓存恢复失败。修后 .analysis/p660-green1.log、p660-green2.log 均 78 passed/0 failed、exit0，实测 2205/1455 ms，基线取 1455。
+- 相邻与边界：readonly-no-create 19 PASS、list 63 passed、fusion ALL PASS，均 exit0；check-all --only=probe-precomputed 定向 1/1，78 条与基线一致。有效缓存由旧 70 条检查持续回归；只测缓存加载层与真实搜索接线，不修改其它旁表或旧未发版记录。未运行全量套件，未 push、未发版、未同步实装、未重启 DSH、未写正式库。
+- 基线、文档与还原：tools/baselines.json 仅 probe-precomputed counts70→78、ms801→1455，budgetMs30000不动；227支 counts合计10230（含根验证自身2039）、ms合计1203554，对外含根自证1条为10231。更新当前文档口径并保留旧历史，骨架重生，无 vendor 清单变化。还原按备份恢复 lib/macro/precomputed.js、tools/probe-precomputed.mjs、tools/baselines.json，撤回文档与骨架生成更改；未 push、未发版、未同步实装、未重启 DSH、未写正式库。
 ## 发版后维护（2026-12-20，未发版） · P659 导入拒绝坏到期时间
 
 - 起点 clean HEAD 5e65f062，发布版本 0.78.0；源码改动前备份 D:\备份\20261220-054905-p659-import-expiry\originals-head.zip（25,188,813 B），.analysis/p659-backup-path.txt 记录同路径。.analysis/p659-repro.mjs 对真实 portability 隔离复现：garbage、2027-01-01、-1、0、{}、[]、Infinity 全部 invalid0/entries1/coerced0 且 expires_at=null；true 被落成 expires_at=1；合法 null 正对照正常导入。

@@ -1,3 +1,10 @@
+## 发版后维护（2026-12-20，未发版） · P660 预计算缓存坏容器恢复
+
+- 起点与边界：clean HEAD 73f734c9，版本仍 0.78.0；改生产前备份 D:\备份\20261220-055635-p660-precomputed-shapes\originals-head.zip（25,191,969 B，git archive HEAD），路径记在 .analysis/p660-backup-path.txt。只在隔离临时库复现，不碰正式库或运行中的 DSH。
+- 缺陷：lib/macro/precomputed.js 的 readStore 只用 typeof 检查 stats/entries，null 与数组也被当成映射。stats:null 在 precomputedBump 读取旧计数时抛 TypeError，entries:null 在 precomputedLookup 读取条目时抛 TypeError；两者为数组时命名属性写入不报错，却被 JSON.stringify 丢弃，启用预计算后计数或条目永不落盘，第四次也无法命中。
+- 最小修法：isMap 只接受非 null、非数组的对象；readStore 任一表不是映射就返回原 emptyStore，保留解析失败/版本不符的回退口径。合法缓存结构、命中门槛、失效与隐藏过滤、原子写和调用方均不变。
+- 判据与相邻：probe-precomputed 增 P660a–h（70→78 条），四种独立坏形状各走真实 createSearch 四轮，检查无异常且前三次现查、第四次 cached、总共只查三次。旧实现 72 过/6 败 exit1：a–d 异常，e/g 有返回但不命中，f/h 同样不命中。修后两次 78/78 exit0（2205/1455 ms）；check-all 定向入口 1/1、78 条与基线一致；readonly-no-create、list、fusion 相邻 exit0。只局部及根验，未跑全量。
+- 口径与还原：tools/baselines.json 只改 probe-precomputed counts 70→78、ms 801→1455，预算 30000 不动；227 支 counts 合计 10230（含根验证自身 2039），对外含根自证一条为 10231，ms 合计 1203554。还原按备份恢复 lib/macro/precomputed.js、探针与基线，撤回文档新块后重生骨架；未推送、未发版、未同步实装、未重启 DSH、未写正式库。
 ## 发版后维护（2026-12-20，未发版） · P659 导入拒绝坏到期时间
 
 - 起点与边界：clean HEAD 5e65f062，版本仍 0.78.0；源码改动前备份 D:\备份\20261220-054905-p659-import-expiry\originals-head.zip（25,188,813 B，git archive HEAD），路径记在 .analysis/p659-backup-path.txt。只在隔离临时库复现，不碰正式库或运行中的 DSH。
