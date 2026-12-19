@@ -176,6 +176,29 @@ const wsMain = makeWs('main', lines)
   Meow.closeAllDbs?.()
 }
 
+// ── P644：同一 id 多轮注入，按相邻基线划分读增量，终值不能每轮各减一遍 ──
+{
+  const wsA = makeWs('p644a', [hitLine(0, 'p644aaaa:100:full:0:fact'), hitLine(1, 'p644aaaa:100:full:0:fact')])
+  const bodyA = LV.readLeveragePanel({ workspace: wsA, dir, config: {}, counts: new Map([['p644aaaa', 1]]) }).body
+  ok('P644a 两次注入同一条、只读一次：只记 1 次读与 1/2 条次覆盖', bodyA.includes('2 条次共 200 字，之后真被读到 1 次') && bodyA.includes('2 条次里 1 条次之后被读过（50%）') && bodyA.includes('p644aaaa 2 次注入 / 200 字 → 1 次读'), bodyA)
+
+  const wsB = makeWs('p644b', [hitLine(0, 'p644bbbb:100:full:0:fact'), hitLine(1, 'p644bbbb:100:full:1:fact')])
+  const bodyB = LV.readLeveragePanel({ workspace: wsB, dir, config: {}, counts: new Map([['p644bbbb', 2]]) }).body
+  ok('P644b 基线由 0→1、终值 2：两段各得 1 次读，共 2 次', bodyB.includes('2 条次共 200 字，之后真被读到 2 次') && bodyB.includes('2 条次里 2 条次之后被读过（100%）') && bodyB.includes('p644bbbb 2 次注入 / 200 字 → 2 次读'), bodyB)
+
+  const wsC = makeWs('p644c', [hitLine(0, 'p644cccc:100:full:0:fact,p644dddd:120:full:0:fact'), hitLine(1, 'p644cccc:100:full:0:fact')])
+  const bodyC = LV.readLeveragePanel({ workspace: wsC, dir, config: {}, counts: new Map([['p644cccc', 1], ['p644dddd', 3]]) }).body
+  ok('P644c 重复条目与单次条目混合：总读 4 次、3 条次中 2 条次覆盖，逐条归因不串账', bodyC.includes('3 条次共 320 字，之后真被读到 4 次') && bodyC.includes('3 条次里 2 条次之后被读过（67%）') && bodyC.includes('p644cccc 2 次注入 / 200 字 → 1 次读') && bodyC.includes('p644dddd 1 次注入 / 120 字 → 3 次读'), bodyC)
+
+  const wsD = makeWs('p644d', [hitLine(0, 'p644eeee:100:full:5:fact'), hitLine(1, 'p644eeee:100:full:0:fact'), hitLine(2, 'p644eeee:100:full:2:fact')])
+  const bodyD = LV.readLeveragePanel({ workspace: wsD, dir, config: {}, counts: new Map([['p644eeee', 3]]) }).body
+  ok('P644d 基线回退 5→0→2、终值 3：只计相邻基线的正向增量 2+1=3', bodyD.includes('3 条次共 300 字，之后真被读到 3 次') && bodyD.includes('3 条次里 2 条次之后被读过（67%）') && bodyD.includes('p644eeee 3 次注入 / 300 字 → 3 次读'), bodyD)
+
+  const wsE = makeWs('p644e', [hitLine(0, 'p644ffff:100:full:0:fact'), hitLine(1, 'p644ffff:100:full:1:fact'), hitLine(2, 'p644ffff:100:full:2:fact')])
+  const bodyE = LV.readLeveragePanel({ workspace: wsE, dir, config: { injectLeverageWindow: 2 }, counts: new Map([['p644ffff', 3]]) }).body
+  ok('P644e 窗口取末两轮基线 1、2，终值 3：窗口内只算 1+1=2 次', bodyE.includes('最近 2 轮里 2 条次共 200 字，之后真被读到 2 次') && bodyE.includes('2 条次里 2 条次之后被读过（100%）') && bodyE.includes('p644ffff 2 次注入 / 200 字 → 2 次读'), bodyE)
+}
+
 console.log('')
 console.log(`ALL PASS：${pass}/${pass + fail}`)
 if (fail > 0) {
