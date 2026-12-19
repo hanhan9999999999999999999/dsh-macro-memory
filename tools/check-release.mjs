@@ -106,9 +106,9 @@ if (version !== pkg.version) skip('package.json 与 lib/index.js 版本一致', 
 else if (libVersion === version) ok('package.json 与 lib/index.js 版本一致', version);
 else bad('package.json 与 lib/index.js 版本一致', `${version} vs ${libVersion ?? '没找到'}`);
 
-// L1a 七处版本号一起对：README 门面、formula、baselines、EVAL 健康基线行都可能单独漂移，
+// L1a 九处版本号一起对：中英文 README、docs 总览、formula、baselines、EVAL 健康基线行都可能单独漂移，
 // 只比 package.json 与 lib/index.js 会漏。直接复用 bump-version 的同一套规则，别再维护第二份名单。
-if (version !== pkg.version) skip('七处版本号一致', `查的是历史版本 ${version}`);
+if (version !== pkg.version) skip('九处版本号一致', `查的是历史版本 ${version}`);
 else {
   try {
     execFileSync(process.execPath, [join(root, 'tools/bump-version.mjs'), '--check'], {
@@ -116,13 +116,13 @@ else {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    ok('七处版本号一致', version);
+    ok('九处版本号一致', version);
   } catch (err) {
     const failed = String(`${err.stdout ?? ''}${err.stderr ?? ''}`)
       .split('\n')
       .filter((line) => line.startsWith('FAIL'))
       .join('；');
-    bad('七处版本号一致', failed || 'bump-version --check 失败');
+    bad('九处版本号一致', failed || 'bump-version --check 失败');
   }
 }
 

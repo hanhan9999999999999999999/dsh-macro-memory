@@ -613,6 +613,13 @@ check(
   }
 }
 
+{
+  const bump = spawnSync(process.execPath, [join(root, 'tools', 'bump-version.mjs'), '--check'], { cwd: root, encoding: 'utf8' })
+  const output = `${bump.stdout ?? ''}${bump.stderr ?? ''}`
+  const covered = bump.status === 0 && output.includes('README.en 首段「Current version」') && output.includes('docs/README 的「当前版本」')
+  check('C30 版本号检查覆盖英文 README 与 docs 总览，且当前九处对齐', covered, covered ? 'bump-version --check 九处通过' : output.split('\n').filter((line) => line.startsWith('FAIL')).join('；') || `exit ${bump.status}`)
+}
+
 console.log('')
 if (fail === 0) {
   console.log(`ALL PASS  probe-ci：${pass}/${pass}`)

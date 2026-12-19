@@ -1,3 +1,12 @@
+## 发版后维护（2026-12-19，未发版） · P580 版本号守卫补齐英文 README 与 docs 总览
+
+- 来源：P579 附带发现并手工改正 `README.en.md` 与 `docs/README.md` 的现状版本落后一版。追根因不是单纯手误：`tools/bump-version.mjs` 的 RULES 只有七条，`tools/check-release.mjs` 直接复用 `--check`，所以发布检查 0.76.0 时两处都漏网。设计口径是维护一份完整清单，而不是在检查器另抄一遍。
+- 修复：`tools/bump-version.mjs` 新增两规则：`README.en.md` 的 `Current version **X.Y.Z**` 与 `docs/README.md` 的 `^- 当前版本：`X.Y.Z`。九处分布在八份文件（README.md 两处）。同步 `check-release` 的“九处版本号一致”标签与注释、`manual-tools` 说明、`docs/RELEASE.md` 表格与“九处”口径。未触碰 `--nebula` 既有行为；无新工具、schema、依赖、网络或 DB。
+- 红证：`.analysis/p580-fixture` 由 HEAD `ebf37afb` 的 git archive 解出；复制旧脚本为夹具 `tools/old-bump.mjs`，覆盖新脚本，`node .analysis/p580-mutate.cjs .analysis/p580-fixture` 仅把夹具两份文档改回 0.75.0。旧 `--check` 退 0（`.analysis/p580-red-old-check.log`）；新 `--check` 退 1（`.analysis/p580-red-new-check.log`），两条 FAIL：`README.en 首段「Current version」（change，命中 1）`、`docs/README 的「当前版本」（change，命中 1）`。
+- 绿证：真实仓库 `node tools/bump-version.mjs --check` 九处 PASS，版本0.76.0。夹具追加仅演练用 CHANGELOG 标题 `> **0.77.0 里程碑**` 后：dry-run `node tools/bump-version.mjs 0.77.0` 退0、报9处可改（`.analysis/p580-dry-run.log`）；`--apply` 退0、写8文件（`.analysis/p580-apply.log`：package.json、lib/index.js、tools/baselines.json、packaging/homebrew/macro-memory.rb、README.md、README.en.md、docs/README.md、docs/EVAL-CLAIMS.md）；夹具复检退0且版本一致0.77.0（`.analysis/p580-green-check.log`），rg确认两处文档均0.77.0。真实仓库版本未变0.76.0，未发版。
+- 回归：`tools/probe-ci.mjs` 结尾新增 C30，用 spawnSync 真跑 bump-version --check，要求 exit0 且 stdout 同时含两个新标签；运行40/40、实测992 ms、`.analysis/p580-probe-ci.log`。基线 `probe-ci` counts 39→40、ms 326→992；总基线计数9,698→9,699，对外含根验证自身9700。文档同步并重生 SKELETON、verify全绿；基线/文档更新见 CHANGELOG P580。
+- 还原：起点归档 `D:\备份\20261219-144523-p580-version-surfaces\originals-head\files.zip`；还原 tools/bump-version.mjs、check-release.mjs、manual-tools.mjs、probe-ci.mjs、docs/RELEASE.md、baselines 与文档后重跑 probe-ci。临时 `.analysis/p580-fixture` 为隔离证据，无正式记忆写入。
+
 ## 发版后维护（2026-12-19，未发版） · P579 点名版本的口语改动问法补齐
 
 - 来源：继续审计点名旧版本的排序边界。先验证“明确点名旧版本 0.1.0，跨项目按 P578 新近排序会不会压住它”，结果没有排序反转：`includeVersionRecords` 只接管 `history/current`，带版本号的 `release/version` 仍走 `prioritizeVersionHits` 的语义序，不会进入 recency 分支。属排除的假设，不记成修复。继续查意图识别发现真正的口语缺口。

@@ -17,6 +17,16 @@
 >
 > **还原。** 代码与文档起点见 `D:\备份\20261219-133558-p575-project-filter\originals-head\p575-before.zip`（HEAD `eef62f6d`）；实装差异旧件另存 `D:\备份\20261219-135800-p575-0760-sync\`。恢复对应文件与 0.75.0 版本基线即可回退，不涉及正式记忆或数据库迁移。
 
+> **发版后维护（2026-12-19，未发版）** · 版本号守卫纳入英文 README 与文档总览（P580）
+>
+> **一、病与改法。** P579 顺手改正的 `README.en.md` 与 `docs/README.md` 两处过期版本号，源头是 `tools/bump-version.mjs` 只维护七处锚点，漏掉这两份公开现状说明；`check-release.mjs` 又复用同一清单，因此 0.76.0 发布体检全绿却没看到它们还停在 0.75.0。现在把 `README.en.md` 首段「Current version **X.Y.Z**」与 `docs/README.md` 的「- 当前版本：`X.Y.Z`」加入同一组版本规则，变成九处（分布在八份文件）；`--apply` 会随主版本一并写入，`--check` 与发布体检会一起拦住漂移。`check-release`、手动工具账本与发布文档的“七处”口径同步改为“九处”。无新工具、依赖、schema、网络或数据库变更。
+>
+> **二、隔离红证与落盘绿证。** 取 `ebf37afb` 的 Git 归档到 `.analysis/p580-fixture`，只把夹具里的两份文档改回 0.75.0（`.analysis/p580-mutate.cjs`）。旧版检查仍 `exit 0`（`.analysis/p580-red-old-check.log`）；新检查 `exit 1`，逐行点名 `FAIL README.en 首段「Current version」` 与 `FAIL docs/README 的「当前版本」`（`.analysis/p580-red-new-check.log`）。真实仓库 `node tools/bump-version.mjs --check` 九处全 PASS、版本一致 0.76.0。夹具里加一条仅用于演练的 0.77.0 CHANGELOG 标题后：演练退 0 并报“9 处都能改到”（`.analysis/p580-dry-run.log`）；`--apply` 退 0、写入 8 个文件（`.analysis/p580-apply.log`）；复检退 0 且版本一致 0.77.0（`.analysis/p580-green-check.log`），两份夹具文档也确实变成 0.77.0。夹具与演练都未触碰真实仓库版本。
+>
+> **三、回归与边界。** `tools/probe-ci.mjs` 新增 C30：真实运行 `bump-version --check`，要求退出 0 且输出确实覆盖英文 README 与 docs 总览两个新标签；旧套件没有这项守卫。运行结果 **40/40**、992 ms（`.analysis/p580-probe-ci.log`）；`probe-ci` 计数 39→40、耗时基线 326→992 ms，合计基线 9,698→9,699，含根验证自身 1 条对外 9,700。同步 README、docs GLOSSARY/ONBOARDING/README/EVAL-CLAIMS、发布文档、检查器说明、台账与本记录并重生骨架。插件版本仍 0.76.0，未发版、未重启 DSH。
+>
+> **四、还原。** 改前 HEAD 原件归档在 `D:\备份\20261219-144523-p580-version-surfaces\originals-head\files.zip`。把 `tools/bump-version.mjs`、`tools/check-release.mjs`、`tools/manual-tools.mjs`、`tools/probe-ci.mjs`、`docs/RELEASE.md` 与相关文档/基线还原到 `ebf37afb` 后重跑 `probe-ci` 即可；不涉及正式记忆或数据库迁移。
+
 > **发版后维护（2026-12-19，未发版）** · 点名版本的口语修复/改进问法也能定位发布记录（P579）
 >
 > **一、病与改法。** P567–P578 已能识别正式发布、版本历史与标准改动问法，但版本号分支对口语同义词覆盖不足：“0.75.0 修复了什么”能识别，“0.75.0 修了什么”“0.74.1 改了啥”“0.74.0 改了哪些”“0.75.0 有哪些改进”“0.74.1 改进了什么”“0.74.0 优化了哪些”都得到空计划；英文“What did 0.75.0 fix?”“What was fixed in 0.74.1?”“What did 0.74.0 improve?”同样漏掉。计划为空后不会把查询当版本问句改写，隔离库里一条带版本号的普通排查笔记就压住了真正的正式发布记录。现在 `lib/macro/version-recall.js` 的版本号分支在原有 `EXPLICIT_HISTORY` 之外也接受 `CHANGE_READOUT`：补齐改进、改善、优化、调整、增强、提升、完善等动词及改进/优化/增强/新功能/新特性/新能力等名词；英文把 what 扩为 what/which，并纳入 change/update/fix/improve/optimize/enhance/resolve/adjust/refine 等问法。无具体版本号的普通检索仍走原判定，技术依赖问法保持原路径；只改意图识别，不改排序规则、工具面、schema、依赖、vendor、网络或数据库。

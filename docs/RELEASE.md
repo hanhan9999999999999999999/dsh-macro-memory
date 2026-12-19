@@ -32,9 +32,11 @@
 | `packaging/homebrew/macro-memory.rb` | `version "..."` | Homebrew formula |
 | `README.md` | 首段「当前版本 **X.Y.Z**」 | 门面 |
 | `README.md` | 技术规格表「版本」行 | 门面表格 |
+| `README.en.md` | 首段「Current version **X.Y.Z**」 | 英文门面 |
+| `docs/README.md` | 「当前版本：`X.Y.Z`」 | 文档总览 |
 | `docs/EVAL-CLAIMS.md` | 「健康基线」行的版本列 | 评测口径 |
 
-前七处由 `tools/bump-version.mjs` 维护；`--check` 只核对这七处。
+这九处由 `tools/bump-version.mjs` 维护；`--check` 只核对这九处。
 
 随包星图引擎不在这张表里：
 
