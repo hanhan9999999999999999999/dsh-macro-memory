@@ -1,3 +1,9 @@
+## 发版后维护（2026-12-19，未发版） · P620 自动反思按事件触发，不再被过早开关或普通节拍截断
+
+- 缺陷与根因：vendor/meow-memory/lib/index.js 的真实轮末处理器在 reflectAllowed 前有 if (!resolved.reflect) return，配置关闭时连事故与用户纠正也永远到不了豁免；reflectAllowed 的纯函数测试一直绿，掩盖了这条不可达路径。consecutiveToolSteps 只累计连续的非记忆工具调用，memory_* 会把计数清零，所以单次记忆工具失败虽然 incident.level=2、NEED=1，仍因零步被挡。P616 的成功流程提示与待验卡门槛只在 helper 层验证；真实入口仍要求默认七步节拍，两项成功命令加一项成功核验只有三步，照样静默，不建卡。
+- 最小修法：仅改 vendor/meow-memory/lib/index.js 的 turnStoppingCore：删去过早的 reflect=false 总闸，让 reflectAllowed 决定普通轮受开关约束、事故与纠正保留豁免；把 RUNBOOK=successRunbookNeeded(turnInfo) 提前到步数闸之前；步数条件改为仅在 NEED>1 且非 RUNBOOK 时要求连续工具步数达标。记忆事故的 NEED=1 直接允许，RUNBOOK 已有两次成功命令且三次成功非记忆动作的独立门槛，两者不被普通 cadence 拖延；常态轮继续按 cadence，软失败的 NEED>1 仍按原阈值。没有改提示词、参数 schema、存储、依赖、版本或客户端。
+- 真实钩子判据：tools/probe-memory-resume.mjs 追加第二真实插件实例（reflect:false）与六个行为断言：P620a 关闭配置下丰富普通成功轮静默；P620b 关闭配置下仅一次 memory_search 报错仍发出反思并建 requireLesson 待验卡；P620c 关闭配置下用户明确纠正加一次成功读取仍触发；P620d 默认配置两项 pwsh exit0 加一项读取即触发【成功流程必记】并建 requireLesson 卡；P620e 一项命令加一项读取的短普通轮不抢跑；P620f 七次纯读取只走普通节拍，不附成功流程计数。对未改的 HEAD 原树副本运行更新后探针 .analysis/p620-red-valid.log：63 PASS / 3 FAIL（仅 b/c/d 红），exit 1；修复后 .analysis/p620-green1.log 与 p620-resume-timed.log：66 PASS / 0 FAIL，exit 0，冷启动加 shell 计时 8081 ms，预算 30000 不变。
+- 相邻与读数：probe-reflect-settle 32/32、probe-reflect-message PASS、probe-fusion ALL PASS，均 exit 0。tools/baselines.json 仅 probe-memory-resume counts 60→66、ms 6154→8081；全库仍 223 支，合计 counts 9977→9983、ms 1129629→1131556，对外含根验证自身 1 条由 9978→9984。只跑受影响范围，未跑全量；0.77.0 发布内容未动，本地修复未再发版、推送、同步实装、重启 DSH 或写正式库。备份 D:\备份\20261219-214139-p620-reflect-gating\originals-head.tar，还原对应改动后重生成 vendor 清单与骨架。
 ## 发版后维护（2026-12-19，未发版） · P619 梦境对子账的隐藏判定统一为双向识别
 
 - 缺陷与边界：lib/macro/dreamledger.js 的 hiddenToken 原只检查 hidden.has(s) 或 s.startsWith(隐藏项)，所以账本里的 8 位短 id 对上可见性账里的完整隐藏 id 会漏挡。当前上游 readDreamRecords 已按 dreamHiddenKeys 用相似的长短前缀规则过滤包含隐藏 id 的整条 dream_log 行，因此正常入口暂时读不到这类行；本次修的是重复的纵深守卫，不宣称已发生外部泄露，也不改上游整行过滤。

@@ -380,6 +380,77 @@ try {
   } finally {
     M.setMemoryTurnEnqueuedHookForTest(void 0)
   }
+  // P620：真实轮末钩子不能绕过 reflectAllowed；硬事故与成功流程也不能被普通反思的步数门槛挡掉。
+  const handlers620 = new Map()
+  const tools620 = new Map()
+  const ctx620 = new Proxy({
+    ...hookBase,
+    tools: { register(def) { tools620.set(def.name, def); return () => tools620.delete(def.name) }, get: (name) => tools620.get(name), list: () => [...tools620.keys()] },
+    on(name, fn) { if (!handlers620.has(name)) handlers620.set(name, []); handlers620.get(name).push(fn); return noop },
+  }, { get(target, key) { return key in target ? target[key] : noop } })
+  await (M.default ?? M).apply(ctx620, { homeDir: process.env.DSH_HOME, promptLang: 'zh', reflect: false })
+  const hook620 = (name, p) => Promise.all((handlers620.get(name) ?? []).map((fn) => fn(p)))
+  const agent620 = (tag) => {
+    const ws = wsOf(`p620-${tag}`); cleanup.push(ws)
+    const sid = `p620-${tag}`
+    const events = []
+    const sent = []
+    const agent = { session: { id: sid, header: { id: sid, cwd: ws }, events }, followup(m) { sent.push({ via: 'followup', m }) }, steer(m) { sent.push({ via: 'steer', m }) } }
+    const emit = async (type, data) => { const event = { type, data, time: Date.now() }; events.push(event); await Promise.all((handlers620.get('session/event') ?? []).map((fn) => fn(agent.session, event))) }
+    return { agent, events, sent, emit, ws, sid }
+  }
+  const begin620 = async (b, turn, text) => {
+    await b.emit('turn/start', { turn })
+    await b.emit('user/message', { source: { kind: 'user' }, content: [{ type: 'text', text }] })
+  }
+  const call620 = async (b, name, id, body, isError = false) => {
+    await b.emit('assistant/message', { message: { content: [{ type: 'tool-call', id, name, arguments: '{}' } ] } })
+    await b.emit('tool/result', { message: { toolCallId: id, isError, content: [{ type: 'text', text: body }] } })
+  }
+
+  const gNormal = agent620('normal-off')
+  await begin620(gNormal, 1, '整理一份普通文件')
+  for (let i = 0; i < 8; i++) await call620(gNormal, 'read', `nr${i}`, '文件内容')
+  await hook620('agent/turn-stopping', { agent: gNormal.agent, turn: 1 })
+  ok('P620a reflect=false 的普通成功轮保持安静', gNormal.sent.length === 0 && M.readReflectPending(gNormal.ws, dir) === undefined, `sent=${gNormal.sent.length}`)
+
+  const gMemoryFail = agent620('memory-error-off')
+  await begin620(gMemoryFail, 1, '查一下之前的记录')
+  await call620(gMemoryFail, 'memory_search', 'mf1', 'Error: database busy', true)
+  await hook620('agent/turn-stopping', { agent: gMemoryFail.agent, turn: 1 })
+  const gmfPending = M.readReflectPending(gMemoryFail.ws, dir)
+  ok('P620b reflect=false 时记忆工具事故仍当场反思，并要求补 lesson', gMemoryFail.sent.length === 1 && textOf(gMemoryFail.sent[0].m).includes('[meow-memory-reflect]') && gmfPending?.requireLesson === true, `sent=${gMemoryFail.sent.length} pending=${JSON.stringify(gmfPending)}`)
+
+  const gCue = agent620('cue-off')
+  await begin620(gCue, 1, '你怎么又擅自改这段？')
+  await call620(gCue, 'read', 'cue1', '文件内容')
+  await hook620('agent/turn-stopping', { agent: gCue.agent, turn: 1 })
+  ok('P620c reflect=false 时用户纠正当场反思，并要求补 lesson', gCue.sent.length === 1 && textOf(gCue.sent[0].m).includes('[meow-memory-reflect]') && M.readReflectPending(gCue.ws, dir)?.requireLesson === true, `sent=${gCue.sent.length}`)
+
+  const wsRun = wsOf('p620-runbook'); cleanup.push(wsRun)
+  const gRun = hookAgent(wsRun, 'p620-runbook')
+  await begin620(gRun, 1, '修好构建并跑两项检查')
+  await call620(gRun, 'pwsh', 'r1', 'build ok\n[exit code: 0]')
+  await call620(gRun, 'pwsh', 'r2', 'checks ok\n[exit code: 0]')
+  await call620(gRun, 'read', 'r3', '确认结果文件')
+  await onHook('agent/turn-stopping', { agent: gRun.agent, turn: 1 })
+  const runPending = M.readReflectPending(wsRun, dir)
+  ok('P620d 两项成功命令加一项核验的成功流程，不被默认七步门槛挡掉', gRun.sent.length === 1 && textOf(gRun.sent[0].m).includes('【成功流程必记】') && runPending?.requireLesson === true, `sent=${gRun.sent.length} pending=${JSON.stringify(runPending)}`)
+
+  const wsShort = wsOf('p620-short'); cleanup.push(wsShort)
+  const gShort = hookAgent(wsShort, 'p620-short')
+  await begin620(gShort, 1, '做一项普通操作')
+  await call620(gShort, 'pwsh', 's1', 'ok\n[exit code: 0]')
+  await call620(gShort, 'read', 's2', '查看输出')
+  await onHook('agent/turn-stopping', { agent: gShort.agent, turn: 1 })
+  ok('P620e 不够成功流程门槛、也没到反思轮数的短轮不抢跑', gShort.sent.length === 0 && M.readReflectPending(wsShort, dir) === undefined, `sent=${gShort.sent.length}`)
+
+  const wsCadence = wsOf('p620-cadence'); cleanup.push(wsCadence)
+  const gCadence = hookAgent(wsCadence, 'p620-cadence')
+  await begin620(gCadence, 1, '连续查看多份资料')
+  for (let i = 0; i < 7; i++) await call620(gCadence, 'read', `cd${i}`, '资料内容')
+  await onHook('agent/turn-stopping', { agent: gCadence.agent, turn: 1 })
+  ok('P620f 没有可复用成功流程的连续七步仍按普通节拍反思，不强塞 runbook', gCadence.sent.length === 1 && textOf(gCadence.sent[0].m).includes('[meow-memory-reflect]') && !textOf(gCadence.sent[0].m).includes('本轮有 2 次成功命令') && M.readReflectPending(wsCadence, dir) === undefined, `sent=${gCadence.sent.length}`)
 } finally {
   for (const ws of cleanup) { try { M.getDb(ws, dir).close?.() } catch {} }
   try { rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }) } catch {}

@@ -18027,7 +18027,6 @@ ${e.stack ?? ""}` : String(e)}
       } catch {
       }
     }
-    if (!resolved.reflect) return;
     const ws = workspaceOfAgent(agent);
     if (!ws) return;
     const turnInfo = scanTurn(sessionEventsOf(agent.session));
@@ -18079,13 +18078,16 @@ ${e.stack ?? ""}` : String(e)}
     const INC = incidentOf({ ...turnInfo, cue: CUE }, endReason);
     // 没有事故、也没有用户纠正，说明这轮没有需要反思的新东西；不再按步数硬凑。
     if (!reflectAllowed(INC, CUE, resolved)) return;
+    const RUNBOOK = successRunbookNeeded(turnInfo);
     if (!sawToolCall && INC.level === 0) return;
     // [macro-fusion 0.2.133] 老写法是「最后一步是 memory_* 就整轮免反思」——而一轮活干完，
     // 收尾那步几乎总是 memory_remember / memory_update。等于「刚把记忆写进去的那一轮，
     // 恰好不反思」，主人在 2026-11-21 明确点出了这个洞。改成只看整轮有没有非记忆的活。
     if (!sawNonMemory && INC.level === 0) return;
     const NEED = reflectNeed(INC, resolved.reflectTurns);
-    if (consecutiveToolSteps(sessionEventsOf(agent.session)) < NEED) return;
+    // [P620] 硬事故的 NEED=1 不依赖非记忆工具步数；记忆工具自己挂了时该计数恰好被清零。
+    // 已验证的成功流程已有成功命令/动作门槛，不受普通 cadence 耽误；常态轮仍按 cadence 走。
+    if (NEED > 1 && !RUNBOOK && consecutiveToolSteps(sessionEventsOf(agent.session)) < NEED) return;
     const SETTLED = settleReflect(ws, resolved.projectDir, { session: sidTs, turn, writes: turnInfo.memoryWrites, writesOk: turnInfo.memoryWritesOk, writesFailed: turnInfo.memoryWriteFails, lessonWritesOk: turnInfo.memoryLessonWritesOk, noNeed: reflectSaysNoNeed(turnInfo.replyText) });
     if (SETTLED && SETTLED.ok === false) {
       try {
@@ -18094,7 +18096,6 @@ ${e.stack ?? ""}` : String(e)}
       } catch {
       }
     }
-    const RUNBOOK = successRunbookNeeded(turnInfo);
     const REP = incidentRepeatOf(ws, resolved.projectDir, INC);
     const message = buildReflectMessage(ws, turnText, resolved.projectDir, INC, REP, RUNBOOK ? turnInfo : null);
     if (INC.level >= 2 || RUNBOOK) {
