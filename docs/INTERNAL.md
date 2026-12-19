@@ -1,3 +1,12 @@
+## 发版后维护（2026-12-19，未发版） · P583 否定、禁令与计划不进版本线；否定词与它修饰的动作限定在同一分句
+
+- 来源：P582 完结后继续用否定式检验 `releaseVersions`，发现句中未交付的常见说法仍可误当交付；起点 HEAD `d96dbfe2`，备份 `D:\备份\20261219-150017-p583-negated-release\originals-head\files.zip`。真实插件版本仍 0.76.0。
+- 复现：旧实现 `.analysis/p583-red.log` 显示「未发布 0.77.0：仍在评审。」「未正式发布 v0.77.0。」「从未发布 0.77.0。」「未曾发布过 v0.77.0。」「禁止发布 0.77.0。」「暂缓发布 0.77.0。」与「计划在本周里程碑升级到 0.77.0。」七条全部误收 0.77.0；另一条「旧计划未完成，后来发布了 0.76.0 稳定版。」因为前 32 字里出现计划而被误丢。真引擎 neg-app 先正式发布 1.0.0，后记更晚草稿「未正式发布 2.1.0：仍在评审」，旧当前版与版本史都由 2.1.0 草稿居首。
+- 修复：`lib/macro/projectprofile.js` 的 `PLANNED_BEFORE` 扩充否定和未交付语义（单独的未覆盖从未／未曾／并未等，新增禁止、严禁、暂缓、暂不、谢绝、拒绝、否决、不予、无法、未能、并非等，原有尚未／计划／准备／等待／预计等保留）。`VERSION_AFTER_RELEASE_RE` 和 `MILESTONE_RELEASE_RE` 两个循环以 `clauseBefore(text, m.index)` 取触发动作之前的当前分句，判断 `PLANNED_BEFORE` 或 `EXTERNAL_BEFORE`，不再回看旧分句的未、计划或受影响对象；随后仍查 `UNSHIPPED_AFTER` 排除版本后的草稿、候选、待定等尾语。未改排序、查询、schema、工具、依赖、网络、正式库或客户端。
+- 验证：`tools/probe-search-versions.mjs` 在 finally 前新增 P583a–d。旧实现红测 **95 passed / 4 failed**；修后 `.analysis/p583-timed.log` **99 passed / 0 failed，5615 ms**。正例「本周未安排额外会议，随后正式发布 0.76.0。」「团队未受影响，今天正式发布 0.76.0。」「旧计划未完成，后来发布了 0.76.0 稳定版。」第三条原已失败，前两条也锁住不能把未简单套到整段旧窗口；负例 P583a 七条零提取；P583c/d 当前版与版本史以 negBase 已交付记录为首，不以更晚 negDraft 草稿为首。相邻 probe-project 与 probe-fusion 均 ALL PASS（`.analysis/p583-project.log`、`.analysis/p583-fusion.log`）；语法由专项运行与 node --check 核验。
+- 读数：`tools/baselines.json` versions counts 95→99、ms 5843→5615；总计数 9,707→9,711，对外含根验证自身 1 条 9,712；总基线耗时 1080716 ms。同步 README、docs GLOSSARY／ONBOARDING／README／EVAL-CLAIMS、CHANGELOG、本台账、FIX 报告、check-all 说明并重生骨架。只改代码归属规则，未全量回归、未发版、未推送、未同步实装、未重启 DSH。无新记忆库写入。
+- 边界与还原：仍为精度优先的文本启发式，不宣称完整语言理解；否定必须与发布动作同在触发前分句，逗号分隔的旁述不误伤，模糊句可保守不提取。还原 projectprofile.js、版本探针、基线及文档至 d96dbfe2，重跑版本专项即可，无数据迁移。
+
 ## 发版后维护（2026-12-19，未发版） · P582 项目版本线只认明确交付的发布，排除计划与旁述依赖
 
 - 来源：复查 P577 的发布版本提取规则，发现弱标记「升级／版本／修复／里程碑／修复」仍把计划、依赖／受影响旧版算入 `releaseVersions`；被 `includeVersionRecords`、`prioritizeVersionHits` 与项目画像共用影响排序。起点 HEAD `e0589187`，备份 `D:\备份\20261219-145821-p582-release-provenance\`，包含 HEAD 归档、改动快照与 patch；真实版本仍 0.76.0。

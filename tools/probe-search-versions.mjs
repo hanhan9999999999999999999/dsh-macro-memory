@@ -359,6 +359,34 @@ try {
     check(`${name} 英文点名版本的口语修复/改进问法仍优先返回对应发布记录：${query}`, plan?.kind === 'release' && plan.versions.length === 1 && top(r) === expected && r.rows[0]?.scope.includes('project'), `${JSON.stringify(plan)} / ${summary(r)}`)
   }
   check('P579k 问某版本升级了哪些依赖仍是技术属性问法，不套发布记录改写', versionPolicy.planVersionRecall('Which dependencies did 0.75.0 upgrade?') === null)
+
+  const negated = [
+    '未发布 0.77.0：仍在评审。',
+    '未正式发布 v0.77.0。',
+    '从未发布 0.77.0。',
+    '未曾发布过 v0.77.0。',
+    '禁止发布 0.77.0。',
+    '暂缓发布 0.77.0。',
+    '计划在本周里程碑升级到 0.77.0。',
+  ].map((content) => PP.releaseVersions({ title: '', content }))
+  check('P583a 未、从未、禁止、暂缓以及计划中的里程碑都不是已交付版本', negated.every((versions) => versions.length === 0), JSON.stringify(negated))
+
+  const unaffected = [
+    { text: '本周未安排额外会议，随后正式发布 0.76.0。', expected: '0.76.0' },
+    { text: '团队未受影响，今天正式发布 0.76.0。', expected: '0.76.0' },
+    { text: '旧计划未完成，后来发布了 0.76.0 稳定版。', expected: '0.76.0' },
+  ].map(({ text, expected }) => ({ expected, got: PP.releaseVersions({ title: '', content: text }) }))
+  check('P583b 前一个分句的未安排、未受影响、旧计划不妨碍后面明确发生的发布', unaffected.every(({ got, expected }) => got.join(',') === expected), JSON.stringify(unaffected))
+
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  const negBase = (await eng.call('memory_remember', { level: 'project', subcategory: 'ops', content: 'neg-app 正式发布 1.0.0：稳定版交付。', keywords: ['neg-app', '正式发布', '最新正式版', '版本历史'], importance: 4, project: 'neg-app' }, as)).text.match(/id=([a-zA-Z0-9_-]+)/)?.[1]
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  const negDraft = (await eng.call('memory_remember', { level: 'project', subcategory: 'ops', content: 'neg-app 未正式发布 2.1.0：仍在评审。', keywords: ['neg-app', '正式发布', '最新正式版', '版本历史'], importance: 4, project: 'neg-app' }, as)).text.match(/id=([a-zA-Z0-9_-]+)/)?.[1]
+  if (!negBase || !negDraft) throw new Error('negated release fixture failed')
+  const negCurrent = await search({ query: 'neg-app 现在最新正式版是哪个', k: 5 })
+  const negHistory = await search({ query: 'neg-app 的版本历史', k: 6 })
+  check('P583c 真实检索中更晚的未发布草稿不能顶掉该项目的已交付正式版', top(negCurrent) === negBase && negCurrent.rows[0]?.id !== negDraft, summary(negCurrent))
+  check('P583d 真实版本史先列已交付版，未发布的草稿不作为该项目发布记录', top(negHistory) === negBase && negHistory.rows[0]?.id !== negDraft, summary(negHistory))
 } finally {
   await eng.close()
   rmSync(tmp, { recursive: true, force: true })
