@@ -15869,8 +15869,10 @@ function scanTurn(events, lessonDb) {
   let memoryNonMemoryOk = 0;
   let worstExitStreak = 0;
   let exitFailTool;
+  const runbookSteps = [];
   const exitStreak = /* @__PURE__ */ new Map();
   const callNames = /* @__PURE__ */ new Map();
+  const callArgs = /* @__PURE__ */ new Map();
   const failByTool = /* @__PURE__ */ new Map();
   const texts = [];
   const userTexts = [];
@@ -15897,7 +15899,10 @@ function scanTurn(events, lessonDb) {
           if (!block.name.startsWith("memory_")) sawNonMemory = true;
           if (block.name === "memory_remember" || block.name === "memory_update") memoryWrites++;
           const callId = block.id ?? block.callId;
-          if (typeof callId === "string") callNames.set(callId, block.name);
+          if (typeof callId === "string") {
+            callNames.set(callId, block.name);
+            if (block.arguments !== void 0) callArgs.set(callId, block.arguments);
+          }
         } else if (block.type === "text" && block.text) {
           texts.push(block.text);
           replyTexts.push(block.text);
@@ -15906,7 +15911,10 @@ function scanTurn(events, lessonDb) {
     } else if (e?.type === "tool/call") {
       const callId2 = e.data?.callId;
       const name3 = e.data?.name;
-      if (typeof callId2 === "string" && typeof name3 === "string") callNames.set(callId2, name3);
+      if (typeof callId2 === "string" && typeof name3 === "string") {
+        callNames.set(callId2, name3);
+        if (e.data?.arguments !== void 0) callArgs.set(callId2, e.data.arguments);
+      }
     } else if (e?.type === "tool/result" || e?.type === "tool/ptc-dispatch") {
       // [local-patch 2026-12-19 P622] PTC 子调用在这里结算：必须按自身 isError/content 计成败，不能因出现派发就记成功。
       const ptc = e.type === "tool/ptc-dispatch";
@@ -15949,9 +15957,13 @@ function scanTurn(events, lessonDb) {
         if (exit !== null && Number(exit[1]) === 0) {
           exitOk++;
           memoryNonMemoryOk++;
+          const rawArgs = ptc ? res?.arguments : callArgs.get(res?.toolCallId) ?? e.data?.arguments ?? res?.arguments;
+          runbookSteps.push(runbookStepOf(name4, rawArgs, body));
         }
       } else if (typeof name4 === "string" && !name4.startsWith("memory_")) {
         memoryNonMemoryOk++;
+        const rawArgs = ptc ? res?.arguments : callArgs.get(res?.toolCallId) ?? e.data?.arguments ?? res?.arguments;
+        runbookSteps.push(runbookStepOf(name4, rawArgs, body));
       }
       const lessonRef = res?.isError === true ? null : confirmedLessonWrite(name4, body);
       if (lessonRef !== null) {
@@ -15974,6 +15986,7 @@ function scanTurn(events, lessonDb) {
     memoryWriteFails,
     memoryWritesOk: Math.max(0, memoryWrites - memoryWriteFails),
     memoryLessonWritesOk,
+    runbookSteps: trimRunbookSteps(runbookSteps),
     exitFails,
     exitOk,
     memoryNonMemoryOk,
@@ -16117,12 +16130,86 @@ function incidentLines(incident, repeat) {
 // [local-patch 2026-12-19 P616] 成功流程和事故一样要有可核对的落库产物：至少两次成功命令、三次成功非记忆动作，才按已验证的多步流程验收。
 var RUNBOOK_MIN_OK_SHELLS = 2;
 var RUNBOOK_MIN_OK_TOOLS = 3;
+var RUNBOOK_EVIDENCE_MAX = 16;
+var RUNBOOK_EVIDENCE_HEAD = 4;
+var RUNBOOK_DETAIL_CAP = 300;
+var RUNBOOK_OUTCOME_CAP = 220;
+function runbookEvidenceText(value, cap, fromEnd = false) {
+  let s = String(value ?? "");
+  s = s.replace(/\b(Authorization)\s*:\s*(?:(?:Bearer|Basic|Token)\s+)?[^\s,;&]+/gi, "$1: [redacted]");
+  s = s.replace(/\b(Bearer)\s+[A-Za-z0-9._~+\/-]{8,}=*/gi, "$1 [redacted]");
+  s = s.replace(/\b(api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|github[_-]?token|npm[_-]?token|password|passwd|secret)\b(\s*[:=]\s*)(["']?)([^"'\s,;&]+)/gi, "$1$2$3[redacted]");
+  s = s.replace(/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g, "[redacted]");
+  s = s.replace(/\bgithub_pat_[A-Za-z0-9_]{20,}\b/g, "[redacted]");
+  s = s.replace(/\b(?:sk-|npm_)[A-Za-z0-9_-]{16,}\b/g, "[redacted]");
+  s = s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+  const chars = Array.from(s);
+  if (chars.length <= cap) return s;
+  return fromEnd ? "…" + chars.slice(-cap).join("") : chars.slice(0, cap).join("") + "…";
+}
+function runbookArguments(raw) {
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) return raw;
+  if (typeof raw !== "string") return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+function runbookStepOf(name, rawArgs, body) {
+  const tool = runbookEvidenceText(name, 60) || "tool";
+  const args = runbookArguments(rawArgs);
+  if (SHELL_TOOL_NAMES.has(name)) {
+    let command = "";
+    for (const key of ["command", "cmd", "code", "script", "input"]) {
+      if (typeof args[key] === "string" && args[key].trim()) {
+        command = args[key];
+        break;
+      }
+    }
+    const rawOutcome = String(body ?? "").replace(/\[exit code:\s*\d+\]\s*$/, "");
+    return {
+      tool,
+      detail: runbookEvidenceText(command, RUNBOOK_DETAIL_CAP) || "(未提供命令参数)",
+      outcome: runbookEvidenceText(rawOutcome, RUNBOOK_OUTCOME_CAP, true) || "exit 0"
+    };
+  }
+  const locators = ["file_path", "filePath", "path", "file", "target", "url", "pattern", "query", "project", "id", "title", "name"];
+  for (const key of locators) {
+    const val = args[key];
+    if (typeof val === "string" && val.trim() || typeof val === "number") {
+      return { tool, detail: runbookEvidenceText(key + "=" + String(val), 180), outcome: "ok" };
+    }
+  }
+  return { tool, detail: "(未提供可显示定位参数)", outcome: "ok" };
+}
+function trimRunbookSteps(steps) {
+  if (steps.length <= RUNBOOK_EVIDENCE_MAX) return steps;
+  const head = steps.slice(0, RUNBOOK_EVIDENCE_HEAD);
+  const tail = steps.slice(-(RUNBOOK_EVIDENCE_MAX - RUNBOOK_EVIDENCE_HEAD - 1));
+  return [...head, { omitted: steps.length - head.length - tail.length }, ...tail];
+}
 function successRunbookNeeded(info) {
   return Number(info?.exitOk ?? 0) >= RUNBOOK_MIN_OK_SHELLS && Number(info?.memoryNonMemoryOk ?? 0) >= RUNBOOK_MIN_OK_TOOLS;
 }
 function successRunbookLines(info) {
   if (!successRunbookNeeded(info)) return [];
-  return [safeKeyed("reflect.successHead", "【成功流程必记】本轮有 {shells} 次成功命令、{tools} 次成功的非记忆工具动作。别只写项目流水账或结果；必须把已验证的流程写入或追加到 lesson：适用条件、前置检查、按顺序的步骤与命令、每步成功判据、例外与回退。先搜重，已有同题条目就补全顺序，不另造重复条目。只写 project/fact 不算完成，也不能用「无需记忆」跳过。", { shells: info.exitOk, tools: info.memoryNonMemoryOk })];
+  const lines = [safeKeyed("reflect.successHead", "【成功流程必记】本轮有 {shells} 次成功命令、{tools} 次成功的非记忆工具动作。别只写项目流水账或结果；必须把已验证的流程写入或追加到 lesson：适用条件、前置检查、按顺序的步骤与命令、每步成功判据、例外与回退。先搜重，已有同题条目就补全顺序，不另造重复条目。只写 project/fact 不算完成，也不能用「无需记忆」跳过。", { shells: info.exitOk, tools: info.memoryNonMemoryOk })];
+  const evidence = Array.isArray(info?.runbookSteps) ? info.runbookSteps : [];
+  if (evidence.length > 0) {
+    lines.push(safeKeyed("reflect.successEvidenceHead", "【成功流程证据】以下仅列本轮实际成功的工具动作（依先后）；参数与回显已限额并脱敏。请据此提炼可复用的步骤和验收依据，不把被省略或失败的尝试写成已验证。", {}));
+    for (const step of evidence) {
+      if (Number(step?.omitted) > 0) {
+        lines.push(safeKeyed("reflect.successOmitted", "- … 中间省略 {count} 个成功动作（只保留开头与最近验收）", { count: Number(step.omitted) }));
+        continue;
+      }
+      const detail = runbookEvidenceText(step?.detail, RUNBOOK_DETAIL_CAP) || "(无参数)";
+      const outcome = runbookEvidenceText(step?.outcome, RUNBOOK_OUTCOME_CAP, true) || "ok";
+      lines.push("- [" + runbookEvidenceText(step?.tool, 60) + "] " + detail + " → " + outcome);
+    }
+  }
+  return lines;
 }
 // [macro-fusion 0.2.135] 一次事故可能是抖动，同一件事第二次就不是了。可「第几次」没法从这一轮的
 // 上下文里看出来：反思发生在轮末，前几轮的失败早被窗口截断。所以落一本纯文本账（jsonl，一行一次

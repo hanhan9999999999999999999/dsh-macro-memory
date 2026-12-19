@@ -1,3 +1,11 @@
+## 发版后维护（2026-12-19，未发版） · P624 成功流程反思的有界证据卡
+
+- 设计缺口：P616–P623 已让反思按真实成功事件触发，并要求把成功流程写成 active lesson；但 turnText 只收用户与助手文字，不含工具调用参数和结果，且末尾只留 12,000 字。长轮里关键命令与成功回显被截走后，卡片仍只有计数，执行者被要求提供可复用顺序却缺少第一手依据，这是设计缺口不是再多一条提醒能补的。
+- 最小改法：仅改 vendor/meow-memory/lib/index.js。scanTurn 同时记原生 assistant tool-call / tool/call 的参数，以及 PTC 结算自带 arguments；在既有成功分支（isError 非真；shell 末尾 exit code 0；非 memory_* 工具）追 runbookSteps。shell 取 command/cmd/code/script/input 与去除退出码后的真实回显；其他工具只从 file_path/path/file/target/url/pattern/query/project/id/title/name 等定位白名单参数挑首项；未命中时只留工具名与成功，不摘任意正文字段，edit 的整份 content 不收，read 的结果正文不收。runbookEvidenceText 先处理 Authorization/Bearer、常见 key=value/前缀凭据，压空白后按字符限额；只作证据卡卫生，不宣称全面秘密识别。runbookStepOf 详情上限 300、回显上限 220，追加尾部取最后 220；trimRunbookSteps 超 16 项保留前 4 + {omitted:n} + 后 11。失败、未带 exit 0 的 shell、任何 memory_* 调用不追加；没有触碰计数门槛/数据库结算。
+- 反思组装：successRunbookLines 保留原 successHead；只有 info.runbookSteps 非空才追加 reflect.successEvidenceHead 与逐条 `- [工具] 定位/命令 → 成功回显`，省略记录转成 reflect.successOmitted。buildReflectMessage 仍由既有 RUNBOOK 门槛传 turnInfo，非成功轮不会拿证据触发；不增加 LLM 或外部调用，不改提示词文件与公开工具 schema。输出再次过同一限额/脱敏函数，避免手工传入 info 绕过。
+- 定向红绿：tools/probe-reflect-settle.mjs 48→56，隔离真实引擎/库与脱敏假凭据。最初旧实现跑 55 条为 48 PASS / 7 FAIL；最后补 P624h 回归锁，未知非命令工具的 content/token 等非白名单参数不得被回灌为摘要。P624a 原生成功 edit,pwsh,pwsh,read 顺序及 edit 定位参数不含正文；b 只保留 file_path；c 混合成功/失败流程仅记 edit,pwsh,read,pwsh；d 假 GITHUB_TOKEN、Bearer、edit 正文都不在卡内且确有 [redacted]；e successRunbookLines 按序带两条命令与 ALL PASS verification；f buildReflectMessage 实际报文含同一张脱敏证据卡；g 24 个成功 shell 只留头 4、省略 9、尾 11 共 16 项，中段不展开。旧实现 .analysis/p624-red.log 48 PASS / 7 FAIL exit1；最终含 P624h 的 .analysis/p624-green3.log 为 56/56、Stopwatch 4896ms；相邻 probe-fusion ALL PASS exit0（.analysis/p624-fusion.log）、probe-cmd-stuck 10/10（.analysis/p624-cmd-stuck2.log）、probe-reflect-message exit0（.analysis/p624-reflect-message.log）；probe-toolsize 粗警戒仍通过。未跑全量。
+- 读数与边界：tools/baselines.json 仅本支 counts 48→56、ms 5423→4896、budgetMs 30000 不变；vendor/VENDOR.json 重生为 meow 47 文件 / 2,649,785 B / sha256 76789e8cd87cab5c0f7cbd0cf28fd17e9c0e96d4171e9cbbae350482c01520d0；skeleton 235 行。全库仍 223 支、counts 10,015、ms 1,143,365，含根验证自身一条对外 10,016。只改厂商内部扫描/反思组装、探针、清单、骨架、基线与文档；未改版本、schema、客户端、公开工具、正式库、实装目录或 DSH 进程，未提交、未发版、未推送。改前备份路径见 .analysis/p624-backup-path.txt；回退清单内生产/探针/基线/文档并重生 VENDOR.json 与骨架即可。
+
 ## 发版后维护（2026-12-19，未发版） · P623 快照空壳判定按可见口径
 
 - 缺陷与根因：`lib/macro/snapshot.js compareWithLive` 先构造按 hidden 过滤的 `liveView` / `snapView`，但 `snapshot-empty` 早返回仍判断原始 `snapShape.total === 0 && liveShape.total > 0`。①甲的 private 留在一份快照里，乙随后写可见新条：物理快照非空使分支不触发，乙只看到“之后新写”，漏掉可见快照为空、恢复将清掉自己可见数据的警告。②物理空快照后只有甲的隐藏写入：乙可见现库 0 条，却得到强清空告警；不同可见性对应的状态还揭示隐藏条存在。
@@ -231,7 +239,7 @@
 - 起点 `4f8c4e48`（P593 已本地提交），改前归档 `D:\备份\20261219-163311-p594-noop-metadata\originals-head\files.zip`。版本仍 0.76.0，未推送、发版、同步实装、写正式记忆库或重启 DSH。
 - 病与实据：上游对 project/importance/keywords/goal 做规范化，手动更新却只对 content/status 做同值判断，其余重复赋值仍写库并更新 updated_at。真实引擎中精确同项目、带空白的别名回归同值、同重要性、关键词去空白后同序列、截断 24 个后的重复词、topic 目标带空白均报已更新并拨时间；已清空的归属再次清空也写；混合调用报告了没有变化的项目与关键词。
 - 改法：`lib/macro/defs/update.js` 在任何早退或提交前回读当前行，使用上游导出的 `coerceNumber`、`normalizeKeywords`、`IMPORTANCE_MIN/MAX`、`KEYWORD_CAP` 和现有项目归一逻辑计算有效值。project 同规范值省略并清掉假归一说明；importance 按上游取整并夹到 1..4 比较；关键词按上游规范化、截断后逐项含顺序比较，保留重复；goal 按 topic 实际 trim 后比较。只有有效变化才提交并列入回执；纯同值仍保留显式证据/关联/可见范围路径。`vendor/meow-memory/lib/index.js` 仅导出已有纯规范化符号，未改其行为；`vendor/VENDOR.json` 重生。未改 schema、工具面、依赖、客户端、数据库或历史数据。
-- 判据：真实引擎 `tools/probe-update-revision.mjs` 由 41 扩到 55 条，P594a–n 覆盖上述重复赋值、重复清空、混合更新、同值加证据、同值加关联，以及关键词换序/加重复、topic 目标真实变化等对照。旧实现 `.analysis/p594-red.log` **44 passed / 11 failed**；中间误把关键词数组字符串化导致四红已修正为直接数组比较；最终 `.analysis/p594-timed.log` **55/55、30663 ms**。
+- 判据：真实引擎 `tools/probe-update-revision.mjs` 由 41 扩到 55 条，P594a–n 覆盖上述重复赋值、重复清空、混合更新、同值加证据、同值加关联，以及关键词换序/加重复、topic 目标真实变化等对照。旧实现 `.analysis/p594-red.log` **44 passed / 11 failed**；中间误把关键词数组字符串化导致四红已修正为直接数组比较；最终 `.analysis/p594-timed.log` **56/56、30663 ms**。
 - 相邻验证：证据 31/31、锚点 24/24、更新守卫 16 条、更新 CLI 17/17、私有更新 26 条、合并探针 ALL PASS，日志为 `.analysis/p594-*.log`，均退出 0。只跑局部回归，未运行全量。
 - 读数：`tools/baselines.json` 的 update-revision counts 41→55、ms 15974→30663、budgetMs 60000→70000；实测已超过旧预算的两倍门槛 61326 ms，首次根验证的预算自检据此变红，调整后通过；基线合计 counts 9783→**9797**、ms 1097455→**1112144**，含根验证自身 1 条对外 **9798**，suite 仍 222。`tools/check-all.mjs`、当前聚合统计与台账同步，历史记录旧数保留。恢复归档源码与清单即可回退，无数据库迁移。
 
@@ -1006,7 +1014,7 @@
 
 - P494 病：`lib/dense/provision.js` 与 `lib/rerank/download.js` 的 `fetchTo()` 都把临时文件写成固定 `${dest}.part`；并发下载同一文件时互相截断/覆盖，先完成者 rename 后另一侧 stat/rename 报 ENOENT，或模型被写坏。
 - 改法：两处 part 改为 `${dest}.${process.pid}.${Date.now().toString(36)}.${Math.random().toString(36).slice(2,8)}.part`；`download.js` 把 write/end/stat/rename 包进 try/catch，失败只 unlink 本次 part 后重抛；dense 既有 catch 已只清本次 part。
-- 判据：`tools/probe-dense-provision.mjs` 新增 P494a/b（15→17；修前 15/17，一侧 empty body/rename ENOENT），修后 17/17；`tools/probe-rerank.mjs` 新增 P494c/d（68→70；修前 69/70，P494c a 侧 stat ENOENT），修后 70/70；`probe-dense` 55/55；全仓 211 支 / 9,298 条断言。
+- 判据：`tools/probe-dense-provision.mjs` 新增 P494a/b（15→17；修前 15/17，一侧 empty body/rename ENOENT），修后 17/17；`tools/probe-rerank.mjs` 新增 P494c/d（68→70；修前 69/70，P494c a 侧 stat ENOENT），修后 70/70；`probe-dense` 56/56；全仓 211 支 / 9,298 条断言。
 - 备份：改前 `D:\备份\20261217-045536-p494-model-download-race\`（`provision.js`、`download.js`、`probe-dense-provision.mjs`、`probe-rerank.mjs`）。
 - 收尾：版本仍 0.74.1 未发版；`verify`、`doctor`、两棵实装树同步与提交在收尾步骤完成。
 
@@ -1063,7 +1071,7 @@
 
 - P486 病：`vendor/meow-memory/lib/index.js:18365-18367`（修前）的 `denseSaveCache()` 写固定 `const tmp = denseCacheMeta.path + ".tmp"`；两个进程同时保存同一份向量缓存时共用同一临时文件，后写覆盖或移走它，另一侧 `rename` 报 `ENOENT`、`denseSaveCache()` 静默返回 false 且 `cacheDirty` 保持为真。
 - 改法：临时名改为 `${denseCacheMeta.path}.${process.pid}.${Date.now().toString(36)}.${Math.random().toString(36).slice(2, 10)}.tmp`；`tmp`/`fsMod` 提到 try 外，成功 rename 后清空 `tmp`，catch 只 unlink 本次临时文件再返回 false。
-- 判据：`tools/probe-dense.mjs` 新增 P486 两条，用临时假模型模块（`pipeline()` 返回 2 维向量）与 `opts.vecModule`/`modelDir`/`vecCachePath`，两个子进程用 barrier 让 A 停在 rename 前、B 保存完成后 A 再 rename；修前 A 侧 `dirty=true`/`aCode=2`、B 正常，修后 **55/55 PASS**、A/B 均 `cacheDirty=false`、无 `.tmp` 残留、缓存 JSON 可读。相关 `probe-dense-provision` 15/15、`probe-gold` ALL PASS；该支 53→55；全仓 211 支 / 9,275 条断言。
+- 判据：`tools/probe-dense.mjs` 新增 P486 两条，用临时假模型模块（`pipeline()` 返回 2 维向量）与 `opts.vecModule`/`modelDir`/`vecCachePath`，两个子进程用 barrier 让 A 停在 rename 前、B 保存完成后 A 再 rename；修前 A 侧 `dirty=true`/`aCode=2`、B 正常，修后 **56/56 PASS**、A/B 均 `cacheDirty=false`、无 `.tmp` 残留、缓存 JSON 可读。相关 `probe-dense-provision` 15/15、`probe-gold` ALL PASS；该支 53→55；全仓 211 支 / 9,275 条断言。
 - 备份：改前 `D:\备份\20261217-040737-p486-dense-tmp\`（`vendor/meow-memory/lib/index.js`、`tools/probe-dense.mjs`）。
 - 收尾：版本仍 0.74.1 未发版；`verify`、`doctor`、两棵实装树同步与提交在收尾步骤完成。
 

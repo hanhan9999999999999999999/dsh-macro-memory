@@ -163,6 +163,74 @@ ok(naOver?.ok === true && naOver?.na === void 0 && naOver?.partial === false, 'B
     return settleReflect(ws, dir, { session: 'sess-A', turn: 27, writes: 2, writesOk: 2, lessonWritesOk: wordsOnly.memoryLessonWritesOk - 1 })
   })()
   ok(metadataGap?.ok === false && metadataGap?.why === 'lesson-missing', 'P616n 只改 lesson 元数据不能冒充流程正文已跟进', JSON.stringify(metadataGap))
+
+  // P624：只有“必记”的催促不够；从真实成功事件给出有序、有限、脱敏的证据卡，失败动作不能混进来。
+  const originSteps = flow?.runbookSteps
+  ok(
+    Array.isArray(originSteps) && originSteps.length === 4 && originSteps.map((s) => s.tool).join(',') === 'edit,pwsh,pwsh,read',
+    'P624a 成功流程证据按真实成功事件的顺序记录，不把记忆工具或失败调用算成步骤',
+    JSON.stringify(originSteps),
+  )
+  ok(
+    typeof originSteps?.[0]?.detail === 'string' && originSteps[0].detail.includes('file_path=a.js') && !originSteps[0].detail.includes('content='),
+    'P624b 文件动作保留可定位目标的参数，不把整份改写正文塞回反思报文',
+    JSON.stringify(originSteps?.[0]),
+  )
+  const genericOkFlow = Meow.scanTurn([
+    started,
+    call('g1', 'fixture_external_tool', { content: 'GENERIC-BODY-MUST-NOT-APPEAR', token: 'GENERIC-ARG-MUST-NOT-APPEAR' }), result('g1', 'ok'),
+  ])
+  const genericOkText = JSON.stringify(genericOkFlow.runbookSteps ?? [])
+  ok(
+    genericOkFlow.runbookSteps?.length === 1 && genericOkFlow.runbookSteps[0].detail.includes('未提供可显示定位参数') && !genericOkText.includes('GENERIC-'),
+    'P624h 未知非命令工具没有定位白名单参数时只记工具名与成功，不把任意正文、令牌参数当摘要',
+    genericOkText,
+  )
+  const fixtureGhToken = ['ghp', '0123456789abcdefghijklmnopqrstuvwxyz'].join('_')
+  const evidenceFlow = Meow.scanTurn([
+    started,
+    call('e1', 'edit', { file_path: 'C:/fixture/demo.mjs', content: 'BODY-MUST-NOT-APPEAR' }), result('e1', 'ok'),
+    call('e2', 'pwsh', { command: 'node tools/probe.mjs --secret FAILURE-ONLY-VALUE' }), result('e2', 'AssertionError: failed fixture\n[exit code: 1]'),
+    call('e3', 'pwsh', { command: `$env:GITHUB_TOKEN = '${fixtureGhToken}'; node tools/probe.mjs` }), result('e3', '3 passed\nALL PASS — fixture\nAuthorization: Bearer fakeBearerSecret9876543210\n[exit code: 0]'),
+    call('e4', 'read', { file_path: 'C:/fixture/result.log' }), result('e4', 'ALL PASS fixture'),
+    call('e5', 'pwsh', { command: 'node verify.mjs' }), result('e5', 'ALL PASS verification\n[exit code: 0]'),
+  ])
+  const evidenceText = JSON.stringify(evidenceFlow.runbookSteps ?? [])
+  ok(
+    evidenceFlow.runbookSteps?.map((s) => s.tool).join(',') === 'edit,pwsh,read,pwsh' && !evidenceText.includes('FAILURE-ONLY-VALUE') && !evidenceText.includes('AssertionError'),
+    'P624c 失败尝试不进入“已验证成功步骤”，成功前后的动作顺序仍清楚',
+    evidenceText.slice(0, 420),
+  )
+  ok(
+    evidenceText.includes('[redacted]') && !evidenceText.includes('ghp_0123456789abcdefghijklmnopqrstuvwxyz') && !evidenceText.includes('fakeBearerSecret9876543210') && !evidenceText.includes('BODY-MUST-NOT-APPEAR'),
+    'P624d 证据卡先脱敏并裁掉大段正文：凭据、Bearer 值、整份改写内容不回灌',
+    evidenceText.slice(0, 420),
+  )
+  const evidenceLines = Meow.successRunbookLines(evidenceFlow).join('\n')
+  ok(
+    /成功流程证据/.test(evidenceLines) && /\[pwsh\]/.test(evidenceLines) && /node tools\/probe\.mjs/.test(evidenceLines) && /node verify\.mjs/.test(evidenceLines) && /ALL PASS verification/.test(evidenceLines) && evidenceLines.indexOf('node tools/probe.mjs') < evidenceLines.indexOf('node verify.mjs'),
+    'P624e 触发反思时附上命令、关键参数与真实成功回显，模型不必凭压缩后的叙述补造步骤',
+    evidenceLines.slice(0, 520),
+  )
+  const evidenceMessage = Meow.buildReflectMessage(ws, '用户: 修复并验证', dir, null, null, evidenceFlow)
+  const evidenceMessageText = evidenceMessage.content.map((b) => b.text ?? '').join('\n')
+  ok(
+    evidenceMessageText.includes('【成功流程证据】') && evidenceMessageText.includes('node verify.mjs') && evidenceMessageText.includes('ALL PASS verification') && !evidenceMessageText.includes('fakeBearerSecret9876543210'),
+    'P624f 实际反思消息包含同一份脱敏证据卡，而不只是计数器',
+    evidenceMessageText.slice(-650),
+  )
+  const manyEvents = [started]
+  for (let i = 0; i < 24; i += 1) {
+    manyEvents.push(call(`m${i}`, 'pwsh', { command: `node step-${i}.mjs` }), result(`m${i}`, `ok-${i}\n[exit code: 0]`))
+  }
+  const manyFlow = Meow.scanTurn(manyEvents)
+  const manySteps = manyFlow.runbookSteps ?? []
+  const manyText = JSON.stringify(manySteps)
+  ok(
+    manySteps.length === 16 && manySteps.some((s) => s.omitted > 0) && manyText.includes('step-0.mjs') && manyText.includes('step-23.mjs') && !manyText.includes('step-10.mjs'),
+    'P624g 证据有硬上限：保留开头与最近验收，中间明示省略数量，不把整轮工具日志灌进上下文',
+    JSON.stringify({ length: manySteps.length, omitted: manySteps.find((s) => s.omitted > 0)?.omitted }),
+  )
 }
 
 // [P621] 验收看轮末真实存活的 lesson，不把刚写的教训随即归档、或给已归档条目补正文，算成可复用产出。
