@@ -1,3 +1,10 @@
+## 发版后维护（2026-12-20，未发版） · P668 星图外部推送的读取键不再因截断而相撞
+
+- 起点与边界：clean HEAD 0778bd6e，版本仍 0.78.0；改生产前备份 D:\备份\20261220-072416-p668-ingest-source-identity\originals-head.zip（25,225,192 B，git archive HEAD），路径记在 .analysis/p668-backup-path.txt。只在临时目录验证，不改正式库或运行中的 DSH。
+- 缺陷：P667 分开了长来源的文件，但 detect 的 store.key 仍由 slugKey 截到前 24 字符。两个仅后半不同的长来源名生成同一读取键，同层、同 uid 的两条记录便得到相同节点 ID；图仍收两条，详情索引却混取一条的标题与另一条的正文。属于节点身份碰撞，不是正文被覆盖或权限问题。
+- 最小修法：detect 改用 ingestSourceKey：原短名无需清洗时沿用旧键；被截断或清洗过的来源在 slugKey 结果后附完整原名 SHA-256 的前 24 位。文件命名、内容、追加、淘汰、探测接口均不改；旧残留键不自动迁移。引用旧截断 ID 的外部星图链接或静音记录需按新 ID 重新关联；唯一且较短来源的键保持原样。
+- 判据与相邻：扩展 probe-nebula-ingest（保留 P666/P667 十三条）新增 P668a–d，覆盖超长同前缀两来源、旧 24 字符短名兼容、新增长来源不改变旧短名键、真实星图两条不同 ID 及其详情正文和来源一致。旧实现 14/17，仅 a/b/d 三失败；修后两次 17/17 exit0（1171 ms、573 ms，基线取首跑 1171 ms），临时目录均清理。相邻 probe-nebula 167/167、probe-nebula-routes 4/4、probe-fusion、probe-nebula-adapter-walk 9/9、probe-nebula-adapter-sqlite 8/8、probe-nebula-hidden 24/24 均通过。仅局部及根验，未跑全量。
+- 口径与还原：tools/baselines.json 的 probe-nebula-ingest 由 counts13/ms1264 更新为 counts17/ms1171，budgetMs30000 不变；230 支 counts 合计 10285（含根验证自身 2039），对外含根自证 10286。vendor 清单重生后 nebula 67 文件 1,575,585 B，sha256 ff417a7ee0edafa485a5ac241921f5c02a350bb33da52e3c861021d036b90bab；其余 vendor 未动。还原按备份恢复 ingest.js 与探针，回退基线、清单、描述及文档并重生骨架；未推送、未发版、未同步实装、未重启 DSH、未写正式库。
 ## 发版后维护（2026-12-20，未发版） · P667 外部推送的不同来源不再被文件名归一化混写
 
 - 起点与边界：clean HEAD 25e1b0ae，版本仍 0.78.0；改生产前备份 D:\备份\20261220-070547-p667-ingest-provider-sources\originals-head.zip（25,220,074 B，git archive HEAD），路径记在 .analysis/p667-backup-path.txt。只在临时目录验证，不改正式库或运行中的 DSH。

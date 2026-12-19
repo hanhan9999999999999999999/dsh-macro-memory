@@ -22,7 +22,7 @@ const oldHome = process.env.DSH_HOME
 const home = mkdtempSync(join(tmpdir(), 'nebula-ingest-probe-'))
 process.env.DSH_HOME = home
 const body = (tag) => `${tag}:` + 'x'.repeat(220)
-const item = (uid, tag) => ({ uid, title: uid, content: body(tag) })
+const item = (uid, tag, title = uid) => ({ uid, title, content: body(tag) })
 const readStore = (provider) => {
   const file = join(ingestDir(), `${provider}.jsonl`)
   const lines = readFileSync(file, 'utf8').split(/\r?\n/).filter(Boolean)
@@ -30,6 +30,7 @@ const readStore = (provider) => {
   return { file, lines, result, nodes: result.nodes }
 }
 
+let observer = null
 try {
   const small = appendIngest('p666-small', [item('A', 'old'), item('B', 'old'), item('A', 'new')], { maxBytes: 1024 * 1024 })
   const smallDisk = readStore('p666-small')
@@ -102,10 +103,39 @@ try {
   const atCon = readAt(reservedCon.file)
   const atCom = readAt(reservedCom.file)
   check('P667g 旧 DOS 设备保留名也走带摘要的普通文件，真落盘并可分别重建', reservedCon.file !== reservedCom.file && basename(reservedCon.file).startsWith('~') && basename(reservedCom.file).startsWith('~') && atCon.nodes.length === 1 && atCom.nodes.length === 1 && atCon.nodes[0].content === body('控制台名') && atCom.nodes[0].content === body('串口名'), `con=${basename(reservedCon.file).slice(0, 24)} com=${basename(reservedCom.file).slice(0, 24)}`)
+
+  const longName = 'shared-provider-identifier-'
+  const baseName = longName.slice(0, 24)
+  const sourceA = appendIngest(longName + 'alpha', [item('same-uid', 'alpha', 'Alpha plan')], { maxBytes: 1024 * 1024 })
+  const sourceB = appendIngest(longName + 'beta', [item('same-uid', 'beta', 'Beta plan')], { maxBytes: 1024 * 1024 })
+  const sourceBase = appendIngest(baseName, [item('same-uid', 'canonical', 'Canonical plan')], { maxBytes: 1024 * 1024 })
+  const firstKeys = new Map(detect({}).map((s) => [basename(s.path), s.key]))
+  const alphaAt = readAt(sourceA.file)
+  const betaAt = readAt(sourceB.file)
+  const baseAt = readAt(sourceBase.file)
+  check('P668a 同前缀超长英文来源仍用独立文件，重建后的短键与节点 ID 不再相撞', basename(sourceA.file) === longName + 'alpha.jsonl' && basename(sourceB.file) === longName + 'beta.jsonl' && alphaAt.store?.key.length > 24 && betaAt.store?.key.length > 24 && alphaAt.store.key !== betaAt.store.key && alphaAt.nodes.length === 1 && betaAt.nodes.length === 1 && alphaAt.nodes[0].id !== betaAt.nodes[0].id && alphaAt.nodes[0].content === body('alpha') && betaAt.nodes[0].content === body('beta'), `keys=${alphaAt.store?.key}/${betaAt.store?.key}`)
+
+  check('P668b 旧 24 字符短名保持原键，不与两个超长来源的隔离键相撞', baseAt.store?.key === baseName && baseAt.nodes.length === 1 && baseAt.nodes[0].id !== alphaAt.nodes[0].id && baseAt.nodes[0].id !== betaAt.nodes[0].id && baseAt.nodes[0].provider === baseName, `key=${baseAt.store?.key}`)
+  check('P668c 已有短名 legacy 键保持兼容，新增一个同前缀来源不改变另一来源的键', atLegacy.store?.key === 'p667-legacy' && firstKeys.get(basename(sourceA.file)) === alphaAt.store.key && firstKeys.get(basename(sourceB.file)) === betaAt.store.key, `legacy=${atLegacy.store?.key}`)
+
+  const { Nebula } = await import(pathToFileURL(join(root, 'vendor/dsh-memory-nebula/lib/host/nebula.js')).href)
+  observer = new Nebula({ roots: [], hygieneWarm: false, prewarmDelayMs: 60000 })
+  await observer.refresh({ force: true })
+  const graphA = observer.graph.nodes.filter((n) => n.title === 'Alpha plan')
+  const graphB = observer.graph.nodes.filter((n) => n.title === 'Beta plan')
+  const detailA = graphA.length === 1 ? observer.detail(graphA[0].id) : null
+  const detailB = graphB.length === 1 ? observer.detail(graphB[0].id) : null
+  check('P668d 真实星图为同 uid 的两条记录保留不同节点，详情标题、正文、来源各自一致', graphA.length === 1 && graphB.length === 1 && graphA[0].id !== graphB[0].id && detailA?.title === 'Alpha plan' && detailA?.content === body('alpha') && detailA?.provider === longName + 'alpha' && detailB?.title === 'Beta plan' && detailB?.content === body('beta') && detailB?.provider === longName + 'beta', `ids=${graphA.map((n) => n.id)}/${graphB.map((n) => n.id)} detail=${detailA?.title}/${detailA?.content}/${detailB?.title}/${detailB?.content}`)
 } finally {
+  if (observer) {
+    clearTimeout(observer._prewarmTimer)
+    try { await observer.cacheWriteDone() } catch {}
+    const { closeStore } = await import(pathToFileURL(join(root, 'vendor/dsh-memory-nebula/lib/host/store.js')).href)
+    closeStore()
+  }
   if (oldHome === undefined) delete process.env.DSH_HOME
   else process.env.DSH_HOME = oldHome
-  rmSync(home, { recursive: true, force: true })
+  rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
 }
 
 console.log(`\n${failed === 0 ? 'ALL PASS' : 'FAILED'}：${passed}/${passed + failed}`)

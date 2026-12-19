@@ -32,6 +32,15 @@ export function ingestDir() {
   return join(nebulaHome(), 'ingest')
 }
 
+// [local-patch 2026-12-20 P668] 短名沿用旧键；被截断或清洗过的来源附摘要，避免节点身份相撞。
+function ingestSourceKey(provider) {
+  const raw = String(provider ?? '')
+  const key = slugKey(raw, 'ingest')
+  if (key === raw) return key
+  const digest = createHash('sha256').update(raw, 'utf8').digest('hex').slice(0, 24)
+  return `${key}-${digest}`
+}
+
 /**
  * 探测：有文件就产出一个 store（每个 provider 一文件）。
  * @param {object} config
@@ -62,7 +71,7 @@ export function detect(config = {}) {
       adapter: 'ingest',
       title: provider,
       path: join(dir, name),
-      key: slugKey(provider, 'ingest'),
+      key: ingestSourceKey(provider),
       size,
       mtimeMs,
       config,
