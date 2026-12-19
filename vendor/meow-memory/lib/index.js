@@ -17855,6 +17855,19 @@ ${e.stack ?? ""}` : String(e)}
       }
     }
   });
+  // [local-patch 2026-12-19 P599] 同一用户插话可能同时暂停 dream 和 reflect。普通用户轮先续 dream，
+  // 后续 dream 自己的收尾轮不再走普通反思分支；只有最后组正常清掉租约后，才接力续回 waiting 的原反思。
+  const resumeReflectAfterDream = (agent, wsTs, sidTs) => {
+    if (!resolved.reflect || !wsTs || !sidTs) return false;
+    try {
+      if (isUntrustedMemoryWorkspace(wsTs) || workspaceDisabled(wsTs)) return false;
+      const db = getDb(wsTs, resolved.projectDir);
+      if (db.getDreamLease(sidTs) !== null || db.getMemoryScope(sidTs).dream) return false;
+      return resumePausedReflect(agent, resolved.projectDir);
+    } catch {
+      return false;
+    }
+  };
   const turnStoppingCore = (agent, turn) => {
     const t0 = Date.now();
     if (agent.session.header.origin === "subagent") return;
@@ -17909,6 +17922,7 @@ ${e.stack ?? ""}` : String(e)}
       } catch {
       }
       advanceDream(agent, resolved.projectDir, signalDreamState, resolved.dream.rulesReviewDays);
+      resumeReflectAfterDream(agent, wsTs, sidTs);
       return;
     }
     if (wsTs !== null) {
