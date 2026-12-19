@@ -10,7 +10,7 @@ Macro Memory is a local-first long-term memory layer for coding agents. It keeps
 
 ![version](https://img.shields.io/npm/v/dsh-macro-memory?color=3BAEF0) ![downloads](https://img.shields.io/npm/dm/dsh-macro-memory?color=3BAEF0) ![license](https://img.shields.io/npm/l/dsh-macro-memory?color=2BD9C3) ![node](https://img.shields.io/badge/node-%E2%89%A524-0B1B2B) ![mcp](https://img.shields.io/badge/MCP-2025--06--18-3BAEF0) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2BD9C3)
 
-Current version **0.77.0** · [Changelog](docs/CHANGELOG.md) · [Evaluation claims](docs/EVAL-CLAIMS.md) · Try the MCP server: `npx -y dsh-macro-memory mcp`
+Current version **0.78.0** · [Changelog](docs/CHANGELOG.md) · [Evaluation claims](docs/EVAL-CLAIMS.md) · Try the MCP server: `npx -y dsh-macro-memory mcp`
 
 ![Macro Memory: remember well and explain why](docs/images/hero-en.png)
 
@@ -202,7 +202,7 @@ All figures come from a frozen workload on one machine, with only the system und
 | First cold query | **3.2 s** | 2,660-entry library, including about 0.4 s schema setup |
 | Batched insert | **29 ms for 2,000 rows** | One transaction; not an end-to-end generation benchmark |
 
-Current source checks contain **223 probe scripts and 10,046 executable assertions**. Run affected probes while developing; reserve the full suite for milestones and release validation. Recall benchmarks are retrieval measurements, not a claim about end-to-end task success.
+Current source checks contain **223 probe scripts and 10,047 executable assertions**. Run affected probes while developing; reserve the full suite for milestones and release validation. Recall benchmarks are retrieval measurements, not a claim about end-to-end task success.
 
 ## Reliability by design
 

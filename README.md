@@ -10,9 +10,9 @@
 
 ![version](https://img.shields.io/npm/v/dsh-macro-memory?color=3BAEF0) ![downloads](https://img.shields.io/npm/dm/dsh-macro-memory?color=3BAEF0) ![license](https://img.shields.io/npm/l/dsh-macro-memory?color=2BD9C3) ![node](https://img.shields.io/badge/node-%E2%89%A524-0B1B2B) ![mcp](https://img.shields.io/badge/MCP-2025--06--18-3BAEF0) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2BD9C3) [![awesome-dsh-plugin](https://img.shields.io/badge/awesome--dsh--plugin-listed-2BD9C3)](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin)
 
-当前版本 **0.77.0** · [变更记录](docs/CHANGELOG.md) · [评测口径](docs/EVAL-CLAIMS.md) · 一条命令试：`npx -y dsh-macro-memory mcp`
+当前版本 **0.78.0** · [变更记录](docs/CHANGELOG.md) · [评测口径](docs/EVAL-CLAIMS.md) · 一条命令试：`npx -y dsh-macro-memory mcp`
 
-| 版本 | 0.77.0 |
+| 版本 | 0.78.0 |
 | --- | --- |
 | 运行时 | Node.js ≥ 24（DSH 插件或独立 CLI / MCP） |
 | 许可 | MIT |
@@ -180,7 +180,7 @@ npx -y dsh-macro-memory trust "/你的/项目目录"
 - **显式到期**：`expires_hint` 可写日期或「已不适用，请在到期后复核」之类的说明；显式设置优先于从正文推断。到期提醒是帮助你复核，不会偷偷删掉旧记忆。
 - **证据可核对**：支持 `verified` / `disputed` 与 `ref`；自动证据随真实正文变化重新评估，显式证据可独立补充。敏感内容入库时记入旁路账，不把密钥抄进回执。
 - **出口可脱敏**：`redactMode` 提供 `off`（默认）、`mark`（标记命中）与 `mask`（遮蔽）三档，覆盖全部统一工具的最终文本和返回值；库内原文不改，规则命中仍可能有误报或漏报，密钥不应作为普通记忆主动写入。
-- **工具面有预算**：10 个统一工具经宿主投影后的 schema 合计 **20,896 B**，并有探针持续核对文档、市场说明与实测一致。
+- **工具面有预算**：10 个统一工具经宿主投影后的 schema 合计 **21,020 B**，并有探针持续核对文档、市场说明与实测一致。
 
 ## 项目脉络、星图与蓝图
 
@@ -244,9 +244,9 @@ Windows、macOS 与 Linux 使用同一套安装法：作为 DSH 插件装入 `pr
 
 | 自证项 | 当前读数 | 入口 |
 | --- | --- | --- |
-| 自证规模 | **223 支自检 / 10,046 条可执行断言** | `node tools/check-all.mjs` |
+| 自证规模 | **223 支自检 / 10,047 条可执行断言** | `node tools/check-all.mjs` |
 
-当前源码自检为 **223 支探针脚本、10,046 条可执行断言**（含根验证自身 1 条）。日常只跑受影响探针；全量入口留给里程碑，发版前按 [发布手册](docs/RELEASE.md) 验构建和发布面。
+当前源码自检为 **223 支探针脚本、10,047 条可执行断言**（含根验证自身 1 条）。日常只跑受影响探针；全量入口留给里程碑，发版前按 [发布手册](docs/RELEASE.md) 验构建和发布面。
 
 生成客户端 `lib/client.js` 当前为 **266,522 字节**，SHA-256 `7114ecb3460700da448247f3254ce0b5483bbf112f9a9a9b95b594e8b129f3e2`；由 vendor 源经 `node build.mjs` 生成，发布包包含同一份产物。
 

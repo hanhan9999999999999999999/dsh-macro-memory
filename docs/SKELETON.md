@@ -3,7 +3,7 @@
 > 本文件由 `node tools/skeleton.mjs` 从源码扫描生成，**不要手改**。
 > 校验：`node tools/skeleton.mjs --check`（代码与文档不同步时 exit 1）。
 
-- 包名 / 版本：`dsh-macro-memory` @ `0.77.0`
+- 包名 / 版本：`dsh-macro-memory` @ `0.78.0`
 - 入口：`lib/index.js`
 - 规模：lib 96 个 JS 文件 · vendor 53 个 · docs 25 份 · 探针 220 支
 
@@ -210,7 +210,7 @@
 | `docs/ARCHITECTURE.md` | 26.4 |
 | `docs/BENCH-ZH.md` | 19.8 |
 | `docs/BLUEPRINT.md` | 14.3 |
-| `docs/CHANGELOG.md` | 1273.7 |
+| `docs/CHANGELOG.md` | 1278.6 |
 | `docs/CLAIMS-MATRIX.md` | 8.1 |
 | `docs/CONTRIBUTING.md` | 7.1 |
 | `docs/DECISIONS.md` | 19.7 |

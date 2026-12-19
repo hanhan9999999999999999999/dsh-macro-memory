@@ -23,8 +23,9 @@ const { createMacroEngine } = await import(pathToFileURL(join(root, 'lib', 'core
 const eng = await createMacroEngine({ dataDir, homeDir: home, projectDir: '.dsh-meow', meow: { autoMigrate: false }, withNebula: false })
 const as = { cwd: ws, agentId: 'probe-p567' }
 try {
+  const fixtureDate = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10)
   const seeds = [
-    ['project', { subcategory: 'ops', content: 'dsh-macro-memory 正式发布 0.75.0。截至 2026-12-19，正式发布 0.75.0：人工审核经验收件箱。发布证据与版本说明见里程碑。', keywords: ['dsh-macro-memory', '发布', '发版', '版本', '里程碑', '0.75.0'], importance: 4, project: 'dsh-macro-memory' }],
+    ['project', { subcategory: 'ops', content: `dsh-macro-memory 正式发布 0.75.0。截至 ${fixtureDate}，正式发布 0.75.0：人工审核经验收件箱。发布证据与版本说明见里程碑。`, keywords: ['dsh-macro-memory', '发布', '发版', '版本', '里程碑', '0.75.0'], importance: 4, project: 'dsh-macro-memory' }],
     ['project', { subcategory: 'ops', content: '版本 0.74.1 发布，修复公告和 API 兼容，版本说明与发布记录。', keywords: ['发布', '版本', '发版', '里程碑', '0.74.1'], importance: 4, project: 'dsh-macro-memory' }],
     ['project', { subcategory: 'ops', content: '版本 0.74.0 发布，升级证据等级与检索版本。', keywords: ['发布', '版本', '发版', '版本线', '0.74.0'], importance: 4, project: 'dsh-macro-memory' }],
     ['fact', { content: '版本号 0.75.0 依赖 Node.js 24，测试环境使用 npm 包版本 0.75.0。', keywords: ['版本', '环境', '0.75.0'], importance: 3, project: 'fixture-other' }],
