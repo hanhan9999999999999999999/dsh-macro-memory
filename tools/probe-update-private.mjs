@@ -231,6 +231,61 @@ const p607eBRead = text(await eng.call('memory_read', { id: p607e, neighbors: 0 
 ok(p607eReply.includes('合并') && p607eOwner.owner === 'A' && p607eOwner.scope === 'private' && p607eOwner.visibility === 'private', 'P607e 原作者重复记住并收窄自己的条目仍照常生效（正对照）', `${JSON.stringify(p607eOwner)} ${p607eReply.slice(0, 100)}`)
 ok(!p607eBRead.includes(p607eText), 'P607f 原作者的主动收窄对乙实际生效，乙读不到正文', p607eBRead.slice(0, 120))
 
+// [P608] 明确要求 private 的更长正文不能借相似合并写进别人拥有的共享条目。
+const p608Base = 'P608 甲发布的共享工作安排：本周五晚九点开始上线，由甲担任发布负责人，乙负责回滚演练，值班表已经确认，所有联系人与交接步骤见共享清单。'
+const p608Secret = '乙的交接口令是青鲸七号。'
+const p608a = idOf(await eng.call('memory_remember', {
+  content: p608Base, project: 'p608-a', importance: 2, keywords: ['p608'], scope: 'workspace',
+}, A))
+const p608aReply = text(await eng.call('memory_remember', {
+  content: `${p608Base}补充：${p608Secret}`, project: 'p608-a', importance: 2, keywords: ['p608'], scope: 'private',
+}, B))
+const p608New = String(db.db.prepare('SELECT id FROM fact WHERE content = ?').get(`${p608Base}补充：${p608Secret}`)?.id ?? '')
+const p608Own = p608New ? ownerRow422(p608New) : {}
+const p608ARecord = String(db.db.prepare('SELECT content FROM fact WHERE id = ?').get(p608a)?.content ?? '')
+const p608ARead = text(await eng.call('memory_read', { id: p608a, neighbors: 0 }, A))
+ok(p608a !== '' && p608aReply.includes('已写入') && p608New !== '' && p608New !== p608a, 'P608a 乙的 private 增补另落自己的新条目', `old=${p608a.slice(0, 8)} new=${p608New.slice(0, 8)} ${p608aReply.slice(0, 120)}`)
+ok(p608ARecord === p608Base && !p608ARead.includes(p608Secret), 'P608b 甲的共享原文保持原样，不被乙的私密增补扩写', `content=${p608ARecord.slice(0, 100)} read=${p608ARead.slice(0, 100)}`)
+ok(p608New !== '' && p608Own.owner === 'B' && p608Own.scope === 'private' && p608Own.visibility === 'private', 'P608c 乙的新条确实由乙私有，正文和归属一致', JSON.stringify(p608Own))
+
+const p608OwnBase = 'P608 乙自己的草稿：准备把发布清单整理成三栏，先私下保留，第一栏列负责人和备份窗口，第二栏列回滚演练步骤，第三栏列上线后的观察指标和交接提醒，暂时只留给自己核对。'
+const p608OwnId = idOf(await eng.call('memory_remember', {
+  content: p608OwnBase, project: 'p608-d', importance: 2, keywords: ['p608'], scope: 'private',
+}, B))
+const p608OwnNext = `${p608OwnBase}再补充一条私密批注。`
+const p608OwnReply = text(await eng.call('memory_remember', {
+  content: p608OwnNext, project: 'p608-d', importance: 2, keywords: ['p608'], scope: 'private',
+}, B))
+const p608OwnContent = String(db.db.prepare('SELECT content FROM fact WHERE id = ?').get(p608OwnId)?.content ?? '')
+const p608OwnAfter = ownerRow422(p608OwnId)
+const p608OtherRead = text(await eng.call('memory_read', { id: p608OwnId, neighbors: 0 }, A))
+ok(p608OwnReply.includes('合并') && p608OwnContent === p608OwnNext && p608OwnAfter.owner === 'B' && p608OwnAfter.scope === 'private' && !p608OtherRead.includes('再补充一条私密批注'), 'P608d 乙在自己的私密条目上继续合并增补照常成功且仍对甲保密（正对照）', `${JSON.stringify(p608OwnAfter)} ${p608OwnReply.slice(0, 140)}`)
+
+const p608SharedBase = 'P608 公开协作说明：本周五晚九点开始上线，由甲负责发布和检查清单，乙负责回滚演练与数据校验，丙负责上线后的观察记录，值班表已经确认，详细交接步骤见共享文档，请所有参与人按约定时间进入发布频道。'
+const p608SharedId = idOf(await eng.call('memory_remember', {
+  content: p608SharedBase, project: 'p608-e', importance: 2, keywords: ['p608'], scope: 'workspace',
+}, A))
+const p608SharedNext = `${p608SharedBase}补充：回滚演练改到周六上午。`
+const p608SharedReply = text(await eng.call('memory_remember', {
+  content: p608SharedNext, project: 'p608-e', importance: 2, keywords: ['p608'], scope: 'workspace',
+}, B))
+const p608SharedAfter = ownerRow422(p608SharedId)
+const p608SharedContent = String(db.db.prepare('SELECT content FROM fact WHERE id = ?').get(p608SharedId)?.content ?? '')
+ok(p608SharedReply.includes('合并') && p608SharedContent === p608SharedNext && p608SharedAfter.owner === 'A' && p608SharedAfter.scope === 'workspace', 'P608e 乙对共享条目的公开增补仍按原规则合并，归属不换（正对照）', `${JSON.stringify(p608SharedAfter)} ${p608SharedReply.slice(0, 140)}`)
+
+const p608OwnPublicBase = 'P608 乙自己写的共享笔记：先公开记录发布检查项目，包括配置核对、数据库备份、服务健康检查、日志采样、回滚演练和交接确认，稍后决定只把增补留给自己。'
+const p608OwnPublicId = idOf(await eng.call('memory_remember', {
+  content: p608OwnPublicBase, project: 'p608-f', importance: 2, keywords: ['p608'], scope: 'workspace',
+}, B))
+const p608OwnPublicNext = `${p608OwnPublicBase}补充：这条新增的核对备注改为私密。`
+const p608OwnPublicReply = text(await eng.call('memory_remember', {
+  content: p608OwnPublicNext, project: 'p608-f', importance: 2, keywords: ['p608'], scope: 'private',
+}, B))
+const p608OwnPublicAfter = ownerRow422(p608OwnPublicId)
+const p608OwnPublicContent = String(db.db.prepare('SELECT content FROM fact WHERE id = ?').get(p608OwnPublicId)?.content ?? '')
+const p608OwnPublicReadA = text(await eng.call('memory_read', { id: p608OwnPublicId, neighbors: 0 }, A))
+ok(p608OwnPublicReply.includes('合并') && p608OwnPublicContent === p608OwnPublicNext && p608OwnPublicAfter.owner === 'B' && p608OwnPublicAfter.scope === 'private' && !p608OwnPublicReadA.includes('改为私密'), 'P608f 乙给自己写的共享笔记增补并同时收窄为 private，仍可原地合并生效', `${JSON.stringify(p608OwnPublicAfter)} ${p608OwnPublicReply.slice(0, 140)}`)
+
 let bad = 0
 for (const one of results) {
   if (one.ok) console.log(`PASS ${one.name}`)

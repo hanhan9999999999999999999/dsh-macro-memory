@@ -12059,9 +12059,13 @@ function rememberTool(dir) {
       const hiddenSet = hiddenOf(exec);
       const existingAll = db.list(level, { status: "active" });
       const existing = hiddenSet === null ? existingAll : existingAll.filter((r) => !isHidden(hiddenSet, r.id));
+      // [local-patch 2026-12-19 P608] 宏层可为显式 private 写入提供合并边界；在取候选前过滤，
+      // 命中去重和整段包含升级都不能把私密增补写进别人的共享条目。
+      const mergeAllowed = typeof parsed.__macroPrivateMergeAllowed === "function" ? parsed.__macroPrivateMergeAllowed : null;
+      const mergePool = mergeAllowed ? existing.filter((r) => mergeAllowed(r)) : existing;
       let merged;
       let versionKept = null;
-      for (const r of existing) {
+      for (const r of mergePool) {
         if (similarity(r.content, content) >= DEDUP_THRESHOLD) {
           if (versionsDiffer(r.content, content)) {
             versionKept = r;
@@ -12089,7 +12093,7 @@ function rememberTool(dir) {
           note: noteOf(mergeNote)
         };
       }
-      const contained = containmentUpgrade(existing, { content, project, subcategory, goal, corrected, importance, keywords, overwrite });
+      const contained = containmentUpgrade(mergePool, { content, project, subcategory, goal, corrected, importance, keywords, overwrite });
       if (contained) {
         const mergeNote = applyMerge(db, level, contained.row, {
           content,

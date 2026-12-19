@@ -1,3 +1,11 @@
+## 发版后维护（2026-12-19，未发版） · P608 显式私密增补不得借相似合并扩写别人的共享条目
+
+- 起点 `7d4373cf`（P607 已本地提交），改前归档 `D:\备份\20261219-181124-p608-private-merge-containment\originals-head\files.zip`。版本仍 0.76.0，未推送、发版、同步实装或重启 DSH。
+- 病与根因：`lib/macro/defs/remember.js` 把显式 private 写入交给上游做相似合并，只在落库后记账；`vendor/meow-memory/lib/index.js` 的 `containmentUpgrade` 对足够长的包含前缀给 `grow:true`，`applyMerge` 随后扩写已有行。P607 保留原 owner/scope 后，乙的私密尾句仍被写进甲共享正文并公开。
+- 改法：rememberTool 在 hidden 过滤后按宏层传入的内部函数 `__macroPrivateMergeAllowed` 过滤 existing，普通相似去重与 `containmentUpgrade` 都只从 mergePool 选候选；无回调时保持原样。宏层仅在有效 scope 为 private 时提供回调：内容 trim 后完全同文允许，或归属账确认旧行 owner 就是当前执行者；无身份、无归属账、读取失败均不授权。非本人不同正文跳过合并，再由 recordOwnerFor 为新条记 private。未新增公开参数、未改 schema/依赖/客户端。
+- 判据：`tools/probe-update-private.mjs` 42→48 条，双执行者、真实引擎和隔离临时库。旧 `.analysis/p608-red3.log` 44 通过 / 3 失败（P608a/b/c）：甲共享行被扩写并公开包含乙的假想交接口令，乙没有自己的私有副本。修复后 `.analysis/p608-final.log` **48/48、2119 ms**；另含本人私密条继续增补、公开协作增补仍合并、本人共享笔记增补并同时收窄为 private 三组正对照。夹具最初过短未触发包含升级，已加长为超过门槛的包含前缀后取得有效红。
+- 相邻与读数：probe-share 83 PASS/0 FAIL、probe-private ALL PASS、probe-foreign-private 28/28、probe-merge ALL PASS、probe-scope-change 40/40、probe-update-revision 83/83、probe-fresh-visibility 21/21、probe-consolidate-scope 16/16，均退出 0。仅局部探针，未跑全量，未写正式库。baseline probe-update-private counts42→48、ms1732→2119，预算不变；总 counts9901→9907、ms1123416→1123803，仍 223 支，含根验证自身 1 条对外 9908。
+
 ## 发版后维护（2026-12-19，未发版） · P607 合并别人的条目不能替原主人改可见范围
 
 - 起点 `80d95980`（P606 已本地提交），改前归档 `D:\备份\20261219-180706-p607-foreign-merge-scope\originals-head\files.zip`。版本仍 0.76.0，未推送、发版、同步实装或重启 DSH。
