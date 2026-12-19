@@ -1,3 +1,12 @@
+## 发版后维护（2026-12-19，未发版） · P628 项目版本线的已知项目名单按可见口径
+
+- 缺陷与边界：项目画像的版本线以 knownProjects 识别发布句中的外部项目主语，但 lib/macro/defs/project.js 从 storedProjectNames 取五层库存全部 DISTINCT project，未传 hidden。lib/macro/projects.js:131 的轻量名单因此把别人的私密项目名也算作已知外部项目。同一个 B 的公开 project/ops 行「Atlas 1.2.3 已发布，加入可检索目录。」在 A 没有 Atlas 时生成 【版本线：- 1.2.3 · …】；A 新增项目名 Atlas 的 private 行后，B 再读同一项目，版本线被当成外部发布而消失。这是可复现的跨执行者完整性错误及项目名猜测侧信道；P628c 验证正文和别人的画像没有直接出现在 B 的输出里。显式工作区别名属于另一份人为登记的共享配置，本项没有改它的语义。
+- 最小改法：storedProjectNames 增加可选 hidden（默认 null），SQL 由 DISTINCT project 改为只读 id/project 元数据，统一经 shared/visibility hiddenHit 与历史短 id 双向匹配过滤，再收集名字；直接使用 db.list 的回退也按 id 过滤。lib/macro/defs/project.js:601 画像调用传 exec 的 hidden，lib/macro/defs/search.js projectScopeOf 的过滤展开同样按调用者 hidden 取名单。版本识别、主体判断、显式别名表、旧无 hidden 调用和其他调用方不变；未改 vendor、存储 schema、owner ledger、公开接口或版本。
+- 定向红绿：tools/probe-project-filter.mjs 原 13 条，P628a–e 后共 18 条，使用隔离真实引擎与临时库，B=probe-p628-self，A=probe-p628-other 同工作区。旧实现 .analysis/p628-red.log exit1，P575 15 passed / 3 failed：P628a 自己的正常版本线通过、P628c 不展示私密正文通过；P628b 别人私密项目出现后版本线消失，P628d hidden 名单仍含 Atlas，P628e 重复读取仍丢版本线。最小修后 .analysis/p628-green.log exit0，18/18，五个 P628 全绿；.analysis/p628-timed.log 实测 3773ms。未跑全量。
+- 相邻验证：.analysis/p628-project.log ALL PASS，项目范围 13/13 exit0，搜索版本线 120/120 exit0，项目别名 20/20 exit0，只读 10/10 exit0，专题页 28/28 exit0；node --check 三个改过的源码通过。只证明定向行为与这些相邻面，不声称所有版本语义已重新穷举。
+- 读数与边界：tools/baselines.json 只改 tools/probe-project-filter.mjs 的 counts 13→18、ms 2370→3773，预算不变；全库仍 223 支、counts 10,035、ms 1,142,047，含根验证自身一条对外 10,036。docs/SKELETON.md 由工具重生 235 行且 --check 通过；只改 lib/macro/projects.js、lib/macro/defs/project.js、lib/macro/defs/search.js、该探针、skeleton、基线、check-all 说明与文档。vendor 未改所以 VENDOR.json 不重生；不改正式库、已发布 0.77.0、实装目录或 DSH 进程，不推送、不发版、不同步实装、不重启。
+- 还原：clean HEAD 备份路径记录在 .analysis/p628-backup-path.txt（D:\备份\20261219-231800-p628-project-version-hidden\originals-head\files.zip）。恢复这五个源码/探针文件及字节文档、基线，然后运行 node tools/skeleton.mjs 并复核 --check；无数据库变更。
+
 ## 发版后维护（2026-12-19，未发版） · P627 反思证据卡的通用凭据脱敏
 
 - 缺陷与边界：P624 的成功流程证据卡会取成功命令及其回显，已有有界截断和一组凭据卫生规则，但旧 runbookEvidenceText 只识别固定凭据名称。通用 `API_TOKEN`、`AWS_SECRET_ACCESS_KEY` 赋值，`--token VALUE` / `--client-secret VALUE` 等常见 CLI 凭据开关，以及 URL `https://user:password@host/` 的用户信息仍原样留在卡里。P624 明确不宣称完备防泄漏，本项是具体可复现的覆盖缺口，不是已发生泄漏报告。

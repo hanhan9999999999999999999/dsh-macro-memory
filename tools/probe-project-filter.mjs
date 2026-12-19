@@ -95,6 +95,26 @@ try {
   const filtered = filterGraphNodes(fakeNodes.map(([level, id]) => ({ level, id })), { filters: gf, rows })
   check('P575l 图节点本地复核接受同一项目的各种存量拼写、排除别的项目、保留全局条目', filtered.nodes.map((n) => n.id).join(',') === 'a,b,c,e', JSON.stringify(filtered))
 
+  const asB = { cwd: ws, agentId: 'probe-p628-self' }
+  const asA = { cwd: ws, agentId: 'probe-p628-other' }
+  const wroteB = await eng.call('memory_remember', {
+    level: 'project', subcategory: 'ops', project: 'p628-visible-product',
+    content: 'Atlas 1.2.3 已发布，加入可检索目录。', keywords: ['P628发布线', 'Atlas发布'], importance: 3,
+  }, asB)
+  const before = await eng.call('memory_project', { project: 'p628-visible-product', budget: 1800 }, asB)
+  check('P628a 正对照：仅自己的发布记录时画像版本线含 1.2.3', wroteB.text.includes('记忆已写入') && before.text.includes('- 1.2.3 ·'), before.text.slice(0, 1000))
+  const wroteA = await eng.call('memory_remember', {
+    level: 'project', subcategory: 'overview', project: 'Atlas', scope: 'private',
+    content: 'Atlas 是别的 agent 的私密项目，只记录自己的内部计划。', keywords: ['P628私密项目', 'Atlas'], importance: 4,
+  }, asA)
+  const hiddenA = new Set([wroteA.text.match(/id=([^\s，。）]+)/)?.[1]].filter(Boolean))
+  const after = await eng.call('memory_project', { project: 'p628-visible-product', budget: 1800 }, asB)
+  check('P628b 别人新增同名 private 项目后不改写我的公开画像版本线', after.text.includes('- 1.2.3 ·') && after.text.includes('Atlas 1.2.3 已发布'), after.text.slice(0, 1000))
+  check('P628c 自己的项目画像不展示别人的私密项目名或正文', !after.text.includes('私密项目，只记录自己的内部计划') && !after.text.includes('【项目画像：Atlas】'), after.text.slice(0, 1000))
+  check('P628d 已知项目名单按可见范围过滤，旧调用仍可列库存名', hiddenA.size === 1 && storedProjectNames({ workspace: ws, dir: '.dsh-meow', hidden: hiddenA }).includes('Atlas') === false && storedProjectNames({ workspace: ws, dir: '.dsh-meow' }).includes('Atlas'), JSON.stringify({ receipt: wroteA.text.slice(0, 180), hidden: [...hiddenA] }))
+  const afterAgain = await eng.call('memory_project', { project: 'p628-visible-product', budget: 1800 }, asB)
+  check('P628e 同一可见输入重复读取保持同样版本线', afterAgain.text.includes('- 1.2.3 ·'), afterAgain.text.slice(0, 1000))
+
 } catch (err) {
   failed += 1
   console.log(`FAIL P575 probe crashed :: ${err?.stack ?? err}`)
