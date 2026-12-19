@@ -6,7 +6,8 @@ import { pathToFileURL } from 'node:url'
 import { root } from './_root.mjs'
 
 const { createMacroEngine } = await import(pathToFileURL(join(root, 'lib', 'core', 'engine.js')).href)
-const { listRevisions, revisionCount } = await import(pathToFileURL(join(root, 'lib', 'macro', 'revisions.js')).href)
+const { listRevisions, revisionCount, revisionRecord } = await import(pathToFileURL(join(root, 'lib', 'macro', 'revisions.js')).href)
+const { slotsOf } = await import(pathToFileURL(join(root, 'lib', 'macro', 'slots.js')).href)
 
 let pass = 0
 const fails = []
@@ -74,6 +75,33 @@ try {
   const goodReply = await call('memory_update', { id: goodId, content: goodNew })
   const goodVersions = listRevisions({ workspace: ws, dir: '.dsh-meow', id: goodId })
   check(stored(goodId) === goodNew && revisionCount({ workspace: ws, dir: '.dsh-meow', id: goodId }) === 1 && goodVersions[0]?.bytes === goodOld.length && goodReply.includes('留底了') && !goodReply.includes('没有可退'), 'P589m 正对照：真正就地改写仍先留旧正文一版并如实回执', `${JSON.stringify(goodVersions).slice(0, 140)} :: ${goodReply.slice(0, 220)}`)
+
+  const p590Old = '小王 昨天 把旧构建脚本从 npm 换成了 yarn，因为旧缓存总是冲突'
+  const p590New = '小李 今天 把发布脚本从 npm 换成了 pnpm，因为锁文件总是冲突'
+  const p590Before = slotsOf(p590Old)
+  const p590After = slotsOf(p590New)
+  check(p590Before !== null && p590After !== null && p590Before.subject === '小王' && p590After.subject === '小李', 'P590a 槽位夹具：首尾带空白的写入前后都能切出不同解读')
+  const p590Seed = await remember(p590Old, 'p590-persisted', ['落库正文', '槽位', '指纹', '首尾空白'])
+  const p590Id = idOf(p590Seed)
+  const p590Reply = await call('memory_update', { id: p590Id, content: `  \n${p590New}\n   ` })
+  const p590Slots = () => readAll('SELECT subject, conclusion FROM memory_slots WHERE memory_id = ?', p590Id)
+  const p590Read = await call('memory_read', { id: p590Id, neighbors: 0, budget: 2000 })
+  check(stored(p590Id) === p590New, 'P590b 对照：上游落库的是去掉首尾空白后的新正文', JSON.stringify(stored(p590Id)))
+  check(revisionCount({ workspace: ws, dir: '.dsh-meow', id: p590Id }) === 1 && revisionRecord({ workspace: ws, dir: '.dsh-meow', id: p590Id, back: 1 })?.content === p590Old, 'P590c 成功就地改写仍留底旧正文，P589 不因输入带空白而改变', JSON.stringify({ count: revisionCount({ workspace: ws, dir: '.dsh-meow', id: p590Id }), saved: revisionRecord({ workspace: ws, dir: '.dsh-meow', id: p590Id, back: 1 })?.content }))
+  check(p590Reply.includes('槽位：') && p590Reply.includes('主体 小李') && p590Reply.includes('结论 锁文件总是冲突'), 'P590d 带首尾空白写入成功后，回执给出的是实际落库新正文的槽位', JSON.stringify(p590Reply.split('\n').filter((l) => /槽位|留底|指纹/.test(l))))
+  check(p590Slots().length === 1 && p590Slots()[0].subject === '小李' && p590Slots()[0].conclusion === '锁文件总是冲突', 'P590e memory_slots 随实际落库正文更新，不保留旧解读', JSON.stringify(p590Slots()))
+  check(p590Read.includes('槽位：主体 小李') && p590Read.includes('结论 锁文件总是冲突') && !p590Read.includes('结论 旧缓存总是冲突'), 'P590f memory_read 展示的槽位与实际落库正文一致', JSON.stringify(p590Read.split('\n').filter((l) => /槽位|指纹/.test(l))))
+  check(/正文指纹 [0-9a-f]{12}（与宏层写入时一致）/.test(p590Read) && !p590Read.includes('正文指纹对不上'), 'P590g 指纹按实际落库正文记录，读回不报“被改过”', JSON.stringify(p590Read.split('\n').filter((l) => /指纹/.test(l))))
+
+  const p590PatchOld = '小周 今天 把缓存目录从 /tmp 换到 /var/cache，因为旧目录总会清理失败'
+  const p590PatchNew = '小周 今天 把缓存目录从 /tmp 换到 /var/cache，因为新目录从未出现清理失败'
+  const p590PatchSeed = await remember(p590PatchOld, 'p590-patch', ['局部修改', '槽位', '指纹', '尾部空白'])
+  const p590PatchId = idOf(p590PatchSeed)
+  const p590PatchReply = await call('memory_update', { id: p590PatchId, patch: [{ find: '旧目录总会清理失败', replace: '新目录从未出现清理失败   ' }] })
+  check(stored(p590PatchId) === p590PatchNew, 'P590h 对照：局部 patch 的替换尾部空白同样由上游落库时去掉', JSON.stringify(stored(p590PatchId)))
+  check(p590PatchReply.includes('槽位：') && p590PatchReply.includes('结论 新目录从未出现清理失败') && !p590PatchReply.includes('结论 旧目录总会清理失败'), 'P590i 局部 patch 的结果也按实际落库正文更新槽位，不沿用旧结论', JSON.stringify(p590PatchReply.split('\n').filter((l) => /槽位|留底|指纹/.test(l))))
+  const p590PatchSlots = readAll('SELECT subject, conclusion FROM memory_slots WHERE memory_id = ?', p590PatchId)
+  check(p590PatchSlots.length === 1 && p590PatchSlots[0].conclusion === '新目录从未出现清理失败', 'P590j 局部 patch 后槽位表里是新结论', JSON.stringify(p590PatchSlots))
 } finally {
   if (eng) await eng.close()
   try { rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) } catch {}

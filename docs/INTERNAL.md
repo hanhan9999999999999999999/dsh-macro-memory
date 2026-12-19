@@ -1,3 +1,14 @@
+## 发版后维护（2026-12-19，未发版） · P590 槽位与指纹跟随实际落库正文
+
+- 起点 `4630993f`（P589 已本地提交），改前归档 `D:\备份\20261219-155046-p590-persisted-content\originals-head\files.zip`；同一备份保存了扩充后的红测副本 `p590-probe-red.mjs`。版本仍 0.76.0，未推送、发版、同步实装、写正式记忆库或重启 DSH。
+- 病与实据：上游 `patch.content` 来自 trim 后的正文，`lib/macro/defs/update.js` 却在更新成功后用未 trim 的局部 `content` 生成槽位和锚点。真实引擎临时 SQLite：把 `小王 昨天…` 整段换成首尾带空白的新正文，库中已是 trim 后的新事实且旧版留底正确，回执却没有槽位行，`memory_slots` 仍为小王/旧缓存；`memory_read` 仍印旧槽位，并以记录指纹 `1df9708d9b08` 对比实际正文指纹 `8710498d813b`，误报正文被改过。局部 patch 只在替换尾部带空白时也漏更新槽位。红测第一版 patch 传成对象而非数组、P590c 误拿不返回正文的列表接口取内容，均为测试夹具/断言错误；修正为真实数组调用及 `revisionRecord` 后才作为最终红测。
+- 改法：`lib/macro/defs/update.js` 在确认非失败写入后只回读一次 `persistedRow`，导出 `persistedContent` 与 `contentWritten`；仅当正文改写成功且不是纯宏旁表调用时，到期推导、`slotsAfterContent`、`saveAnchor` 使用落库正文；敏感信息回执也按实际正文。后续证据复用同一次回读，不改变 P589 留底门槛。未改 `lib/macro/anchors.js`、`slots.js`、上游 trim、schema、工具面、依赖、客户端、vendor 或自动巩固/取代路径，不迁移历史槽位或错误指纹。
+- 判据：`tools/probe-update-revision.mjs` 由 13 扩到 23 条，P590a–j 覆盖夹具可切槽位、上游落库 trim、改为带首尾空白的完整替换、成功就地留底旧文、回执新槽位、表与读回一致、指纹不再误报、局部 patch trim、局部 patch 回执与槽位表更新。最终有效的红测 `.analysis/p590-red-final.log` **17 passed / 6 failed**（d、e、f、g、i、j）；修后 `.analysis/p590-timed.log` **23/23、1780 ms**。
+- 相邻验证：`.analysis/p590-slots.log` 40/40、`p590-anchors.log` 24/24、`p590-evidence.log` 32/32、`p590-expiry.log` ALL PASS、`p590-expiry-only.log` 7/7、`p590-update-guard.log` 16 条、`p590-update-cli.log` 17/17、`p590-update-private.log` 26 条，均退出 0；只做局部回归，未跑全量。
+- 读数：`tools/baselines.json` 的 update-revision counts 13→23、ms 1263→1780；基线 counts 合计 9755→**9765**、ms 合计 1082744→**1083261**，含根验证自身 1 条对外 **9766**，suite 仍 222。`tools/check-all.mjs` 说明同步；README、docs README/GLOSSARY/ONBOARDING/EVAL-CLAIMS、CHANGELOG、本台账、FIX 报告与骨架同步，历史记录里的旧当前数不改。
+- 边界与还原：只对本次确认成功改写后的旁表输入生效；纯到期/关联/scope 的旁表更新不冒充正文写入，上游拒绝或未落库不会生成新槽位或指纹。恢复 `update.js`、探针、基线、检查入口与文档到起点即可；无 DB 迁移。
+
+
 ## 发版后维护（2026-12-19，未发版） · P589 留底只跟随真实就地更新
 
 - 起点 `3eccc020`（P588 已本地提交），工作树干净。改前归档 `D:\备份\20261219-153913-p589-update-revision-provenance\originals-head\files.zip`，包含 HEAD 的 `lib/macro/defs/update.js`、基线、检查入口、相关文档及报告。版本仍 0.76.0，未推送、发版、同步实装、写正式记忆库或重启 DSH。
