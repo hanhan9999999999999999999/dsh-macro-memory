@@ -262,7 +262,11 @@ export function appendIngest(provider, items, opts = {}) {
     // 不给 uid 时按内容哈希（不含时间戳、不含随机数）：同一段文字重复推送要落回同一条。
     // 原来这里掺了 Math.random()，于是每次推送都造一个新 id —— 「重复推送不会长重影」就是空话。
     const uid = String(raw.uid || raw.id || hashShort(String(title) + '\u0000' + String(content)))
-    if (byUid.has(uid)) duplicates += 1
+    if (byUid.has(uid)) {
+      duplicates += 1
+      // [local-patch 2026-12-20 P666] Map.set 保留首次位置；先删再放，淘汰顺序才跟最后写入一致。
+      byUid.delete(uid)
+    }
     byUid.set(uid, {
       uid,
       title,

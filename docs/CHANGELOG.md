@@ -1,3 +1,10 @@
+## 发版后维护（2026-12-20，未发版） · P666 外部推送重复批次保留最后写入的新鲜度
+
+- 起点与边界：clean HEAD 0c8d1a8a，版本仍 0.78.0；改生产前备份 D:\备份\20261220-065609-p666-ingest-recency\originals-head.zip（25,215,033 B，git archive HEAD），路径记在 .analysis/p666-backup-path.txt。仅在临时目录验证，不改正式库或运行中的 DSH。
+- 缺陷：appendIngest 接收一批含重复 uid 的记录时，Map.set 更新了内容却保留首次插入位置。未超限时只影响多行节点的排列；一旦超限触发压缩并按旧到新淘汰，会先丢弃最后才重新推送的记录。例：容量 520 B，一批 A(first)、B(middle)、A(last) 实际只留 B(middle)，正确的保留项应是 A(last)。不是 DB 损坏或跨来源泄漏，而是推送统计/留存语义错误。
+- 最小修法：整批合并时遇见已有 uid，先计数 duplicates 并将旧位置删除，再写入最后一项；延续既有按最后出现顺序淘汰的口径。不改追加阈值、字节上限、压缩格式、接收字段或 nebula.ingest 接线。跨批刷新已由 compressIngestFile 的移出再写入正确处理，本次不动。
+- 判据与相邻：新增 probe-nebula-ingest 6 条，覆盖同批重复合并最后内容、只容一条时 A/B/A 必须留 A(last)、长交错批次最终 B(last) 存活，以及跨批刷新、无重复正常追加和 receipt 计数正对照。旧树最终探针 4/6 exit1，b/c 失败（实际留 B(middle)、C(c1)）；修后最终导根复测两次 6/6 exit0（776 ms、175 ms，基线取首跑 776 ms）。一次测试假设未超限合并后 A 仍在首项，修正为按 uid 查最后内容，非产品回归。定向 runner 1/1 通过；相邻 probe-nebula 167/167、probe-nebula-adapter-walk 9/9、probe-nebula-adapter-sqlite 8/8：均通过。仅局部及根验，未跑全量。
+- 口径与还原：tools/baselines.json 新增该支 counts6、ms776、budgetMs30000；230 支 counts 合计 10274（含根验证自身 2039）、ms 合计 1208209，对外含根自证 10275。vendor 清单重算后 nebula 67 文件 1,574,702 B，sha256 65d30e4d72a2011c0d506ddb727758e74ea755eaf67260cef063505f03e557bd；其余 vendor 未动。按备份还原 ingest.js，删除只为本任务新增的探针，还原基线及清单，文档回退并重生骨架；未推送、未发版、未同步实装、未重启 DSH、未写正式库。
 ## 发版后维护（2026-12-20，未发版） · P665 文件来源只在确有遗漏时报告截断
 
 - 起点与边界：clean HEAD 9d49532e，版本仍 0.78.0；改生产前备份 D:\备份\20261220-064700-p665-walk-exact-cap\originals-head.zip（25,210,371 B，git archive HEAD），路径记在 .analysis/p665-backup-path.txt。只在临时目录复现，不改正式库或运行中的 DSH。
