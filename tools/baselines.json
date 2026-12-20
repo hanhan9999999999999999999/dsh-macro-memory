@@ -237,7 +237,7 @@
     "tools/probe-nebula-origin.mjs": 7,
     "tools/probe-nebula-text.mjs": 6,
     "tools/probe-maintenance-unicode.mjs": 7,
-    "tools/probe-nebula-link-unicode.mjs": 9
+    "tools/probe-nebula-link-unicode.mjs": 14
   },
   "ms": {
     "tools/check-client-bundle.mjs": 81,
@@ -474,7 +474,7 @@
     "tools/probe-nebula-origin.mjs": 1518,
     "tools/probe-nebula-text.mjs": 88,
     "tools/probe-maintenance-unicode.mjs": 1435,
-    "tools/probe-nebula-link-unicode.mjs": 1716
+    "tools/probe-nebula-link-unicode.mjs": 1704
   },
   "budgetMs": {
     "tools/check-client-bundle.mjs": 30000,

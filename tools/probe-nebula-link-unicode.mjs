@@ -89,6 +89,23 @@ try {
   const ascii = 'x'.repeat(2005)
   const plain = ST.addLink(A, B, ascii)
   check('P690i 正对照：纯 ASCII 长备注仍原样截到 2000 个字符', plain.note === ascii.slice(0, 2000) && ST.listLinks()[0]?.note === ascii.slice(0, 2000), `units=${plain.note.length}`)
+
+  const AD = await import(url('vendor/dsh-memory-nebula/lib/host/adapters/index.js'))
+  const U = await import(url('vendor/dsh-memory-nebula/lib/host/adapters/util.js'))
+  const discovered = AD.discoverSources({ autoDetect: false, extraRoots: [], disabled: { ingest: true } })
+  const found = discovered.stores.find((s) => s.path === ws)
+  check('P691a 适配器共用的 slugKey 在放不下整枚表情时退到完整边界，ASCII 清洗与 24 码元限额保持', U.slugKey(dropTitle) === dropWant && !bad(U.slugKey(dropTitle)) && U.slugKey(' a:b/c*d?e"f<g>h|i j ') === 'abcdefghij', `units=${U.slugKey(dropTitle).length}`)
+  check('P691b 真实 discoverSources 的工作区键与星图、可搬运层一致：完整字结尾，不留孤立代理', found?.key === dropWant && found.key === S.workspaceKey(ws, dropTitle) && found.key === P.workspaceKeyOf(ws, { home }) && !bad(found.key), JSON.stringify({ found: found?.key?.length, lone: bad(found?.key || '') }))
+  const scanned = AD.scanAll(discovered.stores)
+  const liveNodes = scanned.nodes.filter((n) => n.adapter === 'meow' && (n.uid === a || n.uid === b))
+  check('P691c 真实自动扫描生成的节点 id 与 ws 使用同一安全短键，能与可搬运层恢复的节点身份对上', liveNodes.length === 2 && liveNodes.some((n) => n.id === A && n.ws === dropWant) && liveNodes.some((n) => n.id === B && n.ws === dropWant) && !liveNodes.some((n) => bad(n.id) || bad(n.ws)), JSON.stringify(liveNodes.map((n) => ({ wsUnits: n.ws.length, lone: bad(n.ws) }))))
+  const marker = 'P691 真实自动发现节点的手工边'
+  const returned = ST.addLink(liveNodes.find((n) => n.uid === a)?.id, liveNodes.find((n) => n.uid === b)?.id, marker)
+  const liveRows = ST.listLinks()
+  const liveGraph = G.buildGraph({ nodes: liveNodes, manual: liveRows.map((x) => ({ a: x.a, b: x.b, note: x.note })), ledgers: scanned.ledgers, now: Date.now() })
+  const liveExplicit = (liveGraph.edges || []).filter((e) => e.type === 'explicit')
+  check('P691d 真实发现节点经 SQLite 手工连边后仍被 buildGraph 认作同两个节点，保留一条显式边且无替换字符', liveNodes.length === 2 && liveRows.length === 1 && liveRows[0].a === A && liveRows[0].b === B && !liveRows.some((r) => bad(r.a) || bad(r.b)) && liveExplicit.length === 1 && liveExplicit[0].why?.[0] === `策展：${marker}`, JSON.stringify({ rows: liveRows.length, sameA: liveRows[0]?.a === A, storedReplacement: liveRows.some((r) => bad(r.a) || bad(r.b)), explicit: liveExplicit.length }))
+  check('P691e 正对照：24 个 ASCII 原始字符的清洗结果不被裁短或换键', U.slugKey('ws-0123456789abcdefghijklmnopqrstuvwxyz') === 'ws-0123456789abcdefghijkl'.slice(0, 24) && returned?.note === marker, `key=${U.slugKey('ws-0123456789abcdefghijklmnopqrstuvwxyz')}`)
 } finally {
   try { ST?.closeStore() } catch {}
   try { Meow?.closeAllDbs() } catch {}

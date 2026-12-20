@@ -7,6 +7,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { basename, extname, join, relative } from 'node:path'
 import { homedir } from 'node:os'
 import { createHash } from 'node:crypto'
+import { cut } from '../text.js'
 
 /** DSH 家目录。 */
 export function dshHome() {
@@ -45,7 +46,8 @@ export function readTextSafe(file, limit = 0) {
 export function slugKey(text, fallback = 'ws') {
   const raw = String(text || '').trim()
   if (!raw) return fallback
-  const cleaned = raw.replace(/[\\/:*?"<>|\s]+/g, '').slice(0, 24)
+  // [local-patch 2026-12-20 P691] 真实自动发现也走这里造工作区键和节点 id；按完整字素簇截，别在 emoji 中间留下孤立代理。
+  const cleaned = cut(raw.replace(/[\\/:*?"<>|\s]+/g, ''), 24)
   return cleaned || fallback
 }
 

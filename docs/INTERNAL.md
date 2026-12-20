@@ -1,3 +1,15 @@
+## 发版后维护（2026-12-20，未发版）· P691 补齐真实自动发现入口的字素安全短键（内部台账）
+
+- 起点 HEAD a85e971354ca76b290fe4509072d7614c6d25d1b，版本仍 0.78.0。改前备份 D:/备份/20261220-124000-p691-adapter-key/originals-head.zip（25,326,536 B，git archive HEAD），SHA-256 FEFB43D96DEA990997A8FB47C58E5C30D2A88B9E1202A412B2BD51FF19E182E9；.analysis/p691-backup-path.txt 记路径、起点、校验值与还原办法。仅改适配器共用 util.js、扩展正式探针、重生厂商清单；未动正式库或 DSH 进程。
+
+- P690 的覆盖缺口：星图运行时 nebula.js 的 computeSignature 调 adapters/index.js 的 discoverSources，meow.detect 用 adapters/util.js 的 slugKey 做 store.key，scanSteps 再把 store.key 放进节点 id 与 ws。该 helper 仍是 UTF-16 slice(0,24)。P690 只改了 sources.workspaceKey 和 portability 的复制实现，正式探针的「真实建图」用的是手造节点与直接 helper，因此上轮报告的范围过宽。真实自动发现中，标题为 23 个「甲」加一枚 😀 再跟尾巴时，旧 store.key 长 24、尾码元为孤立高代理 d83d；两个扫描节点的 id/ws 同样带坏字符。用该节点 id 写手工边，SQLite 回读成 U+FFFD，sameA=false；隔离库本有两条边记录且图里 explicit=0。与已修的其他入口生成的 23 码元安全键也不一致。
+
+- 最小修法：vendor/dsh-memory-nebula/lib/host/adapters/util.js 导入 ../text.js 的 cut；slugKey 保留原 trim、空值 fallback 与去保留字符规则，只把最后的硬切改为 cut(raw.replace(...),24)。自动发现的 meow store.key、节点 id/ws、会话账和共用 slugKey 的笔记、SQLite、外部 ingest 命名入口因此共享完整字素边界保护；不改 schema、子图算法、已有键的映射或数据库内容。ASCII 清洗与 24 码元上限不变，只放不下的 emoji 整枚退让。
+
+- 证据：原隔离 scratch .analysis/p691-repro.log 明确打出 lone=true/high=d83d、sameA=false、storedReplacement=true、explicit=0，finally 已清临时库。正式 tools/probe-nebula-link-unicode.mjs 从 9 项扩至 14，P691a–e 覆盖 slugKey 及 ASCII 正对照、真实 discoverSources 的键一致、真实 scanAll 的节点 id/ws、真实 SQLite 手工边往返与 buildGraph 显式边保留。改前 .analysis/p691-red.log exit1：10 passed / 4 failed，a–d 全败、e 正对照过。修后 .analysis/p691-green1.log 与 p691-green2.log 均 exit0 14/14，外部墙钟 1704ms / 824ms，基线取 1704ms；修后原 scratch .analysis/p691-repro-after.log 为 units=23、lone=false、equalSafe=true、rows=1、sameA=true、storedReplacement=false、explicit=1、leftover=false，exit0。相邻 probe-nebula 178/178、probe-host ALL PASS、probe-nebula-adapter-walk 9/9、probe-nebula-ingest 17/17、probe-nebula-adapter-sqlite 8/8 全过。
+
+- 工程账与还原：tools/baselines.json 的 probe-nebula-link-unicode 从 counts 9/ms 1716 改为 counts 14/ms 1704，budgetMs 30000 不变；235 项合计 counts 10426、ms 1229354，根 verify 自身 2039 已计在表内，对外公开口径另含根自证 1 条为 10427。vendor/VENDOR.json 重生后仅 dsh-memory-nebula 变更：67 文件 / 1579235 B / sha256 f14b92df6e56a2f762e63df5ed322ef6ebedcc3ebe4b8643305b6755eac9ee0a。还原时退出测试，只取备份内旧 adapters/util.js 并撤回 P691 的探针扩展、基线/文档增记与厂商清单改动；可 git restore --source=HEAD -- 相关文件回起点。旧已落成 U+FFFD 的未自动回填，正式库未被本轮测试触及。
+
 ## 发版后维护（2026-12-20，未发版）· P690 星图工作区键与连线备注保留完整字符（内部台账）
 
 - 起点 HEAD 812d3e88018477fe912c24b83352f97a349d635e，版本仍 0.78.0。改前备份 D:\备份\20261220-123159-p690-nebula-link-unicode\originals-head.zip（25,318,671 B，git archive HEAD），SHA-256 30b5e15fb008c6352273469d29e0fb12a8ec5b715db99529642c507c80c1e561；.analysis/p690-backup-path.txt 记路径、起点、校验值与还原办法。改 lib/macro/portability.js、vendor/dsh-memory-nebula/lib/host/sources.js、store.js，新增 tools/probe-nebula-link-unicode.mjs 并重生厂商清单；未动正式记忆库或 DSH 进程。
@@ -14,6 +26,7 @@
 
 - 范围与历史数据：vendor store 的其它日志 payload slice、适配器展示标签、宏层其它可疑但未隔离证实的点不在本轮改动面。未迁移数据库。备份保留待主人验收。
 
+- 后续校正（P691）：本轮的自动发现覆盖判断过于乐观。真实星图经 adapters/meow 发现与扫描，slugKey 仍硬切；上面的「真实建图」证据是手造节点加 SQLite 往返，不能代表发现入口。P691 已在共用适配器键处补齐，详见本条之前的 P691 维护记录。
 ## 发版后维护（2026-12-20，未发版）· P689 自动巩固与取代：派生文字必须完整落库（内部台账）
 
 - 边界与备份：起点 HEAD 46bb505b7df6f0a826c5f1f3ee725f87d71ed85e，version 0.78.0；备份 D:\备份\20261220-122126-p689-maintenance-unicode\originals-head.zip，25,311,296 B，SHA-256 b7cb1cf4f36c393a7c54f98e69e7bd309f71d93601840566ad188a376df85f2a，magic 50 4B 03 04，.analysis/p689-backup-path.txt。改生产前 git archive HEAD；只写隔离临时目录，不碰正式库或运行进程；`.analysis/`、日志、临时夹具不入提交。
