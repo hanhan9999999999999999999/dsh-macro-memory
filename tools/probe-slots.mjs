@@ -362,6 +362,26 @@ check('S12b 读出来也不再带槽位', lineOfSlots(r12) === '', lineOfSlots(r
   check('P562b append 后槽位仍来自最初摘要段，不拿补记的所以替换原结论', p562Want !== null && p562Row?.subject === p562Want.subject && p562Row?.event === p562Want.event && p562Row?.time === p562Want.time && p562Row?.conclusion === p562Want.conclusion && p562Receipt.includes(p562Want.conclusion) && p562Read.includes(p562Want.conclusion), JSON.stringify({ want: p562Want, stored: p562Row, receipt: lineOfSlots(p562Receipt) }))
 }
 
+// ── P677 长结论的 emoji 边界：派生值写进旁表后仍应是原来的字 ───────────────
+{
+  const p677Emoji = String.fromCodePoint(0x1f600)
+  const p677Intro = '发布小组已经把规则写明，'
+  const p677Body = `${p677Intro}所以${'甲'.repeat(119)}${p677Emoji}尾巴`
+  const p677Conclusion = `${'甲'.repeat(119)}${p677Emoji}`
+  const p677Parsed = slots.slotsOf(p677Body)
+  check('P677a 长结论在 emoji 前按完整码点截断，不放半个代理', p677Parsed?.conclusion === p677Conclusion && !/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(p677Conclusion), JSON.stringify(p677Parsed?.conclusion?.slice(-4)))
+  const p677Why = slots.slotsOf(`${p677Intro}因为${'乙'.repeat(119)}${p677Emoji}尾巴`)
+  check('P677b 原因领词的单结论同样保留完整 emoji', p677Why?.conclusion === `${'乙'.repeat(119)}${p677Emoji}`, JSON.stringify(p677Why?.conclusion?.slice(-4)))
+  check('P677c 常规 ASCII 结论仍只留 120 字符，短结论原样', slots.slotsOf(`${p677Intro}所以${'x'.repeat(140)}`)?.conclusion === 'x'.repeat(120) && slots.slotsOf(`${p677Intro}所以旧包能装下`)?.conclusion === '旧包能装下')
+  await run('memory_remember', { content: p677Body, project: '槽位探针-P677', keywords: ['P677', '结论', 'emoji', '代理对', '槽位', '旁表', '无损截断', 'SQLite'], importance: 2 })
+  const p677Id = String(q('SELECT id FROM fact WHERE content = ?', p677Body)[0]?.id ?? '')
+  const p677Row = q('SELECT subject, event, conclusion FROM memory_slots WHERE memory_id = ?', p677Id)[0] ?? null
+  const p677Read = slots.readSlots({ workspace: ws, dir: '.dsh-meow', id: p677Id })
+  const p677Out = text(await run('memory_read', { id: p677Id, neighbors: 0 }))
+  check('P677d 真实写入回读：主正文保留完整 emoji，槽位结论与读侧都无替换字符', q('SELECT content FROM fact WHERE id = ?', p677Id)[0]?.content === p677Body && p677Row?.event === '已经把规则写明' && p677Row?.conclusion === p677Conclusion && p677Read.slots?.conclusion === p677Conclusion && !p677Row?.conclusion.includes('\uFFFD'), JSON.stringify(p677Row))
+  check('P677e 写入回执与 memory_read 展示同一个完整结论', p677Out.includes(`结论 ${p677Conclusion}`) && !p677Out.includes('\uFFFD'), p677Out.split('\n').find((line) => line.includes('槽位：')) ?? p677Out.slice(-190))
+}
+
 // ── S10 切分纯函数面 ────────────────────────────────────────
 const sA = slots.slotsOf(A)
 const sB = slots.slotsOf('天是蓝的')

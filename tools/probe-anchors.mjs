@@ -254,6 +254,27 @@ check('A10b 那条记忆没落库', q('SELECT id FROM fact WHERE content = ?', '
 const noteNoContent = anchors.anchorNote({ workspace: ws, dir: '.dsh-meow', id: idA, content: null })
 check('A11 content=null：只印锚点、不印指纹', noteNoContent.includes('📌 原文锚点：') && !noteNoContent.includes('🔒') && !noteNoContent.includes('⚠'), noteNoContent)
 
+// ── P677 原文摘录与位置在 emoji 边界完整收尾 ─────────────────
+{
+  const p677Emoji = String.fromCodePoint(0x1f600)
+  const p677Body = 'P677 原文锚点 Unicode 边界夹具：正文保持完整，摘录不应写进半个字符。'
+  const p677Quote = `${'甲'.repeat(199)}${p677Emoji}摘录尾`
+  const p677Ref = `${'乙'.repeat(199)}${p677Emoji}位置尾`
+  const p677WantQuote = `${'甲'.repeat(199)}${p677Emoji}…`
+  const p677WantRef = `${'乙'.repeat(199)}${p677Emoji}…`
+  const p677Out = text(await run('memory_remember', { content: p677Body, project: '锚点探针-P677', keywords: ['P677', '原文锚点', 'emoji', '代理对', '摘录', '位置', '无损截断', 'SQLite'], importance: 2, source_quote: p677Quote, source_ref: p677Ref }))
+  const p677Id = String(q('SELECT id FROM fact WHERE content = ?', p677Body)[0]?.id ?? '')
+  const p677Row = anchorRows().find((row) => row.memory_id === p677Id) ?? null
+  const p677Read = anchors.readAnchor({ workspace: ws, dir: '.dsh-meow', id: p677Id })
+  check('P677a 真实写入回读：摘录满 200 个码点后加省略号，不丢完整 emoji', p677Row?.quote === p677WantQuote && p677Read.row?.quote === p677WantQuote && !p677Row?.quote.includes('\uFFFD') && !p677Read.row?.quote.includes('\uFFFD'), JSON.stringify({ stored: p677Row?.quote?.slice(-5), want: p677WantQuote.slice(-5) }))
+  check('P677b 真实写入回读：位置串同样按完整码点截断', p677Row?.ref === p677WantRef && p677Read.row?.ref === p677WantRef && !p677Row?.ref.includes('\uFFFD') && !p677Read.row?.ref.includes('\uFFFD'), JSON.stringify({ stored: p677Row?.ref?.slice(-5), want: p677WantRef.slice(-5) }))
+  check('P677c 写入回执用同一份无损锚点，正文指纹仍按原文完整计算', p677Out.includes(`原文锚点已记：位置 ${p677WantRef} · 原文「${p677WantQuote}」`) && p677Row?.hash === anchors.contentHashOf(p677Body) && !p677Out.includes('原文「\uFFFD'), p677Out.split('\n').find((line) => line.includes('📌')) ?? p677Out.slice(0, 150))
+  const p677Ascii = 'a'.repeat(200)
+  const p677Saved = anchors.saveAnchor({ workspace: ws, dir: '.dsh-meow', id: 'p677-ascii', content: p677Body, quote: p677Ascii, ref: p677Ascii })
+  const p677AsciiRow = anchorRows().find((row) => row.memory_id === 'p677-ascii')
+  check('P677d ASCII 满 200 字符照旧原样保留，不额外加省略号', p677Saved && p677AsciiRow?.quote === p677Ascii && p677AsciiRow?.ref === p677Ascii)
+}
+
 console.log(`\n${failures === 0 ? 'ALL PASS' : `${failures} FAILURE(S)`}  ${checks - failures}/${checks}`)
 try {
   rmSync(home, { recursive: true, force: true })

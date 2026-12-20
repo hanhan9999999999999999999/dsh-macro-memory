@@ -1,3 +1,14 @@
+## 发版后维护（2026-12-20，未发版）· P677 宏层派生文本的 Unicode 截断（内部台账）
+
+- 起点与边界：tracked clean HEAD 617b980253068e105feba33d9b941cfa0bd86913，version 0.78.0。改前备份 D:\备份\20261220-104905-p677-macro-sidecar-unicode\originals-head.zip，25,259,953 B，ZIP magic 504b0304，SHA-256 112e8267430aeedf4e97eab1c4382c23e72a4ddc2913db5c671c5f0d0baba3f5，.analysis/p677-backup-path.txt 记路径与还原。只动 lib/macro/slots.js、anchors.js、neighbor.js 及对应三支正式探针，未改 vendor、主记忆表或运行进程。
+- 隔离确证：.analysis/p677-repro.mjs 把 DSH_HOME 指到自建临时目录，动态导入真实 Meow、slots、anchors；真实 saveSlots/readSlots 对长结论与长原因均产生替换字符；真实 saveAnchor 后读回的 quote/ref 尾含替换字符，原入参仍完整。邻域使用自建临时工作区及真实 recordNeighborFix/readNeighborFixes，对长备注旧实现写 JSON 为孤立高代理转义。自建临时目录清理后确认不存在；没有用正式库试错。
+- 根因与最小实现：JS String#slice 按 UTF-16 码元切，emoji 代理对可被劈开。宏层已有 clip.js 的 cutHead 按 Unicode 码点计数，完整 emoji 占一个字符。slots.js 的 conclusionOf 在两支均改用 cutHead(..., MAX_CONCLUSION=120)，不添加省略号；anchors.js 的 oneLine 用 cutHead(s,max)，只有截掉内容才加 …，QUOTE_MAX 与 REF_MAX 保持200，anchorSavedNote 对已规范化 oneLine 后拼装，使回执与 saveAnchor 落盘同值；neighbor.js 写 note 用 cutHead(o.note.trim(),240)，读回用 cutHead(v.note,240)，不增省略号。ASCII、短文本、空值、原有业务规则及 API 不变。
+- 红绿证据：tools/probe-slots.mjs 原40条，新增 P677a–e（长结论、长原因、ASCII正对照、经真实 memory_remember 写旁表、回执与读回一致）。旧实现 .analysis/p677-slots-red.log exit1，41过/4败，仅c正对照过。首次新实现日志曾因测试把合法代理对误判为孤立代理而失败，修正为只认未配对代理的断言后，两次 .analysis/p677-slots-green2.log、p677-slots-green3.log 均 exit0 ALL PASS 45/45（5543/3781ms），基线取3781。
+- tools/probe-anchors.mjs 原24条，新增 P677a–d（原文长锚点、引用长锚点、回执与无损存储一致、ASCII正对照）；旧实现 .analysis/p677-anchors-red.log exit1，25过/3败，ASCII通过。修后 .analysis/p677-anchors-green2.log、p677-anchors-green3.log 均 exit0 ALL PASS 28/28（3174/3075ms），基线取3075。
+- tools/probe-neighbor.mjs 原169条，新增 P677a–c（写入/磁盘/读回一处 emoji 边界、原始 JSON 无孤立代理转义与替换字符、ASCII 240正对照）；旧实现 .analysis/p677-neighbor-red.log exit1，170过/2败，ASCII通过。修后 .analysis/p677-neighbor-green1.log、p677-neighbor-green2.log 均 exit0 ALL PASS 172/172（2647/2680ms），基线取2680。
+- 相邻独立退出0：.analysis/p677-probe-assurance.log 31/31、p677-probe-clip.log 16/16、p677-probe-date-anchor.log 20/20。只局部与根验，未全量。
+- 工程账：只更新三支探针 counts 40→45、24→28、169→172 和相应 ms；budgetMs仍30秒，233项合计 counts 10346、ms 1230112，根 verify 自身 counts2039，对外含根自证+1为10347。分别运行 check-all --only 三支均通过且条数与基线一致；重复写多个 --only 时仅最后一个生效，因此逐支登记并验收。vendor 文件未变，VENDOR.json 保持。文档及探针描述同步，骨架重生，根验见交付回执。还原：按改前备份取回三个宏模块与三支探针，再撤回基线、描述、文档并重生骨架；或从起点提交恢复本次跟踪文件，保留他人未提交改动。未 push、未发版、未同步实装、未重启 DSH、未写正式库。
+
 ## 发版后维护（2026-12-20，未发版）· P676 星图字素簇截断边界（内部台账）
 
 - 起点与边界：clean HEAD d182eda0b6f499371593ba5207492019e0b0d391，version 0.78.0；改前备份 D:\备份\20261220-103632-p676-grapheme-boundaries\originals-head.zip，25,256,618 B，ZIP magic 504b0304，.analysis/p676-backup-path.txt 记路径与 HEAD。只动 vendor/dsh-memory-nebula/lib/host/text.js 及正式探针、工具登记、基线、清单与文档，其它 vendor、持久库、实装目录和运行中的进程未动。

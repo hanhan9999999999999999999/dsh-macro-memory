@@ -1632,6 +1632,25 @@ const recall = [
     eSkip || e.log.slice(-260))
 }
 
+// ── P677 修过账备注存盘时按完整码点截断，不能把 emoji 劈成孤立代理 ────────────
+{
+  const STORE = await import(pathToFileURL(join(root, 'lib', 'macro', 'store.js')).href)
+  const emoji = String.fromCodePoint(0x1f600)
+  const wsUni = join(tmpHome, 'ws-p677-unicode')
+  const wsAscii = join(tmpHome, 'ws-p677-ascii')
+  const note = `${'甲'.repeat(239)}${emoji}备注尾`
+  const want = `${'甲'.repeat(239)}${emoji}`
+  const saved = NB.recordNeighborFix(wsUni, { a: '0mp677aa', b: '0mp677bb', round: 2, cleared: 1, note, now: new Date('2026-12-20T02:50:00Z') })
+  const row = NB.readNeighborFixes(wsUni, 8)[0]
+  const rawDisk = readFileSync(STORE.neighborFixesPath(wsUni), 'utf8')
+  const bad = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/
+  ok('P677a 备注在 emoji 前按完整码点收尾，写入、磁盘与读回一致', saved && row?.note === want && JSON.parse(rawDisk).fixes[row.a + '|' + row.b]?.note === want && !bad.test(row?.note ?? ''), JSON.stringify({ tail: row?.note?.slice(-4), units: row?.note?.length }))
+  ok('P677b 原始 JSON 不夹带半个代理的转义，读回无替换字符', rawDisk.includes(emoji) && !rawDisk.toLowerCase().includes('\\ud83d') && !row?.note?.includes('\uFFFD'), rawDisk.slice(rawDisk.indexOf('"note"'), rawDisk.indexOf('"note"') + 68))
+  const asciiSaved = NB.recordNeighborFix(wsAscii, { a: '0mp677cc', b: '0mp677dd', note: 'b'.repeat(260), now: new Date('2026-12-20T02:50:00Z') })
+  const asciiRow = NB.readNeighborFixes(wsAscii, 8)[0]
+  ok('P677c ASCII 超限备注照旧保留前 240 字符，不增省略号', asciiSaved && asciiRow?.note === 'b'.repeat(240))
+}
+
 // 那个句柄在 Windows 上会占住临时工作区，不关就删不掉（EPERM）。收尾前统一关掉。
 const MeowMod = await import(pathToFileURL(join(root, 'vendor/meow-memory/lib/index.js')).href)
 MeowMod.closeAllDbs()

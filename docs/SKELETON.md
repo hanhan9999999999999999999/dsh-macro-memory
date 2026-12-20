@@ -23,7 +23,7 @@
 | `lib` | 2 | 313.4 KB |
 | `lib/core` | 18 | 212.3 KB |
 | `lib/dense` | 1 | 5.6 KB |
-| `lib/macro` | 67 | 1425.6 KB |
+| `lib/macro` | 67 | 1425.8 KB |
 | `lib/mcp` | 2 | 13.7 KB |
 | `lib/rerank` | 4 | 49.7 KB |
 | `lib/ui` | 2 | 32.3 KB |
@@ -57,7 +57,7 @@
 | `lib/dense/provision.js` | 5.6 | `DENSE_REPO:24` `DENSE_FILES:31` `denseModelReady:40` `pickDenseDir:58` `provisionDense:95` |
 | `lib/index.js` | 53.1 | `name:47` `version:48` `inject:49` `parseCjkWeight:52` `MACRO_DEFAULTS:61` `isVolatileRef:317` `readConfigRoot:325` `Config:348` `resolveConfig:440` `surfaceConfig:467` `apply:484` |
 | `lib/macro/ambient.js` | 21.7 | `AMBIENT_NAME:31` `AMBIENT_ORDER:33` `AMBIENT_MAX_CHARS:35` `AMBIENT_MAX_CHARS_HARD:42` `AMBIENT_TTL_MS:44` `AMBIENT_RULE_MAX:46` `AMBIENT_RULE_CHARS:48` `AMBIENT_PROJECT_MAX:50` `AMBIENT_TODO_MAX:52` `AMBIENT_TODO_CHARS:53` `AMBIENT_TODO_FRESH_DAYS:55` `AMBIENT_TAIL_MARK:57` `AMBIENT_WIDE_CHARS:65` `ambientAllowed:77` `ambientEnabledOf:118` `ambientCharsOf:123` `cutByCodePoint:143` `buildAmbient:225` `createAmbient:372` |
-| `lib/macro/anchors.js` | 6.1 | `QUOTE_MAX:31` `REF_MAX:33` `contentHashOf:35` `saveAnchor:65` `readAnchor:98` `anchorSavedNote:145` `anchorNote:154` |
+| `lib/macro/anchors.js` | 6.2 | `QUOTE_MAX:32` `REF_MAX:34` `contentHashOf:36` `saveAnchor:67` `readAnchor:100` `anchorSavedNote:147` `anchorNote:156` |
 | `lib/macro/argnotes.js` | 2.2 | `asOfNote:10` `privacyNote:21` `ownerNote:29` `argNotes:40` |
 | `lib/macro/assurance.js` | 9.3 | `EVIDENCE_LEVELS:14` `EVIDENCE_REF_MAX:15` `normalizeEvidenceLevel:45` `seedEvidenceLevel:52` `evidenceLabel:56` `readEvidence:85` `saveEvidence:115` `evidenceSavedNote:177` `evidenceNote:189` |
 | `lib/macro/brand.js` | 4.0 | `BRAND_MAP:13` `brandText:33` `nameHints:44` `ORIGINAL_MARK:50` `withNameHints:61` `brandDeep:73` |
@@ -100,7 +100,7 @@
 | `lib/macro/secret.js` | 6.4 | `secretKindLabel:54` `recordSecretHits:70` `secretNote:95` `importSecretNote:123` |
 | `lib/macro/shared.js` | 8.3 | `LEVELS:10` `PROJECT_SUBCATEGORIES:15` `TEXT_OUT:21` `hiddenHit:30` `shapeOf:52` `shapeArgError:60` `boolArg:74` `safeJson:86` `pick:95` `countParam:117` `neighborSection:150` `neighborGapNote:164` |
 | `lib/macro/shortid.js` | 5.2 | `SHORT_ID_MIN:28` `shortIdsOf:39` `shortenId:85` |
-| `lib/macro/slots.js` | 12.7 | `clausesOf:64` `timeOnlyOf:72` `timeInOf:80` `conclusionOf:86` `slotsOf:103` `SLOT_LABELS:157` `slotsLineOf:165` `saveSlots:192` `deleteSlots:221` `readSlots:237` `slotsNote:282` |
+| `lib/macro/slots.js` | 12.7 | `clausesOf:65` `timeOnlyOf:73` `timeInOf:81` `conclusionOf:87` `slotsOf:104` `SLOT_LABELS:158` `slotsLineOf:166` `saveSlots:193` `deleteSlots:222` `readSlots:238` `slotsNote:283` |
 | `lib/macro/snapshot.js` | 57.0 | `liveStoragePath:45` `sqliteAvailable:84` `sqliteReason:89` `SNAPSHOT_KEEP:102` `SNAPSHOT_GAP_MS:104` `stampOf:111` `snapshotDir:127` `listSnapshots:163` `pruneSnapshots:190` `dataMtimeOf:211` `takeSnapshot:245` `VERSION_KEEP:336` `versionDir:339` `listVersionArchives:388` `pluginVersion:434` `archiveVersion:449` `humanBytes:525` `restoreHint:541` `SNAPSHOT_LEVELS:577` `openReadOnly:580` `withReadOnly:623` `readShape:641` `shapeDiff:679` `pickSnapshot:698` `compareWithLive:741` `pickByStamp:864` `restorePlan:893` `restoreMissingNote:990` `levelTally:999` `compareLines:1018` `snapshotScope:1075` `humanStamp:1084` `readSnapshotPanel:1104` `createSnapshotGuard:1221` |
 | `lib/macro/spend.js` | 16.4 | `WASTE_MIN_HITS:35` `readSpend:111` `readSpendPanel:190` |
 | `lib/macro/store.js` | 14.8 | `macroHome:31` `normalizePathText:49` `dirKeyOf:76` `legacyDirKeyOf:81` `adoptLegacyDir:86` `adoptLegacyFile:99` `ledgerPath:119` `pendingPath:124` `neighborSeenPath:138` `neighborSuspectPath:162` `neighborFixesPath:177` `NEIGHBOR_SEEN_MAX_IDS:190` `pruneNeighborSeen:207` `readJsonlDetail:271` `readJsonl:306` `appendJsonlDetail:315` `appendJsonl:321` |
@@ -210,14 +210,14 @@
 | `docs/ARCHITECTURE.md` | 26.4 |
 | `docs/BENCH-ZH.md` | 19.8 |
 | `docs/BLUEPRINT.md` | 14.3 |
-| `docs/CHANGELOG.md` | 1365.4 |
+| `docs/CHANGELOG.md` | 1366.8 |
 | `docs/CLAIMS-MATRIX.md` | 8.1 |
 | `docs/CONTRIBUTING.md` | 7.1 |
 | `docs/DECISIONS.md` | 19.7 |
 | `docs/DEVELOPMENT.md` | 14.0 |
-| `docs/EVAL-CLAIMS.md` | 468.4 |
+| `docs/EVAL-CLAIMS.md` | 469.1 |
 | `docs/GLOSSARY.md` | 16.3 |
-| `docs/INTERNAL.md` | 3025.3 |
+| `docs/INTERNAL.md` | 3029.1 |
 | `docs/INTRO.md` | 9.7 |
 | `docs/LIFECYCLE.md` | 2.3 |
 | `docs/MAC.md` | 12.2 |
