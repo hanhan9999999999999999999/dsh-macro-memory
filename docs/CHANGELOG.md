@@ -1,3 +1,15 @@
+## 发版后维护（2026-12-20，未发版）· P696 待补过期提示按当前视角收账
+
+- 起点 HEAD 45b99578d4074bb54b2d9103786be85fb14fc278，版本仍 0.78.0。改前备份 D:/备份/20261220-131230-p696-pending-expired-scope/originals-head.zip（25,352,868 B，git archive HEAD），SHA-256 08966b9d090501a627301c90d2f11961b3a0f65afd7d5e62b867e3d643f4d2a9；.analysis/p696-backup-path.txt 记路径、起点、校验值与还原办法。只改宏观待补面板的统计范围及其回归，未写正式库、未动 DSH 进程。
+
+- 缺陷：pendingReport 的过期计数直接遍历全局 pending.entries，没按工作区归属与隐藏集过滤。当前项目只列一条可见的待补欠账时，只要另有别的工作区或隐藏端点的过期条目，面板就会写“另有 1 条已超过 7 天有效期”；混合夹具里的可见过期仅一条，却被报成三条。只是面板范围串账，readPending 原本就不返回过期项，自动补连、TTL、队列清理或数据库均未受影响。
+
+- 最小修法：过期计数复用活动列表同一套 valid、belongsToWorkspace 与 hiddenHit 判定，仅计当前工作区当前视角可见的过期行；历史无工作区标记的条目继续按原兼容口径归属。未改 TTL、补连流程、写入、锁或底层队列。
+
+- 证据与验收：tools/probe-link-pending.mjs 在 P506 后新增 P696a–d。别区过期、隐藏过期两项应不计入；纯本区可见过期作为正对照仍报一条；三者混合只报本区可见的一条。旧生产 .analysis/p696-red.log exit1，31 过 3 败、正对照通过；修后 .analysis/p696-green1.log 24050ms、p696-green2.log 23879ms 均 exit0、34/34。相邻 probe-link-visibility 22/22、probe-inject-hidden 15/15、probe-relink-pass 21/21 均 exit0。只做局部及根验，未全量。
+
+- 工程账：基线 link-pending counts30→34、ms21752→23879、budgetMs88000 不变；236 项合计 counts10449→10453、ms1229856→1231983，根 verify 自身 2039 条已计表内，公开另加根自证 1 条为 10454。未发版、未 push。
+
 ## 发版后维护（2026-12-20，未发版）· P695 来源归属核对整理会话
 
 - 起点 HEAD ce6b83257f7c22bf50bc1a504f9f8b427116209f，版本仍 0.78.0。改前备份 D:/备份/20261220-130417-p695-provenance-session/originals-head.zip（25,348,651 B，git archive HEAD），SHA-256 f3fe9e10c59da30bfcb5ed0d6b0450f1465ddd9338c891503dd737a9ae030f87；.analysis/p695-backup-path.txt 记路径、起点、校验值与还原办法。仅改宏观来源推断及其回归，未写正式库或动 DSH 进程。

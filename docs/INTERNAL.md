@@ -1,3 +1,17 @@
+## 发版后维护（2026-12-20，未发版）· P696 待补过期提示按当前视角收账（内部台账）
+
+- 起点 HEAD 45b99578d4074bb54b2d9103786be85fb14fc278，版本仍 0.78.0。改前备份 D:/备份/20261220-131230-p696-pending-expired-scope/originals-head.zip，25,352,868 B，SHA-256 08966b9d090501a627301c90d2f11961b3a0f65afd7d5e62b867e3d643f4d2a9；由 git archive HEAD 生成，仅作源码还原，不包含正式库、进程或 .analysis。
+
+- 根因链：lib/macro/links.js pendingReport 先取 readPending(now) 的未过期有效行作为活动队列，再单独从 detail.entries 计算 expired。活动行按 belongsToWorkspace(e, workspace) 和 hiddenHit 过滤，然而 expired 只看 valid、ts>0 与 now-ts>PENDING_TTL_MS，漏掉前两项。工作区未提供时沿用全局兼容口径；提供 ws 时，别的 ws 的过期行及本区隐藏端点的过期行也被计入末尾“另有 N 条”。
+
+- 隔离与正式红测：mkdtemp 下真实引擎、队列文件及现有探针环境即可复现，不需要改库。P696a 写入本区活动行与 ws2 过期行，旧报告含“另有 1 条”且并未列外区 ID；P696b 写入本区隐藏端点过期行，旧报告仍计入；P696c 只有本区可见过期行为正对照，旧实现正确报 1；P696d 同时放本区可见、外区、隐藏三条过期行，旧实现报 3。旧日志三败一过，失败信息为“另有 1 条”或“另有 3 条”。
+
+- 修法：lib/macro/links.js 的 expired 过滤链在 valid 后补 belongsToWorkspace(e, workspace) 与 hidden 判定，与活动列表/隐藏边界同口径；PENDING_TTL_MS、过期与 done 清理、flushPending 补连逻辑、锁、序列化、其它面板未改。源码注释标 [local-patch 2026-12-20 P696]。这是显示统计范围修复，不迁移或清理任何历史队列。
+
+- 局部验收：node --check lib/macro/links.js 与 tools/probe-link-pending.mjs 通过。修后两次完整局部运行分别 24050ms、23879ms，exit0、ALL PASS、34 条 PASS，无 FAILURES。相邻 links 可见性22条、注入隐藏15条、重新补连21条全部通过。未跑全量。
+
+- 工程账与边界：tools/baselines.json 仅 link-pending 支 counts30→34、ms21752→23879，budgetMs88000 保留；236 项合计 counts10453、ms1231983，根 verify 自证2039已计表内，公开10454。tools/check-all.mjs 的该支说明尾补 P696；README、英文 README、docs README/GLOSSARY/ONBOARDING、EVAL-CLAIMS 健康行同步。只做局部及根验，根验读数以实际日志为准；未 push、未发版、未同步实装、未重启、未碰正式库。
+
 ## 发版后维护（2026-12-20，未发版）· P695 来源归属核对整理会话（内部台账）
 
 - 起点 HEAD ce6b83257f7c22bf50bc1a504f9f8b427116209f，版本仍 0.78.0。改前备份 D:/备份/20261220-130417-p695-provenance-session/originals-head.zip，25,348,651 B，SHA-256 f3fe9e10c59da30bfcb5ed0d6b0450f1465ddd9338c891503dd737a9ae030f87；.analysis/p695-backup-path.txt。备份由 git archive HEAD 生成，只作源码还原，不包含正式库、进程或 .analysis。

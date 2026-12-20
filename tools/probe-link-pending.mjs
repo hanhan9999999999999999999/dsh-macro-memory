@@ -279,6 +279,47 @@ ok(
   JSON.stringify({ res506, blocked506, leftTmp506 }),
 )
 
+// P696：过期提示只能统计当前工作区里这个视角看得见的过期欠账，不能把别区或隐藏条目算成「另有」。
+const now696 = Date.now()
+const old696 = now696 - links.PENDING_TTL_MS - 1000
+const active696 = { a: 'p696-active-a', b: 'p696-active-b', note: '', ts: now696, reason: links.PENDING_REASONS.notBuilt, ws }
+const expiredRow = (a, b, ownerWs) => ({ a, b, note: '', ts: old696, reason: links.PENDING_REASONS.notBuilt, ws: ownerWs })
+const write696 = (rows) => writeFileSync(links.pendingPath(), `${rows.map((e) => JSON.stringify(e)).join('\n')}\n`, 'utf8')
+write696([active696, expiredRow('p696-foreign-a', 'p696-foreign-b', ws2)])
+const panel696a = links.pendingReport(20, null, ws)
+ok(
+  panel696a.includes('p696-active-a') && !panel696a.includes('p696-foreign-a') && !panel696a.includes('已超过 7 天有效期'),
+  'P696a 别的工作区的过期欠账不计入本区面板的过期提示',
+  panel696a.replace(/\n/g, ' | ').slice(0, 400),
+)
+const hidden696 = new Set(['p696-hidden-a'])
+write696([active696, expiredRow('p696-hidden-a', 'p696-hidden-b', ws)])
+const panel696b = links.pendingReport(20, hidden696, ws)
+ok(
+  panel696b.includes('p696-active-a') && !panel696b.includes('p696-hidden-a') && !panel696b.includes('已超过 7 天有效期'),
+  'P696b 当前视角隐藏的过期端点不进入面板过期提示',
+  panel696b.replace(/\n/g, ' | ').slice(0, 400),
+)
+write696([active696, expiredRow('p696-own-a', 'p696-own-b', ws)])
+const panel696c = links.pendingReport(20, hidden696, ws)
+ok(
+  panel696c.includes('另有 1 条已超过 7 天有效期'),
+  'P696c 正对照：本区可见的过期欠账仍准确报出 1 条',
+  panel696c.replace(/\n/g, ' | ').slice(0, 400),
+)
+write696([
+  active696,
+  expiredRow('p696-own-a', 'p696-own-b', ws),
+  expiredRow('p696-foreign-a', 'p696-foreign-b', ws2),
+  expiredRow('p696-hidden-a', 'p696-hidden-b', ws),
+])
+const panel696d = links.pendingReport(20, hidden696, ws)
+ok(
+  panel696d.includes('另有 1 条已超过 7 天有效期') && !panel696d.includes('另有 3 条已超过 7 天有效期'),
+  'P696d 混合过期账只报本区可见的 1 条，不计别区与隐藏条目',
+  panel696d.replace(/\n/g, ' | ').slice(0, 400),
+)
+
 eng2.close()
 eng.close()
 try { rmSync(home, { recursive: true, force: true }) } catch {}
