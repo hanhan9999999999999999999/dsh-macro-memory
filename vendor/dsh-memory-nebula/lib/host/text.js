@@ -301,13 +301,15 @@ export function rngFrom(seed) {
   }
 }
 
+const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
 /**
- * 干净地截断，不劈开「一个字」。
+ * 干净地截断，不劈开一个字素簇。
  *
- * JS 的字符串里，一个 emoji 常常占两个 code unit；直接 slice 会把代理对切成两半，
+ * JS 的字符串里，一个 emoji 常常占多个 code unit；直接 slice 会把代理对切成两半，
  * 那半个字符写进 UTF-8 就变成 U+FFFD（界面上一个方块问号），导出报告里也一样。
- * 这里退一步：切点落代理对中间就少切一个；落在 ZWJ / 变体选择符 / 肤色修饰符后面
- * 就继续往回退，别让「👨‍👩‍👧」「👋🏽」变成半截。
+ * 按 Unicode 字素簇边界截断：肤色、变体选择符、ZWJ 连字、国旗和组合附加符都保持完整，
+ * 只有整个簇都放得下才保留。数据本身带的孤立代理项仍会清掉。
  *
  * @param {unknown} text
  * @param {number} max 保留多少个 code unit（与 String#length 同口径）
@@ -317,27 +319,11 @@ export function rngFrom(seed) {
   const limit = Math.max(0, Math.floor(Number(max) || 0))
   let out = s
   if (s.length > limit) {
-    let end = limit
-    if (end > 0) {
-      const last = s.charCodeAt(end - 1)
-      if (last >= 0xd800 && last <= 0xdbff) end -= 1
-      // ZWJ（连字）、变体选择符 16、肤色修饰符：都是贴在别的字符上的零件。
-      // 既不留在结尾变孤儿，也不把它挂着的本体留成半截。
-      const isPart = (cp) => cp === 0x200d || cp === 0xfe0f || (cp >= 0x1f3fb && cp <= 0x1f3ff)
-      const cpBefore = (i) => {
-        if (i <= 0) return -1
-        const low = s.charCodeAt(i - 1)
-        if (low >= 0xdc00 && low <= 0xdfff && i >= 2) return s.codePointAt(i - 2)
-        return low
-      }
-      const cpAt = (i) => (i < s.length ? s.codePointAt(i) : -1)
-      for (;;) {
-        if (end <= 0) break
-        if (!isPart(cpBefore(end)) && !isPart(cpAt(end))) break
-        end -= 1
-        const back = s.charCodeAt(end - 1)
-        if (back >= 0xd800 && back <= 0xdbff) end -= 1
-      }
+    let end = 0
+    for (const part of graphemeSegmenter.segment(s)) {
+      const next = part.index + part.segment.length
+      if (next > limit) break
+      end = next
     }
     out = s.slice(0, end)
   }

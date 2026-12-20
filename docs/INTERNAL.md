@@ -1,3 +1,13 @@
+## 发版后维护（2026-12-20，未发版）· P676 星图字素簇截断边界（内部台账）
+
+- 起点与边界：clean HEAD d182eda0b6f499371593ba5207492019e0b0d391，version 0.78.0；改前备份 D:\备份\20261220-103632-p676-grapheme-boundaries\originals-head.zip，25,256,618 B，ZIP magic 504b0304，.analysis/p676-backup-path.txt 记路径与 HEAD。只动 vendor/dsh-memory-nebula/lib/host/text.js 及正式探针、工具登记、基线、清单与文档，其它 vendor、持久库、实装目录和运行中的进程未动。
+- 根因与隔离：旧 cut 的 isPart 仅认 ZWJ、VS16、肤色；回溯时同时看切点前后的码元，因此切点前的修饰符会让已经完整的 emoji 一起被退掉。它也没有把国旗区域指示符对或任意组合附加符视为同一字素。旧实现直接以正式探针在真实模块上复现，未写数据库或操作正式目录。
+- 最小实现：text.js 复用运行时内建 Intl.Segmenter 的字素边界，graphemeSegmenter 在模块加载时创建；cut 遍历字素，以 part.index + part.segment.length 为末端，只有整枚字素放得下才推进 end，否则停止；保留原默认长度、整数上限归一、trim、末尾孤立代理清理。clip 仍折叠空白，超长时在原宽度留给省略号；未新增外部依赖或改变包运行时要求。运行时能识别的扩展字素（含其注释列出的肤色、变体选择符、ZWJ 连字、国旗和组合附加符）只有整簇放得下才保留；孤立代理仍在输出前清理。未改 ID、哈希、存储、权限或其它调用者。
+- 正式证据：tools/probe-nebula-text.mjs 为六项纯函数判据，a 普通代理对整枚边界/放不下正对照，b 肤色，c VS16，d 两枚完整国旗与半枚国旗，e base+组合重音，f clip 的省略号与宽度。旧实现 .analysis/p676-red.log exit1，P676a PASS、b–f FAIL；修正测试夹具中每枚区域指示符实为两个 UTF-16 码元的长度预期后，新实现两次独立运行 .analysis/p676-green1.log、p676-green2.log 均 6/6 exit0，末次耗时 88 ms，基线取该值。最终探针复制到自建隔离 worktree 的旧实现运行 .analysis/p676-red-final.log exit1，一过五败，worktree 已移除。
+- 相邻局部探针 exit0：.analysis/p676-probe-blueprint.log（77 项）、p676-probe-nebula.log（178/178）、p676-probe-host.log（ALL PASS）。未全量。
+- 工程账：tools/check-all.mjs 在星图组和 STEPS 登记新的纯函数探针；定向 --only=probe-nebula-text 通过 1/1，六条与基线一致。tools/baselines.json 只新增该项 counts 6、ms 88、budgetMs 30000；233 支合计 counts 10334、ms 1229254，根 verify.mjs 自身 2039，含根自证公开 10335。vendor/VENDOR.json 仅 nebula 变动：67 文件 1,578,805 B，sha256 d078fad7717dc1d633d01759155f2c328e5904aaa1a1f8343d2397d96785f2a9。文档同步本次公开计数及变更记录，生成骨架与根验记录见交付回执。还原：用备份或 git restore --source=HEAD -- <被改文件> 撤回生产并回退新增探针、登记、基线、清单与文档，重生骨架；不拿整包覆盖其他文件。未 push、未发版、未同步实装、未重启 DSH、未写正式库。
+- 工具事故：误把 --help 当成 runner 帮助参数，实际启动全量；已取消自己启动的后台任务并核对无残留，未擅动 DSH 进程。后续只用已确认的定向参数。
+
 ## 发版后维护（2026-12-20，未发版）· P675 蓝图文本截断的 Unicode 边界（内部台账）
 
 - 起点与边界：clean HEAD 118708142ef56e7faa8350a43ec68e6ff8e5a76e，version 0.78.0；改前备份 D:\备份\20261220-090033-p675-blueprint-unicode\originals-head.zip，25,252,697 B，ZIP magic 504b0304，.analysis/p675-backup-path.txt 记路径与 HEAD。只动 vendor/dsh-memory-nebula/lib/host/blueprint.js 与正式探针，其它 vendor、schema、正式库和运行中的进程未动。
