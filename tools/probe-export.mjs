@@ -888,6 +888,42 @@ check(
   JSON.stringify(['4', '62', '35'].map((prefix) => P.cardIinOk(p725Card(`${prefix}000`)))),
 )
 
+// ---------- P731 事务回滚后，错误回执不保留已回滚的写入计数 ----------
+const wsP731 = join(home, 'ws-p731')
+mkdirSync(wsP731, { recursive: true })
+const p731Store = Meow.getDb(wsP731, '.dsh-meow')
+const p731Db = P.portableDbPath({ workspace: wsP731, dir: '.dsh-meow' })
+const p731Row = (id, content) => JSON.stringify({ id, level: 'fact', content, importance: 2, status: 'active', keywords: ['p731', '导入', '回滚', '计数', '事务', '探针', '证据', '实际'], created_at: 1796000000000 })
+const p731Import = (text, overwrite = false) => P.importJsonl({ workspace: wsP731, text, overwrite, dryRun: false, apply: P.importStamp({ text, dbPath: p731Db }) })
+const p731Rows = () => p731Store.db.prepare('SELECT id, content FROM fact ORDER BY id').all().map((r) => ({ id: String(r.id), content: String(r.content) }))
+p731Store.db.exec("CREATE TRIGGER p731_block BEFORE INSERT ON fact WHEN NEW.content = 'P731 poison' BEGIN SELECT RAISE(ABORT, 'P731 injected insert failure'); END;")
+const p731FreshText = `${p731Row('p731fresh-0001', 'P731 first row fits')}\n${p731Row('p731fresh-0002', 'P731 poison')}\n`
+const p731Fresh = p731Import(p731FreshText)
+const p731FreshRows = p731Rows()
+check(
+  'P731a 第二条插入失败并回滚：状态为 error，已写入计数归零，库里两条都不在',
+  p731Fresh.status === 'error' && p731Fresh.why.includes('P731 injected insert failure') && p731Fresh.inserted === 0 && p731Fresh.replaced === 0 && p731FreshRows.length === 0,
+  JSON.stringify({ status: p731Fresh.status, inserted: p731Fresh.inserted, replaced: p731Fresh.replaced, why: p731Fresh.why, rows: p731FreshRows }),
+)
+const p731Old = 'P731 old content before failed overwrite'
+const p731Seed = p731Import(p731Row('p731old-0001', p731Old) + '\n')
+const p731OverwriteText = `${p731Row('p731old-0001', 'P731 replacement rolled back')}\n${p731Row('p731bad-0002', 'P731 poison')}\n`
+const p731Overwrite = p731Import(p731OverwriteText, true)
+const p731AfterFail = p731Rows()
+check(
+  'P731b 覆盖中途失败：删旧与写新一起回滚，已替换与已写入都不计数，旧正文仍在',
+  p731Seed.status === 'imported' && p731Seed.inserted === 1 && p731Overwrite.status === 'error' && p731Overwrite.inserted === 0 && p731Overwrite.replaced === 0 && p731AfterFail.length === 1 && p731AfterFail[0].id === 'p731old-0001' && p731AfterFail[0].content === p731Old,
+  JSON.stringify({ seed: [p731Seed.status, p731Seed.inserted], status: p731Overwrite.status, inserted: p731Overwrite.inserted, replaced: p731Overwrite.replaced, why: p731Overwrite.why, rows: p731AfterFail }),
+)
+p731Store.db.exec('DROP TRIGGER p731_block')
+const p731Recovered = p731Import(p731OverwriteText, true)
+const p731AfterOk = p731Rows()
+check(
+  'P731c 故障解除后覆盖正控：仍正确报告已写入 2、已替换 1，新旧两行实际落库',
+  p731Recovered.status === 'imported' && p731Recovered.inserted === 2 && p731Recovered.replaced === 1 && p731Recovered.skipped === 0 && p731AfterOk.length === 2 && p731AfterOk.some((r) => r.id === 'p731old-0001' && r.content === 'P731 replacement rolled back') && p731AfterOk.some((r) => r.id === 'p731bad-0002' && r.content === 'P731 poison'),
+  JSON.stringify({ status: p731Recovered.status, inserted: p731Recovered.inserted, replaced: p731Recovered.replaced, skipped: p731Recovered.skipped, rows: p731AfterOk }),
+)
+
 console.log(failures === 0 ? 'PASS 导出/导入无损 + 敏感扫描全过' : `FAIL ${failures}/${checks} 条不成立`)
 try { Meow.closeAllDbs?.() } catch {}
 try { rmSync(home, { recursive: true, force: true }) } catch {}
