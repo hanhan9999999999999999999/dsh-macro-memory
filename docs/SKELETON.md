@@ -25,7 +25,7 @@
 | `lib/dense` | 1 | 5.6 KB |
 | `lib/macro` | 67 | 1425.9 KB |
 | `lib/mcp` | 2 | 13.7 KB |
-| `lib/rerank` | 4 | 49.7 KB |
+| `lib/rerank` | 4 | 50.4 KB |
 | `lib/ui` | 2 | 32.3 KB |
 | `vendor/cosmokit` | 1 | 16.8 KB |
 | `vendor/dsh-memory-nebula` | 48 | 1337.0 KB |
@@ -116,8 +116,8 @@
 | `lib/mcp/server.js` | 8.2 | `serveStdio:43` |
 | `lib/mcp/stdio.js` | 5.5 | `versionOf:27` `workspaceOf:37` `startMcp:62` `main:119` |
 | `lib/rerank/download.js` | 3.5 | `FILES:19` `CJK_REPO:28` `CJK_FILES:29` `downloadModel:62` |
-| `lib/rerank/provider.js` | 29.5 | `defaultModelDir:29` `sharedModelRoot:46` `modelCandidates:58` `resolveModelDir:70` `defaultCjkModelDir:81` `cjkModelCandidates:90` `resolveCjkModelDir:100` `textModeOf:113` `pairText:121` `skipReasonOf:162` `pickRerankLang:180` `createRerank:186` `RERANK_DEPTH_FACTOR:554` `capRerankHits:555` |
-| `lib/rerank/runtime.js` | 9.8 | `MODEL_FILES:18` `SP_MODEL_FILES:27` `tokenizerKindOf:34` `modelFilePathOf:45` `modelFilesOf:58` `modelReady:61` `openRuntime:117` |
+| `lib/rerank/provider.js` | 29.8 | `defaultModelDir:29` `sharedModelRoot:46` `modelCandidates:58` `resolveModelDir:70` `defaultCjkModelDir:81` `cjkModelCandidates:90` `resolveCjkModelDir:100` `textModeOf:113` `pairText:121` `skipReasonOf:162` `pickRerankLang:180` `createRerank:186` `RERANK_DEPTH_FACTOR:559` `capRerankHits:560` |
+| `lib/rerank/runtime.js` | 10.3 | `MODEL_FILES:18` `SP_MODEL_FILES:27` `tokenizerKindOf:34` `modelFilePathOf:45` `modelFilesOf:58` `modelReady:61` `loadRuntimeBinding:85` `openRuntime:138` |
 | `lib/rerank/tokenizer.js` | 6.9 | `WordPieceTokenizer:109` |
 | `lib/ui/page.js` | 21.9 | `PAGE_HTML:11` |
 | `lib/ui/server.js` | 10.5 | `startUi:95` |
@@ -210,14 +210,14 @@
 | `docs/ARCHITECTURE.md` | 26.4 |
 | `docs/BENCH-ZH.md` | 19.8 |
 | `docs/BLUEPRINT.md` | 14.3 |
-| `docs/CHANGELOG.md` | 1368.6 |
+| `docs/CHANGELOG.md` | 1370.3 |
 | `docs/CLAIMS-MATRIX.md` | 8.1 |
 | `docs/CONTRIBUTING.md` | 7.1 |
 | `docs/DECISIONS.md` | 19.7 |
 | `docs/DEVELOPMENT.md` | 14.0 |
-| `docs/EVAL-CLAIMS.md` | 469.8 |
+| `docs/EVAL-CLAIMS.md` | 470.4 |
 | `docs/GLOSSARY.md` | 16.3 |
-| `docs/INTERNAL.md` | 3032.9 |
+| `docs/INTERNAL.md` | 3037.0 |
 | `docs/INTRO.md` | 9.7 |
 | `docs/LIFECYCLE.md` | 2.3 |
 | `docs/MAC.md` | 12.2 |

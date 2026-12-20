@@ -595,6 +595,74 @@ check(
   JSON.stringify({ hasPreload: typeof offRr.preload, threw: preloadThrew, value: preloadValue }),
 )
 
+// P679（社区 PR #5）：模型没下完时预加载也要先加载本插件的 ORT 绑定，避免稠密的旧版本先占住原生库。
+// 假包只钉调用顺序和降级边界；真实机器上的 1.30.0/1.31.1 共存由隔离安装环境另行复核。
+{
+  const fixtureRoot = mkdtempSync(path.join(tmpdir(), 'macro-rerank-preload-ort-'))
+  const fakeOrt = (dir, tag) => {
+    const pkg = path.join(dir, 'node_modules', 'onnxruntime-node')
+    mkdirSync(pkg, { recursive: true })
+    writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({ name: 'onnxruntime-node', version: '0.0.0-probe', main: 'index.cjs' }))
+    const loaded = path.join(fixtureRoot, `${tag}-loaded.txt`)
+    const opened = path.join(fixtureRoot, `${tag}-opened.txt`)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(
+      path.join(pkg, 'index.cjs'),
+      'const fs = require("node:fs")\n' +
+        `fs.writeFileSync(${JSON.stringify(loaded)}, 'loaded')\n` +
+        `module.exports = { InferenceSession: { create: async () => { fs.writeFileSync(${JSON.stringify(opened)}, 'opened'); throw new Error('preload 不该打开模型') } } }\n`,
+    )
+    return { entry: path.join(dir, 'entry.mjs'), loaded, opened }
+  }
+  const readIfAny = (file) => {
+    try { return readFileSync(file, 'utf8') } catch { return '' }
+  }
+  const runPreload = async (fixture, enabled) => {
+    const rr = createRerank({
+      enabled,
+      modelDir: path.join(fixtureRoot, 'no-such-model'),
+      autoDownload: false,
+      requireFrom: fixture.entry,
+      log: () => {},
+      warn: () => {},
+    })
+    try {
+      const value = await rr.preload()
+      return { err: '', value, loaded: readIfAny(fixture.loaded), opened: readIfAny(fixture.opened) }
+    } catch (err) {
+      return { err: err?.message ?? String(err), value: 'unset', loaded: readIfAny(fixture.loaded), opened: readIfAny(fixture.opened) }
+    }
+  }
+  try {
+    const enabled = fakeOrt(path.join(fixtureRoot, 'enabled'), 'enabled')
+    const on = await runPreload(enabled, true)
+    check(
+      'R49a 模型缺失时 preload 先加载本插件解析到的 ORT 绑定、不打开会话，并安静返回 null',
+      on.err === '' && on.value === null && on.loaded === 'loaded' && on.opened === '',
+      JSON.stringify(on),
+    )
+
+    const disabled = fakeOrt(path.join(fixtureRoot, 'disabled'), 'disabled')
+    const off = await runPreload(disabled, false)
+    check(
+      'R49b 重排关闭时 preload 不加载 ORT：rerank:false 的安静不因提前点亮而改变',
+      off.err === '' && off.value === null && off.loaded === '' && off.opened === '',
+      JSON.stringify(off),
+    )
+
+    const missingDir = path.join(fixtureRoot, 'without-ort')
+    mkdirSync(missingDir, { recursive: true })
+    const missing = await runPreload({ entry: path.join(missingDir, 'entry.mjs'), loaded: path.join(fixtureRoot, 'absent-loaded.txt'), opened: path.join(fixtureRoot, 'absent-opened.txt') }, true)
+    check(
+      'R49c 缺 onnxruntime-node 时 preload 仍安静返回 null，不抛错（实际检索再解释降级原因）',
+      missing.err === '' && missing.value === null && missing.opened === '',
+      JSON.stringify(missing),
+    )
+  } finally {
+    rmSync(fixtureRoot, { recursive: true, force: true })
+  }
+}
+
 // [2026-12-05 · 0.41.0] 候选并集 `rerankExtraHits`：这个字段只改「谁进打分池」，不改任何打分口径。
 // 三条判据：不传时逐位不变；传一条池外条目、CE 给高分 → 它能进榜；CE 给低分 → 榜首不动。
 // 池是 40 条起步，所以语料要够长（60 条），否则被测条目本来就在第一遍榜内，测不到「补进来」。
