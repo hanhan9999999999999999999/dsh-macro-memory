@@ -1712,6 +1712,103 @@ const recall = [
     JSON.stringify({ clearedAfter730, edges: Object.keys(NB.readSuspectLedger(ws730).edges) }))
 }
 
+// ── P734 星图屏蔽成功但观察账未清时，单对与批量回执都要如实说明 ──────────────
+{
+  const STORE734 = await import(pathToFileURL(join(root, 'lib', 'macro', 'store.js')).href)
+  const LINK734 = await import(pathToFileURL(join(root, 'lib', 'macro', 'defs', 'link.js')).href)
+  const p734 = [
+    ['0mp734aa-11111111111111111111111111111111', '0mp734bb-22222222222222222222222222222222'],
+    ['0mp734cc-33333333333333333333333333333333', '0mp734dd-44444444444444444444444444444444'],
+  ]
+  const ws734 = join(tmpHome, 'ws-p734-mute-cleanup')
+  const suspect734 = STORE734.neighborSuspectPath(ws734)
+  mkdirSync(dirname(suspect734), { recursive: true })
+  const edges734 = Object.fromEntries([...p734, ['0mp734ee-55555555555555555555555555555555', '0mp734ff-66666666666666666666666666666666']].map(([a, b]) => [`${a}|${b}`, { n: 3, first: 1, last: 3 }]))
+  writeFileSync(suspect734, JSON.stringify({ v: 1, at: '2026-12-20T10:00:00Z', round: 3, edges: edges734 }), 'utf8')
+  const before734 = readFileSync(suspect734, 'utf8')
+  const tool734 = LINK734.createLink({
+    flow: {
+      resolveIdDetail: async (id) => ({ kind: 'ok', id }),
+      tryCall: async () => ({ entry: true, text: '已屏蔽这一跳（重建也不会再连）' }),
+      flushLinks: async () => {},
+      linkCallMs: 500,
+    },
+    meowDir: () => '.dsh-meow',
+  })
+  const exec734 = { agent: { session: { header: { cwd: ws734 } } } }
+  const realWrite734 = fs.writeFileSync
+  const denySuspect734 = () => {
+    fs.writeFileSync = function (file, ...rest) {
+      if (file === suspect734) {
+        const err = new Error('P734 isolated suspect write denied')
+        err.code = 'EACCES'
+        throw err
+      }
+      return realWrite734.call(this, file, ...rest)
+    }
+    syncBuiltinESMExports()
+  }
+  const allowSuspect734 = () => {
+    fs.writeFileSync = realWrite734
+    syncBuiltinESMExports()
+  }
+  let out734 = ''
+  try {
+    denySuspect734()
+    out734 = String(await tool734.execute({ action: 'mute', pairs: p734 }, exec734))
+  } finally {
+    allowSuspect734()
+  }
+  const left734 = Object.keys(NB.readSuspectLedger(ws734).edges)
+  const fixes734 = NB.readNeighborFixes(ws734, 8)
+  ok('P734a 批量屏蔽成功但观察账写盘失败：仍计两跳已屏蔽，不说观察记录已销，并点名仍未清掉',
+    out734.includes('摘掉 2 跳') && out734.includes('断掉的这些不会再出现在邻域注入里') &&
+      !out734.includes('账上的观察记录也一起销了') && out734.includes('2 跳的错边观察记录还在磁盘上，这次没销掉'),
+    JSON.stringify(out734))
+  ok('P734b 批量清账失败不回滚星图成绩：旧观察账逐字未动，两行修过账都如实记 cleared=0',
+    readFileSync(suspect734, 'utf8') === before734 && left734.length === 3 &&
+      fixes734.length === 2 && fixes734.every((row) => row.cleared === 0),
+    JSON.stringify({ left734, fixes734: fixes734.map((row) => ({ a: row.a, cleared: row.cleared })) }))
+
+  const ws734s = join(tmpHome, 'ws-p734-single-cleanup')
+  const suspect734s = STORE734.neighborSuspectPath(ws734s)
+  mkdirSync(dirname(suspect734s), { recursive: true })
+  const [a734s, b734s] = p734[0]
+  writeFileSync(suspect734s, JSON.stringify({ v: 1, at: '2026-12-20T10:00:00Z', round: 3, edges: { [`${a734s}|${b734s}`]: { n: 3, first: 1, last: 3 } } }), 'utf8')
+  const before734s = readFileSync(suspect734s, 'utf8')
+  const realWrite734s = fs.writeFileSync
+  let out734s = ''
+  try {
+    fs.writeFileSync = function (file, ...rest) {
+      if (file === suspect734s) {
+        const err = new Error('P734 isolated single suspect write denied')
+        err.code = 'EACCES'
+        throw err
+      }
+      return realWrite734s.call(this, file, ...rest)
+    }
+    syncBuiltinESMExports()
+    out734s = String(await tool734.execute({ action: 'mute', a: a734s, b: b734s }, { agent: { session: { header: { cwd: ws734s } } } }))
+  } finally {
+    fs.writeFileSync = realWrite734s
+    syncBuiltinESMExports()
+  }
+  ok('P734c 单对屏蔽成功但观察账未清：保留星图回执并补警告，旧观察记录仍在磁盘上',
+    out734s.startsWith('已屏蔽这一跳（重建也不会再连）') && out734s.includes('这跳的错边观察账这次没销掉') &&
+      out734s.includes('旧记录仍在磁盘上，本次没有清掉') &&
+      readFileSync(suspect734s, 'utf8') === before734s && NB.readSuspectLedger(ws734s).edges[`${a734s}|${b734s}`]?.n === 3,
+    JSON.stringify(out734s))
+
+  const out734r = String(await tool734.execute({ action: 'mute', pairs: p734 }, exec734))
+  const left734r = Object.keys(NB.readSuspectLedger(ws734).edges)
+  const fixes734r = NB.readNeighborFixes(ws734, 8)
+  ok('P734d 写入恢复后重试：只销本次两跳，未涉及的第三跳留着，修过账改记 cleared=1，回执恢复已同步销账的承诺',
+    out734r.includes('摘掉 2 跳') && out734r.includes('账上的观察记录也一起销了') &&
+      !out734r.includes('这次没销掉') && left734r.length === 1 && left734r[0] === '0mp734ee-55555555555555555555555555555555|0mp734ff-66666666666666666666666666666666' &&
+      fixes734r.length === 2 && fixes734r.every((row) => row.cleared === 1),
+    JSON.stringify({ out734r, left734r, fixes734r: fixes734r.map((row) => ({ a: row.a, cleared: row.cleared })) }))
+}
+
 // 那个句柄在 Windows 上会占住临时工作区，不关就删不掉（EPERM）。收尾前统一关掉。
 const MeowMod = await import(pathToFileURL(join(root, 'vendor/meow-memory/lib/index.js')).href)
 MeowMod.closeAllDbs()

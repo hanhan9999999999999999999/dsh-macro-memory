@@ -1857,7 +1857,7 @@ const neutral = optLines.some((l) => l.includes('cwd: neutralCwd') || /cwd:\s*st
   // 结构性：只读动作不许因为翻译就多出队列欠账；真结论照原样转述
   check(
     'path: 翻译在 path 分支里，且只读动作不进队列',
-    /if \(action !== 'path'\) return r2\.text/.test(linkSrc34) &&
+    /if \(action !== 'path'\) return muteCleanupFailed \? `\$\{r2\.text\}\\n\$\{MUTE_CLEANUP_FAIL_NOTE\}` : r2\.text/.test(linkSrc34) &&
       linkSrc34.indexOf("kind === 'missing'") > linkSrc34.indexOf('pathAnswerKind(') &&
       !/kind === 'missing'[\s\S]{0,400}queuePending\(/.test(linkSrc34),
     linkSrc34.includes("if (kind === 'engineStale')") ? 'ok' : '缺 engineStale 分支',
