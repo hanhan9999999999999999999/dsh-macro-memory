@@ -413,6 +413,35 @@ check(
   p637e.body.split('\n').filter((l) => l.includes('project') || l.includes('约束')).join(' / '),
 )
 
+// ── 十五、P707：dream 水位日志读失败不许冒充没有快照 ────────────────────────────
+const wsP707read = join(tmp, 'p707-unreadable-ws')
+const wsP707miss = join(tmp, 'p707-missing-ws')
+const wsP707empty = join(tmp, 'p707-empty-ws')
+for (const w of [wsP707read, wsP707miss, wsP707empty]) {
+  mkdirSync(join(w, dir), { recursive: true })
+  Meow.writeRuntimeInjectBudget(w, dir, { replay: 2500 }, { reason: 'P707：水位日志读取边界' })
+}
+mkdirSync(join(wsP707read, dir, 'dream-debug.log'), { recursive: true })
+writeFileSync(join(wsP707empty, dir, 'dream-debug.log'), '', 'utf8')
+const p707read = Budget.injectBudgetDreamReport({ workspace: wsP707read, dir })
+check(
+  'P707a 日志读不出来：明确报错并点名 dream-debug.log / EISDIR，不冒充还没有 inject-snapshot 记录',
+  p707read.includes('注入水位') && p707read.includes('读不出来') && p707read.includes('dream-debug.log') && p707read.includes('EISDIR') && !p707read.includes('还没有 inject-snapshot 记录') && !p707read.includes('先跑一轮注入再看'),
+  p707read.split('\n').slice(1).join(' / '),
+)
+const p707miss = Budget.injectBudgetDreamReport({ workspace: wsP707miss, dir })
+check(
+  'P707b 正对照：覆盖文件在而日志确实没生成，仍明说还没有 inject-snapshot 记录',
+  p707miss.includes('覆盖文件在') && p707miss.includes('还没有 inject-snapshot 记录'),
+  p707miss.split('\n').slice(1).join(' / '),
+)
+const p707empty = Budget.injectBudgetDreamReport({ workspace: wsP707empty, dir })
+check(
+  'P707c 正对照：日志真读到了但没有任何快照，仍给原来的无记录提示而不是读失败',
+  p707empty.includes('还没有 inject-snapshot 记录') && !p707empty.includes('读不出来'),
+  p707empty.split('\n').slice(1).join(' / '),
+)
+
 console.log(`\n${fail === 0 ? 'ALL PASS' : `${fail} FAILURE(S)`} (${pass} pass, ${fail} fail)`)
 console.log(`临时目录：${tmp}`)
 process.exit(fail === 0 ? 0 : 1)

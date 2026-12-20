@@ -1,3 +1,15 @@
+## 发版后维护（2026-12-20，未发版）· P707 注入预算水位日志读失败（内部台账）
+
+- 起点 HEAD 7987ecb1292aa4e5f96b2e20bbee43233979ab22，版本0.78.0，tracked clean仅原有未跟踪deliverables/。改前备份 D:\备份\20261220-143954-p707-budget-log-read\originals-head.zip，25,387,199 B，SHA-256 77669ed6c36a066e4b4ae7f5092fb258f2e00658659014ed6985395e4dd88f25，ZIP头504b0304。只还原本轮生产改动可执行 git restore --source=7987ecb1292aa4e5f96b2e20bbee43233979ab22 -- lib/macro/injectbudget.js，不用备份整包覆盖其它文件；未触碰正式库或进程。
+
+- 根因：lib/macro/injectbudget.js 的 readLogTail 在文件存在但读取异常时也返回空数组，injectBudgetDreamReport 把空数组与“文件没生成／读到了却没有 inject-snapshot 行”混为一谈，于是误报还没有记录。与 P705/P706 同属可选日志读取吞错，但这是独立的注入水位建议入口，P706 没改到它；只影响 dream 报告措辞，不自动改预算，也不影响注入本身。
+
+- 最小修：readLogTail 区分缺失与读取异常，无文件返回 lines空、error空；成功返回读到的末尾行与 error空；catch 保留 error 码或错误文本。injectBudgetDreamReport 有错误时先返回注入水位但明确“注入日志读不出来”，列完整路径与错误码，并说本次报不了水位、不把读失败当成没有快照；成功或确实缺失的后续统计、最近五次、≥95%建议与<80%建议完全沿用。未缓存、无持久化、无库表或预算格式改动。
+
+- 验收：正式 tools/probe-inject-budget.mjs 从63扩至66条（P707a–c），同一 tmp 下建立三份真实预算覆盖。a 将自建 ws 的 dream-debug.log 建成目录触发 EISDIR，要求报注入水位、读不出来、日志名与 EISDIR，且不出现旧的“还没有 inject-snapshot 记录／先跑一轮注入再看”；b 正对照覆盖文件在但日志没生成，仍报还没有记录；c 正对照空日志真读到但无快照，仍报无记录而不报读失败。旧实现 .analysis/p707-red.log exit1、wall1055ms、65过1败仅a失败；修后 .analysis/p707-green1.log exit0、wall1417ms与p707-green2.log exit0、wall526ms均66/66。相邻 .analysis/p707-adj-audit.log exit0、wall13718ms、120过0败；只局部、相邻与根验，未全量。本轮红测与两绿自建临时目录已逐一清理，存在性均回读false。
+
+- 工程账：tools/baselines.json 仅 tools/probe-inject-budget.mjs counts63→66、ms2169→526、budget30000不变；236支总 counts10487→10490、ms1236487→1234844，根verify自身2039已计入，公开总数=10490+根自证1=10491。五处公开计数同步，EVAL-CLAIMS新增当前P707健康行并把P706旧行标为历史，CHANGELOG/INTERNAL/FIX与check-all说明更新、骨架重生。定向 .analysis/p707-targeted.log exit0、1/1、0.9s/30s、66条与基线一致。根 .analysis/p707-verify.log exit0、wall11835ms、ALL PASS，MT068文档10491=实测10491（其它8451+根2039+1）。未push、未发版、未同步实装或重启。
+
 ## 发版后维护（2026-12-20，未发版）· P706 注入增益日志读取失败（内部台账）
 
 - 起点 HEAD f49fc58b8012f03b87b218f8978fe99f64427b2b，版本0.78.0，tracked clean仅原有未跟踪deliverables/。改前备份 D:\备份\20261220-143444-p706-leverage-log-read\originals-head.zip，25,384,508 B，SHA-256 ab486eddc1aff42838f13420b8f5ad3338eeff8d5d1a9f4caeeca2ab7ca25903，ZIP头504b0304。只还原本轮生产改动可执行 git restore --source=f49fc58b8012f03b87b218f8978fe99f64427b2b -- lib/macro/leverage.js，不用备份整包覆盖其它文件；未触碰正式库或进程。
