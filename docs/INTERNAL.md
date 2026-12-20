@@ -1,3 +1,13 @@
+## 发版后维护（2026-12-20，未发版）· P698 防误删闸的码点口径（内部台账）
+
+- 起点 HEAD 71c3c0c4125ca01bfb050547f1d807b6b653a423，版本仍 0.78.0。改前备份 D:/备份/20261220-133204-p698-shrink-guard-codepoints/originals-head.zip，25,360,595 B，SHA-256 54410ed874cfea1f81cd345cacc69158b1a5e2f4451782732df745c19896a7c2，magic 504b0304；由 git archive HEAD 生成。.analysis/p698-backup-path.txt 记路径、起点、校验值与还原办法。只改保护闸与局部回归，不写正式库或动 DSH 进程。
+
+- 根因：shrinkGuard 的提示使用“字”，rewriteGuard 已用 charCount，前者却仍取 String(...).length，即 UTF-16 码元。40 个真实字符由 20 个汉字与 20 个表情组成时旧算法计为 60；把 20 个汉字删到 2 个以后旧算法报 42，比例 70%，恰好允许，而真实只保留 55%。反过来，把 20 个汉字增到 25、保留 8 个表情，真实保留 82.5%，旧算法却报 68.3% 而拒绝。混合脚本下保护阈值失真，正文、参数校验或存储规则本身没有改。
+
+- 最小修法：lib/macro/revisions.js 的 shrinkGuard 用已有的 charCount 统计前后长度，仍保留 0.7 下限、allowShrink、空原文与空结果分支及提示格式；不新增依赖或迁移。旧数据与历史回执无需改写。
+
+- 验收与工程账：正式 tools/probe-clip.mjs 由16项扩为21项，新增 P698a–e 覆盖真实删减被旧闸放行、正常混合缩减被误拦、删减比例算术、纯汉字边界和 allowShrink 正对照。旧 .analysis/p698-red.log exit1，18过3败（a/b/c失败，d/e正对照通过）；修后 p698-green1.log 605ms、p698-green2.log 431ms 均 exit0，21 passed、0 failed。定向 1/1、21条与基线一致；相邻 update-guard 16/16、update-revision 98/98、arg-shape 374/374 全过。基线 counts16→21、ms108→431、预算30000不变；236项合计 counts10461、ms1232445，公开另加根自证为10462。仅局部、相邻及根验，未全量，未发版、未 push、未重启或写正式库。
+
 ## 发版后维护（2026-12-20，未发版）· P697 注入账读取失败与真实空账分离（内部台账）
 
 - 起点 HEAD 7084bbd0efc7a6162f7ea988160ac6173fba3666，版本仍 0.78.0。改前备份 D:/备份/20261220-132226-p697-unreadable-inject-log/originals-head.zip，25,356,231 B，SHA-256 49e8827aef0d65ac529e75116762efac7f2dd259e0261357478875be944fb1b9，magic 504b0304；由 git archive HEAD 生成，仅还原源码，不包含正式库、进程或 .analysis。

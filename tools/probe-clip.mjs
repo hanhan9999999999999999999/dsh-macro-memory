@@ -108,7 +108,7 @@ const { clipText, cutHead, cutTail, charCount } = await import(pathToFileURL(joi
 
 // ── C5 「N 字」的口径：说字就数码点，别拿码元冒充 ─────────────────
 {
-  const { rewriteGuard } = await import(pathToFileURL(join(root, 'lib', 'macro', 'revisions.js')).href)
+  const { rewriteGuard, shrinkGuard } = await import(pathToFileURL(join(root, 'lib', 'macro', 'revisions.js')).href)
   const short = rewriteGuard('😀'.repeat(100), '换了', { level: 'lesson' })
   check('C5a 100 个 emoji 的 lesson 只有 100 字，不到 120 字闸', short.ok === true, JSON.stringify(short))
   const long = rewriteGuard('😀'.repeat(130), '换了', { level: 'lesson' })
@@ -124,6 +124,20 @@ const { clipText, cutHead, cutTail, charCount } = await import(pathToFileURL(joi
   const uses = ['lib/macro/defs/read.js', 'lib/macro/defs/project.js', 'lib/macro/revisions.js']
   const lack = uses.filter((f) => !readFileSync(join(root, f), 'utf8').includes('charCount('))
   check('C5d 三处报字数都走 charCount', lack.length === 0, lack.join('、'))
+
+  // [local-patch 2026-12-20 P698] 防误删闸也按字（码点）：码元数把 emoji 当两个字，会同时放过误删与拦下正常改写。
+  const before = '甲'.repeat(20) + '😀'.repeat(20)
+  const tooShort = shrinkGuard(before, '甲'.repeat(2) + '😀'.repeat(20))
+  check('P698a 40 字删到 22 字（55%）要拦下，并报真实的 22/40/18 字', tooShort.ok === false && tooShort.why.includes('只剩 22 字，原文 40 字') && tooShort.why.includes('少了 18 字'), JSON.stringify(tooShort))
+  const mild = shrinkGuard(before, '甲'.repeat(25) + '😀'.repeat(8))
+  check('P698b 40 字改到 33 字（82.5%）可以过，不因 emoji 占两码元而被当成删太狠', mild.ok === true, JSON.stringify(mild))
+  const rejected = shrinkGuard(before, '甲'.repeat(6) + '😀'.repeat(12))
+  check('P698c 40 字删到 18 字要拦下，回执按 18/40/22 字而非码元 30/60/30', rejected.ok === false && rejected.why.includes('只剩 18 字，原文 40 字') && rejected.why.includes('少了 22 字'), JSON.stringify(rejected))
+  const bmpOk = shrinkGuard('甲'.repeat(40), '甲'.repeat(28))
+  const bmpNo = shrinkGuard('甲'.repeat(40), '甲'.repeat(27))
+  check('P698d 纯汉字正对照：恰好七成放行，少一字拦下', bmpOk.ok === true && bmpNo.ok === false, JSON.stringify({ bmpOk, bmpNo }))
+  const forced = shrinkGuard(before, '甲'.repeat(2) + '😀'.repeat(20), true)
+  check('P698e allowShrink:true 仍能显式放行', forced.ok === true, JSON.stringify(forced))
 }
 
 console.log(`\n${pass} passed, ${fail} failed`)

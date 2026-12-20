@@ -1,3 +1,7 @@
+## 发版后维护（2026-12-20，未发版）· P698 防误删闸按真实字数判断
+
+- lib/macro/revisions.js 的 shrinkGuard 原先用 UTF-16 码元数计算改写前后长度，却把结果称作“字”；含 emoji 的正文会被算成字数的两倍。结果是删除一成多仍可能被当成只删三成而放行，正常的小改也可能被误拦。现已与 rewriteGuard 一致按 Unicode 码点计数，真实报告少了多少字；0.7 比例、allowShrink、纯中文及 ASCII 的原有判断不变。仅局部与根验，未发版。
+
 ## 发版后维护（2026-12-20，未发版）· P697 注入账读不出来不再误报为空账
 
 - 起点 HEAD 7084bbd0efc7a6162f7ea988160ac6173fba3666，版本仍 0.78.0。改前备份 D:/备份/20261220-132226-p697-unreadable-inject-log/originals-head.zip（25,356,231 B，git archive HEAD），SHA-256 49e8827aef0d65ac529e75116762efac7f2dd259e0261357478875be944fb1b9；.analysis/p697-backup-path.txt 记路径、起点、校验值与还原办法。只改宏观注入账读取及其回归，未写正式库或动 DSH 进程。
