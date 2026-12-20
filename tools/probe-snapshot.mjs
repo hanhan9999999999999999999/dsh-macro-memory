@@ -780,6 +780,63 @@ const V_B = '0.0.1'
   )
 }
 
+// [local-patch 2026-12-20 P729] 版本档轮转只把真正删掉的文件算作已清理；删不掉要留账，恢复后能继续清。
+{
+  const ws729 = mkdtempSync(join(tmpRoot, 'p729-'))
+  const db729 = Meow.getDb(ws729, '.dsh-meow')
+  db729.insert({ level: 'fact', content: 'P729 版本档轮转只报告实际删除的旧档', project: '全局' })
+  const base729 = Date.now() - 60000
+  const a729First = S.archiveVersion({ workspace: ws729, dir: '.dsh-meow', version: '9.1.1', now: base729 + 1000 })
+  const a729Second = S.archiveVersion({ workspace: ws729, dir: '.dsh-meow', version: '9.1.2', now: base729 + 2000 })
+  const a729Third = S.archiveVersion({ workspace: ws729, dir: '.dsh-meow', version: '9.1.3', now: base729 + 3000 })
+  const origRm729 = fs.rmSync
+  let blocked729 = 0
+  fs.rmSync = function (target, options) {
+    if (String(target) === a729First.file) {
+      blocked729 += 1
+      const err = new Error('EPERM: P729 injected old archive unlink failure')
+      err.code = 'EPERM'
+      throw err
+    }
+    return origRm729.call(this, target, options)
+  }
+  syncBuiltinESMExports()
+  const guardLogs729 = []
+  let failed729 = null
+  try {
+    failed729 = S.archiveVersion({ workspace: ws729, dir: '.dsh-meow', version: '9.1.4', now: base729 + 4000, keep: 2 })
+    ok(
+      'P729a 旧档删除报 EPERM：另一份仍成功清掉，但 removed 只算成功的 1 份并如实带回 1 份删除失败',
+      failed729.status === 'archived' && failed729.removed === 1 && failed729.removeFailed === 1 && failed729.removeErrors?.length === 1 && String(failed729.removeErrors[0]?.file).includes('-v9.1.1.db') && String(failed729.removeErrors[0]?.error).includes('EPERM') && existsSync(a729First.file) && S.listVersionArchives(ws729).length === 3,
+      JSON.stringify({ status: failed729?.status, removed: failed729?.removed, removeFailed: failed729?.removeFailed, errors: failed729?.removeErrors, oldExists: existsSync(a729First.file), count: S.listVersionArchives(ws729).length }),
+    )
+    for (let i = 5; i <= 13; i += 1) {
+      const ready729 = S.archiveVersion({ workspace: ws729, dir: '.dsh-meow', version: `9.1.${i}`, now: base729 + i * 1000 })
+      if (ready729.status !== 'archived') throw new Error(`P729 guard fixture archive ${i}: ${JSON.stringify(ready729)}`)
+    }
+    const beforeGuard729 = S.listVersionArchives(ws729).length
+    const guard729 = S.createSnapshotGuard({ ctx: null, meowDir: '.dsh-meow', logger: (line) => guardLogs729.push(String(line)) })
+    guard729.attempt({ agent: { session: { header: { cwd: ws729 } } } })
+    const versionLog729 = guardLogs729.find((line) => line.includes('版本档已存')) ?? ''
+    ok(
+      'P729b 守卫已存新档但旧档没删成：日志披露 1 份删除失败、EPERM 与仍在磁盘上，不谎称清掉旧档',
+      beforeGuard729 === 12 && versionLog729.includes('有 1 份旧版本档没删成') && versionLog729.includes('EPERM') && versionLog729.includes('仍在磁盘上') && !/清掉 \d+ 份更老的/.test(versionLog729) && existsSync(a729First.file),
+      JSON.stringify({ beforeGuard: beforeGuard729, log: versionLog729, oldExists: existsSync(a729First.file) }),
+    )
+  } finally {
+    fs.rmSync = origRm729
+    syncBuiltinESMExports()
+  }
+  const beforeRecovery729 = S.listVersionArchives(ws729).length
+  const recovered729 = S.archiveVersion({ workspace: ws729, dir: '.dsh-meow', version: '9.1.14', now: base729 + 30000, keep: 2 })
+  const afterRecovery729 = S.listVersionArchives(ws729)
+  ok(
+    'P729c 解除删除故障后再归档：实际删除 12 份，失败归零，只留最近 2 份且最早旧档已不在',
+    beforeRecovery729 === 13 && recovered729.status === 'archived' && recovered729.removed === 12 && recovered729.removeFailed === 0 && recovered729.removeErrors?.length === 0 && afterRecovery729.length === 2 && !existsSync(a729First.file) && !afterRecovery729.some((e) => e.name === a729First.name) && blocked729 === 2,
+    JSON.stringify({ beforeRecovery: beforeRecovery729, status: recovered729.status, removed: recovered729.removed, removeFailed: recovered729.removeFailed, errors: recovered729.removeErrors, left: afterRecovery729.map((e) => e.version), oldExists: existsSync(a729First.file), blocked: blocked729 }),
+  )
+}
+
 // 句柄不关，Windows 上删不掉临时目录（EPERM）；关完也可能被别的进程短暂占着，
 // 重试几次就够了——清不掉临时目录不该让这一支变成失败。
 Meow.closeAllDbs?.()
