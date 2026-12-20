@@ -1,3 +1,16 @@
+## 发版后维护（2026-12-20，未发版）· P700 专题页多立场计数与展示（内部台账）
+
+- 起点 HEAD 2f9424547f71823043018a03b73f6a73187a6fdd，版本仍 0.78.0；工作树仅原有未跟踪 deliverables/。改前备份 D:/备份/20261220-134758-p700-project-stance-summary/originals-head.zip（25,366,722 B，git archive HEAD，magic 504b0304），SHA-256 21638EA0E38695E1133AD43FAF0807008021A83C97499B9051DCDD568F73640B；.analysis/p700-backup-path.txt 记录起点、备份与只改本轮文件的还原办法。仅动专题页分类/展示与正式探针、台账，不碰正式库或进程。
+
+- 根因：lib/macro/project-briefs.js 的 classifyPageClaims 以第一立场为基线，每遇到文字不同的其后条目 conflicts+1。saveProjectPage 只禁止同争点逐字重复，允许三种以上立场，因此一个三方争点 conflicts=2，一个双方争点=1；projectPagesNote 却直接印成“N 处立场并存”，多处多立场时混淆异见条数与有争议的争点数。formatProjectPage 又只比较当前 key 与上一个 key，合法保存的 A1、B1、A2、B2、A3 会变成五个标题、两个争点各出现多次。两者只影响人工专题摘要的统计和渲染，不影响证据核验、版本保护、回滚、正文或可见性。
+
+- 隔离证据：.analysis/p700-repro.mjs 以纯函数构造一个争点三立场，旧 classifyPageClaims 返回 points=1, conflicts=2，projectPagesNote 输出“1 个争点，2 处立场并存”，连续排列的详情却正确写“3 种立场并存”；再交错放置两个争点共五条主张，旧 format 生成四个标题，展示顺序与回滚方式各重复一次。旧 .analysis/p700-repro-before.log exit1；修后 p700-repro-after.log exit0。
+
+- 最小修法：classifyPageClaims 用 Map<争点, Set<立场文字>> 归并，points=争点数，conflicts=Set 大小大于一的争点数；同争点每种各异见只贡献一个争议点，唯一立场不计。formatProjectPage 以 Map 按 key 首次出现顺序稳定收集，再逐组输出一次标题；标题内立场种数取去重文字数，组内逐条保留原顺序、正文和引证。未改 saveProjectPage 的输入契约/去重/规范化/版本写入，未改 readProjectPage 的返回结构或持久格式，无迁移。
+
+- 验收：正式 tools/probe-project-pages.mjs 由28项扩至31项。P700a 保存同一争点三种立场，保存回执及 list 应 points=1/conflicts=1，短索引写“1 个争点，1 处立场并存”，详情仅一个标题写“3 种立场并存”并保留全部文字；P700b 经真实保存/读回交错五条，原正文顺序不改，format 仅两个标题，按首次出现依次展示顺序2种、回滚方式3种，不丢立场；P700c 单立场保存回执0争议，摘要省略并存提示，详情标题无后缀。旧实现 .analysis/p700-red-final.log exit1，29过2败，仅P700a/b失败，单立场正对照通过；修后 .analysis/p700-green1.log实际5372ms、p700-green2.log实际7412ms，两次exit0均31/31。初版探针误要求 readProjectPage.page 带 points/conflicts，查明该读接口本只返回 claims/stale，已移除误加断言，不改生产接口。相邻全 exit0：project-alias 20/20、project-filter 18/18、project-readonly 10 PASS、project-scope13、project主探针 ALL PASS。未全量。
+
+- 工程账：tools/baselines.json 仅 tools/probe-project-pages.mjs counts28→31、ms2865→5372（取较快的首轮实测，budgetMs30000不变）；236支合计 counts10467、ms1234678，根verify自身2039，对外公开含根自证1=10468。五处公开计数、EVAL当前健康行、CHANGELOG/INTERNAL/FIX与check-all描述同步，P699保留为历史，骨架重生。定向探针与根验另见完成记录。
 ## 发版后维护（2026-12-20，未发版）· P699 落选临时组不得消耗主题页成员（内部台账）
 
 - 起点 HEAD 23ea5986b8059511f62de39e3d62715bd161b4f7，版本仍 0.78.0；工作树仅原有未跟踪 deliverables/。改前备份 D:/备份/20261220-134028-p699-topic-greedy/originals-head.zip（25,363,304 B，git archive HEAD，magic 504b0304），SHA-256 FD6CC55333D2AE7295937D32755E0091CFFBCDD86BFE56E6D49FA0F289559394；.analysis/p699-backup-path.txt 记录路径、起点与逐文件还原办法。仅改生产算法与局部探针、台账，不碰正式库、不重启进程。

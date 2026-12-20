@@ -103,6 +103,36 @@ try {
     const formatted = pages.formatProjectPage(afterArchive.page)
     const summary = pages.projectPagesNote(pages.listProjectPages({ workspace, project: 'P561' }).pages)
     ok('P561p 展示明确区分人工摘要、来源陈旧与版本，并指向 CLI 查全文', formatted.includes('⚠') && formatted.includes('旧文字') && formatted.includes('不会让失效引证重新有效') && formatted.includes('v4') && summary.includes(saved.id) && summary.includes('摘要非原始记忆') && summary.includes('pages show'), JSON.stringify({ formatted: formatted.slice(0, 300), summary }))
+    const stanceClaims = ['回滚追加新版本。', '回滚直接覆盖当前摘要。', '回滚只生成预览而不写版本。'].map((text) => ({ key: '回滚方式', text, cites: [b] }))
+    const stanceSaved = pages.saveProjectPage({ workspace, project: 'P561', topic: '多立场统计', title: '三方意见', claims: stanceClaims, at: 1797600006000 })
+    const stanceListed = pages.listProjectPages({ workspace, project: 'P561' }).pages.find((p) => p.id === stanceSaved.id)
+    const stanceRead = pages.readProjectPage({ workspace, id: stanceSaved.id })
+    const stanceNote = pages.projectPagesNote(stanceListed ? [stanceListed] : [])
+    const stanceFormat = stanceRead.ok ? pages.formatProjectPage(stanceRead.page) : ''
+    const stanceHeaders = stanceFormat.split('\n').filter((line) => line.startsWith('争点：'))
+    ok('P700a 同一争点的三种立场只算一处争议，索引、保存回执与详情一致且保留全部立场', stanceSaved.ok && stanceSaved.points === 1 && stanceSaved.conflicts === 1 && stanceListed?.points === 1 && stanceListed?.conflicts === 1 && stanceRead.ok && stanceNote.includes('1 个争点，1 处立场并存') && stanceHeaders.length === 1 && stanceHeaders[0] === '争点：回滚方式（3 种立场并存）' && stanceClaims.every((claim) => stanceFormat.includes(claim.text)), JSON.stringify({ saved: stanceSaved, listed: stanceListed, note: stanceNote, headers: stanceHeaders }))
+
+    const mixedClaims = [
+      { key: '展示顺序', text: '先按作者书写顺序展示。', cites: [b] },
+      { key: '回滚方式', text: '回滚只追加版本记录。', cites: [b] },
+      { key: '展示顺序', text: '先按争点聚在一起展示。', cites: [b] },
+      { key: '回滚方式', text: '回滚会改写已有版本。', cites: [b] },
+      { key: '回滚方式', text: '回滚仅预览不写版本。', cites: [b] },
+    ]
+    const mixedSaved = pages.saveProjectPage({ workspace, project: 'P561', topic: '交错主张', title: '分组展示', claims: mixedClaims, at: 1797600007000 })
+    const mixedRead = pages.readProjectPage({ workspace, id: mixedSaved.id })
+    const mixedFormat = mixedRead.ok ? pages.formatProjectPage(mixedRead.page) : ''
+    const mixedHeaders = mixedFormat.split('\n').filter((line) => line.startsWith('争点：'))
+    const mixedExpected = ['争点：展示顺序（2 种立场并存）', '争点：回滚方式（3 种立场并存）']
+    ok('P700b 合法交错保存的主张按争点首次出现顺序聚合展示，每个争点只出现一次且不丢任何立场', mixedSaved.ok && mixedRead.ok && mixedRead.page.claims.map((claim) => claim.text).join('|') === mixedClaims.map((claim) => claim.text).join('|') && mixedHeaders.length === 2 && mixedHeaders.every((heading, i) => heading === mixedExpected[i]) && mixedClaims.every((claim) => mixedFormat.includes(claim.text)), JSON.stringify({ saved: mixedSaved, headers: mixedHeaders, expected: mixedExpected, body: mixedFormat }))
+
+    const singleSaved = pages.saveProjectPage({ workspace, project: 'P561', topic: '单立场对照', title: '只有一条路径', claims: [{ key: '发布节奏', text: '只做本地维护提交。', cites: [b] }], at: 1797600008000 })
+    const singleListed = pages.listProjectPages({ workspace, project: 'P561' }).pages.find((p) => p.id === singleSaved.id)
+    const singleNote = pages.projectPagesNote(singleListed ? [singleListed] : [])
+    const singleRead = pages.readProjectPage({ workspace, id: singleSaved.id })
+    const singleHeaders = singleRead.ok ? pages.formatProjectPage(singleRead.page).split('\n').filter((line) => line.startsWith('争点：')) : []
+    ok('P700c 正对照：单立场没有争议计数，详情标题保持原样', singleSaved.ok && singleSaved.points === 1 && singleSaved.conflicts === 0 && singleNote.includes('1 个争点）') && !singleNote.includes('立场并存') && singleHeaders.length === 1 && singleHeaders[0] === '争点：发布节奏', JSON.stringify({ saved: singleSaved, note: singleNote, headers: singleHeaders }))
+
     const meow = await import(pathToFileURL(at('vendor', 'meow-memory', 'lib', 'index.js')).href)
     const opened = meow.getDb(workspace, '.dsh-meow')
     const queries = []
