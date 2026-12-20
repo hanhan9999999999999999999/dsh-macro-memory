@@ -1,3 +1,17 @@
+## 发版后维护（2026-12-20，未发版）· P687 成本榜与快照示例标题按完整码点收口
+
+- 起点 HEAD aefc7f5374435b13964625dcd1e4caf021261f41，版本仍 0.78.0。改前备份 D:\备份\20261220-120808-p687-panel-title-unicode\originals-head.zip（25,302,411 B，git archive HEAD），SHA-256 c861dcec4e87d0f4e1e76d8156e040f4c9ec776077800ed5429ef84f67506838；.analysis/p687-backup-path.txt 记路径、起点和校验值。只改 lib/macro/spend.js、lib/macro/snapshot.js、tools/probe-spend.mjs、tools/probe-snapshot.mjs、tools/baselines.json、tools/check-all.mjs 与文档，未操作正式库、运行中的进程或 vendor。
+
+- 缺陷：成本榜 shortTitle 用 slice(0, 28)，快照对比 shortTitle 用 slice(0, 24)，都是按 UTF-16 码元而非完整字符截断。标题第 28/24 位恰是 😀 的高代理时，memory_admin(action="budget") 的成本榜行、compareLines 的「新写的例如」会留下孤立代理并接省略号，终端或界面显示为坏字符；连续 28 个 emoji 也会被误当成 56 位而提前截短。只影响展示，不改记忆正文、标题原值、统计、排序或快照内容。
+
+- 最小修法：两处引入现有 lib/macro/clip.js 的 cutHead，分别按 Unicode 码点取前 28、24 个；超过上限才追加省略号，短于或等于上限原样返回。未改 clip.js、成本估算/归档/可见性、快照读写/对比/复原或 vendor，无迁移，旧记忆标题无需重写。
+
+- 验证：probe-spend 原 35 条增为 39（P687a–d：DB 真实标题到 admin(budget)、标题空回退正文、28/29 个 emoji 与 ASCII 28/29 边界）；probe-snapshot 原 71 条增为 74（P687e–g：对比示例 23 甲+emoji、24/25 个 emoji、ASCII 24/25 位）。旧实现 .analysis/p687-spend-red.log exit1 36 过 / 3 败（a/b/d），.analysis/p687-snapshot-red.log exit1 72 过 / 2 败（e/f）；c 与 g 正对照通过。修后 .analysis/p687-spend-green1.log、p687-spend-green2.log 均 exit0 39/39；p687-snapshot-green1.log、p687-snapshot-green2.log 均 exit0 74/74。第二轮外部计时 2514/11312ms 入基线，budgetMs 均仍 30000。
+
+- 相邻与边界：.analysis/p687-adj-clip.log exit0 16/16；p687-adj-budget.log exit0 57/57；p687-adj-snapshot-cli.log exit0 30/30。探针只用自建临时目录；独立复现脚本已回收其临时库。只做局部和根验，未全量、未 push、未发版、未同步实装或重启。
+
+- 还原：解压 originals-head.zip 到隔离目录，只取上述源码、两支探针、基线、check-all 与文档覆盖还原位置并重生骨架；或按该维护提交的父提交恢复对应文件。不要用旧备份覆盖其它修复或正式记忆库。最终提交号见交付回执。
+
 ## 发版后维护（2026-12-20，未发版）· P686 预计算问句摘要按完整码点收口
 
 - 起点 HEAD a10b71063192075f5965310749b0fe780f0db6b0，版本仍 0.78.0。改前备份 D:\备份\20261220-120252-p686-precomputed-query-unicode\originals-head.zip（25,299,263 B，git archive HEAD），SHA-256 A4ED7F40605B5C5943631088109BC308D7ECA00942673D3BCF894C2F4200463F；.analysis/p686-backup-path.txt 记路径与还原办法。只改 lib/macro/precomputed.js、tools/probe-precomputed.mjs、tools/baselines.json、tools/check-all.mjs 与文档，未操作正式库、运行中的进程或 vendor。

@@ -1,3 +1,17 @@
+## 发版后维护（2026-12-20，未发版）· P687 面板摘要标题按完整码点收口（内部台账）
+
+- 边界与备份：起点 HEAD aefc7f5374435b13964625dcd1e4caf021261f41，version 0.78.0；备份 D:\备份\20261220-120808-p687-panel-title-unicode\originals-head.zip，25,302,411 B，SHA-256 c861dcec4e87d0f4e1e76d8156e040f4c9ec776077800ed5429ef84f67506838，magic 50 4B 03 04，.analysis/p687-backup-path.txt。改生产前先 git archive HEAD；未写正式库、未重启或结束进程、未 push/发版/同步实装。
+
+- 根因与可达性：lib/macro/spend.js 的 shortTitle 在 flat.length > 28 时取 flat.slice(0, 28)，readSpend 把结果写入 rows[].title，readSpendPanel 用它打印成本榜各行，memory_admin(action="budget") 走这份正文；lib/macro/snapshot.js 的 shortTitle 在 one.length > 24 时取 one.slice(0, 24)，compareLines 用它打印新增样本。两者按 UTF-16 码元计长与切片。独立 .analysis/p687-repro.mjs 用自建临时 DSH_HOME/ws 与真实 Meow.getDb，UPDATE fact 设置标题为 27 甲+😀+标题尾巴并 hit_count=2；旧 readSpendPanel 实际输出尾 "甲甲\ud83d…"（含孤立高代理），exit0 后临时目录已回收。另用 23 甲+😀+尾 作快照样本确认 24 位边界同样损坏。初次复现把快照样本也写成 27 甲，24 位只落汉字未触雷；后用 24 位对应的 23 甲夹具正式立红，过程属夹具校准。正式旧红日志的展示替换符来自终端/日志编码，断言同时直接检查原始字符串的孤立代理。
+
+- 修复细节：spend.js 与 snapshot.js 各新增 import { cutHead } from './clip.js'（两文件原先都未导入）。成本榜 const head = cutHead(flat, 28); return head === flat ? flat : `${head}…`；快照 const head = cutHead(one, 24); return head === one ? one : `${head}…`。clip.cutHead 用 Array.from 按 Unicode 码点截取且不会给短文本追加省略号，因此 28/24 个完整 emoji 原样保留，29/25 个才收口；ASCII 限额与原有空白归一保持。仅展示值，不写回数据库，不改成本/快照核心逻辑或 vendor。
+
+- 正式红证：tools/probe-spend.mjs 在原35条后加 P687a–d 共39：a 真库标题经 readSpendPanel；b 经 createAdmin.execute(action="budget")；c title 为空回退正文；d 28/29 个 emoji 与 ASCII 28/29 正反边界。旧实现 .analysis/p687-spend-red.log exit1，36 过 / 3 败，a 尾 \ud83d…，b 展示坏字符，d exact 误截且 overEmoji 不达预期，c 正控过。tools/probe-snapshot.mjs 原71条后加 P687e–g 共74：e 23甲+😀+尾样本；f 24/25 个 emoji；g ASCII 24/25。旧实现 .analysis/p687-snapshot-red.log exit1，72 过 / 2 败，e/f 失败，g 过；旧红数据含 e 尾孤高代理与整两枚可见 emoji 被截的比较。
+
+- 绿证与相邻：node --check spend/snapshot/两支探针通过。修后 .analysis/p687-spend-green1.log 与 green2 均 exit0 39/39；.analysis/p687-snapshot-green1.log 与 green2 均 exit0 74/74。green1 并行计时 6462/11878ms 仅作参考，green2 顺序计时 2514/11312ms 入基线；旧基线为该两支 35条/2214ms、71条/15857ms，budgetMs 均30000。相邻 .analysis/p687-adj-clip.log exit0 16条；p687-adj-budget.log exit0 57/57；p687-adj-snapshot-cli.log exit0 30/30。未跑全量。探针/复现只开自建临时库，未读改正式数据。
+
+- 工程账：写前程序实读233项总计 counts10393/ms1231188；只更新 tools/probe-spend.mjs 为39/2514、tools/probe-snapshot.mjs 为74/11312，写后回读233项合计 counts10400/ms1226943。根 verify 自身基线行2039，MT068 对外实测为其它支基线+根本支2039+自证1=10400+1，所以公开文档与实测目标10401。五份公开计数、EVAL当前健康摘要、CHANGELOG/INTERNAL/FIX、check-all 描述与 skeleton 同步；vendor未改不重算清单。最终根验读数与提交见交付回执。
+
 ## 发版后维护（2026-12-20，未发版）· P686 预计算审计问句按完整码点保存（内部台账）
 
 - 边界与备份：起点 HEAD a10b71063192075f5965310749b0fe780f0db6b0，version 0.78.0；备份 D:\备份\20261220-120252-p686-precomputed-query-unicode\originals-head.zip，25,299,263 B，SHA-256 A4ED7F40605B5C5943631088109BC308D7ECA00942673D3BCF894C2F4200463F，magic 50 4B 03 04，.analysis/p686-backup-path.txt。只改 lib/macro/precomputed.js、tools/probe-precomputed.mjs、tools/baselines.json、tools/check-all.mjs 与文档。未写正式库、未重启或结束进程、未 push/发版/同步实装。

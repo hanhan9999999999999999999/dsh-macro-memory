@@ -754,6 +754,32 @@ const V_B = '0.0.1'
   )
 }
 
+// [local-patch 2026-12-20 P687] 快照对比里的「新写的例如」同样只做展示，不能切坏 emoji。
+{
+  const lone = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/
+  const emoji = '😀'
+  const cmp = (sample) => ({ status: 'ok', snapshot: { total: 1 }, live: { total: 2 }, added: { total: 1, byLevel: { fact: 1 }, sample }, removed: { total: 0, byLevel: {} }, liveWithoutTable: { total: 0, byLevel: {} } })
+  const p687a = S.compareLines(cmp([{ title: `${'甲'.repeat(23)}${emoji}标题尾巴` }])).join('\n')
+  ok(
+    'P687e 快照对比的新写标题在第 24 个 UTF-16 码元遇到 emoji：保留完整 emoji 再加省略号，不留下孤立高代理',
+    p687a.includes(`${'甲'.repeat(23)}${emoji}…`) && !lone.test(p687a) && !p687a.includes('\uFFFD'),
+    JSON.stringify({ line: p687a.split('\n').find((x) => x.includes('甲甲甲')) ?? '' }),
+  )
+  const p687b = S.compareLines(cmp([{ title: emoji.repeat(24) }])).join('\n')
+  const p687c = S.compareLines(cmp([{ title: emoji.repeat(25) }])).join('\n')
+  ok(
+    'P687f 24 个 emoji（48 个 UTF-16 码元）原样保留不误截，25 个才取前 24 个加省略号',
+    p687b.includes(`新写的例如：${emoji.repeat(24)}`) && !p687b.includes(`${emoji}…`) && p687c.includes(`${emoji.repeat(24)}…`) && !lone.test(p687c),
+    JSON.stringify({ exactTail: p687b.slice(-5), overTail: p687c.slice(-5) }),
+  )
+  const p687d = S.compareLines(cmp([{ title: 'b'.repeat(24) }, { title: 'c'.repeat(25) }])).join('\n')
+  ok(
+    'P687g ASCII 标题正对照：24 位原样保留，25 位取前 24 位加省略号',
+    p687d.includes(`新写的例如：${'b'.repeat(24)} / ${'c'.repeat(24)}…`) && !p687d.includes('c'.repeat(25)),
+    p687d.split('\n').find((x) => x.includes('新写的例如')) ?? '',
+  )
+}
+
 // 句柄不关，Windows 上删不掉临时目录（EPERM）；关完也可能被别的进程短暂占着，
 // 重试几次就够了——清不掉临时目录不该让这一支变成失败。
 Meow.closeAllDbs?.()

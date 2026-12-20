@@ -335,6 +335,50 @@ ok('K21 拿不到工作区 → 独立文案，不装成「没花过」', S.readS
   )
 }
 
+// [local-patch 2026-12-20 P687] 面板摘要是给人看的，不是截断任意 UTF-16 码元。
+{
+  const lone = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/
+  const emoji = '😀'
+  const titleWs = mkdtempSync(join(tmpRoot, 'unicode-title-'))
+  const titleDb = Meow.getDb(titleWs, '.dsh-meow')
+  titleDb.insert({ level: 'fact', content: 'P687 成本榜标题测试正文', project: 'p687' })
+  titleDb.p("UPDATE fact SET hit_count = 2, title = ? WHERE content LIKE 'P687 成本榜标题测试正文%'").run(`${'甲'.repeat(27)}${emoji}标题尾巴`)
+  const titlePanel = S.readSpendPanel({ workspace: titleWs, config: {} }).body
+  const titleLine = titlePanel.split('\n').find((x) => x.includes('甲甲甲'))?.trim() ?? ''
+  ok(
+    'P687a 成本榜标题在第 28 个 UTF-16 码元遇到 emoji：保留完整 emoji 再加省略号，不留下孤立高代理',
+    titleLine === `${'甲'.repeat(27)}${emoji}…` && !lone.test(titlePanel) && !titlePanel.includes('\uFFFD'),
+    JSON.stringify({ tail: titleLine.slice(-4), units: titleLine.length }),
+  )
+  const titleAdmin = String(await adminOf().execute({ action: 'budget' }, wsOf(titleWs)) ?? '')
+  ok(
+    'P687b 成本榜经 memory_admin(action="budget") 接线后同样保留完整标题',
+    titleAdmin.includes(`${'甲'.repeat(27)}${emoji}…`) && !lone.test(titleAdmin),
+    titleAdmin.split('\n').find((x) => x.includes('甲甲甲'))?.trim() ?? '',
+  )
+  titleDb.p("UPDATE fact SET title = '' WHERE content LIKE 'P687 成本榜标题测试正文%'").run()
+  const fallback = S.readSpendPanel({ workspace: titleWs, config: {} }).body
+  ok(
+    'P687c 标题为空时回退到正文首句，也按完整码点收口',
+    fallback.includes('P687 成本榜标题测试正文') && !lone.test(fallback),
+    fallback.split('\n').find((x) => x.includes('P687 成本榜'))?.trim() ?? '',
+  )
+  titleDb.p('UPDATE fact SET title = ?, hit_count = 2 WHERE content LIKE ?').run(emoji.repeat(28), 'P687 成本榜标题测试正文%')
+  const exact = S.readSpendPanel({ workspace: titleWs, config: {} }).body
+  titleDb.p('UPDATE fact SET title = ? WHERE content LIKE ?').run(emoji.repeat(29), 'P687 成本榜标题测试正文%')
+  const over = S.readSpendPanel({ workspace: titleWs, config: {} }).body
+  titleDb.p('UPDATE fact SET title = ? WHERE content LIKE ?').run('b'.repeat(28), 'P687 成本榜标题测试正文%')
+  const asciiExact = S.readSpendPanel({ workspace: titleWs, config: {} }).body
+  titleDb.p('UPDATE fact SET title = ? WHERE content LIKE ?').run('b'.repeat(29), 'P687 成本榜标题测试正文%')
+  const asciiOver = S.readSpendPanel({ workspace: titleWs, config: {} }).body
+  ok(
+    'P687d 28 个 emoji 不因占 56 个 UTF-16 码元而被误截；29 个才留前 28 个加省略号，ASCII 28/29 边界保持原样',
+    exact.includes(emoji.repeat(28)) && !exact.includes(`${emoji}…`) && over.includes(`${emoji.repeat(28)}…`) && !lone.test(over) &&
+      asciiExact.includes('b'.repeat(28)) && !asciiExact.includes(`${'b'.repeat(28)}…`) && asciiOver.includes(`${'b'.repeat(28)}…`) && !asciiOver.includes('b'.repeat(29)),
+    JSON.stringify({ exact: exact.includes(`${emoji}…`), overEmoji: over.includes(`${emoji.repeat(28)}…`), asciiTail: asciiOver.split('\n').find((x) => x.trim().startsWith('bbbb'))?.trim().slice(-4) }),
+  )
+}
+
 Meow.closeAllDbs?.()
 if (fail > 0) {
   console.log('\n失败清单：\n  - ' + bad.join('\n  - '))
