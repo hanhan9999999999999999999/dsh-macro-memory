@@ -8,7 +8,7 @@
  *
  * 用法：node tools/probe-cost-rotate.mjs
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -108,6 +108,31 @@ rmSync(archive, { force: true })
     cross !== null && cross.stats.calls === 1 && cross.stats.byTool[0]?.name === 'after-archive-bad' && cross.scope.includes('另有 1 行解析不出来'),
     cross ? cross.scope : crossError)
 }
+
+// ── P714 旧账还在时，不能让旧合计掩盖新的写入/读取故障 ──────────────────
+rmSync(file, { recursive: true, force: true })
+rmSync(archive, { force: true })
+const oldGood = { tool: 'old-good', ok: true, argsChars: 10, resultChars: 20, ms: 5 }
+cost.recordCall(oldGood)
+renameSync(file, archive)
+mkdirSync(file)
+cost.recordCall({ tool: 'new-missing', ok: false, argsChars: 7, resultChars: 11, ms: 3 })
+const degraded = cost.readCost(10)
+check('P714a 旧账可读但最近记账失败时，仍保留旧读数并明确警告漏记',
+  degraded.stats.calls === 1 && degraded.stats.byTool.map((b) => b.name).join(',') === 'old-good' &&
+    degraded.body.includes('最近 1 次记账都失败了') && degraded.body.includes('这几笔没有算进去'),
+  degraded.body.split('\n').slice(0, 3).join(' / ').slice(0, 260))
+check('P714b 同一代读不出来时，不能把另一代的旧账冒充整本账',
+  degraded.body.includes('成本账的一部分这次读不出来') && degraded.body.includes('不代表整本账'),
+  degraded.body.split('\n').slice(0, 3).join(' / ').slice(0, 260))
+rmSync(file, { recursive: true, force: true })
+cost.recordCall({ tool: 'new-good', ok: true, argsChars: 3, resultChars: 4, ms: 2 })
+const recovered = cost.readCost(10)
+const recoveredTools = recovered.stats.byTool.map((b) => b.name)
+check('P714c 正对照：写回成功且两代可读后，旧账与新账一同统计，故障提示消失',
+  recovered.stats.calls === 2 && recoveredTools.includes('old-good') && recoveredTools.includes('new-good') &&
+    !recovered.body.includes('次记账都失败了') && !recovered.body.includes('这次读不出来'),
+  `calls=${recovered.stats.calls} tools=${recoveredTools.join(',')}`)
 
 console.log('---')
 console.log(fail === 0 ? `ALL PASS（${pass} 条）` : `${pass} 通过 / ${fail} 失败`)

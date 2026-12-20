@@ -1,3 +1,17 @@
+## 发版后维护（2026-12-20，未发版）· P714 非空成本账也披露漏记与部分读不出来（内部台账）
+
+- 边界与备份：起点 HEAD 8f40ee294a28fdf15817c5442df66313da1ed36c，版本 0.78.0，tracked clean 仅原有未跟踪 deliverables/。改前备份 D:\备份\20261220-153808-p714-cost-incomplete-warnings\originals-head.zip，25,410,707 B，SHA-256 6090d5f8acd19e27c30eb3400defb706e80045444107efbaf8ab1592e1f4b5ed，ZIP 头 504b0304，git archive HEAD；记录见 .analysis/p714-backup-path.txt。只改 lib/macro/cost.js、tools/probe-cost-rotate.mjs、共同基线、check-all 描述与文档；未动 vendor、正式库、运行进程。
+
+- 根因与影响：cost.js 的 writeFail 会记下连续记账失败次数与报错，成功写入后清零；但 readCost 的聚合仅在没有任何已落账记录时调用 emptyReport 才展示故障。于是旧账还能读时，新记录连续写失败被静默排除，回执还称统计的是最近 N 次调用。readCostDetail 合并两代并把任一代读失败记入 unreadable，同样仅空账才披露；部分日志读不出时旧读数会被当成完整合计。这只影响只读统计说明，不改账本内容、记录函数、轮转、真实已落账数值、增益或注入。
+
+- 隔离复现：.analysis/p714-repro.mjs 使用系统临时目录及独立 DSH_HOME，真实 recordCall 写入 old-ok，再把当前 cost.jsonl 改名成旧代，用目录占住当前路径，成功旧账仍在但新写入失败；readCost(10) 初始只报 calls=1、old-ok，warnsWrite=false、warnsRead=false，.analysis/p714-repro-old.log exit1。修复后同一脚本 warnsWrite=true、warnsRead=true，保留 old-ok 同时指出漏记及读不出来，.analysis/p714-repro-after.log exit0、scratchExists=false。一次临时断言少写了“都”字，仅脚本措辞对齐后重跑，不是产品失败。
+
+- 最小修：lib/macro/cost.js 增加只读 incompleteNotes(detail)，writeFail.failures>0 时列最近失败次数、原因与未计入提示，detail.unreadable 为真时列部分读取失败提示。emptyReport 仍负责真正的空账；其它返回路径在既有合计前放入这些提示，包括有限 n<=0 的空列表回执。未改变调用统计范围、成功次数门槛、预算或其它模块。
+
+- 红绿与基线：tools/probe-cost-rotate.mjs 原 11 项，新增 P714a-c。a 旧账仍在且新写入失败，要求保留旧读数并警告漏记；b 同代也读不出，要求警告不代表整本账；c 正对照写回成功且两代可读，两次调用均计入且无故障提示。旧生产 .analysis/p714-red.log exit1，12 过 2 败（仅 a/b，c 正对照过）。修复后 .analysis/p714-green1.log 与 green2.log 均 exit0 ALL PASS 14/14；另计时 .analysis/p714-timed.log exit0、wall768ms。基线 tools/probe-cost-rotate.mjs counts 11→14、ms 1069→768，budget 30000 不变；236 支 counts 合计 10516→10519、ms 合计 1234294→1233993，根验证自身 2039 已在表内，对外公开=10519+根自证 1=10520。
+
+- 相邻、定向与验收：相邻独立 exit0：.analysis/p714-adj-ledger-route.log 48 条断言通过；.analysis/p714-adj-cost.log ALL PASS；.analysis/p714-adj-fusion.log ALL PASS。仅清本轮融合探针自留的精确目录 E:\Temp\macro-fusion-home-6ZHE8J，回读不存在。定向 .analysis/p714-targeted.log exit0，外层约 982ms，runner 报 1/1、0.1s/30s、14 条与基线一致。根验证 .analysis/p714-verify.log exit0、ALL PASS，MT068 文档 10520=实测 10520。仅局部、相邻与根验，未全量，未 push、未发版、未同步或重启正式实例。
+
 ## 发版后维护（2026-12-20，未发版）· P713 增益账读完现库即归还只读句柄（内部台账）
 
 - 边界与备份：起点 HEAD c8a953b1，版本 0.78.0，tracked clean 仅原有未跟踪 deliverables/。改前备份 D:\备份\20261220-153122-p713-leverage-read-handle\originals-head.zip，25,407,187 B，SHA-256 1c516576fc4b23184b4be96a28d064f89d00081fed4b691ebc3f6d64b69d2da0，ZIP头 504b0304，git archive HEAD；记录见 .analysis/p713-backup-path.txt。只改 lib/macro/leverage.js、tools/probe-leverage.mjs 以及共同基线、check-all 描述和文档；未动 vendor、正式库、运行进程。
