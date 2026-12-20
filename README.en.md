@@ -202,7 +202,7 @@ All figures come from a frozen workload on one machine, with only the system und
 | First cold query | **3.2 s** | 2,660-entry library, including about 0.4 s schema setup |
 | Batched insert | **29 ms for 2,000 rows** | One transaction; not an end-to-end generation benchmark |
 
-Current source checks contain **236 probe scripts and 10,553 executable assertions**. Run affected probes while developing; reserve the full suite for milestones and release validation. Recall benchmarks are retrieval measurements, not a claim about end-to-end task success.
+Current source checks contain **236 probe scripts and 10,558 executable assertions**. Run affected probes while developing; reserve the full suite for milestones and release validation. Recall benchmarks are retrieval measurements, not a claim about end-to-end task success.
 
 ## Reliability by design
 

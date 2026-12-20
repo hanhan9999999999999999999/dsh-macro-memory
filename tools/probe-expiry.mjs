@@ -1210,6 +1210,45 @@ check('F3 过期条仍在榜上', demoted.rows.length === 2 && demoted.rows[1]?.
   check('P717c 正对照：显式保存到期仍会建表，随后读得回同一个时间与说明', p717Saved === true && p717Has() && p717AfterWrite.missing === '' && p717AfterWrite.expiry?.at === p717At && p717AfterWrite.expiry?.hint === '只写时建表', JSON.stringify({ saved: p717Saved, missing: p717AfterWrite.missing }))
 }
 
+// ── P722 不能表示的相对日期不是旁表写失败 ────────────────────────────────
+{
+  const p722Base = new Date(2026, 11, 20, 12, 0, 0).getTime()
+  const p722Overflow = [
+    '999999999999 天后', '999999999999 周后', '999999999999 个月后',
+    'in 999999999999 days', 'in 999999999999 weeks', 'in 999999999999 months',
+  ]
+  const p722Parsed = p722Overflow.map((hint) => expiry.parseExpiryHint(hint, p722Base))
+  check('P722a 相对日期超出可表示范围时返回没认出，不返回 NaN 或 Infinity', p722Parsed.every((value) => value === null), p722Parsed.map(String).join(' | '))
+  const p722Normal = [
+    ['3 天后', dayEnd(2026, 12, 23)],
+    ['2 周后', dayEnd(2027, 1, 3)],
+    ['1 个月后', dayEnd(2027, 1, 31)],
+    ['in 3 days', dayEnd(2026, 12, 23)],
+    ['in 2 weeks', dayEnd(2027, 1, 3)],
+    ['in 1 months', dayEnd(2027, 1, 31)],
+  ]
+  const p722NormalGot = p722Normal.map(([hint]) => expiry.parseExpiryHint(hint, p722Base))
+  check('P722b 正对照：可表示的日中英相对日期仍按原日历口径解析', p722NormalGot.every((value, i) => value === p722Normal[i][1]), p722NormalGot.map(fmt).join(' | '))
+  const p722Id = 'p722-overflow-explicit'
+  const p722OldAt = dayEnd(2026, 12, 25)
+  const p722Seeded = expiry.saveExpiry({ workspace: ws, dir, id: p722Id, at: p722OldAt, hint: '2026-12-25', source: 'explicit' })
+  const p722Note = expiry.expiryAfterWrite({ workspace: ws, dir, id: p722Id, content: '普通正文。', explicit: '999999999999 天后', at: p722Base })
+  const p722Got = expiry.readExpiry({ workspace: ws, dir, id: p722Id })
+  check('P722c 健康旁表保留旧提醒，越界新日期明确说没认出而不冒充到期表写不进去', p722Seeded && p722Note.includes('没认出日期') && p722Note.includes('旧到期提醒（2026-12-25）仍在') && !p722Note.includes('到期表写不进去') && p722Got.expiry?.at === p722OldAt, `note=${p722Note} | expiry=${JSON.stringify(p722Got.expiry)}`)
+  const p722NextAt = dayEnd(2026, 12, 23)
+  const p722NextNote = expiry.expiryAfterWrite({ workspace: ws, dir, id: p722Id, content: '普通正文。', explicit: '3 天后', at: p722Base })
+  const p722NextGot = expiry.readExpiry({ workspace: ws, dir, id: p722Id })
+  check('P722d 正对照：同一条之后给正常相对日期仍能更新到期表并如实回执', p722NextNote.includes('记下到期时间：2026-12-23') && p722NextGot.expiry?.at === p722NextAt, `note=${p722NextNote} | expiry=${JSON.stringify(p722NextGot.expiry)}`)
+  const p722Real = 'P722 到期越界仍要保存正文。'
+  const p722Reply = String(await run('memory_remember', {
+    content: p722Real, project: '过期探针-p722', keywords: ['P722', 'expiry', '越界', '到期', '旁表', '回执'], importance: 2,
+    expires_hint: '999999999999 天后',
+  }))
+  const p722Row = db.p('SELECT id FROM fact WHERE content = ?').get(p722Real)
+  const p722RealGot = p722Row?.id ? expiry.readExpiry({ workspace: ws, dir, id: p722Row.id }) : null
+  check('P722e 正对照：真实 memory_remember 仍保存正文，越界提示不写进到期旁表', Boolean(p722Row?.id) && p722Reply.includes('记忆已写入') && p722RealGot?.expiry === null, `reply=${p722Reply.slice(-320)} | expiry=${JSON.stringify(p722RealGot?.expiry)}`)
+}
+
 console.log('---')
 console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURE(S)`)
 console.log(`临时 DSH_HOME：${home}`)
