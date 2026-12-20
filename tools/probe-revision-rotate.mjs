@@ -93,6 +93,33 @@ ok(
 )
 raw.prepare('DROP TRIGGER revrot_long_del').run()
 
+// [local-patch 2026-12-20 P721] 失败原话里的 emoji 按码点截断计数，不劈开代理对。
+const p721Lone = (s) => /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(s)
+const p721LongIns = `insert-blocked-${'😀'.repeat(180)}`
+const p721InsWhy = `save-failed: ${p721LongIns}`
+raw.prepare(`CREATE TRIGGER revrot_p721_ins BEFORE INSERT ON memory_revisions BEGIN SELECT RAISE(ABORT, '${p721LongIns}'); END`).run()
+const p721UpdIns = await call('memory_update', { id, content: 'P721 留底失败原话含 emoji 的这一版' })
+const p721SaidIns = String(p721UpdIns.text ?? '')
+const p721InsCount = Array.from(p721InsWhy).length
+ok(
+  p721SaidIns.includes('没留成底') && p721SaidIns.includes(`…（共 ${p721InsCount} 字）`) && !p721Lone(p721SaidIns),
+  'P721h 留底失败的 emoji 原话按码点截断、准确报总字数且不留孤立代理',
+  p721SaidIns.slice(-320),
+)
+raw.prepare('DROP TRIGGER revrot_p721_ins').run()
+
+const p721LongDel = `rotate-blocked-${'😀'.repeat(180)}`
+raw.prepare(`CREATE TRIGGER revrot_p721_del BEFORE DELETE ON memory_revisions BEGIN SELECT RAISE(ABORT, '${p721LongDel}'); END`).run()
+const p721UpdDel = await call('memory_update', { id, content: 'P721 轮转失败原话含 emoji 的这一版' })
+const p721SaidDel = String(p721UpdDel.text ?? '')
+const p721DelCount = Array.from(p721LongDel).length
+ok(
+  p721SaidDel.includes('清理旧版没做成') && p721SaidDel.includes(`…（共 ${p721DelCount} 字）`) && !p721Lone(p721SaidDel),
+  'P721i 轮转失败的 emoji 原话按码点截断、准确报总字数且不留孤立代理',
+  p721SaidDel.slice(-320),
+)
+raw.prepare('DROP TRIGGER revrot_p721_del').run()
+
 try {
   rmSync(box, { recursive: true, force: true })
 } catch {}

@@ -1,6 +1,6 @@
 // [local-patch 2026-12-13 P149] id / project 收到数组、数字、对象时，以前一律说「不能为空」——
 // 调用方明明给了东西，回执却说没给。形状不对与没给要分开说。
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -2052,6 +2052,88 @@ ok(
   p420Good.ok && p420GoodAfter === p420Before + 1,
   'P420c 合法的 snapshot 调用仍会落一份快照（正对照）',
   `ok=${p420Good.ok} snapshots ${p420Before} -> ${p420GoodAfter}`,
+)
+
+// [local-patch 2026-12-20 P721] 用户可见的诊断与项目名上限按码点算，不按 UTF-16 码元。
+const p721Lone = (s) => /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(s)
+const p721Face = '😀'
+const p721Bool = p721Face.repeat(30)
+const p721SearchText = await call('memory_search', { query: 'p241bool', expand: p721Bool })
+ok(
+  p721SearchText.ok &&
+    p721SearchText.text.includes(`expand 给的是「${p721Face.repeat(24)}…（共 30 字）」`) &&
+    !p721Lone(p721SearchText.text),
+  'P721a 坏布尔值引用按码点截 24 字并准确报 30，不留孤立代理',
+  p721SearchText.text.slice(-360),
+)
+
+const { rerankDegradeNote } = await import(pathToFileURL(at('lib', 'macro', 'defs', 'search.js')).href)
+const p721Err = `甲${p721Face.repeat(160)}`
+const p721Rerank = rerankDegradeNote(() => ({ enabled: true, engineError: p721Err }), 'p721')
+ok(
+  p721Rerank.includes(`${Array.from(p721Err).slice(0, 160).join('')}…（共 161 字）`) &&
+    !p721Lone(p721Rerank),
+  'P721b 重排降级错误引用按码点截 160 字并准确报 161，不留孤立代理',
+  p721Rerank.slice(0, 260),
+)
+
+const p721Why = `甲${p721Face.repeat(140)}`
+const p721WhyText = Array.from(p721Why)
+const p721Link = await p311Run(`nebula_link 没做成：${p721Why}`)
+ok(
+  p721Link.includes(`${p721WhyText.slice(0, 120).join('')}…（共 141 字）`) &&
+    p721Link.includes('连线暂时没落图') &&
+    !p721Lone(p721Link),
+  'P721c 连线失败原话按码点截 120 字并准确报 141，不留孤立代理',
+  p721Link.slice(0, 280),
+)
+
+const p721Flow = createLinkFlow({
+  bridge: {
+    call: async () => ({ entry: {}, value: undefined, text: '' }),
+    tryCall: async () => ({ entry: { tool: 'memory_read' }, value: undefined, text: `未完成：${p721Why}` }),
+  },
+})
+const p721Resolved = await p721Flow.resolveIdDetail('0mabc', exec)
+ok(
+  p721Resolved.kind === 'unavailable' &&
+    p721Resolved.note.includes(`${p721WhyText.slice(0, 120).join('')}…（共 141 字）`) &&
+    !p721Lone(p721Resolved.note),
+  'P721d 查读失败原因按码点截 120 字并准确报 141，不留孤立代理',
+  String(p721Resolved.note).slice(0, 260),
+)
+
+const p721Line = `nebula_link 没做成：${p721Why}`
+const p721LineText = Array.from(p721Line)
+const p721MuteFlow = { ...p314Flow, tryCall: async (name) => ({ entry: { tool: name }, text: p721Line }) }
+const p721MuteDir = mkdtempSync(join(tmpdir(), 'p721-link-'))
+let p721Mute = ''
+try {
+  const p721MuteLink = createLink({ flow: p721MuteFlow, meowDir: p721MuteDir })
+  p721Mute = String(await p721MuteLink.execute({ action: 'mute', pairs: [['aaaa', 'bbbb'], ['cccc', 'dddd']] }, exec))
+} finally {
+  rmSync(p721MuteDir, { recursive: true, force: true })
+}
+ok(
+  p721Mute.includes(`${p721LineText.slice(0, 70).join('')}…（共 ${p721LineText.length} 字）`) && !p721Lone(p721Mute),
+  'P721e 批量屏蔽失败清单按码点截 70 字并准确报总字数，不留孤立代理',
+  p721Mute.slice(0, 300),
+)
+
+const p721AdminOk = await call('memory_admin', { action: 'dream', project: p721Face.repeat(41) })
+ok(
+  p721AdminOk.ok && !p721AdminOk.text.includes('80 字以内') && !p721Lone(p721AdminOk.text),
+  'P721f 41 个 emoji 的合法项目名没有超过 80 字，dream 正常按项目筛',
+  p721AdminOk.text.slice(0, 260),
+)
+const p721AdminLong = await call('memory_admin', { action: 'dream', project: p721Face.repeat(81) })
+ok(
+  !p721AdminLong.ok &&
+    p721AdminLong.text.includes('80 字以内') &&
+    p721AdminLong.text.includes(`给的是「${p721Face.repeat(40)}…」`) &&
+    !p721Lone(p721AdminLong.text),
+  'P721g 81 个 emoji 才超过 80 字；拒绝时清晰引用前 40 字且不留孤立代理',
+  p721AdminLong.text.slice(0, 260),
 )
 
 const failed = results.filter((one) => !one.cond)
