@@ -1,3 +1,15 @@
+## 发版后维护（2026-12-20，未发版）· P695 来源归属核对整理会话
+
+- 起点 HEAD ce6b83257f7c22bf50bc1a504f9f8b427116209f，版本仍 0.78.0。改前备份 D:/备份/20261220-130417-p695-provenance-session/originals-head.zip（25,348,651 B，git archive HEAD），SHA-256 f3fe9e10c59da30bfcb5ed0d6b0450f1465ddd9338c891503dd737a9ae030f87；.analysis/p695-backup-path.txt 记路径、起点、校验值与还原办法。仅改宏观来源推断及其回归，未写正式库或动 DSH 进程。
+
+- 缺陷：provenanceOf 只按 created_at 到 run_at 的零至六小时窗口取最早整理账，而真实整理账已带发起会话短标识。于是会话 aaaa1111 写的记忆，可被它落库后先发生的 bbbb2222 整理冒认；同会话的后续真实整理即使存在也不会被选中。memory_read 等来源回执因而写出错误的封存会话。仅影响推断和展示，不改记忆内容、作者字段、使用统计或可见性。
+
+- 最小修法：仅从真实窗账摘要的 window dream 原因字段后读首个空白分隔令牌作发起会话短标识；读得出来且与 source_session 的短标识不一致时跳过该账，混有时继续找同会话的那轮。没有该格式会话标识的旧式账及既有 probe dream 形状保留原时间近似，不改变存储或整理流程。
+
+- 证据：隔离脚本 .analysis/p695-repro.mjs 用真实 SQLite 临时库、真实格式窗账与 provenanceOf/provenanceNote：只有别的会话的账时旧实现 picked.summary 为 bbbb2222；同时存在 aaaa1111 的账时旧实现仍选较早的 bbbb2222。修后第一种 picked 为 null 并如实保留来源及时间窗措辞，第二种选到较晚的 aaaa1111；leftover=false。正式 tools/probe-gold.mjs 在既有 G16 保留旧式账正对照，新增 P695 的 foreignIgnored 与 matchSelected；旧生产 .analysis/p695-red.log exit1，两个子例均败；修后 p695-green1.log 2977ms、p695-green2.log 2321ms 均 exit0，全部通过，P695 2/2 归属正确。相邻 probe-readonly-no-create 19/19、probe-graph 全过、probe-graph-focus 23/23、probe-chain-hidden 18/18 均 exit0。只做局部及根验，未全量。
+
+- 工程账：probe-gold 计数 38→39、ms 1885→2321、预算 30000 不变；236 项合计 counts 10448→10449、ms 1229420→1229856，根 verify 自身 2039 已计表内，公开另加根自证 1 条为 10450。历史账无可核作者的具体封存清单，本次不迁移、不回填、不猜改既有日志或记忆；应用修复后新查询采用核对规则。
+
 ## 发版后维护（2026-12-20，未发版）· P694 星图转写出处缓存随文件更新，摘录保留完整字素
 
 - 起点 HEAD 10b2f163b210c43820abba1bed1e4c9bc6ac064c，版本仍 0.78.0。改前备份 D:/备份/20261220-125800-p694-origin-cache/originals-head.zip（25,342,699 B，git archive HEAD），SHA-256 bf03486bcfaab88977649fd957b072816ef2c8caf76c93399063c88897663dd8；.analysis/p694-backup-path.txt 记路径、起点、校验值与还原办法。仅改转写读取及其星图详情调用，未写正式库或动 DSH 进程。

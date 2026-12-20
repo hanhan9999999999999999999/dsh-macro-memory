@@ -1,3 +1,17 @@
+## 发版后维护（2026-12-20，未发版）· P695 来源归属核对整理会话（内部台账）
+
+- 起点 HEAD ce6b83257f7c22bf50bc1a504f9f8b427116209f，版本仍 0.78.0。改前备份 D:/备份/20261220-130417-p695-provenance-session/originals-head.zip，25,348,651 B，SHA-256 f3fe9e10c59da30bfcb5ed0d6b0450f1465ddd9338c891503dd737a9ae030f87；.analysis/p695-backup-path.txt。备份由 git archive HEAD 生成，只作源码还原，不包含正式库、进程或 .analysis。
+
+- 根因链：lib/macro/provenance.js provenanceOf 的注释允许按六小时近似，但真实来源标识足以排除跨会话误认。vendor/meow-memory/lib/index.js shortSessionId 对 session- 前缀后的字符串取八位；finalizeDream 经 db.logDream 写入 window dream ${reason}: ${shortSessionId(sessionId)} 的摘要，reason 含 done、aborted 以及恢复/失败封存分支。旧读取循环仅校验 run_at 窗口并挑最早 at/rowId，从未检查摘要中的作者标识。隔离证实，来源 session-aaaa1111-0001、created_at 比整理早十五分钟；仅 bbbb2222 窗账时旧 provenanceOf 返回 bbbb2222，memory_read 回执却说会话 aaaa1111 在那次整理封存；同会话 aaaa1111 的稍晚恢复窗账在混合用例反被较早异会话账遮蔽。
+
+- 修法：新增内部纯函数 dreamSession(summary)，仅匹配 ^\s*window dream [^:]+:\s*(\S+) 读发起会话短标识，解析不出返回空。provenanceOf 在时间窗通过后，若 host 非空且与 shortSession(out.row.source_session) 不等则跳过；匹配或旧式无标识都沿用原 earliest at/rowId 选择。未改 vendor、schema、dream_log、写入时戳、隐藏过滤、回执文案或其他来源形态。限制：仍只是时间归属，旧账无会话标识者保留原近似；记录中没有每条记忆的封存名单，不去猜补历史。
+
+- 验据：.analysis/p695-repro.mjs 临时库用真实 rows、真实窗账形状，exit0，修前 p695-repro.log 两例均 picked bbbb2222，修后 p695-repro-after.log 仅异会话时 picked=null、note 为当次直接写；混合时 picked.summary 为 aaaa1111 且 note 时间来自较晚窗账，leftover=false。正式 tools/probe-gold.mjs 的 G16 保持迁移/整理/直写/无来源与无库不建库；新增 P695 断言 foreignIgnored（异会话账排除且退为直写）和 matchSelected（混账选同会话较晚 recovered 窗账，保留原 legacy 正对照）。旧生产 p695-red.log exit1，两个子例败；修后 p695-green1.log wall2977ms、p695-green2.log wall2321ms 均 exit0 全过，P695 2/2。基线与计时用第二轮 2321ms。
+
+- 相邻真实探针 exit0：.analysis/p695-adj-readonly-no-create.log 19/19；p695-adj-graph.log ALL PASS；p695-adj-graph-focus.log 23/23；p695-adj-chain-hidden.log 18/18。probe-graph 自留 E:/Temp/macro-graph-home-67h0zy，只清本轮精确自建目录并回读 leftover=False，其他旧目录未动。仅局部及根验，未全量。
+
+- 工程：.analysis/p695-baselines.cjs 守卫236键/counts10448/ms1229420、旧 gold38/1885/30000，只改 gold counts39/ms2321；新合计 counts10449/ms1229856，根 verify 自身2039已在表内，公开=合计+1=10450。check-all gold 描述尾补 P695。五处公开计数、EVAL 当前及历史标记、CHANGELOG、INTERNAL、FIX、重生 SKELETON 同步；最终以根验 MT068 实读为准。未改版本、未 push、未发版、未同步实装、未重启 DSH、未操作正式库。
+
 ## 发版后维护（2026-12-20，未发版）· P694 转写出处缓存失效与摘录字素边界（内部台账）
 
 - 起点 HEAD 10b2f163b210c43820abba1bed1e4c9bc6ac064c，版本仍 0.78.0。备份 D:/备份/20261220-125800-p694-origin-cache/originals-head.zip，25,342,699 B，SHA-256 bf03486bcfaab88977649fd957b072816ef2c8caf76c93399063c88897663dd8；.analysis/p694-backup-path.txt。git archive HEAD 仅作还原存档，不包含正式库、进程或 .analysis。

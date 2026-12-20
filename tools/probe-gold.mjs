@@ -412,6 +412,20 @@ if (denseUsable) {
     bad.length === 0 && notMade,
     bad.length === 0 ? `${Object.keys(shapes).length}/${Object.keys(shapes).length} 形态对，没库不建库` : `说不清的：${bad.join(' / ')}${notMade ? '' : '；还顺手建了个空库'}`,
   )
+  // [local-patch 2026-12-20 P695] 整理账带发起会话 id：别把别的会话的整理认到这条记忆头上。
+  const dual = now - 1_000_000
+  ins('probe-p695a', { src: 'session-cccc3333-0001', ts: dual })
+  ins('probe-p695b', { src: 'session-aaaa1111-0001', ts: dual })
+  d.p('INSERT INTO dream_log (run_at, summary, changes, note) VALUES (?,?,?,?)').run(dual + 120_000, 'window dream done: bbbb2222 groups=1 stamped=1 T=2026-12-20T04:00:00.000Z', '{}', '')
+  d.p('INSERT INTO dream_log (run_at, summary, changes, note) VALUES (?,?,?,?)').run(dual + 180_000, 'window dream recovered (interrupted): aaaa1111 stamped=1 groups=1 T=2026-12-20T04:01:00.000Z', '{}', '')
+  const foreignA = PROV.provenanceOf({ workspace: home, id: 'probe-p695a' })
+  const mixedB = PROV.provenanceOf({ workspace: home, id: 'probe-p695b' })
+  const p695 = {
+    foreignIgnored: foreignA.dream === null && !note('probe-p695a').includes('那次整理里封存') && note('probe-p695a').includes('当次直接写进来'),
+    matchSelected: String(mixedB.dream?.summary ?? '').includes('aaaa1111') && !String(mixedB.dream?.summary ?? '').includes('bbbb2222') && note('probe-p695b').includes('那次整理里封存'),
+  }
+  const p695Bad = Object.entries(p695).filter(([, ok]) => !ok).map(([k]) => k)
+  check('P695 来源归属核对整理会话：无关会话的账不冒领；混在一起时选同会话那一轮，旧式无会话账仍按时间近似', p695Bad.length === 0, p695Bad.length === 0 ? '2/2 归属正确' : `归属不对：${p695Bad.join(' / ')}`)
   for (const dir of [home, realHome]) {
     try {
       rmSync(dir, { recursive: true, force: true })
