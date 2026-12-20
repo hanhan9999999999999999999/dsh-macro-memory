@@ -405,7 +405,7 @@
 
 - 验据：原 probe-nebula-origin 7 项，扩充后 15。所有会话 unique sid，home mkdtemp 临时 DSH_HOME，zstdCompressSync 逐帧 appendFileSync，真实 decompressTranscript/readUserMessages/originOfMemory/Nebula.detail；NEBULA_TRANSCRIPT_INDEX_TTL=0 使索引随帧增长刷新（非 reset，可检验真实 TTL 路径），finally 还环境并删临时 home，不打开任何正式库。旧 .analysis/p694-red.log exit1，9 过 6 败：a growAfter:null，b 同一引擎 after:null，c wideHit:null，d narrowSecond 仍10分钟旧句，e first/second/detail 全是较早句，f length601/tail甲+孤立高代理/wellFormed:false；P670a–g、g 恰好600、h ASCII 通过。修后 p694-green1.log wall693ms、p694-green2.log wall614ms 均 exit0 ALL PASS15/15，f length600/tail甲甲…/wellFormed:true。
 
-- 相邻真实探针 exit0：probe-nebula-text 6 passed0failed、probe-nebula-link-unicode 19 passed0failed、probe-nebula 178/178、probe-nebula-routes 4/4、probe-nebula-diagnostics 11/11、probe-regions 49/49、probe-host ALL PASS。曾误拼不存在的 tools/probe-nebula-adapters.mjs 得 MODULE_NOT_FOUND，是调用名错，后按真实文件名全部成功；无产品失败。只局部及根验，未全量。
+- 相邻真实探针 exit0：probe-nebula-text 6 passed0failed、probe-nebula-link-unicode 19 passed0failed、probe-nebula 178/178、probe-nebula-routes 4/4、probe-nebula-diagnostics 11/11、probe-regions 49/49、probe-host ALL PASS。曾把探针文件名误拼成不存在的脚本，得 MODULE_NOT_FOUND，是调用名错，后按实际存在的探针文件名全部成功；无产品失败。只局部及根验，未全量。
 
 - 工程：.analysis/p694-baselines.cjs 守卫236键/counts10440/ms1230245、旧 origin7/1518/30000，只改 counts15/ms693，新合计10448/1229420；根 verify 自身2039在表内，公开=合计+1=10449。make-vendor-manifest 重生仅 nebula：67文件1579529B/sha256 21258a4fd6cf4ace；meow/schemastery/cosmokit不变。check-all 该探针描述尾补 P694。文档五处计数、EVAL当前行、CHANGELOG、INTERNAL、FIX、SKELETON 同步，根验读 MT068 为准。缓存为进程内状态，应用新代码需主人方便时重启，没有执行重启、同步或发版。
 

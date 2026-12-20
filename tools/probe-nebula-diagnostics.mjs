@@ -20,8 +20,9 @@ const winStack = 'D:\\Users\\Alice Smith\\Private Diary\\plugin.js:17:3'
 const winPlain = 'C:\\Users\\Alice Smith\\My Documents\\memory.bin'
 const unixStack = '/home/alice/My Secret/Diary/plugin.js:17:3'
 const unc = '\\\\fileserver\\Team Share\\Alice\\notes.md:2'
+const sampleVersion = '0.78.0'
 const report = buildDiagnostics({
-  version: '0.78.0',
+  version: sampleVersion,
   mode: 'probe',
   nebula: {
     graph: { nodes: [], edges: [], stats: {}, builtAt: 0 },
@@ -47,7 +48,7 @@ const plain = buildDiagnostics({ version: '0.78.0', nebula: { lastError: 'failed
 check('P653f 无空格绝对路径和裸数据库文件名维持原占位行为', plain.graph.lastError === 'failed [路径] and [路径]:9 plus [数据库]', plain.graph.lastError)
 const prose = buildDiagnostics({ version: '0.78.0', nebula: { lastError: 'ENOENT: missing file; retry in 5 seconds (not a path)', storeErrors: [], stores: [] } })
 check('P653g 普通错误说明与数字不被扩大匹配', prose.graph.lastError === 'ENOENT: missing file; retry in 5 seconds (not a path)', prose.graph.lastError)
-check('P653h 诊断报告保留来源计数与版本信度', report.version === '0.78.0' && report.sources.length === 1 && report.errors.length === 3 && typed.startsWith('memory-nebula diagnostics'), `${report.errors.length} errors`)
+check('P653h 诊断报告保留来源计数与版本信度', report.version === sampleVersion && report.sources.length === 1 && report.errors.length === 3 && typed.startsWith('memory-nebula diagnostics'), `${report.errors.length} errors`)
 
 const apostrophe = buildDiagnostics({ version: '0.78.0', nebula: { lastError: "cannot open D:\\Users\\O'Brien\\Private Diary\\notes.txt:3: access denied", storeErrors: [], stores: [] } })
 check('P653i 目录名里的撇号不会截断路径', apostrophe.graph.lastError === 'cannot open [路径]:3: access denied', apostrophe.graph.lastError)

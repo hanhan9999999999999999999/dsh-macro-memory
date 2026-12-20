@@ -10,9 +10,9 @@
 
 ![version](https://img.shields.io/npm/v/dsh-macro-memory?color=3BAEF0) ![downloads](https://img.shields.io/npm/dm/dsh-macro-memory?color=3BAEF0) ![license](https://img.shields.io/npm/l/dsh-macro-memory?color=2BD9C3) ![node](https://img.shields.io/badge/node-%E2%89%A524-0B1B2B) ![mcp](https://img.shields.io/badge/MCP-2025--06--18-3BAEF0) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2BD9C3) [![awesome-dsh-plugin](https://img.shields.io/badge/awesome--dsh--plugin-listed-2BD9C3)](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin)
 
-当前版本 **0.78.0** · [变更记录](docs/CHANGELOG.md) · [评测口径](docs/EVAL-CLAIMS.md) · 一条命令试：`npx -y dsh-macro-memory mcp`
+当前版本 **0.79.0** · [变更记录](docs/CHANGELOG.md) · [评测口径](docs/EVAL-CLAIMS.md) · 一条命令试：`npx -y dsh-macro-memory mcp`
 
-| 版本 | 0.78.0 |
+| 版本 | 0.79.0 |
 | --- | --- |
 | 运行时 | Node.js ≥ 24（DSH 插件或独立 CLI / MCP） |
 | 许可 | MIT |
@@ -244,9 +244,9 @@ Windows、macOS 与 Linux 使用同一套安装法：作为 DSH 插件装入 `pr
 
 | 自证项 | 当前读数 | 入口 |
 | --- | --- | --- |
-| 自证规模 | **236 支自检 / 10,603 条可执行断言** | `node tools/check-all.mjs` |
+| 自证规模 | **236 支自检 / 10,607 条可执行断言** | `node tools/check-all.mjs` |
 
-当前源码自检为 **236 支探针脚本、10,603 条可执行断言**（含根验证自身 1 条）。日常只跑受影响探针；全量入口留给里程碑，发版前按 [发布手册](docs/RELEASE.md) 验构建和发布面。
+当前源码自检为 **236 支探针脚本、10,607 条可执行断言**（含根验证自身 1 条）。日常只跑受影响探针；全量入口留给里程碑，发版前按 [发布手册](docs/RELEASE.md) 验构建和发布面。
 
 生成客户端 `lib/client.js` 当前为 **266,522 字节**，SHA-256 `7114ecb3460700da448247f3254ce0b5483bbf112f9a9a9b95b594e8b129f3e2`；由 vendor 源经 `node build.mjs` 生成，发布包包含同一份产物。
 

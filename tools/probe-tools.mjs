@@ -163,6 +163,40 @@ function maskNonCode(src) {
 // `import { root as ROOT }` 记成 `ROOT`，于是下文用 `ROOT` 时 `imported.has('root')` 为假
 // → 报「用了 root 但没导入」。两个探针改从 _root.mjs 取根时都写成 `root as ROOT` 就被这条
 // 假红挡下了。现在别名与本名都记：别名用来消「用了同名局部」，本名用来认「确实 import 了」。
+function bindsFunctionParam(code, name) {
+  const esc = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  for (let i = 0; i < code.length; i++) {
+    if (code[i] !== '(') continue
+    let depth = 1
+    let j = i + 1
+    for (; j < code.length && depth > 0; j++) {
+      if (code[j] === '(') depth++
+      else if (code[j] === ')') depth--
+    }
+    if (depth !== 0) continue
+    let k = j
+    while (k < code.length && /\s/.test(code[k])) k++
+    const before = code.slice(0, i).trimEnd()
+    const fn = /\bfunction\s*\*?\s*(?:[A-Za-z_$][\w$]*)?$/.test(before)
+    if (!code.startsWith('=>', k) && !fn) continue
+    const params = []
+    let part = ''
+    let inner = 0
+    for (let t = i + 1; t < j - 1; t++) {
+      const c = code[t]
+      if (c === '(' || c === '[' || c === '{') inner++
+      else if (c === ')' || c === ']' || c === '}') inner--
+      if (c === ',' && inner === 0) { params.push(part); part = '' } else part += c
+    }
+    params.push(part)
+    for (const rawParam of params) {
+      const param = rawParam.trim().replace(/^\.\.\./, '')
+      if (new RegExp('^' + esc + '\\s*(?:=|$)').test(param)) return true
+    }
+  }
+  return new RegExp('(?<![\\w.$])' + esc + '\\s*=>').test(code)
+}
+
 function findFreeVars(raw) {
   const importMatch = raw.match(/import \{([^}]*)\} from '\.\/_root\.mjs'/)
   const code = maskNonCode(raw)
@@ -193,7 +227,8 @@ function findFreeVars(raw) {
     const ownDecl =
       new RegExp('(?:const|let|var|function|class)\\s+' + name + '\\b').test(bodyCode) ||
       new RegExp('(?:const|let|var)\\s*\\[[^\\]]*\\b' + name + '\\b\\s*(?=[,\\]=])').test(bodyCode) ||
-      new RegExp('(?:const|let|var)\\s*\\{[^}]*\\b' + name + '\\b\\s*(?=[,}=])').test(bodyCode)
+      new RegExp('(?:const|let|var)\\s*\\{[^}]*\\b' + name + '\\b\\s*(?=[,}=])').test(bodyCode) ||
+      bindsFunctionParam(bodyCode, name)
     if (imported.has(name)) continue // 本名被直接导入：正常，走人
     const aliasNames = [...aliased.keys()].filter((k) => aliased.get(k) === name)
     const usedAlias = aliasNames.some((k) => wordRe(k).test(bodyNoKeys))
@@ -229,6 +264,10 @@ ok(findFreeVars("const s = { id: 1, at: Date.now() }\nconsole.log(at())").includ
 ok(findFreeVars("for (const [id, at, text] of rows) console.log(at)").length === 0, 'P426a 对照：数组解构里的同名局部变量不误报（probe-project 的 P354 夹具）', 'clean')
 ok(findFreeVars("const { at } = row\nconsole.log(at)").length === 0, 'P426b 对照：对象简写解构里的同名局部变量不误报', 'clean')
 ok(findFreeVars("const { at: stamp } = row\nconsole.log(at)").includes('at'), 'P426c 对照：对象解构改名后本名仍是自由变量', 'caught')
+ok(findFreeVars("const f = (data, value = data, at = 'data', out = [], seen = new WeakSet()) => at").length === 0, 'P735a 对照：箭头函数的默认形参含嵌套调用时不误报（probe-nebula-share）', 'clean')
+ok(findFreeVars("const add704 = (at, label) => at + label").length === 0, 'P735b 对照：箭头函数的普通形参与导出同名时不误报（probe-dream-panel）', 'clean')
+ok(findFreeVars("function render(at) { return at }").length === 0, 'P735c 对照：函数声明形参与导出同名时不误报', 'clean')
+ok(findFreeVars("const f = (value) => at(value)").includes('at'), 'P735d 对照：形参列表没有绑定该名字，函数体里仍算白用', 'caught')
 
 const classify = (name) =>
   orchestrated.has(name) ? 'step' : manual.has(name) ? 'manual' : importedBy.has(name) ? 'import' : 'orphan'

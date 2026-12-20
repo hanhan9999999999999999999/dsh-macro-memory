@@ -263,8 +263,8 @@ ok('K21 拿不到工作区 → 独立文案，不装成「没花过」', S.readS
     !viaAdmin.includes('贵的短条') && viaAdmin.includes('4 条 ·'),
     viaAdmin.split('\n')[1]?.trim(),
   )
-  // 同毫秒写入的 id 前 8 位会撞（本夹具前几条就是），短 id 用例必须单独造一行
-  await new Promise((r) => setTimeout(r, 20))
+  // [local-patch 2026-12-20 P790] id 前 8 位是约 36ms 的时间桶；等 20ms 仍可能同桶，等过整桶再单造一行。
+  await new Promise((r) => setTimeout(r, 48))
   db.insert({ level: 'fact', content: '短 id 用例：单独一行', project: '全局' })
   const freshId = db.p("SELECT id FROM fact WHERE content = '短 id 用例：单独一行'").get().id
   const short = S.readSpendPanel({ workspace: ws, hidden: new Set([freshId.slice(0, 8)]) })
@@ -327,11 +327,15 @@ ok('K21 拿不到工作区 → 独立文案，不装成「没花过」', S.readS
     onlyBody.split('\n').find((x) => x.includes('日志实测：')),
   )
   const shortHidden = S.readSpendPanel({ workspace: scopedWs, config: cfg, hidden: new Set([privateTag]) })
+  const emptyHidden = S.readSpendPanel({ workspace: scopedWs, config: cfg, hidden: new Set() })
+  // [local-patch 2026-12-20 P790] 只对账「日志实测」行；估算区的「单条超长（> 480 字）」随可见条目出现，不是实测值。
+  const shortMeasured = shortHidden.body.split('\n').find((x) => x.includes('日志实测')) ?? ''
+  const emptyMeasured = emptyHidden.body.split('\n').find((x) => x.includes('日志实测')) ?? ''
   ok(
     'P639e 隐藏账存八位短 id 也能滤掉对应 picks；空隐藏集则保留全部实测',
-    shortHidden.body.includes('2 轮命中注入共 160 字') && !shortHidden.body.includes('480 字') &&
-      S.readSpendPanel({ workspace: scopedWs, config: cfg, hidden: new Set() }).body.includes('4 轮命中注入共 480 字'),
-    shortHidden.body.split('\n').find((x) => x.includes('日志实测')),
+    shortMeasured.includes('2 轮命中注入共 160 字') && !shortMeasured.includes('480 字') &&
+      emptyMeasured.includes('4 轮命中注入共 480 字'),
+    shortMeasured,
   )
 }
 
