@@ -499,6 +499,42 @@ function seed(dir, name, { size = 40, ago = 0 } = {}) {
   )
 }
 
+// ── P728：归档目录建不出来时，每份没挪成的会话账都要落账，面板不把系统错误条数当文件数 ──
+{
+  const { ws, dir } = wsWithSessions()
+  seed(dir, 'p728-a.json', { ago: 60 * HOUR, size: 64 })
+  seed(dir, 'p728-b.json', { ago: 59 * HOUR, size: 96 })
+  const blocker = join(ws, '.dsh-meow', 'sessions-archive')
+  writeFileSync(blocker, 'occupied by a regular file', 'utf8')
+  const plan = R.planSessionPrune({ root: dir, workspace: ws, keepDays: 0, maxFiles: 0 })
+  const names = plan.move.map((r) => r.name)
+  const archive = R.sessionsArchiveRoot(ws, '.dsh-meow')
+  const blocked = R.applySessionPrune({ root: plan.root, archiveRoot: archive, names, workspace: ws })
+  const blockedText = R.reclaimText(plan, { applied: blocked })
+  ok(
+    'P728a 两份旧账都因归档目录创建失败而没挪成：各有一条带文件名的 mkdir 错误，不记成一份',
+    names.length === 2 && blocked.moved === 0 && blocked.skipped === 0 && blocked.errors.length === names.length &&
+      names.every((name) => blocked.errors.some((msg) => msg.startsWith(name + ': mkdir:'))) &&
+      names.every((name) => existsSync(join(dir, name))),
+    `moved=${blocked.moved} skipped=${blocked.skipped} errors=${JSON.stringify(blocked.errors)}`,
+  )
+  ok(
+    'P728b 面板按真实失败份数报「2 个没挪成」，逐项点名并明说一个都没挪走',
+    blockedText.includes('已经挪走 0 个') && blockedText.includes('2 个没挪成：') &&
+      !blockedText.includes('1 个没挪成：') &&
+      names.every((name) => blockedText.includes(name + ': mkdir:')),
+    blockedText.split('\n').find((line) => line.includes('没挪成')) ?? '',
+  )
+  rmSync(blocker)
+  const recovered = R.applySessionPrune({ root: plan.root, archiveRoot: archive, names, workspace: ws })
+  ok(
+    'P728c 正对照：移除归档路径上的普通文件后，同一批两份照常挪走，原内容保留且无错误',
+    recovered.moved === 2 && recovered.skipped === 0 && recovered.errors.length === 0 &&
+      names.every((name) => !existsSync(join(dir, name)) && readFileSync(join(archive, name), 'utf8') === (name.includes('-a') ? 'x'.repeat(64) : 'x'.repeat(96))),
+    `moved=${recovered.moved} skipped=${recovered.skipped} errors=${recovered.errors.join('；')}`,
+  )
+}
+
 try {
   rmSync(tmpRoot, { recursive: true, force: true })
 } catch {

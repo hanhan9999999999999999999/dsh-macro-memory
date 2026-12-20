@@ -23,7 +23,7 @@
 | `lib` | 2 | 313.4 KB |
 | `lib/core` | 18 | 212.4 KB |
 | `lib/dense` | 1 | 5.6 KB |
-| `lib/macro` | 67 | 1442.4 KB |
+| `lib/macro` | 67 | 1442.5 KB |
 | `lib/mcp` | 2 | 13.7 KB |
 | `lib/rerank` | 4 | 50.4 KB |
 | `lib/ui` | 2 | 32.3 KB |
@@ -93,7 +93,7 @@
 | `lib/macro/projects.js` | 22.3 | `PROJECT_INDEX_LEVELS:25` `PROJECT_INDEX_LIMIT:28` `splitProjectNames:31` `projectAnchor:78` `projectAnchorLine:89` `canonicalProjectName:121` `storedProjectNames:131` `projectIndex:177` `suggestProjects:268` `projectIndexText:297` `projectScopeText:344` `projectAliasNote:384` `projectSuggestionText:421` `projectSearchMissText:448` |
 | `lib/macro/prompt.js` | 8.8 | `GUIDE_NAME:11` `GUIDE_ORDER:12` `GUIDE_MAX_CHARS:22` `GUIDE_MIN_HEADROOM:24` `GUIDE_TAIL_MARK:26` `GUIDE_TEXT:28` `NAV_TEXT:50` `guideBudget:76` `clampGuide:107` `buildFullGuide:124` |
 | `lib/macro/provenance.js` | 8.0 | `provenanceOf:66` `provenanceNote:133` |
-| `lib/macro/reclaim.js` | 14.8 | `SESSIONS_DIR:26` `SESSIONS_ARCHIVE_DIR:28` `SESSIONS_KEEP_DAYS:30` `SESSIONS_MAX_FILES:32` `SESSIONS_PROTECT_MS:34` `assertDirectoryChain:48` `sessionsRoot:84` `stampText:92` `sessionsArchiveRoot:104` `planSessionPrune:130` `applySessionPrune:220` `reclaimText:321` |
+| `lib/macro/reclaim.js` | 14.9 | `SESSIONS_DIR:26` `SESSIONS_ARCHIVE_DIR:28` `SESSIONS_KEEP_DAYS:30` `SESSIONS_MAX_FILES:32` `SESSIONS_PROTECT_MS:34` `assertDirectoryChain:48` `sessionsRoot:84` `stampText:92` `sessionsArchiveRoot:104` `planSessionPrune:130` `applySessionPrune:220` `reclaimText:322` |
 | `lib/macro/redact.js` | 9.6 | `REDACT_MODES:17` `REDACT_TOOLS:23` `REDACT_RULE_COUNT:69` `scanSecrets:82` `redactText:114` `maybeRedact:169` `redactOutput:179` |
 | `lib/macro/render.js` | 1.1 | `errText:9` `renderToolText:15` |
 | `lib/macro/revisions.js` | 21.0 | `dropPrivateEraHistory:106` `resyncValidityCurrent:139` `currentRow:172` `applyPatches:238` `appendTo:263` `shrinkGuard:275` `REWRITE_MIN:295` `rewriteGuard:297` `saveRevision:312` `revisionCount:378` `listRevisions:390` `revisionRecord:414` `revisionContent:435` `revisionNote:447` |
@@ -210,14 +210,14 @@
 | `docs/ARCHITECTURE.md` | 26.4 |
 | `docs/BENCH-ZH.md` | 19.8 |
 | `docs/BLUEPRINT.md` | 14.3 |
-| `docs/CHANGELOG.md` | 1443.5 |
+| `docs/CHANGELOG.md` | 1444.4 |
 | `docs/CLAIMS-MATRIX.md` | 8.1 |
 | `docs/CONTRIBUTING.md` | 7.1 |
 | `docs/DECISIONS.md` | 19.7 |
 | `docs/DEVELOPMENT.md` | 14.0 |
-| `docs/EVAL-CLAIMS.md` | 508.2 |
+| `docs/EVAL-CLAIMS.md` | 509.4 |
 | `docs/GLOSSARY.md` | 16.3 |
-| `docs/INTERNAL.md` | 3187.5 |
+| `docs/INTERNAL.md` | 3190.3 |
 | `docs/INTRO.md` | 9.7 |
 | `docs/LIFECYCLE.md` | 2.3 |
 | `docs/MAC.md` | 12.2 |
