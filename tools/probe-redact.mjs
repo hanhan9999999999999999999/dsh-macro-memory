@@ -18,7 +18,8 @@
  * 断言口径与附录 A 对齐：TP 12 / FN 0 / FP 0 / TN 8。
  */
 import { root } from './_root.mjs'
-import { readFileSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import fs, { readFileSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
@@ -858,6 +859,49 @@ for (const [id, text] of CLEAN) {
   const outSigned = redactText(wrap701(signed701))
   const noteU = SEC.secretNote({ content: wrap701(unsigned701) })
   ok('P701d 有签名正对照完整打码；入库提醒点出 JWT 且不复述 token', outSigned.hits === 1 && !outSigned.text.includes(signed701) && outSigned.text.includes('[redacted:jwt:c123]') && noteU.includes('像 JWT') && !noteU.includes(unsigned701.split('.').slice(0, 2).join('.')), JSON.stringify({ outSigned, noteU }))
+}
+
+// ── P732：轮转最后一步失败后，重试不得吞掉上一代审计日志 ─────────────────────
+{
+  const ws732 = mkdtempSync(join(tmpdir(), 'probe-secret-recover-'))
+  let origRename732 = null
+  try {
+    mkdirSync(join(ws732, '.dsh-meow'), { recursive: true })
+    writeFileSync(join(ws732, '.dsh-meow', 'memory.db'), '')
+    const file732 = join(ws732, '.dsh-meow', 'secret-hits.jsonl')
+    const oldCurrent732 = 'C'.repeat(256 * 1024 + 16)
+    writeFileSync(file732, oldCurrent732)
+    writeFileSync(file732 + '.1', 'GEN1\n')
+    writeFileSync(file732 + '.2', 'GEN0\n')
+    origRename732 = fs.renameSync
+    let blocked732 = 0
+    fs.renameSync = function (from, to) {
+      if (String(from) === file732 && String(to) === file732 + '.1') {
+        blocked732 += 1
+        const err = new Error('P732 injected rename failure')
+        err.code = 'EPERM'
+        throw err
+      }
+      return origRename732.call(this, from, to)
+    }
+    syncBuiltinESMExports()
+    let first732 = null
+    try {
+      first732 = SEC.recordSecretHits({ workspace: ws732, dir: '.dsh-meow', id: 'p732-first', hits: [{ line: 1 }], kinds: ['openai'] })
+    } finally {
+      fs.renameSync = origRename732
+      origRename732 = null
+      syncBuiltinESMExports()
+    }
+    const read732 = (suffix) => existsSync(file732 + suffix) ? readFileSync(file732 + suffix, 'utf8') : null
+    ok('P732a 最后一次重命名失败时回执如实返回 null，当前账与两代旧账都原位保住', first732 === null && blocked732 === 1 && read732('') === oldCurrent732 && read732('.1') === 'GEN1\n' && read732('.2') === 'GEN0\n', JSON.stringify({ first: first732, blocked: blocked732, current: read732('')?.length, firstGen: read732('.1'), secondGen: read732('.2') }))
+    const retry732 = SEC.recordSecretHits({ workspace: ws732, dir: '.dsh-meow', id: 'p732-retry', hits: [{ line: 1 }], kinds: ['openai'] })
+    const current732 = read732('') ?? ''
+    ok('P732b 故障解除后重试成功：上一代归档到 .2，旧当前归档到 .1，新命中写回当前账', Boolean(retry732) && read732('.1') === oldCurrent732 && read732('.2') === 'GEN1\n' && current732.includes('"id":"p732-retry"') && !current732.includes('p732-first') && !existsSync(file732 + '.2.rotating'), JSON.stringify({ retry: Boolean(retry732), firstLen: read732('.1')?.length, secondGen: read732('.2'), appended: current732.includes('p732-retry'), parked: existsSync(file732 + '.2.rotating') }))
+  } finally {
+    if (origRename732) { fs.renameSync = origRename732; syncBuiltinESMExports() }
+    try { rmSync(ws732, { recursive: true, force: true }) } catch {}
+  }
 }
 
 console.log('')

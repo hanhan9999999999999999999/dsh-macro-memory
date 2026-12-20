@@ -95,7 +95,7 @@ const STEPS = [
   ['tools/probe-cli-exit.mjs', '读不到不许退 0：read 找不到 / 短 id 撞车 / 没回执一律退 2（--json 同样），project 名字一条都对不上退 2，但 project * 仍退 0、缺参数仍退 1；update/forget 的既有失败口径一并钉住'],
   ['tools/probe-cli-surface.mjs', '参数面自洽（静态扫描，不起引擎）：代码读到的参数都在 KNOWN 里（漏登记会让 `--新参数 值` 被判未知、吞值退 2）、KNOWN 没有死键（只在表里没人接）、HELP 宣传的每个 --x 都认（防帮助先写实现没跟）、cli* 辅助函数都在扫描名单里（防判据被新增辅助绕过）、KNOWN 每个键都在帮助里露面（防能用却查不到）'],
   ['tools/probe-doc-refs.mjs', '文档里「可以照着敲」的脚本引用必须真能敲到：只扫围栏代码块（叙述性提及与「不是 node tools/verify.mjs」这类反例本来就不该存在，一把抓会把 20 处历史叙述判成红）、根脚本（构建脚本与仓根 verify）同判、引用数地板 100（扫描器坏掉不许静默归零）、判别力自测（假围栏块必须报出两条缺失）'],
-  ['tools/probe-redact.mjs', '出口脱敏 L1（PLAN-SECURITY §4.2）：15 条规则 + 三档 + 幂等 + 语料零误报 + 名单与 CONTENT_TOOLS 静态同步（R35 防「新增工具忘了登记」静默绕过）；JWT 规则同时识别无签名及短签名，入库提醒不复述凭据（P701）'],
+  ['tools/probe-redact.mjs', '出口脱敏 L1（PLAN-SECURITY §4.2）：15 条规则 + 三档 + 幂等 + 语料零误报 + 名单与 CONTENT_TOOLS 静态同步（R35 防「新增工具忘了登记」静默绕过）；JWT 规则同时识别无签名及短签名，入库提醒不复述凭据（P701）；审计日志轮转最后一步失败时保留两代原文，故障解除后重试仍保留上一代并继续追加（P732）'],
   ['tools/probe-client-ui.mjs', '浏览器侧四类 UI 向 slots 注册'],
   ['tools/coverage-audit.mjs', '17 个原工具 → 9 个统一工具的覆盖审计'],
   ['tools/param-audit.mjs', '参数级覆盖：原参数与必填都没退化'],
