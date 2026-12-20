@@ -1,3 +1,15 @@
+## 发版后维护（2026-12-20，未发版）· P681 英文相对期限也进入正文到期推断
+
+- 起点 HEAD 1ea0ba7a，版本仍 0.78.0。改前备份 D:\备份\20261220-112037-p681-english-expiry\originals-head.zip（25,277,507 B，git archive HEAD），SHA-256 a7f96afb0d4f4e15acebc8c9bec4a58805b3dadaf310c292155d4d7fe28b13c9；.analysis/p681-backup-path.txt 记路径、HEAD 与还原命令。只改 lib/macro/expiry.js、tools/probe-expiry.mjs、tools/baselines.json、tools/check-all.mjs 与文档，未操作正式库、运行中的进程或 vendor。
+
+- 缺陷：parseExpiryHint 已支持英文 next 星期、in N days 和中文带星期/礼拜的下周日期，但 inferExpiry 第二道闸门自己维护的 RELATIVE_CUE 更窄，漏掉这些解析器认得的说法；ACTION_CUE 只有中文，纯英文「相对日期 + 要做的事」到不了解析器。另 today/tonight/tomorrow 被锚定句首，Send the invoice tomorrow 这种自然句尾写法即使过了闸门也解析为空。实际 memory_remember 只写正文，不记到期旁表，后续缺少到期提醒与检索压后；正文和状态未损坏。
+
+- 最小修法：RELATIVE_CUE 直接由 REL_TOKEN 构造，两边不再各自维护；ACTION_CUE 增补 need/have/plan to 与常见交付、提交、审查、会议、回复等英文动作的现在/进行/第三人称形式，不收过去式。移除英文 today/tonight/tomorrow 的句首锚点，改用词边界；中文锚点、日期算法、显式提示优先、旁表结构、提醒与压后策略不变。
+
+- 验证：probe-expiry 在 P678 后新增 P681a–g 七项，共 141 条。最终探针在自建 detached worktree 的旧源码 .analysis/p681-final-red.log exit1 wall 3778ms：136 PASS / 5 FAIL，P681a/b/d/f/g 失败，P681c 解析正对照与 P681e 否定对照通过。修后 .analysis/p681-final-green1.log、p681-final-green2.log 各 141 PASS / 0 FAIL、exit0，直接计时 3611ms / 3820ms，取 3611ms 入基线，budgetMs 30000 不变。覆盖 next Monday/Tuesday/Friday、in 3 days、句尾 tomorrow/today/tonight、中文下星期三/下礼拜五与旧下周一回归、四种普通天气/已完成交付反例、固定时钟旁表回执、真实 memory_remember 落库。
+
+- 还原：解压 originals-head.zip 到隔离目录，只取 lib/macro/expiry.js、tools/probe-expiry.mjs 覆盖还原位置，再恢复旧基线并重生文档；或按该维护提交的父提交恢复相应文件。表内其它修复与历史记录保留。本轮未提交前不写最终提交号，最终见回执。
+
 ## 发版后维护（2026-12-20，未发版）· P680 追加失败不再被回报成已落账
 
 - 起点 HEAD 592cb589，版本仍 0.78.0。改前备份 D:\备份\20261220-111303-p680-append-failures\originals-head.zip（25,272,787 B，git archive HEAD），SHA-256 565889a23ff143664a3757bf064e0689acf7b65baf2438572b5da411b077dab7；.analysis/p680-backup-path.txt 记路径与 HEAD。只改 lib/core/client.js、lib/core/breadcrumb.js、lib/macro/secret.js、追加探针、基线与文档，未操作正式库、运行中的进程或 vendor。

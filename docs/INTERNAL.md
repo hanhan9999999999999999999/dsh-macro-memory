@@ -1,3 +1,19 @@
+## 发版后维护（2026-12-20，未发版）· P681 英文相对期限推断（内部台账）
+
+- 边界与备份：HEAD 1ea0ba7a6f1a270dc498de9bc1a3a267adca4aec，version 0.78.0；备份 D:\备份\20261220-112037-p681-english-expiry\originals-head.zip，25,277,507 B，SHA-256 a7f96afb0d4f4e15acebc8c9bec4a58805b3dadaf310c292155d4d7fe28b13c9，.analysis/p681-backup-path.txt。只改 lib/macro/expiry.js、tools/probe-expiry.mjs、tools/baselines.json、tools/check-all.mjs 与文档。未写正式库、未重启/结束进程、未发版或同步实装。
+
+- 根因与影响：lib/macro/expiry.js 的 REL_TOKEN 是解析器与截止绑定使用的统一相对日期表，包含 next/this weekday、in N days/weeks/months、下星期三、下礼拜五等；注释称只用于「相对日期 + 动作」第二道闸门的 RELATIVE_CUE 却是手抄的较窄正则，漏了这些。ACTION_CUE 全为中文，所以 RELATIVE_CUE 已列的 today/tonight/tomorrow 与英文周/周尾也只能和中文动作混用，纯英文承诺无法触发。英文 today/tonight/tomorrow 分支还只匹配句首，而其他英文相对日期不限位置。结果是有明确行动和相对期限的英文正文不产生 inferred 到期；写后旁表为空，后续无到期提醒或压后。不会删除正文、改 status 或放宽可见范围。
+
+- 隔离与红证：固定本地时间 2026-12-20 12:00（周日），旧 inferExpiry 对 Submit the report next Monday/We need to review the pull request next Tuesday/I need to submit the report in 3 days/Send the client the invoice tomorrow/The team is preparing the demo next Friday 全为 null，单独 parseExpiryHint 已得 12-21/12-22/12-23/12-25。.analysis/p681-red-final.log 及在 HEAD 自建临时 worktree 上运行最终探针的 .analysis/p681-final-red.log 留红：后者 exit1、136 PASS /5 FAIL，失败仅 P681a/b/d/f/g，c 的解析正对照与 e 的否定对照通过。初稿把下星期三误写成周二期望，核对真实日历后改周三并留最终记录；旧下周三本来就正确，修正的是测试期望。
+
+- 修复：RELATIVE_CUE = new RegExp(REL_TOKEN, 'i') 单一来源。ACTION_CUE 保留全部中文，另收 needs/have/has to、plans to，以及 submit/finish/complete/deliver/release/deploy/launch/ship/send/reply/respond/confirm/review/check/meet/interview/prepare/present/renew/attend/handle/follow up/wrap up/turn in 的常见现在、进行、第三人称形式；不含过去式，避免 The report was delivered today / I submitted the report today 误记。parseExpiryHint 的英文 today/tonight/tomorrow 改为词边界搜索；中文 today/tomorrow 分支仍句首。日期算法、显式提示、提醒/压后、旁表 DDL 与写入口均未改。
+
+- 中途红与最终绿：第一次生产改动后 P681b 仍红：in 3 days 与 next Friday 已过，tomorrow 在句尾仍为 null；定位到解析器英文锚点并修复，随后补 today/tonight 句尾判据，用旧树重跑最终红。.analysis/p681-final-green1.log、p681-final-green2.log 均 141 PASS / 0 FAIL、exit0，外部计时 3611ms / 3820ms。探针前 134 条全保留，新增 7 条。只清理本次自建 E:\Temp\macro-expiry-home-* 临时目录，确认最终无残留。
+
+- 相邻与入口：.analysis/p681-adj-expiry-only.log exit0，ALL PASS 7 passed；p681-adj-precomputed.log exit0，78 passed/0 failed；p681-adj-date-anchor.log exit0，ALL PASS 20/20；p681-adj-ambient-view.log exit0，ALL PASS。定向 node tools/check-all.mjs --only=probe-expiry.mjs → .analysis/p681-targeted.log exit0，1/1，4.3s/30s，断言 141 与基线一致。仅这些相邻、定向和根验，未跑全量。
+
+- 工程账：tools/baselines.json 实际写前读盘 233 支 counts134/ms3670/budget30000；写后 tools/probe-expiry.mjs counts141/ms3611，总 counts10369/ms1229515，其余条目未动。根 verify.mjs 自身 2039，对外含根自证 10370。tools/check-all.mjs 描述补 P681；五份公开计数、EVAL 当前健康行、CHANGELOG/INTERNAL/FIX 同步、skeleton 重生。vendor 未变，无需重生 vendor 清单。还原取备份原件与旧基线；提交后不以新 HEAD 当原始还原源。
+
 ## 发版后维护（2026-12-20，未发版）· P680 追加失败的返回值消费者（内部台账）
 
 - 边界与备份：HEAD 592cb589f80c03fc0f476e2c3578c2fec719ec9a，version 0.78.0；备份 D:\备份\20261220-111303-p680-append-failures\originals-head.zip，25,272,787 B，SHA-256 565889A23FF143664A3757BF064E0689ACF7B65BAF2438572B5DA411B077DAB7，.analysis/p680-backup-path.txt。只改 lib/core/client.js、lib/core/breadcrumb.js、lib/macro/secret.js、tools/probe-append-torn.mjs、tools/check-all.mjs、tools/baselines.json 与文档。未写正式库、未重启/结束进程、未发版或同步实装。

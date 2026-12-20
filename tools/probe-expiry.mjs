@@ -899,6 +899,91 @@ check('F3 过期条仍在榜上', demoted.rows.length === 2 && demoted.rows[1]?.
   )
 }
 
+// ── P681：正文里的英文相对到期承诺，以及解析器已认的相对日期，都要能过推断闸门 ──
+{
+  const p681Base = new Date(2026, 11, 20, 12, 0, 0).getTime()
+  const p681NextMonday = dayEnd(2026, 12, 21)
+  const p681NextTuesday = dayEnd(2026, 12, 22)
+  const p681NextWednesday = dayEnd(2026, 12, 23)
+  const p681InThreeDays = p681NextWednesday
+  const p681NextFriday = dayEnd(2026, 12, 25)
+  const p681EnglishA = expiry.inferExpiry('Submit the report next Monday.', p681Base)
+  const p681EnglishB = expiry.inferExpiry('We need to review the pull request next Tuesday.', p681Base)
+  check(
+    'P681a 英文正文里的提交、审查承诺带 next 星期，能推断到对应截止日',
+    p681EnglishA === p681NextMonday && p681EnglishB === p681NextTuesday,
+    `next Monday=${fmt(p681EnglishA ?? 0)} / next Tuesday=${fmt(p681EnglishB ?? 0)}`,
+  )
+  const p681EnglishC = expiry.inferExpiry('I need to submit the report in 3 days.', p681Base)
+  const p681EnglishD = expiry.inferExpiry('Send the client the invoice tomorrow.', p681Base)
+  const p681EnglishE = expiry.inferExpiry('The team is preparing the demo next Friday.', p681Base)
+  const p681Today = expiry.inferExpiry('Finish the report today.', p681Base)
+  const p681Tonight = expiry.inferExpiry('Deploy the release tonight.', p681Base)
+  check(
+    'P681b 英文 in N days 及句尾 tomorrow/today/tonight、next 星期的动作句都照常推断',
+    p681EnglishC === p681InThreeDays && p681EnglishD === p681NextMonday && p681EnglishE === p681NextFriday &&
+      p681Today === dayEnd(2026, 12, 20) && p681Tonight === dayEnd(2026, 12, 20),
+    `in 3 days=${fmt(p681EnglishC ?? 0)} / tomorrow=${fmt(p681EnglishD ?? 0)} / next Friday=${fmt(p681EnglishE ?? 0)} / today=${fmt(p681Today ?? 0)} / tonight=${fmt(p681Tonight ?? 0)}`,
+  )
+  const p681Parsed = [
+    expiry.parseExpiryHint('next Monday', p681Base),
+    expiry.parseExpiryHint('in 3 days', p681Base),
+    expiry.parseExpiryHint('下星期三', p681Base),
+    expiry.parseExpiryHint('下礼拜五', p681Base),
+  ]
+  check(
+    'P681c 正对照：单独的 next 星期、in N days、下星期三、下礼拜五解析器本来就会算',
+    p681Parsed[0] === p681NextMonday && p681Parsed[1] === p681InThreeDays &&
+      p681Parsed[2] === p681NextWednesday && p681Parsed[3] === p681NextFriday,
+    p681Parsed.map((at) => fmt(at ?? 0)).join(' / '),
+  )
+  const p681ChineseA = expiry.inferExpiry('下星期三要交报告。', p681Base)
+  const p681ChineseB = expiry.inferExpiry('下礼拜五完成验收。', p681Base)
+  const p681ChineseC = expiry.inferExpiry('下周一要交报告。', p681Base)
+  check(
+    'P681d 中文带星期/礼拜的相对日期加动作同样过闸，原来下周一的说法不变',
+    p681ChineseA === p681NextWednesday && p681ChineseB === p681NextFriday && p681ChineseC === p681NextMonday,
+    `下星期三=${fmt(p681ChineseA ?? 0)} / 下礼拜五=${fmt(p681ChineseB ?? 0)} / 下周一=${fmt(p681ChineseC ?? 0)}`,
+  )
+  const p681Quiet = [
+    'Today was a wonderful day.',
+    'Tomorrow will be sunny.',
+    'The report was delivered today.',
+    'I submitted the report today.',
+  ]
+  const p681QuietGot = p681Quiet.map((text) => expiry.inferExpiry(text, p681Base))
+  check(
+    'P681e 否定对照：普通天气、已完成交付的历史陈述不记为到期',
+    p681QuietGot.every((at) => at === null),
+    p681QuietGot.map((at) => String(at)).join(' / '),
+  )
+  const p681Id = 'p681-english-inferred'
+  const p681Note = expiry.expiryAfterWrite({
+    workspace: ws, dir, id: p681Id, content: 'Submit the quarterly report next Monday.', explicit: '', at: p681Base,
+  })
+  const p681Saved = expiry.readExpiry({ workspace: ws, dir, id: p681Id })
+  check(
+    'P681f 写后旁表与回执都记下英文承诺的 12 月 21 日，来源仍是正文推断',
+    p681Saved.expiry?.at === p681NextMonday && p681Saved.expiry?.source === 'inferred' &&
+      p681Note.includes('2026-12-21') && p681Note.includes('从正文认出'),
+    `reply=${p681Note} | expiry=${JSON.stringify(p681Saved.expiry)}`,
+  )
+  const p681Real = 'Submit the P681 quarterly report next Monday.'
+  const p681Reply = String(await run('memory_remember', {
+    content: p681Real, project: '过期探针-p681',
+    keywords: ['P681', 'expiry', 'english', 'deadline', 'submit', 'next monday', '到期推断', '回执'],
+    importance: 2,
+  }))
+  const p681Row = db.p('SELECT id FROM fact WHERE content = ?').get(p681Real)
+  const p681Got = expiry.readExpiry({ workspace: ws, dir, id: p681Row?.id ?? '' })
+  check(
+    'P681g 真实 memory_remember 不传 expires_hint，也把英文相对承诺记入到期旁表',
+    Boolean(p681Row?.id) && p681Got.expiry?.source === 'inferred' && p681Got.expiry?.at > Date.now() - 1000 &&
+      new Date(p681Got.expiry.at).getDay() === 1 && p681Reply.includes('记下到期时间'),
+    `reply=${p681Reply.slice(-320)} | expiry=${JSON.stringify(p681Got.expiry)}`,
+  )
+}
+
 console.log('---')
 console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURE(S)`)
 console.log(`临时 DSH_HOME：${home}`)
