@@ -194,6 +194,42 @@ const p634Scoped = buildWhy({ ...p634Opts, hidden: p634Hidden })
 check('P634b 别人的 private 不占扫描窗口：仍点名可见冲突而非误报没有', p634Scoped.includes('P634可见冲突标题') && !p634Scoped.includes('没有发现同题冲突'), clip(p634Scoped.slice(p634Scoped.indexOf('### 同题冲突')), 420))
 check('P634c 隐藏条目与正文不进解释', !p634Scoped.includes('P634私有占位标题') && !p634Scoped.includes('无关的私有占位正文'), clip(p634Scoped.slice(p634Scoped.indexOf('### 同题冲突')), 420))
 
+// [P711] 同题扫描的可见配额已经不被 private 占用；其他可见项目也不能挤掉同项目的旧冲突。
+const P711_TARGET = 'valid711-1111-2222-3333-444444444444'
+const P711_CONFLICT = 'valid712-1111-2222-3333-444444444444'
+const p711Base = { level: 'fact', project: 'P711 同题窗口', keywords: ['P711', '冲突'], status: 'active' }
+db.insert({
+  ...p711Base, id: P711_TARGET, title: 'P711目标',
+  content: 'Alpha 网关端口是 8080，发布前必须核对生产审计通道。',
+  created_at: T0 + 500000, updated_at: T0 + 500000,
+})
+db.insert({
+  ...p711Base, id: P711_CONFLICT, title: 'P711本项目旧冲突',
+  content: 'Alpha 网关端口是 9090，发布前必须核对生产审计通道。',
+  created_at: T0 + 499000, updated_at: T0 + 499000,
+})
+const p711Opts = { workspace: ws, dir: DIR, id: P711_TARGET, limit: 3 }
+const p711Control = buildWhy(p711Opts)
+check('P711a 正对照：没有其他项目占位时点名本项目旧冲突', p711Control.includes('P711本项目旧冲突') && !p711Control.includes('没有发现同题冲突'), clip(p711Control.slice(p711Control.indexOf('### 同题冲突')), 360))
+for (let i = 0; i < 119; i += 1) {
+  db.insert({
+    level: 'fact', id: `valid71u-${String(i).padStart(4, '0')}-3333-4444-5555-666666666666`,
+    title: `P711无关项目 ${i}`, content: '完全不相关的烘焙配方与天气闲聊。',
+    project: `P711无关项目${i}`, keywords: ['无关'], status: 'active',
+    created_at: T0 + 600000 + i, updated_at: T0 + 600000 + i,
+  })
+}
+const p711Under = buildWhy(p711Opts)
+check('P711b 边界正对照：119 条其他项目记录之后，第 120 个名额仍可找到同项目冲突', p711Under.includes('P711本项目旧冲突') && !p711Under.includes('没有发现同题冲突'), clip(p711Under.slice(p711Under.indexOf('### 同题冲突')), 360))
+db.insert({
+  level: 'fact', id: 'valid71u-0119-3333-4444-5555-666666666666',
+  title: 'P711无关项目 119', content: '完全不相关的烘焙配方与天气闲聊。',
+  project: 'P711无关项目119', keywords: ['无关'], status: 'active',
+  created_at: T0 + 600119, updated_at: T0 + 600119,
+})
+const p711Full = buildWhy(p711Opts)
+check('P711c 120 条其他项目的新记录不占同项目扫描名额', p711Full.includes('P711本项目旧冲突') && !p711Full.includes('没有发现同题冲突') && !p711Full.includes('P711无关项目'), clip(p711Full.slice(p711Full.indexOf('### 同题冲突')), 420))
+
 meow.closeAllDbs?.()
 console.log(`\n${fail === 0 ? 'ALL PASS' : 'FAILED'}  ${pass} passed, ${fail} failed`)
 process.exit(fail === 0 ? 0 : 1)

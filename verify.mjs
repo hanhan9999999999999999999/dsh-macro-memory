@@ -12261,8 +12261,8 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   )
   check('FE 撞车: 前缀口径就是 8 位（多一位少一位都不算命中）', C2.prefixState(['0mwabcde-1'], '0mwabcde-1') === 1 && C2.prefixState(['0mwabcde-1'], '0mwabcde-') === 1)
 
-  const mineBlocks = chainSrc2.match(/const state = matched\.length === 1\s*\? \(visibleMatched\.length === 1 \? 'exact' : 'hidden'\)\s*: matched\.length === 0 \? 'absent' : 'ambiguous'/g) ?? []
-  check('FE 源码: 接手者状态按全库命中与可见性写在数据里（exact/hidden/absent/ambiguous，不是文案里猜；P685）', mineBlocks.length === 1)
+  const mineBlocks = chainSrc2.match(/const known = markId\.length >= SHORT \? matched\.length : visibleMatched\.length\s*const state = known === 1\s*\? \(visibleMatched\.length === 1 \? 'exact' : 'hidden'\)\s*: known === 0 \? 'absent' : 'ambiguous'/g) ?? []
+  check('FE 源码: 接手者状态按全库命中与可见性写在数据里（exact/hidden/absent/ambiguous，不是文案里猜；P685；短前缀只数可见 P712）', mineBlocks.length === 1)
   check(
     'FE 消歧: 前缀撞车时用取代句里的开头再筛一遍（同一秒写的条目必然撞前缀）',
     C2.headMatch('链诚实探针乙：0.2.139 交付态，链要', '链诚实探针乙：0.2.139 交付态，链要说出接…') === true &&

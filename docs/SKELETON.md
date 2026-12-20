@@ -23,7 +23,7 @@
 | `lib` | 2 | 313.4 KB |
 | `lib/core` | 18 | 212.4 KB |
 | `lib/dense` | 1 | 5.6 KB |
-| `lib/macro` | 67 | 1436.2 KB |
+| `lib/macro` | 67 | 1436.6 KB |
 | `lib/mcp` | 2 | 13.7 KB |
 | `lib/rerank` | 4 | 50.4 KB |
 | `lib/ui` | 2 | 32.3 KB |
@@ -62,7 +62,7 @@
 | `lib/macro/assurance.js` | 9.3 | `EVIDENCE_LEVELS:14` `EVIDENCE_REF_MAX:15` `normalizeEvidenceLevel:45` `seedEvidenceLevel:52` `evidenceLabel:56` `readEvidence:85` `saveEvidence:115` `evidenceSavedNote:177` `evidenceNote:189` |
 | `lib/macro/brand.js` | 4.0 | `BRAND_MAP:13` `brandText:33` `nameHints:44` `ORIGINAL_MARK:50` `withNameHints:61` `brandDeep:73` |
 | `lib/macro/bridge.js` | 7.1 | `DEFAULT_TOOL_WAIT_MS:28` `CONTENT_TOOLS:31` `createBridge:43` |
-| `lib/macro/chain.js` | 14.3 | `SUPERSEDE_MARK:37` `shortId:65` `prefixState:73` `headMatch:93` `supersededBy:105` `successionOf:154` `successionNote:251` |
+| `lib/macro/chain.js` | 14.5 | `SUPERSEDE_MARK:37` `shortId:65` `prefixState:73` `headMatch:93` `supersededBy:105` `successionOf:154` `successionNote:253` |
 | `lib/macro/clip.js` | 1.7 | `ELLIPSIS:9` `cutHead:18` `cutTail:27` `clipText:36` `charCount:47` |
 | `lib/macro/contract.js` | 30.2 | `NODE_MISSING_MARK:66` `LINKED_MARK:69` `MISSING_PAIR_MARK:72` `SELF_PAIR_MARK:75` `NOT_READY_MARK:78` `PATH_MISSING_NODES_MARK:96` `PATH_NOT_IN_GRAPH_MARK:97` `PATH_UNRELATED_MARK:98` `PATH_ENGINE_STALE_MARK:99` `PATH_EMPTY_GRAPH_MARK:104` `pathAnswerKind:116` `RECALL_EMPTY_GRAPH_MARK:141` `RECALL_NO_MATCH_MARK:142` `recallAnswerKind:150` `HYGIENE_EMPTY_GRAPH_MARK:167` `hygieneAnswerKind:174` `STATS_EMPTY_GRAPH_MARK:191` `statsAnswerKind:198` `INSPECT_EMPTY_GRAPH_MARK:221` `INSPECT_NOT_FOUND_MARK:222` `inspectAnswerKind:225` `SOURCES_EMPTY_MARK:246` `sourcesAnswerKind:249` `BRIDGE_EMPTY_MARK:266` `BRIDGE_NOT_EMPTY_MEMORY_MARK:267` `bridgeAnswerKind:270` `SIMILAR_NOT_COMPUTED_MARK:292` `SIMILAR_NONE_MARK:293` `SIMILAR_AMBIGUOUS_MARK:295` `SIMILAR_NOT_FOUND_MARK:296` `similarAnswerKind:299` `PROJECT_NAME_NOT_FOUND_MARK:321` `PROJECT_OTHER_LAYERS_MARK:322` `PROJECT_TRULY_EMPTY_MARK:323` `projectAnswerKind:326` `DREAM_NOTHING_MARK:344` `DREAM_BUSY_MARK:345` `DREAM_NOT_STARTED_MARK:346` `dreamAnswerKind:349` `UPDATE_NOTHING_MARK:367` `UPDATE_PARTIAL_MARK:368` `UPDATE_NOT_FOUND_MARK:369` `UPDATE_NOOP_PREFIX:373` `UPDATE_MISSING_TEXT:376` `updateAnswerKind:379` `REMEMBER_LEVEL_FALLBACK_MARK:401` `REMEMBER_DROPPED_MARK:402` `REMEMBER_MERGED_MARK:403` `rememberAnswerKind:406` `SEARCH_LEVEL_NONE_MARK:427` `SEARCH_LEVEL_PARTIAL_MARK:428` `SEARCH_SCOPE_ONLY_MARK:429` `SEARCH_NO_REPLY_MARK:430` `SEARCH_EMPTY_LIB_MARK:445` `SEARCH_NO_SUCH_WORD_MARK:446` `SEARCH_NOT_RANKED_MARK:447` `SEARCH_STATUS_NONE_MARK:453` `SEARCH_MODE_BAD_MARK:454` `searchAnswerKind:457` `READ_AMBIGUOUS_MARK:486` `READ_NOT_FOUND_MARK:487` `READ_NO_REPLY_MARK:488` `readAnswerKind:491` `SLOT_KEYS:517` |
 | `lib/macro/cost.js` | 10.5 | `recordCall:60` `costScope:109` `readCost:141` `costReport:236` `withCost:241` |
@@ -112,7 +112,7 @@
 | `lib/macro/version-recall.js` | 10.1 | `planVersionRecall:32` `versionAllowsExpand:53` `versionSearchArgs:58` `combineVersionHits:72` `versionEvidence:86` `versionKnownProjects:90` `orderVersionHits:99` |
 | `lib/macro/visibility.js` | 7.8 | `ownerStoreFor:59` `recordOwnerFor:76` `inheritOwnerFor:95` `touchOwnerFor:117` `visibilityFor:133` `withVisibility:167` `hiddenHit:183` |
 | `lib/macro/vocab.js` | 11.3 | `VOCAB_LEVELS:20` `VOCAB_INDEX_LIMIT:23` `MIN_SUGGEST_SCORE:30` `keywordsOf:41` `cleanTerm:59` `termScore:128` `vocabIndex:162` `suggestTerms:247` `termMissText:273` |
-| `lib/macro/why.js` | 16.3 | `buildWhy:167` |
+| `lib/macro/why.js` | 16.5 | `buildWhy:168` |
 | `lib/mcp/server.js` | 8.2 | `serveStdio:43` |
 | `lib/mcp/stdio.js` | 5.5 | `versionOf:27` `workspaceOf:37` `startMcp:62` `main:119` |
 | `lib/rerank/download.js` | 3.5 | `FILES:19` `CJK_REPO:28` `CJK_FILES:29` `downloadModel:62` |
@@ -210,14 +210,14 @@
 | `docs/ARCHITECTURE.md` | 26.4 |
 | `docs/BENCH-ZH.md` | 19.8 |
 | `docs/BLUEPRINT.md` | 14.3 |
-| `docs/CHANGELOG.md` | 1430.0 |
+| `docs/CHANGELOG.md` | 1431.5 |
 | `docs/CLAIMS-MATRIX.md` | 8.1 |
 | `docs/CONTRIBUTING.md` | 7.1 |
 | `docs/DECISIONS.md` | 19.7 |
 | `docs/DEVELOPMENT.md` | 14.0 |
-| `docs/EVAL-CLAIMS.md` | 491.6 |
+| `docs/EVAL-CLAIMS.md` | 493.0 |
 | `docs/GLOSSARY.md` | 16.3 |
-| `docs/INTERNAL.md` | 3138.1 |
+| `docs/INTERNAL.md` | 3144.1 |
 | `docs/INTRO.md` | 9.7 |
 | `docs/LIFECYCLE.md` | 2.3 |
 | `docs/MAC.md` | 12.2 |

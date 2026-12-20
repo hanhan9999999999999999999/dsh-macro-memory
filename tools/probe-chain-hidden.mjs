@@ -208,6 +208,35 @@ check('P685e 隐藏与公开同前缀且开头都相符 → ambiguous，不归�
 const ch685VisOnly = chain.successionOf({ workspace: ws, dir: DIR, id: P685_OLD, hidden: new Set([P685_VIS]) })
 check('P685f 正对照：按开头消歧后只剩一条可见接手者时仍认作 exact', ch685VisOnly.mine?.state === 'exact' && ch685VisOnly.mine?.short === '0mp685aa-1', JSON.stringify(ch685VisOnly.mine))
 
+// [P712] P539 的短前缀防探测必须与 P685 的整库碰撞归因同时成立：猜测不足 8 位时，隐藏行不参与结论。
+const P712_HEAD = 'P712 私密接手结论'
+const P712_BASE = { level: 'fact', title: 'P712', project: '探针链712', keywords: ['链712'], importance: 1, status: 'active' }
+const p712Mark = (id8, head = P712_HEAD) => `旧的结论。\n（已被取代：${id8}「${head}」，2026-12-20）`
+const P712_HID = '0mp712hh-11111111111111111111111111111111'
+const P712_OWN = '0mp712oo-11111111111111111111111111111111'
+db.insert({ ...P712_BASE, id: P712_HID, content: `${P712_HEAD}，只有写它的 agent 能看。`, created_at: 1765756820000 })
+db.insert({ ...P712_BASE, id: P712_OWN, title: 'P712 猜测短前缀', status: 'stale', content: p712Mark('0mp712h'), created_at: 1765756821000 })
+const p712Guess = chain.successionOf({ workspace: ws, dir: DIR, id: P712_OWN, hidden: new Set([P712_HID]) })
+const p712GuessNote = chain.successionNote({ workspace: ws, dir: DIR, id: P712_OWN, hidden: new Set([P712_HID]) })
+check('P712a 不足 8 位的私有前缀猜测与不存在同样归 absent，不计数隐藏命中', p712Guess.mine?.state === 'absent' && p712Guess.mine?.hits === 0 && p712GuessNote.includes('不在库里') && !p712GuessNote.includes('private'), JSON.stringify(p712Guess.mine) + ' | ' + clip(p712GuessNote))
+
+const P712_HID2 = '0mp712jj-11111111111111111111111111111111'
+const P712_VIS2 = '0mp712jj-99999999999999999999999999999999'
+const P712_OWN2 = '0mp712pp-11111111111111111111111111111111'
+db.insert({ ...P712_BASE, id: P712_HID2, content: `${P712_HEAD}，私密同头。`, created_at: 1765756822000 })
+db.insert({ ...P712_BASE, id: P712_VIS2, content: `${P712_HEAD}，公开接手。`, created_at: 1765756823000 })
+db.insert({ ...P712_BASE, id: P712_OWN2, title: 'P712 可见接手者', status: 'stale', content: p712Mark('0mp712j'), created_at: 1765756824000 })
+const p712Visible = chain.successionOf({ workspace: ws, dir: DIR, id: P712_OWN2, hidden: new Set([P712_HID2]) })
+const p712VisibleNote = chain.successionNote({ workspace: ws, dir: DIR, id: P712_OWN2, hidden: new Set([P712_HID2]) })
+check('P712b 不足 8 位时只按可见候选归因：隐藏同头不把可确认的公开接手者变成歧义', p712Visible.mine?.state === 'exact' && p712Visible.mine?.level === 'fact' && p712Visible.mine?.hits === 1 && p712VisibleNote.includes('已被人接手') && !p712VisibleNote.includes('private'), JSON.stringify(p712Visible.mine))
+
+const P712_VIS3 = '0mp712jk-88888888888888888888888888888888'
+const P712_OWN3 = '0mp712qq-11111111111111111111111111111111'
+db.insert({ ...P712_BASE, id: P712_VIS3, content: `${P712_HEAD}，公开同头。`, created_at: 1765756825000 })
+db.insert({ ...P712_BASE, id: P712_OWN3, title: 'P712 两个可见同前缀', status: 'stale', content: p712Mark('0mp712j'), created_at: 1765756826000 })
+const p712Collision = chain.successionOf({ workspace: ws, dir: DIR, id: P712_OWN3, hidden: new Set([P712_HID2]) })
+check('P712c 可见候选本身仍按碰撞归 ambiguous，不靠隐藏计数', p712Collision.mine?.state === 'ambiguous' && p712Collision.mine?.hits === 2 && p712Collision.mine?.short === '', JSON.stringify(p712Collision.mine))
+
 meow.closeAllDbs?.()
 console.log(`\n${fail === 0 ? 'ALL PASS' : 'FAILED'}  ${pass} passed, ${fail} failed`)
 process.exit(fail === 0 ? 0 : 1)

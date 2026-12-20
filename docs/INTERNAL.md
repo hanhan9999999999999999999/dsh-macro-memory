@@ -1,3 +1,29 @@
+## 发版后维护（2026-12-20，未发版）· P712 短取代前缀猜测只按可见候选归因（内部台账）
+
+- 边界与备份：起点 HEAD 8736ee113b17b3ea6c4ae3aef7998e7839bb0a8a，版本 0.78.0，tracked clean 仅原有未跟踪 deliverables/。改前备份 D:\备份\20261220-152202-p711-why-project-window\originals-head.zip，25,400,693 B，SHA-256 b3b22f5a8d9f7bf0e62b83fe8884aeadd9ad4c2c57938ce33a997898cc432204，ZIP头504b0304，git archive HEAD；记录见 .analysis/p711-backup-path.txt。只改 lib/macro/chain.js、tools/probe-chain-hidden.mjs、verify.mjs（同步 P685 源码形状断言），以及共同基线、check-all 描述和文档；未动 vendor、正式库、运行进程。
+
+- 根因与风险：P539 只用 isHiddenId 的反向匹配挡住不足 8 位的私有前缀猜测；P685 改成先保留全库同前缀再以完整行 ID 查隐藏，完整 ID 长度足够，于是任何 7 位猜出的前缀都会命中私有行，重新获得“藏在别人的 private 里”的存在性侧信道。若私有行与可确认的公开接手者同头，隐藏行还把 exact 拖成 ambiguous，并计入 hits；这不是正常长标记的归属争议，而是短猜测不应知道的隐藏状态。
+
+- 最小修：chain.js 的 successionOf 保留 P685 的 universe、开头证据及可见过滤；仅在判定时区分标记长度：markId.length >= SHORT 时 known=matched.length、hits=samePrefix.length 与原逻辑一致；短标记 known=visibleMatched.length、hits=visibleMatched.length。state 仍以 known 为 1／0／多条分 exact 或 hidden／absent／ambiguous，只有可见唯一才给 level 和 short；不改候选读取、取代写入、权限、正文或持久化。
+
+- 红绿：tools/probe-chain-hidden.mjs 在 P685 后加 P712a–c，18→21 条。a 仅隐藏同头，短猜测应 absent、hits=0、回执不含 private；b 隐藏与公开同头且开头相符，短标记只认公开 exact、hits=1；c 两个可见同头（另有隐藏）仍 ambiguous 且 hits 只数可见2。初稿 c 的第三个 ID 第八位写错不共享前缀，纠正为真正两个可见碰撞后，最终旧实现 .analysis/p712-red-final.log exit1、18 passed / 3 failed，a/b/c 全败；现有 probe-share 在未改 chain 的工作树曾 .analysis/p711-adj-share.log exit1、82 PASS / 1 FAIL，仅 P539a 失败。修后 .analysis/p712-chain-green1.log 988ms、p712-chain-green2.log 570ms 均 exit0 ALL PASS 21/21；.analysis/p712-share-green1.log 4908ms、p712-share-green2.log 5170ms 均 exit0 83 PASS / 0 FAIL。
+
+- 相邻与基线：相邻独立 exit0：chain-asof ALL PASS、validity 20/20、audit-hidden 18/18、private ALL PASS、update-private 61/61；相应日志 .analysis/p712-adj-*.log。baseline 的 probe-chain-hidden counts 18→21、ms 1594→570，probe-share ms 5139→5170（次数仍83），budget 不变；加上已记的 validity 17→20／ms2064→922，236支 counts 10506→10512、ms 1235469→1233334，根验证自身2039已含，公开=总+1=10513。
+
+- 验收与提交：定向 .analysis/p712-targeted.log exit0、0.5s/30s、1/1、21条与基线一致；P711 定向 .analysis/p711-targeted.log exit0、0.9s/30s、1/1、20条一致。首轮根验 .analysis/p711-p712-verify.log exit1、11043ms：verify.mjs 的 FE 源码形状断言仍在逐字匹配 P685 的旧状态式，导致该条自检未计分，MT068 同时报文档10513／实测10512。已把该断言改为核对 known 分支与新 exact／hidden／absent／ambiguous 表达式，保持一条自检不改业务；重生骨架后 .analysis/p711-p712-verify2.log exit0、wall10517ms、ALL PASS，MT068文档10513=实测10513（其它8473+本支2039+根自证1）。仅局部、相邻与根验，未全量，未push、未发版、未同步或重启正式实例。
+
+## 发版后维护（2026-12-20，未发版）· P711 同题冲突先筛项目再用扫描配额（内部台账）
+
+- 边界与备份：起点 HEAD 8736ee113b17b3ea6c4ae3aef7998e7839bb0a8a，版本 0.78.0。同一份 D:\备份\20261220-152202-p711-why-project-window\originals-head.zip，25,400,693 B，SHA-256 b3b22f5a8d9f7bf0e62b83fe8884aeadd9ad4c2c57938ce33a997898cc432204，ZIP头504b0304。只改 lib/macro/why.js、tools/probe-validity.mjs、tools/baselines.json、tools/check-all.mjs 及文档；未动 vendor、正式库或进程。只还原本轮生产可解压备份或按起点恢复 lib/macro/why.js、lib/macro/chain.js；P712 回归也需恢复对应文件与探针。
+
+- 根因：why.js conflictRows 的 pool 只滤自身和隐藏，先 pool.slice(0,120) 才在循环里跳过不同项目；MemoryDb.list 的 active 行按 created_at 降序，所以其他项目较新的行占满名额后，同项目较旧的冲突完全没打分，回执却明确称同层同项目无重叠≥35%冲突。影响是漏报，不是相似度公式或正文排序出问题。
+
+- 最小修：pool 后先筛 sameProject（连同既有项目别名归一），再对 scoped 使用原120条配额，移除循环内重复项目判断；达到上限的文案改为前120条同层、同项目候选。不增查询次数、不改阈值、排序、可见性或持久化。
+
+- 红绿：tools/probe-validity.mjs 从17加 P711a–c 到20条：真实临时SQLite，同项目旧冲突与较新目标；a 基准正对照发现冲突，b 119条其他项目较新行仍发现，c 再添一条到120条其他项目仍发现且不吐别项目标题。旧 .analysis/p711-red.log exit1、wall1260ms、19 passed / 1 failed，a/b过、c误称无冲突；修后 .analysis/p711-green1.log 1628ms、p711-green2.log 922ms，均 exit0 ALL PASS 20 passed / 0 failed。
+
+- 相邻与基线：P711 后先验 arg-shape 374/374、chain-hidden 旧18/18 均 exit0；share 的 P539a 失败直接引出独立 P712，不计作 P711 回归。P712 修后 chain-hidden 21/21、share 两次83/83，其它相邻全过。baseline validity counts 17→20、ms2064→922，budget 30000不变；P712 后最终总账见上项；与 P712 合并根验 .analysis/p711-p712-verify2.log exit0、wall10517ms、ALL PASS、公开10513。
+
 ## 发版后维护（2026-12-20，未发版）· P710 巩固建议旧条日期改读真实检索回执（内部台账）
 
 - 起点 HEAD f8748c08f3c980f64b29e21626ccabebe3d686ed，版本0.78.0，tracked clean仅原有未跟踪deliverables/。改前备份 D:\备份\20261220-151419-p710-consolidate-date\originals-head.zip，25,396,660 B，SHA-256 78ec3047b5ad536ca90de49803808b92a90655e0ab7573fcb17ff0f50bfbb929，ZIP头504b0304，git archive HEAD。还原本轮生产文件可执行 git restore --source=f8748c08f3c980f64b29e21626ccabebe3d686ed -- lib/macro/defs/remember.js；未动正式库、vendor或进程。
