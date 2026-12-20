@@ -55,7 +55,7 @@ const STEPS = [
   ['tools/probe-fusion.mjs', '真 vendor 端到端联动（含星图缺席降级 G1–G13）'],
   ['tools/probe-graph.mjs', '真 meow 库 + 真 nebula 引擎：节点/边/生命周期 G1–G11'],
   ['tools/probe-graph-focus.mjs', 'memory_graph 关系地图：可读类型/证据与有界摘要、只读计数、隐私过滤与孤立提示；原会话聚焦卡片、深链编码、缺星图降级、客户端只读名单保持'],
-  ['tools/probe-blueprint.mjs', '人造记忆蓝图（草稿 → 发布）：草稿只落 sidecar 不落库、发布按 meow 表结构写真实行、memory_tree 记父子边、重复发布走更新不重复插入、缺项目名的 project 节点发布被拒、删中间节点子节点上提；P675 标题正文在 emoji 边界无损退让、派生标题和摘要共享同一安全截断，导入/更新/恢复/发布/候选/收编全路径保持一致'],
+  ['tools/probe-blueprint.mjs', '人造记忆蓝图（草稿 → 发布）：草稿只落 sidecar 不落库、发布按 meow 表结构写真实行、memory_tree 记父子边、重复发布走更新不重复插入、缺项目名的 project 节点发布被拒、删中间节点子节点上提；P675 标题正文在 emoji 边界无损退让、派生标题和摘要共享同一安全截断，导入/更新/恢复/发布/候选/收编全路径保持一致；蓝图树的层数按可见的根到节点最短路径计算，祖先同时带根边与其他父边时不会把子节点多算一层（P718）'],
   ['tools/smoke-blueprint.mjs', '蓝图 HTTP 端到端（独立引擎）：工作区列表不依赖建图、建/加/发布三条路由、发布后工作区库里真有行与树边、/graph 里看得见（只认 label）、详情带 memoryId、蓝图页 200'],
   [
     'tools/probe-blueprint-ui.mjs',

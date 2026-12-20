@@ -2082,6 +2082,55 @@ ok('P675i 收编与从记忆库建模板时，无标题记录的派生标题都�
   assert.equal(borrowedTemplate675i.content, body675i, '模板借用节点的完整正文应保留')
 })
 
+const ws718 = makeWorkspace('ws-p718-tree-depth')
+{
+  const db718 = new DatabaseSync(join(ws718, '.dsh-meow', 'memory.db'))
+  try {
+    db718.exec(`CREATE TABLE memory_tree (
+      child_id TEXT NOT NULL,
+      parent_id TEXT NOT NULL DEFAULT '',
+      blueprint_id TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (child_id, parent_id, blueprint_id)
+    )`)
+    const edge718 = db718.prepare('INSERT INTO memory_tree (child_id, parent_id, blueprint_id, created_at) VALUES (?, ?, ?, ?)')
+    const row718 = db718.prepare('INSERT INTO fact (id, title, content, importance, keywords, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    for (const id of ['root-a', 'other-root', 'child-b', 'plain-root', 'plain-mid', 'plain-leaf']) {
+      row718.run(id, '', `P718 ${id}`, 2, '[]', 'active', 1, 1)
+    }
+    for (const [child, parent, at] of [
+      ['root-a', '', 1], ['other-root', '', 2], ['root-a', 'other-root', 3], ['child-b', 'root-a', 4],
+      ['plain-root', '', 5], ['plain-mid', 'plain-root', 6], ['plain-leaf', 'plain-mid', 7],
+    ]) edge718.run(child, parent, 'p718', String(at))
+  } finally {
+    db718.close()
+  }
+}
+
+ok('P718a 多父节点自身带根边时仍是第 1 层', () => {
+  const tree718a = treeOf({ workspace: ws718, id: 'root-a' })
+  assert.equal(tree718a.missing, '')
+  assert.equal(tree718a.depth, 1, '自身有根边时不能再向上走')
+  assert.deepEqual(tree718a.parents, ['other-root'], '可见的其他父节点仍要保留')
+})
+
+ok('P718b 祖先同时带根边与其他父边时，子节点取经根的较短层数', () => {
+  const tree718b = treeOf({ workspace: ws718, id: 'child-b' })
+  assert.equal(tree718b.missing, '')
+  assert.deepEqual(tree718b.parents, ['root-a'])
+  assert.equal(tree718b.depth, 2, '父 root-a 已是第 1 层，child-b 应为第 2 层')
+  const note718b = treeNote({ workspace: ws718, id: 'child-b' })
+  assert.match(note718b, /蓝图树：第 2 层/, `实际回执：${note718b}`)
+  assert.doesNotMatch(note718b, /蓝图树：第 3 层/)
+})
+
+ok('P718c 普通单链的层数不受多父根修正影响', () => {
+  const tree718c = treeOf({ workspace: ws718, id: 'plain-leaf' })
+  assert.equal(tree718c.missing, '')
+  assert.equal(tree718c.depth, 3)
+  assert.match(treeNote({ workspace: ws718, id: 'plain-leaf' }), /蓝图树：第 3 层/)
+})
+
 const { closeStore } = await import(pathToFileURL(at('vendor', 'dsh-memory-nebula', 'lib', 'host', 'store.js')).href)
 closeStore()
 const meowP409 = await import(pathToFileURL(at('vendor', 'meow-memory', 'lib', 'index.js')).href)
