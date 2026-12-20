@@ -216,6 +216,26 @@ try {
       Meow.closeAllDbs()
     }
   }
+  // P727：旧数据可能留下未知 status（表结构没有 CHECK 约束）。库概况仍要把它算作一条可见记忆，不能让合计、分层与项目彼此矛盾。
+  {
+    const ctx = sandbox('stats-p727-unknown')
+    seed(ctx, 'P727 未知状态计数样本：旧库里的 paused 仍是一条记忆', 'p727-case', 'P727统计,状态,未知,旧库,导入,计数,合计,分层')
+    const { DatabaseSync } = await import('node:sqlite')
+    const rawDb = new DatabaseSync(join(ctx.ws, '.dsh-meow', 'memory.db'))
+    rawDb.prepare("UPDATE fact SET status = 'paused' WHERE content LIKE 'P727 %'").run()
+    rawDb.close()
+    const { body: j, code } = jsonOf(ctx, ['stats', '--json', '--no-nebula'])
+    ok('P727a 未知状态并入 active，合计 1，不再出现孤立的 paused 桶',
+      code === 0 && j.library?.total === 1 && j.library?.status?.active === 1
+        && j.library?.status?.paused === undefined && j.library?.levels?.fact === 1
+        && j.library?.projects?.['p727-case'] === 1,
+      JSON.stringify({ code, total: j.library?.total, status: j.library?.status, levels: j.library?.levels, projects: j.library?.projects }))
+    const r = run(ctx, ['stats', '--no-nebula'])
+    ok('P727b 文本概况报告共 1 条 active 1，仍列出分层与项目',
+      r.code === 0 && r.text.includes('共 1 条：active 1 · stale 0 · archived 0')
+        && r.text.includes('fact 1') && r.text.includes('p727-case 1'),
+      r.text.split('\n').filter((line) => /条数|分层|项目/.test(line)).join(' | '))
+  }
 } finally {
   for (const d of made) rmSync(d, { recursive: true, force: true })
 }
