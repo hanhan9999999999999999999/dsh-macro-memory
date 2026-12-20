@@ -1,3 +1,15 @@
+## 发版后维护（2026-12-20，未发版）· P703 注入账未列场次余数（内部台账）
+
+- 起点 HEAD e2173eb4995475d27767cebee093bee4fdeaf010，版本0.78.0，tracked clean仅原有未跟踪deliverables/。改前备份 D:\备份\20261220-140809-p703-inject-session-count\originals-head.zip，25,375,235 B，SHA-256 BD7B1FB9EEFDE0D3FDCA1F5FA93BDCA0CFE479BB71D809F8D13F284AD62D5673，ZIP头504b0304。只还原本次改动文件用 git restore --source=HEAD -- <文件>，不用备份整包覆盖其它文件；未触碰正式库或进程。
+
+- 根因：lib/macro/injectledger.js 的 readInjectPanel 汇总会话时，withChars 只含有字会话，sessionLast 由全部有 sid 的事件另选，零字最近一场不在 withChars。others 已正确排除 sessionLast，但 more = withChars.length - 1 - others.length 无条件减一，便又扣掉不在集合里的最近零字场。统计字数、排序、日志与过滤不变。隔离 .analysis/p703-repro.mjs 在自建临时目录写真实邻域账格式：五个不同旧会话有字、最新零字；旧面板只列三场却写另有1场未列，实际未列2场，scratchExists=false。
+
+- 最小修：抽出 candidates = withChars.filter((b) => b !== sessionLast)，排序截三场后 more = candidates.length - others.length。最近一场有字则候选只少它，零字则它原本就不在对账集合；两者用同一候选集合计算展示余数。
+
+- 验收：tools/probe-injectlog.mjs 在根探针末尾新增 P703a–e 共5条：零字最新+五旧场应余2（旧红）；有字最新+五旧场正对照余2（过）；零字最新+四旧场应余1（旧红）；零字最新+三旧场无余数（过）；一旧零场+有字最新+五旧场，七场里本场外五有字，列三余2（过）。正式旧实现 .analysis/p703-red.log 与清理后的 detached .analysis/p703-red-final.log 均 exit1、92过2败仅a/c真实失败，正对照b/d/e通过；修后 .analysis/p703-green1.log wall336ms、p703-green2.log wall259ms 均exit0 ALL PASS94/94。相邻 .analysis/p703-adj-picks.log 25/25、p703-adj-inject-hidden.log 15 passed/0 failed、p703-adj-margin.log 30/30 均exit0。只局部及根验，未全量。
+
+- 工程账：tools/baselines.json 仅 probe-injectlog counts89→94、ms309→259、budget30000不变；236支总 counts10471→10476、ms1235641→1235591，根 verify 自身2039已计入，公开总数=10476+根自证1=10477。README中英文、docs README/GLOSSARY/ONBOARDING 的公开计数同步，并把同处陈旧的“227支”探针数修为实际236；历史台账计数保留原样。定向 `node tools/check-all.mjs --only=probe-injectlog.mjs` 得 1/1、0.4s/30s、94 条与基线一致（.analysis/p703-targeted.log）；根 `node verify.mjs` exit0、wall14269ms、ALL PASS，MT068 文档10477=实测10477（其它8437+本支2039+1，.analysis/p703-verify.log）。仅局部与根验，未全量；未push、未发版、未同步实装或重启。
+
 ## 发版后维护（2026-12-20，未发版）· P702 旧式整理标签与真实会话分开（内部台账）
 
 - 起点 HEAD af0c4cc33637cdb292b9d0e629df47cd91c256e0，版本仍 0.78.0；工作树原有未跟踪 deliverables/。改前备份 D:/备份/20261220-135755-p701-jwt-none/originals-head.zip（25,370,440 B，git archive HEAD；SHA-256 8F43B6AE6A2C330C8ABDD14DE30E0322F9177CDF6F1293D721506A2ECE8C4DAF；magic 504b0304），同一份备份覆盖本轮 P701、P702。还原仅列改过的源文件，用 git restore --source=HEAD -- 文件；不覆盖其它改动，不动正式库。

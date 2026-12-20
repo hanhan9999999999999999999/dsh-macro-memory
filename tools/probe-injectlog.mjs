@@ -585,6 +585,52 @@ try { rmSync(ws, { recursive: true, force: true }) } catch {}
   }
 }
 
+// ── P703 最近一场零字不进「其他场次」，也不算进未列余量 ─────────────────────
+{
+  const ws703 = join(root, '.probe-injectlog-p703-sessions')
+  try { rmSync(ws703, { recursive: true, force: true }) } catch {}
+  mkdirSync(join(ws703, '.dsh-meow'), { recursive: true })
+  try {
+    const write703 = (rows) => {
+      const text = rows.map(([minute, sid, chars], i) =>
+        `[2026-12-20T12:${String(minute).padStart(2, '0')}:00.000Z] neighbor-chain sid=${sid} ids=${chars ? 1 : 0} chars=${chars} weak=0 offtopic=0 flagged=0 deduped=0 max=0 cap=0 minScore=0 turnCap=0 turnSpent=0 solo=0`,
+      ).join('\n') + '\n'
+      writeFileSync(join(ws703, '.dsh-meow', 'dream-debug.log'), text, 'utf8')
+      const p = L.readInjectPanel({ workspace: ws703, dir: '.dsh-meow', limit: 0, config: {} })
+      return { p, other: p.body.split('\n').find((x) => x.startsWith('其他场次：')) ?? '' }
+    }
+    const old5 = [[1, 'old00001', 101], [2, 'old00002', 102], [3, 'old00003', 103], [4, 'old00004', 104], [5, 'old00005', 105]]
+    const a = write703([...old5, [6, 'latest00', 0]])
+    ok('P703a 最新会话零字、五个旧会话有字：列三场后应注明另有 2 场未列',
+      a.p.stats.sessions === 6 && a.p.stats.session.chars === 0 && !a.p.body.includes('本场会话') &&
+        (a.other.match(/字（命中/g) ?? []).length === 3 && a.other.includes('另有 2 场未列') && !a.other.includes('另有 1 场未列'), a.other)
+
+    const b = write703([...old5, [6, 'latest00', 105]])
+    ok('P703b 正对照：最新会话有字时它占本场名额，五个旧会话仍列三场、另有 2 场未列',
+      b.p.stats.sessions === 6 && b.p.body.includes('本场会话（latest00）') &&
+        !b.other.includes('latest00') && (b.other.match(/字（命中/g) ?? []).length === 3 &&
+        b.other.includes('另有 2 场未列') && b.other.includes('old00005'), b.other)
+
+    const c = write703([...old5.slice(1), [6, 'latest00', 0]])
+    ok('P703c 边界：最新会话零字、四个旧会话有字：列三场后仍有 1 场未列',
+      c.p.stats.sessions === 5 && c.p.stats.session.chars === 0 && !c.p.body.includes('本场会话') &&
+        (c.other.match(/字（命中/g) ?? []).length === 3 && c.other.includes('另有 1 场未列'), c.other)
+
+    const d = write703([...old5.slice(2), [6, 'latest00', 0]])
+    ok('P703d 正对照：最新会话零字且只有三个旧会话有字：三场全列出，没有未列余项',
+      d.p.stats.sessions === 4 && d.p.stats.session.chars === 0 && !d.p.body.includes('本场会话') &&
+        (d.other.match(/字（命中/g) ?? []).length === 3 && d.other.includes('old00005') && d.other.includes('old00003') && !d.other.includes('未列'), d.other)
+
+    const e = write703([[1, 'zero0001', 0], ...old5, [6, 'latest00', 7]])
+    ok('P703e 正对照：一个旧会话零字、最新会话有字：只统计有字的六场，本场外仍列三场、另有 2 场未列',
+      e.p.stats.sessions === 7 && e.p.body.includes('本场会话（latest00）：命中注入 0 轮 / 0 字，邻域 1 轮 / 7 字，合计 7 字') &&
+        !e.other.includes('zero0001') && (e.other.match(/字（命中/g) ?? []).length === 3 &&
+        e.other.includes('另有 2 场未列') && e.other.includes('old00005'), e.other)
+  } finally {
+    try { rmSync(ws703, { recursive: true, force: true }) } catch {}
+  }
+}
+
 console.log(`\n${fail === 0 ? 'ALL PASS' : 'FAILED'} ${pass}/${pass + fail}`)
 if (fail > 0) {
   console.log('--- 失败明细 ---')
