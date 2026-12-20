@@ -725,6 +725,40 @@ async function ask(tool, extra = {}) {
   }
 }
 
+// ── P686：统计/审计的问句摘要在完整码点边界收口，不把 emoji 截成半个代理对 ──
+{
+  const P = await import(pathToFileURL(join(root, 'lib', 'macro', 'precomputed.js')).href)
+  const lone = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/
+  const qBump = `${'甲'.repeat(199)}😀尾巴`
+  const qWant = `${'甲'.repeat(199)}😀`
+  const preBump = { key: 'p686bump', query: qBump }
+  P.precomputedBump(preBump)
+  const savedBump = JSON.parse(readFileSync(cacheFile, 'utf8'))?.stats?.p686bump?.q
+  check('P686a 高频统计的问句摘要在 emoji 边界保留完整码点', savedBump === qWant && !lone.test(String(savedBump)) && !savedBump.includes('\uFFFD'), JSON.stringify(savedBump?.slice(-3)))
+
+  const qEntry = `${'乙'.repeat(199)}😀尾巴`
+  const preEntry = { key: 'p686entry', query: qEntry }
+  const stored = P.precomputedStore(preEntry, exec, () => meowDir, 'P686 缓存正文', [ID1])
+  const savedEntry = JSON.parse(readFileSync(cacheFile, 'utf8'))?.entries?.p686entry
+  check('P686b 缓存条目的审计问句保留完整 emoji，回执正文原样', stored === true && savedEntry?.q === `${'乙'.repeat(199)}😀` && !lone.test(String(savedEntry?.q)) && savedEntry?.body === 'P686 缓存正文', JSON.stringify(savedEntry?.q?.slice(-3)))
+
+  P.precomputedBump({ key: 'p686ascii', query: 'b'.repeat(201) })
+  P.precomputedStore({ key: 'p686short', query: 'short😀' }, exec, () => meowDir, 'P686 短问句正文', [ID1])
+  const ctl = JSON.parse(readFileSync(cacheFile, 'utf8'))
+  check('P686c ASCII 仍限 200 码元，短问句不截不改', ctl?.stats?.p686ascii?.q === 'b'.repeat(200) && ctl?.entries?.p686short?.q === 'short😀', `ascii=${ctl?.stats?.p686ascii?.q?.length} short=${ctl?.entries?.p686short?.q}`)
+
+  const qReal = `预${'丙'.repeat(198)}😀尾巴`
+  const tool = toolWith('on')
+  localCalls = 0
+  const texts = []
+  for (let i = 0; i < 4; i += 1) texts.push(await tool.execute({ query: qReal, expand: false }, exec))
+  const real = JSON.parse(readFileSync(cacheFile, 'utf8'))
+  const statReal = Object.values(real?.stats ?? {}).find((one) => one?.count === 3 && String(one?.q ?? '').startsWith('预丙丙'))
+  const entryReal = Object.values(real?.entries ?? {}).find((one) => String(one?.q ?? '').startsWith('预丙丙') && String(one?.body ?? '').includes(BODY1))
+  check('P686d 真实预热三轮后统计保留完整问句，第四次仍命中缓存', texts.length === 4 && localCalls === 3 && texts[3].includes('cached') && statReal?.q === `${'预' + '丙'.repeat(198)}😀` && !lone.test(String(statReal?.q)), `calls=${localCalls} statTail=${JSON.stringify(statReal?.q?.slice(-3))}`)
+  check('P686e 真实缓存条目摘要同样无孤立代理', entryReal?.q === `${'预' + '丙'.repeat(198)}😀` && !lone.test(String(entryReal?.q)), `entryTail=${JSON.stringify(entryReal?.q?.slice(-3))}`)
+}
+
 try {
   db.close()
 } catch {}

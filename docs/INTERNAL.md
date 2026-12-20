@@ -1,3 +1,17 @@
+## 发版后维护（2026-12-20，未发版）· P686 预计算审计问句按完整码点保存（内部台账）
+
+- 边界与备份：起点 HEAD a10b71063192075f5965310749b0fe780f0db6b0，version 0.78.0；备份 D:\备份\20261220-120252-p686-precomputed-query-unicode\originals-head.zip，25,299,263 B，SHA-256 A4ED7F40605B5C5943631088109BC308D7ECA00942673D3BCF894C2F4200463F，magic 50 4B 03 04，.analysis/p686-backup-path.txt。只改 lib/macro/precomputed.js、tools/probe-precomputed.mjs、tools/baselines.json、tools/check-all.mjs 与文档。未写正式库、未重启或结束进程、未 push/发版/同步实装。
+
+- 根因与可达性：lib/macro/precomputed.js:317 的统计摘要和 :369 的缓存条目摘要均用 String(pre.query ?? '').slice(0, 200)。这是 UTF-16 码元切片，未考虑代理对；trim 后 199 个汉字加一个 😀 的完整问句，前 199 元是汉字，第 200 元只是 😀 的高位代理。该摘要真实由检索预热路径经 precomputedBump/precomputedStore 写入，下一次同一问句可正常命中缓存，只是旁表预览已坏。独立复现 .analysis/p686-repro.mjs 用自建临时 DSH_HOME，经 precomputedKey 与 precomputedBump 实写，输出 count 1、savedLength 200、尾 \ud83d、rawEscapedHigh true，退出后临时目录已删；首次日志确认与截图式展示的乱码不同，原始文件确实含 JSON 转义。
+
+- 修复细节：新增 import { cutHead } from './clip.js'；两处统一 cutHead(String(pre.query ?? ''), 200)。clip.js 已有 Array.from 按 Unicode 码点截断的纯函数，P686 仅接入，不改 clip.js、缓存结构、键、正文、失效条件、TTL 或读写顺序。新写入截断后保留完整码点；旧缓存摘要不自动倒改，正文与命中不受影响，下一次自然重写即可。未改 vendor。
+
+- 隔离与红证：正式探针 P686a–e 使用原有临时 DSH_HOME 与真实 MemoryDb；a直接 bump、b直接 store检查两份 q 与条目 body；c为 ASCII 201→200 及短句原样正控；d/e用 createSearch 实跑同一 emoji 边界问句四次，验统计 count 3、第四次 cached、条目正文仍含原命中。初轮测试误把条目键当统计键、把 cached 的第四次计入 bump 次数，导致正控也红；修正夹具后旧实现 .analysis/p686-red.log exit1，79 passed / 4 failed，仅 a/b/d/e 失败，统计与条目尾均确为孤高代理转义 \ud83d，c通过。
+
+- 绿证与相邻：.analysis/p686-green1.log、p686-green2.log 均 exit0 83/83，外部 Stopwatch 1886/1218ms，第二次 1218ms 入基线；旧该支 78条/1455ms，budgetMs 仍 30000。相邻 clip 16/16、readonly-no-create 19/19、search-hygiene 7/7 全 exit0；定向 runner exit0 1/1、1.2s/30s、83条与基线一致。未跑全量，未读改正式库或运行实例。
+
+- 工程账：写前实读基线233项，总counts10388/ms1231425，probe-precomputed为78/1455/30000；写后该支83/1218/30000，总counts10393/ms1231188。根 verify 自身 counts2039，公开计分再含根自证+1，所以文档与实测目标均为10394（其他8354+根2039+1）。五份公开计数、EVAL当前健康行、CHANGELOG/INTERNAL/FIX、check-all 描述和 skeleton 同步；vendor未改不重算清单。最终根验读数与提交见交付回执。
+
 ## 发版后维护（2026-12-20，未发版）· P685 取代链按整库碰撞与开头证据归因（内部台账）
 
 - 边界与备份：起点 HEAD 82bdcda6ac6a7e54a1192ca52b8d71d1f549693e，version 0.78.0；备份 D:\备份\20261220-115800-p685-hidden-prefix\originals-head.zip，25,294,612 B，SHA-256 157e0c3f1f6d343bcf268eae2d44600fa4498c948e028d5c2ac5fbdcbb82e0e1，magic 50 4B 03 04，.analysis/p685-backup-path.txt。只改 lib/macro/chain.js、tools/probe-chain-hidden.mjs、verify.mjs（同步四态源码自检）、tools/baselines.json、tools/check-all.mjs 与文档。未写正式库、未重启或结束进程、未 push/发版/同步实装。

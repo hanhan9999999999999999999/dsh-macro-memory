@@ -1,3 +1,17 @@
+## 发版后维护（2026-12-20，未发版）· P686 预计算问句摘要按完整码点收口
+
+- 起点 HEAD a10b71063192075f5965310749b0fe780f0db6b0，版本仍 0.78.0。改前备份 D:\备份\20261220-120252-p686-precomputed-query-unicode\originals-head.zip（25,299,263 B，git archive HEAD），SHA-256 A4ED7F40605B5C5943631088109BC308D7ECA00942673D3BCF894C2F4200463F；.analysis/p686-backup-path.txt 记路径与还原办法。只改 lib/macro/precomputed.js、tools/probe-precomputed.mjs、tools/baselines.json、tools/check-all.mjs 与文档，未操作正式库、运行中的进程或 vendor。
+
+- 缺陷：lib/macro/precomputed.js 的 precomputedBump 与 precomputedStore 把问句摘要直接 String(...).slice(0, 200) 后存进预计算缓存文件。用户问句在第 200 个 UTF-16 码元处碰到完整 emoji 时，切片留下孤立高代理，JSON 序列化写入的是半个字符的转义，统计预览及缓存条目的审计问句因此损坏。只影响旁表的摘要字段，命中 id、排序、回执正文、旧条失效与缓存命中均不受影响，也不改原记忆。
+
+- 最小修法：复用现有 lib/macro/clip.js 的 cutHead，以 Array.from 的 Unicode 码点计数截到 200；统计与条目两处同步替换。保留 200 上限、短句原样、正文和其它字段，查询键未改，无新依赖，无须迁移或重建缓存。
+
+- 验证：probe-precomputed 在 P660 后新增 P686a–e 五项，共 83 条。a/b 检查统计与条目摘要都保留完整 emoji；c 检查 ASCII 仍截 200、短句原样；d/e 经真实检索预热三轮与第四次缓存命中核对落盘统计和条目。旧实现 .analysis/p686-red.log exit1，79 过 / 4 败，a/b/d/e 真失败、c 通过；夹具首轮键位笔误已先修正。修后 .analysis/p686-green1.log、p686-green2.log 均 exit0 83/83；外部计时 1886/1218ms，1218ms 入基线，budgetMs 30000 不变。
+
+- 相邻：.analysis/p686-adj-clip.log exit0 16/16；p686-adj-readonly.log exit0 19/19；p686-adj-search-hygiene.log exit0 7/7。定向 check-all --only=probe-precomputed.mjs exit0 1/1、83 条与基线一致。仅局部与根验，未全量；探针临时库自建并回收，未读改正式数据。
+
+- 还原：解压 originals-head.zip 到隔离目录，只取 lib/macro/precomputed.js、tools/probe-precomputed.mjs、tools/baselines.json、check-all 与文档覆盖还原位置，再重生骨架；或按该维护提交的父提交恢复相应文件。其它修复与历史记录保留。最终提交号见交付回执。
+
 ## 发版后维护（2026-12-20，未发版）· P685 取代链不再误认同前缀的公开条目
 
 - 起点 HEAD 82bdcda6ac6a7e54a1192ca52b8d71d1f549693e，版本仍 0.78.0。改前备份 D:\备份\20261220-115800-p685-hidden-prefix\originals-head.zip（25,294,612 B，git archive HEAD），SHA-256 157e0c3f1f6d343bcf268eae2d44600fa4498c948e028d5c2ac5fbdcbb82e0e1；.analysis/p685-backup-path.txt 记路径与还原办法。只改 lib/macro/chain.js、tools/probe-chain-hidden.mjs、verify.mjs（同步四态源码自检）、tools/baselines.json、tools/check-all.mjs 与文档，未操作正式库、运行中的进程或 vendor。
