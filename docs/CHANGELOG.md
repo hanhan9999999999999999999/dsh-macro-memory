@@ -1,3 +1,17 @@
+## 发版后维护（2026-12-20，未发版）· P683 中文完成陈述不再误记到期
+
+- 起点 HEAD e54dc5d8e2e6a3ada95135b2158f489b160f4768，版本仍 0.78.0。改前备份 D:\备份\20261220-113822-p683-expiry-past\originals-head.zip（25,286,821 B，git archive HEAD），SHA-256 9f604c04ae722afd4297338373822e1246ce1303c405ba9d9ea277f345d229d6；.analysis/p683-backup-path.txt 记路径。只改 lib/macro/expiry.js、tools/probe-expiry.mjs、tools/baselines.json、tools/check-all.mjs 与文档，未操作正式库、运行中的进程或 vendor。
+
+- 缺陷：inferExpiry 的中文相对日期规则只问同一分句是否出现裸动作词。ACTION_CUE 中的单字「约／交／发」会命中「大约／交通／发现」，「完成／做／处理」又不区分已做与要做；「今天做完了复盘」「今天已经把报告发出去了」等完成陈述被当未来承诺，memory_remember 自动写 inferred 到期旁表，之后误提醒并被检索压后。正文事实仍保存，未改 status 或删除内容。
+
+- 最小修法：中文动作词收窄为具体任务，容易误中的单字只作任务动词，并另用 CHINESE_DONE_CUE 识别「已经／刚」加动作或「动作（含补语）＋了」的完成态；只有未标完成的动作才可配相对日期推断。计划语气只给「写／买／联系／安排／去」等开放动作补证据，保留明确义务与未来任务。不带完成标记的短句可能兼指计划或日记，维持既有规则，不靠猜测改写用户语义。英文规则、parseExpiryHint、显式提示、日期算法、旁表 DDL 与压后策略未动。
+
+- 验证：probe-expiry 在 P682 后新增 P683a–e 五项，共 150 条。旧源码正式红 .analysis/p683-red.log exit1：P683a 的八句负例（完成报告、做完复盘、发现边界问题、交通、大约三十度等）全得今天，P683c 固定时钟写后旁表落入 inferred，P683d 真实 memory_remember 也写入到期；P683b 六种正向承诺和 P683e 真实写入当时已通过，作为不能收窄过头的正对照。修后 .analysis/p683-green1.log、p683-green2.log 均 exit0 ALL PASS；外部直接计时 4614ms 入基线，budgetMs 30000 不变。
+
+- 相邻：.analysis/p683-probe-expiry-only.log exit0，ALL PASS 7 passed；p683-probe-date-anchor.log exit0，ALL PASS 20/20。仅局部、相邻与根验，未全量。正式通过轮临时目录自行清理，未残留；不改正式数据。
+
+- 还原：解压 originals-head.zip 到隔离目录，只取 lib/macro/expiry.js、tools/probe-expiry.mjs 覆盖还原位置，再恢复旧基线并重生文档；或按该维护提交的父提交恢复相应文件。其它修复与历史记录保留。最终提交号见交付回执。
+
 ## 发版后维护（2026-12-20，未发版）· P682 收紧英语到期推断的动作语境
 
 - 起点 HEAD c9ec261897ddf291b693cb2bf7a10c06195c5aee，版本仍 0.78.0。改前备份 D:\备份\20261220-112829-p682-expiry-noun-actions\originals-head.zip（25,282,566 B，git archive HEAD），SHA-256 74d4752eac54c629f8040283303775c74ee58fc2ea02a0db671eb36c7b629e07；.analysis/p682-backup-path.txt 记路径。只改 lib/macro/expiry.js、tools/probe-expiry.mjs、tools/baselines.json、tools/check-all.mjs 与文档，未操作正式库、运行中的进程或 vendor。

@@ -1045,6 +1045,80 @@ check('F3 过期条仍在榜上', demoted.rows.length === 2 && demoted.rows[1]?.
   )
 }
 
+// ── P683：中文完成陈述不是未来承诺；常见词里的「交 / 约 / 发」不是任务动作 ──
+{
+  const p683Base = new Date(2026, 11, 20, 12, 0, 0).getTime()
+  const p683Today = dayEnd(2026, 12, 20)
+  const p683Tomorrow = dayEnd(2026, 12, 21)
+  const p683Past = [
+    '今天完成了报告。',
+    '今天做完了复盘。',
+    '今天发现了一个边界问题。',
+    '今天发现一个边界问题。',
+    '今天已经把报告发出去了。',
+    '今天刚交付了版本。',
+    '今天交通很堵。',
+    '今天大约三十度。',
+  ]
+  const p683PastGot = p683Past.map((text) => expiry.inferExpiry(text, p683Base))
+  check(
+    'P683a 中文完成陈述、发现与交通/约数不推断为到期',
+    p683PastGot.every((at) => at === null),
+    p683Past.map((text, i) => `${text} => ${String(p683PastGot[i])}`).join(' | '),
+  )
+  const p683Commitments = [
+    ['今天要完成报告。', p683Today],
+    ['明天必须提交方案。', p683Tomorrow],
+    ['下周五完成验收。', dayEnd(2026, 12, 25)],
+    ['今晚需要处理报警。', p683Today],
+    ['今天下午要把计划写完。', p683Today],
+    ['明天上午 10 点开会。', p683Tomorrow],
+  ]
+  const p683CommitmentsGot = p683Commitments.map(([text]) => expiry.inferExpiry(text, p683Base))
+  check(
+    'P683b 中文义务、情态和明确未来任务照常推断到期',
+    p683CommitmentsGot.every((at, i) => at === p683Commitments[i][1]),
+    p683Commitments.map(([text], i) => `${text} => ${fmt(p683CommitmentsGot[i] ?? 0)}`).join(' | '),
+  )
+  const p683Id = 'p683-completed-note'
+  const p683PastText = '今天做完了 P683 的复盘，报告已经交付。'
+  const p683Note = expiry.expiryAfterWrite({
+    workspace: ws, dir, id: p683Id, content: p683PastText, explicit: '', at: p683Base,
+  })
+  const p683Saved = expiry.readExpiry({ workspace: ws, dir, id: p683Id })
+  check(
+    'P683c 写后旁表不为中文完成记录登记到期时间',
+    p683Saved.expiry === null && p683Note === '',
+    `reply=${p683Note} | expiry=${JSON.stringify(p683Saved.expiry)}`,
+  )
+  const p683Reply = String(await run('memory_remember', {
+    content: p683PastText, project: '过期探针-p683',
+    keywords: ['P683', 'expiry', '完成', '复盘', '到期推断', '误判'],
+    importance: 2,
+  }))
+  const p683Row = db.p('SELECT id FROM fact WHERE content = ?').get(p683PastText)
+  const p683Got = expiry.readExpiry({ workspace: ws, dir, id: p683Row?.id ?? '' })
+  check(
+    'P683d 真实 memory_remember 保存完成复盘时不记到期、不虚报到账',
+    Boolean(p683Row?.id) && p683Got.expiry === null && !p683Reply.includes('记下到期时间'),
+    `reply=${p683Reply.slice(-240)} | expiry=${JSON.stringify(p683Got.expiry)}`,
+  )
+  const p683FutureText = '今天要完成 P683 验收报告。'
+  const p683FutureReply = String(await run('memory_remember', {
+    content: p683FutureText, project: '过期探针-p683',
+    keywords: ['P683', 'expiry', '验收', '待办', '到期推断', '正对照'],
+    importance: 2,
+  }))
+  const p683FutureRow = db.p('SELECT id FROM fact WHERE content = ?').get(p683FutureText)
+  const p683FutureGot = expiry.readExpiry({ workspace: ws, dir, id: p683FutureRow?.id ?? '' })
+  check(
+    'P683e 真实的「今天要完成」仍写入正文推断的到期提醒',
+    Boolean(p683FutureRow?.id) && p683FutureGot.expiry?.source === 'inferred' &&
+      p683FutureGot.expiry?.at >= Date.now() && p683FutureReply.includes('记下到期时间'),
+    `reply=${p683FutureReply.slice(-240)} | expiry=${JSON.stringify(p683FutureGot.expiry)}`,
+  )
+}
+
 console.log('---')
 console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURE(S)`)
 console.log(`临时 DSH_HOME：${home}`)

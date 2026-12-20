@@ -1,3 +1,15 @@
+## 发版后维护（2026-12-20，未发版）· P683 中文完成陈述误记到期（内部台账）
+
+- 边界与备份：HEAD e54dc5d8e2e6a3ada95135b2158f489b160f4768，version 0.78.0；备份 D:\备份\20261220-113822-p683-expiry-past\originals-head.zip，25,286,821 B，SHA-256 9f604c04ae722afd4297338373822e1246ce1303c405ba9d9ea277f345d229d6，.analysis/p683-backup-path.txt。只改 lib/macro/expiry.js、tools/probe-expiry.mjs、tools/baselines.json、tools/check-all.mjs 与文档。未写正式库、未重启/结束进程、未发版或同步实装。
+
+- 根因与影响：lib/macro/expiry.js 的 ACTION_CUE 是宽泛子串正则，单字 要/得/约/交/发 等会命中普通词内字；中文分支只看 RELATIVE_CUE 与动作词共现，没有完成态语义。真实 memory_remember 不带 expires_hint 时，expiryAfterWrite 将错误推断落 memory_expiry（source inferred），后续提醒并压后。它没有删除或修改原记忆正文、project 或 status，也不放宽可见范围。
+
+- 修复：ACTION_CUE 用具体任务词并排除「做梦／做客／大约／交通／发现／发明／发生」等非任务词，也排除「准备工作」这个名词用法；单字「得」等不再单独算动作，「要／需要／得／准备／打算／计划」在 12 个字符内接开放动作「写／买／联系／安排／去」才算计划。CHINESE_DONE_CUE 识别已经、已经/已把…、刚刚/刚、早已/早就 + 动作，以及动作(+完毕/完/好/成/出去等补语)+了，排除「要完成了」这类尚未完成的义务；中文动作只有非完成态才进 inferExpiry。英文规则、显式到期、解析器、DDL 与排序压后保持。没有完成标记的「今天做复盘记录」等仍有口语歧义，维持旧规则；本轮只确证并修复明确完成陈述与词内误命中。
+
+- 红证与绿：先扩正式探针 P683a–e 再跑旧实现。.analysis/p683-red.log exit1、3 FAILURE(S)：a 的八句误读（今天完成了报告/做完了复盘/发现了一个边界问题/发现一个边界问题/已经把报告发出去了/刚交付了版本/交通很堵/大约三十度）全返今天；c 写后旁表错误落入 inferred；d 真实 memory_remember 回执称记下到期。b 六句明确未来承诺、e 真实「今天要完成」当时已过，是保留能力正对照。修后 .analysis/p683-green1.log、p683-green2.log exit0 ALL PASS 150 条；外部计时 4614ms 入基线。修复前的临时隔离数据只属 .analysis/p683-repro.mjs 的 E:\Temp\macro-expiry-home-* 与 stub-*，已按自建目录清理并核对，不涉正式数据。
+
+- 相邻与工程账：expiry-only 7 passed、date-anchor 20/20，全部 exit0；未跑全量。tools/baselines.json 写前实读 233 支，probe-expiry 145 counts /3846ms，总 counts10373/ms1229750；写后该支150/4614，总 counts10378/ms1230518，根 verify 自身2039/10372，对外含根自证10379。五份公开计数、EVAL 当前健康行与 P682 历史、CHANGELOG/INTERNAL/FIX、check-all 描述和 skeleton 同步。vendor 未改，无需重生 vendor 清单。
+
 ## 发版后维护（2026-12-20，未发版）· P682 英语事件名词误记到期（内部台账）
 
 - 边界与备份：HEAD c9ec261897ddf291b693cb2bf7a10c06195c5aee，version 0.78.0；备份 D:\备份\20261220-112829-p682-expiry-noun-actions\originals-head.zip，25,282,566 B，SHA-256 74d4752eac54c629f8040283303775c74ee58fc2ea02a0db671eb36c7b629e07，.analysis/p682-backup-path.txt。只改 lib/macro/expiry.js、tools/probe-expiry.mjs、tools/baselines.json、tools/check-all.mjs 与文档。未写正式库、未重启/结束进程、未发版或同步实装。
