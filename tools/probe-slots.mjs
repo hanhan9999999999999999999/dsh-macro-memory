@@ -393,6 +393,26 @@ check('S10c 绝对日期 + 所以 那例按契约切', sC?.time === '2026 年 11
 check('S10d 两格逐字相同则整条不切', sD === null, JSON.stringify(sD))
 check('S10e 行长格式与 SLOT_KEYS 顺序一致', /^槽位：主体 .+ ｜ 事件 .+ ｜ 时间 .+ ｜ 结论 .+$/.test(line1))
 
+// ── P717 缺表读取不建旁表：没有行与没有这张表都不改旧库 schema ───────────────
+{
+  const p717Has = () => q("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'memory_slots'").length > 0
+  const p717Drop = () => {
+    const raw = new DatabaseSync(dbFile)
+    try { raw.exec('DROP TABLE IF EXISTS memory_slots') } finally { raw.close() }
+  }
+  const p717RowId = String(factRows().find((row) => row.content.includes('换成了 pnpm'))?.id ?? '')
+  p717Drop()
+  const p717Missing = slots.readSlots({ workspace: ws, dir: '.dsh-meow', id: p717RowId })
+  check('P717a 老库缺槽位表时读取报 not-found，读完仍没有 memory_slots', p717Missing.missing === 'not-found' && p717Missing.slots === null && !p717Has(), JSON.stringify({ missing: p717Missing.missing, table: p717Has() }))
+  p717Drop()
+  const p717Out = text(await run('memory_read', { id: p717RowId, neighbors: 0 }))
+  check('P717b 真实 memory_read 仍读到正文，但不会给老库补建 memory_slots', p717Out.includes('换成了 pnpm') && !p717Out.includes('槽位：') && !p717Has(), JSON.stringify({ body: p717Out.includes('换成了 pnpm'), table: p717Has(), out: p717Out.slice(0, 320) }))
+  const p717Want = { subject: '只写时建表', event: '读取不落盘', time: '现在', conclusion: '旧正文照常可读' }
+  const p717Saved = slots.saveSlots({ workspace: ws, dir: '.dsh-meow', id: 'p717-write', level: 'fact', slots: p717Want })
+  const p717AfterWrite = slots.readSlots({ workspace: ws, dir: '.dsh-meow', id: 'p717-write' })
+  check('P717c 正对照：显式保存槽位仍会建表，随后读得回同一份内容', p717Saved === true && p717Has() && p717AfterWrite.missing === '' && Object.keys(p717Want).every((k) => p717AfterWrite.slots?.[k] === p717Want[k]), JSON.stringify({ saved: p717Saved, missing: p717AfterWrite.missing }))
+}
+
 console.log(`\n${failures === 0 ? 'ALL PASS' : `${failures} FAILURE(S)`}  ${checks - failures}/${checks}`)
 try {
   rmSync(home, { recursive: true, force: true })

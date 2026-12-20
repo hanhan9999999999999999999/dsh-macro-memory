@@ -1,3 +1,7 @@
+## 发版后维护（2026-12-20，未发版）· P717 槽位与到期的只读查询不再创建旁表
+
+- 老库缺少 memory_slots 或 memory_expiry 时，读取槽位、单条到期、乃至真实的 memory_read 原先都会经过会建表的入口；读是只读动作，却留下新表，也让没有旁表的库被写入。现在两个单条读函数走独立只读连接、结束即关，缺表照旧报 not-found 而不改 schema；同名视图等损坏对象仍报读失败，写入路径不变。probe-slots 从 45 扩至 48 项，probe-expiry 从 155 扩至 158 项：旧实现分别 46/48 与新增两条失败，修后两次 48/48（3666ms、3351ms）和两次 158/158（4461ms、3878ms）；相邻更新修订 98 条、到期纯提示 7 条全过。定向 .analysis/p717-target-probe-slots.mjs.log exit0，外层 wall3912ms，runner 3.4s/30s、48 条与基线一致；.analysis/p717-target-probe-expiry.mjs.log exit0，外层 wall4009ms，runner 3.9s/30s、158 条与基线一致；根 .analysis/p717-verify1.log exit0，wall10529ms、ALL PASS，MT068 文档 10534=实测 10534（其它8494+根2039+1）。仅局部、相邻与根验，未全量、未 push、未发版。
+
 ## 发版后维护（2026-12-20，未发版）· P716 读取原文锚点不再替旧库创建旁表
 
 - 只读 `memory_read` / `memory_graph` 要查原文锚点时，原实现先调用会执行 `CREATE TABLE IF NOT EXISTS memory_anchors` 的连接初始器；老库明明没有旁表，读一次就多出一张表，还被告知「没找到」而不是「还没这张表」。数据库不可写时，查询又被并入一般读错并被上层静默忽略，连已有指纹校验都可能不显示。现在读取使用独立只读连接，读完一定关闭；`no-table` 与 `not-found` 分开，正文照常读取且不改 schema。显式保存锚点、更新刷新指纹及写后回读原样保留。`probe-anchors` 从 28 扩至 31 项：旧实现 P716a/b 两败，修后两次 31/31；相邻只读、历史、引证、图谱、专题页探针全过；定向 1/1、31 条与基线一致。根验 .analysis/p716-verify1.log exit0、wall36023ms、ALL PASS，MT068 文档 10,528=实测 10,528（其它 8488+本支2039+根自证1）。仅局部、相邻与根验，未全量、未 push、未发版。

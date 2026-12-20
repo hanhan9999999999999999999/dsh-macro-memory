@@ -1195,6 +1195,21 @@ check('F3 过期条仍在榜上', demoted.rows.length === 2 && demoted.rows[1]?.
   )
 }
 
+// ── P717 单一到期读取也不得顺手建表；批量读取原本已有同一契约 ───────────────
+{
+  const p717Has = () => Boolean(db.p("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'memory_expiry'").get()?.ok)
+  db.db.exec('DROP TABLE IF EXISTS memory_expiry')
+  const p717Missing = expiry.readExpiry({ workspace: ws, dir, id: 'exp-a' })
+  check('P717a 老库缺到期表时读取报 not-found，读完仍没有 memory_expiry', p717Missing.missing === 'not-found' && p717Missing.expiry === null && !p717Has(), JSON.stringify({ missing: p717Missing.missing, table: p717Has() }))
+  db.db.exec('DROP TABLE IF EXISTS memory_expiry')
+  const p717Out = String(await run('memory_read', { id: row1?.id ?? '', neighbors: 0 }))
+  check('P717b 真实 memory_read 仍读到正文，但不会给老库补建 memory_expiry', p717Out.includes(contentInfer) && !p717Out.includes('⏳') && !p717Has(), JSON.stringify({ body: p717Out.includes(contentInfer), table: p717Has() }))
+  const p717At = Date.now() + 86400000
+  const p717Saved = expiry.saveExpiry({ workspace: ws, dir, id: 'p717-write', at: p717At, hint: '只写时建表' })
+  const p717AfterWrite = expiry.readExpiry({ workspace: ws, dir, id: 'p717-write' })
+  check('P717c 正对照：显式保存到期仍会建表，随后读得回同一个时间与说明', p717Saved === true && p717Has() && p717AfterWrite.missing === '' && p717AfterWrite.expiry?.at === p717At && p717AfterWrite.expiry?.hint === '只写时建表', JSON.stringify({ saved: p717Saved, missing: p717AfterWrite.missing }))
+}
+
 console.log('---')
 console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURE(S)`)
 console.log(`临时 DSH_HOME：${home}`)
