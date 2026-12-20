@@ -591,6 +591,17 @@ ok(dupChange?.rows === 1, 'P36d 组内条数按行数算，不按重复出现次
 insert('fact', { id: '0mprojdup2', project: '重复计数名, 重复计数名', content: '重复索引计数夹具。' })
 const dupIndex = Projects.projectIndex({ workspace: WS, dir: DIR }).find((one) => one.name === '重复计数名')
 ok(dupIndex?.count === 1 && dupIndex?.active === 1, 'P36e 项目索引同一行里重复的名字只计一次', JSON.stringify(dupIndex))
+// P723 同一行的两个拼写属于同一个变体组：真实行数只算一次，近名提示与只读审计要同口径。
+insert('fact', { id: '0mproj723a', project: 'P723Case, p723case', content: 'P723 一行两个拼写只应算一条。' })
+insert('fact', { id: '0mproj723b', project: 'p723casebeta', content: 'P723 近名审计的另一组。' })
+const p723Key = G.projectVariantKey('p723case')
+const p723Plan = G.projectRepairPlan({ workspace: WS, dir: DIR })
+const p723Group = p723Plan.groups.find((one) => one.key === p723Key)
+ok(p723Group?.count === 1 && p723Group?.active === 1, 'P723a 同一条记忆里的多个拼写只给组计数贡献一次', JSON.stringify(p723Group))
+const p723Near = p723Plan.near.find((one) => G.projectVariantKey(one.from) === G.projectVariantKey('p723casebeta') && G.projectVariantKey(one.to) === p723Key)
+ok(p723Near?.aCount === 1 && p723Near?.bCount === 1, 'P723b 近名审计的双方条数也按实际行数', JSON.stringify(p723Near))
+const p723AuditText = await Audit.createAudit({ flow: { call: async () => ({ text: '' }) }, config: {}, meowDir: () => DIR }).execute({ scope: 'project', limit: 50 }, exec)
+ok(p723AuditText.includes('「p723casebeta」（1 条）和「p723case」（1 条）像同一个项目'), 'P723c 只读审计回执不把同一行的两种写法算成两条', p723AuditText.split('\n').find((one) => one.includes('和「p723case」') && one.includes('像同一个项目')))
 
 // P37 别名表损坏：计划可以看，但绝不能猜着写库或把坏文件覆盖成空表。
 insert('project', { id: '0mprojvar3', project: 'DSH 探针项目', content: '坏别名表时这行不能动。', subcategory: 'structure', updatedAt: NOW + 11 })
