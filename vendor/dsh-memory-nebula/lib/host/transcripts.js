@@ -8,6 +8,7 @@ import * as zlib from 'node:zlib'
 const zstdDecompressSync = typeof zlib.zstdDecompressSync === 'function' ? zlib.zstdDecompressSync : null
 import { join } from 'node:path'
 import { dshHome } from './sources.js'
+import { cut } from './text.js'
 
 const ZSTD_MAGIC = 0xfd2fb528
 const SKIP_MAGIC = 0x184d2a50
@@ -107,6 +108,8 @@ function indexTtlMs() {
 export function resetTranscriptIndex() {
   transcriptIndex = null
   transcriptIndexAt = 0
+  userCache.clear()
+  originCache.clear()
 }
 
 /** sessionId → 转写文件路径（带有效期，过期就重扫）。 */
@@ -172,7 +175,7 @@ export function readUserMessages(file) {
     return []
   }
   const hit = userCache.get(file)
-  if (hit && hit.mtime === st.mtimeMs) return hit.messages
+  if (hit && hit.mtime === st.mtimeMs && hit.size === st.size) return hit.messages
   let buf
   try {
     buf = readFileSync(file)
@@ -202,11 +205,12 @@ export function readUserMessages(file) {
     messages.push({ time: o.time || 0, text })
   }
   messages.sort((a, b) => a.time - b.time)
-  userCache.set(file, { mtime: st.mtimeMs, messages })
+  userCache.set(file, { mtime: st.mtimeMs, size: st.size, messages })
   return messages
 }
 
-const originCache = new Map() // sessionId|createdAt → origin
+const originCache = new Map() // sessionId|createdAt|maxGapMs|转写指纹 → 已命中的 origin
+const ORIGIN_CACHE_MAX = 2000
 
 /**
  * 这条记忆是在「哪句话」之后写下的？
@@ -214,14 +218,13 @@ const originCache = new Map() // sessionId|createdAt → origin
  */
 export function originOfMemory({ sessionId, createdAt, maxGapMs = 45 * 60 * 1000 }) {
   if (!sessionId || !createdAt) return null
-  const key = `${sessionId}|${createdAt}`
-  if (originCache.has(key)) return originCache.get(key)
   const idx = transcriptIndex_()
   const entry = idx.get(sessionId) || idx.get(`session-${sessionId}`)
-  if (!entry) {
-    // 不缓存 null：会话可能刚刚才有转写，索引下一轮重扫就能找到它
-    return null
-  }
+  if (!entry) return null
+  // 转写增长、时间窗变化都可能改变答案；只缓存已经命中的结果，空值留给下次重查。
+  const key = `${sessionId}|${createdAt}|${maxGapMs}|${entry.mtimeMs}|${entry.size}`
+  const cached = originCache.get(key)
+  if (cached) return cached
   let messages
   try {
     messages = readUserMessages(entry.file)
@@ -237,14 +240,15 @@ export function originOfMemory({ sessionId, createdAt, maxGapMs = 45 * 60 * 1000
   let origin = null
   if (best && createdAt - best.time <= maxGapMs) {
     origin = {
-      text: best.text.length > 600 ? best.text.slice(0, 600) + '…' : best.text,
+      text: best.text.length > 600 ? cut(best.text, 600) + '…' : best.text,
       time: best.time,
       gapMs: createdAt - best.time,
       sessionId,
       source: 'transcript',
     }
+    if (originCache.size >= ORIGIN_CACHE_MAX) originCache.delete(originCache.keys().next().value)
+    originCache.set(key, origin)
   }
-  originCache.set(key, origin)
   return origin
 }
 

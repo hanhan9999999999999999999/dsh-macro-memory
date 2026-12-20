@@ -1440,14 +1440,8 @@ export class Nebula extends EventEmitter {
       if (this._originOfMemory) {
         const sid = raw?.sessionId || ''
         const at = raw?.createdAt || node.createdAt || 0
-        const key = sid + ':' + at
-        if (this._originCache?.has(key)) {
-          origin = this._originCache.get(key)
-        } else {
-          origin = this._originOfMemory({ sessionId: sid, createdAt: at })
-          // [local-patch 2026-12-20 P670] 转写可能稍后才落盘；空结果不缓存，留给下次详情读取重查。
-          if (origin) this._originCache?.set(key, origin)
-        }
+        // [local-patch 2026-12-20 P670/P694] 转写可能稍后才落盘或增长；由转写层按文件指纹与时间窗缓存命中结果，详情层不再按记忆键缓存旧出处。
+        origin = this._originOfMemory({ sessionId: sid, createdAt: at })
       }
     } catch {}
     // 同一次会话里还写下了哪些记忆：一条上下文脉络，比单条记忆更好定位

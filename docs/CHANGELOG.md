@@ -1,3 +1,15 @@
+## 发版后维护（2026-12-20，未发版）· P694 星图转写出处缓存随文件更新，摘录保留完整字素
+
+- 起点 HEAD 10b2f163b210c43820abba1bed1e4c9bc6ac064c，版本仍 0.78.0。改前备份 D:/备份/20261220-125800-p694-origin-cache/originals-head.zip（25,342,699 B，git archive HEAD），SHA-256 bf03486bcfaab88977649fd957b072816ef2c8caf76c93399063c88897663dd8；.analysis/p694-backup-path.txt 记路径、起点、校验值与还原办法。仅改转写读取及其星图详情调用，未写正式库或动 DSH 进程。
+
+- 缺陷：originOfMemory 以 sessionId|createdAt 缓存全部结果，包括空值；转写已出现但只含较早消息时，后来的用户原话追加也无法让同一进程恢复出处。命中也不含 maxGapMs 和文件版本，窄窗口的空结果会压住宽窗口的正解，宽窗口命中又会越过稍后的窄窗口；转写增长后更近的原话仍返回旧句。Nebula.detail 外层再按 sessionId:createdAt 永久缓存命中，使直接查询与详情不一致。P670 只避开不存在的转写及详情层缓存空值，没有覆盖内层空值和转写增长。另 600 码元出处摘录遇跨界 emoji 会留下孤立高代理，经 JSON/界面显示损坏；只影响出处回执，转写、记忆正文和存储不变。
+
+- 最小修法：转写层的命中缓存键加入 maxGapMs、entry.mtimeMs、entry.size，仅缓存正命中并加 2000 项上限；readUserMessages 的缓存同时核对文件大小；resetTranscriptIndex 清索引及两层读取缓存。详情层不再单独缓存，交给转写层按同一文件指纹判断。摘录在超过 600 码元时改用已有的字素安全 cut 再加原省略号，仍守原宽度，完整放得下不改写。未改转写格式、schemas、筛选真实用户消息的规则、数据库或其它接口。
+
+- 证据：正式 tools/probe-nebula-origin.mjs 保留 P670 七项并增 P694a–h。临时 zstd 转写先含一小时前旧话，再追加近期真实用户帧：a 直接查询从空恢复；b 同一详情引擎补回；c 窄窗先失败再放宽能查到；d 宽窗命中后窄窗仍返回空；e 新建帧中更近原话替换旧句，直接查询及带旧缓存属性的详情一致。f 599 个汉字加 emoji 的摘录保留整簇退到上限并加省略号，结果无孤立代理或 U+FFFD；g 恰好 600 码元整句保留，h ASCII 仍截 600 加省略号。旧实现 .analysis/p694-red.log exit1、9/15，a–f 六项败，P670 七项与 g/h 正对照过；修后 p694-green1.log 693ms、p694-green2.log 614ms 均 exit0、15/15，基线记首轮 693ms。相邻 probe-nebula-text 6/6、probe-nebula-link-unicode 19/19、probe-nebula 178/178、probe-nebula-routes 4/4、probe-nebula-diagnostics 11/11、probe-regions 49/49、probe-host 全过；只做局部与根验，未全量。
+
+- 工程账与还原：现有探针计数 7→15、ms 1518→693，预算仍 30000；236 项合计 counts 10440→10448、ms 1230245→1229420，根 verify 自身 2039 已计表内，对外公开另加根自证 1 条为 10449。vendor/VENDOR.json 重生后仅 nebula 变化：67 文件 / 1579529 B / sha256 21258a4fd6cf4ace。还原时退出隔离测试，只恢复两份转写/星图源码并撤回探针、基线、清单和文档增记；缓存均在内存，旧正式数据无需迁移。
+
 ## 发版后维护（2026-12-20，未发版）· P693 星图外部来源标签按字素簇截断
 
 - 起点 HEAD 92e28b06825d375c28de41e34ea8b519914d986f，版本仍 0.78.0。改前备份 D:/备份/20261220-125237-p693-adapter-labels/originals-head.zip（25,336,531 B，git archive HEAD），SHA-256 2e7b630b507fc49aefca4a8be45661b5f568133e491284774d6831c90c9418c3；.analysis/p693-backup-path.txt 记路径、起点、校验值与还原办法。未动正式库、DSH 进程或正文。

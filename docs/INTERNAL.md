@@ -1,3 +1,17 @@
+## 发版后维护（2026-12-20，未发版）· P694 转写出处缓存失效与摘录字素边界（内部台账）
+
+- 起点 HEAD 10b2f163b210c43820abba1bed1e4c9bc6ac064c，版本仍 0.78.0。备份 D:/备份/20261220-125800-p694-origin-cache/originals-head.zip，25,342,699 B，SHA-256 bf03486bcfaab88977649fd957b072816ef2c8caf76c93399063c88897663dd8；.analysis/p694-backup-path.txt。git archive HEAD 仅作还原存档，不包含正式库、进程或 .analysis。
+
+- 根因链：vendor/dsh-memory-nebula/lib/host/transcripts.js originOfMemory 在文件不存在时按 P670 不缓存空值，但只要索引已有转写文件，便无用户消息、旧消息超出 gap、解码暂失败都走 originCache.set(key,null)。key 仅 sessionId|createdAt，丢失 maxGapMs 与文件版本；正命中同样不随文件变化。vendor/dsh-memory-nebula/lib/host/nebula.js detail 更外层 _originCache 对正命中永久缓存，导致 T 层虽已更新外层仍给旧句。readUserMessages 缓存仅比 mtime，不足以在相同时间粒度内辨别追加。文本行原 `best.text.length > 600 ? best.text.slice(0,600)+…` 是新旧查询均存在的独立回执问题。
+
+- 修法：读 idx/entry 后键为 sessionId|createdAt|maxGapMs|entry.mtimeMs|entry.size；cached 只来自已插入正命中，不写 null，不命中便重新计算；正命中插入前满 ORIGIN_CACHE_MAX=2000 删最老条目。readUserMessages 命中与写入同时带 mtime 和 size；resetTranscriptIndex 额外清 userCache 与 originCache（调用在模块初始化之后）。nebula.detail 仅调用 _originOfMemory，不再读写外层旧出处缓存。import cut from ./text.js，长摘录用 cut(best.text,600)+…；字素安全 cut 宽度仍 UTF-16，省略号与 ASCII 行为保留。未改 schema/转写格式/用户消息过滤/数据原文。
+
+- 验据：原 probe-nebula-origin 7 项，扩充后 15。所有会话 unique sid，home mkdtemp 临时 DSH_HOME，zstdCompressSync 逐帧 appendFileSync，真实 decompressTranscript/readUserMessages/originOfMemory/Nebula.detail；NEBULA_TRANSCRIPT_INDEX_TTL=0 使索引随帧增长刷新（非 reset，可检验真实 TTL 路径），finally 还环境并删临时 home，不打开任何正式库。旧 .analysis/p694-red.log exit1，9 过 6 败：a growAfter:null，b 同一引擎 after:null，c wideHit:null，d narrowSecond 仍10分钟旧句，e first/second/detail 全是较早句，f length601/tail甲+孤立高代理/wellFormed:false；P670a–g、g 恰好600、h ASCII 通过。修后 p694-green1.log wall693ms、p694-green2.log wall614ms 均 exit0 ALL PASS15/15，f length600/tail甲甲…/wellFormed:true。
+
+- 相邻真实探针 exit0：probe-nebula-text 6 passed0failed、probe-nebula-link-unicode 19 passed0failed、probe-nebula 178/178、probe-nebula-routes 4/4、probe-nebula-diagnostics 11/11、probe-regions 49/49、probe-host ALL PASS。曾误拼不存在的 tools/probe-nebula-adapters.mjs 得 MODULE_NOT_FOUND，是调用名错，后按真实文件名全部成功；无产品失败。只局部及根验，未全量。
+
+- 工程：.analysis/p694-baselines.cjs 守卫236键/counts10440/ms1230245、旧 origin7/1518/30000，只改 counts15/ms693，新合计10448/1229420；根 verify 自身2039在表内，公开=合计+1=10449。make-vendor-manifest 重生仅 nebula：67文件1579529B/sha256 21258a4fd6cf4ace；meow/schemastery/cosmokit不变。check-all 该探针描述尾补 P694。文档五处计数、EVAL当前行、CHANGELOG、INTERNAL、FIX、SKELETON 同步，根验读 MT068 为准。缓存为进程内状态，应用新代码需主人方便时重启，没有执行重启、同步或发版。
+
 ## 发版后维护（2026-12-20，未发版）· P693 星图适配器标题与标签按字素簇截断（内部台账）
 
 - 起点 HEAD 92e28b06825d375c28de41e34ea8b519914d986f，版本仍 0.78.0。备份 D:/备份/20261220-125237-p693-adapter-labels/originals-head.zip，25,336,531 B，SHA-256 2e7b630b507fc49aefca4a8be45661b5f568133e491284774d6831c90c9418c3；.analysis/p693-backup-path.txt。备份由 git archive HEAD 生成，仅用于还原改动文件，未包含正式库、进程或 .analysis。
