@@ -1,3 +1,9 @@
+## 发版后维护（2026-12-20，未发版）· P672 坏缓存容器校验
+
+- 起点 clean HEAD 325239d5b0770b9c566e751cab7fd0016f73c053。先备份再修改；生产只动 vendor/dsh-memory-nebula/lib/host/graphcache.js：readPacked 增行级与容器检查，finish 输出数组；nebula.js、图算法、落盘格式未改。
+- 隔离复现：临时 DSH_HOME 中写真实 brotli + v8 v4 缓存，正常恢复一条；raw nodes={} 时 #buildIndex 报 object is not iterable，nodes=[null] 报 reading id，graph.nodes=[null] 报 reading id，graph.edges=[null] 报 reading s，ledgers=[null] 在 #ledgerSignature 报 reading ws。旧实现只记重建失败，索引或账本没有安全回退。
+- 红绿证据：正式探针先出现 .analysis/p672-red.log 168/174，P672b–g 失败而 a 正常恢复通过。修后 p672-green1/2/3/4 均 174/174；最终 .analysis/p672-final-1.log、p672-final-2.log 各 174/174 exit0。测试夹具最后等待缓存写入、关闭测试自建的 store 并清掉临时目录，最终残留为 0。
+- 工程账：probe-nebula 从 167 增至 174；tools/baselines.json 只改该支 counts 174 / ms 1199 / budgetMs 30000，232 支合计 counts 10308、根自验 2039、对外 10309；两次数值回读通过。vendor manifest 重算：nebula 67 文件 1,576,843 B，sha256 cc2021d4dd1c5d4106a30372c512381422322a0b0b65cd0107aa8e81667e6719。定性定向 --only=probe-nebula 命中 11 支、305 条与基线一致；完整 check-all 未跑。
 ## 发版后维护（2026-12-20，未发版） · P670 星图出处空缓存内部台账
 
 - 起点 clean HEAD 8e01689399533b25fd49f0f8f26c8efac74add85，version 0.78.0；改前备份 D:\备份\20261220-074630-p670-origin-null-cache\originals-head.zip（25,235,761 B，git archive HEAD；.analysis/p670-backup-path.txt 同路径与 SHA-256）。生产只改 vendor/dsh-memory-nebula/lib/host/nebula.js 的 detail 出处缓存，不改 transcripts.js、HTTP 路由、权限、其它缓存或正式库。

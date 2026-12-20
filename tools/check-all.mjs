@@ -171,7 +171,7 @@ const STEPS = [
   ['tools/check-yaml.mjs', 'profile patch 与 bundles 体检（不记账：条数随本机 profile 变；有 profile 时装配不全就红）'],
   ['tools/check-market.mjs', '市场索引：宿主校验器真读一遍 + commit 是真提交（tag 那趟索引必然落后一版，记 SKIP 等发完补记）'],
   ['tools/probe-load.mjs', 'DSH 自己的加载器判据说能不能加载（含装配后的条目）'],
-  ['tools/probe-nebula.mjs', '星图面板层：引力换算、局部图 N 跳、标签淡出与面板接线'],
+  ['tools/probe-nebula.mjs', '星图面板层：引力换算、局部图 N 跳、标签淡出与面板接线；P672 磁盘图缓存逐层验行，坏容器退回重建、旧空账本兼容'],
   ['tools/probe-nebula-routes.mjs', '星图前后端路由对齐：面板每个调用在后端都有落点（点了不会 404）'],
   ['tools/probe-nebula-path.mjs', '星图证据链在跳数预算内保留可达状态，面板离线回退与宿主对同一小图给出一致的路径、强度与越界空结果（P650）'],
   ['tools/probe-nebula-diagnostics.mjs', '星图诊断报告脱敏含空格的绝对路径：堆栈与来源错误、Windows/Unix/UNC与撇号目录均不留残片，普通错误说明和原有紧凑路径保持原样（P653）'],

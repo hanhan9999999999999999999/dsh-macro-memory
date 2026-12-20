@@ -19,9 +19,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import vm from 'node:vm'
+import { brotliCompressSync, constants as zlibConstants } from 'node:zlib'
+import { serialize } from 'node:v8'
 
 import { DEMO_MEMORIES } from '../vendor/dsh-memory-nebula/lib/host/demo.js'
-import { loadGraphCache } from '../vendor/dsh-memory-nebula/lib/host/graphcache.js'
+import { cacheName, implFingerprint, loadGraphCache, sourceSetKey } from '../vendor/dsh-memory-nebula/lib/host/graphcache.js'
 import { INGEST_MAX_BYTES, appendIngest, ingestDir, scan } from '../vendor/dsh-memory-nebula/lib/host/adapters/ingest.js'
 import { root } from './_root.mjs'
 
@@ -1337,6 +1339,62 @@ try {
       Boolean(loaded) && loaded.sig === sig && Array.isArray(loaded.nodes) && loaded.nodes.length === 1,
       JSON.stringify({ loadedSig: loaded?.sig ?? null, nodes: loaded?.nodes?.length ?? null }))
   } finally {
+    try { rmSync(dir, { recursive: true, force: true, maxRetries: 5 }) } catch {}
+  }
+}
+
+// ── P672：图缓存读盘后要能安全恢复，坏容器退回重建 ──────────────────────────
+{
+  const { Nebula } = await import('../vendor/dsh-memory-nebula/lib/host/nebula.js')
+  const { closeStore } = await import('../vendor/dsh-memory-nebula/lib/host/store.js')
+  const dir = mkdtempSync(join(tmpdir(), 'nebula-p672-'))
+  const oldHome = process.env.DSH_HOME
+  process.env.DSH_HOME = dir
+  const sig = 'p672-fixture'
+  const goodGraph = { nodes: [{ id: 'meow:ws:fact:a', i: 0 }], edges: [], stats: { nodes: 1, edges: 0 }, clusters: [], builtAt: 1 }
+  const goodRaw = [{ id: 'meow:ws:fact:a', title: '缓存探针', content: '正常读盘', ws: 'ws' }]
+  const runShape = async (name, body) => {
+    const payload = { v: 4, enc: 'v8', sig, impl: implFingerprint(), srcs: sourceSetKey([]), builtAt: 1, ...body }
+    const packed = brotliCompressSync(serialize(payload), { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 5 } })
+    writeFileSync(join(dir, cacheName(sig) + '.br'), packed)
+    const loaded = await loadGraphCache(dir, sig)
+    const logs = []
+    const nb = new Nebula({ roots: [join(dir, 'empty-ws')], logger: { info: (...a) => logs.push(a.join(' ')) } })
+    nb.cacheDir = dir
+    nb.computeSignature = () => sig
+    try {
+      await nb.refresh()
+      const failedBuild = logs.some((line) => line.includes('重建失败'))
+      return {
+        loaded: Boolean(loaded), failedBuild, arrays: Array.isArray(nb.nodes) && Array.isArray(nb.ledgers),
+        raw: nb.index?.rawById?.size ?? null, ledgers: Array.isArray(nb.ledgers) ? nb.ledgers.length : null,
+        stale: Boolean(nb.graph?.nodes?.some((n) => n?.id === 'meow:ws:fact:a')), log: logs.join(' | ').slice(0, 220),
+      }
+    } finally {
+      if (nb._prewarmTimer) clearTimeout(nb._prewarmTimer)
+      nb.stopWatching?.()
+      await nb.cacheWriteDone?.()
+    }
+  }
+  try {
+    const valid = await runShape('valid', { nodes: goodRaw, ledgers: [], graph: goodGraph })
+    check('P672a 对照：完整缓存正常读盘并恢复原始记忆和索引', valid.loaded && !valid.failedBuild && valid.arrays && valid.raw === 1 && valid.ledgers === 0, JSON.stringify(valid))
+    const oldEmpty = await runShape('legacy-ledgers-object', { nodes: goodRaw, ledgers: {}, graph: goodGraph })
+    check('P672b 旧缓存的空账本对象归一为空数组，读盘后仍可恢复', oldEmpty.loaded && !oldEmpty.failedBuild && oldEmpty.arrays && oldEmpty.raw === 1 && oldEmpty.ledgers === 0, JSON.stringify(oldEmpty))
+    for (const [name, label, body] of [
+      ['raw-object', 'P672c 原始记忆容器不是数组时丢弃缓存并重建', { nodes: {}, ledgers: [], graph: goodGraph }],
+      ['raw-null-row', 'P672d 原始记忆含空行时丢弃缓存并重建', { nodes: [null], ledgers: [], graph: goodGraph }],
+      ['graph-null-node', 'P672e 图上节点含空项时丢弃缓存并重建', { nodes: goodRaw, ledgers: [], graph: { ...goodGraph, nodes: [null] } }],
+      ['graph-null-edge', 'P672f 图上边含空项时丢弃缓存并重建', { nodes: goodRaw, ledgers: [], graph: { ...goodGraph, edges: [null] } }],
+      ['ledger-null-row', 'P672g 账本含空行时丢弃缓存并重建', { nodes: goodRaw, ledgers: [null], graph: goodGraph }],
+    ]) {
+      const got = await runShape(name, body)
+      check(label, !got.loaded && !got.failedBuild && got.arrays && got.raw === 0 && got.ledgers === 0 && !got.stale, JSON.stringify(got))
+    }
+  } finally {
+    closeStore()
+    if (oldHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = oldHome
     try { rmSync(dir, { recursive: true, force: true, maxRetries: 5 }) } catch {}
   }
 }

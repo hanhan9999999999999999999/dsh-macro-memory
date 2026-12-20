@@ -158,6 +158,10 @@ export function parseCacheBytes(raw) {
   return { data: JSON.parse(raw.toString('utf8')), legacyJson: true }
 }
 
+// [local-patch 2026-12-20 P672] 恢复索引会直接遍历这些行，逐项校验，坏缓存退回重建。
+const isRow = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
+const areRows = (value) => Array.isArray(value) && value.every(isRow)
+
 /** 解压 + 解析 + 结构检查：坏了就把这个文件删掉，返回 null。 */
 async function readPacked(buf, file) {
   try {
@@ -172,6 +176,11 @@ async function readPacked(buf, file) {
       dropQuietly(file)
       return null
     }
+    const blankLedgers = data.ledgers !== null && typeof data.ledgers === 'object' && !Array.isArray(data.ledgers) && Object.keys(data.ledgers).length === 0
+    if ((data.nodes !== undefined && !areRows(data.nodes)) || (data.ledgers !== undefined && !areRows(data.ledgers) && !blankLedgers) || !areRows(data.graph.nodes) || !areRows(data.graph.edges)) {
+      dropQuietly(file)
+      return null
+    }
     return data
   } catch {
     dropQuietly(file)
@@ -181,8 +190,8 @@ async function readPacked(buf, file) {
 
 function finish(data, bytes, t0) {
   return {
-    nodes: data.nodes || [],
-    ledgers: data.ledgers || {},
+    nodes: Array.isArray(data.nodes) ? data.nodes : [],
+    ledgers: Array.isArray(data.ledgers) ? data.ledgers : [],
     graph: data.graph,
     sig: data.sig || '',
     impl: data.impl || '',
