@@ -1,3 +1,19 @@
+## 发版后维护（2026-12-20，未发版）· P680 追加失败的返回值消费者（内部台账）
+
+- 边界与备份：HEAD 592cb589f80c03fc0f476e2c3578c2fec719ec9a，version 0.78.0；备份 D:\备份\20261220-111303-p680-append-failures\originals-head.zip，25,272,787 B，SHA-256 565889A23FF143664A3757BF064E0689ACF7B65BAF2438572B5DA411B077DAB7，.analysis/p680-backup-path.txt。只改 lib/core/client.js、lib/core/breadcrumb.js、lib/macro/secret.js、tools/probe-append-torn.mjs、tools/check-all.mjs、tools/baselines.json 与文档。未写正式库、未重启/结束进程、未发版或同步实装。
+
+- 根因与影响：P66 的 appendLine 在尾部修复或 appendFileSync 失败时 catch 后返回 {ok:false,error}；不抛异常。lib/core/client.js enqueuePending 与 appendDeadLetter 却照常返回 true。前者让 sharedCall 的 offline 给出 queued:true、offlineText「已经排进待补交队列…现在第 0 条」，真实 pendingCount=0；后者让 flushPending 在服务端 refused:true 或 attempts 达上限时走 dead++/removeKeys，把唯一仍可重试/查看的原条目删掉，而死信文件没有记录。lib/macro/secret.js recordSecretHits 已写注释承诺失败 null，实际返回 {file}；lib/core/breadcrumb.js mark 把没写成的追加也 writes++。诊断设施静默吞错仍保留，但不得谎报结果。
+
+- 中间复现：.analysis/p680-repro.mjs 在自建 mkdtemp 下，将 pending.jsonl、pending.dead.jsonl、secret-hits.jsonl 做成目录触发 EISDIR；密钥夹具先准备 workspace/.dsh-meow/memory.db，否则函数会因前置条件缺失提前返回 null，不能拿来证明写失败。修前输出 enqueue true/pendingCount0、deadLetter true/deadCount0、sharedCall queued:true 且文案称第0条、secretHits {file}、crumbWrites1；本地 HTTP 服务真实返回 refused:true，flush refused1/dead1/left0/pendingAfter0/deadCount0。临时目录由脚本 finally 清理，未留下正式数据。
+
+- 修复：enqueuePending/appendDeadLetter 返回 appendLine(...).ok === true；recordSecretHits 仅 ok 时返回 {file}，否则 null；makeBreadcrumbs 的 mark 仅成功追加后 writes++，失败仍安静返回。flushPending 的 refused 与非幂等重试耗尽两个分支已有 appendDeadLetter? dead++/removeKeys : left.push/replacements.set，不改该流程；返回 false 后原 pending 行保留并 attempts=1、lastError 记下服务端拒因。
+
+- 正式红绿：tools/probe-append-torn.mjs 从 6 扩至 13（P680a appendLine 对目录返回 ok:false；b queuedBlocked false/count0；c sharedCall queued:false 且文案是没排上；d appendDeadLetter false/count0；e HTTP refused 后 refused1/dead0/left1、pending 留原 requestId 与 attempts1、deadCount0；f 密钥旁表失败 null；g 失败 writes0）。旧实现 .analysis/p680-red.log exit1 7/13：原 A1–A6 与 a 通过，b–g 六项失败；修后 .analysis/p680-green1.log、p680-green2.log 皆 13/13 exit0，直接计时 154ms 取作 ms，budgetMs30000 不变。
+
+- 相邻：.analysis/p680-offline.log 17 passed/0 failed；p680-link-pending.log ALL PASS；p680-breadcrumb.log ALL PASS 93/93；p680-redact.log 75/75；p680-serve.log 52条 PASS52/FAIL0，皆 exit0。仅局部和根验，未跑全量。正常写成功仍返回原值，密钥提示未受影响。
+
+- 工程账：tools/baselines.json probe-append-torn counts6→13、ms87→154，其它不动；实际写前读盘233支计数10355/耗时1229507，写后计数10362/耗时1229574，根 verify.mjs 自身2039，对外含根自证为10363。check-all 描述补 P680，五份公开计数与 EVAL 当前健康行同步、旧摘要留历史，CHANGELOG/INTERNAL/FIX记本次。vendor 未变，无需重生清单。还原取备份原文件与旧基线；提交后不要用新 HEAD 作原始还原源。
+
 ## 发版后维护（2026-12-20，未发版）· 重排预加载先固定 ORT 原生绑定（P679 / PR #5 内部台账）
 
 - 来源与边界：GitHub issue #4、PR #5（作者 galaxolide；原分支自称 P576，本仓 P576 已被历史修复占用，本轮维护编号 P679）。PR head 72bf3038，base 3a7312c6，与现行 HEAD 1b29d1a5 已分叉，远端改动仅作参考，未直接合并旧树。clean HEAD 1b29d1a5，version 0.78.0；改前备份 D:\备份\20261220-110437-p576-rerank-preload\originals-head.zip，25,268,265 B，SHA-256 52af5d919eacb468839e1014696d00060beede9df3fb78ef29ec6b2130fa8e17，.analysis/p576-backup-path.txt 记路径与 HEAD。只动 lib/rerank/runtime.js、provider.js、tools/probe-rerank.mjs、check-all.mjs、baselines.json 与文档；未 push、未发版、未同步实装、未重启 DSH、未写正式库。

@@ -227,7 +227,7 @@ const STEPS = [
   ['tools/probe-trust.mjs', '信任门（0.65.0-dev · P25）：空工作区自动信任并落盘、第二次认 marker；目录里已有 memory.db 时判 external-db 且不偷写记录（别人提交进仓库的库不许被当成本机新建，对齐 meow 的 if(creating) 口径）；policy=always 仍可显式放行；只有本插件产物仍算新建；外来文件判 external；projectDir 不许 ..；同一目录两种字面只有一份信任；引擎集成在已有库时拒写且不建 -wal'],
   ['tools/probe-core.mjs', 'core 层（0.8.0 全 agent 适配）：不依赖 DSH 也能跑——装配就绪 17 子工具 / remember→search→read 闭环 / 库落在 <ws>/.dsh-meow 与 DSH 同一文件 / 陌生库拒绝写且 trust 后能写 / L0 ≤1,300 字符 / MCP 握手四报文 / CLI --help / dataDir 三分支 / 关掉后不再静默成功 / 裸包（无 node_modules）也能起'],
   ['tools/probe-cost-rotate.mjs', '成本账本轮转（0.65.0-dev · P29）：超过 2 MB 切成 cost.jsonl.1、新账从空文件重来；readCost 把两代一起算（不是把旧账丢了）；没超线不白切；面板正文交代更早的账在哪；P657 语法合法但形状不是对象的损坏值按坏行隔离，不抛错、不计成调用'],
-  ['tools/probe-append-torn.mjs', '追加行不许被半行吃掉（0.65.0-dev · P66）：上一行写到一半就崩，下一次追加先补换行——新账仍读得回来、半行仍算坏行；本来就以换行结尾不插空行、新文件不白加空行；离线队列同样不丢；六个追加点统一走 core/jsonl.js'],
+  ['tools/probe-append-torn.mjs', '追加行不许被半行吃掉（0.65.0-dev · P66）：上一行写到一半就崩，下一次追加先补换行——新账仍读得回来、半行仍算坏行；本来就以换行结尾不插空行、新文件不白加空行；离线队列同样不丢；六个追加点统一走 core/jsonl.js；P680 复计：追加失败返回 ok:false 后，离线入队、转死信、密钥旁表与面包屑计数都要检查结果——入队失败不许回 queued:true，死信写失败保留待补交条目，旁表失败回 null，失败不计入写入数'],
   ['tools/probe-graphfilter.mjs', '星图节点本地条件过滤（0.51.4）：带 project/level/status/days 时不再一刀切掉扩散——节点回本地库核对后保留同项目/全局/多值项目，别的项目、stale、超天数、查不到行全排除；本地零命中仍能单独成榜；库核对不了就退回只给本地结果，绝不贴未过滤的星图原文'],
   ['tools/probe-fence.mjs', '文件围栏（AGENTS.md 注入，PLAN §8.3 / U10）：纯函数一秒跑完——空文件建块、重复写不叠加、三种结尾（无换行/一个/两个空行）摘完逐字节还原、CRLF 文件块也是 CRLF、坏块原样不动只报错、块在中间只碰自己、CLI uninstall 不装引擎也能摘干净、--help 里有这三条命令；P648 孤立示例 begin 不再与后文真块重叠，摘除/刷新保留示例说明和块外正文'],
   ['tools/probe-rrf.mjs', '三段召回 + RRF（PLAN §9 / P1-3）：只有一段时逐字节退回单池、三段齐了顺序真的变了、偏置把本 agent 的 private 从末位抬到首位、关掉偏置就回原位、分数仍是词法量级、别人的 private 不进任何一段、归属表没了退化成单池'],

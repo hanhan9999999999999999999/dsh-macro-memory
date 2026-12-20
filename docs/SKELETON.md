@@ -21,7 +21,7 @@
 | 目录 | 文件数 | 体量 |
 | --- | --- | --- |
 | `lib` | 2 | 313.4 KB |
-| `lib/core` | 18 | 212.3 KB |
+| `lib/core` | 18 | 212.4 KB |
 | `lib/dense` | 1 | 5.6 KB |
 | `lib/macro` | 67 | 1425.9 KB |
 | `lib/mcp` | 2 | 13.7 KB |
@@ -39,7 +39,7 @@
 | `lib/client.js` | 260.3 | — |
 | `lib/core/agents-file.js` | 9.9 | `DEFAULT_TARGETS:16` `isProtectedTarget:24` `resolveTargets:143` `applyBlock:203` `removeBlock:227` `inspectBlock:243` |
 | `lib/core/breadcrumb.js` | 6.6 | `BREADCRUMB_REL:26` `BREADCRUMB_CAP:27` `HEARTBEAT_MS:28` `breadcrumbFile:37` `makeBreadcrumbs:56` |
-| `lib/core/client.js` | 27.0 | `SERVE_FILE:27` `PENDING_FILE:29` `DEDUP_WINDOW:35` `DEAD_FILE:39` `serveFilePath:46` `pendingFilePath:50` `readServeInfo:135` `writeServeInfo:148` `removeServeInfo:178` `makeRequestId:190` `request:245` `discover:279` `enqueuePending:314` `readPending:330` `rewritePending:339` `pendingCount:347` `deadLetterCount:355` `appendDeadLetter:371` `readOnlyOfflineText:385` `flushPending:403` `modeNote:498` `offlineText:503` `backlogText:537` `sharedCall:551` |
+| `lib/core/client.js` | 27.0 | `SERVE_FILE:27` `PENDING_FILE:29` `DEDUP_WINDOW:35` `DEAD_FILE:39` `serveFilePath:46` `pendingFilePath:50` `readServeInfo:135` `writeServeInfo:148` `removeServeInfo:178` `makeRequestId:190` `request:245` `discover:279` `enqueuePending:314` `readPending:329` `rewritePending:338` `pendingCount:346` `deadLetterCount:354` `appendDeadLetter:370` `readOnlyOfflineText:383` `flushPending:401` `modeNote:496` `offlineText:501` `backlogText:535` `sharedCall:549` |
 | `lib/core/config.js` | 10.1 | `CONFIG_VERSION:21` `defaultConfig:24` `loadConfig:92` `mergeConfig:114` `writeConfigFile:208` `saveConfig:218` |
 | `lib/core/daemon.js` | 16.1 | `MAC_LABEL:20` `LINUX_SERVICE:21` `WIN_TASK_NAME:22` `WIN_LEGACY_TASK_NAME:24` `winTaskName:30` `daemonSpec:147` `installDaemon:262` `uninstallDaemon:321` `daemonStatus:400` |
 | `lib/core/dbbroken.js` | 1.4 | `isDbBrokenError:11` `dbBrokenHelp:16` |
@@ -97,7 +97,7 @@
 | `lib/macro/redact.js` | 9.6 | `REDACT_MODES:17` `REDACT_TOOLS:23` `REDACT_RULE_COUNT:69` `scanSecrets:82` `redactText:114` `maybeRedact:169` `redactOutput:179` |
 | `lib/macro/render.js` | 1.1 | `errText:9` `renderToolText:15` |
 | `lib/macro/revisions.js` | 20.7 | `dropPrivateEraHistory:106` `resyncValidityCurrent:139` `currentRow:172` `applyPatches:236` `appendTo:261` `shrinkGuard:273` `REWRITE_MIN:292` `rewriteGuard:294` `saveRevision:309` `revisionCount:375` `listRevisions:387` `revisionRecord:411` `revisionContent:432` `revisionNote:444` |
-| `lib/macro/secret.js` | 6.4 | `secretKindLabel:54` `recordSecretHits:70` `secretNote:95` `importSecretNote:123` |
+| `lib/macro/secret.js` | 6.4 | `secretKindLabel:54` `recordSecretHits:70` `secretNote:94` `importSecretNote:122` |
 | `lib/macro/shared.js` | 8.3 | `LEVELS:10` `PROJECT_SUBCATEGORIES:15` `TEXT_OUT:21` `hiddenHit:30` `shapeOf:52` `shapeArgError:60` `boolArg:74` `safeJson:86` `pick:95` `countParam:117` `neighborSection:150` `neighborGapNote:164` |
 | `lib/macro/shortid.js` | 5.2 | `SHORT_ID_MIN:28` `shortIdsOf:39` `shortenId:85` |
 | `lib/macro/slots.js` | 12.7 | `clausesOf:65` `timeOnlyOf:73` `timeInOf:81` `conclusionOf:87` `slotsOf:104` `SLOT_LABELS:158` `slotsLineOf:166` `saveSlots:193` `deleteSlots:222` `readSlots:238` `slotsNote:283` |
@@ -210,14 +210,14 @@
 | `docs/ARCHITECTURE.md` | 26.4 |
 | `docs/BENCH-ZH.md` | 19.8 |
 | `docs/BLUEPRINT.md` | 14.3 |
-| `docs/CHANGELOG.md` | 1370.3 |
+| `docs/CHANGELOG.md` | 1372.3 |
 | `docs/CLAIMS-MATRIX.md` | 8.1 |
 | `docs/CONTRIBUTING.md` | 7.1 |
 | `docs/DECISIONS.md` | 19.7 |
 | `docs/DEVELOPMENT.md` | 14.0 |
-| `docs/EVAL-CLAIMS.md` | 470.4 |
+| `docs/EVAL-CLAIMS.md` | 471.1 |
 | `docs/GLOSSARY.md` | 16.3 |
-| `docs/INTERNAL.md` | 3037.0 |
+| `docs/INTERNAL.md` | 3040.7 |
 | `docs/INTRO.md` | 9.7 |
 | `docs/LIFECYCLE.md` | 2.3 |
 | `docs/MAC.md` | 12.2 |

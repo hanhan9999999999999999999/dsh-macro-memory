@@ -1,3 +1,15 @@
+## 发版后维护（2026-12-20，未发版）· P680 追加失败不再被回报成已落账
+
+- 起点 HEAD 592cb589，版本仍 0.78.0。改前备份 D:\备份\20261220-111303-p680-append-failures\originals-head.zip（25,272,787 B，git archive HEAD），SHA-256 565889a23ff143664a3757bf064e0689acf7b65baf2438572b5da411b077dab7；.analysis/p680-backup-path.txt 记路径与 HEAD。只改 lib/core/client.js、lib/core/breadcrumb.js、lib/macro/secret.js、追加探针、基线与文档，未操作正式库、运行中的进程或 vendor。
+
+- 缺陷：P66 的 appendLine 已改为捕获写错并返回 {ok:false}，不再抛异常；仍以 try/catch 判断的消费者会把失败当成功。离线队列写不进去时 enqueuePending 回 true，sharedCall 回 queued:true 并告诉用户已经排进队列、当前第 0 条；拒写或重试耗尽的条目转死信失败时 appendDeadLetter 回 true，flushPending 于是删除原待补交条目，死信又没写盘。密钥旁表违反写失败返回 null 的约定，面包屑把失败算入 writes。
+
+- 最小修法：四处都检查 appendLine 的 ok。入队、死信返回真实结果；flushPending 原有失败分支据此保留原条目与尝试次数。密钥旁表失败返回 null，面包屑只对成功追加加计数。未改追加、补交、重试、删已成功补交条目或正常提示文案；未新增写入或迁移正式数据。
+
+- 验证：probe-append-torn 新增 P680a–g，A1–A6 保留，共 13 条。修前 .analysis/p680-red.log exit1：A1–A6、P680a 通过，P680b–g 六条全失败；修后两轮 13/13，直接计时 154ms 入基线。相邻 probe-offline-queue 17 passed、probe-link-pending ALL PASS、probe-breadcrumb 93/93、probe-redact 75/75、probe-serve 52/52，皆 exit0。仅局部及根验，未跑全量。
+
+- 还原：解压 originals-head.zip 到隔离目录，只取上述四个源文件与探针覆盖还原位置，再恢复旧基线并重生文档；或按该提交的父提交恢复相应文件。表内其它修复与历史记录保留。本轮未提交前不写最终提交号，最终见回执。
+
 ## 发版后维护（2026-12-20，未发版）· P679 重排预加载先固定 ORT 绑定
 
 - 起点 HEAD 1b29d1a5，版本仍 0.78.0；修复思路来自社区 PR #5（issue #4），本地整合时沿用仓库当前维护编号 P679。改生产前备份 D:\备份\20261220-110437-p576-rerank-preload\originals-head.zip（25,268,265 B，git archive HEAD），路径与还原办法记在 .analysis/p576-backup-path.txt。只改重排运行时、服务商与对应探针、账本、文档，未操作正式库或运行中的 DSH。
