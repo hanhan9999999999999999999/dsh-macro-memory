@@ -1,3 +1,10 @@
+## 发版后维护（2026-12-20，未发版）· P724 到期说明的日历天数
+
+- 范围与备份：起点 200b31497c5a4f2b9ecd6e058be5421eddefc29b，v0.78.0，236 支合计 counts10560、ms1227668，根自验 2039 在表内，公开 10561。改生产前备份 D:\备份\20261220-172130-p724-calendar-expiry-days\originals-head.zip（25,443,516 B，SHA-256 0e4520a8693aa98f9e5e735302df5ee7b07c27f20b0e38810708f229c2f3632a，头 504b0304）；.analysis/p724-backup-info.json 记路径、体积、哈希、还原。只改本轮源码、探针与文档，不碰正式库、vendor 或进程。
+- 根因与修法：lib/macro/expiry.js expiryStateOf 原用 Math.floor(Math.abs(t - n) / DAY)。日期到期由 dayEnd 存为当天 23:59:59.999，昨晚日终到次日凌晨只差几毫秒，today 已为 false，days 却为 0；过去的日历日差因此滞后一天。现在内部 calendarDay 提取两个本地年月日并换成 UTC 日历序数，days 取两者差的绝对值；日历日差不依赖当天实际 24 或 23 小时。expiryNote 文案模板、expired/today 状态、解析、保存、清除、排序、预计算校验和业务数据均未改。
+- 隔离与红绿：只读纯函数实测 2026-12-19 23:59:59.999 到期，在 12-20 00:00、08:00、16:00 均返回 expired=true、days=0、today=false。tools/probe-expiry.mjs 163→167，新增 P724a 钉次日零点状态、P724b 钉文案不再出现「已过期 0 天」、P724c 钉带时刻日历差及前天 2 天／明天 1 天正反对照、P724d 用真实 memory_read 读取昨日日终到期的正文并核对提醒与正文保留。旧生产 .analysis/p724-red.log exit1 wall4307ms，163 条旧判据保持通过，新增 a–d 四项全败；修后 .analysis/p724-green1.log exit0 wall4678ms、.analysis/p724-green2.log exit0 wall3978ms，均 167 条 PASS、ALL PASS，半开区间无过时断言。只修正日历口径，没有吞错或改业务结果取绿。
+- 基线、相邻与根验：tools/baselines.json 仅 probe-expiry counts163→167、ms4674→3978，budget30000 不变；236 支合计 counts10564、ms1226972，根自验 2039 已含，公开=总+1=10565。相邻均 exit0：.analysis/p724-adj-expiry-only.log 7 passed wall6110ms；p724-adj-precomputed.log 83 passed/0 failed wall864ms；p724-adj-ambient.log 99/99 wall11246ms；p724-adj-project.log ALL PASS wall39983ms。定向与根验：定向 .analysis/p724-targeted.log exit0，外层 wall4457ms，runner 1/1、4.3s/30s、167 条与基线一致；根 .analysis/p724-verify.log exit0、wall9850ms、ALL PASS，MT068 文档 10565=实测10565（其它 8525 + 本支 2039 + 根自证 1）。。未跑全量、未 push/发版/同步/重启，运行实例用上改动需主人自行处理。
+
 ## 发版后维护（2026-12-20，未发版）· P723 修复计划分组条数按行去重
 
 - 范围与备份：起点 7295b6fb0b7a9ead17449cfc844ac0dd01c5a6b5，v0.78.0，236 支合计 counts10557、ms1225968，根自验 2039 在表内，公开 10558。改生产前备份 D:\备份\20261220-171304-p723-project-group-count\originals-head.zip（25,440,148 B，SHA-256 ea891d0675f232e69a9e29595b4a2001673adb4775dd490be0c06b6d1a24b8c2，头 504b0304）；.analysis/p723-backup-path.txt 记路径、体积、哈希、还原。只改本轮源码与文档，不碰正式库、vendor 或进程。

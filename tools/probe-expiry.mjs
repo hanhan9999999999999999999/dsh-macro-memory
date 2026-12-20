@@ -1249,6 +1249,44 @@ check('F3 过期条仍在榜上', demoted.rows.length === 2 && demoted.rows[1]?.
   check('P722e 正对照：真实 memory_remember 仍保存正文，越界提示不写进到期旁表', Boolean(p722Row?.id) && p722Reply.includes('记忆已写入') && p722RealGot?.expiry === null, `reply=${p722Reply.slice(-320)} | expiry=${JSON.stringify(p722RealGot?.expiry)}`)
 }
 
+// ── P724 到期天数按本地日历日差算，昨天到期不许整天念成 0 天 ────────────────
+{
+  const p724End = dayEnd(2026, 12, 19)
+  const p724Midnight = new Date(2026, 11, 20, 0, 0, 0, 1).getTime()
+  const p724State = expiry.expiryStateOf(p724End, p724Midnight)
+  const p724Note = expiry.expiryNote(p724End, p724Midnight)
+  check(
+    'P724a 昨晚日终到期，次日零点刚过已过期一天，不算今天，也不把零点后到日终的一天读成 0 天',
+    p724State?.expired === true && p724State?.today === false && p724State?.days === 1,
+    JSON.stringify(p724State),
+  )
+  check(
+    'P724b 到期说明明确写已过期 1 天并保留日期与未删除语义，不出现已过期 0 天',
+    p724Note.includes('2026-12-19') && p724Note.includes('已过期 1 天') && p724Note.includes('未删除') && !p724Note.includes('已过期 0 天'),
+    p724Note,
+  )
+  const p724Noon = new Date(2026, 11, 19, 12, 0, 0, 0).getTime()
+  const p724Morning = new Date(2026, 11, 20, 9, 0, 0, 0).getTime()
+  const p724Explicit = expiry.expiryStateOf(p724Noon, p724Morning)
+  const p724TwoDays = expiry.expiryNote(dayEnd(2026, 12, 18), p724Midnight)
+  const p724Tomorrow = expiry.expiryStateOf(dayEnd(2026, 12, 21), p724Midnight)
+  check(
+    'P724c 带时刻的昨天中午到今天上午也跨过一个日历日；前天日终到次日零点刚过是 2 天，明天结束仍是 1 天',
+    p724Explicit?.days === 1 && p724Explicit?.expired === true && p724TwoDays.includes('已过期 2 天') && p724Tomorrow?.days === 1 && p724Tomorrow?.expired === false,
+    `explicit=${JSON.stringify(p724Explicit)} | two=${p724TwoDays} | tomorrow=${JSON.stringify(p724Tomorrow)}`,
+  )
+  const p724Now = Date.now()
+  const p724Clock = new Date(p724Now)
+  const p724RealAt = dayEnd(p724Clock.getFullYear(), p724Clock.getMonth() + 1, p724Clock.getDate() - 1)
+  const p724Saved = expiry.saveExpiry({ workspace: ws, dir, id: row1?.id ?? '', at: p724RealAt, hint: '昨日日终', source: 'explicit' })
+  const p724Out = String(await run('memory_read', { id: row1?.id ?? '', neighbors: 0 }))
+  check(
+    'P724d 真实 memory_read 对昨天日终到期的正文显示已过期 1 天，正文照常保留且提醒未删除',
+    p724Saved && p724Out.includes('已过期 1 天') && !p724Out.includes('已过期 0 天') && p724Out.includes('未删除') && p724Out.includes(contentInfer),
+    `expiry=${JSON.stringify(expiry.readExpiry({ workspace: ws, dir, id: row1?.id ?? '' }).expiry)} | tail=${p724Out.slice(-260)}`,
+  )
+}
+
 console.log('---')
 console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURE(S)`)
 console.log(`临时 DSH_HOME：${home}`)
