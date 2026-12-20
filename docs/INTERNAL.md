@@ -1,3 +1,15 @@
+## 发版后维护（2026-12-20，未发版）· P715 补丁失败回执按码点回显（内部台账）
+
+- 边界与备份：起点 HEAD 2602d1c71b5234614368a0c50bfffadb854430a8，版本 0.78.0，tracked clean 仅原有未跟踪 deliverables/。改前备份 D:\备份\20261220-154520-p715-patch-receipt-unicode\originals-head.zip，25,413,805 B，SHA-256 dcd3e2a8471bbf68a34d0f6257e28039ed91bcdf553bb91598e33b8510782cdf，ZIP 头 504b0304，git archive HEAD；记录见 .analysis/p715-backup-path.txt。只改 lib/macro/revisions.js、tools/probe-clip.mjs、共同基线与 check-all 描述、文档；未动 vendor、正式库、运行进程。
+
+- 根因与影响：revisions.js 的 findLabel 是 applyPatches 在“找不到”或“多次命中”时引用定位句的唯一出口，旧实现用 full.length 判断并报总字数，又用 full.slice(0, 40) 截回显。二者按 UTF-16 码元计，会把 astral 字符算成两字，且切点落在 emoji 中间就留下孤立高代理项。39 甲 + 😀 + 乙 是 41 码点、42 码元，旧回执显示 39 甲 + 半个 emoji + … 并误报 42 字；38 甲 + 😀 + 乙 是 40 码点、41 码元，本应原样回显却被误截并误报 41 字。仅影响错误提示文本；find 的实际定位仍用原始完整字符串 split，补丁未写、命中数与写入语义未变。
+
+- 最小修：复用 clip.js 的 cutHead、charCount，findLabel 先算码点总数 n，n>40 才输出 cutHead(full,40)+…并报 n，否则原样返回。保留原前 40 字加尾省略号的格式与 ASCII 行为，不改 applyPatches 校验、替换、阈值或任何持久化。
+
+- 红绿与基线：tools/probe-clip.mjs 原 21 项，新增 P715a–e：a 找不到时 41 字含 emoji 完整保留；b 两处命中时同样安全；c 恰好 40 字含 emoji 不截；d ASCII 41 字正对照仍截前 40；e 纯汉字 40 字正对照原样。旧生产 .analysis/p715-red.log exit1、wall616ms，23 过 3 败，仅 P715a/b/c 失败，d/e 正对照通过。修后 .analysis/p715-green1.log wall772ms、.analysis/p715-green2.log wall165ms，均 exit0、26 过 0 败。基线 tools/probe-clip.mjs counts 21→26、ms 431→165，budget 30000 不变；236 支 counts 合计 10519→10524、ms 合计 1233993→1233727，根验证自身 2039 已在表内，对外公开=10524+根自证 1=10525。根验 .analysis/p715-verify.log exit0、wall11992ms、ALL PASS；MT068 文档 10525=实测 10525（其它 8485 + 本支 2039 + 根自证 1）。
+
+- 相邻与验收：相邻独立 exit0：参数形态 .analysis/p715-adj-arg-shape.log 374 passed；更新留底与撤销 .analysis/p715-adj-update-guard.log ALL PASS 16 条；修订回溯 .analysis/p715-adj-update-revision.log 98 passed。定向 .analysis/p715-targeted.log exit0、外层 wall1091ms，runner 报 1/1、0.1s/30s、26 条与基线一致。仅局部、相邻与根验，未全量，未 push、未发版、未同步或重启正式实例。
+
 ## 发版后维护（2026-12-20，未发版）· P714 非空成本账也披露漏记与部分读不出来（内部台账）
 
 - 边界与备份：起点 HEAD 8f40ee294a28fdf15817c5442df66313da1ed36c，版本 0.78.0，tracked clean 仅原有未跟踪 deliverables/。改前备份 D:\备份\20261220-153808-p714-cost-incomplete-warnings\originals-head.zip，25,410,707 B，SHA-256 6090d5f8acd19e27c30eb3400defb706e80045444107efbaf8ab1592e1f4b5ed，ZIP 头 504b0304，git archive HEAD；记录见 .analysis/p714-backup-path.txt。只改 lib/macro/cost.js、tools/probe-cost-rotate.mjs、共同基线、check-all 描述与文档；未动 vendor、正式库、运行进程。

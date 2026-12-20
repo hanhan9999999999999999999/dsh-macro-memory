@@ -108,7 +108,7 @@ const { clipText, cutHead, cutTail, charCount } = await import(pathToFileURL(joi
 
 // ── C5 「N 字」的口径：说字就数码点，别拿码元冒充 ─────────────────
 {
-  const { rewriteGuard, shrinkGuard } = await import(pathToFileURL(join(root, 'lib', 'macro', 'revisions.js')).href)
+  const { rewriteGuard, shrinkGuard, applyPatches } = await import(pathToFileURL(join(root, 'lib', 'macro', 'revisions.js')).href)
   const short = rewriteGuard('😀'.repeat(100), '换了', { level: 'lesson' })
   check('C5a 100 个 emoji 的 lesson 只有 100 字，不到 120 字闸', short.ok === true, JSON.stringify(short))
   const long = rewriteGuard('😀'.repeat(130), '换了', { level: 'lesson' })
@@ -138,6 +138,23 @@ const { clipText, cutHead, cutTail, charCount } = await import(pathToFileURL(joi
   check('P698d 纯汉字正对照：恰好七成放行，少一字拦下', bmpOk.ok === true && bmpNo.ok === false, JSON.stringify({ bmpOk, bmpNo }))
   const forced = shrinkGuard(before, '甲'.repeat(2) + '😀'.repeat(20), true)
   check('P698e allowShrink:true 仍能显式放行', forced.ok === true, JSON.stringify(forced))
+
+  // [local-patch 2026-12-20 P715] 定位失败的回执也按码点截断与报数，不能让定位句在 emoji 中间被切坏。
+  const badFind = '甲'.repeat(39) + '😀乙'
+  const findLone = (s) => /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(s)
+  const miss = applyPatches('完全不同', [{ find: badFind, replace: 'x' }])
+  check('P715a 找不到时回执保留完整 emoji，并按 41 字截成 39 甲 + 😀 + …', miss.ok === false && miss.why.includes(`${'甲'.repeat(39)}😀…（共 41 字）`) && !findLone(miss.why), miss.why ?? '')
+  const twice = applyPatches(badFind + badFind, [{ find: badFind, replace: 'x' }])
+  check('P715b 多次命中的定位句同样保留完整 emoji 并报 41 字', twice.ok === false && twice.why.includes('出现了 2 次') && twice.why.includes(`${'甲'.repeat(39)}😀…（共 41 字）`) && !findLone(twice.why), twice.why ?? '')
+  const shortEmoji = '甲'.repeat(38) + '😀' + '乙'
+  const missShort = applyPatches('完全不同', [{ find: shortEmoji, replace: 'x' }])
+  check('P715c 恰好 40 字含 emoji 不截断，原文完整回显', missShort.ok === false && missShort.why.includes(`「${shortEmoji}」`) && !missShort.why.includes('共 40 字') && !findLone(missShort.why), missShort.why ?? '')
+  const ascii = 'a'.repeat(41)
+  const missAscii = applyPatches('完全不同', [{ find: ascii, replace: 'x' }])
+  check('P715d ASCII 正对照保持原口径：前 40 字符 + …（共 41 字）', missAscii.ok === false && missAscii.why.includes(`${'a'.repeat(40)}…（共 41 字）`), missAscii.why ?? '')
+  const exactCjk = '甲'.repeat(40)
+  const missExact = applyPatches('完全不同', [{ find: exactCjk, replace: 'x' }])
+  check('P715e 纯汉字恰好 40 字正对照，仍完整回显', missExact.ok === false && missExact.why.includes(`「${exactCjk}」`) && !missExact.why.includes('共 40 字'), missExact.why ?? '')
 }
 
 console.log(`\n${pass} passed, ${fail} failed`)
