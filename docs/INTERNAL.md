@@ -1,3 +1,17 @@
+## 发版后维护（2026-12-20，未发版）· P697 注入账读取失败与真实空账分离（内部台账）
+
+- 起点 HEAD 7084bbd0efc7a6162f7ea988160ac6173fba3666，版本仍 0.78.0。改前备份 D:/备份/20261220-132226-p697-unreadable-inject-log/originals-head.zip，25,356,231 B，SHA-256 49e8827aef0d65ac529e75116762efac7f2dd259e0261357478875be944fb1b9，magic 504b0304；由 git archive HEAD 生成，仅还原源码，不包含正式库、进程或 .analysis。
+
+- 根因链：旧 safeRead 的 catch 无条件返回空文本；readInjectPanel 用 existsSync 判定文件是否参与统计，读取失败仍放入 files，size 只能 stat 到目录大小 0，随后 parseInjectLog('') 得到零事件，落到“日志在但一行注入账都没有”。若一读一失败，则只有可读部分进入 joined，既没有警告也没有 unreadable 字段。该路径此前只证明过无文件、真正空文件、坏行，未真正隔离读写异常。
+
+- 隔离与正式红测：先排除一个错误的配对轮次假设，临时用例在旧代码全过，立即撤回，不保留为缺陷。随后用占位目录作为 dream-debug.log 真正触发 EISDIR：临时读口旧回执为空账，stats 全零。正式 tools/probe-injectlog.mjs 在末尾加三条：a 仅一份不可读，应说读不出来且不冒充空账、stats.unreadable=1；b 旧日志有一条100字注入、当前日志不可读，应保留旧统计并提示漏一份；c 正对照为真实可读的空文件，不应称读取失败。旧生产 .analysis/p697-red.log exit1，FAILED86/89；a 实测日志在0B一行账都没有，b 实测 chars100却无警告，c 输出旧口径正确但缺新字段，修后补口径均通过。
+
+- 最小修法：lib/macro/injectledger.js 的 safeRead 返回 {text,error}，错误取 err.code 或 message；文件项保存 error。unreadableNote 统一生成“另有 N 份日志读不出来（错误码）：这里只念读得到的部分，不把省略读成没有。” 全部现存文件都不可读时，解析前返回“日志在，但这次读不出来”、份数、错误码、先处理占用权限路径的说明与日志路径，stats bytes、unreadable、chars0 rounds0，不算成空账。部分不可读时只拼可读 text；正常结果、events.length===0、带 hidden 的 readVisibleInjectPanel 都输出漏读提醒，后两处也给出 unreadable 计数。正常最终 stats 增加 unreadable:0；空 inject stats 通过现有附加字段传入。不改读取到的正文、解析器、命中字数策略、隐藏裁剪、日志写入、库或界面结构。
+
+- 局部验收：node --check lib/macro/injectledger.js 与 tools/probe-injectlog.mjs exit0。整形探针诊断后，最终版 .analysis/p697-green1.log 外部337ms、p697-green2.log 309ms 均 exit0，ALL PASS 89/89；a 报 EISDIR 且 unreadable=1，b 保留 chars100 / unreadable=1 / 漏读警告，c 空文件仍为空账 / unreadable=0。以最终版第二轮309ms为准。相邻独立 exit0：probe-inject-hidden 15 passed；probe-drops 31/31；probe-picks 25/25。未跑全量；测试自建目录 finally 清理，不碰正式日志或数据库。
+
+- 工程账与边界：tools/baselines.json 仅 tools/probe-injectlog.mjs counts86→89、ms170→309、budgetMs30000 保留；236项总 counts10453→10456、ms1231983→1232122，根 verify 自身2039计表内，公开加根自证1为10457。tools/check-all.mjs 该支说明尾补P697；五份公开计数文档和 EVAL 健康行同步，P696及更早归历史；CHANGELOG、INTERNAL、FIX、骨架同步。根验读数以实际日志为准；不 push、不发版、不同步实装、不重启、不碰正式库。既有无账、无日志、合法空文件与旧格式读数保留。
+
 ## 发版后维护（2026-12-20，未发版）· P696 待补过期提示按当前视角收账（内部台账）
 
 - 起点 HEAD 45b99578d4074bb54b2d9103786be85fb14fc278，版本仍 0.78.0。改前备份 D:/备份/20261220-131230-p696-pending-expired-scope/originals-head.zip，25,352,868 B，SHA-256 08966b9d090501a627301c90d2f11961b3a0f65afd7d5e62b867e3d643f4d2a9；由 git archive HEAD 生成，仅作源码还原，不包含正式库、进程或 .analysis。

@@ -546,6 +546,45 @@ const body = panel.body
 // 清不掉就算了，探针不该因为收尾变红。
 try { rmSync(ws, { recursive: true, force: true }) } catch {}
 
+// ── P697 读不动的日志必须说读不出来，不能冒充「日志在但一行账都没有」 ─────────────
+{
+  const wsBad = join(root, '.probe-injectlog-p697-bad')
+  const wsMix = join(root, '.probe-injectlog-p697-mix')
+  const wsEmpty = join(root, '.probe-injectlog-p697-empty')
+  for (const dir of [wsBad, wsMix, wsEmpty]) {
+    rmSync(dir, { recursive: true, force: true })
+    mkdirSync(join(dir, '.dsh-meow'), { recursive: true })
+  }
+  try {
+    mkdirSync(join(wsBad, '.dsh-meow', 'dream-debug.log'))
+    const badOnly = L.readInjectPanel({ workspace: wsBad, dir: '.dsh-meow', config: {} })
+    ok('P697a 唯一的日志路径读不动：明说读不出来，不算成一无所获的空账',
+      badOnly.body.includes('读不出来') && badOnly.body.includes('1 份') &&
+        !badOnly.body.includes('一行注入账都没有') && badOnly.stats.unreadable === 1,
+      badOnly.body.split('\n')[0] + ' | unreadable=' + String(badOnly.stats.unreadable))
+
+    writeFileSync(join(wsMix, '.dsh-meow', 'dream-debug.log.old'),
+      '[2026-12-20T05:00:00.000Z] hit-chain pid=1 sid=s1 textLen=100 hit=yes floor=0.35 gated=0 body=240 bodyCut=0 sim=0.25 repeated=0 released=0 reinject=12 spent=100/∞\n', 'utf8')
+    mkdirSync(join(wsMix, '.dsh-meow', 'dream-debug.log'))
+    const mixed = L.readInjectPanel({ workspace: wsMix, dir: '.dsh-meow', config: {} })
+    ok('P697b 旧日志读得到、当前日志读不动：已有 100 字照算，同时标明漏了 1 份、读数不完整',
+      mixed.stats.chars === 100 && mixed.stats.unreadable === 1 &&
+        mixed.body.includes('另有 1 份日志读不出来') && mixed.body.includes('不把省略读成没有'),
+      (mixed.body.match(/(?:^|\n)(另有 1 份日志[^\n]*)/) ?? ['', ''])[1] + ' | chars=' + mixed.stats.chars)
+
+    writeFileSync(join(wsEmpty, '.dsh-meow', 'dream-debug.log'), '', 'utf8')
+    const empty = L.readInjectPanel({ workspace: wsEmpty, dir: '.dsh-meow', config: {} })
+    ok('P697c 正对照：确实能读到的空文件仍报告没有注入账，不冒充读取失败',
+      empty.body.includes('一行注入账都没有') && !empty.body.includes('读不出来') &&
+        !empty.body.includes('不把省略读成没有') && empty.stats.unreadable === 0,
+      empty.body.split('\n')[0] + ' | unreadable=' + String(empty.stats.unreadable))
+  } finally {
+    for (const dir of [wsBad, wsMix, wsEmpty]) {
+      try { rmSync(dir, { recursive: true, force: true }) } catch {}
+    }
+  }
+}
+
 console.log(`\n${fail === 0 ? 'ALL PASS' : 'FAILED'} ${pass}/${pass + fail}`)
 if (fail > 0) {
   console.log('--- 失败明细 ---')

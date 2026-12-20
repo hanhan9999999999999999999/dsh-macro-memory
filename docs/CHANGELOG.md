@@ -1,3 +1,15 @@
+## 发版后维护（2026-12-20，未发版）· P697 注入账读不出来不再误报为空账
+
+- 起点 HEAD 7084bbd0efc7a6162f7ea988160ac6173fba3666，版本仍 0.78.0。改前备份 D:/备份/20261220-132226-p697-unreadable-inject-log/originals-head.zip（25,356,231 B，git archive HEAD），SHA-256 49e8827aef0d65ac529e75116762efac7f2dd259e0261357478875be944fb1b9；.analysis/p697-backup-path.txt 记路径、起点、校验值与还原办法。只改宏观注入账读取及其回归，未写正式库或动 DSH 进程。
+
+- 缺陷：lib/macro/injectledger.js 的 safeRead 遇到任何读取异常都返回空字符串，readInjectPanel 因而把存在但读不动的 dream-debug.log 当成可读的空文件，回执说“日志在，但里面一行注入账都没有”。若旧日志仍可读、当前日志读不动，旧账还能计算，但面板完全不提示漏读了一份。只影响账本诊断的真实性；注入本身、日志内容、统计规则与存储未变。
+
+- 最小修法：safeRead 返回文本和错误码；所有现存日志都读不动时直接明确报份数与读失败，不算成空账；部分读不动时只解析读得到的部分，正常统计并另报漏读份数，提醒读数不完整。普通输出、空记录分支以及带隐藏范围的只读面板均显示提醒，面板 stats 增加 unreadable 计数。正常可读的空文件、无日志、旧格式、坏行、可见范围裁剪和所有统计公式保持原口径。
+
+- 证据与验收：最终探针版 tools/probe-injectlog.mjs 新增 P697a–c。a 把唯一日志路径占成目录，真实触发 EISDIR，旧实现误报无账且无 unreadable；b 旧日志可读并有一条 100 字 hit，当前日志为目录，旧实现虽算出 100 字却不提示读失败；c 正对照是真正可读的空文件，仍报无注入账、unreadable 为 0。旧生产 .analysis/p697-red.log exit1，86 过 3 败（含正对照缺字段）；最终探针版 .analysis/p697-green1.log 337ms、.analysis/p697-green2.log 309ms 均 exit0、89/89。相邻 probe-inject-hidden 15/15、probe-drops 31/31、probe-picks 25/25 均 exit0。只做局部及根验，未全量。
+
+- 工程账：tools/baselines.json 的 probe-injectlog counts86→89、ms170→309、budgetMs30000 不变；236 项合计 counts10453→10456、ms1231983→1232122，根 verify 自身 2039 条已计表内，公开另加根自证 1 条为 10457。未 push、未发版、未同步实装、未重启。
+
 ## 发版后维护（2026-12-20，未发版）· P696 待补过期提示按当前视角收账
 
 - 起点 HEAD 45b99578d4074bb54b2d9103786be85fb14fc278，版本仍 0.78.0。改前备份 D:/备份/20261220-131230-p696-pending-expired-scope/originals-head.zip（25,352,868 B，git archive HEAD），SHA-256 08966b9d090501a627301c90d2f11961b3a0f65afd7d5e62b867e3d643f4d2a9；.analysis/p696-backup-path.txt 记路径、起点、校验值与还原办法。只改宏观待补面板的统计范围及其回归，未写正式库、未动 DSH 进程。
