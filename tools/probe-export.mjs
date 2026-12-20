@@ -832,6 +832,62 @@ check(
   JSON.stringify({ status: p659Real.status, inserted: p659Real.inserted, invalid: p659Real.invalid, dbExists: existsSync(p659Db) }),
 )
 
+// ---------- P725 敏感号码先验型：卡组织前缀与真实历法 ----------
+const p725Card = (prefix) => {
+  for (let digit = 0; digit <= 9; digit += 1) {
+    const s = `${prefix}${'0'.repeat(15 - prefix.length)}${digit}`
+    if (P.luhnOk(s)) return s
+  }
+  throw new Error(`P725 fixture prefix has no Luhn check digit: ${prefix}`)
+}
+const p725Mc2200 = p725Card('2200')
+const p725Mc2221 = p725Card('2221')
+const p725Mc2720 = p725Card('2720')
+const p725Mc2721 = p725Card('2721')
+check(
+  'P725a 万事达 2 系列区间端点：2221、2720 通过，2200 不通过',
+  [p725Mc2200, p725Mc2221, p725Mc2720].every((s) => P.luhnOk(s)) && !P.cardIinOk(p725Mc2200) && P.cardIinOk(p725Mc2221) && P.cardIinOk(p725Mc2720),
+  JSON.stringify({ '2200': P.cardIinOk(p725Mc2200), '2221': P.cardIinOk(p725Mc2221), '2720': P.cardIinOk(p725Mc2720) }),
+)
+check(
+  'P725b 万事达 2 系列上界外 2721 与 2799 不通过，四数字前缀不按单字符宽放',
+  [p725Mc2721, p725Card('2799')].every((s) => P.luhnOk(s)) && !P.cardIinOk(p725Mc2721) && !P.cardIinOk(p725Card('2799')),
+  JSON.stringify({ '2721': P.cardIinOk(p725Mc2721), '2799': P.cardIinOk(p725Card('2799')) }),
+)
+const p725Id = (year, month, day) => {
+  const base = `110105${year}${String(month).padStart(2, '0')}${String(day).padStart(2, '0')}001`
+  const w = [7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2]
+  const sum = [...base].reduce((total, digit, i) => total + Number(digit) * w[i], 0)
+  return base + '10X98765432'[sum % 11]
+}
+const p725BadDates = [[1999, 2, 31], [2000, 2, 30], [2001, 4, 31], [2023, 2, 29], [1900, 2, 29]]
+const p725GoodDates = [[2000, 2, 29], [2024, 2, 29], [2001, 4, 30], [1999, 12, 31]]
+check(
+  'P725c 校验码正确也不把不存在的日历日期当身份证：二月超日、四月三十一日、平年二月二十九日',
+  p725BadDates.every(([y, m, d]) => P.cnIdOk(p725Id(y, m, d)) === false),
+  JSON.stringify(p725BadDates.map(([y, m, d]) => [p725Id(y, m, d), P.cnIdOk(p725Id(y, m, d))])),
+)
+check(
+  'P725d 历法正控：2000 年闰日、2024 年闰日、4 月 30 日及年末均继续识别',
+  p725GoodDates.every(([y, m, d]) => P.cnIdOk(p725Id(y, m, d)) === true),
+  JSON.stringify(p725GoodDates.map(([y, m, d]) => [p725Id(y, m, d), P.cnIdOk(p725Id(y, m, d))])),
+)
+check(
+  'P725e 导出敏感扫描不把越界卡前缀与假日期报成疑似敏感号码',
+  P.scanSensitive([p725Mc2200, p725Mc2721, p725Id(2001, 4, 31)].join('\n')).length === 0,
+  JSON.stringify(P.scanSensitive([p725Mc2200, p725Mc2721, p725Id(2001, 4, 31)].join('\n'))),
+)
+check(
+  'P725f 导出敏感扫描仍识别区间内卡号与真实闰日身份证，各一处',
+  JSON.stringify(P.scanSensitive(`${p725Mc2221}\n${p725Id(2024, 2, 29)}`).map((h) => h.kind)) === '["bank-card","cn-id"]',
+  JSON.stringify(P.scanSensitive(`${p725Mc2221}\n${p725Id(2024, 2, 29)}`)),
+)
+check(
+  'P725g 原有其他卡组织形态不受 2 系列区间收紧影响：Visa、银联、JCB 仍识别',
+  ['4', '62', '35'].every((prefix) => P.cardIinOk(p725Card(`${prefix}${'0'.repeat(3)}`))),
+  JSON.stringify(['4', '62', '35'].map((prefix) => P.cardIinOk(p725Card(`${prefix}000`)))),
+)
+
 console.log(failures === 0 ? 'PASS 导出/导入无损 + 敏感扫描全过' : `FAIL ${failures}/${checks} 条不成立`)
 try { Meow.closeAllDbs?.() } catch {}
 try { rmSync(home, { recursive: true, force: true }) } catch {}
