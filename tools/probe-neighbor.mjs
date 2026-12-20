@@ -18,7 +18,9 @@
  *  - 配置面（`neighborMinScore`）从 schema 到注入器一路接得上，改设置能真的生效。
  */
 import { root } from './_root.mjs'
+import fs from 'node:fs'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -1649,6 +1651,65 @@ const recall = [
   const asciiSaved = NB.recordNeighborFix(wsAscii, { a: '0mp677cc', b: '0mp677dd', note: 'b'.repeat(260), now: new Date('2026-12-20T02:50:00Z') })
   const asciiRow = NB.readNeighborFixes(wsAscii, 8)[0]
   ok('P677c ASCII 超限备注照旧保留前 240 字符，不增省略号', asciiSaved && asciiRow?.note === 'b'.repeat(240))
+}
+
+// ── P730 邻域旁账写盘失败不能回成功；恢复写入后销账与撤销照常生效 ────────────
+{
+  const STORE730 = await import(pathToFileURL(join(root, 'lib', 'macro', 'store.js')).href)
+  const ws730 = join(tmpHome, 'ws-p730-ledger-persistence')
+  const aOld = '0mp730aa'
+  const bOld = '0mp730bb'
+  const aNew = '0mp730cc'
+  const bNew = '0mp730dd'
+  ok('P730a 前置：修过账旧记录成功落盘', NB.recordNeighborFix(ws730, { a: aOld, b: bOld, round: 1, note: '旧账保留', now: new Date('2026-12-20T01:00:00Z') }) === true)
+  const fixes730 = STORE730.neighborFixesPath(ws730)
+  const suspect730 = STORE730.neighborSuspectPath(ws730)
+  mkdirSync(dirname(suspect730), { recursive: true })
+  const beforeFixes730 = readFileSync(fixes730, 'utf8')
+  fs.writeFileSync(suspect730, JSON.stringify({ v: 1, at: '2026-12-20T01:00:00Z', round: 3, edges: { [`${aOld}|${bOld}`]: { n: 3, first: 1, last: 3 } } }))
+  const beforeSuspect730 = readFileSync(suspect730, 'utf8')
+  const realWrite730 = fs.writeFileSync
+  let savedNew730
+  let droppedOld730
+  let cleared730
+  fs.writeFileSync = function (file, ...rest) {
+    if (file === fixes730 || file === suspect730) {
+      const err = new Error('P730 isolated write denied')
+      err.code = 'EACCES'
+      throw err
+    }
+    return realWrite730.call(this, file, ...rest)
+  }
+  syncBuiltinESMExports()
+  try {
+    savedNew730 = NB.recordNeighborFix(ws730, { a: aNew, b: bNew, round: 9, note: '新账没有写进去', now: new Date('2026-12-20T02:00:00Z') })
+    droppedOld730 = NB.dropNeighborFix(ws730, aOld, bOld)
+    cleared730 = NB.clearSuspectEdge(ws730, aOld, bOld)
+  } finally {
+    fs.writeFileSync = realWrite730
+    syncBuiltinESMExports()
+  }
+  const oldFixes730 = NB.readNeighborFixes(ws730, 8).map((row) => row.a)
+  const oldSuspect730 = Object.keys(NB.readSuspectLedger(ws730).edges)
+  ok('P730b 修过账写入失败：recordNeighborFix 返回 false，不伪报新账已存',
+    savedNew730 === false && readFileSync(fixes730, 'utf8') === beforeFixes730 && JSON.stringify(oldFixes730) === JSON.stringify([aOld]) && !oldFixes730.includes(aNew),
+    JSON.stringify({ savedNew730, oldFixes730 }))
+  ok('P730c 撤销修过账写入失败：dropNeighborFix 返回 false，旧账仍可读',
+    droppedOld730 === false && readFileSync(fixes730, 'utf8') === beforeFixes730 && JSON.stringify(oldFixes730) === JSON.stringify([aOld]),
+    JSON.stringify({ droppedOld730, oldFixes730 }))
+  ok('P730d 销错边账写入失败：clearSuspectEdge 返回 0，旧错边仍在账上',
+    cleared730 === 0 && readFileSync(suspect730, 'utf8') === beforeSuspect730 && oldSuspect730.includes(`${aOld}|${bOld}`),
+    JSON.stringify({ cleared730, oldSuspect730 }))
+  const savedAfter730 = NB.recordNeighborFix(ws730, { a: aNew, b: bNew, round: 9, note: '恢复写入', now: new Date('2026-12-20T02:00:00Z') })
+  const droppedAfter730 = NB.dropNeighborFix(ws730, aOld, bOld)
+  const clearedAfter730 = NB.clearSuspectEdge(ws730, aOld, bOld)
+  const afterFixes730 = NB.readNeighborFixes(ws730, 8).map((row) => row.a)
+  ok('P730e 写入恢复：新账落盘且旧账成功撤销，返回成功与磁盘一致',
+    savedAfter730 === true && droppedAfter730 === true && JSON.stringify(afterFixes730) === JSON.stringify([aNew]),
+    JSON.stringify({ savedAfter730, droppedAfter730, afterFixes730 }))
+  ok('P730f 写入恢复：旧错边成功销账并返回 1',
+    clearedAfter730 === 1 && Object.keys(NB.readSuspectLedger(ws730).edges).length === 0,
+    JSON.stringify({ clearedAfter730, edges: Object.keys(NB.readSuspectLedger(ws730).edges) }))
 }
 
 // 那个句柄在 Windows 上会占住临时工作区，不关就删不掉（EPERM）。收尾前统一关掉。
