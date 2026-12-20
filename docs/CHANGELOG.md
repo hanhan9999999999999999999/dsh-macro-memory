@@ -1,3 +1,15 @@
+## 发版后维护（2026-12-20，未发版）· P692 星图事件载荷按字素簇安全限长
+
+- 起点 HEAD bb7287672315225c55eb64217ab6554686e29126，版本仍 0.78.0。改前备份 D:/备份/20261220-124450-p692-nebula-event-payload/originals-head.zip（25,331,742 B，git archive HEAD），SHA-256 274AD8F1314E5B429E26CA4D05E9E6F003E1A468CCC5EE23DFB9CAC8484D8ECA；.analysis/p692-backup-path.txt 记路径、起点、校验值与还原办法。仅改 vendor/dsh-memory-nebula/lib/host/store.js 的事件限长一行，扩展正式探针并更新基线、清单与台账；未动正式库或 DSH 进程。
+
+- 缺陷：logEvent 把真实调用方传入的对象先 JSON.stringify，再用 String(text).slice(0,1000) 截成前缀。P690 已让 addLink/addMute 的备注按字素安全限到 2000，但备注序列化后很长；当 😀 的高代理正好落在索引 999 时，旧事件切片留下半个代理，SQLite 回读为 U+FFFD。肤色 ZWJ 组合跨界还会留下看似合法但语义残缺的半截人物序列，不一定会出现替换字符。影响事件旁表的持久化载荷与 GET /events 的回读；原备注、连边/屏蔽记录及图拓扑不受这次截断影响。
+
+- 最小修法：store.js 已导入 host/text.js 的 cut，logEvent 写入值改为 cut(String(text || ""),1000)。沿用完整字素簇边界与 1000 个 UTF-16 单元上限；完整放得下的 emoji 继续保留，放不下的簇整枚退让，ASCII 与完整落界的普通文本结果不变。不改事件字段、保留最近 2000 条的清理规则、返回形状或数据库结构，也不回填历史事件里的替换字符。
+
+- 证据：临时 DSH_HOME 的 .analysis/p692-repro.log 走真实 addLink：备注完好，序列化长 1005，索引 999/1000 为代理对 d83d/de00；旧事件长 1000、含一个替换字符且被 listEvents 原样读出。修后 .analysis/p692-repro-after.log 事件长 999、wellFormed、replacementCount 0、十六进制尾部不再有 EFBFBD，临时目录已清。正式 tools/probe-nebula-link-unicode.mjs 14→19（P692a–e）：a/b 用真实 addLink/addMute 验证备注落盘与事件回读一致，e 验证多码元 ZWJ 肤色组合整个退让，c/d 验证恰好放下的表情与纯 ASCII 上限不变。旧实现 .analysis/p692-red.log exit1 为 16 过 3 败（a/b/e 败，c/d 过）；修后 p692-green1.log、p692-green2.log 均 exit0 19/19，墙钟 2116ms / 1010ms，基线取首轮 2116ms。相邻 probe-regions 49/49、probe-nebula 178/178、probe-nebula-text 6/6、probe-host ALL PASS。
+
+- 工程账与还原：基线 probe-nebula-link-unicode 从 counts 14/ms 1704 改为 counts 19/ms 2116，budgetMs 30000 不变；235 项合计 counts 10426→10431、ms 1229354→1229766，根 verify 自身 2039 已计表内，对外公开口径另加根自证 1 条为 10432。厂商清单重生后仅 nebula 变化：67 文件 / 1579231 B / sha256 dc10caefb0932c6781aea84aa002043e6ef18c01ac1a8be9e8d47241cb310e48。还原时退出隔离测试，只取备份内旧 store.js 并撤回 P692 的探针、基线/清单与文档增记，即可回到起点；不拿备份覆盖正式数据。
+
 ## 发版后维护（2026-12-20，未发版）· P691 补齐真实自动发现入口的字素安全短键
 
 - 起点 HEAD a85e971354ca76b290fe4509072d7614c6d25d1b，版本仍 0.78.0。改前备份 D:/备份/20261220-124000-p691-adapter-key/originals-head.zip（25,326,536 B，git archive HEAD），SHA-256 FEFB43D96DEA990997A8FB47C58E5C30D2A88B9E1202A412B2BD51FF19E182E9；.analysis/p691-backup-path.txt 记路径、起点、校验值与还原办法。仅改适配器共用 util.js、扩展正式探针、重生厂商清单；未动正式库或 DSH 进程。

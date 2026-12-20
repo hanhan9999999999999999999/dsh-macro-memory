@@ -1,3 +1,17 @@
+## 发版后维护（2026-12-20，未发版）· P692 星图事件载荷按字素簇安全限长（内部台账）
+
+- 起点 HEAD bb7287672315225c55eb64217ab6554686e29126，版本仍 0.78.0。备份 D:/备份/20261220-124450-p692-nebula-event-payload/originals-head.zip，25,331,742 B，SHA-256 274AD8F1314E5B429E26CA4D05E9E6F003E1A468CCC5EE23DFB9CAC8484D8ECA，magic 504b0304；.analysis/p692-backup-path.txt。备份由 git archive HEAD 生成，仅恢复改动文件时用；未包含正式库、进程或 .analysis。
+
+- 根因链：vendor/dsh-memory-nebula/lib/host/store.js:389 的 logEvent 只把 payload 序列化后当字符串。原 :402 String(text || "").slice(0,1000) 按 UTF-16 单元硬切。addLink/addMute 的 noteText 已经用 cut(note,2000) 保护备注本身，但随后 logEvent 再 JSON.stringify({a,b,note})，a/b 键前缀使同一枚表情可以落在事件第 1000 个位置。隔离实测序列化总长 1005，索引 999=d83d、1000=de00；链接回读完整含 😀，事件却长 1000、wellFormed=true、replacementCount=1，listEvents 与底层 SQLite 一致地给出 EF BF BD。对 👩🏽‍💻 这类 ZWJ 肤色组合，旧输出还可能保留完整的 👩🏽 半簇而无替换字符，因此只查 U+FFFD 会漏。
+
+- 修法边界：store.js 顶部已有 P690 引入的 cut 导入，只用 cut(String(text || ""),1000) 取代 slice(0,1000)。cut 的 Intl.Segmenter 按完整字素簇边界决定末端，长度口径仍是 UTF-16；只放不下的整个簇退让。保留空载荷处理、JSON 序列化回退、失败不阻断主流程、事件 kind 校验、最近 EVENT_KEEP=2000 清理与 listEvents。事件仍是序列化前缀，原始限长设计保留；不改业务记录与历史事件。
+
+- 红绿：正式 tools/probe-nebula-link-unicode.mjs 原 14 条扩为 19，新增 P692a–e。a/b 用真实 addLink/addMute 对齐序列化边界，验证备注、回执、事件回读及无替换；c 完整 emoji 恰好放界保留且长 1000；d ASCII 仍硬限 1000；e 多码元 ZWJ 肤色簇位于 996..1002 时在1000切会截出半截，修后整个退让到996。旧实现 .analysis/p692-red.log exit1，16 passed/3 failed（a/b/e失败，c/d正对照通过）。新实现 p692-green1.log 外部墙钟2116ms、p692-green2.log 1010ms，均exit0、19/19。相邻 p692-adj-regions.log 49/49、p692-adj-nebula.log 178/178、p692-adj-text.log 6 passed/0 failed、p692-adj-host.log ALL PASS；仅局部，未全量。
+
+- 工程账：基线的真实键名是 tools/probe-nebula-link-unicode.mjs；.analysis/p692-baselines.cjs 先校验旧 counts14/ms1704/budget30000 与旧总账，再改为19/2116、budget30000不动。235项合计 counts10426→10431、ms1229354→1229766，根verify自身2039，公开总数=合计+根自证1=10432。vendor/VENDOR.json 重生后仅 nebula 变更：67文件/1579231B/sha256 dc10caefb0932c6781aea84aa002043e6ef18c01ac1a8be9e8d47241cb310e48，其余三类厂商不变。check-all说明、五份公开计数文档、EVAL当前健康行、CHANGELOG、INTERNAL、FIX与骨架同步。根验最终日志 .analysis/p692-verify.log，公开口径以该日志 MT068 实测对账为准。
+
+- 工具失误：第一版自建 scratch 用 a/b 占位名计算 JSON 前缀，实际 addLink 收到较长的 p692-a/p692-b，边界事实在索引7532而非999，首次红只是夹具错位；改为按真实键计算后稳定复现。基线脚本第一次误用不带 tools/ 前缀的键，写前旧值校验直接拦下，未发生基线污染；改真实键后成功。两者都只是自建测试/记账脚本失误，不是产品回归。正式测试临时库已清，p692-repro 的 finally 输出 leftover=false。
+
 ## 发版后维护（2026-12-20，未发版）· P691 补齐真实自动发现入口的字素安全短键（内部台账）
 
 - 起点 HEAD a85e971354ca76b290fe4509072d7614c6d25d1b，版本仍 0.78.0。改前备份 D:/备份/20261220-124000-p691-adapter-key/originals-head.zip（25,326,536 B，git archive HEAD），SHA-256 FEFB43D96DEA990997A8FB47C58E5C30D2A88B9E1202A412B2BD51FF19E182E9；.analysis/p691-backup-path.txt 记路径、起点、校验值与还原办法。仅改适配器共用 util.js、扩展正式探针、重生厂商清单；未动正式库或 DSH 进程。

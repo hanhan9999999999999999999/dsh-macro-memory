@@ -399,7 +399,7 @@ export function logEvent(kind, payload) {
     d.prepare('INSERT INTO events (ts, kind, payload) VALUES (?, ?, ?)').run(
       Date.now(),
       name,
-      String(text || '').slice(0, 1000),
+      cut(String(text || ''), 1000),
     )
     // 只留最近 EVENT_KEEP 条，避免无限膨胀
     d.prepare('DELETE FROM events WHERE id <= (SELECT MAX(id) - ? FROM events)').run(EVENT_KEEP)

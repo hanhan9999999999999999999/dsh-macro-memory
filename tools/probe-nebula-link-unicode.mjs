@@ -106,6 +106,39 @@ try {
   const liveExplicit = (liveGraph.edges || []).filter((e) => e.type === 'explicit')
   check('P691d 真实发现节点经 SQLite 手工连边后仍被 buildGraph 认作同两个节点，保留一条显式边且无替换字符', liveNodes.length === 2 && liveRows.length === 1 && liveRows[0].a === A && liveRows[0].b === B && !liveRows.some((r) => bad(r.a) || bad(r.b)) && liveExplicit.length === 1 && liveExplicit[0].why?.[0] === `策展：${marker}`, JSON.stringify({ rows: liveRows.length, sameA: liveRows[0]?.a === A, storedReplacement: liveRows.some((r) => bad(r.a) || bad(r.b)), explicit: liveExplicit.length }))
   check('P691e 正对照：24 个 ASCII 原始字符的清洗结果不被裁短或换键', U.slugKey('ws-0123456789abcdefghijklmnopqrstuvwxyz') === 'ws-0123456789abcdefghijkl'.slice(0, 24) && returned?.note === marker, `key=${U.slugKey('ws-0123456789abcdefghijklmnopqrstuvwxyz')}`)
+
+  const linkPrefix = JSON.stringify({ a: 'p692-a', b: 'p692-b', note: '' }).length - 2
+  const eventNote = '甲'.repeat(999 - linkPrefix) + '😀' + '尾巴'
+  const eventFull = JSON.stringify({ a: 'p692-a', b: 'p692-b', note: eventNote })
+  const eventAdded = ST.addLink('p692-a', 'p692-b', eventNote)
+  const eventAfterLink = ST.listEvents(1)[0]
+  check('P692a 真实 addLink 的长备注完整保存，同次 link.add 事件落在表情中间时退到整枚之前，不留替换字符', eventFull.charCodeAt(999) === 0xd83d && eventFull.charCodeAt(1000) === 0xde00 && eventAdded.note === eventNote && eventAfterLink?.kind === 'link.add' && eventAfterLink.payload === eventFull.slice(0, 999) && !bad(eventAfterLink.payload), JSON.stringify({ noteOk: eventAdded.note === eventNote, units: eventAfterLink?.payload?.length, replacement: eventAfterLink?.payload?.includes('\uFFFD') }))
+
+  const mutePrefix = JSON.stringify({ a: 'p692-a', b: 'p692-b', note: '' }).length - 2
+  const muteEventNote = '乙'.repeat(999 - mutePrefix) + '😀' + '尾巴'
+  const muteEventFull = JSON.stringify({ a: 'p692-a', b: 'p692-b', note: muteEventNote })
+  const muteEventAdded = ST.addMute('p692-a', 'p692-b', muteEventNote)
+  const eventAfterMute = ST.listEvents(1)[0]
+  check('P692b 真实 addMute 的备注保留完整表情，mute.add 事件与 SQLite 回读一致且不含替换字符', muteEventFull.charCodeAt(999) === 0xd83d && muteEventAdded.note === muteEventNote && ST.listMutes().find((r) => r.a === 'p692-a' && r.b === 'p692-b')?.note === muteEventNote && eventAfterMute?.kind === 'mute.add' && eventAfterMute.payload === muteEventFull.slice(0, 999) && !bad(eventAfterMute.payload), JSON.stringify({ units: eventAfterMute?.payload?.length, replacement: eventAfterMute?.payload?.includes('\uFFFD') }))
+
+  const fitPrefix = JSON.stringify({ workspace: 'w', note: '' }).length - 2
+  const fitEventFull = JSON.stringify({ workspace: 'w', note: '丙'.repeat(998 - fitPrefix) + '😀尾巴' })
+  ST.logEvent('region.save', { workspace: 'w', note: '丙'.repeat(998 - fitPrefix) + '😀尾巴' })
+  const fitEventPayload = ST.listEvents(1)[0]?.payload || ''
+  check('P692c 正对照：完整表情正好落在上限内时保留，正常载荷仍截到原 1000 个 UTF-16 单元', fitEventFull.charCodeAt(998) === 0xd83d && fitEventFull.charCodeAt(999) === 0xde00 && fitEventPayload === fitEventFull.slice(0, 1000) && fitEventPayload.includes('😀') && !bad(fitEventPayload), `units=${fitEventPayload.length}, emoji=${fitEventPayload.includes('😀')}`)
+
+  const asciiPrefix = JSON.stringify({ workspace: 'w', note: '' }).length - 2
+  const asciiEventFull = JSON.stringify({ workspace: 'w', note: 'x'.repeat(1100 - asciiPrefix) })
+  ST.logEvent('region.remove', { workspace: 'w', note: 'x'.repeat(1100 - asciiPrefix) })
+  const asciiEventPayload = ST.listEvents(1)[0]?.payload || ''
+  check('P692d 正对照：纯 ASCII 长事件仍按原口径截到 1000 个字符', asciiEventFull.length > 1000 && asciiEventPayload === asciiEventFull.slice(0, 1000), `units=${asciiEventPayload.length}`)
+
+  const cluster = '👩🏽‍💻'
+  const clusterPrefix = JSON.stringify({ workspace: 'w', note: '' }).length - 2
+  const clusterFull = JSON.stringify({ workspace: 'w', note: '丁'.repeat(996 - clusterPrefix) + cluster + '尾巴' })
+  ST.logEvent('region.save', { workspace: 'w', note: '丁'.repeat(996 - clusterPrefix) + cluster + '尾巴' })
+  const clusterPayload = ST.listEvents(1)[0]?.payload || ''
+  check('P692e 多码元 ZWJ 肤色组合也被当作一个整体：原始切点落在簇内时整个组合退让，不落半截人物序列', clusterFull.includes(cluster) && clusterPayload === clusterFull.slice(0, 996) && !clusterPayload.includes('👩🏽') && !clusterPayload.endsWith(cluster), JSON.stringify({ units: clusterPayload.length, wholeCluster: clusterPayload.endsWith(cluster), partial: clusterPayload.includes('👩🏽') }))
 } finally {
   try { ST?.closeStore() } catch {}
   try { Meow?.closeAllDbs() } catch {}
