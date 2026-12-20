@@ -362,18 +362,20 @@ check(
       JSON.parse(fs.readFileSync(seenA, 'utf8')).ids[0] === 'seen-a-0001' && !fs.existsSync(seenB) &&
       JSON.parse(fs.readFileSync(legacySeen, 'utf8')).sid === a)
 
-    const inboxA = path.resolve(a)
-    const inboxB = path.resolve(b)
+    // [local-patch 2026-12-20 P790] POSIX 的 resolve 会保留绝对路径；e:/… 在 Linux 上是相对路径，加前缀后旧 SHA-1 前缀碰撞不再成立。
+    const inboxA = process.platform === 'win32' ? path.resolve(a) : '/p/\u4b3a\u7348\u8283\u4e00\u4e00\u4e00\u4e00\u516d'
+    const inboxB = process.platform === 'win32' ? path.resolve(b) : '/p/\u8b5c\u66a1\u5687\u4e00\u4e00\u4e00\u4e00\u516d'
     const oldInboxKey = legacyDirKeyOf(inboxA, { path: true, max: 72 })
     const sharedOldInbox = path.join(newRoot, 'experience-inbox', `${oldInboxKey}.json`)
     fs.writeFileSync(sharedOldInbox, JSON.stringify({ version: 1, entries: [] }))
-    const inboxPathA = experienceInboxPath(a)
-    const inboxPathB = experienceInboxPath(b)
-    const added = offerExperience({ workspace: a, text: '以后都采用 P633 独立收件箱策略', kind: 'decision' })
+    const inboxPathA = experienceInboxPath(inboxA)
+    const inboxPathB = experienceInboxPath(inboxB)
+    const added = offerExperience({ workspace: inboxA, text: '以后都采用 P633 独立收件箱策略', kind: 'decision' })
     check('P633f 碰撞工作区的旧体验收件箱各自复制，接受新候选不改变另一工作区或旧文件',
       oldInboxKey === legacyDirKeyOf(inboxB, { path: true, max: 72 }) && inboxPathA !== inboxPathB &&
-      added.ok === true && added.added === true && readExperienceInbox(a).entries.length === 1 && readExperienceInbox(b).entries.length === 0 &&
-      JSON.parse(fs.readFileSync(sharedOldInbox, 'utf8')).entries.length === 0 && fs.existsSync(sharedOldInbox))
+      added.ok === true && added.added === true && readExperienceInbox(inboxA).entries.length === 1 && readExperienceInbox(inboxB).entries.length === 0 &&
+      JSON.parse(fs.readFileSync(sharedOldInbox, 'utf8')).entries.length === 0 && fs.existsSync(sharedOldInbox),
+      `legacyCollision=${oldInboxKey === legacyDirKeyOf(inboxB, { path: true, max: 72 })} distinct=${inboxPathA !== inboxPathB} added=${added.ok}/${added.added} a=${readExperienceInbox(inboxA).entries.length} b=${readExperienceInbox(inboxB).entries.length}`)
   } finally {
     if (oldHome === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = oldHome

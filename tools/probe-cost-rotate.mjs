@@ -8,7 +8,8 @@
  *
  * 用法：node tools/probe-cost-rotate.mjs
  */
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync, statSync } from 'node:fs'
+import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync, statSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -141,23 +142,37 @@ const archived720 = { tool: 'archived-720', ok: true, argsChars: 1, resultChars:
 const oversized720 = { tool: 'oversized-720', ok: true, argsChars: 1, resultChars: 2_200_000, ms: 4, pad: 'x'.repeat(2_200_000) }
 writeFileSync(archive, `${JSON.stringify(archived720)}\n`, 'utf8')
 writeFileSync(file, `${JSON.stringify(oversized720)}\n`, 'utf8')
-chmodSync(archive, 0o444)
 const archiveBefore720 = readFileSync(archive, 'utf8')
-cost.recordCall({ tool: 'kept-in-current-1', ok: true, argsChars: 2, resultChars: 3, ms: 1 })
 const current720 = () => readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line).tool)
-const failedRotate720 = cost.readCost(10)
-check('P720a 轮转失败但新账追加成功时，仍保留全部可读记录并明确提示轮转失败',
-  readFileSync(archive, 'utf8') === archiveBefore720 && current720().join(',') === 'oversized-720,kept-in-current-1' &&
-    failedRotate720.stats.calls === 3 && failedRotate720.body.includes('最近 1 次成本账轮转失败了') &&
-    failedRotate720.body.includes('旧账没有切到 cost.jsonl.1') && failedRotate720.body.includes('仍追加在原文件里'),
-  `calls=${failedRotate720.stats.calls} ` + failedRotate720.body.split('\n').filter((line) => line.startsWith('注意：')).join(' / ').slice(0, 260))
-cost.recordCall({ tool: 'kept-in-current-2', ok: true, argsChars: 2, resultChars: 3, ms: 1 })
-const twiceRotate720 = cost.readCost(10)
-check('P720b 连续轮转失败累加次数，不把新记录误报为写入失败',
-  current720().join(',') === 'oversized-720,kept-in-current-1,kept-in-current-2' && twiceRotate720.stats.calls === 4 &&
-    twiceRotate720.body.includes('最近 2 次成本账轮转失败了') && !twiceRotate720.body.includes('次记账都失败了'),
-  `calls=${twiceRotate720.stats.calls} ` + twiceRotate720.body.split('\n').filter((line) => line.startsWith('注意：')).join(' / ').slice(0, 260))
-chmodSync(archive, 0o666)
+// [local-patch 2026-12-20 P790] 只读权限位拦不住 root；在轮转的 rename 边界注入 EACCES，恢复后再验正对照。
+const realRename720 = fs.renameSync
+try {
+  fs.renameSync = (from, to) => {
+    if (from === file && to === archive) {
+      const err = new Error('P720 isolated rotation denied')
+      err.code = 'EACCES'
+      throw err
+    }
+    return realRename720(from, to)
+  }
+  syncBuiltinESMExports()
+  cost.recordCall({ tool: 'kept-in-current-1', ok: true, argsChars: 2, resultChars: 3, ms: 1 })
+  const failedRotate720 = cost.readCost(10)
+  check('P720a 轮转失败但新账追加成功时，仍保留全部可读记录并明确提示轮转失败',
+    readFileSync(archive, 'utf8') === archiveBefore720 && current720().join(',') === 'oversized-720,kept-in-current-1' &&
+      failedRotate720.stats.calls === 3 && failedRotate720.body.includes('最近 1 次成本账轮转失败了') &&
+      failedRotate720.body.includes('旧账没有切到 cost.jsonl.1') && failedRotate720.body.includes('仍追加在原文件里'),
+    `calls=${failedRotate720.stats.calls} ` + failedRotate720.body.split('\n').filter((line) => line.startsWith('注意：')).join(' / ').slice(0, 260))
+  cost.recordCall({ tool: 'kept-in-current-2', ok: true, argsChars: 2, resultChars: 3, ms: 1 })
+  const twiceRotate720 = cost.readCost(10)
+  check('P720b 连续轮转失败累加次数，不把新记录误报为写入失败',
+    current720().join(',') === 'oversized-720,kept-in-current-1,kept-in-current-2' && twiceRotate720.stats.calls === 4 &&
+      twiceRotate720.body.includes('最近 2 次成本账轮转失败了') && !twiceRotate720.body.includes('次记账都失败了'),
+    `calls=${twiceRotate720.stats.calls} ` + twiceRotate720.body.split('\n').filter((line) => line.startsWith('注意：')).join(' / ').slice(0, 260))
+} finally {
+  fs.renameSync = realRename720
+  syncBuiltinESMExports()
+}
 cost.recordCall({ tool: 'after-rotate-recovers', ok: true, argsChars: 2, resultChars: 3, ms: 1 })
 const recovered720 = cost.readCost(10)
 const recoveredTools720 = recovered720.stats.byTool.map((one) => one.name)
