@@ -1,3 +1,9 @@
+## 发版后维护（2026-12-20，未发版）· P673 离线快照不夹带本机诊断
+
+- 起点 HEAD df8e4310，版本仍 0.78.0；改生产前备份 D:\备份\20261220-081531-p673-share-diagnostics\originals-head.zip（25,243,325 B，git archive HEAD），路径记在 .analysis/p673-backup-path.txt。只在临时目录验证，不写正式库、不操作 DSH 进程。
+- 缺陷：在线面板的诊断信息被一并放进主动外发的离线 HTML。快照签名沿用内部图标识，概览保留 lastSignature、externals.home 与告示原文，graph 展开还带 lastError；即使所有来源健康，临时工作区与数据库的绝对路径仍会出现在离线文件里。仅涉及外发文件的本地路径/诊断隐私，记忆正文与在线诊断保留。
+- 最小修法：share.js 将快照 sig 固定为 snapshot；graph 只展开公开字段并去掉 lastError；概览去掉内部签名等诊断，外部来源只留展示字段，恢复/配置/截断/大库告示改为已知事实重建。切片、裁剪、隐藏规则、正文与在线 /graph /overview 未改。
+- 验证：probe-nebula-share 保留 P669a–i，新增 P673a–g；旧实现 11/16，五项新增行为失败，修后两次 16/16 exit0（约 6.3s / 5.7s）。相邻 probe-nebula 174/174、probe-nebula-routes 4/4、probe-nebula-hidden 24/24。仅局部及根验，未全量、未推送、未发版。
 ## 发版后维护（2026-12-20，未发版）· P672 星图坏缓存安全退回重建
 
 - 起点 HEAD 325239d5，版本仍 0.78.0；改生产前备份 D:\备份\20261220-080105-p672-graphcache-shapes\originals-head.zip（25,240,301 B，git archive HEAD），路径记在 .analysis/p672-backup-path.txt。只在临时目录验证，不写正式库、不操作 DSH 进程。

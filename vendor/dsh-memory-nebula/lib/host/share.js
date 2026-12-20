@@ -190,9 +190,56 @@ function publicSources(list) {
   }))
 }
 
-/** 概览顶层还挂着数据库路径 / 上次错误；这些是本机诊断信息，不进快照。 */
+// [local-patch 2026-12-20 P673] 告示的在线原文会夹带恢复路径或配置错误；离线重写为只含已知事实的句子。
+function publicWarnings(list) {
+  const safe = []
+  for (const w of Array.isArray(list) ? list : []) {
+    if (!w || typeof w !== 'object') continue
+    if (w.code === 'store-recovered') {
+      safe.push({
+        code: w.code,
+        message: w.movedTo
+          ? '星图自己的小库上次打不开，已改用新建的空库；人工策展的连边与屏蔽记录需要重新做一遍。'
+          : '星图自己的小库打不开，这次只能用内存里的空库；策展的连边与屏蔽记录都不会保存。',
+      })
+    } else if (w.code === 'config-unreadable') {
+      safe.push({
+        code: w.code,
+        message: '配置文件 sources.json 读不出来；配置里声明的来源这次没有接入，只剩内置来源与自动发现。',
+      })
+    } else if (w.code === 'source-truncated') {
+      const n = Number(w.maxFiles)
+      const maxFiles = Number.isFinite(n) ? n : 0
+      safe.push({
+        code: w.code,
+        store: String(w.store || ''),
+        maxFiles,
+        message: '来源被文件数上限截断：只读了前 ' + maxFiles + ' 个文件，其余没有进图。',
+      })
+    } else if (w.code === 'large-library') {
+      const nodes = Number(w.nodes)
+      const buildMs = Number(w.buildMs)
+      if (!Number.isFinite(nodes) || !Number.isFinite(buildMs)) continue
+      safe.push({
+        code: w.code,
+        nodes,
+        buildMs,
+        message: '这个库有 ' + nodes + ' 条记忆，建图会很慢（最近一次 ' + Math.round(buildMs / 1000) + ' 秒），建议按工作区拆库。',
+      })
+    }
+  }
+  return safe
+}
+
+/** 离线图不保留在线上用于诊断的 lastError；来源也改用公开投影。 */
+function publicGraphForShare(full) {
+  const { lastError, ...rest } = full || {}
+  return { ...rest, sources: publicSources(rest.sources) }
+}
+
+/** 概览顶层还挂着数据库路径 / 上次错误 / 本机签名；这些是本机诊断信息，不进快照。 */
 function publicOverview(ov) {
-  const { dbPath, db, lastError, readErrors, ...rest } = ov || {}
+  const { dbPath, db, lastError, lastSignature, readErrors, sources, warnings, externals, ...rest } = ov || {}
   // 读不动的库要留在快照里（不然拿到文件的人不知道少了哪一块），
   // 但本机路径不能跟着出去：只留名字、标题与原因。
   const safeReadErrors = (readErrors || []).map((e) => ({
@@ -200,7 +247,23 @@ function publicOverview(ov) {
     title: e?.title || e?.key || '',
     error: e?.error || '',
   }))
-  return { ...rest, sources: publicSources(rest.sources), readErrors: safeReadErrors }
+  const safeExternals = externals && typeof externals === 'object'
+    ? {
+        items: (Array.isArray(externals.items) ? externals.items : []).map((e) => ({
+          id: e?.id || '',
+          name: e?.name || '',
+          ok: Boolean(e?.ok),
+          note: e?.note || '',
+        })),
+      }
+    : externals
+  return {
+    ...rest,
+    sources: publicSources(sources),
+    warnings: publicWarnings(warnings),
+    readErrors: safeReadErrors,
+    externals: safeExternals,
+  }
 }
 
 function rawIndex(nebula) {
@@ -298,7 +361,7 @@ function buildShareSlice(nebula, scope = null, opts = {}) {
     const nodes = (full.nodes || []).map(withContent)
     return {
       payload: {
-        graph: { ...full, sources: publicSources(full.sources), nodes },
+        graph: { ...publicGraphForShare(full), nodes },
         overview: publicOverview(ov),
         scope: { kind: 'all', value: '', label: '整张星图', hops: 0, hidden: 0, hide: [], trimmed: null },
       },
@@ -470,7 +533,7 @@ function buildShareSlice(nebula, scope = null, opts = {}) {
 
   return {
     payload: {
-      graph: { ...full, sources: publicSources(full.sources), nodes, edges, clusters, stats },
+      graph: { ...publicGraphForShare(full), nodes, edges, clusters, stats },
       overview,
       scope: {
         kind: scope?.kind || 'all',
@@ -529,7 +592,7 @@ export async function buildShareHtml(nebula, meta = {}, opts = {}) {
     version: meta.version || '',
     build: meta.build || 0,
     builtAt: Date.now(),
-    sig: (nebula.signature || '') + '-snapshot',
+    sig: 'snapshot',
     scope: { ...scope, nodes: nodes.length, edges: (graph.edges || []).length },
     graph: {
       ...graph,

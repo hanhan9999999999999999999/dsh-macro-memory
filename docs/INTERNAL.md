@@ -1,3 +1,9 @@
+## 发版后维护（2026-12-20，未发版）· P673 快照外发信息净化
+
+- 起点 tracked clean HEAD df8e43104525f25e6b453d3e93ffa37891e4936f。生产只动 vendor/dsh-memory-nebula/lib/host/share.js：新增 publicWarnings、publicGraphForShare 与更完整的 publicOverview 投影，两处 graph 展开改用安全图，buildShareHtml sig 固定 snapshot；原 nebula 内部签名、lastError、告警逻辑和 UI 未改。
+- 隔离复现：.analysis/p673-repro.mjs 在临时 DSH_HOME 下接真实 Nebula 与 createMacroEngine，一个坏库、一个健康库两条真实记忆。旧导出默认/工作区/项目/关注/限额及健康正对照均含临时绝对路径：data.sig、overview.lastSignature、overview.externals.home；带 lastError 的图还在 graph.lastError。raw publicGraph 与本地签名确含诊断属在线能力，保留。
+- 红绿证据：最终正式探针旧树 .analysis/p673-red-final.log 11/16 exit1，仅 P673b/c/d/f/g 五个新增行为失败，P669a–i、P673a/e 正对照通过；修后 .analysis/p673-green1.log、p673-green2.log 各 16/16 exit0（6287 / 5678 ms）。P673f 最初复用混合根目录夹具导致健康组仍带入坏库，后改用独立真实健康来源重写并复测；断言遍历加 WeakSet 防重复引用递归过深，不改变产品代码。P673g 为净化函数补的安全投影回归，旧树同样实测失败。
+- 工程账：probe-nebula-share 从 9 增至 16 条；tools/baselines.json 只改该支 counts 16 / ms 6287 / budgetMs 30000，232 支合计 counts 10315、根自验 2039、对外 10316；落盘前后 JSON 回读通过。vendor manifest 重算：nebula 67 文件 1,579,211 B，sha256 3f81dde558e2a28607f8994d50fcd49b47ba4876cfb1261d5edf598b0e376809。相邻 probe-nebula 174/174、probe-nebula-routes 4/4、probe-nebula-hidden 24/24；仅定向局部及根验，完整 check-all 未跑。
 ## 发版后维护（2026-12-20，未发版）· P672 坏缓存容器校验
 
 - 起点 clean HEAD 325239d5b0770b9c566e751cab7fd0016f73c053。先备份再修改；生产只动 vendor/dsh-memory-nebula/lib/host/graphcache.js：readPacked 增行级与容器检查，finish 输出数组；nebula.js、图算法、落盘格式未改。

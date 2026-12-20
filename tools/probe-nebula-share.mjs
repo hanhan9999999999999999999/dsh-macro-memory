@@ -1,8 +1,21 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { root } from './_root.mjs'
 
+const oldHome = process.env.DSH_HOME
+const oldWarm = process.env.NEBULA_HYGIENE_WARM
+const p673Box = mkdtempSync(join(tmpdir(), 'nebula-share-p673-'))
+const p673Home = join(p673Box, 'home')
+const p673Parent = join(p673Box, 'workspaces')
+process.env.DSH_HOME = p673Home
+process.env.NEBULA_HYGIENE_WARM = '0'
+
 const { buildShareHtml, sliceShareGraph } = await import(pathToFileURL(join(root, 'vendor/dsh-memory-nebula/lib/host/share.js')).href)
+const { Nebula } = await import(pathToFileURL(join(root, 'vendor/dsh-memory-nebula/lib/host/nebula.js')).href)
+const { createMacroEngine } = await import(pathToFileURL(join(root, 'lib/core/engine.js')).href)
+const { closeStore } = await import(pathToFileURL(join(root, 'vendor/dsh-memory-nebula/lib/host/store.js')).href)
 
 let passed = 0
 let failed = 0
@@ -143,6 +156,186 @@ check(
     html.html.includes('已裁剪 3 / 6 条'),
   `bytes=${html.bytes}`,
 )
+
+// [local-patch 2026-12-20 P673] 离线快照是主动拿出去的文件：只保留匿名图标识，
+// 不把本机路径型签名和内部 lastError 带出去；本地 /graph 诊断仍照旧保留。
+const p673Observers = []
+let p673Engine = null
+try {
+  mkdirSync(p673Home, { recursive: true })
+  mkdirSync(p673Parent, { recursive: true })
+  const brokenWs = join(p673Parent, 'p673-private-workspace')
+  mkdirSync(join(brokenWs, '.dsh-meow'), { recursive: true })
+  writeFileSync(join(brokenWs, '.dsh-meow', 'memory.db'), 'P673 intentionally unreadable local fixture\n')
+  const visibleWs = join(p673Parent, 'p673-visible-workspace')
+  mkdirSync(visibleWs, { recursive: true })
+  p673Engine = await createMacroEngine({ dataDir: join(p673Box, 'engine-data'), homeDir: p673Home, projectDir: '.dsh-meow', meow: { autoMigrate: false } })
+  await p673Engine.trust(visibleWs)
+  const as = { cwd: visibleWs, agentId: 'p673-author', sessionId: 'p673-session' }
+  const memory = (content, importance) => p673Engine.call('memory_remember', { content, level: 'fact', project: 'p673-project', keywords: ['p673', 'visible', 'project', 'export', 'snapshot', 'nebula', 'memory', 'share'], importance }, as)
+  await memory('P673_VISIBLE_BODY 用来验证从真实工作区导出一张仍然可用的星图快照。', 3)
+  await memory('P673_VISIBLE_SECOND 用来验证限额裁剪后的离线快照仍然匿名且完整可用。', 4)
+  const healthyParent = join(p673Box, 'healthy-workspaces')
+  const healthyWs = join(healthyParent, 'p673-visible-clean')
+  mkdirSync(healthyWs, { recursive: true })
+  await p673Engine.trust(healthyWs)
+  const healthyAs = { ...as, cwd: healthyWs, sessionId: 'p673-clean-session' }
+  for (const content of ['P673_CLEAN_ONE 只保留健康来源时的第一条可见记忆。', 'P673_CLEAN_TWO 只保留健康来源时的第二条可见记忆。']) {
+    await p673Engine.call('memory_remember', { content, level: 'fact', project: 'p673-clean', keywords: ['p673', 'visible', 'project', 'export', 'snapshot', 'nebula', 'memory', 'share'], importance: 3 }, healthyAs)
+  }
+
+  const all = new Nebula({ roots: [p673Parent], hygieneWarm: false, prewarmDelayMs: 60000 })
+  p673Observers.push(all)
+  await all.refresh({ force: true })
+  await all.cacheWriteDone()
+  const rawGraph = all.publicGraph({ all: true })
+  check(
+    'P673a 真实来源混合健康库与坏库：快照仍含可见记忆，本地 publicGraph 仍保留诊断供在线面板使用',
+    all.storeErrors.length === 1 && rawGraph.lastError === all.lastError && rawGraph.lastError.includes('读不动 memory.db') &&
+      rawGraph.nodes.length === 2 && all.signature.includes(p673Box),
+    `nodes=${rawGraph.nodes.length} errors=${all.storeErrors.length} rawSigLeaks=${all.signature.includes(p673Box)}`,
+  )
+
+  const extract = async (nebula, opts = {}) => {
+    const out = await buildShareHtml(nebula, { version: 'p673', build: 1 }, opts)
+    const match = /<script type="application\/json" id="nebula-snapshot-data">([\s\S]*?)<\/script>/.exec(out.html)
+    return { out, data: match ? JSON.parse(match[1]) : null }
+  }
+  const strings = (value, out = []) => {
+    if (typeof value === 'string') out.push(value)
+    else if (Array.isArray(value)) for (const item of value) strings(item, out)
+    else if (value && typeof value === 'object') for (const item of Object.values(value)) strings(item, out)
+    return out
+  }
+  const leaksLocalPath = (data, value = data, at = 'data', out = [], seen = new WeakSet()) => {
+    if (typeof value === 'string') {
+      if (value.includes(p673Box)) out.push(`${at}=${value.slice(0, 110)}`)
+    } else if (value && typeof value === 'object') {
+      if (seen.has(value)) return out
+      seen.add(value)
+      if (Array.isArray(value)) value.forEach((item, i) => leaksLocalPath(data, item, `${at}[${i}]`, out, seen))
+      else for (const [key, item] of Object.entries(value)) leaksLocalPath(data, item, `${at}.${key}`, out, seen)
+    }
+    return out
+  }
+  const decodeNodes = (data) => {
+    const cols = data?.graph?.nodeColumns || []
+    return (data?.graph?.nodes || []).map((row) => Object.fromEntries(cols.map((key, i) => [key, row[i]])))
+  }
+
+  const full = await extract(all)
+  const fullNodes = decodeNodes(full.data)
+  check(
+    'P673b 整库离线快照保留两条可见正文，数据区没有本机工作区路径，顶层图标识改为不含来源指纹的固定匿名值',
+    fullNodes.length === 2 && fullNodes.some((n) => n.content === 'P673_VISIBLE_BODY 用来验证从真实工作区导出一张仍然可用的星图快照。') &&
+      fullNodes.some((n) => n.content === 'P673_VISIBLE_SECOND 用来验证限额裁剪后的离线快照仍然匿名且完整可用。') &&
+      full.data?.sig === 'snapshot' && leaksLocalPath(full.data).length === 0,
+    `nodes=${fullNodes.length} sig=${full.data?.sig} pathLeaks=${leaksLocalPath(full.data).length} leakText=${JSON.stringify(leaksLocalPath(full.data).map((s) => s.slice(0, 140)))}`,
+  )
+
+  const focusId = fullNodes.find((n) => n.content?.startsWith('P673_VISIBLE_SECOND'))?.id
+  const scoped = [
+    ['工作区', { scope: { kind: 'ws', value: 'p673-visible-workspace' } }, (d, rows) => d.scope?.kind === 'ws' && rows.length === 2],
+    ['项目', { scope: { kind: 'project', value: 'p673-project' } }, (d, rows) => d.scope?.kind === 'project' && rows.length === 2],
+    ['关注起点', { scope: { kind: 'focus', value: focusId } }, (d, rows) => d.scope?.kind === 'focus' && rows.length === 1 && rows[0].id === focusId],
+    ['限额裁剪', { limit: 1 }, (d, rows) => rows.length === 1 && d.scope?.trimmed?.shown === 1 && d.scope?.trimmed?.total === 2],
+  ]
+  const scopedResults = []
+  for (const [label, opts, valid] of scoped) {
+    const res = await extract(all, opts)
+    const rows = decodeNodes(res.data)
+    scopedResults.push({
+      label,
+      ok: Boolean(res.data) && valid(res.data, rows) && !Object.hasOwn(res.data.graph || {}, 'lastError') && !Object.hasOwn(res.data, 'lastError') && leaksLocalPath(res.data).length === 0,
+      detail: `${res.data?.scope?.kind}/${rows.length} errorKey=${Object.hasOwn(res.data?.graph || {}, 'lastError')} leaks=${leaksLocalPath(res.data).length}`,
+    })
+  }
+  check(
+    'P673c 整库、工作区、项目、关注起点与限额裁剪五条导出路径都不带本机路径或内部 lastError，裁后仍有正确节点',
+    scopedResults.length === 4 && scopedResults.every((x) => x.ok),
+    scopedResults.map((x) => `${x.label}:${x.ok}(${x.detail})`).join(' / '),
+  )
+
+  const syncAll = sliceShareGraph(all, null, {})
+  const syncFocus = sliceShareGraph(all, { kind: 'focus', value: focusId }, { hops: 1 })
+  check(
+    'P673d 同步切片壳（MCP/直接调用）同样不返回 graph.lastError，也不含本机路径，整库与关注切片各自保留应有的节点',
+    !Object.hasOwn(syncAll.graph || {}, 'lastError') && !Object.hasOwn(syncFocus.graph || {}, 'lastError') &&
+      syncAll.graph.nodes.length === 2 && syncFocus.graph.nodes.length === 1 && syncFocus.graph.nodes[0].id === focusId &&
+      leaksLocalPath(syncAll).length === 0 && leaksLocalPath(syncFocus).length === 0,
+    `keys=${Object.keys(syncAll.graph || {}).join(',')}`,
+  )
+
+  const errorsSeen = full.data?.overview?.readErrors || []
+  check(
+    'P673e 诊断说明保留且只含安全字段：读者仍看到哪个来源读不动与原因，但 overview 与 graph.sources 不带路径、数据库位置或内部错误字段',
+    errorsSeen.length === 1 && errorsSeen[0].key === 'p673-private-workspace' && errorsSeen[0].title === 'p673-private-workspace' &&
+      errorsSeen[0].error.includes('读不动 memory.db') && !Object.hasOwn(errorsSeen[0], 'path') && !Object.hasOwn(full.data.overview || {}, 'lastError') &&
+      full.data?.graph?.sources?.some((s) => s.key === 'p673-private-workspace' && s.size === 44 && Object.keys(s).sort().join(',') === 'key,size,title') &&
+      errorsSeen.every((e) => !strings(e).some((text) => text.includes(p673Box))),
+    `errors=${JSON.stringify(errorsSeen)}`,
+  )
+
+  const healthy = new Nebula({ roots: [healthyParent], hygieneWarm: false, prewarmDelayMs: 60000 })
+  p673Observers.push(healthy)
+  await healthy.refresh({ force: true })
+  await healthy.cacheWriteDone()
+  const cleanExport = await extract(healthy)
+  check(
+    'P673f 正对照：所有来源健康、lastError 为空时，本地签名仍含本机路径，但导出的匿名 sig 不泄漏路径，两条正常记忆全部保留',
+    healthy.lastError === '' && healthy.signature.includes(p673Box) && cleanExport.data?.sig === 'snapshot' && leaksLocalPath(cleanExport.data).length === 0 && decodeNodes(cleanExport.data).length === 2,
+    `cleanError=${JSON.stringify(healthy.lastError)} sig=${cleanExport.data?.sig} leaks=${leaksLocalPath(cleanExport.data).length} leakText=${JSON.stringify(leaksLocalPath(cleanExport.data).map((s) => s.slice(0, 140)))}`,
+  )
+
+  const marker = 'P673Owner'
+  const privatePath = 'C:\\Users\\P673Owner\\nebula-private\\sources.json'
+  const inspectorGraph = healthy.publicGraph({ all: true })
+  const inspectorOverview = healthy.overview({ hygiene: false })
+  const warningSource = {
+    publicGraph: () => ({ ...inspectorGraph, lastError: 'SQLITE_ERROR ' + privatePath }),
+    overview: () => ({
+      ...inspectorOverview,
+      dbPath: privatePath,
+      lastError: 'raw ' + privatePath,
+      lastSignature: 'meow:' + privatePath,
+      warnings: [
+        { code: 'store-recovered', path: privatePath, movedTo: privatePath + '.bad', message: 'raw ' + privatePath },
+        { code: 'config-unreadable', message: 'raw ' + privatePath },
+        { code: 'source-truncated', store: '笔记', id: privatePath, maxFiles: 10, message: 'raw ' + privatePath },
+        { code: 'large-library', nodes: 123, buildMs: 4500, message: 'raw ' + privatePath },
+      ],
+      externals: { home: privatePath, items: [{ id: 'hindsight', name: 'Hindsight', ok: true, note: '可读', home: privatePath }] },
+      sources: [{ key: 'notes', title: '笔记', size: 2, path: privatePath, db: privatePath, error: privatePath }],
+    }),
+  }
+  const warningsOut = JSON.parse(JSON.stringify(sliceShareGraph(warningSource, null, {})))
+  const publicWarnings = warningsOut.overview?.warnings || []
+  check(
+    'P673g 恢复/配置/截断/大库告示仍保留并说明原因，但丢开本机诊断字段，重建文案与外部来源投影不夹带路径',
+    Object.keys(warningsOut.graph).includes('lastError') === false &&
+      ['dbPath', 'lastError', 'lastSignature'].every((key) => !Object.hasOwn(warningsOut.overview || {}, key)) &&
+      publicWarnings.map((w) => w.code).join(',') === 'store-recovered,config-unreadable,source-truncated,large-library' &&
+      publicWarnings.every((w) => typeof w.message === 'string' && w.message.length > 0) &&
+      publicWarnings[2]?.store === '笔记' && publicWarnings[2]?.maxFiles === 10 && !Object.hasOwn(publicWarnings[2], 'id') &&
+      publicWarnings[3]?.nodes === 123 && publicWarnings[3]?.buildMs === 4500 &&
+      warningsOut.overview?.externals?.items?.length === 1 && warningsOut.overview.externals.items[0].name === 'Hindsight' &&
+      !Object.hasOwn(warningsOut.overview.externals, 'home') && Object.keys(warningsOut.overview.externals.items[0]).sort().join(',') === 'id,name,note,ok' &&
+      warningsOut.overview?.sources?.every((s) => Object.keys(s).sort().join(',') === 'key,size,title') &&
+      !JSON.stringify(warningsOut).includes(marker) && !JSON.stringify(warningsOut).includes('SQLITE_ERROR'),
+    `warnings=${JSON.stringify(publicWarnings)} externals=${JSON.stringify(warningsOut.overview?.externals)}`,
+  )
+} finally {
+  for (const observer of p673Observers) {
+    clearTimeout(observer._prewarmTimer)
+    try { await observer.cacheWriteDone() } catch {}
+  }
+  try { closeStore() } catch {}
+  if (oldHome === undefined) delete process.env.DSH_HOME
+  else process.env.DSH_HOME = oldHome
+  if (oldWarm === undefined) delete process.env.NEBULA_HYGIENE_WARM
+  else process.env.NEBULA_HYGIENE_WARM = oldWarm
+  try { rmSync(p673Box, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch {}
+}
 
 console.log(`\n${failed === 0 ? 'ALL PASS' : 'FAILED'}：${passed}/${passed + failed}`)
 process.exitCode = failed === 0 ? 0 : 1

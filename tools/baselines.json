@@ -233,7 +233,7 @@
     "tools/probe-nebula-adapter-sqlite.mjs": 8,
     "tools/probe-nebula-adapter-walk.mjs": 9,
     "tools/probe-nebula-ingest.mjs": 17,
-    "tools/probe-nebula-share.mjs": 9,
+    "tools/probe-nebula-share.mjs": 16,
     "tools/probe-nebula-origin.mjs": 7
   },
   "ms": {
@@ -467,7 +467,7 @@
     "tools/probe-nebula-adapter-sqlite.mjs": 1750,
     "tools/probe-nebula-adapter-walk.mjs": 873,
     "tools/probe-nebula-ingest.mjs": 1171,
-    "tools/probe-nebula-share.mjs": 295,
+    "tools/probe-nebula-share.mjs": 6287,
     "tools/probe-nebula-origin.mjs": 1518
   },
   "budgetMs": {

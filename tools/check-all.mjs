@@ -179,7 +179,7 @@ const STEPS = [
   ['tools/probe-nebula-adapter-sqlite.mjs', '星图 SQLite 适配器尊重单表自定义 levelField 并规范化层名；显式 columns.level 保持优先，空值回落 defaultLevel，自动识别、多表映射和常规字段读取照旧（P663）'],
   ['tools/probe-nebula-adapter-walk.mjs', '星图文件来源的截断账：恰好在文件数上限时不误报，确有下一份符合条件的文件才标截断；忽略项与深度上限不算遗漏，notes 来源与聚合警告口径一致（P665）'],
   ['tools/probe-nebula-ingest.mjs', '星图外部推送：同批重复 uid 按最后出现顺序淘汰且跨批刷新/普通追加保持原样（P666）；中文、含标点或路径字符、超长的来源名各落带摘要的独立文件，旧式英文文件名与 external 继续可读（P667）；无需清洗的短读取键沿用旧值，被截断或清洗的长来源键带稳定摘要，避免同前缀同 uid 节点身份碰撞（P668）'],
-  ['tools/probe-nebula-share.mjs', '星图离线快照的关注切片裁剪：低重要度起点仍保留，其余名额按重要度与访问量取；范围或项目/工作区切片仍纯按优先级，未裁剪、隐私隐藏、真实载荷的正文与切片内连边照旧，页面说明如实标注关注节点优先（P669）'],
+  ['tools/probe-nebula-share.mjs', '星图离线快照的关注切片裁剪：低重要度起点仍保留，其余名额按重要度与访问量取；范围或项目/工作区切片仍纯按优先级，未裁剪、隐私隐藏、真实载荷的正文与切片内连边照旧，页面说明如实标注关注节点优先（P669）；P673 离线快照固定匿名标识，去除路径型签名、内部诊断与主目录，告示重建为安全的已知事实，在线诊断照旧'],
   ['tools/probe-nebula-origin.mjs', '星图详情出处：转写未出现时的空结果不缓存，真实转写稍后落盘并刷新索引后，同一引擎能补回最近一句；已有出处仍可缓存复读（P670）'],
   ['tools/probe-route-prefix.mjs', '路由前缀围栏：只认 /api/memory-nebula 本身与 PREFIX/ 开头，假前缀与无关路径一律 null（2026-12-13 修 slice 越界命中）'],
   ['tools/probe-ctx-hidden.mjs', '上下文邻居的可见性：memory_search 的 context=N 带出来的前后行也要过 hidden（别人的 private 不许带着 200 字正文进回执）；顺带钉住邻居正文按码点截断（2026-12-13 P71）'],
