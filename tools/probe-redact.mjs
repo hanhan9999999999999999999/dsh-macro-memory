@@ -842,6 +842,24 @@ for (const [id, text] of CLEAN) {
   )
 }
 
+// ── P701 无签名/短签名 JWT：与有签名形态同等识别，不能原样漏出 ─────────────
+{
+  const unsigned701 = ['eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0', 'eyJzdWIiOiJhbGljZSIsImFkbWluIjp0cnVlfQ', ''].join('.')
+  const short701 = ['eyJhbGciOiJIUzI1NiJ9', 'eyJzdWIiOiIxIn0', 'abc'].join('.')
+  const signed701 = ['eyJhbGciOiJIUzI1NiJ9', 'eyJzdWIiOiIxIn0', 'abc123'].join('.')
+  const wrap701 = (token) => `导出的会话字段 token=${token} 到此结束。`
+  const scanU = scanSecrets(wrap701(unsigned701))
+  ok('P701a 无签名 JWT 入库检测仍报 jwt，且只报命中形态', scanU.kinds.length === 1 && scanU.kinds[0] === 'jwt' && scanU.hits[0]?.line === 1, JSON.stringify(scanU))
+  const outU = redactText(wrap701(unsigned701))
+  ok('P701b 无签名 JWT 出口脱敏不残留头部与载荷，前后的普通文字原样保留', outU.hits === 1 && !outU.text.includes(unsigned701.split('.').slice(0, 2).join('.')) && outU.text.includes('[redacted:jwt') && outU.text.startsWith('导出的会话字段 token=') && outU.text.endsWith(' 到此结束。'), JSON.stringify(outU))
+  const scanS = scanSecrets(wrap701(short701))
+  const outS = redactText(wrap701(short701))
+  ok('P701c 三位短签名也识别并打码', scanS.kinds.length === 1 && scanS.kinds[0] === 'jwt' && outS.hits === 1 && !outS.text.includes(short701), JSON.stringify({ scanS, outS }))
+  const outSigned = redactText(wrap701(signed701))
+  const noteU = SEC.secretNote({ content: wrap701(unsigned701) })
+  ok('P701d 有签名正对照完整打码；入库提醒点出 JWT 且不复述 token', outSigned.hits === 1 && !outSigned.text.includes(signed701) && outSigned.text.includes('[redacted:jwt:c123]') && noteU.includes('像 JWT') && !noteU.includes(unsigned701.split('.').slice(0, 2).join('.')), JSON.stringify({ outSigned, noteU }))
+}
+
 console.log('')
 if (fail > 0) {
   console.log(`FAILED  passed ${pass} / failed ${fail}`)

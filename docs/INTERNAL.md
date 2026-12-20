@@ -1,3 +1,27 @@
+## 发版后维护（2026-12-20，未发版）· P702 旧式整理标签与真实会话分开（内部台账）
+
+- 起点 HEAD af0c4cc33637cdb292b9d0e629df47cd91c256e0，版本仍 0.78.0；工作树原有未跟踪 deliverables/。改前备份 D:/备份/20261220-135755-p701-jwt-none/originals-head.zip（25,370,440 B，git archive HEAD；SHA-256 8F43B6AE6A2C330C8ABDD14DE30E0322F9177CDF6F1293D721506A2ECE8C4DAF；magic 504b0304），同一份备份覆盖本轮 P701、P702。还原仅列改过的源文件，用 git restore --source=HEAD -- 文件；不覆盖其它改动，不动正式库。
+
+- 回归来源与根因：P695 新增 lib/macro/provenance.js 的 dreamSession(summary)，原先把 window dream 某类记录冒号后的第一个非空词都当会话短名。真实库写的是 shortSessionId：session- 前缀去掉后取前八位；旧式测试/历史标签却是 legacy-alice-p629、visible-bob-p629 这样的长描述。旧正则把长描述当 host，与记忆 source_session 的八位短名不匹配，过滤掉了时间窗内应保留的整理账，来源回退为无整理；这是 P695 自己引入的过宽匹配，不是既有历史规则问题。
+
+- 隔离/红证：定向相邻 p701-adj-probe-audit-hidden.log 原 exit1，16过2败，落在 P629a/c 的旧式标签场景；只读核对 vendor/meow-memory/lib/index.js 的真实 shortSessionId、probe-gold 的 P695 八位夹具和旧契约后确认。保留 P695 host 非空且不同的隔离条件及可见性、时间窗过滤，仅把识别收紧为 /^[A-Za-z0-9_-]{8}$/，不匹配则保持空 host 的旧账时间近似。未改归档数据、不迁移旧账。
+
+- 验收：现有 tools/probe-audit-hidden.mjs 两项先失败，修后 .analysis/p702-green1.log、p702-green2.log 两次 exit0、18 passed/0 failed；相邻 .analysis/p702-adj-gold.log 的 tools/probe-gold.mjs ALL PASS（含 P695 同会话/别会话正反对照），.analysis/p702-adj-audit.log 的 tools/probe-audit.mjs 120 passed/0 failed。P702只收紧整理账会话识别，未改预算、过滤条件或断言条数。
+
+- 工程账：P701 将 tools/probe-redact.mjs 从75条扩至79条，取较快的第二次9780 ms，原8817 ms；235之外现有236支，总计 counts10471、ms1235641，根 verify 自身2039已含，加根自证1为公开10472。下面 P701 台账不再重复本轮 P702 的发现经过。
+
+## 发版后维护（2026-12-20，未发版）· P701 JWT 无签名及短签名漏检（内部台账）
+
+- 起点 HEAD af0c4cc3，版本0.78.0，备份同上；仅在 P701 复现已完成后动生产。根因是 lib/macro/redact.js RULES 里 jwt 的注释与实际不符：/{10,}.{10,}.{4,}/要求末段至少四位且尾部词边界，而规范允许 alg:none 的空签名。scanSecrets、redactText、secretNote 共用它，所以扫描、出口打码、入库提醒一起漏。
+
+- 隔离证据：.analysis/p701-repro-old.log 用普通字段“导出的会话字段 token=… 到此结束。”包住两个合法令牌：alg:none 的 header.payload. 和三位签名的 header.payload.abc；旧 scan kinds=[]、hits=0，redactText 原样留回，secretNote 空。最初用 Authorization Bearer 夹具被旧 bearer 规则打码，不能证明 JWT 规则有效；改掉遮蔽规则后确证。正控为六位签名 eyJ… 会被识别且提醒标明像 JWT。
+
+- 最小修法：jwt 末段量词改 *，尾部要求改为不紧跟凭据字符的负向先行，保留原头部点分配、原有其它规则与三档脱敏流程。已签名原行为保持，空签名后的句号/空格不再阻断匹配；无需新依赖或迁移。
+
+- 正式回归：tools/probe-redact.mjs 原75项加 P701a–d 四项：a 无签名扫描仅 jwt；b 无签名出口脱敏保留普通前后文；c 三位签名扫描/打码均命中；d 六位签名正控提醒且 secretNote 不复述原令牌。改前 .analysis/p701-red.log exit1，75过4败；改后 p701-green1.log 10311 ms、p701-green2.log 9780 ms 均 exit0、79/79。相邻导出探针与审计全过；审计相邻又抓出上面的 P702，已独立修复。
+
+- 工程与边界：只改 lib/macro/redact.js、tools/probe-redact.mjs，加基线/check-all描述和工程台账。未改 portability 的独立扫描，未触碰正式记忆库/星图库或进程，未push、未发版或重启。相邻探针、定向与根验记录见本轮提交与报告；不跑全量。
+
 ## 发版后维护（2026-12-20，未发版）· P700 专题页多立场计数与展示（内部台账）
 
 - 起点 HEAD 2f9424547f71823043018a03b73f6a73187a6fdd，版本仍 0.78.0；工作树仅原有未跟踪 deliverables/。改前备份 D:/备份/20261220-134758-p700-project-stance-summary/originals-head.zip（25,366,722 B，git archive HEAD，magic 504b0304），SHA-256 21638EA0E38695E1133AD43FAF0807008021A83C97499B9051DCDD568F73640B；.analysis/p700-backup-path.txt 记录起点、备份与只改本轮文件的还原办法。仅动专题页分类/展示与正式探针、台账，不碰正式库或进程。
