@@ -23,7 +23,7 @@
 | `lib` | 2 | 313.4 KB |
 | `lib/core` | 18 | 212.4 KB |
 | `lib/dense` | 1 | 5.6 KB |
-| `lib/macro` | 67 | 1435.1 KB |
+| `lib/macro` | 67 | 1435.5 KB |
 | `lib/mcp` | 2 | 13.7 KB |
 | `lib/rerank` | 4 | 50.4 KB |
 | `lib/ui` | 2 | 32.3 KB |
@@ -80,7 +80,7 @@
 | `lib/macro/leverage.js` | 15.0 | `LEVERAGE_WINDOW_DEF:27` `leverageRows:68` `readLeveragePanel:173` |
 | `lib/macro/linkflow.js` | 34.7 | `LINK_NOTE:20` `LINKS_SCHEMA:23` `linkArgs:49` `normalizeLinks:85` `linkDropNote:95` `saysMissing:127` `LINK_AMBIGUOUS_LINE:140` `LINK_UNAVAILABLE_LINE:142` `LINK_MISSING_LINE:144` `LINK_HIDDEN_LINE:148` `FLUSH_LINKS_BUDGET_MS:158` `FLUSH_LINKS_LIMIT:159` `FLUSH_NOW_BUDGET_MS:160` `FLUSH_NOW_LIMIT:161` `POLL_STEP_MS:164` `createLinkFlow:171` |
 | `lib/macro/links.js` | 36.9 | `PENDING_REASONS:30` `REASON_ORDER:44` `reasonCounts:53` `PENDING_MAX:68` `PENDING_FULL_TEXT:70` `PENDING_TTL_MS:72` `MISSING_GRACE_MS:87` `belongsToWorkspace:110` `hiddenPendingCount:121` `readPending:128` `pendingQueueFailText:226` `queuePendingEx:236` `queuePending:263` `dropPendingEx:268` `dropPending:289` `pendingCount:293` `MIN_STEP_MS:312` `LINK_CALL_MS:323` `LINKS_PER_WRITE:333` `LINK_BATCH_MS:341` `isTimedOut:347` `describeMs:355` `withBudget:364` `flushPending:391` `pendingReport:498` `isLinkedText:574` `isSelfPairText:585` `saysMissingNodes:595` `isNotReady:609` `planFixDebts:646` `retargetPendingEx:673` `retargetPending:737` `dropDeadPendingEx:742` `dropDeadPending:753` |
-| `lib/macro/list.js` | 22.1 | `LIST_LEVELS:24` `LIST_SORTS:25` `LIST_STATUSES:26` `LIST_DEFAULT_LIMIT:28` `LIST_MAX_LIMIT:29` `LIST_MAX_OFFSET:30` `LIST_PREVIEW_DEFAULT:31` `LIST_PREVIEW_MAX:32` `listPage:167` `libraryCounts:290` `renderListPage:377` `runList:406` `listModeNotes:411` |
+| `lib/macro/list.js` | 22.3 | `LIST_LEVELS:24` `LIST_SORTS:25` `LIST_STATUSES:26` `LIST_DEFAULT_LIMIT:28` `LIST_MAX_LIMIT:29` `LIST_MAX_OFFSET:30` `LIST_PREVIEW_DEFAULT:31` `LIST_PREVIEW_MAX:32` `listPage:169` `libraryCounts:292` `renderListPage:379` `runList:408` `listModeNotes:413` |
 | `lib/macro/neighbor.js` | 61.9 | `NEIGHBOR_DEFAULT_MAX:25` `NEIGHBOR_DEFAULT_CHARS:27` `NEIGHBOR_MIN_QUERY:29` `NEIGHBOR_SEEN_MAX:31` `NEIGHBOR_SCAN_MAX:33` `NEIGHBOR_OFFTOPIC_KEEP:45` `NEIGHBOR_OFFTOPIC_SCORE:53` `NEIGHBOR_MIN_SCORE:60` `NEIGHBOR_TAIL_RESERVE:73` `NEIGHBOR_UNRELATED_MARK:79` `NEIGHBOR_SUSPECT_TURNS:92` `NEIGHBOR_SUSPECT_MAX:94` `NEIGHBOR_SUSPECT_DECAY:101` `NEIGHBOR_FIX_MAX:107` `NEIGHBOR_FIX_KEEP_DAYS:113` `NEIGHBOR_TURN_MAX_CHARS:123` `NEIGHBOR_TURN_MIN_BLOCK:131` `NEIGHBOR_SOLO_EDGE_SCORE:141` `appendNeighborLog:155` `neighborSourceIdOf:173` `readSuspectLedger:186` `clearSuspectEdge:244` `readNeighborFixLedger:270` `recordNeighborFix:334` `readNeighborFixes:361` `dropNeighborFix:379` `readSuspectPanel:409` `NEIGHBOR_TOOL:503` `NEIGHBOR_SOURCE_KIND:505` `neighborQueryOf:513` `neighborTokens:546` `injectedIdsOf:585` `injectedCharsOf:617` `neighborBlockOf:682` `createNeighborInjector:861` |
 | `lib/macro/panel.js` | 5.5 | `PANEL_BRAND:18` `panelHead:21` `panelText:28` `stripHead:39` `limitOf:59` `CARD_DETAIL_MAX:96` `cardTitle:98` |
 | `lib/macro/patterns.js` | 5.4 | `PATTERN_PREFIX:9` `PATTERN_KEY_RE:10` `PATTERN_CANDIDATE_ROWS:11` `PATTERN_CANDIDATE_TASKS:12` `normalizePatternKey:15` `patternKeywordOf:23` `patternKeysOfKeywords:28` `collectPatternStats:45` `isPatternCandidate:100` `patternProgressNote:105` |
@@ -89,7 +89,7 @@
 | `lib/macro/precomputed.js` | 16.6 | `hiddenSignature:68` `precomputedMode:77` `precomputedFile:82` `precomputedRuntime:134` `precomputedKey:176` `precomputedWatermark:227` `precomputedValid:241` `precomputedLookup:288` `precomputedBump:306` `precomputedStore:332` `PRECOMPUTED_HIT_THRESHOLD:388` `PRECOMPUTED_WINDOW_MS:389` |
 | `lib/macro/project-briefs.js` | 17.9 | `PAGE_MAX_CLAIMS:14` `PAGE_MAX_CITES:15` `PAGE_KEY_MAX:16` `PAGE_TEXT_MAX:17` `PAGE_TITLE_MAX:18` `PAGE_TOPIC_MAX:19` `PAGE_PROJECT_MAX:20` `PAGE_REASON_MAX:21` `classifyPageClaims:101` `listProjectPages:149` `readProjectPage:170` `saveProjectPage:197` `rollbackProjectPage:268` `projectPagesNote:295` `formatProjectPage:308` |
 | `lib/macro/project-registry.js` | 40.6 | `PROJECT_REGISTRY_FILE:25` `PROJECT_REGISTRY_VERSION:26` `PROJECT_ALIAS_MAX:27` `projectVariantKey:38` `isGlobalProjectName:51` `projectPathBareName:61` `projectRegistryPath:72` `readProjectRegistry:94` `writeProjectRegistry:165` `resolveProjectName:202` `expandProjectFilter:222` `projectGroups:279` `projectRepairPlan:449` `applyProjectRepair:717` `projectRepairText:795` `projectRepairSummary:893` `canonicalizeProjectField:901` `projectCanonicalNote:928` |
-| `lib/macro/projectprofile.js` | 21.6 | `PROFILE_MAX_CHARS:19` `PROFILE_GROUP_ORDER:22` `profileHead:45` `versionsIn:89` `releaseVersions:282` `buildProjectProfile:305` |
+| `lib/macro/projectprofile.js` | 21.8 | `PROFILE_MAX_CHARS:19` `PROFILE_GROUP_ORDER:22` `profileHead:45` `versionsIn:92` `releaseVersions:285` `buildProjectProfile:308` |
 | `lib/macro/projects.js` | 22.3 | `PROJECT_INDEX_LEVELS:25` `PROJECT_INDEX_LIMIT:28` `splitProjectNames:31` `projectAnchor:78` `projectAnchorLine:89` `canonicalProjectName:121` `storedProjectNames:131` `projectIndex:177` `suggestProjects:268` `projectIndexText:297` `projectScopeText:344` `projectAliasNote:384` `projectSuggestionText:421` `projectSearchMissText:448` |
 | `lib/macro/prompt.js` | 8.8 | `GUIDE_NAME:11` `GUIDE_ORDER:12` `GUIDE_MAX_CHARS:22` `GUIDE_MIN_HEADROOM:24` `GUIDE_TAIL_MARK:26` `GUIDE_TEXT:28` `NAV_TEXT:50` `guideBudget:76` `clampGuide:107` `buildFullGuide:124` |
 | `lib/macro/provenance.js` | 8.0 | `provenanceOf:66` `provenanceNote:133` |
@@ -131,7 +131,7 @@
 | `memory_dream` | `lib/macro/defs/dream.js:48` |
 | `memory_graph` | `lib/macro/defs/graph.js:104` |
 | `memory_link` | `lib/macro/defs/link.js:298` |
-| `memory_project` | `lib/macro/defs/project.js:414` |
+| `memory_project` | `lib/macro/defs/project.js:415` |
 | `memory_read` | `lib/macro/defs/read.js:47` |
 | `memory_remember` | `lib/macro/defs/remember.js:616` |
 | `memory_search` | `lib/macro/defs/search.js:1811` |
@@ -210,14 +210,14 @@
 | `docs/ARCHITECTURE.md` | 26.4 |
 | `docs/BENCH-ZH.md` | 19.8 |
 | `docs/BLUEPRINT.md` | 14.3 |
-| `docs/CHANGELOG.md` | 1428.4 |
+| `docs/CHANGELOG.md` | 1429.2 |
 | `docs/CLAIMS-MATRIX.md` | 8.1 |
 | `docs/CONTRIBUTING.md` | 7.1 |
 | `docs/DECISIONS.md` | 19.7 |
 | `docs/DEVELOPMENT.md` | 14.0 |
-| `docs/EVAL-CLAIMS.md` | 490.3 |
+| `docs/EVAL-CLAIMS.md` | 490.9 |
 | `docs/GLOSSARY.md` | 16.3 |
-| `docs/INTERNAL.md` | 3132.1 |
+| `docs/INTERNAL.md` | 3135.1 |
 | `docs/INTRO.md` | 9.7 |
 | `docs/LIFECYCLE.md` | 2.3 |
 | `docs/MAC.md` | 12.2 |

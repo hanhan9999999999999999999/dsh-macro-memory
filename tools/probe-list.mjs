@@ -388,6 +388,23 @@ const base = { workspace, dir, now: NOW }
   p326db.close?.()
 }
 
+// ── P709：列表行日期跟随使用者的本地日历日 ──
+{
+  const localDay709 = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  const offset709 = new Date(2027, 0, 5, 12, 0, 0).getTimezoneOffset()
+  const boundary709 = new Date(2027, 0, 5, offset709 > 0 ? 23 : 0, 30, 0).getTime()
+  const wantDay709 = localDay709(new Date(boundary709))
+  const p709id = 'p709a001aaaaaaaaaaaaaaaaaaaaaaaa'
+  const p709zero = 'p709b002bbbbbbbbbbbbbbbbbbbbbbbb'
+  db.insert({ id: p709id, level: 'fact', title: 'P709 本地日期', content: '本地凌晨记下的条目。', importance: 2, project: 'p709-date', keywords: ['p709'], status: 'active', created_at: boundary709, updated_at: boundary709 })
+  db.insert({ id: p709zero, level: 'fact', title: 'P709 零时间', content: '没有时间的旧条目。', importance: 2, project: 'p709-date', keywords: ['p709'], status: 'active', created_at: 0, updated_at: 0 })
+  const shown709 = runList({ workspace, dir, now: boundary709 + 60000, project: 'p709-date', sort: 'recent', limit: 10 })
+  const row709 = shown709.split('\n').find((one) => one.includes(short(p709id))) ?? ''
+  const old709 = shown709.split('\n').find((one) => one.includes(short(p709zero))) ?? ''
+  check('P709a 列表行按本机日历日显示时间，本地凌晨不会报成昨天', row709.includes(`· ${wantDay709} · p709-date · P709 本地日期`), JSON.stringify({ timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, wantDay709, row709 }))
+  check('P709b 正对照：缺失时间仍显示破折号，不借用当天日期', old709.includes('· — · p709-date · P709 零时间'), old709)
+}
+
 db.close?.()
 rmSync(sandboxHome, { recursive: true, force: true })
 console.log(`\n${pass} passed, ${fail} failed`)

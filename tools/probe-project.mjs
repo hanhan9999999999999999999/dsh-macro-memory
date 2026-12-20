@@ -1921,5 +1921,42 @@ ok(partialAudit.includes('project_scan_failed') && !partialAudit.includes('这�
   )
 }
 
+// ── P709：画像里的日期是使用者的本地日历日，不是 UTC 的前一天 ──
+{
+  const localDay709 = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  const offset709 = new Date(2027, 0, 5, 12, 0, 0).getTimezoneOffset()
+  const boundary709 = new Date(2027, 0, 5, offset709 > 0 ? 23 : 0, 30, 0).getTime()
+  const wantDay709 = localDay709(new Date(boundary709))
+  const overview709 = { level: 'project', row: { id: '0mproj709ov1', content: '项目定位。', subcategory: 'overview', status: 'active', updated_at: boundary709 - 2 * 864e5 } }
+  const ops709 = { level: 'project', row: { id: '0mproj709op1', content: '凌晨记下的近况。', subcategory: 'ops', status: 'active', updated_at: boundary709 } }
+  const profile709 = PP.buildProjectProfile({ project: 'P709 日期', groups: new Map([['overview', [overview709]], ['ops', [ops709]]]), maxChars: 1200 })
+  const recent709 = profile709.split('\n').find((one) => one.startsWith('最近：')) ?? ''
+  const health709 = profile709.split('\n').find((one) => one.startsWith('体检：')) ?? ''
+  ok(recent709.endsWith(`· ${wantDay709}`), 'P709a 项目画像「最近」采用本机日历日，不使用 UTC 截断后的日期', JSON.stringify({ timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, wantDay709, recent709 }))
+  ok(health709.endsWith(`最近 ${wantDay709}`), 'P709b 项目画像体检的最近日期与本机日历日一致', JSON.stringify({ wantDay709, health709 }))
+  const zero709 = PP.buildProjectProfile({ project: 'P709 零时间', groups: new Map([['overview', [{ ...overview709, row: { ...overview709.row, updated_at: 0 } }]]]), maxChars: 1200 })
+  ok(zero709.includes('最近 —'), 'P709c 正对照：缺失时间仍显示破折号，不伪造日期', zero709.split('\n').find((one) => one.startsWith('体检：')) ?? '')
+  const { createMacroEngine } = await import(pathToFileURL(join(root, 'lib', 'core', 'engine.js')).href)
+  const home709 = mkdtempSync(join(tmpdir(), 'probe-project-p709-'))
+  const ws709 = mkdtempSync(join(tmpdir(), 'probe-project-p709-ws-'))
+  process.env.DSH_HOME = home709
+  const eng709 = await createMacroEngine({ homeDir: home709, projectDir: '.dsh-meow', meow: { autoMigrate: false } })
+  try {
+    await eng709.trust(ws709)
+    Meow.getDb(ws709, '.dsh-meow').insert({
+      id: '0mp709doc-aaaaaaaaaaaaaaaaaaaaaaaaa', level: 'fact', content: '文档视图的本地日期。', importance: 2,
+      keywords: ['p709', '日期', '本地', '文档', '项目', '视图', '探针', '边界'], project: 'p709doc',
+      doc_id: 'p709doc-doc', doc_title: 'P709 本地日期文档', created_at: boundary709, updated_at: boundary709,
+    })
+    const reply709 = await eng709.call('memory_project', { project: 'p709doc', group: 'docs' }, { cwd: ws709, agentId: 'tester', sessionId: 'p709' }).then((r) => String(r?.text ?? ''))
+    const docLine709 = reply709.split('\n').find((one) => one.includes('P709 本地日期文档')) ?? ''
+    ok(docLine709.includes(`· 最近 ${wantDay709}`), 'P709d memory_project 文档视图的「最近」跟随本机日历日', JSON.stringify({ wantDay709, docLine709, docCount: reply709.split('\n')[0] }))
+  } finally {
+    eng709.close()
+    try { rmSync(home709, { recursive: true, force: true }) } catch {}
+    try { rmSync(ws709, { recursive: true, force: true }) } catch {}
+  }
+}
+
 console.log(failures === 0 ? 'ALL PASS' : `FAILURES: ${failures}`)
 if (failures !== 0) process.exitCode = 1

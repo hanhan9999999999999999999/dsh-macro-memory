@@ -1,3 +1,15 @@
+## 发版后维护（2026-12-20，未发版）· P709 项目与列表日期按本机日历日（内部台账）
+
+- 起点 HEAD 0d025d5fff9fe437f518b5ff6692c3d8ee2066b5，版本0.78.0，tracked clean仅原有未跟踪deliverables/。改前备份 D:\备份\20261220-145441-p709-local-dates\originals-head.zip，25,392,894 B，SHA-256 a171e2488796cb2885258ed2854a45b2d0820bfe7a0fa31c14a4f2af3186909c，ZIP头504b0304。只还原本轮生产改动可执行 git restore --source=0d025d5fff9fe437f518b5ff6692c3d8ee2066b5 -- lib/macro/projectprofile.js lib/macro/list.js lib/macro/defs/project.js；不用备份整包盖其它文件，未动正式库或进程。
+
+- 根因：lib/macro/projectprofile.js 的 isoDay、lib/macro/list.js 的 stampOf、lib/macro/defs/project.js 的文档视图日期，都把时间戳转成 UTC 后截前10位展示。运行环境为东八区，本地00:00–08:00记录会落到UTC前一天。隔离用本地2026-12-20 01:30运行真实buildProjectProfile与renderListPage，旧输出最近、体检和列表行均为2026-12-19；只影响日期呈现，底层时间戳、排序、过期判断与正文未动。
+
+- 最小修：isoDay先把有限正数与有效Date分开判断，无效仍返回破折号，有效值用getFullYear/getMonth/getDate补零拼本地日历日；stampOf保留有限正数检查，替换有效Date的UTC日期段为同样的本地格式；defs/project.js的文档视图对有效时间戳用本地年月日补零，零或无效为空以沿用破折号回退。无新依赖、缓存、迁移或持久化格式改变。
+
+- 验收：正式 tools/probe-project.mjs 从282扩至286项（P709a–d），覆盖真实画像的最近行与体检行、零时间正对照、真实SQLite与memory_project文档视图；旧 .analysis/p709-project-red.log exit1、283过3败（a/b/d失败、c通过）。修后 .analysis/p709-project-green1.log exit0、wall26580ms与p709-project-green2.log exit0、wall19810ms均286/286。tools/probe-list.mjs从63扩至65项（P709a–b），覆盖真实库在本地00:30的日期与零时间正对照；旧 .analysis/p709-list-red.log exit1、64过1败（仅a，b通过）；修后 .analysis/p709-list-green1.log exit0、wall10139ms与p709-list-green2.log exit0、wall9757ms均65/65。相邻独立运行全部exit0：project-alias 20/20、project-filter 18/18、project-pages 31/31、project-readonly 10/10、project-scope 13/13。
+
+- 基线：tools/baselines.json 中 probe-project counts 282→286、ms 20337→19810；probe-list counts 63→65、ms 8304→9757，budgetMs不变。236支合计 counts 10495→10501、ms 1234813→1235739，根验证自身2039在表内，对外公开=总+1=10502。定向 .analysis/p709-targeted-project.log exit0、1/1、286条与基线一致，墙约58.95s并出现耗时不判红的提示（直接探针两次已绿）；.analysis/p709-targeted-list.log exit0、1/1、65条与基线一致、墙11747ms。根验 .analysis/p709-verify1.log exit0、wall11113ms、ALL PASS，MT068文档10502=实测10502（其它8462+根验证自身2039+根自证1）。仅局部与根验，未全量；未push、未发版、未重启或同步运行实例。
+
 ## 发版后维护（2026-12-20，未发版）· P708 现状快照按码点判断超限（内部台账）
 
 - 起点 HEAD bf9f4c18bd828a02e0670f4c01ac666ecb8264a9，版本0.78.0，tracked clean仅原有未跟踪deliverables/。改前备份 D:\备份\20261220-144628-p708-ambient-codepoints\originals-head.zip，25,389,895 B，SHA-256 f5a13fa80f8756fcf01608794b107c8ae52b5faac1fca20efab967beed53b04a，ZIP头504b0304。只按需还原本轮文件可执行 git restore --source=bf9f4c18bd828a02e0670f4c01ac666ecb8264a9 -- lib/macro/ambient.js tools/probe-ambient.mjs tools/baselines.json tools/check-all.mjs；未动正式库或进程。
