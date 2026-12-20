@@ -20,6 +20,7 @@ process.on('exit', () => {
 
 const meow = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
 const chain = await import(pathToFileURL(join(root, 'lib', 'macro', 'chain.js')).href)
+const { buildWhy } = await import(pathToFileURL(join(root, 'lib', 'macro', 'why.js')).href)
 
 let pass = 0
 let fail = 0
@@ -170,6 +171,42 @@ check(
     note369A.includes('按开头核对过'),
   `selfHits=${ch369A.selfHits}|${clip(note369A, 260)}`,
 )
+
+// [P685] 旧八位取代标记碰巧与一条公开条目同前缀时，隐藏的接手者仍须认作 hidden；
+// 可见条目只有开头与标记相符才是接手者，不能仅因它是唯一「看得见的同前缀行」就被点名。
+const P685_HEAD = 'P685 私密接手结论'
+const P685_HID = '0mp685aa-11111111111111111111111111111111'
+const P685_VIS = '0mp685aa-99999999999999999999999999999999'
+const P685_OLD = '0mp685bb-11111111111111111111111111111111'
+const P685_BASE = { level: 'fact', title: 'P685', project: '探针链685', keywords: ['链685'], importance: 1, status: 'active' }
+db.insert({ ...P685_BASE, id: P685_HID, content: `${P685_HEAD}，藏在别人的私事里。`, created_at: 1765756811000 })
+db.insert({ ...P685_BASE, id: P685_VIS, title: 'P685 无关公开条目', content: '旧的结论：这是另一件事，和私密接手结论没有关系。', created_at: 1765756812000 })
+db.insert({
+  ...P685_BASE, id: P685_OLD, title: 'P685 旧结论', status: 'stale',
+  content: `旧的结论：退位前的正文。\n${p369Mark('0mp685aa', P685_HEAD, '2026-12-20')}`, created_at: 1765756813000,
+})
+const p685Hidden = new Set([P685_HID])
+const ch685 = chain.successionOf({ workspace: ws, dir: DIR, id: P685_OLD, hidden: p685Hidden })
+check('P685a 隐藏接手者与无关公开条目同前缀 → hidden，不把公开条目认作接手者', ch685.mine?.state === 'hidden' && ch685.mine?.short === '' && ch685.mine?.level === '', JSON.stringify(ch685.mine))
+const note685 = chain.successionNote({ workspace: ws, dir: DIR, id: P685_OLD, hidden: p685Hidden })
+check('P685b 回执提示 private，且不点名同前缀的公开条目', note685.includes('private') && !note685.includes('已被人接手') && !note685.includes('0mp685aa-9'), clip(note685))
+const why685 = buildWhy({ workspace: ws, dir: DIR, id: P685_OLD, hidden: p685Hidden })
+const chain685Text = why685.slice(why685.indexOf('### 取代链'), why685.indexOf('### 同题冲突'))
+check('P685c 来源解释的取代链同样不误认公开条目', chain685Text.includes('private') && !chain685Text.includes('已被人接手') && !chain685Text.includes('0mp685aa-9'), clip(chain685Text))
+const ch685Open = chain.successionOf({ workspace: ws, dir: DIR, id: P685_OLD })
+check('P685d 正对照：同前缀且开头可区分时仍认出实际接手者', ch685Open.mine?.state === 'exact' && ch685Open.mine?.short === '0mp685aa-1', JSON.stringify(ch685Open.mine))
+
+// 隐藏与公开两条开头都相符时，唯一可确定的是「无法归因」，不能任选可见的那一条。
+const P685_HID2 = '0mp685dd-11111111111111111111111111111111'
+const P685_VIS2 = '0mp685dd-99999999999999999999999999999999'
+const P685_OLD2 = '0mp685ee-11111111111111111111111111111111'
+db.insert({ ...P685_BASE, id: P685_HID2, content: `${P685_HEAD}，私密同头。`, created_at: 1765756814000 })
+db.insert({ ...P685_BASE, id: P685_VIS2, content: `${P685_HEAD}，公开同头。`, created_at: 1765756815000 })
+db.insert({ ...P685_BASE, id: P685_OLD2, title: 'P685 同头旧结论', status: 'stale', content: `旧的结论：同头退位。\n${p369Mark('0mp685dd', P685_HEAD, '2026-12-20')}`, created_at: 1765756816000 })
+const ch685Ambig = chain.successionOf({ workspace: ws, dir: DIR, id: P685_OLD2, hidden: new Set([P685_HID2]) })
+check('P685e 隐藏与公开同前缀且开头都相符 → ambiguous，不归因给公开条', ch685Ambig.mine?.state === 'ambiguous' && ch685Ambig.mine?.short === '', JSON.stringify(ch685Ambig.mine))
+const ch685VisOnly = chain.successionOf({ workspace: ws, dir: DIR, id: P685_OLD, hidden: new Set([P685_VIS]) })
+check('P685f 正对照：按开头消歧后只剩一条可见接手者时仍认作 exact', ch685VisOnly.mine?.state === 'exact' && ch685VisOnly.mine?.short === '0mp685aa-1', JSON.stringify(ch685VisOnly.mine))
 
 meow.closeAllDbs?.()
 console.log(`\n${fail === 0 ? 'ALL PASS' : 'FAILED'}  ${pass} passed, ${fail} failed`)

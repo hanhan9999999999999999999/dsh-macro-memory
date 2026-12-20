@@ -1,3 +1,17 @@
+## 发版后维护（2026-12-20，未发版）· P685 取代链按整库碰撞与开头证据归因（内部台账）
+
+- 边界与备份：起点 HEAD 82bdcda6ac6a7e54a1192ca52b8d71d1f549693e，version 0.78.0；备份 D:\备份\20261220-115800-p685-hidden-prefix\originals-head.zip，25,294,612 B，SHA-256 157e0c3f1f6d343bcf268eae2d44600fa4498c948e028d5c2ac5fbdcbb82e0e1，magic 50 4B 03 04，.analysis/p685-backup-path.txt。只改 lib/macro/chain.js、tools/probe-chain-hidden.mjs、verify.mjs（同步四态源码自检）、tools/baselines.json、tools/check-all.mjs 与文档。未写正式库、未重启或结束进程、未 push/发版/同步实装。
+
+- 根因与可达性：chain.js:193 旧 `const samePrefix = all.filter(...)` 的 all 已剔除隐藏行。历史 P361 前写下的八位取代标记仍合法，当前 shortenerFor 对新写入使用全库唯一前缀；旧记录不需迁移。旧条目的标记 id8 若同时是无关公开条和私密接手者的前缀，老代码只看到唯一公开条，samePrefix.length=1 跳过开头校验并判 exact；admin why 的 chainText 原样复现该错误提示，指向错误的公开条目。多个可见同头或开头不匹配时，旧逻辑还可能忽略隐藏同头候选或误称 hidden；本修统一按全库碰撞集和开头证据处理。只影响取代链只读解释，无正文改写或越权读取。
+
+- 修复细节：保留 universe（每层 db.list，按 cut 过滤，不先看 hidden）；all 为 universe 中当前可见的项，仍用于 killed、selfHits 等既有逻辑。self 的标记在 universe 上筛 samePrefix；仅总碰撞>1且 mark.head 非空时按 historyHeadMatches（含 asOf 历史视图）缩成 matched。matched 总数决定 exact/hidden/absent/ambiguous：总数1再看 visibleMatched 是否1，只有可见才给 level/short；总数0 absent；多条 ambiguous。hits 保留整库 samePrefix 数，只为诊断不泄漏被隐藏的字段。killed 反向索引仍只扫可见 all，未扩任何权限或输出范围。
+
+- 隔离与红证：.analysis/p685-repro.mjs 自建临时 DSH_HOME/工作区，经真实 Meow SQLite 建旧条、无关公开条与 full-id 隐藏集，旧 successionOf 输出 state exact、short 0mp685aa-9、head 取自标记；successionNote 与 buildWhy 取代链都断言公开条已接手。日志 .analysis/p685-repro.log，退出后临时目录已回收。正式探针 P685a–f，初轮旧生产 .analysis/p685-red.log exit1 有四项真实失败和两项自己写错的正对照预期；修正 d 的预期为按开头认出实际接手者、f 改用隐藏集只遮住无关公开条后，在自建 detached .analysis/p685-red-tree（HEAD 82bdcda6）运行最终红 .analysis/p685-red-final.log exit1，14 passed / 4 failed，仅 a/b/c/e 失败，d/f 通过；worktree 已移除并确认目录不存在。
+
+- 绿证与相邻：正式绿 .analysis/p685-green1.log、p685-green2.log 均 18/18 exit0，外部 Stopwatch 2890/1594ms；第二次1594ms入基线（旧12条/424ms；budgetMs仍30000）。相邻 chain-asof、validity17、audit-hidden18、private 全部 exit0，各自日志在 .analysis/p685-adj-*.log；定向 runner 0.6s、1/1、18 条与基线一致。只跑局部、相邻与根验，没有全量。探针自建临时库并回收；未读改正式库或运行实例。
+
+- 工程账：写前实读基线233项，总counts10382/ms1230255，probe-chain-hidden为12/424/30000；写后该支18/1594/30000，总counts10388/ms1231425。根 verify 自身 counts2039，公开计分含根自证+1，所以文档与实测目标均为10389（其它8349+根2039+1）。五份公开计数、EVAL当前健康行、CHANGELOG/INTERNAL/FIX、check-all描述和 skeleton 已同步；vendor未改不重算清单。首轮根验 .analysis/p685-verify.log 失败两项：verify.mjs FE 的源码断言仍逐字匹配旧三目式，旧文案称三态实际有四态；该失败同时令自证少计一条，MT068 报文档10389/实测10388。已将 FE 改为核对新 state 表达式（仍一条断言，根自证计数不变），重跑读数见收尾日志与交付回执。
+
 ## 发版后维护（2026-12-20，未发版）· P684 项目画像收口保留完整 emoji（内部台账）
 
 - 边界与备份：起点 HEAD dd099cfc87228191c17dfd051967354f1d529fc6，version 0.78.0；备份 D:\备份\20261220-114643-p684-project-profile-unicode\originals-head.zip，25,290,397 B，SHA-256 BF588ECE5BAE44BFC271325368B93874043BAF13D1E693F352CCFA9F75DF0D6E，.analysis/p684-backup-path.txt。只改 lib/macro/projectprofile.js、lib/macro/defs/project.js、tools/probe-project.mjs、tools/baselines.json、tools/check-all.mjs 与文档。未写正式库、未重启/结束进程、未发版或同步实装。

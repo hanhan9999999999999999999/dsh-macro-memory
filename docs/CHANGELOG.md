@@ -1,3 +1,17 @@
+## 发版后维护（2026-12-20，未发版）· P685 取代链不再误认同前缀的公开条目
+
+- 起点 HEAD 82bdcda6ac6a7e54a1192ca52b8d71d1f549693e，版本仍 0.78.0。改前备份 D:\备份\20261220-115800-p685-hidden-prefix\originals-head.zip（25,294,612 B，git archive HEAD），SHA-256 157e0c3f1f6d343bcf268eae2d44600fa4498c948e028d5c2ac5fbdcbb82e0e1；.analysis/p685-backup-path.txt 记路径与还原办法。只改 lib/macro/chain.js、tools/probe-chain-hidden.mjs、verify.mjs（同步四态源码自检）、tools/baselines.json、tools/check-all.mjs 与文档，未操作正式库、运行中的进程或 vendor。
+
+- 缺陷：lib/macro/chain.js 的 successionOf 先把隐藏行滤掉，再在可见行里找取代标记所指的同前缀条目。旧库里的八位标记若同时命中一条无关的公开条目和一条属于别人 private 的真接手者，可见候选恰好一条时旧逻辑直接判 exact；于是回执和 why 把公开条目的唯短前缀说成接手者，并建议用户去改它。若隐藏与公开条目开头都相符，旧逻辑也会任选唯一可见的那条；只读解释因此错误归因，原库内容、状态和可见性本身未被篡改。
+
+- 最小修法：同一轮扫描保留 universe（截到 asOf 为止的全库行，含隐藏），可见集 all 仍从它筛出。取代标记的 samePrefix、开头匹配 matched 与歧义判断都在 universe 上做；exact 只允许 matched 恰好一条且可见，该条隐藏时为 hidden，无任何开头命中为 absent，多条无法区分是 ambiguous。纯标记命中的 hidden/absent/ambiguous 分支保留，新写入的长唯短前缀与旧八位标记都走同一规则。没有改取代写入、短 id 分配、隐藏集合、权限或任何检索排序，也不需要迁移记忆。
+
+- 验证：probe-chain-hidden 在 P369 后新增 P685a–f 六项，共 18 条。a/b/c 用真实临时库和隐藏集验无关公开同前缀时状态 hidden、回执与 why 都说 private 且不点名公开条目；d 验公开两条按开头仍认出实际接手者；e 验隐藏与公开同开头时只能 ambiguous；f 验按开头筛后唯一可见者仍为 exact。改前独立工作树最终红 .analysis/p685-red-final.log exit1，14 passed / 4 failed，仅 a/b/c/e 真实失败，d/f 正对照过。修后 .analysis/p685-green1.log、p685-green2.log 均 exit0 ALL PASS 18/18；外部计时 2890/1594ms，1594ms 入基线，budgetMs 30000 不变。
+
+- 相邻：.analysis/p685-adj-chain-asof.log exit0 ALL PASS；p685-adj-validity.log exit0 17 passed；p685-adj-audit-hidden.log exit0 18 passed；p685-adj-private.log exit0 ALL PASS。定向 check-all --only=probe-chain-hidden.mjs 通过，1/1、18 条与基线一致。仅局部、相邻与根验，未全量；探针临时库自建并回收，未读改正式数据。
+
+- 还原：解压 originals-head.zip 到隔离目录，只取 lib/macro/chain.js、tools/probe-chain-hidden.mjs、tools/baselines.json 与 check-all/文档覆盖还原位置，再重生文档骨架；或按该维护提交的父提交恢复相应文件。其它修复与历史记录保留。最终提交号见交付回执。
+
 ## 发版后维护（2026-12-20，未发版）· P684 项目画像与预算说明前保留完整 emoji
 
 - 起点 HEAD dd099cfc87228191c17dfd051967354f1d529fc6，版本仍 0.78.0。改前备份 D:\备份\20261220-114643-p684-project-profile-unicode\originals-head.zip（25,290,397 B，git archive HEAD），SHA-256 BF588ECE5BAE44BFC271325368B93874043BAF13D1E693F352CCFA9F75DF0D6E；.analysis/p684-backup-path.txt 记路径与还原办法。只改 lib/macro/projectprofile.js、lib/macro/defs/project.js、tools/probe-project.mjs、tools/baselines.json、tools/check-all.mjs 与文档，未操作正式库、运行中的进程或 vendor。
