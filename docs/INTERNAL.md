@@ -1,3 +1,15 @@
+## 发版后维护（2026-12-20，未发版）· P688 中文完成定语与主句完成态分开（内部台账）
+
+- 边界与备份：起点 HEAD 42591a603a9660bda1e4a5b77c3bcee7da904051，version 0.78.0；备份 D:\备份\20261220-121425-p688-expiry-attributive\originals-head.zip，25,306,767 B，SHA-256 0cd49f582e738c49d948f1f5be5f640c2a669a25f94ad0698119a62e5c4191f3，magic 50 4B 03 04，.analysis/p688-backup-path.txt。改生产前先 git archive HEAD；未写正式库、未重启或结束进程、未 push/发版/同步实装。加载 systematic-debugging 与 test-driven-development。此前只读 portability/owner/links/预算包装等只作调查，其中异步清理锁失败时返回值、同步抛错边界等不够确证，未立项、未改相关生产。
+
+- 根因与可达性：P683 为排除完成复盘在 lib/macro/expiry.js 加了 CHINESE_DONE_CUE，其第一分支为「已经/已/刚/刚刚/方才/早已/早就（可选把宾语）＋动作」，既可匹配整句主谓，也可匹配嵌入「已经写好的报告」「刚刚准备好的材料」「刚刚交付的模块」这类定语。inferExpiry 第二道闸门只检查 CHINESE_DONE_CUE.test(chunk) 的否定，因此对「今天要提交已经写好的报告。」返回空，而 parseExpiryHint 同句可解析到当天；这不是解析器算错，而是到达闸门时被错误抑制。只缺正文推断的 memory_expiry 旁表和推断提醒，不改原正文或显式提醒。
+
+- 修复细节：生产 lib/macro/expiry.js 当前新增全局 CHINESE_DONE_MODIFIER，匹配已经/已/刚刚/刚/方才/早已/早就 + 动作完成/交付/上线/发布/提交/做/处理/回复/确认/检查/复盘/面试/搞定/收尾/验收/准备/写/发/交/约 + 可选补语完毕/完成/出去/出来/下来/下去/完/好/成/到/过/出/掉/妥/清/现/去 + 的。inferExpiry 仅改为先 chunk.replace(CHINESE_DONE_MODIFIER, '')，对结果检验 !CHINESE_DONE_CUE，再与 EN_ACTION_CUE 取逻辑或。明确英文未来规则、中文 ACTION_CUE、parse 算法、显式优先、旁表与过期排序不变。中间版本把「把＋至多16字」也纳入可剥离定语，使「今天已经把写好的报告交上去了。」被剥成主句看似无完成标记而被放行；p688-green1 即 154/155，仅 P688b 该负例失败。删除把分支后只剥离形容词性完成定语，最终两次均155/155，既有完成句负例保留未削弱。该中间失败是规则过宽的自测捕获，非产品再回归；最终同名绿日志已覆盖为两次通过。
+
+- 正式测试与红证：tools/probe-expiry.mjs 在 P683 后新增 P688a–e 五项，共155。a 九句带完成定语的主句要提交/完成/验收/检查/发布等逐项按固定 base=2026-12-20 12:00 周日检验正确日末；b 七句真完成、过去复盘与含把字句全空；c 三句无定语待办正对照；d expiryAfterWrite 用真实临时工作区与固定钟，正文今天要提交已经写好的报告，结果 source inferred、at=1797782399999、note 点出从正文认出；e 真实 memory_remember 同样写入回执记下到期。旧生产 .analysis/p688-red.log exit1，a全部null、d旁表空、e无推断；b/c过。修后两次绿已写；探针和复现只用自建临时目录，未清理或改写任何正式数据。
+
+- 工程账：.analysis/p688-baselines.cjs 写前核对旧 probe-expiry counts150/ms4614、233项总 counts10400/ms1226943；只更新到期探针为155/3886、budget30000不动，写后回读总数 counts10405/ms1226215。根 verify 自身 counts2039 已在合计内，对外公开总数需再加根自证1为10406。check-all 到期探针描述追加 P688；README.md 两处、README.en.md、docs/README.md、docs/GLOSSARY.md、docs/ONBOARDING.md 的 10,401 改 10,406；EVAL-CLAIMS 插入新的健康摘要10406并把旧 P687 行留在历史；CHANGELOG/INTERNAL/FIX 新增记录；skeleton 重新生成并 --check。仅局部与根验，不做全量，未动 vendor。最终根验读数和本地维护提交见交付回执。
+
 ## 发版后维护（2026-12-20，未发版）· P687 面板摘要标题按完整码点收口（内部台账）
 
 - 边界与备份：起点 HEAD aefc7f5374435b13964625dcd1e4caf021261f41，version 0.78.0；备份 D:\备份\20261220-120808-p687-panel-title-unicode\originals-head.zip，25,302,411 B，SHA-256 c861dcec4e87d0f4e1e76d8156e040f4c9ec776077800ed5429ef84f67506838，magic 50 4B 03 04，.analysis/p687-backup-path.txt。改生产前先 git archive HEAD；未写正式库、未重启或结束进程、未 push/发版/同步实装。

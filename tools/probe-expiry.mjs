@@ -1119,6 +1119,82 @@ check('F3 过期条仍在榜上', demoted.rows.length === 2 && demoted.rows[1]?.
   )
 }
 
+// ── P688：定语里的完成状态（已经写好的报告）不是主任务的完成陈述 ──
+{
+  const p688Base = new Date(2026, 11, 20, 12, 0, 0).getTime()
+  const p688Today = dayEnd(2026, 12, 20)
+  const p688Tomorrow = dayEnd(2026, 12, 21)
+  const p688Commitments = [
+    ['今天要提交已经写好的报告。', p688Today],
+    ['今天要完成已经准备好的方案。', p688Today],
+    ['今晚要验收已经交付的模块。', p688Today],
+    ['明天要检查已经上线的服务。', p688Tomorrow],
+    ['明天必须提交刚刚准备好的材料。', p688Tomorrow],
+    ['明天要发布已经完成的版本。', p688Tomorrow],
+    ['后天要提交刚写好的说明。', dayEnd(2026, 12, 22)],
+    ['今天要完成对已经写完的报告的复核。', p688Today],
+    ['下周五要检查早已写好的脚本。', dayEnd(2026, 12, 25)],
+  ]
+  const p688Got = p688Commitments.map(([text]) => expiry.inferExpiry(text, p688Base))
+  check(
+    'P688a 待办里的已写/已准备/已交付等定语不遮住中心谓语，明确的相对到期日仍被推断',
+    p688Got.every((at, i) => at === p688Commitments[i][1]),
+    p688Commitments.map(([text], i) => `${text} => ${fmt(p688Got[i] ?? 0)}`).join(' | '),
+  )
+  const p688Completed = [
+    '今天已经写完报告。',
+    '今天的报告已经写完了。',
+    '今天已经把写好的报告交上去了。',
+    '今天刚交付了版本。',
+    '今天做完了复盘。',
+    '今天已经完成了报告。',
+    '昨天已经写好的报告今天提交了。',
+  ]
+  const p688CompletedGot = p688Completed.map((text) => expiry.inferExpiry(text, p688Base))
+  check(
+    'P688b 正反对照：主句真的完成，或前有已完成定语但主句为「提交了」的历史记录，仍不记到期',
+    p688CompletedGot.every((at) => at === null),
+    p688Completed.map((text, i) => `${text} => ${String(p688CompletedGot[i])}`).join(' | '),
+  )
+  const p688Plain = [
+    ['今天要提交报告。', p688Today],
+    ['明天必须检查服务。', p688Tomorrow],
+    ['下周五完成验收。', dayEnd(2026, 12, 25)],
+  ]
+  const p688PlainGot = p688Plain.map(([text]) => expiry.inferExpiry(text, p688Base))
+  check(
+    'P688c 正对照：不带完成定语的普通待办照常推断',
+    p688PlainGot.every((at, i) => at === p688Plain[i][1]),
+    p688Plain.map(([text], i) => `${text} => ${fmt(p688PlainGot[i] ?? 0)}`).join(' | '),
+  )
+  const p688Id = 'p688-attributive-future'
+  const p688Text = '今天要提交已经写好的报告。'
+  const p688Note = expiry.expiryAfterWrite({
+    workspace: ws, dir, id: p688Id, content: p688Text, explicit: '', at: p688Base,
+  })
+  const p688Saved = expiry.readExpiry({ workspace: ws, dir, id: p688Id })
+  check(
+    'P688d 写后旁表和回执记下待办的当天到期日，来源为正文推断',
+    p688Saved.expiry?.at === p688Today && p688Saved.expiry?.source === 'inferred' &&
+      p688Note.includes('2026-12-20') && p688Note.includes('从正文认出'),
+    `reply=${p688Note} | expiry=${JSON.stringify(p688Saved.expiry)}`,
+  )
+  const p688Real = '今天要提交已经写好的 P688 验收报告。'
+  const p688Reply = String(await run('memory_remember', {
+    content: p688Real, project: '过期探针-p688',
+    keywords: ['P688', 'expiry', '已经写好', '定语', '到期推断', '待办', '回执'],
+    importance: 2,
+  }))
+  const p688Row = db.p('SELECT id FROM fact WHERE content = ?').get(p688Real)
+  const p688RealGot = expiry.readExpiry({ workspace: ws, dir, id: p688Row?.id ?? '' })
+  check(
+    'P688e 真实 memory_remember 对待办「要提交已经写好的报告」写入正文推断的到期提醒',
+    Boolean(p688Row?.id) && p688RealGot.expiry?.source === 'inferred' &&
+      p688RealGot.expiry?.at >= Date.now() && p688Reply.includes('记下到期时间'),
+    `reply=${p688Reply.slice(-240)} | expiry=${JSON.stringify(p688RealGot.expiry)}`,
+  )
+}
+
 console.log('---')
 console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURE(S)`)
 console.log(`临时 DSH_HOME：${home}`)

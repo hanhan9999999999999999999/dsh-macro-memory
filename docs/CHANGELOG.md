@@ -1,3 +1,15 @@
+## 发版后维护（2026-12-20，未发版）· P688 到期推断不把完成定语误作主句已完成
+
+- 起点 HEAD 42591a603a9660bda1e4a5b77c3bcee7da904051，版本仍 0.78.0。改前备份 D:\备份\20261220-121425-p688-expiry-attributive\originals-head.zip（25,306,767 B，git archive HEAD），SHA-256 0cd49f582e738c49d948f1f5be5f640c2a669a25f94ad0698119a62e5c4191f3；.analysis/p688-backup-path.txt 记路径、起点、校验值与还原办法。只改 lib/macro/expiry.js、tools/probe-expiry.mjs、tools/baselines.json、tools/check-all.mjs 与文档，未操作正式库、运行中的进程或 vendor。
+
+- 缺陷：P683 加入的 CHINESE_DONE_CUE 在整句任意位置匹配「已经／刚／早已＋动作」，inferExpiry 第二道闸门见它命中就当作中文已完成。于是「今天要提交已经写好的报告」「今天要完成已经准备好的方案」「今晚要验收已经交付的模块」「明天要检查已经上线的服务」「明天必须提交刚刚准备好的材料」「明天要发布已经完成的版本」「后天要提交刚写好的说明」「今天要完成对已经写完的报告的复核」「下周五要检查早已写好的脚本」都被完成定语误伤，正文推断返回空，memory_expiry 旁表与提醒因此漏记。只影响正文推断的到期，不改正文、状态、可见性或显式提示，解析器本身能正确算出这些日期。
+
+- 最小修法：在 lib/macro/expiry.js 新增 CHINESE_DONE_MODIFIER，只认「已经／已／刚／刚刚／方才／早已／早就＋动作＋可选补语＋的」作定语；inferExpiry 的 cnAction 先对这一定语做词面剥离，再把剩余整句交给原有 CHINESE_DONE_CUE。带「把」的完整完成句、动补加「了」、过去复盘和既有英文规则都不放行；未改 parseExpiryHint、日期算法、义务/计划闸门、显式 expires_hint、旁表结构或提醒策略，无新依赖或迁移。
+
+- 验证：tools/probe-expiry.mjs 在 P683 后新增 P688a–e 五项，共 155 条。a 九句带完成定语的待办推断出正确本地日末；b 七句「今天已经写完报告」「今天的报告已经写完了」「今天已经把写好的报告交上去了」「今天刚交付了版本」「今天做完了复盘」「今天已经完成了报告」「昨天已经写好的报告今天提交了」全为空；c 三句不带定语的普通待办正对照；d 固定 2026-12-20 12:00 的 expiryAfterWrite 结果含 inferred 与当天日末；e 真实 memory_remember 不传提示仍自动记下当天到期。旧实现 .analysis/p688-red.log exit1，3 组失败（a、d、e），b/c 正对照通过。中间规则一度把「把」并入可剥离定语，p688-green1 暴露历史完成句误放行，收紧规则后才转绿；最终 .analysis/p688-green1.log、p688-green2.log 均 exit0 ALL PASS 155/155（4524/3886ms，3886ms 入基线）。相邻 p688-adj-expiry-only.log 7/7、p688-adj-date-anchor.log 20/20、定向探针与根验另核。仅局部和根验，未全量、未 push、未发版、未同步实装或重启。
+
+- 工程账：只更新 tools/baselines.json 的 probe-expiry 为 155 条 / 3886ms，budgetMs 仍 30000；233 项合计 counts 10405、ms 1226215。根 verify 自身基线 2039，对外实测含自证 1，公开文档目标 10406。旧旁表不自动倒改；本修只让后续写入与更新按正确主句时间推断。还原：解压 originals-head.zip 到隔离目录，只取上述源码、探针、基线、check-all 与文档覆盖还原位置并重生骨架；不要用旧备份覆盖其它修复或正式记忆库。最终提交号见交付回执。
+
 ## 发版后维护（2026-12-20，未发版）· P687 成本榜与快照示例标题按完整码点收口
 
 - 起点 HEAD aefc7f5374435b13964625dcd1e4caf021261f41，版本仍 0.78.0。改前备份 D:\备份\20261220-120808-p687-panel-title-unicode\originals-head.zip（25,302,411 B，git archive HEAD），SHA-256 c861dcec4e87d0f4e1e76d8156e040f4c9ec776077800ed5429ef84f67506838；.analysis/p687-backup-path.txt 记路径、起点和校验值。只改 lib/macro/spend.js、lib/macro/snapshot.js、tools/probe-spend.mjs、tools/probe-snapshot.mjs、tools/baselines.json、tools/check-all.mjs 与文档，未操作正式库、运行中的进程或 vendor。
