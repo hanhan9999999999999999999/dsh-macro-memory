@@ -1,3 +1,16 @@
+## 发版后维护（2026-12-20，未发版）· P689 自动巩固与取代：派生文字必须完整落库（内部台账）
+
+- 边界与备份：起点 HEAD 46bb505b7df6f0a826c5f1f3ee725f87d71ed85e，version 0.78.0；备份 D:\备份\20261220-122126-p689-maintenance-unicode\originals-head.zip，25,311,296 B，SHA-256 b7cb1cf4f36c393a7c54f98e69e7bd309f71d93601840566ad188a376df85f2a，magic 50 4B 03 04，.analysis/p689-backup-path.txt。改生产前 git archive HEAD；只写隔离临时目录，不碰正式库或运行进程；`.analysis/`、日志、临时夹具不入提交。
+
+- 根因与真实损坏：P677 把槽位、锚点、邻域修到按码点，但 remember.js 仍有四类硬切。① headOf(text,40) 直接 slice，consolidateSignals 把用户正文压成 rows.head，consolidateSummary 再把行写进 topic；② clipSummaryText 与 fitSummaryHead 用 JS .length 与 slice 算 300 内部长度，超长项目头或行尾会切出孤立代理，甚至令说明与实际保留字数不一致；③ supersedeLineOf 对 newHead 直接 slice24；④ consolidateLineOf 虽调 headOf，仍继承码元切法。lone surrogate 进 SQLite 后成为 U+FFFD，不是仅终端显示问题。隔离真实 memory_remember 三条「甲×39＋😀＋尾巴」加第四条，旧 topic 三行尾部均为甲甲加一个替换字符 U+FFFD；三条 lesson 原文和状态仍正常，证明损坏面是派生文字及追加引用。
+
+- 修复细节：remember.js 顶部新增从 clip.js 导入 charCount、cutHead。headOf 返回 cutHead(折叠空白并 trim 后的文本,n)；supersedeLineOf 复用 headOf(newHead,SUPERSEDE_HEAD)，consolidateLineOf 原调用自然受益。clipSummaryText 以 charCount 计算 total、keep、n，用 cutHead(text,keep) 保留完整码点；fitSummaryHead 的 room、hc、keep 同步按码点，仍保留原文上限、首行说明「截掉 N 字没写」与摘要上限说明。read.js 的 CONSOLIDATED_RE 捕获区间 {0,40} 改 {0,48}，因为 headOf 现在可保留 24 个 astral 码点（最多 48 个 UTF-16 单元）；旧12 emoji 标记照常读。supersededBy 与 chain.headOf 本身用无上限「…」读取并用 clipText/headMatch，不需改。未动合并阈值、关键词、项目头生成、公开/私密规则、证据同步、状态与日期。
+
+- 红测校准与证据：新 tools/probe-maintenance-unicode.mjs 七项（a–g）。旧生产正式红 .analysis/p689-red-final.log exit1，六 FAIL／一 PASS：a rows.head 为 39甲＋孤立高代理；b 展开摘要同样；c 长项目头摘要孤立；d SQL topic 出现三处 U+FFFD；f 显式取代后旧 fact 为 stale，但引用头部 23乙＋替换字符 U+FFFD；g 新口径需保留24个😀，旧 consolidateLineOf 只出12个；e 旧三 lesson 原正文 intact、active、追加标记正常，是正对照。首版夹具把返回值误当 old.value.id 致 f 取不到旧条；首版 g 只校验旧写法12个致预期不明确，现 g 明确校验 writer 与 reader 都支持24个。首轮新绿 c 用140😀项目在新口径下不再超300、因而不产生截断说明导致断言失败；改成320😀让新路径真实走到截断分支，这不是产品回归。最终 .analysis/p689-green1.log、p689-green2.log 均 exit0 ALL PASS 7/7，外部 Stopwatch 1435／1577ms。探针由父进程建临时 home/ws，子在真实引擎内跑，子退出后父清理并检查 LEFTOVER；避免引擎收尾后日志/星图句柄延迟释放留下空临时目录。
+
+- 相邻与工程账：probe-consolidate 29条、probe-consolidate-scope 36/36、probe-supersede 48 passed、probe-clip 16/16，均 exit0；未跑全量。tools/check-all.mjs 在 STEPS 与 write 组登记新探针；tools/baselines.json 实读旧233项 counts10405/ms1226215，只新增 tools/probe-maintenance-unicode.mjs counts7/ms1435/budgetMs30000，回读234项 counts10412/ms1227650；根 verify 自身 counts2039/ms10372，对外含根自证1为10413。五公开计数、EVAL 新当前健康行与保留的 P688 历史、CHANGELOG、INTERNAL、FIX、skeleton 同步。定向 --only=probe-maintenance-unicode 1/1、7条一致。vendor 未改，无需重算清单。
+
+- 历史边界与还原：修复只让以后新写/重写不再制造损坏；已落库的 U+FFFD 丢失原码点，不自动猜补或批量改，需从原文重新摘要/取代或由主人确认后重写。还原：退出测试，将备份中旧 lib/macro/defs/remember.js、read.js 恢复到改动文件，并撤回新增探针、检查表/基线登记及各文档增量，重生骨架；不要用整包覆盖其它轮成果，也不要导入旧库。备份保留待主人验收。
 ## 发版后维护（2026-12-20，未发版）· P688 中文完成定语与主句完成态分开（内部台账）
 
 - 边界与备份：起点 HEAD 42591a603a9660bda1e4a5b77c3bcee7da904051，version 0.78.0；备份 D:\备份\20261220-121425-p688-expiry-attributive\originals-head.zip，25,306,767 B，SHA-256 0cd49f582e738c49d948f1f5be5f640c2a669a25f94ad0698119a62e5c4191f3，magic 50 4B 03 04，.analysis/p688-backup-path.txt。改生产前先 git archive HEAD；未写正式库、未重启或结束进程、未 push/发版/同步实装。加载 systematic-debugging 与 test-driven-development。此前只读 portability/owner/links/预算包装等只作调查，其中异步清理锁失败时返回值、同步抛错边界等不够确证，未立项、未改相关生产。

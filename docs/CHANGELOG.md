@@ -1,3 +1,14 @@
+## 发版后维护（2026-12-20，未发版）· P689 自动巩固与取代的派生文字保留完整字符
+
+- 起点 HEAD 46bb505b7df6f0a826c5f1f3ee725f87d71ed85e，版本仍 0.78.0。改前备份 D:\备份\20261220-122126-p689-maintenance-unicode\originals-head.zip（25,311,296 B，git archive HEAD），SHA-256 b7cb1cf4f36c393a7c54f98e69e7bd309f71d93601840566ad188a376df85f2a；.analysis/p689-backup-path.txt 记路径、起点、校验值与还原办法。只改 lib/macro/defs/remember.js、lib/macro/defs/read.js，新增 tools/probe-maintenance-unicode.mjs；未动 vendor、正式记忆库或 DSH 进程。
+
+- 缺陷：自动巩固的摘要把用户正文和项目名按 UTF-16 码元硬切。headOf 取 40 码元写进派生的小标题，clipSummaryText／fitSummaryHead 又在总上限 300 处按码元切；完整 emoji 正跨在切点时先留下孤立高代理，SQLite 落库成为 U+FFFD。显式取代和自动巩固句还会把新正文开头按 24 码元硬切后追加到旧条，引用标题同样可能损坏。影响的是自动写出的派生摘要、引用句和相关回执，不改原条目的主正文与合并/取代策略，也不自动重写已经损坏的历史摘要。
+
+- 最小修法：复用 clip.js 的 cutHead、charCount，headOf 与取代句统一按 Unicode 码点截断；摘要总上限和首行让位改按码点计数，仍保留原上限、说明格式与 ASCII/BMP 输出。read.js 的巩固标记识别上限由 40 放宽到 48 个 UTF-16 单元，覆盖 24 个码点的极端表情抬头，旧标记继续可读。未增依赖、未迁移数据、未改日期或提醒逻辑。
+
+- 证据：新探针七项中六项在旧实现失败（小标题、普通摘要、超长首行、真实自动落库、真实显式取代、新长抬头读回），旧条仍完整且状态不变的阳性对照通过。修后连续两次 7/7，外部计时 1435／1577ms。相邻自动巩固 29/29、巩固可见范围 36/36、取代 48/48、码点截断 16/16 全部通过。定向 --only=probe-maintenance-unicode 通过，未跑全量。
+
+- 工程账：tools/baselines.json 新增该支 counts 7、ms 1435、budgetMs 30000，任务入口 STEPS 与写侧组登记；234 项合计 counts 10412、ms 1227650，根 verify 自身 2039，对外含根自证与文档公开数 10413。公开计数、EVAL 当前健康行、CHANGELOG、INTERNAL、FIX 与骨架同步；最终根验、本地提交见交付回执。还原取备份原件，不导入旧库；历史坏字符需另行重写。
 ## 发版后维护（2026-12-20，未发版）· P688 到期推断不把完成定语误作主句已完成
 
 - 起点 HEAD 42591a603a9660bda1e4a5b77c3bcee7da904051，版本仍 0.78.0。改前备份 D:\备份\20261220-121425-p688-expiry-attributive\originals-head.zip（25,306,767 B，git archive HEAD），SHA-256 0cd49f582e738c49d948f1f5be5f640c2a669a25f94ad0698119a62e5c4191f3；.analysis/p688-backup-path.txt 记路径、起点、校验值与还原办法。只改 lib/macro/expiry.js、tools/probe-expiry.mjs、tools/baselines.json、tools/check-all.mjs 与文档，未操作正式库、运行中的进程或 vendor。
