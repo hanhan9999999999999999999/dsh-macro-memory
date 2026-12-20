@@ -1,3 +1,15 @@
+## 发版后维护（2026-12-20，未发版）· P706 注入增益日志读取失败（内部台账）
+
+- 起点 HEAD f49fc58b8012f03b87b218f8978fe99f64427b2b，版本0.78.0，tracked clean仅原有未跟踪deliverables/。改前备份 D:\备份\20261220-143444-p706-leverage-log-read\originals-head.zip，25,384,508 B，SHA-256 ab486eddc1aff42838f13420b8f5ad3338eeff8d5d1a9f4caeeca2ab7ca25903，ZIP头504b0304。只还原本轮生产改动可执行 git restore --source=f49fc58b8012f03b87b218f8978fe99f64427b2b -- lib/macro/leverage.js，不用备份整包覆盖其它文件；未触碰正式库或进程。
+
+- 根因：lib/macro/leverage.js 的 readLeveragePanel 对两代日志的读取异常直接吞掉，随后 parts 为空就声称“还没有注入账”。P705 修的是开销面板的独立读取函数，增益面板是另一入口；只读得到当前一代时旧实现照旧算真实增益，却不提醒旧一代已漏读。暂只证明该面板的实测口径，不改日志、注入、库或 η 算法。
+
+- 最小修：逐代记录读失败的文件名和错误码；所有日志都读不出时回报读不出来并列错误，不编增益也不冒充没有注入；至少一代可读时只按可读部分统计，并在各类返回上保留“另有 N 份日志读不出来……不把省略读成没有”。正常无日志、两代都可读、隐藏范围过滤、缺基线、缺库与原本的估算公式不变。
+
+- 验收：正式 tools/probe-leverage.mjs 从35扩至40条（P706a–e），以临时工作区下同名目录占用日志路径触发 EISDIR。a当前日志读不出、b仅旧一代读不出应明确报错；c旧一代坏、当前可读应保留一轮180字读2次并警告；d两代都可读2轮300字读3次正对照；e部分可读但仅老格式仍提示缺基线且保留告警。旧实现 .analysis/p706-red.log exit1、wall1728ms、36过4败，仅a/b/c/e失败，d通过；修后 .analysis/p706-green1.log exit0、wall1713ms与p706-green2.log exit0、wall819ms均40/40。相邻 injectlog 94/94、spend 43/43、dream-panel ALL PASS；定向 .analysis/p706-targeted.log exit0、1/1、0.9s/30s、40条与基线一致。只局部与根验，未全量。
+
+- 工程账：tools/baselines.json 仅 tools/probe-leverage.mjs counts35→40、ms2032→819、budget30000不变；236支总 counts10482→10487、ms1237700→1236487，根verify自身2039已计入，公开总数=10487+根自证1=10488。五处公开计数同步，EVAL-CLAIMS新增当前P706健康行并把P705旧行标为历史，CHANGELOG/INTERNAL/FIX与check-all说明更新、骨架重生。根 .analysis/p706-verify.log exit0、wall12344ms、ALL PASS，MT068文档10488=实测10488（其它8448+根2039+1）。未push、未发版、未同步实装或重启。
+
 ## 发版后维护（2026-12-20，未发版）· P705 额度账日志读取失败（内部台账）
 
 - 起点 HEAD 5223f27d0c99a189e1dfa60663b38a0fee6d404e，版本0.78.0，tracked clean仅原有未跟踪deliverables/。改前备份 D:\备份\20261220-142854-p705-spend-unreadable-log\originals-head.zip，25,381,386 B，SHA-256 595d2aca1e2cf4bb59e52c7942a5d17612449f3b98b36d26f28e3dda526e8c5b，ZIP头504b0304。只还原本轮生产改动可执行 git restore --source=5223f27d0c99a189e1dfa60663b38a0fee6d404e -- lib/macro/spend.js，不用备份整包覆盖其它文件；未触碰正式库或进程。

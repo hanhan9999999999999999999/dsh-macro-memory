@@ -249,6 +249,40 @@ const wsMain = makeWs('main', lines)
   ok('P646f 只有隐藏的老格式或缺基线记录时，不借旧格式诊断泄露其存在、轮数或读数', /可见范围/.test(bodyF) && !/三段式|rc0 = -1|2 轮|1 轮|77|99|p646hid/.test(bodyF), bodyF)
 }
 
+// ── P706：读失败与没日志分离，部分可读保留真账并示警 ──────────────────────
+{
+  const p706Counts = new Map([['p706vis1', 3]])
+  const wsBad = join(tmpRoot, 'p706-bad')
+  mkdirSync(join(wsBad, dir, 'dream-debug.log'), { recursive: true })
+  const bodyA = LV.readLeveragePanel({ workspace: wsBad, dir, config: {}, counts: p706Counts }).body
+  ok('P706a 当前日志读不出来：明说读不出来，不报还没有注入账或算不出换回了什么',
+    bodyA.includes('读不出来') && bodyA.includes('dream-debug.log：') && bodyA.includes('不编「换回了什么」') && !bodyA.includes('还没有注入账') && !bodyA.includes('算不出「换回了什么」'), bodyA)
+
+  const wsOldBad = join(tmpRoot, 'p706-old-bad')
+  mkdirSync(join(wsOldBad, dir, 'dream-debug.log.old'), { recursive: true })
+  const bodyB = LV.readLeveragePanel({ workspace: wsOldBad, dir, config: {}, counts: p706Counts }).body
+  ok('P706b 仅旧一代读不出来：明确点名 .old，不当成没有日志',
+    bodyB.includes('读不出来') && bodyB.includes('dream-debug.log.old：') && !bodyB.includes('还没有注入账'), bodyB)
+
+  const wsPartial = makeWs('p706-partial', [hitLine(0, 'p706vis1:180:full:1:fact')])
+  mkdirSync(join(wsPartial, dir, 'dream-debug.log.old'), { recursive: true })
+  const bodyC = LV.readLeveragePanel({ workspace: wsPartial, dir, config: {}, counts: p706Counts }).body
+  ok('P706c 旧代读不出来、当前可读：保留真实 1 轮/180 字/2 次读，并提醒另有 1 份读不出来',
+    bodyC.includes('最近 1 轮里 1 条次共 180 字，之后真被读到 2 次') && bodyC.includes('另有 1 份日志读不出来') && bodyC.includes('dream-debug.log.old：') && bodyC.includes('不把省略读成没有'), bodyC)
+
+  const wsBoth = makeWs('p706-both', [hitLine(1, 'p706vis1:180:full:1:fact')])
+  writeFileSync(join(wsBoth, dir, 'dream-debug.log.old'), hitLine(0, 'p706vis1:120:full:0:fact') + '\n', 'utf8')
+  const bodyD = LV.readLeveragePanel({ workspace: wsBoth, dir, config: {}, counts: p706Counts }).body
+  ok('P706d 正对照：两代都可读仍合并算成 2 轮/2 条次/300 字/3 次读，无读取告警',
+    bodyD.includes('最近 2 轮里 2 条次共 300 字，之后真被读到 3 次') && !bodyD.includes('读不出来'), bodyD)
+
+  const wsOldOnlyGood = makeWs('p706-legacy-partial', [hitLine(0, 'p706vis1:100:full')])
+  mkdirSync(join(wsOldOnlyGood, dir, 'dream-debug.log.old'), { recursive: true })
+  const bodyE = LV.readLeveragePanel({ workspace: wsOldOnlyGood, dir, config: {}, counts: p706Counts }).body
+  ok('P706e 部分可读但只有老格式：仍说明缺基线，同时保留读失败提醒',
+    bodyE.includes('三段式') && bodyE.includes('另有 1 份日志读不出来') && bodyE.includes('dream-debug.log.old：'), bodyE)
+}
+
 console.log('')
 console.log(`ALL PASS：${pass}/${pass + fail}`)
 if (fail > 0) {
