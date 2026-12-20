@@ -1,3 +1,17 @@
+## 发版后维护（2026-12-20，未发版）· P682 收紧英语到期推断的动作语境
+
+- 起点 HEAD c9ec261897ddf291b693cb2bf7a10c06195c5aee，版本仍 0.78.0。改前备份 D:\备份\20261220-112829-p682-expiry-noun-actions\originals-head.zip（25,282,566 B，git archive HEAD），SHA-256 74d4752eac54c629f8040283303775c74ee58fc2ea02a0db671eb36c7b629e07；.analysis/p682-backup-path.txt 记路径。只改 lib/macro/expiry.js、tools/probe-expiry.mjs、tools/baselines.json、tools/check-all.mjs 与文档，未操作正式库、运行中的进程或 vendor。
+
+- 缺陷：P681 为了让英语相对承诺过闸门，把 release、review、meeting、check、presentation 等裸形与屈折形式无条件视作动作。它们在英语里也常用作事件名词，于是「The meeting today was useful.」「The release today went smoothly.」「The final review today was positive.」乃至「Did you review the report today?」全被 inferExpiry 认成当天要做的事；memory_remember 会写 inferred 到期旁表，之后触发提醒并在检索里压后。这不是正文丢失，而是把已完成的事件回顾误读为未来承诺。
+
+- 最小修法：中文 ACTION_CUE 保持原词表；英语拆到 EN_ACTION_CUE，仅在需要/计划/想做 to、have/has to、going/gonna to、情态动词后接动作原形、be 助动词后接进行时、please/kindly 后接原形、或句首带宾语引导词（含 to/with/for/by/on）的祈使句里认作要做的事。普通现在时与裸名词不再单独作动作证据；parseExpiryHint、日期算法、显式提示优先、旁表 DDL 与压后策略不变。
+
+- 验证：probe-expiry 在 P681 后新增 P682a–d 四项，共 145 条。旧源码正式红 .analysis/p682-red.log exit1：P682a 列出的十三种事件复盘、过去问句全部得到 2026-12-20；P682c 固定时钟写后旁表实际落盘 inferred；P682d 真实 memory_remember 也生成到期旁表。P682b 七种明确承诺当时已通过，作为不能收窄过头的正对照。修后 .analysis/p682-green1.log、p682-green2.log、p682-time1.log、p682-time2.log 均 145 PASS / exit0；直接计时 3846ms，取入基线，budgetMs 30000 不变。
+
+- 相邻：.analysis/p682-expiry-only.log exit0，7 passed；p682-ambient.log exit0，94/94 PASS；p682-precomputed.log exit0，78 passed / 0 failed。仅局部、相邻与根验，未全量。自建红测临时目录已对照日志清理并确认不存在。
+
+- 还原：解压 originals-head.zip 到隔离目录，只取 lib/macro/expiry.js、tools/probe-expiry.mjs 覆盖还原位置，再恢复旧基线并重生文档；或按该维护提交的父提交恢复相应文件。表内其它修复与历史记录保留。本轮未提交前不写最终提交号，最终见回执。
+
 ## 发版后维护（2026-12-20，未发版）· P681 英文相对期限也进入正文到期推断
 
 - 起点 HEAD 1ea0ba7a，版本仍 0.78.0。改前备份 D:\备份\20261220-112037-p681-english-expiry\originals-head.zip（25,277,507 B，git archive HEAD），SHA-256 a7f96afb0d4f4e15acebc8c9bec4a58805b3dadaf310c292155d4d7fe28b13c9；.analysis/p681-backup-path.txt 记路径、HEAD 与还原命令。只改 lib/macro/expiry.js、tools/probe-expiry.mjs、tools/baselines.json、tools/check-all.mjs 与文档，未操作正式库、运行中的进程或 vendor。

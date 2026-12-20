@@ -1,3 +1,17 @@
+## 发版后维护（2026-12-20，未发版）· P682 英语事件名词误记到期（内部台账）
+
+- 边界与备份：HEAD c9ec261897ddf291b693cb2bf7a10c06195c5aee，version 0.78.0；备份 D:\备份\20261220-112829-p682-expiry-noun-actions\originals-head.zip，25,282,566 B，SHA-256 74d4752eac54c629f8040283303775c74ee58fc2ea02a0db671eb36c7b629e07，.analysis/p682-backup-path.txt。只改 lib/macro/expiry.js、tools/probe-expiry.mjs、tools/baselines.json、tools/check-all.mjs 与文档。未写正式库、未重启/结束进程、未发版或同步实装。
+
+- 根因与影响：上一条 P681 为补英文到期承诺，把 ACTION_CUE 扩成不带句法的裸词表，submit(?:s|ting)? 等允许原形和进行时，release/review/check/presentation/meeting 等同时是英语事件名词。inferExpiry 第二道闸门只问 RELATIVE_CUE 与 ACTION_CUE 是否同在分句，因此"The meeting today was useful."等被当承诺。真实 memory_remember 不带 expires_hint 时 expiryAfterWrite 写 memory_expiry（source inferred），之后 haveValidExpiry 会提醒、检索把该条压后；正文事实仍保存，不删除也不改 status。根因在刚提交的语义规则过宽，需修语义识别而不是屏蔽 today 或停用旁表。
+
+- 修复：保留所有中文动作提示。英文识别改为 EN_ACTION_BASE 与 EN_ACTION_ING 两套形态加语境：需要/计划/想做 to、have/has to、going/gonna (to)、情态动词 will/would/shall/should/must/can/could/may/might 接原形；am/is/are/been/be/being 接进行时；please/kindly 接原形；句首祈使必须有宾语引导词或 to/with/for/by/on 等。没有继续单认普通现在时裸词，避免 Did you review / We had a review 的过去问句与名词误报。未动解析器、中文规则、显式提示、日期推进、旁表 DDL 与提醒压后。
+
+- 红证与绿：探针先加 P682a–d 再跑旧实现，正式 .analysis/p682-red.log exit1，3 FAILURE(S)：a 的十三句全部得到 2026-12-20（包括名词主语、句首 Release notes/Review comments、Please find the review、Did you review、Have we finished the review）；c 固定时钟写后旁表出现 at=1797782399999、source=inferred、hint 空；d 真实 memory_remember 记下到期。b 七种未来承诺当时通过，是保留能力的正对照。修后 green1/green2/time1/time2 均 exit0 ALL PASS 145/145；外部直接计时 3846ms 入基线，budgetMs 30000 不变。自建失败临时目录 E:\Temp\macro-expiry-home-sLMzr7 已按日志只删该目录并确认不存在；通过轮自己清理。
+
+- 相邻与根验：p682-expiry-only.log exit0 ALL PASS 7 passed；p682-ambient.log exit0 结果94/94 PASS；p682-precomputed.log exit0 78 passed, 0 failed。根 node verify.mjs 与定向见交付回执；只做这些，未全量。vendor 未改，无需重生 vendor 清单。
+
+- 工程账：tools/baselines.json 写前实读 233 支，probe-expiry 141 counts /3611ms，总 counts10369/ms1229515；写后该支145/3846，总 counts10373/ms1229750，根 verify 自身2039/10372，对外含根自证 10374。五份公开计数、EVAL 当前健康行与 P681 历史、CHANGELOG/INTERNAL/FIX、check-all 描述和 skeleton 同步。还原取备份原件与旧基线；提交后不以新 HEAD 当原始还原源。
+
 ## 发版后维护（2026-12-20，未发版）· P681 英文相对期限推断（内部台账）
 
 - 边界与备份：HEAD 1ea0ba7a6f1a270dc498de9bc1a3a267adca4aec，version 0.78.0；备份 D:\备份\20261220-112037-p681-english-expiry\originals-head.zip，25,277,507 B，SHA-256 a7f96afb0d4f4e15acebc8c9bec4a58805b3dadaf310c292155d4d7fe28b13c9，.analysis/p681-backup-path.txt。只改 lib/macro/expiry.js、tools/probe-expiry.mjs、tools/baselines.json、tools/check-all.mjs 与文档。未写正式库、未重启/结束进程、未发版或同步实装。

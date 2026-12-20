@@ -982,6 +982,67 @@ check('F3 过期条仍在榜上', demoted.rows.length === 2 && demoted.rows[1]?.
       new Date(p681Got.expiry.at).getDay() === 1 && p681Reply.includes('记下到期时间'),
     `reply=${p681Reply.slice(-320)} | expiry=${JSON.stringify(p681Got.expiry)}`,
   )
+
+  // P682：英语事件名词和过去复盘不是未来承诺；放宽英文覆盖不能把已完成的事重新记成到期。
+  const p682Events = [
+    'The meeting today was useful.',
+    'The release today went smoothly.',
+    'The review today went well.',
+    'The check today passed.',
+    'The interview today was encouraging.',
+    'The presentation today was clear.',
+    'The final review today was positive.',
+    'Release notes today are outdated.',
+    'Review comments today are helpful.',
+    'We had a planning meeting today.',
+    'Please find the review today.',
+    'Did you review the report today?',
+    'Have we finished the review today?',
+  ]
+  const p682EventsGot = p682Events.map((text) => expiry.inferExpiry(text, p681Base))
+  check(
+    'P682a 英语开会、发布、评审等事件复盘和过去问句，不因出现 today 或动词同形名词而推断到期',
+    p682EventsGot.every((at) => at === null),
+    p682Events.map((text, i) => `${text} => ${fmt(p682EventsGot[i] ?? 0)}`).join(' | '),
+  )
+  const p682Commitments = [
+    ['We will submit the proposal tomorrow.', p681NextMonday],
+    ['We should send the invoice next Tuesday.', p681NextTuesday],
+    ['The team is deploying the update tomorrow.', p681NextMonday],
+    ['Please review the pull request next Wednesday.', p681NextWednesday],
+    ['We plan to launch the new build next Friday.', p681NextFriday],
+    ['We have to deliver the demo in 3 days.', p681InThreeDays],
+    ['I want to finish the report tonight.', dayEnd(2026, 12, 20)],
+  ]
+  const p682CommitmentsGot = p682Commitments.map(([text]) => expiry.inferExpiry(text, p681Base))
+  check(
+    'P682b 明确的意愿、义务、情态动词、进行时与带宾语的 Please 请求仍能推断相对到期日',
+    p682CommitmentsGot.every((at, i) => at === p682Commitments[i][1]),
+    p682Commitments.map(([text], i) => `${text} => ${fmt(p682CommitmentsGot[i] ?? 0)}`).join(' | '),
+  )
+  const p682Id = 'p682-event-review-quiet'
+  const p682Review = 'The final review of the release today went smoothly; the meeting was useful.'
+  const p682Note = expiry.expiryAfterWrite({
+    workspace: ws, dir, id: p682Id, content: p682Review, explicit: '', at: p681Base,
+  })
+  const p682Saved = expiry.readExpiry({ workspace: ws, dir, id: p682Id })
+  check(
+    'P682c 写后旁表不为纯事件复盘登记正文推断的到期时间',
+    p682Saved.expiry === null && p682Note === '',
+    `reply=${p682Note} | expiry=${JSON.stringify(p682Saved.expiry)}`,
+  )
+  const p682Reply = String(await run('memory_remember', {
+    content: p682Review, project: '过期探针-p682',
+    keywords: ['P682', 'expiry', 'english', 'event', 'review', 'meeting', '到期推断', '误判'],
+    importance: 2,
+  }))
+  const p682Row = db.p('SELECT id FROM fact WHERE content = ?').get(p682Review)
+  const p682Got = expiry.readExpiry({ workspace: ws, dir, id: p682Row?.id ?? '' })
+  check(
+    'P682d 真实 memory_remember 保存事件复盘时，不创建到期旁表也不回执记下到期时间',
+    Boolean(p682Row?.id) && p682Got.expiry === null && !p682Reply.includes('记下到期时间'),
+    `reply=${p682Reply.slice(-240)} | expiry=${JSON.stringify(p682Got.expiry)}`,
+  )
 }
 
 console.log('---')
