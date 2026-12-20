@@ -379,6 +379,60 @@ ok('K21 拿不到工作区 → 独立文案，不装成「没花过」', S.readS
   )
 }
 
+// [local-patch 2026-12-20 P705] 日志存在但读不出来，不能冒充「没有日志」或静默漏算。
+{
+  const entry = (len) => `[2026-12-20T14:00:00.000Z] hit-chain sid=aaaa1111 textLen=${len} hit=yes floor=0 gated=0 picks=deadbeef:${len}:full spent=${len}`
+  const logWs = (label) => {
+    const w = mkdtempSync(join(tmpRoot, `log-${label}-`))
+    const d = Meow.getDb(w, '.dsh-meow')
+    d.insert({ level: 'fact', content: `P705 日志读取测试 ${label}`, project: 'p705' })
+    d.db.exec('UPDATE fact SET hit_count = 1')
+    return w
+  }
+  const measuredLine = (body) => body.split('\n').find((x) => x.includes('日志实测')) ?? ''
+
+  const allBad = logWs('all-bad')
+  mkdirSync(join(allBad, '.dsh-meow', 'dream-debug.log'), { recursive: true })
+  const allBadBody = S.readSpendPanel({ workspace: allBad, config: {} }).body
+  const allBadLine = measuredLine(allBadBody)
+  ok(
+    'P705a 当前注入日志存在但读不出来：明确报读不出来，不说还没有日志或还没有成功轮次',
+    allBadLine.includes('读不出来') && allBadLine.includes('dream-debug.log') && !allBadLine.includes('还没有注入日志') && !allBadBody.includes('还没有一轮注入成功'),
+    allBadLine,
+  )
+
+  const oldBad = logWs('old-bad')
+  mkdirSync(join(oldBad, '.dsh-meow', 'dream-debug.log.old'), { recursive: true })
+  const oldBadBody = S.readSpendPanel({ workspace: oldBad, config: {} }).body
+  const oldBadLine = measuredLine(oldBadBody)
+  ok(
+    'P705b 只有旧注入日志且读不出来：同样报读不出来并指出是 .old，不说这个工作区没有日志',
+    oldBadLine.includes('读不出来') && oldBadLine.includes('dream-debug.log.old') && !oldBadLine.includes('还没有注入日志') && !oldBadBody.includes('还没有一轮注入成功'),
+    oldBadLine,
+  )
+
+  const partial = logWs('partial')
+  mkdirSync(join(partial, '.dsh-meow', 'dream-debug.log.old'), { recursive: true })
+  writeFileSync(join(partial, '.dsh-meow', 'dream-debug.log'), `${entry(120)}\n`, 'utf8')
+  const partialBody = S.readSpendPanel({ workspace: partial, config: {} }).body
+  const partialLine = measuredLine(partialBody)
+  ok(
+    'P705c 旧日志读不出来、当前日志可读：照计已知 1 轮 120 字，同时注明另有 1 份读不出来，省略不等于没有',
+    partialBody.includes('1 轮命中注入共 120 字') && partialBody.includes('另有 1 份日志读不出来（dream-debug.log.old') && partialBody.includes('这里只念读得到的部分，不把省略读成没有'),
+    partialLine,
+  )
+
+  const bothOk = logWs('both-ok')
+  writeFileSync(join(bothOk, '.dsh-meow', 'dream-debug.log.old'), `${entry(80)}\n`, 'utf8')
+  writeFileSync(join(bothOk, '.dsh-meow', 'dream-debug.log'), `${entry(120)}\n`, 'utf8')
+  const bothOkBody = S.readSpendPanel({ workspace: bothOk, config: {} }).body
+  ok(
+    'P705d 正对照：两代日志都可读时照旧合并统计 2 轮 200 字，不出现读不出来提示',
+    bothOkBody.includes('2 轮命中注入共 200 字') && !measuredLine(bothOkBody).includes('读不出来') && !bothOkBody.includes('另有 1 份日志读不出来'),
+    measuredLine(bothOkBody),
+  )
+}
+
 Meow.closeAllDbs?.()
 if (fail > 0) {
   console.log('\n失败清单：\n  - ' + bad.join('\n  - '))

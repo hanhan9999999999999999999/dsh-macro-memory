@@ -1,3 +1,15 @@
+## 发版后维护（2026-12-20，未发版）· P705 额度账日志读取失败（内部台账）
+
+- 起点 HEAD 5223f27d0c99a189e1dfa60663b38a0fee6d404e，版本0.78.0，tracked clean仅原有未跟踪deliverables/。改前备份 D:\备份\20261220-142854-p705-spend-unreadable-log\originals-head.zip，25,381,386 B，SHA-256 595d2aca1e2cf4bb59e52c7942a5d17612449f3b98b36d26f28e3dda526e8c5b，ZIP头504b0304。只还原本轮生产改动可执行 git restore --source=5223f27d0c99a189e1dfa60663b38a0fee6d404e -- lib/macro/spend.js，不用备份整包覆盖其它文件；未触碰正式库或进程。
+
+- 根因：lib/macro/spend.js 的 measuredInject 在遍历当前和旧两代注入日志时，把 readFileSync 的任何异常都吞掉。真实临时库加目录占名夹具中，当前日志不可读或仅存旧日志不可读时，面板错误声称“这个工作区还没有注入日志”；旧日志不可读而当前日志可读时只显示一轮120字，不告诉用户旧账漏读。影响的是额度面板的实测与提示，未改日志本身、估算值、持久数据或管理员账单。
+
+- 最小修：两代日志分别记录读取错误（文件名与错误码），只对成功读取的日志计入字节与事件；没有日志仍返回空，有错误而全不可读时单独报读不出来，不报无日志或无成功轮次；部分可读时照旧统计可读部分并追加“另有 N 份日志读不出来……不把省略读成没有”。正常两代合并、隐藏范围的按条可见过滤、估算排行与其它输出均保留。
+
+- 验收：正式 tools/probe-spend.mjs 从39扩至43条（P705a–d），真实临时Meow库并创建目录占名，a当前日志不可读、b仅旧日志不可读、c旧日志失败当前日志一轮120字、d两代都可读共两轮200字正对照。旧实现 .analysis/p705-red.log exit1、wall4387ms、40过3败，仅a–c失败；修后 .analysis/p705-green1.log exit0、wall9179ms与p705-green2.log exit0、wall3569ms均43/43。相邻picks 25/25、inject-hidden 15/15；定向 .analysis/p705-targeted.log exit0、1/1、4.2s/30s、43条与基线一致。只局部与根验，未全量。
+
+- 工程账：tools/baselines.json 仅 tools/probe-spend.mjs counts39→43、ms2514→3569、budget30000不变；236支总 counts10478→10482、ms1236645→1237700，根verify自身2039已计入，公开总数=10482+根自证1=10483。五处公开文档同步，EVAL-CLAIMS新增当前P705健康行并把旧条标为历史，CHANGELOG/INTERNAL/FIX与check-all说明更新、骨架重生。根 node verify.mjs → .analysis/p705-verify.log 首轮exit0、wall12003ms，定稿后复跑仍exit0、wall12499ms，均ALL PASS，MT068文档10483=实测10483（其它8443+本支2039+1）。仅局部与根验，未全量；未push、未发版、未同步实装或重启。
+
 ## 发版后维护（2026-12-20，未发版）· P704 梦账本地日末（内部台账）
 
 - 起点 HEAD 6377c24a782ae6d4b648b84b32450ad152458dc4，版本0.78.0，tracked clean仅原有未跟踪deliverables/。改前备份 D:\备份\20261220-142151-p704-dream-local-day\originals-head.zip，25,378,447 B，SHA-256 bda685eb2a4083ce66f3f5a68dba6b4c297984db457d92cf894938175a8623df。只还原本轮改动文件用 git restore --source=HEAD -- <文件>，不用备份整包覆盖其它文件；未触碰正式库或进程。
