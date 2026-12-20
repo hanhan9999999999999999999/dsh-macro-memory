@@ -844,6 +844,61 @@ check('F3 过期条仍在榜上', demoted.rows.length === 2 && demoted.rows[1]?.
   )
 }
 
+// ── P678：年底/年末必须走到年度分支，不能被月底的可选前缀提前吃掉 ──────────
+{
+  const p678Base = new Date(2026, 2, 15, 12, 0, 0).getTime()
+  const p678YearEnd = dayEnd(2026, 12, 31)
+  const p678NextYearEnd = dayEnd(2027, 12, 31)
+  const p678SameYear = ['年底', '年末', '今年底', '本年底', '年底前', '今年年底']
+  const p678SameGot = p678SameYear.map((hint) => expiry.parseExpiryHint(hint, p678Base))
+  check(
+    'P678a 三月写年底、年末、今年底、本年底等，都是当年 12 月 31 日',
+    p678SameGot.every((at) => at === p678YearEnd),
+    p678SameYear.map((hint, i) => `${hint}=${fmt(p678SameGot[i] ?? 0)}`).join(' / '),
+  )
+  const p678NextYear = ['下年底', '下个年底']
+  const p678NextGot = p678NextYear.map((hint) => expiry.parseExpiryHint(hint, p678Base))
+  check(
+    'P678b 下年底、下个年底是下一年的 12 月 31 日',
+    p678NextGot.every((at) => at === p678NextYearEnd),
+    p678NextYear.map((hint, i) => `${hint}=${fmt(p678NextGot[i] ?? 0)}`).join(' / '),
+  )
+  const p678InferA = expiry.inferExpiry('今年底前完成验收', p678Base)
+  const p678InferB = expiry.inferExpiry('年底要交付这个项目', p678Base)
+  check(
+    'P678c 正文里带真截止动作的今年底/年底，推断也落在当年年底',
+    p678InferA === p678YearEnd && p678InferB === p678YearEnd,
+    `完成验收=${fmt(p678InferA ?? 0)} / 交付=${fmt(p678InferB ?? 0)}`,
+  )
+  const p678MonthHints = ['月底', '月末', '本月底', '本月末', '这个月底', '这个月末']
+  const p678MonthGot = p678MonthHints.map((hint) => expiry.parseExpiryHint(hint, p678Base))
+  const p678NextMonthA = expiry.parseExpiryHint('下个月底', p678Base)
+  const p678NextMonthB = expiry.parseExpiryHint('下月底', p678Base)
+  check(
+    'P678d 正对照：月底/月末及本月/下月说法仍各落对应月份最后一天',
+    p678MonthGot.every((at) => at === dayEnd(2026, 3, 31)) &&
+      p678NextMonthA === dayEnd(2026, 4, 30) && p678NextMonthB === dayEnd(2026, 4, 30),
+    `${p678MonthHints.map((hint, i) => `${hint}=${fmt(p678MonthGot[i] ?? 0)}`).join(' / ')} / 下个月底=${fmt(p678NextMonthA ?? 0)} / 下月底=${fmt(p678NextMonthB ?? 0)}`,
+  )
+  const p678Plain = expiry.parseExpiryHint('到底要不要买', p678Base)
+  const p678English = expiry.parseExpiryHint('end of year', p678Base)
+  check(
+    'P678e 普通的「到底」不算月底；英文 end of year 正对照仍是年底',
+    p678Plain === null && p678English === p678YearEnd,
+    `到底要不要买=${String(p678Plain)} / end of year=${fmt(p678English ?? 0)}`,
+  )
+  const p678Id = 'p678-year-end-sidecar'
+  const p678Note = expiry.expiryAfterWrite({
+    workspace: ws, dir, id: p678Id, content: 'P678 年底交付的正文', explicit: '年底', at: p678Base,
+  })
+  const p678Saved = expiry.readExpiry({ workspace: ws, dir, id: p678Id })
+  check(
+    'P678f 写入旁表与回执都记当年 12 月 31 日，不提前到三月底',
+    p678Saved.expiry?.at === p678YearEnd && p678Note.includes('2026-12-31') && !p678Note.includes('2026-03-31'),
+    `reply=${p678Note} | at=${fmt(p678Saved.expiry?.at ?? 0)}`,
+  )
+}
+
 console.log('---')
 console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURE(S)`)
 console.log(`临时 DSH_HOME：${home}`)

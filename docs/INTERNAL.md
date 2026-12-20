@@ -1,3 +1,13 @@
+## 发版后维护（2026-12-20，未发版）· P678 年终日期与月底分支（内部台账）
+
+- 起点与边界：clean HEAD 8e5f932c0a99c10c7f61618d0c00d962ea0d51af，version 0.78.0；改前整树备份 D:\备份\20261220-105541-p678-year-end-expiry\originals-head.zip，25,264,622 B，ZIP magic 504B0304，SHA-256 e6fe48fde4025699eeed5b899a992342a9835ea7bac9653424b23b9772552b95。仅动 lib/macro/expiry.js、tools/probe-expiry.mjs、tools/check-all.mjs、tools/baselines.json 与文档。
+- 根因证据：lib/macro/expiry.js 原第197行 /(?:本月|这个月)?(?:底|末)/ 的可选前缀使裸「底／末」在任何位置都能匹配，且它排在年底、年末与下一年分支之前。三月十五日固定时钟隔离复现：parseExpiryHint 对年底、年末、今年底、本年底、年底前、下年底、下个年底均返回 2026-03-31 23:59:59.999；inferExpiry 对「今年底前完成验收」「年底要交付这个项目」也返回该错误日期。expiryAfterWrite 实际写入旁表并回执 2026-03-31；普通显式提示「到底要不要买」被当成日期。对照组月底、月末、本月底、本月末、这个月底、这个月末、下个月底、下月底及英文 end of year 原本正确。
+- 测试设计教训：既有 A14 在 2026-12-05 测年底，旧实现正确纯属当月月底与当年年底同为 12 月 31 日；P678 改用三月中旬，才能把两个语义分开。仅改预期不加新功能。
+- 最小实现：当月月底正则收紧为 /(?:本|这)?个?月(?:底|末)/i，必须出现「月」这个月份词。裸月底、月末、本月底、本月末、这个月底、这个月末仍在当月分支；下个月底、下月底仍由前一条下月分支处理；年底、年末、今年底、本年底等不再命中当月月底，按原年度分支返回当年 12 月 31 日；下年底、下个年底按原下一年分支返回 2027-12-31；普通「到底」返回 null。未改其它相对日期优先级、ISO 日期校验、时区/CST 规则、旁表、提醒或排序，也未追溯改写历史旁表。
+- 正式红绿：tools/probe-expiry.mjs 从 128 项扩至 134 项，新增 P678a–f。P678a 固定三月十五日覆盖六种当年年底说法应同为 dayEnd(2026,12,31)；b 覆盖下年底与下个年底应 dayEnd(2027,12,31)；c 正文推断完成验收与交付应当年年底；d 正对照八种月终说法及下月月底应为 3/31 或 4/30；e 普通「到底要不要买」应 null、英文 end of year 应当年年底；f expiryAfterWrite 显式年底回落旁表 at=dayEnd(2026,12,31) 且回执日期正确。旧实现 .analysis/p678-red.log exit1，P678a/b/c/e/f 五项失败，P678d 及原有128项通过。收紧一处后 .analysis/p678-green1.log wall4504ms、p678-green2.log wall3670ms，均 ALL PASS 134/134 exit0；基线耗时取末次3670ms。
+- 相邻独立探针 exit0：.analysis/p678-probe-expiry-only.log（ALL PASS — 7 passed）、p678-probe-precomputed.log（78 passed, 0 failed）、p678-probe-date-anchor.log（20/20）、p678-probe-ambient-view.log（ALL PASS）。未跑全量。
+- 工程账：tools/check-all.mjs 的 probe-expiry 描述补 P678；tools/baselines.json 只改该支 counts 128→134、ms 4896→3670，budgetMs 30000 不动。233 支合计 counts 10352、ms 1228886；根 verify.mjs 自身 counts2039，含根自证与文档公开数 10353。vendor 未改，清单不需重生。规则收紧只影响之后解析与重新写入；既有旁表错误值需按日期重写或清除，不能靠升级自动修复。还原：git restore --source=HEAD -- lib/macro/expiry.js tools/probe-expiry.mjs tools/check-all.mjs tools/baselines.json docs/...（或从备份取原文件），再重生骨架；文档回退时保留其它轮记录。未 push、未发版、未同步实装、未重启 DSH、未写正式库。
+
 ## 发版后维护（2026-12-20，未发版）· P677 宏层派生文本的 Unicode 截断（内部台账）
 
 - 起点与边界：tracked clean HEAD 617b980253068e105feba33d9b941cfa0bd86913，version 0.78.0。改前备份 D:\备份\20261220-104905-p677-macro-sidecar-unicode\originals-head.zip，25,259,953 B，ZIP magic 504b0304，SHA-256 112e8267430aeedf4e97eab1c4382c23e72a4ddc2913db5c671c5f0d0baba3f5，.analysis/p677-backup-path.txt 记路径与还原。只动 lib/macro/slots.js、anchors.js、neighbor.js 及对应三支正式探针，未改 vendor、主记忆表或运行进程。
