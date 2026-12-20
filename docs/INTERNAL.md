@@ -1,3 +1,15 @@
+## 发版后维护（2026-12-20，未发版）· P708 现状快照按码点判断超限（内部台账）
+
+- 起点 HEAD bf9f4c18bd828a02e0670f4c01ac666ecb8264a9，版本0.78.0，tracked clean仅原有未跟踪deliverables/。改前备份 D:\备份\20261220-144628-p708-ambient-codepoints\originals-head.zip，25,389,895 B，SHA-256 f5a13fa80f8756fcf01608794b107c8ae52b5faac1fca20efab967beed53b04a，ZIP头504b0304。只按需还原本轮文件可执行 git restore --source=bf9f4c18bd828a02e0670f4c01ac666ecb8264a9 -- lib/macro/ambient.js tools/probe-ambient.mjs tools/baselines.json tools/check-all.mjs；未动正式库或进程。
+
+- 根因：lib/macro/ambient.js 的 clip 先以 t.length <= max 早退，却随后用 Array.from 按码点截断并加省略号；buildAmbient 末尾又以 text.length > maxChars 决定是否裁剪，而 cutByCodePoint 按码点执行。码元数对 emoji 等高代理字符约为码点的两倍，导致未超限的内容被误加省略号，整段完整快照也会被提前截断并带尾标。只影响动态注入的拼装，静态 section、记忆库与已持久化正文未受损。
+
+- 最小修：clip 先转码点数组，再用 chars.length <= max 决定原样返回；buildAmbient 用 charCount(text) > maxChars 判断预算，并用 charCount 计算尾标余量。真实超限时的码点裁剪、标点清理、上限配置和尾标保持原规则，无新依赖、缓存或持久化格式改动。
+
+- 验收：正式 tools/probe-ambient.mjs 从94扩至99项（P708a–e）：a 30 个 😀 的规矩应原样；b 25 个汉字加 20 个 😀 共45码点应截成40码点加尾号；c 22 个 🧭 的待办标题（22码点）应原样带“（今天）”；d 完整快照77码点、107码元，额度80应原样且无尾标；e 同快照额度60应真截断至60码点内并带尾标。旧实现 .analysis/p708-red.log exit1、wall12435ms、96过3败，仅a/c/d失败，正对照b/e通过；修后 .analysis/p708-green1.log exit0、wall12392ms与p708-green2.log exit0、wall11604ms均99/99。相邻独立运行全部exit0：probe-ambient-view（1808ms）、probe-ctx-hidden（843ms）、probe-context（348ms，64/64）、probe-clip（163ms，21/21）。
+
+- 基线：tools/baselines.json 中 probe-ambient counts 94→99、ms 11635→11604、budgetMs 45000不变；236支合计 counts 10490→10495、ms 1234844→1234813，根验证自身2039在表内，对外公开=总+1=10496。定向 .analysis/p708-targeted.log exit0、1/1、11.8s/45s、99条与基线一致。根验 .analysis/p708-verify.log exit0、wall11380ms、ALL PASS，MT068文档10496=实测10496（其它8456+根验证自身2039+根自证1）。仅局部与根验，未全量；未push、未发版、未重启或同步运行实例。
+
 ## 发版后维护（2026-12-20，未发版）· P707 注入预算水位日志读失败（内部台账）
 
 - 起点 HEAD 7987ecb1292aa4e5f96b2e20bbee43233979ab22，版本0.78.0，tracked clean仅原有未跟踪deliverables/。改前备份 D:\备份\20261220-143954-p707-budget-log-read\originals-head.zip，25,387,199 B，SHA-256 77669ed6c36a066e4b4ae7f5092fb258f2e00658659014ed6985395e4dd88f25，ZIP头504b0304。只还原本轮生产改动可执行 git restore --source=7987ecb1292aa4e5f96b2e20bbee43233979ab22 -- lib/macro/injectbudget.js，不用备份整包覆盖其它文件；未触碰正式库或进程。

@@ -23,7 +23,7 @@
 | `lib` | 2 | 313.4 KB |
 | `lib/core` | 18 | 212.4 KB |
 | `lib/dense` | 1 | 5.6 KB |
-| `lib/macro` | 67 | 1435.0 KB |
+| `lib/macro` | 67 | 1435.1 KB |
 | `lib/mcp` | 2 | 13.7 KB |
 | `lib/rerank` | 4 | 50.4 KB |
 | `lib/ui` | 2 | 32.3 KB |
@@ -56,7 +56,7 @@
 | `lib/core/trust.js` | 10.0 | `CREATION_IGNORE:35` `CREATION_PREFIX:52` `isCreationArtifact:55` `normalizeWorkspacePath:66` `markersDirOf:94` `markerPathOf:98` `readTrustMarker:104` `isTrusted:114` `trustWorkspace:120` `untrustWorkspace:142` `listTrusted:152` `ensureTrust:195` |
 | `lib/dense/provision.js` | 5.6 | `DENSE_REPO:24` `DENSE_FILES:31` `denseModelReady:40` `pickDenseDir:58` `provisionDense:95` |
 | `lib/index.js` | 53.1 | `name:47` `version:48` `inject:49` `parseCjkWeight:52` `MACRO_DEFAULTS:61` `isVolatileRef:317` `readConfigRoot:325` `Config:348` `resolveConfig:440` `surfaceConfig:467` `apply:484` |
-| `lib/macro/ambient.js` | 21.7 | `AMBIENT_NAME:31` `AMBIENT_ORDER:33` `AMBIENT_MAX_CHARS:35` `AMBIENT_MAX_CHARS_HARD:42` `AMBIENT_TTL_MS:44` `AMBIENT_RULE_MAX:46` `AMBIENT_RULE_CHARS:48` `AMBIENT_PROJECT_MAX:50` `AMBIENT_TODO_MAX:52` `AMBIENT_TODO_CHARS:53` `AMBIENT_TODO_FRESH_DAYS:55` `AMBIENT_TAIL_MARK:57` `AMBIENT_WIDE_CHARS:65` `ambientAllowed:77` `ambientEnabledOf:118` `ambientCharsOf:123` `cutByCodePoint:143` `buildAmbient:225` `createAmbient:372` |
+| `lib/macro/ambient.js` | 21.7 | `AMBIENT_NAME:32` `AMBIENT_ORDER:34` `AMBIENT_MAX_CHARS:36` `AMBIENT_MAX_CHARS_HARD:43` `AMBIENT_TTL_MS:45` `AMBIENT_RULE_MAX:47` `AMBIENT_RULE_CHARS:49` `AMBIENT_PROJECT_MAX:51` `AMBIENT_TODO_MAX:53` `AMBIENT_TODO_CHARS:54` `AMBIENT_TODO_FRESH_DAYS:56` `AMBIENT_TAIL_MARK:58` `AMBIENT_WIDE_CHARS:66` `ambientAllowed:78` `ambientEnabledOf:119` `ambientCharsOf:124` `cutByCodePoint:143` `buildAmbient:225` `createAmbient:373` |
 | `lib/macro/anchors.js` | 6.2 | `QUOTE_MAX:32` `REF_MAX:34` `contentHashOf:36` `saveAnchor:67` `readAnchor:100` `anchorSavedNote:147` `anchorNote:156` |
 | `lib/macro/argnotes.js` | 2.2 | `asOfNote:10` `privacyNote:21` `ownerNote:29` `argNotes:40` |
 | `lib/macro/assurance.js` | 9.3 | `EVIDENCE_LEVELS:14` `EVIDENCE_REF_MAX:15` `normalizeEvidenceLevel:45` `seedEvidenceLevel:52` `evidenceLabel:56` `readEvidence:85` `saveEvidence:115` `evidenceSavedNote:177` `evidenceNote:189` |
@@ -210,14 +210,14 @@
 | `docs/ARCHITECTURE.md` | 26.4 |
 | `docs/BENCH-ZH.md` | 19.8 |
 | `docs/BLUEPRINT.md` | 14.3 |
-| `docs/CHANGELOG.md` | 1427.6 |
+| `docs/CHANGELOG.md` | 1428.4 |
 | `docs/CLAIMS-MATRIX.md` | 8.1 |
 | `docs/CONTRIBUTING.md` | 7.1 |
 | `docs/DECISIONS.md` | 19.7 |
 | `docs/DEVELOPMENT.md` | 14.0 |
-| `docs/EVAL-CLAIMS.md` | 489.7 |
+| `docs/EVAL-CLAIMS.md` | 490.3 |
 | `docs/GLOSSARY.md` | 16.3 |
-| `docs/INTERNAL.md` | 3129.4 |
+| `docs/INTERNAL.md` | 3132.1 |
 | `docs/INTRO.md` | 9.7 |
 | `docs/LIFECYCLE.md` | 2.3 |
 | `docs/MAC.md` | 12.2 |

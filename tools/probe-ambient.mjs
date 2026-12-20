@@ -604,6 +604,31 @@ const row = (over = {}) => ({
   check('P618b 碰撞指纹的两位执行者不共用快照：第二位看不到对方私密规则，且看到自己的可见占位', !second618.includes('P618 只该给另一位看的私密规则') && second618.includes('P618 自己的可见占位'), second618)
 }
 
+// ── P708：注入额度按码点算，不把 emoji 误判成已超限 ───────────────────────────
+{
+  const face30 = '😀'.repeat(30)
+  const fitRule = buildAmbient(fakeDb({ rules: [row({ id: 'p708-rule-fit', title: face30 })] }), { now: NOW, maxChars: 420 })
+  check('P708a 规矩标题 30 个 emoji（30 码点）没超过 40 字，原样保留，不凭空加省略号', fitRule.rules[0] === face30, JSON.stringify(fitRule.rules[0]))
+
+  const tooLong = '甲'.repeat(25) + '😀'.repeat(20)
+  const cutRule = buildAmbient(fakeDb({ rules: [row({ id: 'p708-rule-cut', title: tooLong })] }), { now: NOW, maxChars: 420 })
+  const cutExpected = '甲'.repeat(25) + '😀'.repeat(14) + '…'
+  check('P708b 规矩标题 45 个码点确实超过 40 字，保留前 39 个码点再加省略号', cutRule.rules[0] === cutExpected && Array.from(cutRule.rules[0]).length === 40, JSON.stringify(cutRule.rules[0]))
+
+  const todoTitle = '🧭'.repeat(22)
+  const fitTodo = buildAmbient(fakeDb({ project: [row({ id: 'p708-todo-fit', title: todoTitle, project: 'P708', subcategory: 'todo', importance: 4, updated_at: NOW })] }), { now: NOW, maxChars: 420 })
+  check('P708c 待办标题 22 个 emoji（22 码点）没超过 24 字，原样展示并照常附相对时间', fitTodo.todos[0] === `${todoTitle}（今天）`, JSON.stringify(fitTodo.todos[0]))
+
+  const longProject = '😀'.repeat(30)
+  const projectDb = fakeDb({ project: [row({ id: 'p708-budget-fit', title: '项目', project: longProject, updated_at: NOW })] })
+  const fullText = buildAmbient(projectDb, { now: NOW, maxChars: 420 }).text
+  const fitBudget = buildAmbient(projectDb, { now: NOW, maxChars: 80 })
+  check('P708d 完整快照 77 个码点、额度 80 字，本可整段放入：不截断、不附截断尾巴，完整项目名保留', Array.from(fullText).length === 77 && fitBudget.text === fullText && !fitBudget.text.includes(AMBIENT_TAIL_MARK), `full=${Array.from(fullText).length} units=${fullText.length} got=${fitBudget.text}`)
+
+  const tightBudget = buildAmbient(projectDb, { now: NOW, maxChars: 60 })
+  check('P708e 完整快照 77 个码点确实超过额度 60 字：仍截断到 60 个码点以内并说明上限', Array.from(fullText).length === 77 && Array.from(tightBudget.text).length <= 60 && tightBudget.text.includes(AMBIENT_TAIL_MARK), `len=${Array.from(tightBudget.text).length} text=${tightBudget.text}`)
+}
+
 // ── 汇总 ───────────────────────────────────────────────────────────────────
 const failed = results.filter((r) => !r.ok)
 console.log('---')
