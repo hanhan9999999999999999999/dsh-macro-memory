@@ -1,3 +1,13 @@
+## 发版后维护（2026-12-20，未发版）· P716 原文锚点只读查询（内部台账）
+
+- 边界与备份：起点 HEAD 940314843d0e8310e2af0b35baff4bfbf635d1fb，版本 0.78.0，tracked clean 仅原有未跟踪 deliverables/。改前备份 D:\备份\20261220-155703-p716-anchor-readonly\originals-head.zip，25,416,798 B，SHA-256 08cb5b6b4e08154a65e6d030e6eefd123062781046ed8387ff1b72c924b3d2de，ZIP 头 504b0304，git archive HEAD；记录见 .analysis/p716-backup-path.txt。只改 lib/macro/anchors.js、tools/probe-anchors.mjs、共同基线与 check-all 描述、文档；未动 vendor、正式库或运行进程。
+
+- 根因与影响：anchors.js 的 readAnchor 先用 existsSync 确认 memory.db 存在，随后调用 readyDb；后者是给保存锚点用的连接初始器，内含 CREATE TABLE IF NOT EXISTS memory_anchors。旧库没有旁表时，查询前就先建了表，空结果再按 not-found 返回。anchorNote 被 memory_read / memory_graph 调用，所以单纯读取也会写 schema；若数据库不可写，DDL 的失败进入一般 read-failed 分支，anchorNote 对任何 missing 都返回空串，已有锚点及正文指纹提示静默消失。根因是读路径共用了写路径的建表初始化，并非记忆正文损坏或排序变化。
+
+- 最小修：readAnchor 使用 snapshot.js 的 withReadOnly，以独立只读连接执行原来的 substr 前缀查询，回调结束由 helper 的 finally 关闭自己的句柄；原 Meow 共享连接与 saveAnchor 的 readyDb 不变。打开失败继续报 read-failed，缺少 memory_anchors 明确报 no-table，空表或没有匹配仍报 not-found；查询和截取、歧义处理、内容指纹算法与所有写路径均未改。
+
+- 红绿与验收：在真实临时引擎库先删掉 memory_anchors。旧生产下 P716a 实际 missing=not-found 且读取后有表；重新删表后调用真实 memory_read，P716b 正文读到但表被创建；P716c 显式 saveAnchor 仍会建表并可取回指纹。.analysis/p716-red.log exit1、wall7143ms、29/31（a/b 败，c 过）；首次运行因新测试引用了上一块作用域的夹具变量而 ReferenceError，已改用顶层 idA/A2 后取得有效产品红。修后 .analysis/p716-green1.log exit0、wall5304ms，.analysis/p716-green2.log exit0、wall5200ms，均为 31/31。直接探针用本轮独立 TEMP 目录并在结束后精确清理。相邻全部 exit0：probe-readonly-no-create 19 PASS/0 FAIL、probe-read-history 10/10、probe-consolidate-scope 36/36、probe-graph ALL PASS、probe-project-pages 31/0；未跑全量。定向 .analysis/p716-targeted.log exit0，外层 wall6842ms，runner 1/1、4.9s/30s、31 条与基线一致。.analysis/p716-verify1.log exit0、wall36023ms、ALL PASS，MT068 文档 10,528=实测 10,528（其它 8488+本支2039+根自证1）
+
 ## 发版后维护（2026-12-20，未发版）· P715 补丁失败回执按码点回显（内部台账）
 
 - 边界与备份：起点 HEAD 2602d1c71b5234614368a0c50bfffadb854430a8，版本 0.78.0，tracked clean 仅原有未跟踪 deliverables/。改前备份 D:\备份\20261220-154520-p715-patch-receipt-unicode\originals-head.zip，25,413,805 B，SHA-256 dcd3e2a8471bbf68a34d0f6257e28039ed91bcdf553bb91598e33b8510782cdf，ZIP 头 504b0304，git archive HEAD；记录见 .analysis/p715-backup-path.txt。只改 lib/macro/revisions.js、tools/probe-clip.mjs、共同基线与 check-all 描述、文档；未动 vendor、正式库、运行进程。

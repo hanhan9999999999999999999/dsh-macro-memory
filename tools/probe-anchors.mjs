@@ -275,6 +275,22 @@ check('A11 content=null：只印锚点、不印指纹', noteNoContent.includes('
   check('P677d ASCII 满 200 字符照旧原样保留，不额外加省略号', p677Saved && p677AsciiRow?.quote === p677Ascii && p677AsciiRow?.ref === p677Ascii)
 }
 
+// ── P716 读老库不建旁表：没有 memory_anchors 就如实说没有，读取不写 schema ──
+{
+  const p716Table = () => q("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'memory_anchors'").length > 0
+  qrun('DROP TABLE IF EXISTS memory_anchors')
+  const p716Missing = anchors.readAnchor({ workspace: ws, dir: '.dsh-meow', id: idA })
+  const p716ExistsAfterReadAnchor = p716Table()
+  check('P716a 老库没有锚点旁表：readAnchor 报 no-table，读完仍没有这张表', p716Missing.missing === 'no-table' && p716Missing.row === null && !p716ExistsAfterReadAnchor, JSON.stringify({ missing: p716Missing.missing, table: p716ExistsAfterReadAnchor }))
+  qrun('DROP TABLE IF EXISTS memory_anchors')
+  const p716ReadOut = text(await run('memory_read', { id: idA, neighbors: 0 }))
+  const p716ExistsAfterRead = p716Table()
+  check('P716b 真实 memory_read 仍读到正文，但不会替老库建 memory_anchors 表', p716ReadOut.includes(A2) && !p716ReadOut.includes('正文指纹') && !p716ExistsAfterRead, JSON.stringify({ body: p716ReadOut.includes(A2), table: p716ExistsAfterRead }))
+  const p716Saved = anchors.saveAnchor({ workspace: ws, dir: '.dsh-meow', id: 'p716-write', content: A2, quote: '写入才建表', ref: 'P716' })
+  const p716AfterWrite = anchors.readAnchor({ workspace: ws, dir: '.dsh-meow', id: 'p716-write' })
+  check('P716c 正对照：显式写入仍会建旁表，随后读取能拿回锚点与指纹', p716Saved === true && p716Table() && p716AfterWrite.missing === '' && p716AfterWrite.row?.quote === '写入才建表' && p716AfterWrite.row?.hash === anchors.contentHashOf(A2), JSON.stringify({ p716Saved, missing: p716AfterWrite.missing }))
+}
+
 console.log(`\n${failures === 0 ? 'ALL PASS' : `${failures} FAILURE(S)`}  ${checks - failures}/${checks}`)
 try {
   rmSync(home, { recursive: true, force: true })
