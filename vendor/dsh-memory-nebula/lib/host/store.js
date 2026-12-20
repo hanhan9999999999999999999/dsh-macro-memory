@@ -9,6 +9,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync, existsSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { nebulaHome } from './sources.js'
+import { cut } from './text.js'
 
 /** 事件表只留最近这么多条；数值写在这里，`logEvent` 与探针共用。 */
 export const EVENT_KEEP = 2000
@@ -234,7 +235,8 @@ export function listLinks() {
 // 一条几 MB 的 note 会同时进 links/mutes 与 events 三张表。策展备注用不着那么长，统一截到 2000 字。
 const NOTE_MAX = 2000
 function noteText(note) {
-  return String(note ?? '').slice(0, NOTE_MAX)
+  // [local-patch 2026-12-20 P690] 备注要进 SQLite，截断点不得劈开代理对或字素簇。
+  return cut(note, NOTE_MAX)
 }
 
 /**

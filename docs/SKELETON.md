@@ -5,7 +5,7 @@
 
 - 包名 / 版本：`dsh-macro-memory` @ `0.78.0`
 - 入口：`lib/index.js`
-- 规模：lib 96 个 JS 文件 · vendor 53 个 · docs 25 份 · 探针 231 支
+- 规模：lib 96 个 JS 文件 · vendor 53 个 · docs 25 份 · 探针 232 支
 
 ## 1. 发布面
 
@@ -23,12 +23,12 @@
 | `lib` | 2 | 313.4 KB |
 | `lib/core` | 18 | 212.4 KB |
 | `lib/dense` | 1 | 5.6 KB |
-| `lib/macro` | 67 | 1429.8 KB |
+| `lib/macro` | 67 | 1430.0 KB |
 | `lib/mcp` | 2 | 13.7 KB |
 | `lib/rerank` | 4 | 50.4 KB |
 | `lib/ui` | 2 | 32.3 KB |
 | `vendor/cosmokit` | 1 | 16.8 KB |
-| `vendor/dsh-memory-nebula` | 48 | 1337.0 KB |
+| `vendor/dsh-memory-nebula` | 48 | 1337.2 KB |
 | `vendor/meow-memory` | 2 | 1254.8 KB |
 | `vendor/schemastery` | 2 | 45.9 KB |
 
@@ -85,7 +85,7 @@
 | `lib/macro/panel.js` | 5.5 | `PANEL_BRAND:18` `panelHead:21` `panelText:28` `stripHead:39` `limitOf:59` `CARD_DETAIL_MAX:96` `cardTitle:98` |
 | `lib/macro/patterns.js` | 5.4 | `PATTERN_PREFIX:9` `PATTERN_KEY_RE:10` `PATTERN_CANDIDATE_ROWS:11` `PATTERN_CANDIDATE_TASKS:12` `normalizePatternKey:15` `patternKeywordOf:23` `patternKeysOfKeywords:28` `collectPatternStats:45` `isPatternCandidate:100` `patternProgressNote:105` |
 | `lib/macro/platform.js` | 9.1 | `PLATFORMS:27` `currentPlatform:35` `pathFor:44` `isWindows:48` `isMac:53` `isLinux:58` `currentArch:63` `udsMaxPathBytes:71` `normalizePathNFC:80` `browserOpenSpec:88` `macGuiPath:104` `platformName:129` `SAMPLE_HOME:140` `homeFor:150` `defaultDshHome:163` `resolveMacroHome:174` `resolveMemoryHome:186` `HOME_HINT:191` `hostFacts:197` |
-| `lib/macro/portability.js` | 51.8 | `LEVELS:37` `portableDbPath:95` `nebulaDbPath:106` `splitLevelsArg:118` `collectEntries:235` `normalizeEntry:279` `readLinkRows:311` `parseNodeId:346` `workspaceKeyOf:356` `attachLinks:390` `entryToLine:419` `toJsonl:429` `humanTime:436` `toMarkdown:447` `cardIinOk:504` `luhnOk:519` `cnIdOk:537` `scanSensitive:562` `sensitiveReport:592` `importStamp:606` `parseJsonl:614` `importJsonl:839` `restoreLinks:1039` `exportMemories:1125` `writeExportFile:1170` `readImportFile:1190` |
+| `lib/macro/portability.js` | 51.9 | `LEVELS:38` `portableDbPath:96` `nebulaDbPath:107` `splitLevelsArg:119` `collectEntries:236` `normalizeEntry:280` `readLinkRows:312` `parseNodeId:347` `workspaceKeyOf:357` `attachLinks:392` `entryToLine:421` `toJsonl:431` `humanTime:438` `toMarkdown:449` `cardIinOk:506` `luhnOk:521` `cnIdOk:539` `scanSensitive:564` `sensitiveReport:594` `importStamp:608` `parseJsonl:616` `importJsonl:841` `restoreLinks:1041` `exportMemories:1127` `writeExportFile:1172` `readImportFile:1192` |
 | `lib/macro/precomputed.js` | 16.6 | `hiddenSignature:68` `precomputedMode:77` `precomputedFile:82` `precomputedRuntime:134` `precomputedKey:176` `precomputedWatermark:227` `precomputedValid:241` `precomputedLookup:288` `precomputedBump:306` `precomputedStore:332` `PRECOMPUTED_HIT_THRESHOLD:388` `PRECOMPUTED_WINDOW_MS:389` |
 | `lib/macro/project-briefs.js` | 17.7 | `PAGE_MAX_CLAIMS:14` `PAGE_MAX_CITES:15` `PAGE_KEY_MAX:16` `PAGE_TEXT_MAX:17` `PAGE_TITLE_MAX:18` `PAGE_TOPIC_MAX:19` `PAGE_PROJECT_MAX:20` `PAGE_REASON_MAX:21` `classifyPageClaims:101` `listProjectPages:147` `readProjectPage:168` `saveProjectPage:195` `rollbackProjectPage:266` `projectPagesNote:293` `formatProjectPage:306` |
 | `lib/macro/project-registry.js` | 40.6 | `PROJECT_REGISTRY_FILE:25` `PROJECT_REGISTRY_VERSION:26` `PROJECT_ALIAS_MAX:27` `projectVariantKey:38` `isGlobalProjectName:51` `projectPathBareName:61` `projectRegistryPath:72` `readProjectRegistry:94` `writeProjectRegistry:165` `resolveProjectName:202` `expandProjectFilter:222` `projectGroups:279` `projectRepairPlan:449` `applyProjectRepair:717` `projectRepairText:795` `projectRepairSummary:893` `canonicalizeProjectField:901` `projectCanonicalNote:928` |
@@ -187,7 +187,7 @@
 | 文件 | 角色 | 表（名称:行号） |
 | --- | --- | --- |
 | `vendor/meow-memory/lib/index.js` | meow 七层记忆库与工具实现 | soul:585 · user:586 · project:587 · fact:590 · lesson:592 · topic:595 · rules:598 · dream_log:753 · windows:762 · dream_meta:773 · dream_skip:777 · <REVISION_EXPIRY_TABLE>:11474 · <REVISION_TABLE>:11518 · <VALIDITY_TABLE>:11591 |
-| `vendor/dsh-memory-nebula/lib/host/store.js` | nebula 只读索引 sidecar | links:37 · meta:45 · cache:49 · events:54 · mutes:61 · blueprints:68 · blueprint_nodes:78 · blueprint_publishes:97 · star_regions:108 |
+| `vendor/dsh-memory-nebula/lib/host/store.js` | nebula 只读索引 sidecar | links:38 · meta:46 · cache:50 · events:55 · mutes:62 · blueprints:69 · blueprint_nodes:79 · blueprint_publishes:98 · star_regions:109 |
 
 ## 7. 前端与产物
 
@@ -199,7 +199,7 @@
 
 ## 8. 验证面
 
-- 探针：`tools/probe-*.mjs` 共 231 支；全量入口 `node tools/check-all.mjs`，判据源 `tools/criteria.mjs`。
+- 探针：`tools/probe-*.mjs` 共 232 支；全量入口 `node tools/check-all.mjs`，判据源 `tools/criteria.mjs`。
 - 构建：`node build.mjs` 生成 `lib/client.js`；`node tools/build-dual.mjs`、`node tools/build-sea.mjs` 负责发行包。
 - 同步：`node tools/sync-trees.mjs`（工作树 ↔ 实装目录，`--apply` 才写）。
 
@@ -210,14 +210,14 @@
 | `docs/ARCHITECTURE.md` | 26.4 |
 | `docs/BENCH-ZH.md` | 19.8 |
 | `docs/BLUEPRINT.md` | 14.3 |
-| `docs/CHANGELOG.md` | 1397.6 |
+| `docs/CHANGELOG.md` | 1400.6 |
 | `docs/CLAIMS-MATRIX.md` | 8.1 |
 | `docs/CONTRIBUTING.md` | 7.1 |
 | `docs/DECISIONS.md` | 19.7 |
 | `docs/DEVELOPMENT.md` | 14.0 |
-| `docs/EVAL-CLAIMS.md` | 477.6 |
+| `docs/EVAL-CLAIMS.md` | 478.6 |
 | `docs/GLOSSARY.md` | 16.3 |
-| `docs/INTERNAL.md` | 3073.7 |
+| `docs/INTERNAL.md` | 3077.7 |
 | `docs/INTRO.md` | 9.7 |
 | `docs/LIFECYCLE.md` | 2.3 |
 | `docs/MAC.md` | 12.2 |

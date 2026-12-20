@@ -1,3 +1,15 @@
+## 发版后维护（2026-12-20，未发版）· P690 星图工作区键与连线备注保留完整字符
+
+- 起点 HEAD 812d3e88018477fe912c24b83352f97a349d635e，版本仍 0.78.0。改前备份 D:\备份\20261220-123159-p690-nebula-link-unicode\originals-head.zip（25,318,671 B，git archive HEAD），SHA-256 30b5e15fb008c6352273469d29e0fb12a8ec5b715db99529642c507c80c1e561；.analysis/p690-backup-path.txt 记路径、起点、校验值与还原办法。改 lib/macro/portability.js、vendor/dsh-memory-nebula/lib/host/sources.js、store.js，新增 tools/probe-nebula-link-unicode.mjs 并重生厂商清单；未动正式记忆库或 DSH 进程。
+
+- 缺陷：星图 workspaceKey 按 UTF-16 slice(0,24) 取工作区短键，备注按 slice(0,2000) 入库。完整 emoji 恰跨边界时留下孤立高代理；运行时节点 id 带孤立代理，而 SQLite 将其写为 U+FFFD，于是同一条手工连线回读后两端键对不上节点，真实 buildGraph 跳过整条显式边；addLink/addMute 的回执仍是未安全截断的文本，和落库值不一致。portability.workspaceKeyOf 复制同样的硬切，恢复连线会写出带替换字符的节点对。影响人工策展的拓扑、备注及搬运恢复；不改原记忆正文、层级、归档或状态，不自动改写既有 U+FFFD。
+
+- 最小修法：vendor sources.js 复用 host/text.js 的 cut，workspaceKey 对去空白后的标题按 24 个 UTF-16 码元上限、按完整字素簇边界截断；vendor store.js 的 noteText 用同一个 cut 截到 NOTE_MAX 2000。lib/macro/portability.js 直接导入该 cut 别名用于 workspaceKeyOf，确保星图与可搬运层不再各写一套近似算法。普通 ASCII/BMP 与完全放得下的 emoji 保持原样，只放得下一半的簇整枚退让；不改 schema、图算法、压缩/省略规则或数据库历史。
+
+- 证据：新探针九项，旧实现 4 过 5 败（工作区键孤立代理、恢复 id 失配、长备注入库替换、真实建图 explicit=0、屏蔽备注失配；普通 BMP、完整落界表情、完全放得下的长备注、纯 ASCII 作正对照通过）。修后 .analysis/p690-green1.log、p690-green2.log 均 exit0 9/9，第二轮外部计时 1716ms。原始隔离复现从 explicit=0 变为 explicit=1，回执/落库/恢复无替换；相邻 probe-import-links、probe-nebula 178/178、probe-host、probe-nebula-text 6/6 全过。仅改后定向入口与根验，未全量。
+
+- 工程账与还原：tools/baselines.json 新增 counts 9、ms 1716、budgetMs 30000；235 项合计 counts 10421、ms 1229366，根 verify 自身 2039，对外含根自证与公开数 10422。文档及骨架同步，vendor/VENDOR.json 仅 nebula 哈希/字节变化（67 文件、1,579,043 B）。还原退出测试后只取备份旧 sources.js、store.js、portability.js 与相关登记/文档，撤回本轮新增探针并重生骨架；不拿旧库覆盖正式数据。已落库替换字符的原键不可自动还原，旧断边/坏备注需另行重新策展。
+
 ## 发版后维护（2026-12-20，未发版）· P689 自动巩固与取代的派生文字保留完整字符
 
 - 起点 HEAD 46bb505b7df6f0a826c5f1f3ee725f87d71ed85e，版本仍 0.78.0。改前备份 D:\备份\20261220-122126-p689-maintenance-unicode\originals-head.zip（25,311,296 B，git archive HEAD），SHA-256 b7cb1cf4f36c393a7c54f98e69e7bd309f71d93601840566ad188a376df85f2a；.analysis/p689-backup-path.txt 记路径、起点、校验值与还原办法。只改 lib/macro/defs/remember.js、lib/macro/defs/read.js，新增 tools/probe-maintenance-unicode.mjs；未动 vendor、正式记忆库或 DSH 进程。

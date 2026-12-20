@@ -6,7 +6,7 @@
  */
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, basename } from 'node:path'
-import { clip } from './text.js'
+import { clip, cut } from './text.js'
 import { dshHome } from './adapters/util.js'
 
 /** meow-memory 的记忆层（表名）。 */
@@ -70,7 +70,8 @@ export function readWorkspaceRegistry() {
  */
 export function workspaceKey(wsPath, title) {
   const t = String(title || basename(wsPath) || wsPath)
-  return t.replace(/\s+/g, '').slice(0, 24)
+  // [local-patch 2026-12-20 P690] 工作区短键进入星图节点 id；按完整字素簇截，别留下孤立代理。
+  return cut(t.replace(/\s+/g, ''), 24)
 }
 
 /**
