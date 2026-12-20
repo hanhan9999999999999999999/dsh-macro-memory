@@ -1,3 +1,15 @@
+## 发版后维护（2026-12-20，未发版）· P704 梦账本地日末（内部台账）
+
+- 起点 HEAD 6377c24a782ae6d4b648b84b32450ad152458dc4，版本0.78.0，tracked clean仅原有未跟踪deliverables/。改前备份 D:\备份\20261220-142151-p704-dream-local-day\originals-head.zip，25,378,447 B，SHA-256 bda685eb2a4083ce66f3f5a68dba6b4c297984db457d92cf894938175a8623df。只还原本轮改动文件用 git restore --source=HEAD -- <文件>，不用备份整包覆盖其它文件；未触碰正式库或进程。
+
+- 根因：lib/macro/dreamledger.js 的 dayEndOf 固定以当天本地零点加 86400000 再减 1，把本地日当24小时。纽约2026-03-08是春季拨快23小时日，旧日末落到次日00:59:59且时区已变，多收次日00:30的账；2026-11-01是秋季回拨25小时日，旧日末为当天22:59:59，漏掉当天23:30的账并称区间内没有记录。只影响 readDreamPanel 的日期筛选与覆盖回执，不改 dream_log、正文、整理结果或普通分页。
+
+- 最小修：dayEndOf 保留原 dayStartOf 的入参识别与时区口径，从该起点取本地年月日，用 new Date(y,m,d+1,0,0,0,0).getTime() 取得次日本地零点再减1毫秒；跨月跨年由Date进位。未改 rangeOf、日初、查询、格式化或存储。
+
+- 验收：正式 tools/probe-dream-panel.mjs 26扩至28条，在隔离临时Meow库真实写入三条dream_log，并切到 America/New_York 验证春秋两个切点。P704a春季00:30次日账在旧实现被多收（红），P704b秋季23:30当天账在旧实现被漏掉且误报空（红）；修后 .analysis/p704-green1.log wall2614ms、p704-green2.log wall2231ms，均exit0、28/28。相邻 dream-slim 16/16、dream-empty 10/10、dream-supersedes exit0、dream-unsent 8/8，定向 .analysis/p704-targeted.log exit0、1/1、1.9s/30s、28条与基线一致。只局部与根验，未全量。
+
+- 工程账：tools/baselines.json 仅 tools/probe-dream-panel.mjs counts26→28、ms1177→2231、budget30000不变；236支总 counts10476→10478、ms1235591→1236645，根verify自身2039已计入，公开总数=10478+根自证1=10479。五处公开文档同步，EVAL-CLAIMS新增当前P704健康行并保留旧行历史，CHANGELOG/INTERNAL/FIX与check-all说明更新、骨架重生。根 `node verify.mjs` 得 exit0、wall16219ms、ALL PASS，MT068文档10479=实测10479（其它8439+本支2039+1，.analysis/p704-verify.log）。初次根验发现旧源码形状断言仍钉着固定24小时表达式，功能不改，按新实现更新 verify.mjs 的形状检查并保留禁止 Date.parse 约束后全过。仅局部与根验，未全量；未push、未发版、未同步实装或重启。
+
 ## 发版后维护（2026-12-20，未发版）· P703 注入账未列场次余数（内部台账）
 
 - 起点 HEAD e2173eb4995475d27767cebee093bee4fdeaf010，版本0.78.0，tracked clean仅原有未跟踪deliverables/。改前备份 D:\备份\20261220-140809-p703-inject-session-count\originals-head.zip，25,375,235 B，SHA-256 BD7B1FB9EEFDE0D3FDCA1F5FA93BDCA0CFE479BB71D809F8D13F284AD62D5673，ZIP头504b0304。只还原本次改动文件用 git restore --source=HEAD -- <文件>，不用备份整包覆盖其它文件；未触碰正式库或进程。

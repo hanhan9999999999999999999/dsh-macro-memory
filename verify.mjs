@@ -8008,7 +8008,9 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     'dream 日期筛: 面板按本机时区解日期，绝不用 Date.parse（那是 UTC，东八区整体错 8 小时）',
     panelSrc.includes('function dayStartOf(raw) {') &&
       panelSrc.includes('const t = new Date(y, mo - 1, d, 0, 0, 0, 0)') &&
-      panelSrc.includes('return s === null ? null : s + 86400000 - 1') &&
+      panelSrc.includes('const d = new Date(s)') &&
+      panelSrc.includes('return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 0, 0, 0, 0).getTime() - 1') &&
+      !panelSrc.includes('return s === null ? null : s + 86400000 - 1') &&
       // 注释里可以写「不能用 Date.parse」，代码里一个字都不许有——先剥掉注释行再查。
       !panelSrc
         .split('\n')

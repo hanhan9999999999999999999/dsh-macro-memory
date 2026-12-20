@@ -155,6 +155,41 @@ ok('P645d 无隐藏集时实时进度正对照仍显示', liveOpen645.includes('
 const liveScoped645 = String(readDreamPanel({ workspace: ws646, dir: '.dsh-meow', limit: 1, hidden: hiddenSet645 }).body ?? '')
 ok('P645e 有隐藏范围时面板不得透出其他会话正在整理的规模', !liveScoped645.includes('整理进行中') && !liveScoped645.includes('7 轮 / 42 条'), liveScoped645.split('\n')[0])
 
+// [local-patch 2026-12-20 P704] 本地日末不是固定 24 小时后：拨快一天 23 小时，回拨一天 25 小时。
+{
+  const savedTZ = process.env.TZ
+  const ws704 = mkdtempSync(join(tmpdir(), 'probe-dream-panel-p704-'))
+  try {
+    process.env.TZ = 'America/New_York'
+    const db704 = Meow.getDb(ws704, '.dsh-meow')
+    const ins704 = db704.db.prepare('INSERT INTO dream_log (run_at, summary, changes, note) VALUES (?, ?, ?, ?)')
+    const add704 = (at, label) => ins704.run(at, `window dream done: p704-${label}`, JSON.stringify({ stamped: true, plan: {} }), '')
+    const spring2026 = new Date(2026, 2, 8, 23, 30).getTime()
+    const afterSpring2026 = new Date(2026, 2, 9, 0, 30).getTime()
+    const fall2026 = new Date(2026, 10, 1, 23, 30).getTime()
+    add704(spring2026, 'spring-inside')
+    add704(afterSpring2026, 'spring-outside')
+    add704(fall2026, 'fall-inside')
+    const springPanel = readDreamPanel({ workspace: ws704, dir: '.dsh-meow', since: '2026-03-08', until: '2026-03-08' })
+    ok(
+      'P704a 春季拨快日按本地整天筛，只含当天 23:30，不含次日 00:30',
+      springPanel.scope.includes('筛：1 条（全账本 3 条）') && springPanel.body.includes('03-08 23:30') && !springPanel.body.includes('03-09 00:30'),
+      `${springPanel.scope.split('；')[0]} | ${springPanel.body.split('\n')[0]}`,
+    )
+    const fallPanel = readDreamPanel({ workspace: ws704, dir: '.dsh-meow', since: '2026-11-01', until: '2026-11-01' })
+    ok(
+      'P704b 秋季回拨日的 23:30 仍属于当天，不误报这段时间没有记录',
+      fallPanel.scope.includes('筛：1 条（全账本 3 条）') && fallPanel.body.includes('11-01 23:30') && !fallPanel.body.includes('这段时间里没有'),
+      `${fallPanel.scope.split('；')[0]} | ${fallPanel.body.split('\n')[0]}`,
+    )
+  } finally {
+    if (savedTZ === undefined) delete process.env.TZ
+    else process.env.TZ = savedTZ
+    Meow.closeAllDbs?.()
+    rmSync(ws704, { recursive: true, force: true })
+  }
+}
+
 console.log(fail === 0 ? 'ALL PASS' : `FAILURES: ${fail}`)
 try { rmSync(ws, { recursive: true, force: true }) } catch {}
 try { rmSync(ws362, { recursive: true, force: true }) } catch {}
