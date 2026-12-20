@@ -1,3 +1,10 @@
+## 发版后维护（2026-12-20，未发版）· P726 额度账正文字数按码点统计
+
+- 范围与备份：起点 03d040b97206d64a4e42c6bc5d56d8a7e484d7ff，v0.78.0，236 支基线原记 counts10571、ms1223893，根自验 2039 已在表内，公开原为 10572。改生产前备份 D:\备份\20261220-173924-p726-spend-codepoints\originals-head.zip（25,450,581 B，SHA-256 c0ee83cec4b5ddad9e9266ecda58aa6f094f7f50bcfbd48124e0d5ed721de61a，头 504b0304）；.analysis/p726-backup-path.txt 记路径、体积、哈希与还原。只改本轮源码、探针与文档，不碰正式库、vendor 或进程。
+- 根因与修法：lib/macro/spend.js 的 readSpend 用 String(content).length 统计每条正文字数，代理对占两个 UTF-16 码元，后续估算、合计、均字、超长判定全沿用虚增数。现在从同目录 clip.js 引入 charCount 只计 Unicode 码点，hits×chars 公式、阈值数字、排序规则、日志实测、纯读与所有写入语义保持。只影响额度估算展示，不改实际注入内容或实时日志字数。
+- 隔离与正式红绿：tools/probe-spend.mjs 在 P705 后新增 P726a–d，专用真实临时库写入单个 😀、混合「甲乙🚀😀丙丁」、300 个 😀、481 个 甲，附受控命中与读取次数，经真实 memory_admin(action=budget) 出账。单表情旧计 2 字×5、混合 8 字×4、层合计 1091 字/1123 估算；修后 1 字×5、6 字×4、层合计 788 字/810 估算。旧生产 .analysis/p726-red.log exit1、wall4205ms，旧判据 43 项全过，P726a–d 四项全败，额外负证见 300 个表情被报超长且最长 600；修后 .analysis/p726-green1.log exit0、wall3964ms，.analysis/p726-green2.log exit0、wall3551ms，均 ALL PASS 47/47。合法 481 个汉字仍被点出，证明门槛本身未被放宽。
+- 基线、相邻与根验：tools/baselines.json 仅 probe-spend counts43→47、ms3569→3551，budget30000 不变；236 支合计 counts10575、ms1223875，根自验 2039 已含，公开=总+1=10576。相邻均 exit0：.analysis/p726-adj-picks.log wall1291ms、25/25；.analysis/p726-adj-storage-boundary.log wall6009ms、14 PASS/0 FAIL，覆盖真实 memory_admin budget 与可见性。定向 .analysis/p726-targeted.log exit0、外层 wall4457ms，runner 1/1、3.7s/30s、47 条与基线一致；根 .analysis/p726-verify.log exit0、wall9418ms、ALL PASS，MT068 文档10576=实测10576（其它8536+本支2039+根自证1）。 未跑全量、未 push/发版/同步/重启，运行实例用上改动需主人自行处理。
+
 ## 发版后维护（2026-12-20，未发版）· P725 敏感号码先验发卡区间与日历日期
 
 - 范围与备份：起点 8d987d20f686831f55cd721a65d83710cd3dd0e3，v0.78.0，236 支基线原记 counts10564、ms1226972，根自验 2039 在表内，公开原为 10565。改生产前备份 D:\备份\20261220-173200-p725-sensitive-validators\originals-head.zip（25,446,656 B，SHA-256 d810af6ea5b9d80d074b8cbed10a35ae779e3075f22f72b9e83c005d0a960a99，头 504b0304）；.analysis/p725-backup-path.txt 记路径、体积、哈希与还原。只动本轮源码、探针与文档，不碰正式库、vendor 或进程。

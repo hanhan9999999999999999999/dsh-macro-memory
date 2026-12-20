@@ -23,7 +23,7 @@
 | `lib` | 2 | 313.4 KB |
 | `lib/core` | 18 | 212.4 KB |
 | `lib/dense` | 1 | 5.6 KB |
-| `lib/macro` | 67 | 1442.0 KB |
+| `lib/macro` | 67 | 1442.2 KB |
 | `lib/mcp` | 2 | 13.7 KB |
 | `lib/rerank` | 4 | 50.4 KB |
 | `lib/ui` | 2 | 32.3 KB |
@@ -102,7 +102,7 @@
 | `lib/macro/shortid.js` | 5.2 | `SHORT_ID_MIN:28` `shortIdsOf:39` `shortenId:85` |
 | `lib/macro/slots.js` | 13.1 | `clausesOf:66` `timeOnlyOf:74` `timeInOf:82` `conclusionOf:88` `slotsOf:105` `SLOT_LABELS:159` `slotsLineOf:167` `saveSlots:194` `deleteSlots:223` `readSlots:239` `slotsNote:291` |
 | `lib/macro/snapshot.js` | 57.0 | `liveStoragePath:46` `sqliteAvailable:85` `sqliteReason:90` `SNAPSHOT_KEEP:103` `SNAPSHOT_GAP_MS:105` `stampOf:112` `snapshotDir:128` `listSnapshots:164` `pruneSnapshots:191` `dataMtimeOf:212` `takeSnapshot:246` `VERSION_KEEP:337` `versionDir:340` `listVersionArchives:389` `pluginVersion:435` `archiveVersion:450` `humanBytes:526` `restoreHint:542` `SNAPSHOT_LEVELS:578` `openReadOnly:581` `withReadOnly:624` `readShape:642` `shapeDiff:680` `pickSnapshot:699` `compareWithLive:742` `pickByStamp:865` `restorePlan:894` `restoreMissingNote:991` `levelTally:1000` `compareLines:1020` `snapshotScope:1077` `humanStamp:1086` `readSnapshotPanel:1106` `createSnapshotGuard:1223` |
-| `lib/macro/spend.js` | 17.3 | `WASTE_MIN_HITS:36` `readSpend:119` `readSpendPanel:198` |
+| `lib/macro/spend.js` | 17.5 | `WASTE_MIN_HITS:36` `readSpend:119` `readSpendPanel:199` |
 | `lib/macro/store.js` | 14.8 | `macroHome:31` `normalizePathText:49` `dirKeyOf:76` `legacyDirKeyOf:81` `adoptLegacyDir:86` `adoptLegacyFile:99` `ledgerPath:119` `pendingPath:124` `neighborSeenPath:138` `neighborSuspectPath:162` `neighborFixesPath:177` `NEIGHBOR_SEEN_MAX_IDS:190` `pruneNeighborSeen:207` `readJsonlDetail:271` `readJsonl:306` `appendJsonlDetail:315` `appendJsonl:321` |
 | `lib/macro/supersede.js` | 20.8 | `SUPERSEDE_ROWS:21` `SUPERSEDE_MAX:22` `SUPERSEDE_SIM:23` `SUPERSEDE_REPEAT:24` `tokensOf:46` `conflictOf:192` `supersedeMode:236` `shortenerFor:250` `conflictCandidatesOf:262` `supersedeSuggestNote:311` `supersedeApplyLead:324` `DUP_HEAD:343` `DUP_TITLE:346` `duplicateCandidatesOf:356` `supersedeAdvice:396` |
 | `lib/macro/tokencost.js` | 5.4 | `COST_SHOW_MIN:24` `COST_HINT_MIN:27` `BUDGET_MIN:30` `estTokens:33` `fmtTokens:41` `budgetOf:56` `costSentence:93` `readCostTail:102` |
@@ -210,14 +210,14 @@
 | `docs/ARCHITECTURE.md` | 26.4 |
 | `docs/BENCH-ZH.md` | 19.8 |
 | `docs/BLUEPRINT.md` | 14.3 |
-| `docs/CHANGELOG.md` | 1442.2 |
+| `docs/CHANGELOG.md` | 1442.8 |
 | `docs/CLAIMS-MATRIX.md` | 8.1 |
 | `docs/CONTRIBUTING.md` | 7.1 |
 | `docs/DECISIONS.md` | 19.7 |
 | `docs/DEVELOPMENT.md` | 14.0 |
-| `docs/EVAL-CLAIMS.md` | 506.1 |
+| `docs/EVAL-CLAIMS.md` | 507.1 |
 | `docs/GLOSSARY.md` | 16.3 |
-| `docs/INTERNAL.md` | 3182.5 |
+| `docs/INTERNAL.md` | 3185.0 |
 | `docs/INTRO.md` | 9.7 |
 | `docs/LIFECYCLE.md` | 2.3 |
 | `docs/MAC.md` | 12.2 |

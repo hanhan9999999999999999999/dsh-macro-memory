@@ -433,6 +433,46 @@ ok('K21 拿不到工作区 → 独立文案，不装成「没花过」', S.readS
   )
 }
 
+// [local-patch 2026-12-20 P726] 额度账的「字」按 Unicode 码点结，不按 UTF-16 代理对个数虚增。
+{
+  const ws726 = mkdtempSync(join(tmpRoot, 'p726-'))
+  const db726 = Meow.getDb(ws726, '.dsh-meow')
+  const h726 = db726.db
+  const text726 = ['😀', '甲乙🚀😀丙丁', '😀'.repeat(300), '甲'.repeat(481)]
+  for (const content of text726) db726.insert({ level: 'fact', content, project: '全局' })
+  const id726 = text726.map((content) => String(h726.prepare('SELECT id FROM fact WHERE content = ?').get(content)?.id ?? ''))
+  const hit726 = [5, 4, 1, 1]
+  const read726 = [2, 1, 1, 1]
+  for (let i = 0; i < id726.length; i++) h726.prepare('UPDATE fact SET hit_count = ?, read_count = ? WHERE id = ?').run(hit726[i], read726[i], id726[i])
+  const raw726 = S.readSpend(h726)
+  const row726 = (i) => raw726.rows.find((r) => r.id === id726[i]) ?? {}
+  const box726 = raw726.byLevel.find((b) => b.level === 'fact') ?? {}
+  ok(
+    'P726a 正文字数按码点结：单个表情 1 字、混合正文 6 字，每条估算与分层合计都按这个数',
+    row726(0).chars === 1 && row726(0).spend === 5 && row726(1).chars === 6 && row726(1).spend === 24 &&
+      box726.count === 4 && box726.chars === 788 && box726.spend === 810,
+    `单表情 ${row726(0).chars} 字×${row726(0).hits}；混合 ${row726(1).chars} 字×${row726(1).hits}；层 ${box726.chars} 字/${box726.spend} 估算`,
+  )
+  const panel726 = String(await adminOf().execute({ action: 'budget' }, wsOf(ws726)) ?? '')
+  ok(
+    'P726b memory_admin(budget) 合计：4 条 · 788 字，估算累计注入 810 字（不是 UTF-16 的 1,091 / 1,123）',
+    panel726.includes('4 条 · 788 字 · 注入过 4 条，估算累计注入 810 字'),
+    panel726.split('\n')[1]?.trim(),
+  )
+  const meta726 = ['481 字（估） · fact · 481 字/条 × 1 次', '300 字（估） · fact · 300 字/条 × 1 次', '24 字（估） · fact · 6 字/条 × 4 次', '5 字（估） · fact · 1 字/条 × 5 次']
+  const at726 = meta726.map((x) => panel726.indexOf(x))
+  ok(
+    'P726c 榜单逐条按码点字数估算并排序：481 → 300 → 24 → 5，混合正文显示 6 字/条 × 4 次',
+    at726.every((x) => x >= 0) && at726.every((x, i) => i === 0 || x > at726[i - 1]),
+    meta726.map((x, i) => `${at726[i]}:${x}`).join(' | '),
+  )
+  ok(
+    'P726d 超长门槛也按码点：300 个表情不算超过 480，真正的 481 字仍被点出且最长只报 481',
+    panel726.includes('单条超长（> 480 字）：1 条，最长 481 字') && panel726.includes('嫌贵就降权'),
+    (panel726.match(/单条超长（[^\n]*/) ?? [''])[0],
+  )
+}
+
 Meow.closeAllDbs?.()
 if (fail > 0) {
   console.log('\n失败清单：\n  - ' + bad.join('\n  - '))
