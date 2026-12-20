@@ -1,3 +1,17 @@
+## 发版后维护（2026-12-20，未发版）· P713 增益账读完现库即归还只读句柄（内部台账）
+
+- 边界与备份：起点 HEAD c8a953b1，版本 0.78.0，tracked clean 仅原有未跟踪 deliverables/。改前备份 D:\备份\20261220-153122-p713-leverage-read-handle\originals-head.zip，25,407,187 B，SHA-256 1c516576fc4b23184b4be96a28d064f89d00081fed4b691ebc3f6d64b69d2da0，ZIP头 504b0304，git archive HEAD；记录见 .analysis/p713-backup-path.txt。只改 lib/macro/leverage.js、tools/probe-leverage.mjs 以及共同基线、check-all 描述和文档；未动 vendor、正式库、运行进程。
+
+- 根因与风险：leverage.js 的 countsFromDb 通过 snapshot.openReadOnly 打开现库，后续查各层 read_count；无论成功还是查询失败都直接返回，从不关闭 probe.db。readLeveragePanel 在调用方未注入 counts 时走此真实库路径，因此每次读增益面板就漏一个只读 SQLite 句柄直到进程结束。快照模块已有说明：这类泄漏在 Windows 上会占住数据库文件，使其无法改名或删除，也可妨碍 WAL 回收。只读本身不写库，但连接生命周期有缺陷。
+
+- 隔离复现：.analysis/p713-repro.mjs 在临时目录建真实 ws 与 DSH_HOME，写入 P713 hit-chain、真实 Meow 库与 read_count=2，关闭共享库后调用生产 readLeveragePanel；增益正确报 1 条次 100 字、读到 2 次，再改名 memory.db 旧实现返回 EBUSY，.analysis/p713-repro-old.log 记录 renameError EBUSY、scratchExists true。该次临时 E:\Temp\p713-repro-byHcio 已按精确路径清理，未碰其他目录。
+
+- 最小修：leverage.js 改引入现有的 withReadOnly，countsFromDb 在原文件存在检查之后把按层聚合和查询全部放进回调，查询改用包装器交来的 db；非 ok 时按原状态给 why，成功后返回 wrapper.value。withReadOnly 的 finally 负责关闭，成功、异常和提前返回均覆盖；不改查询语句、结果 Map、ambiguous/missing、错误文案、被动隐藏范围、Meow 共享连接或主库。
+
+- 红绿：tools/probe-leverage.mjs 原有 40 项，在 P706 后追加 P713a–d：a 正对照真实库的增益数值不变；b 成功读数后库文件可改名；c 缺 read_count 列时面板不崩、如实说查不到；d 查询失败分支也可改名。旧生产 .analysis/p713-red.log exit1、wall4414ms，42 过 2 败，仅 b/d 报 EBUSY，a/c 正对照过。修后 .analysis/p713-green1.log 1891ms、.analysis/p713-green2.log 1779ms，均 exit0 ALL PASS 44/44；直接探针创建的两份临时夹具已按各自精确路径清理。
+
+- 相邻与基线：相邻独立 exit0：probe-inject-hidden 15 passed / 0 failed、probe-injectlog 94/94、probe-readonly-no-create 19 PASS / 0 FAIL，日志 .analysis/p713-adj-*.log。baseline 的 tools/probe-leverage.mjs counts 40→44、ms 819→1779，budget 30000 不变；236 支合计 counts 10512→10516、ms 1233334→1234294，根验证自身 2039 已含，对外公开=10516+根自证1=10517。定向 .analysis/p713-targeted.log exit0、外层 wall2066ms，runner 报 1/1、1.4s/30s、44 条与基线一致；根验 .analysis/p713-verify1.log exit0、wall11751ms、ALL PASS，MT068 文档 10517=实测10517（其它8477+本支2039+根自证1）。仅局部、相邻与根验，未全量，未push、未发版、未同步或重启正式实例。
+
 ## 发版后维护（2026-12-20，未发版）· P712 短取代前缀猜测只按可见候选归因（内部台账）
 
 - 边界与备份：起点 HEAD 8736ee113b17b3ea6c4ae3aef7998e7839bb0a8a，版本 0.78.0，tracked clean 仅原有未跟踪 deliverables/。改前备份 D:\备份\20261220-152202-p711-why-project-window\originals-head.zip，25,400,693 B，SHA-256 b3b22f5a8d9f7bf0e62b83fe8884aeadd9ad4c2c57938ce33a997898cc432204，ZIP头504b0304，git archive HEAD；记录见 .analysis/p711-backup-path.txt。只改 lib/macro/chain.js、tools/probe-chain-hidden.mjs、verify.mjs（同步 P685 源码形状断言），以及共同基线、check-all 描述和文档；未动 vendor、正式库、运行进程。

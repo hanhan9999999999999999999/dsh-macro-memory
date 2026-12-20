@@ -11,7 +11,8 @@
  *  3. 口吻层：白花、最划算、窗口、全 0 读、库读不出来——每种都要说人话，且不编 0；
  *  4. 手干净：面板纯读，日志字节与 mtime 不动、目录不多文件；开关关着时正文逐字回到旧版。
  */
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -281,6 +282,56 @@ const wsMain = makeWs('main', lines)
   const bodyE = LV.readLeveragePanel({ workspace: wsOldOnlyGood, dir, config: {}, counts: p706Counts }).body
   ok('P706e 部分可读但只有老格式：仍说明缺基线，同时保留读失败提醒',
     bodyE.includes('三段式') && bodyE.includes('另有 1 份日志读不出来') && bodyE.includes('dream-debug.log.old：'), bodyE)
+}
+
+// ── P713：增益账读现库只借一个只读句柄，读完就还；Windows 上不占住库文件 ──
+{
+  const Meow = await import(pathToFileURL(join(root, 'vendor', 'meow-memory', 'lib', 'index.js')).href)
+  const ws713 = makeWs('p713', [hitLine(0, 'p713aaaa:100:full:0:fact')])
+  const db713 = Meow.getDb(ws713, dir)
+  const id713 = 'p713aaaa-' + '7'.repeat(32)
+  db713.insert({ id: id713, level: 'fact', title: 'P713 只读句柄', content: 'P713 增益读数正确也要归还只读句柄。', project: 'p713', keywords: ['p713'], importance: 2, status: 'active', created_at: Date.parse('2026-12-20T07:00:00.000Z') })
+  db713.p('UPDATE fact SET read_count = 2 WHERE id = ?').run(id713)
+  Meow.closeAllDbs?.()
+  const dbPath713 = join(ws713, dir, 'memory.db')
+  const body713 = LV.readLeveragePanel({ workspace: ws713, dir, config: {} }).body
+  ok('P713a 正对照：真实库读到 2 次阅读，增益数值不变', body713.includes('最近 1 轮里 1 条次共 100 字，之后真被读到 2 次'), body713.split('\n')[0])
+  let moved713 = true
+  let err713 = ''
+  try {
+    renameSync(dbPath713, dbPath713 + '.handoff')
+  } catch (err) {
+    moved713 = false
+    err713 = String(err?.code || err?.message || err)
+  }
+  ok('P713b 成功读数后只读句柄已归还：临时真实库可以改名，不被 EBUSY 占住', moved713, err713)
+
+  const ws713bad = join(tmpRoot, 'p713-query-fails')
+  mkdirSync(join(ws713bad, dir), { recursive: true })
+  writeFileSync(join(ws713bad, dir, 'dream-debug.log'), hitLine(0, 'p713bbbb:100:full:0:fact') + '\n', 'utf8')
+  const malformed = new DatabaseSync(join(ws713bad, dir, 'memory.db'))
+  malformed.exec('CREATE TABLE fact (id TEXT PRIMARY KEY)')
+  malformed.close()
+  const badPath713 = join(ws713bad, dir, 'memory.db')
+  let bodyBad713 = ''
+  let badThrew713 = false
+  try {
+    bodyBad713 = LV.readLeveragePanel({ workspace: ws713bad, dir, config: {} }).body
+  } catch (err) {
+    badThrew713 = true
+    bodyBad713 = String(err?.message || err)
+  }
+  ok('P713c 正对照：缺 read_count 列时仍如实报查不到，不编阅读数也不把面板打崩', !badThrew713 && bodyBad713.includes('都查不到') && !bodyBad713.includes('真被读到'), bodyBad713)
+  let movedBad713 = true
+  let errBad713 = ''
+  try {
+    renameSync(badPath713, badPath713 + '.handoff')
+  } catch (err) {
+    movedBad713 = false
+    errBad713 = String(err?.code || err?.message || err)
+  }
+  ok('P713d 查询报错分支也归还句柄：库结构不全会失败，临时库仍可改名', movedBad713, errBad713)
+  Meow.closeAllDbs?.()
 }
 
 console.log('')
