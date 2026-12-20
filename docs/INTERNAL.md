@@ -1,3 +1,12 @@
+## 发版后维护（2026-12-20，未发版）· P675 蓝图文本截断的 Unicode 边界（内部台账）
+
+- 起点与边界：clean HEAD 118708142ef56e7faa8350a43ec68e6ff8e5a76e，version 0.78.0；改前备份 D:\备份\20261220-090033-p675-blueprint-unicode\originals-head.zip，25,252,697 B，ZIP magic 504b0304，.analysis/p675-backup-path.txt 记路径与 HEAD。只动 vendor/dsh-memory-nebula/lib/host/blueprint.js 与正式探针，其它 vendor、schema、正式库和运行中的进程未动。
+- 根因与隔离复现：旧 text 与多处派生标题和摘要直接用 String.slice，截在 emoji 的代理对中间会产生孤立代理，经 SQLite 或显示转为替换字符。.analysis/p675-repro.mjs 在临时目录调用真实 draft 导入与写入，旧实现标题、正文、派生标题尾部均出现 U+FFFD；检查证明上层只做码元截断，不是存储损坏后猜测。
+- 最小实现：blueprint.js 从相邻的 host/text.js 导入现有 cut，text 入口 trim 后改用 cut；导入、模板/收编/从记忆库建模板的标题和摘要、upsert、restoreBlueprint 新增与更新、publish 兜底以及候选摘要，全部对用户文本用同一无损截断。完整 emoji 放不下时向前退让，超长输入中的孤立代理亦清理；上限仍按原 UTF-16 码元数量，ID、哈希、验证、事务、并发锁、策略和输出结构未改。
+- 红绿：正式 tools/probe-blueprint.mjs 保留原 68 项，新增 P675a–i 九项，覆盖导入标题正文、导入自动短标题、upsert 新建/更新、upsert 派生标题、空白模板边界项目名、快照恢复新增/更新、真实发布兜底、候选摘要、收编与从真实记忆库建模板，均有未超限尾巴或正常输入作对照。旧树原始运行在 P675a 失败后停止；隔离副本仅记录 P675 失败并继续，最终 .analysis/p675-red-all.log exit1，九项全失败并输出 P675 OLD RED COUNT 9，旧树随后已移除。修后 .analysis/p675-green-1.log 与 p675-green-2.log 各 77/77 exit0（74983 ms / 76442 ms），基线取末次。
+- 相邻探针均 exit0：probe-blueprint-validity ALL PASS 9/9（6923 ms）、probe-blueprint-ui 通过（1213 ms，输出末项标签 35）、probe-nebula 178/178（2012 ms）。仅局部及根验，未跑全量。
+- 工程账：tools/baselines.json 只改 probe-blueprint counts 68→77、ms 64456→76442，budgetMs 258000 不动；232 支合计 counts 10328、ms 1229166，根 verify.mjs 自身 2039，对外含根自证 +1 为 10329。vendor/VENDOR.json 重算只 nebula 变：67 文件 1,579,461 B，sha256 fd2f922fd69dfebf29e32fa5d9be5c0db6f4a062c81022c8ce4ab5d417f55d31。文档、描述和骨架同步；根验与最终提交记录见交付回执。还原按备份恢复 blueprint.js，撤回新增判据并回退探针、基线、清单、check-all 与文档，重生骨架。未 push、未发版、未同步实装、未重启 DSH、未写正式库。
+
 ## 发版后维护（2026-12-20，未发版）· P674 自举阶段合并无向边并遵守 80 条上限
 
 - 起点 clean HEAD 2c1c4b1e，version 0.78.0。隔离复现两枚 notes 新来源共享稀有词，旧 buildGraph 输出两条 s:0/t:1 语义边，度数 [2,2]、平均度数 2；正确应为一条边、度数 [1,1]。

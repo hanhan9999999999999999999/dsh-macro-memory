@@ -17,6 +17,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { getMeta, openStore, setMeta } from './store.js'
 import { nebulaHome } from './sources.js'
 import { LEVELS } from './adapters/meow.js'
+import { cut } from './text.js'
 
 export const NODE_LEVELS = LEVELS
 const MAX_IMPORT_NODES = 2000
@@ -80,7 +81,7 @@ function clampInt(value, min, max, fallback) {
 
 function text(value, max) {
   const s = String(value ?? '').trim()
-  return s.length > max ? s.slice(0, max) : s
+  return cut(s, max)
 }
 
 function keywordList(value) {
@@ -733,7 +734,7 @@ export function createFromTemplate(input = {}) {
     if (imported.length === 0) throw bad('选中的记忆都不在库里（可能已归档），没有可导入的内容', 409)
   }
 
-  const projectRoot = (project || title).slice(0, 80)
+  const projectRoot = cut(project || title, 80)
   const nodes = []
   const addNode = (node) => {
     nodes.push({
@@ -822,7 +823,7 @@ export function createFromTemplate(input = {}) {
       const row = item.row
       const body = String(row.content ?? '')
       addNode({
-        title: String(row.title ?? '') || body.slice(0, 40),
+        title: String(row.title ?? '') || cut(body, 40),
         content: body,
         level: item.level,
         importance: clampInt(row.importance, 1, 4, 2),
@@ -859,7 +860,7 @@ export function createFromTemplate(input = {}) {
         id,
         parentId,
         Number(node.ord) || 0,
-        text(node.title, MAX_TITLE) || text(node.content, MAX_TITLE).slice(0, 40) || '未命名节点',
+        text(node.title, MAX_TITLE) || cut(text(node.content, MAX_TITLE), 40) || '未命名节点',
         text(node.content, MAX_CONTENT),
         levelOf(node.level),
         clampInt(node.importance, 1, 4, 2),
@@ -1155,7 +1156,7 @@ export function importBlueprint(payload = {}, input = {}) {
       key: String(n.id ?? i),
       parentKey: n.parentId === undefined || n.parentId === null ? null : String(n.parentId),
       ord: clampInt(n.ord, 0, 100000, i),
-      title: head || body.slice(0, 40),
+      title: head || cut(body, 40),
       content: body || head,
       level: levelOf(n.level),
       importance: clampInt(n.importance, 1, 4, 2),
@@ -1165,7 +1166,7 @@ export function importBlueprint(payload = {}, input = {}) {
       goal: text(n.goal, 400) || null,
     }
     if (idMap.has(node.key)) {
-      const err = bad(`导入文件里有重复的节点 id：${node.key.slice(0, 120)}`)
+      const err = bad(`导入文件里有重复的节点 id：${cut(node.key, 120)}`)
       err.code = 'BLUEPRINT_IMPORT_DUPLICATE_ID'
       throw err
     }
@@ -1179,7 +1180,7 @@ export function importBlueprint(payload = {}, input = {}) {
   const visit = (key) => {
     if (done.has(key)) return
     if (visiting.has(key)) {
-      const err = bad(`导入文件里的父子关系有环：${key.slice(0, 120)}`)
+      const err = bad(`导入文件里的父子关系有环：${cut(key, 120)}`)
       err.code = 'BLUEPRINT_IMPORT_CYCLE'
       throw err
     }
@@ -1256,7 +1257,7 @@ export function upsertNode(blueprintId, input = {}) {
   }
   const content = text(input.content ?? existing?.content, MAX_CONTENT)
   if (!content) throw bad('节点正文不能为空')
-  const title = text(input.title ?? existing?.title, MAX_TITLE) || content.slice(0, 40)
+  const title = text(input.title ?? existing?.title, MAX_TITLE) || cut(content, 40)
   const level = levelOf(input.level ?? existing?.level)
   const parentId =
     input.parentId === undefined ? (existing?.parent_id ?? null) : input.parentId === null || input.parentId === '' ? null : String(input.parentId)
@@ -1443,7 +1444,7 @@ export function restoreBlueprint(blueprintId, input = {}) {
           ).run(
             node.parentId,
             node.ord,
-            node.title || node.content.slice(0, 40),
+            node.title || cut(node.content, 40),
             node.content,
             node.level,
             node.importance,
@@ -1466,7 +1467,7 @@ export function restoreBlueprint(blueprintId, input = {}) {
           String(blueprintId),
           node.parentId,
           node.ord,
-          node.title || node.content.slice(0, 40),
+          node.title || cut(node.content, 40),
           node.content,
           node.level,
           node.importance,
@@ -1717,8 +1718,8 @@ function searchCandidatesAt(dbPath, query, limit) {
         out.push({
           id: String(r.id),
           level,
-          title: String(r.title ?? '') || body.slice(0, 40),
-          snippet: body.slice(0, 120),
+          title: String(r.title ?? '') || cut(body, 40),
+          snippet: cut(body, 120),
           importance: Number(r.importance) || 1,
           updatedAt: Number(r.updated_at) || 0,
         })
@@ -1807,7 +1808,7 @@ export function adoptNode(blueprintId, input = {}) {
     String(blueprintId),
     parentId,
     clampInt(input.ord ?? Number(maxOrd?.m) + 1, 0, 100000, 0),
-    String(row.title ?? '') || body.slice(0, 40),
+    String(row.title ?? '') || cut(body, 40),
     body,
     found.level,
     clampInt(row.importance, 1, 4, 2),
@@ -2025,7 +2026,7 @@ export function publishBlueprint(blueprintId, opts = {}) {
           continue
         }
         const payload = {
-          title: node.title || content.slice(0, 40),
+          title: node.title || cut(content, 40),
           content,
           importance: clampInt(node.importance, 1, 4, 2),
           keywords: JSON.stringify(keywordList(node.keywords)),

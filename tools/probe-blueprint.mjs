@@ -1937,6 +1937,151 @@ ok('P542 发布后目录被替换成联接，回滚与永久删除也不得改�
   }
 })
 
+// [local-patch 2026-12-20 P675] 用户文本被 UTF-16 截断时不能留下半个 emoji 或替换字符。
+const emoji675 = String.fromCodePoint(0x1f600)
+ok('P675a 导入长标题与正文在 emoji 边界干净退让，并原样回读', () => {
+  const made675a = blueprint.importBlueprint({
+    title: 'P675 导入边界',
+    nodes: [{ title: '题'.repeat(199) + emoji675 + '尾', content: '文'.repeat(19999) + emoji675 + '尾' }],
+  })
+  const node675a = made675a.nodes[0]
+  assert.equal(node675a.title, '题'.repeat(199), '标题最多 200 个码元，完整的 emoji 放不下就整枚退让')
+  assert.equal(node675a.content, '文'.repeat(19999), '正文最多 20000 个码元，不能把 emoji 切成半个')
+  assert.equal(blueprint.getBlueprint(made675a.blueprint.id).nodes[0].title, '题'.repeat(199), '标题回读应保持一致')
+})
+
+ok('P675b 导入正文自动取短标题时避开 emoji 边界', () => {
+  const body675b = '导'.repeat(39) + emoji675 + '尾'
+  const made675b = blueprint.importBlueprint({ title: 'P675 导入派生标题', nodes: [{ content: body675b }] })
+  assert.equal(made675b.nodes[0].title, '导'.repeat(39), '40 码元内的短标题应退到 emoji 之前')
+  assert.equal(made675b.nodes[0].content, body675b, '未被截断的正文应保留完整 emoji 和尾部')
+})
+
+ok('P675c 新建与更新蓝图节点都无损截断标题和正文', () => {
+  const made675c = blueprint.createBlueprint({ title: 'P675 节点边界' }).blueprint
+  const first675c = blueprint.upsertNode(made675c.id, {
+    title: '新'.repeat(199) + emoji675 + '尾',
+    content: '新'.repeat(19999) + emoji675 + '尾',
+  }).nodes[0]
+  assert.equal(first675c.title, '新'.repeat(199), '新建节点标题应干净退让')
+  assert.equal(first675c.content, '新'.repeat(19999), '新建节点正文应干净退让')
+  const second675c = blueprint.upsertNode(made675c.id, {
+    id: first675c.id,
+    title: '改'.repeat(199) + emoji675 + '尾',
+    content: '改'.repeat(19999) + emoji675 + '尾',
+  }).nodes[0]
+  assert.equal(second675c.title, '改'.repeat(199), '更新节点标题应干净退让')
+  assert.equal(second675c.content, '改'.repeat(19999), '更新节点正文应干净退让')
+  const reread675c = blueprint.getBlueprint(made675c.id).nodes[0]
+  assert.equal(reread675c.title, second675c.title, '更新后的标题应原样回读')
+  assert.equal(reread675c.content, second675c.content, '更新后的正文应原样回读')
+})
+
+ok('P675d 节点未填标题时从带 emoji 的正文生成完整短标题', () => {
+  const made675d = blueprint.createBlueprint({ title: 'P675 节点派生标题' }).blueprint
+  const node675d = blueprint.upsertNode(made675d.id, { content: '条'.repeat(39) + emoji675 + '尾' }).nodes[0]
+  assert.equal(node675d.title, '条'.repeat(39), '自动标题应退到 emoji 之前')
+  assert.match(node675d.content, new RegExp(emoji675 + '尾$'), '正文中的 emoji 和尾部应完整保留')
+})
+
+ok('P675e 空白模板用边界处的名称生成项目和根节点时不留坏字符', () => {
+  const ws675e = makeWorkspace('ws-p675-template')
+  const stem675e = '项'.repeat(79)
+  const made675e = blueprint.createFromTemplate({
+    template: 'blank',
+    title: stem675e + emoji675 + '尾',
+    workspace: ws675e,
+  })
+  assert.equal(made675e.blueprint.title, stem675e + emoji675 + '尾', '未超限的蓝图标题应原样保留')
+  assert.equal(made675e.nodes[0].title, stem675e, '根节点项目名应干净退让')
+  assert.equal(made675e.nodes[0].project, stem675e, '项目字段应与根节点一致')
+  assert.equal(made675e.nodes[0].content, `从这里开始，写下「${stem675e}」的第一条记忆。`, '模板正文不应夹带替换字符或半个 emoji')
+})
+
+ok('P675f 快照恢复新增与更新节点时，显式字段和派生标题都无损', () => {
+  const made675f = blueprint.createBlueprint({ title: 'P675 快照边界' }).blueprint
+  const snapshot675f = (tail) => ({
+    nodes: [
+      { id: 'p675-snapshot-long', title: '题'.repeat(199) + emoji675 + tail, content: '文'.repeat(19999) + emoji675 + tail },
+      { id: 'p675-snapshot-derived', title: '', content: '派'.repeat(39) + emoji675 + tail },
+    ],
+  })
+  const check675f = (tail, stage) => {
+    const restored675f = blueprint.restoreBlueprint(made675f.id, snapshot675f(tail))
+    const long675f = restored675f.nodes.find((node) => node.id === 'p675-snapshot-long')
+    const derived675f = restored675f.nodes.find((node) => node.id === 'p675-snapshot-derived')
+    assert.equal(long675f.title, '题'.repeat(199), `${stage}的显式标题应干净退让`)
+    assert.equal(long675f.content, '文'.repeat(19999), `${stage}的显式正文应干净退让`)
+    assert.equal(derived675f.title, '派'.repeat(39), `${stage}的派生标题应干净退让`)
+    assert.equal(derived675f.content, '派'.repeat(39) + emoji675 + tail, `${stage}的完整正文应保留`)
+  }
+  check675f('首次', '新增节点')
+  check675f('再次', '更新节点')
+})
+
+ok('P675g 发布时由正文兜底的标题不带入坏字符', () => {
+  const ws675g = makeWorkspace('ws-p675-publish')
+  const made675g = blueprint.createBlueprint({ title: 'P675 发布边界', project: 'p675', workspace: ws675g }).blueprint
+  const draft675g = blueprint.upsertNode(made675g.id, {
+    title: '临时标题',
+    content: '发'.repeat(39) + emoji675 + '尾',
+    level: 'fact',
+  }).nodes[0]
+  openStore().prepare("UPDATE blueprint_nodes SET title = '' WHERE id = ?").run(draft675g.id)
+  const published675g = blueprint.publishBlueprint(made675g.id)
+  const written675g = published675g.written.find((item) => item.nodeId === draft675g.id)
+  assert.ok(written675g?.memoryId, '发布应写出一条真实记忆')
+  const mem675g = new DatabaseSync(join(ws675g, '.dsh-meow', 'memory.db'), { readOnly: true })
+  try {
+    const row675g = mem675g.prepare('SELECT title, content FROM fact WHERE id = ?').get(written675g.memoryId)
+    assert.equal(row675g.title, '发'.repeat(39), '记忆库里的兜底标题应干净退让')
+    assert.equal(row675g.content, '发'.repeat(39) + emoji675 + '尾', '记忆库正文应保留完整 emoji 和尾部')
+  } finally {
+    mem675g.close()
+  }
+})
+
+ok('P675h 候选检索摘要避开 emoji 边界，不把替换字符展示给用户', () => {
+  const ws675h = makeWorkspace('ws-p675-candidates')
+  const db675h = new DatabaseSync(join(ws675h, '.dsh-meow', 'memory.db'))
+  try {
+    db675h.prepare('INSERT INTO fact (id, title, content, importance, keywords, status, created_at, updated_at, project) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run('p675-candidate-row', '', '候'.repeat(119) + emoji675 + '尾 P675-candidate', 2, '[]', 'active', 1, 1, 'p675')
+  } finally {
+    db675h.close()
+  }
+  const found675h = blueprint.candidatesInWorkspace(ws675h, 'P675-candidate', 10).candidates.find((item) => item.id === 'p675-candidate-row')
+  assert.ok(found675h, '应能找到包含查询词的记忆')
+  assert.equal(found675h.snippet, '候'.repeat(119), '摘要最多 120 个码元，emoji 放不下就整枚退让')
+})
+
+ok('P675i 收编与从记忆库建模板时，无标题记录的派生标题都不带坏字符', () => {
+  const ws675i = makeWorkspace('ws-p675-adopt')
+  const body675i = '借'.repeat(39) + emoji675 + '尾 P675-adopted'
+  const db675i = new DatabaseSync(join(ws675i, '.dsh-meow', 'memory.db'))
+  try {
+    db675i.prepare('INSERT INTO fact (id, title, content, importance, keywords, status, created_at, updated_at, project) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run('p675-adopt-row', '', body675i, 2, '[]', 'active', 1, 1, 'p675')
+  } finally {
+    db675i.close()
+  }
+  const borrowed675i = blueprint.createBlueprint({ title: 'P675 收编', project: 'p675', workspace: ws675i }).blueprint
+  const adopted675i = blueprint.adoptNode(borrowed675i.id, { memoryId: 'p675-adopt-row' }).nodes[0]
+  assert.equal(adopted675i.title, '借'.repeat(39), '收编节点的派生标题应干净退让')
+  assert.equal(adopted675i.content, body675i, '收编节点正文应原样来自记忆库')
+  const templated675i = blueprint.createFromTemplate({
+    template: 'from-memory',
+    title: 'P675 记忆模板',
+    project: 'p675',
+    workspace: ws675i,
+    memoryIds: ['p675-adopt-row'],
+  })
+  const borrowedTemplate675i = templated675i.nodes.find((node) => node.memoryId === 'p675-adopt-row')
+  assert.ok(borrowedTemplate675i, '记忆模板应生成借用节点')
+  assert.equal(borrowedTemplate675i.title, '借'.repeat(39), '模板借用节点的派生标题应干净退让')
+  assert.equal(borrowedTemplate675i.content, body675i, '模板借用节点的完整正文应保留')
+})
+
 const { closeStore } = await import(pathToFileURL(at('vendor', 'dsh-memory-nebula', 'lib', 'host', 'store.js')).href)
 closeStore()
 const meowP409 = await import(pathToFileURL(at('vendor', 'meow-memory', 'lib', 'index.js')).href)
