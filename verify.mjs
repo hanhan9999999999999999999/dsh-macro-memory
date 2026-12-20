@@ -1783,7 +1783,7 @@ const neutral = optLines.some((l) => l.includes('cwd: neutralCwd') || /cwd:\s*st
   check(
     '上限: 补连结果把这一轮的上限一起交出来（空队列那次也一样）',
     (linksSrc33.match(/stopped: 'empty', budgetMs, limit/g) ?? []).length === 1 &&
-      /return \{ tried, linked, dropped, ambiguous, unavailable, left: readPending\(\)\.filter\(own\)\.length, stopped, budgetMs, limit \}/.test(linksSrc33),
+      /return \{ tried, linked, dropped, ambiguous, unavailable, left: readPending\(\)\.filter\(own\)\.length, stopped, budgetMs, limit, cleanupFailed \}/.test(linksSrc33),
     (linksSrc33.match(/budgetMs, limit/g) ?? []).length + ' 处',
   )
   check(
@@ -3304,7 +3304,7 @@ const neutral = optLines.some((l) => l.includes('cwd: neutralCwd') || /cwd:\s*st
   check(
     '队列: 只有「真没有」才摘，且两种新计数都交出去（空队列也一样）',
     /if \(da\.kind !== 'ok' \|\| db\.kind !== 'ok'\) \{\s*\n\s*dropped \+= 1/.test(linksSrc51) &&
-      /return \{ tried, linked, dropped, ambiguous, unavailable, left: readPending\(\)\.filter\(own\)\.length, stopped, budgetMs, limit \}/.test(
+      /return \{ tried, linked, dropped, ambiguous, unavailable, left: readPending\(\)\.filter\(own\)\.length, stopped, budgetMs, limit, cleanupFailed \}/.test(
         linksSrc51,
       ) &&
       /if \(list\.length === 0\)\s*\n\s*return \{[^}]*ambiguous: 0, unavailable: 0/.test(linksSrc51),

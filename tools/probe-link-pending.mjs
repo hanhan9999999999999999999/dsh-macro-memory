@@ -371,6 +371,79 @@ ok(
   JSON.stringify({ q719fixed, count: after719fixed.length, panel: panel719fixed.slice(0, 260) }),
 )
 
+// P733：星图动作与队列清账是两笔写入。队列清账失败时，不能把仍留在盘上的欠账报成已经补掉或摘除。
+const ws733 = join(home, 'p733-workspace')
+const own733 = (id) => links.readPending().some((e) => e.a === id || e.b === id)
+links.queuePendingEx('p733-link-a', 'p733-link-b', 'P733 已连上但清账失败', links.PENDING_REASONS.notBuilt, ws733)
+const origRename733 = fs.renameSync
+let block733 = true
+let hit733 = 0
+fs.renameSync = function (from, to) {
+  if (block733 && String(to) === String(links.pendingPath())) {
+    hit733 += 1
+    throw new Error('P733 pending cleanup blocked')
+  }
+  return origRename733.apply(this, arguments)
+}
+syncBuiltinESMExports()
+try {
+  const linkedBlocked733 = await links.flushPending({
+    tryCall: async () => ({ entry: {}, text: links.LINKED_MARK }),
+    isLinked: links.isLinkedText,
+    resolve: async (id) => ({ kind: 'ok', id }),
+    exec: { cwd: ws733 }, workspace: ws733, budgetMs: 4000, limit: 10,
+  })
+  ok(
+    hit733 === 1 && linkedBlocked733.linked === 1 && linkedBlocked733.left === 1 && linkedBlocked733.cleanupFailed === 1
+      && own733('p733-link-a'),
+    'P733a 星图已连上但队列清账写盘失败：如实报一笔清账失败，旧欠账仍在盘上',
+    JSON.stringify({ hit733, result: linkedBlocked733, remains: own733('p733-link-a') }),
+  )
+  block733 = false
+  const linkedRetry733 = await links.flushPending({
+    tryCall: async () => ({ entry: {}, text: links.LINKED_MARK }),
+    isLinked: links.isLinkedText,
+    resolve: async (id) => ({ kind: 'ok', id }),
+    exec: { cwd: ws733 }, workspace: ws733, budgetMs: 4000, limit: 10,
+  })
+  ok(
+    linkedRetry733.linked === 1 && (linkedRetry733.cleanupFailed ?? 0) === 0 && linkedRetry733.left === 0 && !own733('p733-link-a'),
+    'P733b 写入恢复后清账成功：失败数归零，已经连上的那一笔才从队列消失',
+    JSON.stringify({ result: linkedRetry733, remains: own733('p733-link-a') }),
+  )
+  links.queuePendingEx('p733-drop-a', 'p733-drop-b', 'P733 死链但摘除失败', links.PENDING_REASONS.notBuilt, ws733)
+  block733 = true
+  hit733 = 0
+  const droppedBlocked733 = await links.flushPending({
+    tryCall: async () => ({ entry: {} }),
+    isLinked: links.isLinkedText,
+    resolve: async (id) => ({ kind: id === 'p733-drop-b' ? 'missing' : 'ok', id }),
+    exec: { cwd: ws733 }, workspace: ws733, budgetMs: 4000, limit: 10,
+  })
+  ok(
+    hit733 === 1 && droppedBlocked733.dropped === 0 && droppedBlocked733.left === 1 && droppedBlocked733.cleanupFailed === 1
+      && own733('p733-drop-a'),
+    'P733c 死链摘除的队列写盘失败：不报成已经摘掉，旧欠账仍在盘上等待重试',
+    JSON.stringify({ hit733, result: droppedBlocked733, remains: own733('p733-drop-a') }),
+  )
+  block733 = false
+  const droppedRetry733 = await links.flushPending({
+    tryCall: async () => ({ entry: {} }),
+    isLinked: links.isLinkedText,
+    resolve: async (id) => ({ kind: id === 'p733-drop-b' ? 'missing' : 'ok', id }),
+    exec: { cwd: ws733 }, workspace: ws733, budgetMs: 4000, limit: 10,
+  })
+  ok(
+    droppedRetry733.dropped === 1 && (droppedRetry733.cleanupFailed ?? 0) === 0 && droppedRetry733.left === 0 && !own733('p733-drop-a'),
+    'P733d 写入恢复后死链才真正摘除：盘点数与盘上队列一致',
+    JSON.stringify({ result: droppedRetry733, remains: own733('p733-drop-a') }),
+  )
+} finally {
+  block733 = false
+  fs.renameSync = origRename733
+  syncBuiltinESMExports()
+}
+
 eng2.close()
 eng.close()
 try { rmSync(home, { recursive: true, force: true }) } catch {}

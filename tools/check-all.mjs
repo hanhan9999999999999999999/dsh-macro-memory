@@ -105,7 +105,7 @@ const STEPS = [
   ['tools/probe-restore-live.mjs', '复原活库前先体检源库、源库指到活库本身要拦住、dry-run 不写盘'],
   ['tools/probe-import-links.mjs', '导入的连线：对端在库里也接上，接不上的要进回执，重复边合并'],
   ['tools/probe-import-coerce.mjs', '导入时被兜底改写的字段与同文件重复的 id 都要逐行说出来；P658 矛盾的可见范围在预览前整批拒绝'],
-  ['tools/probe-link-pending.mjs', '断线要撤掉待补队列里那一笔，队列本来就空时不许假称撤过；面板的过期欠账只统计本工作区当前视角可见的条目（P696）；已有旧欠账时若新请求写队列失败，面板同时披露失败并保留旧账，恢复写入后清零告警（P719）'],
+  ['tools/probe-link-pending.mjs', '断线要撤掉待补队列里那一笔，队列本来就空时不许假称撤过；面板的过期欠账只统计本工作区当前视角可见的条目（P696）；已有旧欠账时若新请求写队列失败，面板同时披露失败并保留旧账，恢复写入后清零告警（P719）；P733 补连轮清队列写盘失败时如实报 cleanupFailed，没落盘的摘除不计入 dropped，恢复后重试与成功计数照常'],
   ['tools/probe-dream-supersedes.mjs', '整理账本那句「一次做完」给的 id 不能被切回 8 位'],
   ['tools/probe-round-args.mjs', 'k / content_max 给小数要说清按几条几条算，整数不多话'],
   ['tools/probe-mute-missing.mjs', '静音时星图还没巡到：要说清等一轮再试，不许报成摘掉 N 跳'],
