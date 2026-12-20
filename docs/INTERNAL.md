@@ -1,3 +1,16 @@
+## 发版后维护（2026-12-20，未发版）· P699 落选临时组不得消耗主题页成员（内部台账）
+
+- 起点 HEAD 23ea5986b8059511f62de39e3d62715bd161b4f7，版本仍 0.78.0；工作树仅原有未跟踪 deliverables/。改前备份 D:/备份/20261220-134028-p699-topic-greedy/originals-head.zip（25,363,304 B，git archive HEAD，magic 504b0304），SHA-256 FD6CC55333D2AE7295937D32755E0091CFFBCDD86BFE56E6D49FA0F289559394；.analysis/p699-backup-path.txt 记录路径、起点与逐文件还原办法。仅改生产算法与局部探针、台账，不碰正式库、不重启进程。
+
+- 根因：lib/macro/topicpages.js 的 buildTopicPages 在同一项目桶内贪心成簇。旧循环对 seed 立即 taken.add，扩张时对每个与当前临时组全员两两共享达到 minShared 的成员也立即占用。若最终 group.length < minMembers，该组不生成页面，但成员仍留在 taken，后面的种子再也选不到它们。触发并不需要异常数据：A 与 B 共享两词，B 又与 C、D 共享另两词，C、D 彼此也达标，而 A 与 C、D 不兼容；默认门槛下旧算法先临时组 A、B（不足三条丢弃），C、D 只剩两条，最终一页也没有、四条全报孤儿。逆序却本就能找到 B、C、D 合法页，证实结果受输入顺序影响。
+
+- 影响面：仅开启 topicPages='on' 时的主题页成组及随之的导航覆盖/孤儿统计；关闭时仍不读不聚。检索内容、关键词、原始记忆、持久化旁表、页面配置不变。历史结果没有缓存需清；修复后符合条件的组在下一次聚页正常出现。
+
+- 最小修法：每个 seed 的临时成员只记在局部 picked；已正式入页的 taken 与 picked 都阻止重复选入，fits 仍逐成员做共享关键词门槛。仅当 group.length 达到 minMembers，才将整组写入 taken 并保留。未达门槛的临时组释放给后续种子重试。保留 minShared/minMembers/page 上限/去重/排序/字节膨胀口径，不引入新依赖、迁移或后台任务。
+
+- 验收：正式 tools/probe-topic-pages.mjs 52→55，P699a 默认门槛原顺序须仅 B、C、D 成页且 orphans=1；P699b 逆序正对照旧实现本就通过；P699c minMembers=4 时先失败的宽词表成员不妨碍其余四条组成完整页。旧 .analysis/p699-red.log exit1，53过2败，仅 a/c 失败。修后 p699-green1.log 实际1406ms、p699-green2.log 全过55/55，均 exit0；纯函数 scratch .analysis/p699-repro.mjs 同样从 exit1 转 exit0，落单 A 不入页。局部相邻 search-hygiene 7/7、precomputed 83/83、fusion ALL PASS；只清本次 fusion 自建的 E:/Temp/macro-fusion-home-nLTuRa，未删其它会话文件。未全量。
+
+- 工程账：tools/baselines.json 仅 probe-topic-pages counts 52→55、ms 1680→1406、budgetMs 30000 不变；236 支 total counts 10464、ms 1232171，根 verify 自身2039，对外公开含根自证1=10465。五份公开计数与 EVAL 当前健康读数同步，P698 保留为历史；CHANGELOG/INTERNAL/FIX 与 check-all 描述、骨架同步。
 ## 发版后维护（2026-12-20，未发版）· P698 防误删闸的码点口径（内部台账）
 
 - 起点 HEAD 71c3c0c4125ca01bfb050547f1d807b6b653a423，版本仍 0.78.0。改前备份 D:/备份/20261220-133204-p698-shrink-guard-codepoints/originals-head.zip，25,360,595 B，SHA-256 54410ed874cfea1f81cd345cacc69158b1a5e2f4451782732df745c19896a7c2，magic 504b0304；由 git archive HEAD 生成。.analysis/p698-backup-path.txt 记路径、起点、校验值与还原办法。只改保护闸与局部回归，不写正式库或动 DSH 进程。

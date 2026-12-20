@@ -306,6 +306,37 @@ check('P7g Config schema 有 topicPages 且默认取 DEFAULTS', /topicPages: z\.
   )
 }
 
+// [local-patch 2026-12-20 P699] 未过门槛的临时组不得消耗成员：先凑成的一对会拦住后面本可成页的三条。
+{
+  const topic = (id, keywords) => row(id, { project: 'P699主题', keywords, content: `P699 ${id} 的正文足够长，用来验证贪心聚页不丢有效主题。` })
+  const a = topic('p699a1-aaaaaaaaaaaaaaaaaaaaaaaaaa', ['甲一', '甲二'])
+  const b = topic('p699b2-bbbbbbbbbbbbbbbbbbbbbbbbbb', ['甲一', '甲二', '共同一', '共同二'])
+  const c = topic('p699c3-cccccccccccccccccccccccccc', ['共同一', '共同二', '丙一', '丙二'])
+  const d = topic('p699d4-dddddddddddddddddddddddddd', ['共同一', '共同二', '丁一', '丁二'])
+  const valid = [b, c, d]
+  const want = valid.map((r) => r.row.id).sort().join(',')
+  const first = T.buildTopicPages([a, b, c, d])
+  check(
+    'P699a 先配对成两人的临时组未成页，之后彼此共享两词的三条仍须成页，只有落单者算孤儿',
+    first.pages.length === 1 && first.pages[0].total === 3 && first.pages[0].all.map((m) => m.id).sort().join(',') === want && first.orphans === 1,
+    `pages=${JSON.stringify(first.pages.map((p) => [p.total, p.all.map((m) => m.id)]))} orphans=${first.orphans}`,
+  )
+  const reversed = T.buildTopicPages([d, c, b, a])
+  check(
+    'P699b 正对照：逆序时本来就能成页，顺序改变不能改变谁够门槛',
+    reversed.pages.length === 1 && reversed.pages[0].total === 3 && reversed.pages[0].all.map((m) => m.id).sort().join(',') === want && reversed.orphans === 1,
+    `pages=${JSON.stringify(reversed.pages.map((p) => [p.total, p.all.map((m) => m.id)]))} orphans=${reversed.orphans}`,
+  )
+  const e = topic('p699e5-eeeeeeeeeeeeeeeeeeeeeeeeee', ['甲一', '甲二', '共同一', '共同二', '戊一', '戊二'])
+  const quartet = T.buildTopicPages([a, e, c, d, b], { minMembers: 4 })
+  const quartetIds = [e, c, d, b].map((r) => r.row.id).sort().join(',')
+  check(
+    'P699c 门槛可配置：minMembers=4 时先失败的两条不妨碍四条的完整组，落单者仍为孤儿',
+    quartet.pages.length === 1 && quartet.pages[0].total === 4 && quartet.pages[0].all.map((m) => m.id).sort().join(',') === quartetIds && quartet.orphans === 1,
+    `pages=${JSON.stringify(quartet.pages.map((p) => [p.total, p.all.map((m) => m.id)]))} orphans=${quartet.orphans}`,
+  )
+}
+
 rmSync(sandboxHome, { recursive: true, force: true })
 console.log(`\n合计 ${pass + fail} 条：PASS ${pass} / FAIL ${fail}`)
 if (fail > 0) {
