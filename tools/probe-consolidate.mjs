@@ -366,6 +366,56 @@ check(
   kwDropped.text.slice(-240),
 )
 
+// ── 11. [local-patch 2026-12-20 P710] suggest 列出的日期来自真实检索回执的 day，缺字段时按本机日期兜底 ──
+const actualSearchHit = (n, patch = {}) => {
+  const { created_at: oldProbeField, ...rest } = hit(n, patch)
+  void oldProbeField
+  return rest
+}
+const shownDates = [actualSearchHit(1, { day: '2026-11-20' }), actualSearchHit(2, { day: '2026-11-21 08:05' }), actualSearchHit(3, { day: '2026-11-22' })]
+const datedSuggest = await run({ consolidate: 'suggest' }, { hits: shownDates })
+check(
+  'P710a 真实 memory_search 形状只有 day、没有 created_at：三条建议分别显示各自日期，带时刻只取日期',
+  datedSuggest.text.includes('0old1000（fact，2026-11-20）「') &&
+    datedSuggest.text.includes('0old2000（fact，2026-11-21）「') &&
+    datedSuggest.text.includes('0old3000（fact，2026-11-22）「') &&
+    !datedSuggest.text.includes('日期未知') && !datedSuggest.text.includes('08:05'),
+  datedSuggest.text.slice(datedSuggest.text.indexOf('这批'), datedSuggest.text.indexOf('如果它们')),
+)
+const p710Local = (y, m, d, hh, mm) => {
+  const dt = new Date(y, m - 1, d, hh, mm, 0, 0)
+  const p = (v) => String(v).padStart(2, '0')
+  return `${dt.getFullYear()}-${p(dt.getMonth() + 1)}-${p(dt.getDate())}`
+}
+const numericStamp = new Date(2026, 11, 20, 0, 30, 0, 0).getTime()
+const numericSuggest = await run({ consolidate: 'suggest' }, { hits: [1, 2, 3].map((n) => hit(n, { created_at: numericStamp + n })) })
+const numericExpected = p710Local(2026, 12, 20, 0, 30)
+check(
+  'P710b 回执缺 day、created_at 是毫秒时间戳：按本机日历转换（东八区凌晨不因 UTC 退到前一天）',
+  numericSuggest.text.includes(`0old1000（fact，${numericExpected}）「`) &&
+    numericSuggest.text.includes(`0old3000（fact，${numericExpected}）「`) &&
+    !numericSuggest.text.includes(String(numericStamp).slice(0, 10)) && !numericSuggest.text.includes('日期未知'),
+  `want=${numericExpected} / ${numericSuggest.text.slice(numericSuggest.text.indexOf('这批'), numericSuggest.text.indexOf('如果它们'))}`,
+)
+const camelSuggest = await run({ consolidate: 'suggest' }, { hits: [1, 2, 3].map((n) => hit(n, { created_at: undefined, createdAt: numericStamp + n })) })
+check(
+  'P710c createdAt 别名同样按时间戳转换，不把前几位数字当日期',
+  camelSuggest.text.includes(`0old1000（fact，${numericExpected}）「`) && !camelSuggest.text.includes(String(numericStamp).slice(0, 10)),
+  camelSuggest.text.slice(camelSuggest.text.indexOf('这批'), camelSuggest.text.indexOf('如果它们')),
+)
+const isoSuggest = await run({ consolidate: 'suggest' }, { hits: [1, 2, 3].map((n) => hit(n, { created_at: '2026-11-20T23:30:00Z' })) })
+check(
+  'P710d 兼容旧探针/旧调用方的 ISO 日期串：仍取 YYYY-MM-DD，不把正文里原有写法改掉',
+  isoSuggest.text.includes('0old1000（fact，2026-11-20）「') && isoSuggest.text.includes('0old3000（fact，2026-11-20）「') && !isoSuggest.text.includes('T23:30'),
+  isoSuggest.text.slice(isoSuggest.text.indexOf('这批'), isoSuggest.text.indexOf('如果它们')),
+)
+const noDateSuggest = await run({ consolidate: 'suggest' }, { hits: [1, 2, 3].map((n) => actualSearchHit(n, n === 1 ? {} : n === 2 ? { day: 'not-a-date' } : { created_at: 0 })) })
+check(
+  'P710e 正对照：三处都不给可识别日期时才写「日期未知」，不拿占位字或零值编日期',
+  (noDateSuggest.text.match(/（fact，日期未知）/g) ?? []).length === 3 && !noDateSuggest.text.includes('1970-01-01') && !noDateSuggest.text.includes('NaN'),
+  noDateSuggest.text.slice(noDateSuggest.text.indexOf('这批'), noDateSuggest.text.indexOf('如果它们')),
+)
+
 console.log('')
 if (fail === 0) {
   console.log(GREEN(`ALL PASS（${pass} 条）`))

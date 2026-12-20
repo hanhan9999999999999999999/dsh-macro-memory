@@ -1,3 +1,15 @@
+## 发版后维护（2026-12-20，未发版）· P710 巩固建议旧条日期改读真实检索回执（内部台账）
+
+- 起点 HEAD f8748c08f3c980f64b29e21626ccabebe3d686ed，版本0.78.0，tracked clean仅原有未跟踪deliverables/。改前备份 D:\备份\20261220-151419-p710-consolidate-date\originals-head.zip，25,396,660 B，SHA-256 78ec3047b5ad536ca90de49803808b92a90655e0ab7573fcb17ff0f50bfbb929，ZIP头504b0304，git archive HEAD。还原本轮生产文件可执行 git restore --source=f8748c08f3c980f64b29e21626ccabebe3d686ed -- lib/macro/defs/remember.js；未动正式库、vendor或进程。
+
+- 根因：真实 meow-memory memory_search 回执的命中给出 day（来自关键词日期或本机 stampWhen）与数字 updated_at，没有 created_at／createdAt；lib/macro/defs/remember.js 的 consolidateSignals 却只读取后两者再截前十码元，正常数值和日期全部落空，老 ISO 桩才碰巧过。只影响写入后的建议显示，不改正文、排序、落库或持久化。隔离用真实临时引擎、四个不同事实、consolidate:suggest，旧回执三条均写日期未知，而临时 SQLite 中四条 created_at／updated_at 均有效数值；`.analysis/p710-repro-old.log` exit1，修后 `.analysis/p710-repro-after.log` exit0，三条改为本机 2026-12-20，临时库时间戳原样且夹具清理。
+
+- 最小修：consolidateSignals 前置 consolidateDayOf(hit)，优先取 hit.day 的 YYYY-MM-DD 前缀（保留带时分文本也只显示日期）；否则取 created_at ?? createdAt，纯数字字符串或数字仅有限正数交 Date 与现有 dayStamp 按本机日期输出；旧 ISO 文本保留日期前缀兼容，空、零、NaN 或无效日期仍为空。未改 vendor、写入策略、显示模板或其它调用者。
+
+- 验收：正式 tools/probe-consolidate.mjs 29→34条（P710a–e）：a 三条真实回执形状 day（含带时分只取日）逐个正确且无时间或未知；b 数字 created_at 本机凌晨日期；c 驼峰 createdAt；d 老 ISO 文本兼容；e 缺失／零／无效日期正对照仍未知。旧生产 `.analysis/p710-red.log` exit1、31过3败，仅 a/b/c 失败，d/e 通过；修后 `.analysis/p710-green1.log` 与 `.analysis/p710-green2.log` 均exit0，ALL PASS（34条）。相邻独立exit0：`.analysis/p710-adj-scope.log` 36/36，`.analysis/p710-adj-supersede.log` 48过，`.analysis/p710-adj-dream-supersedes.log` 全过。
+
+- 基线：tools/baselines.json 中 probe-consolidate counts 29→34、ms 462→192，budgetMs 30000不变；236支合计 counts 10501→10506、ms 1235739→1235469。根验证自身2039在表内，对外公开=总+1=10507。定向 .analysis/p710-targeted.log exit0、1/1、34条与基线一致；直接新测192ms，runner提示一次4.2s的耗时波动不判红，直接探针两次均正常全过。根验 `.analysis/p710-verify-timed.log` exit0、wall11585ms、ALL PASS，MT068文档10507=实测10507（其它8467+根验证自身2039+根自证1）。仅局部与根验，未全量，未push、未发版、未重启或同步正式实例。
+
 ## 发版后维护（2026-12-20，未发版）· P709 项目与列表日期按本机日历日（内部台账）
 
 - 起点 HEAD 0d025d5fff9fe437f518b5ff6692c3d8ee2066b5，版本0.78.0，tracked clean仅原有未跟踪deliverables/。改前备份 D:\备份\20261220-145441-p709-local-dates\originals-head.zip，25,392,894 B，SHA-256 a171e2488796cb2885258ed2854a45b2d0820bfe7a0fa31c14a4f2af3186909c，ZIP头504b0304。只还原本轮生产改动可执行 git restore --source=0d025d5fff9fe437f518b5ff6692c3d8ee2066b5 -- lib/macro/projectprofile.js lib/macro/list.js lib/macro/defs/project.js；不用备份整包盖其它文件，未动正式库或进程。

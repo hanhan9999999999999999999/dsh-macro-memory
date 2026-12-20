@@ -132,7 +132,7 @@ const STEPS = [
   ['tools/probe-ruler.mjs', '两把尺子：相似度（cosine）与逐字重复度（词集 Jaccard）并报、与写侧合并判据同源、长文嵌一句要点名'],
   ['tools/probe-gold.mjs', '准确率量尺：40 条真实样张 × 45 条自然问句，hit@1 / hit@3 / MRR 三档 + 阴性对照'],
   ['tools/probe-mq.mjs', '查询分解量尺：20 条双实体问句上 off/conservative 两态（原榜前 3 不动、名次不变差、有增量、阴性对照）'],
-  ['tools/probe-consolidate.mjs', '写入端巩固量尺：桩 flow 数调用——off 不发 search / suggest 不写库 / write 恰好多 1 条 / 语义层满只提示并条'],
+  ['tools/probe-consolidate.mjs', '写入端巩固量尺：桩 flow 数调用——off 不发 search / suggest 不写库 / write 恰好多 1 条 / 语义层满只提示并条；建议中的旧条日期优先取检索的 day，缺省时按本机日期转换毫秒时间戳并兼容 ISO 日期（P710）'],
   ['tools/probe-maintenance-unicode.mjs', '自动巩固与取代的派生文字保留完整 Unicode 字符：摘要小标题、超长首行、自动落库、显式取代与读回长标记都不产生孤立代理或替换字符；旧条正文、状态和普通截断保持原样（P689）'],
   ['tools/probe-hygiene.mjs', '写入端通胀量尺：真库数 read_count（检索不冒充读）/ 自证率与层通胀的阳性与阴性对照'],
   ['tools/probe-supersede.mjs', '自动取代量尺：桩 flow 数调用——off 不检索 / suggest 一个字不写库 / apply 才标 stale / 五类判据各有阴性对照'],
