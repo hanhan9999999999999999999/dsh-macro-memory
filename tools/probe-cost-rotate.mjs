@@ -8,7 +8,7 @@
  *
  * 用法：node tools/probe-cost-rotate.mjs
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync, statSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -133,6 +133,39 @@ check('P714c 正对照：写回成功且两代可读后，旧账与新账一同�
   recovered.stats.calls === 2 && recoveredTools.includes('old-good') && recoveredTools.includes('new-good') &&
     !recovered.body.includes('次记账都失败了') && !recovered.body.includes('这次读不出来'),
   `calls=${recovered.stats.calls} tools=${recoveredTools.join(',')}`)
+
+// ── P720 轮转失败但追加成功时，正常合计不能把轮转故障藏起来 ──────────────
+rmSync(file, { recursive: true, force: true })
+rmSync(archive, { recursive: true, force: true })
+const archived720 = { tool: 'archived-720', ok: true, argsChars: 1, resultChars: 2, ms: 3 }
+const oversized720 = { tool: 'oversized-720', ok: true, argsChars: 1, resultChars: 2_200_000, ms: 4, pad: 'x'.repeat(2_200_000) }
+writeFileSync(archive, `${JSON.stringify(archived720)}\n`, 'utf8')
+writeFileSync(file, `${JSON.stringify(oversized720)}\n`, 'utf8')
+chmodSync(archive, 0o444)
+const archiveBefore720 = readFileSync(archive, 'utf8')
+cost.recordCall({ tool: 'kept-in-current-1', ok: true, argsChars: 2, resultChars: 3, ms: 1 })
+const current720 = () => readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line).tool)
+const failedRotate720 = cost.readCost(10)
+check('P720a 轮转失败但新账追加成功时，仍保留全部可读记录并明确提示轮转失败',
+  readFileSync(archive, 'utf8') === archiveBefore720 && current720().join(',') === 'oversized-720,kept-in-current-1' &&
+    failedRotate720.stats.calls === 3 && failedRotate720.body.includes('最近 1 次成本账轮转失败了') &&
+    failedRotate720.body.includes('旧账没有切到 cost.jsonl.1') && failedRotate720.body.includes('仍追加在原文件里'),
+  `calls=${failedRotate720.stats.calls} ` + failedRotate720.body.split('\n').filter((line) => line.startsWith('注意：')).join(' / ').slice(0, 260))
+cost.recordCall({ tool: 'kept-in-current-2', ok: true, argsChars: 2, resultChars: 3, ms: 1 })
+const twiceRotate720 = cost.readCost(10)
+check('P720b 连续轮转失败累加次数，不把新记录误报为写入失败',
+  current720().join(',') === 'oversized-720,kept-in-current-1,kept-in-current-2' && twiceRotate720.stats.calls === 4 &&
+    twiceRotate720.body.includes('最近 2 次成本账轮转失败了') && !twiceRotate720.body.includes('次记账都失败了'),
+  `calls=${twiceRotate720.stats.calls} ` + twiceRotate720.body.split('\n').filter((line) => line.startsWith('注意：')).join(' / ').slice(0, 260))
+chmodSync(archive, 0o666)
+cost.recordCall({ tool: 'after-rotate-recovers', ok: true, argsChars: 2, resultChars: 3, ms: 1 })
+const recovered720 = cost.readCost(10)
+const recoveredTools720 = recovered720.stats.byTool.map((one) => one.name)
+check('P720c 正对照：归档可写后再次记账成功轮转并清除告警，新当前代只有新记录',
+  current720().join(',') === 'after-rotate-recovers' && readFileSync(archive, 'utf8').includes('oversized-720') &&
+    recovered720.stats.calls === 4 && recoveredTools720.includes('after-rotate-recovers') &&
+    !recovered720.body.includes('成本账轮转失败了') && !recovered720.body.includes('次记账都失败了'),
+  `calls=${recovered720.stats.calls} tools=${recoveredTools720.join(',')}`)
 
 console.log('---')
 console.log(fail === 0 ? `ALL PASS（${pass} 条）` : `${pass} 通过 / ${fail} 失败`)
