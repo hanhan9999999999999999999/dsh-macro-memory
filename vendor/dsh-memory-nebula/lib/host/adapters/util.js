@@ -64,7 +64,8 @@ export function firstLine(text, max = 46) {
     .map((x) => x.trim())
     .find((x) => x.length > 0)
   const s = (line || '').replace(/^#+\s*/, '')
-  return s.length > max ? s.slice(0, max) + '…' : s
+  const head = cut(s, max)
+  return s.length > max ? head + '…' : head
 }
 
 /**

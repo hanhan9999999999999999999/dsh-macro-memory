@@ -1,3 +1,17 @@
+## 发版后维护（2026-12-20，未发版）· P693 星图适配器标题与标签按字素簇截断（内部台账）
+
+- 起点 HEAD 92e28b06825d375c28de41e34ea8b519914d986f，版本仍 0.78.0。备份 D:/备份/20261220-125237-p693-adapter-labels/originals-head.zip，25,336,531 B，SHA-256 2e7b630b507fc49aefca4a8be45661b5f568133e491284774d6831c90c9418c3；.analysis/p693-backup-path.txt。备份由 git archive HEAD 生成，仅用于还原改动文件，未包含正式库、进程或 .analysis。
+
+- 根因链：vendor/dsh-memory-nebula/lib/host/adapters/util.js:64 firstLine 清理首行后 raw `s.length > max ? s.slice(0,max)+"…" : s`（max 默认46）；notes.js:161 makeNode 先对正文调用 firstLine 派生 title（显式字段保留），再将 title raw slice 到42作 label；ingest.js:126 与 sqlite.js:243 也对 title||content raw slice 42。P691 只修了这些来源共用的键清洗 slugKey，P690–P692 只覆盖 workspaceKey、连线备注与事件载荷；meow 适配器本来就用字素安全 clip(title,42)，因此其他来源成为剩下未收口的同类入口。graph.js 的 buildGraph 使用 node.title||clip(node.label,60) 并原样返回 label，坏字符先在适配器节点上产生，不是主库内容损坏。
+
+- 最小修法：util.firstLine 先 `const head=cut(s,max)`，仍只当原串长于 max 时追加原省略号，否则返回 head；notes.js 的 label 改用已导入 cut(title,42)+(title.length>42?"…":"")；ingest.js 与 sqlite.js 引入 ../text.js 的 cut，在 nodes.push 前取 const shown=title||content，label=cut(shown,42)+(shown.length>42?"…":"")。cut 以 Intl.Segmenter 完整字素簇决定末端，宽度口径仍 UTF-16；放不下的簇整体退让，恰好放得下的宽字符与普通 ASCII 原样。未改原正文/标题存储、schema、其他适配器、图算法或历史显示缓存，也没有新依赖。
+
+- 隔离与红绿：.analysis/p693-repro.mjs 自建临时目录与临时 home，真实 firstLine、notes scan、ingest appendIngest 后 scan、sqlite 临时 DB scan；旧 p693-repro.log 的 firstLine 输出 units47/lone:true/tail 7532 d83d 2026，三路 label lone:true；修后 p693-repro-after.log 各 lone:false。正式 tools/probe-nebula-adapter-labels.mjs 九项 P693a–i 在改生产前运行 .analysis/p693-red.log，exit1、3/9、wall853ms：FAIL a（甲尾孤立高代理）、d（自动 title 与 label 坏）、e（肤色标题 label 坏）、g（真实推送 scan 标签坏）、h（SQLite 标题标签坏）、i（无标题正文回退国旗半枚），b/c/f 正对照 PASS。修后 p693-green1.log wall479ms、p693-green2.log wall432ms 均 exit0 ALL PASS 9/9；node --check 四源码及探针通过。相邻 p693-adj-probe-nebula-text.log 6/6、p693-adj-probe-nebula-link-unicode.log 19/19、p693-adj-probe-nebula-adapter-walk.log 9/9、p693-adj-probe-nebula-adapter-sqlite.log 8/8、p693-adj-probe-nebula-ingest.log 17/17、p693-adj-probe-nebula.log 178/178、p693-adj-probe-host.log ALL PASS；仅局部，未全量。
+
+- 工程账：tools/baselines.json 是 counts/ms/budgetMs 映射；.analysis/p693-baselines.cjs 先核对旧235项合计 counts10431/ms1229766 与新键不存在，再写 tools/probe-nebula-adapter-labels.mjs 的 counts9/ms479/budgetMs30000。236项合计 counts10440/ms1230245，根verify自身2039已计表内，公开口径另加根自证1=10441。vendor/VENDOR.json 重生后仅 nebula 变更：67文件/1579334B/sha256 7e002e15958c5e1fb01a8e4dbec27d48de555235b077908f0e7da230e8be4937，其余厂商不变。check-all 添加新探针说明及 GROUPS.nebula 登记，定向 --only=probe-nebula-adapter-labels.mjs exit0、1/1、9条与基线一致。五份公开计数文档、EVAL当前健康行、CHANGELOG、INTERNAL、FIX与骨架同步，最终根验以 .analysis/p693-verify.log 的 MT068 实测对账为准。
+
+- 范围边界：这是星图读取外部来源时的展示字段损坏；原笔记、推送 JSONL、外部 SQLite 数据及 meow 主库没有被改。修后新扫描生成的标题/标签保留完整字符，不主动重建旧快照或搬移数据，不重启或同步实装。临时探针目录已清理，无正式库写入。
+
 ## 发版后维护（2026-12-20，未发版）· P692 星图事件载荷按字素簇安全限长（内部台账）
 
 - 起点 HEAD bb7287672315225c55eb64217ab6554686e29126，版本仍 0.78.0。备份 D:/备份/20261220-124450-p692-nebula-event-payload/originals-head.zip，25,331,742 B，SHA-256 274AD8F1314E5B429E26CA4D05E9E6F003E1A468CCC5EE23DFB9CAC8484D8ECA，magic 504b0304；.analysis/p692-backup-path.txt。备份由 git archive HEAD 生成，仅恢复改动文件时用；未包含正式库、进程或 .analysis。

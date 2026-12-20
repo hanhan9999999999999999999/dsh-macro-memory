@@ -24,6 +24,7 @@ import {
   toMs,
   walkFiles,
 } from './util.js'
+import { cut } from '../text.js'
 
 const DEFAULT_EXTS = ['.md', '.markdown', '.json', '.jsonl', '.txt']
 const ARRAY_HINTS = ['items', 'pages', 'memories', 'entries', 'records', 'notes', 'data']
@@ -160,7 +161,7 @@ function makeNode(store, config, file, index, fields) {
     wsPath: store.path,
     level,
     title,
-    label: title.length > 42 ? title.slice(0, 42) + '…' : title,
+    label: cut(title, 42) + (title.length > 42 ? '…' : ''),
     content,
     importance: Math.max(0, Math.min(4, Number(fields.importance) || 0)),
     status: String(fields.status || 'active'),

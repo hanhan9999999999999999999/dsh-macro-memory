@@ -1,3 +1,15 @@
+## 发版后维护（2026-12-20，未发版）· P693 星图外部来源标签按字素簇截断
+
+- 起点 HEAD 92e28b06825d375c28de41e34ea8b519914d986f，版本仍 0.78.0。改前备份 D:/备份/20261220-125237-p693-adapter-labels/originals-head.zip（25,336,531 B，git archive HEAD），SHA-256 2e7b630b507fc49aefca4a8be45661b5f568133e491284774d6831c90c9418c3；.analysis/p693-backup-path.txt 记路径、起点、校验值与还原办法。未动正式库、DSH 进程或正文。
+
+- 缺陷：vendor/dsh-memory-nebula/lib/host/adapters/util.js 的 firstLine 按 UTF-16 slice 截自动标题；notes.js、ingest.js、sqlite.js 的展示标签也各自 raw slice 到 42。外来源标题中的完整 emoji、肤色修饰符、ZWJ 连字或国旗正好跨在边界时，星图节点的标题或标签留下孤立高代理。旧隔离样本中自动标题为 45 甲后半个 emoji，显式笔记标题、真实推送再扫描、外部 SQLite 标题及无标题回退都给出 half surrogate。影响运行时适配器的显示字段；meow 主库正文、笔记文件、原始标题、未截短的 content 与持久化格式未改。
+
+- 最小修法：firstLine 用已导入的字素安全 cut(s, max) 先取可保留的头部，跨出原上限时才加原有省略号；notes 的 label、ingest 与 sqlite 的 label 统一为 cut(shown, 42) 加原有限长判断的省略号，其中 shown=title||content。保留 46/42 个 UTF-16 单元上限、ASCII 截法与当前显示行为，不拿旧库做迁移，不改变图算法或记忆存储。
+
+- 证据：.analysis/p693-repro.mjs 自建临时来源与临时 DSH_HOME；旧 p693-repro.log 见 firstLine 与三路标签 lone:true，修后 p693-repro-after.log 全部 lone:false。正式 tools/probe-nebula-adapter-labels.mjs 九项 P693a–i：a/b/c 校验自动标题、emoji 恰好落界与 ASCII；d/e/f 实际扫描 JSON 笔记的自动标题、显式肤色标题、恰好 42 码元与 ASCII 标签；g 真实 appendIngest 落盘再 scan，保留人物 ZWJ 且标签整簇退让；h/i 真实临时 SQLite 的两列分别验证标题列与无标题正文回退的国旗标签。旧实现 .analysis/p693-red.log exit1 为 3/9，a/d/e/g/h/i 六项败，b/c/f 正对照过；修后 p693-green1.log 与 p693-green2.log 均 exit0、9/9，外部墙钟 479ms / 432ms，基线记首轮 479ms。相邻 probe-nebula-text 6/6、probe-nebula-link-unicode 19/19、probe-nebula-adapter-walk 9/9、probe-nebula-adapter-sqlite 8/8、probe-nebula-ingest 17/17、probe-nebula 178/178、probe-host ALL PASS；只做局部与根验，未全量。
+
+- 工程账与还原：新增探针记入 tools/baselines.json，counts 9 / ms 479 / budgetMs 30000；基线从 235 项合计 counts 10431 / ms 1229766 变为 236 项 counts 10440 / ms 1230245，根 verify 自身 2039 已计在表内，对外公开口径另加根自证 1 条为 10441。vendor/VENDOR.json 重生后仅 nebula 变化：67 文件 / 1579334 B / sha256 7e002e15958c5e1fb01a8e4dbec27d48de555235b077908f0e7da230e8be4937。还原时退出隔离测试，只恢复四份适配器源码并撤回本轮新探针、基线/清单与文档增记，回到备份起点；不改正式数据。
+
 ## 发版后维护（2026-12-20，未发版）· P692 星图事件载荷按字素簇安全限长
 
 - 起点 HEAD bb7287672315225c55eb64217ab6554686e29126，版本仍 0.78.0。改前备份 D:/备份/20261220-124450-p692-nebula-event-payload/originals-head.zip（25,331,742 B，git archive HEAD），SHA-256 274AD8F1314E5B429E26CA4D05E9E6F003E1A468CCC5EE23DFB9CAC8484D8ECA；.analysis/p692-backup-path.txt 记路径、起点、校验值与还原办法。仅改 vendor/dsh-memory-nebula/lib/host/store.js 的事件限长一行，扩展正式探针并更新基线、清单与台账；未动正式库或 DSH 进程。

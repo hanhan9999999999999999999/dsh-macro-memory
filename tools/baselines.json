@@ -237,7 +237,8 @@
     "tools/probe-nebula-origin.mjs": 7,
     "tools/probe-nebula-text.mjs": 6,
     "tools/probe-maintenance-unicode.mjs": 7,
-    "tools/probe-nebula-link-unicode.mjs": 19
+    "tools/probe-nebula-link-unicode.mjs": 19,
+    "tools/probe-nebula-adapter-labels.mjs": 9
   },
   "ms": {
     "tools/check-client-bundle.mjs": 81,
@@ -474,7 +475,8 @@
     "tools/probe-nebula-origin.mjs": 1518,
     "tools/probe-nebula-text.mjs": 88,
     "tools/probe-maintenance-unicode.mjs": 1435,
-    "tools/probe-nebula-link-unicode.mjs": 2116
+    "tools/probe-nebula-link-unicode.mjs": 2116,
+    "tools/probe-nebula-adapter-labels.mjs": 479
   },
   "budgetMs": {
     "tools/check-client-bundle.mjs": 30000,
@@ -711,6 +713,7 @@
     "tools/probe-nebula-origin.mjs": 30000,
     "tools/probe-nebula-text.mjs": 30000,
     "tools/probe-maintenance-unicode.mjs": 30000,
-    "tools/probe-nebula-link-unicode.mjs": 30000
+    "tools/probe-nebula-link-unicode.mjs": 30000,
+    "tools/probe-nebula-adapter-labels.mjs": 30000
   }
 }

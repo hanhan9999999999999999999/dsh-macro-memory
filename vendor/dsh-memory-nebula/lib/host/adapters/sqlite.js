@@ -15,6 +15,7 @@
 import { existsSync, statSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { hashShort, slugKey, toKeywordList, toMs } from './util.js'
+import { cut } from '../text.js'
 
 /** 列名候选：按优先级，命中第一个就用。 */
 const COLUMN_HINTS = {
@@ -227,6 +228,7 @@ export function* scanSteps(store) {
           .trim()
           .toLowerCase()
         const uid = rawId
+        const shown = title || content
         nodes.push({
           id: `${store.key}:${levelName}:${uid}`.replace(/^/, 'sqlite:'),
           uid,
@@ -238,7 +240,7 @@ export function* scanSteps(store) {
           wsPath: store.path,
           level: levelName || 'note',
           title,
-          label: (title || content).length > 42 ? (title || content).slice(0, 42) + '…' : title || content,
+          label: cut(shown, 42) + (shown.length > 42 ? '…' : ''),
           content,
           importance: Math.max(0, Math.min(4, Number(map.importance ? row[map.importance] : 0) || 0)),
           status: String(map.status ? row[map.status] : 'active') || 'active',

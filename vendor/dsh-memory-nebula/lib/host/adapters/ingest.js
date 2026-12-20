@@ -14,6 +14,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, appendFileS
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { nebulaHome, slugKey, toKeywordList, toMs, hashShort } from './util.js'
+import { cut } from '../text.js'
 
 /** 单个 provider 的 JSONL 上限；超过就按 uid 合并并淘汰最旧记录。 */
 export const INGEST_MAX_BYTES = 8 * 1024 * 1024
@@ -110,6 +111,7 @@ export function* scanSteps(store) {
     if (!content && !title) continue
     const level = String(row.level || 'note').trim().toLowerCase() || 'note'
     const ws = String(row.ws || row.workspace || store.title)
+    const shown = title || content
     nodes.push({
       id: `ingest:${store.key}:${level}:${uid}`,
       uid,
@@ -121,7 +123,7 @@ export function* scanSteps(store) {
       wsPath: String(row.wsPath || ''),
       level,
       title,
-      label: (title || content).length > 42 ? (title || content).slice(0, 42) + '…' : title || content,
+      label: cut(shown, 42) + (shown.length > 42 ? '…' : ''),
       content,
       importance: Math.max(0, Math.min(4, Number(row.importance) || 0)),
       status: String(row.status || 'active'),
