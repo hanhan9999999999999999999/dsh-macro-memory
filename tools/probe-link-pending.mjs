@@ -320,6 +320,57 @@ ok(
   panel696d.replace(/\n/g, ' | ').slice(0, 400),
 )
 
+// P719：已有旧欠账时，新请求写队列失败不能只报旧账条数；恢复写入后旧失败提示要清零。
+write696([])
+const q719old = links.queuePendingEx('p719-old-a', 'p719-old-b', '已经排上的旧欠账', links.PENDING_REASONS.notBuilt, ws)
+const panel719old = links.pendingReport(20, null, ws)
+ok(
+  q719old?.ok === true && panel719old.includes('待补连线：1 条') && panel719old.includes('p719-old-a') && !panel719old.includes('次写队列都失败了'),
+  'P719a 正对照：已有旧欠账正常列出，写入成功时没有失败提示',
+  JSON.stringify(q719old) + ' / ' + panel719old.slice(0, 220),
+)
+const origRename719 = fs.renameSync
+let blocked719 = false
+fs.renameSync = function (from, to) {
+  if (!blocked719 && String(to) === String(links.pendingPath())) {
+    blocked719 = true
+    throw new Error('P719 pending rename blocked')
+  }
+  return origRename719.apply(this, arguments)
+}
+syncBuiltinESMExports()
+let q719new = null
+try {
+  q719new = links.queuePendingEx('p719-new-a', 'p719-new-b', '这次没落盘的新请求', links.PENDING_REASONS.notBuilt, ws)
+} finally {
+  fs.renameSync = origRename719
+  syncBuiltinESMExports()
+}
+const after719fail = links.readPending()
+const panel719fail = links.pendingReport(20, null, ws)
+ok(
+  blocked719 && q719new?.ok === false && q719new?.code === 'write-failed' && q719new?.error === 'P719 pending rename blocked'
+    && after719fail.some((e) => e.a === 'p719-old-a') && !after719fail.some((e) => e.a === 'p719-new-a'),
+  'P719b 写队列失败如实返回，旧欠账仍在、新请求没有入队',
+  JSON.stringify({ blocked719, q719new, after: after719fail.map((e) => e.a) }),
+)
+ok(
+  panel719fail.includes('待补连线：1 条') && panel719fail.includes('p719-old-a') && !panel719fail.includes('p719-new-a')
+    && panel719fail.includes('最近 1 次写队列都失败了') && panel719fail.includes('P719 pending rename blocked')
+    && panel719fail.includes('只列已经排上的旧欠账') && panel719fail.includes('没列出来的新请求没有排上'),
+  'P719c 有旧欠账时，面板同时说明新写入失败且旧列表不代表新请求已排上',
+  panel719fail.replace(/\n/g, ' | ').slice(0, 520),
+)
+const q719fixed = links.queuePendingEx('p719-new-a', 'p719-new-b', '恢复后重新入队', links.PENDING_REASONS.notBuilt, ws)
+const after719fixed = links.readPending()
+const panel719fixed = links.pendingReport(20, null, ws)
+ok(
+  q719fixed?.ok === true && after719fixed.some((e) => e.a === 'p719-old-a') && after719fixed.some((e) => e.a === 'p719-new-a')
+    && panel719fixed.includes('待补连线：2 条') && !panel719fixed.includes('次写队列都失败了'),
+  'P719d 下一次写成功后两笔旧账都在，之前失败次数清零不再误报警',
+  JSON.stringify({ q719fixed, count: after719fixed.length, panel: panel719fixed.slice(0, 260) }),
+)
+
 eng2.close()
 eng.close()
 try { rmSync(home, { recursive: true, force: true }) } catch {}
