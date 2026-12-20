@@ -1399,6 +1399,74 @@ try {
   }
 }
 
+// ── P674：孤岛自举的每条无向边只落一次 ───────────────────────────────────
+{
+  const { buildGraph } = await import('../vendor/dsh-memory-nebula/lib/host/graph.js')
+  const p674Node = (id, provider, words) => ({
+    id, uid: id, ws: '/ws/p674', wsTitle: 'P674 自举探针', level: 'fact', title: id, label: id,
+    content: 'p674anchor ' + words, project: '', importance: 2, status: 'active', provider,
+    createdAt: 1, updatedAt: 1, keywords: [],
+  })
+  const p674Words = (prefix, count = 18) => Array.from({ length: count }, (_, i) => prefix + String.fromCharCode(97 + i) + 'x').join(' ')
+  const p674Boot = (e) => e.type === 'semantic' && e.w === 0.32 && (e.why || []).some((w) => w.includes('新来源自举'))
+  const p674Pairs = (edges) => [...new Set(edges.map((e) => [Math.min(e.s, e.t), Math.max(e.s, e.t)].join(':')))]
+
+  const pair = buildGraph({
+    now: 1,
+    nodes: [p674Node('p674-a', 'notes-a', p674Words('p674alpha')), p674Node('p674-b', 'notes-b', p674Words('p674bravo'))],
+  })
+  const pairDeg = pair.nodes.map((n) => n.degree)
+  check(
+    'P674a 两个新来源只共享稀有词：互相自举后只留一条无向边，度数与汇总不翻倍',
+    pair.edges.length === 1 && p674Pairs(pair.edges).length === 1 && p674Boot(pair.edges[0]) &&
+      pair.stats.edges === 1 && pair.stats.byType.semantic === 1 && pair.stats.avgDegree === 1 &&
+      pair.stats.orphans === 0 && pairDeg.length === 2 && pairDeg.every((d) => d === 1),
+    JSON.stringify({ edges: pair.edges, stats: pair.stats, degrees: pairDeg }),
+  )
+
+  const trio = buildGraph({
+    now: 1,
+    nodes: [
+      p674Node('p674-a', 'notes-a', p674Words('p674alpha')),
+      p674Node('p674-b', 'notes-b', p674Words('p674bravo')),
+      p674Node('p674-c', 'notes-c', p674Words('p674charl')),
+    ],
+  })
+  const trioDeg = trio.nodes.map((n) => n.degree)
+  check(
+    'P674b 三个新来源互相自举：定向选中六次只生成三条不同的无向边',
+    trio.edges.length === 3 && p674Pairs(trio.edges).length === 3 && trio.edges.every(p674Boot) &&
+      trio.stats.edges === 3 && trio.stats.byType.semantic === 3 && trio.stats.avgDegree === 2 && trioDeg.every((d) => d === 2),
+    JSON.stringify({ edges: trio.edges, stats: trio.stats, degrees: trioDeg }),
+  )
+
+  const oneWay = buildGraph({
+    now: 1,
+    nodes: [p674Node('p674-a', 'notes-a', p674Words('p674alpha')), p674Node('p674-built', 'meow-memory', p674Words('p674bravo'))],
+  })
+  check(
+    'P674c 只有一端是零度新来源：向已连接的内置来源仍保留唯一一条自举边',
+    oneWay.edges.length === 1 && p674Boot(oneWay.edges[0]) && oneWay.stats.edges === 1 &&
+      oneWay.nodes[0].degree === 1 && oneWay.nodes[1].degree === 1,
+    JSON.stringify({ edges: oneWay.edges, stats: oneWay.stats }),
+  )
+
+  const many = []
+  const addGroup = (size, token) => {
+    for (let i = 0; i < size; i++) many.push({ ...p674Node(token + '-' + i, 'notes-cap', token), content: token })
+  }
+  for (let i = 0; i < 76; i++) addGroup(2, 'p674pair' + String.fromCharCode(97 + Math.floor(i / 26)) + String.fromCharCode(97 + i % 26))
+  addGroup(3, 'p674tripalpha')
+  addGroup(3, 'p674tripbravo')
+  const capped = buildGraph({ now: 1, nodes: many })
+  const cappedBoot = capped.edges.filter(p674Boot)
+  check(
+    'P674d 多组孤岛累计到自举上限：一次轮次里也不超过 80 条',
+    cappedBoot.length === 80 && p674Pairs(cappedBoot).length === 80 && capped.stats.edges === 80,
+    JSON.stringify({ nodes: many.length, bootEdges: cappedBoot.length, unique: p674Pairs(cappedBoot).length, stats: capped.stats }),
+  )
+}
+
 // ── 汇总 ───────────────────────────────────────────────────────────────────
 const failed = results.filter((r) => !r.ok)
 console.log('---')

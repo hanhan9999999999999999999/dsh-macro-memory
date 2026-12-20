@@ -1091,9 +1091,11 @@ export function* buildGraphSteps(input) {
       if (lb) pushHit(b, a, count)
     }
     let bootCount = 0
+    const bootPairs = new Set()
     for (const [i, hits] of best) {
       if (bootCount >= 80) break
       for (const hit of hits) {
+        if (bootCount >= 80) break
         if (hit.rank <= 0) continue
         // 只共享一个词、而对面还是 stale 的，宁可不连：这种边只会把不相关的记忆
         // 拉进注入，比孤岛更有害。
@@ -1101,6 +1103,10 @@ export function* buildGraphSteps(input) {
         const ia = nodes[i].id
         const ib = nodes[hit.other].id
         if (muteSet.size && muteSet.has(ia < ib ? ia + '\u0000' + ib : ib + '\u0000' + ia)) continue
+        // [local-patch 2026-12-20 P674] 两端都是孤岛时会被各自选中；无向边只保留首次添加。
+        const pair = pairKey(i, hit.other)
+        if (bootPairs.has(pair)) continue
+        bootPairs.add(pair)
         finalEdges.push({
           s: Math.min(i, hit.other),
           t: Math.max(i, hit.other),

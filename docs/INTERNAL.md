@@ -1,3 +1,10 @@
+## 发版后维护（2026-12-20，未发版）· P674 自举阶段合并无向边并遵守 80 条上限
+
+- 起点 clean HEAD 2c1c4b1e，version 0.78.0。隔离复现两枚 notes 新来源共享稀有词，旧 buildGraph 输出两条 s:0/t:1 语义边，度数 [2,2]、平均度数 2；正确应为一条边、度数 [1,1]。
+- 生产只动 vendor/dsh-memory-nebula/lib/host/graph.js：在自举循环添加边前，用已有 pairKey(i, hit.other) 查 bootPairs，重复则跳过，首次添加后记录；另在内层逐条候选前检查 bootCount，避免同一节点第二条候选把 80 条上限推到 81。最终边仍只保留首次的方向与理由。未改词法、打分、剪枝、输出模式或其它的边生成。
+- 红绿：tools/probe-nebula.mjs 原 174 项，先新增 P674a–c。旧实现 .analysis/p674-red.log exit1，175/177，仅 P674a/b 失败，c 正对照通过；去重后 .analysis/p674-green1.log、p674-green2.log 均 177/177 exit0。复查内层上限时新增 P674d（158 节点：76 个二元组、先一个三元组，再加一个三元组），只去重版本 .analysis/p674-cap-red.log exit1，177/178，自举 81 条；补内层检查后 .analysis/p674-final-1.log、p674-final-2.log 均 178/178 exit0（1829ms / 1112ms），基线取末次。最终把含四项的探针复制到 HEAD 的临时 worktree 复测，.analysis/p674-final-red.log exit1，175/178，a/b/d 失败，原实现上限夹具为 80 条定向记录但仅 40 对不同端点，c 正对照仍通过。
+- 相邻探针均 exit0：probe-graph ALL PASS（78 条，20497ms），probe-graphfilter 12 PASS / 0 FAIL，probe-graph-focus 23 passed / 0 failed（5357ms）。仅局部及根验，未全量。
+- 工程账：tools/baselines.json probe-nebula counts 174→178，ms 1199→1112，budgetMs 30000 不变；232 支合计 counts 10319、ms 1217180，根 verify 自身 counts 2039，对外含根自证 +1 为 10320；更新脚本回读一致。vendor/VENDOR.json 重算只 nebula 变：67 文件 1,579,508 B，sha256 1d913baafe450a0ab169c7a63f6f6d21b00ac2c31d52bf07560b3b28437732ef。
 ## 发版后维护（2026-12-20，未发版）· P673 快照外发信息净化
 
 - 起点 tracked clean HEAD df8e43104525f25e6b453d3e93ffa37891e4936f。生产只动 vendor/dsh-memory-nebula/lib/host/share.js：新增 publicWarnings、publicGraphForShare 与更完整的 publicOverview 投影，两处 graph 展开改用安全图，buildShareHtml sig 固定 snapshot；原 nebula 内部签名、lastError、告警逻辑和 UI 未改。
