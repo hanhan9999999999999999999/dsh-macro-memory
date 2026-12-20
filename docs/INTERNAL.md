@@ -1,3 +1,17 @@
+## 发版后维护（2026-12-20，未发版）· P684 项目画像收口保留完整 emoji（内部台账）
+
+- 边界与备份：起点 HEAD dd099cfc87228191c17dfd051967354f1d529fc6，version 0.78.0；备份 D:\备份\20261220-114643-p684-project-profile-unicode\originals-head.zip，25,290,397 B，SHA-256 BF588ECE5BAE44BFC271325368B93874043BAF13D1E693F352CCFA9F75DF0D6E，.analysis/p684-backup-path.txt。只改 lib/macro/projectprofile.js、lib/macro/defs/project.js、tools/probe-project.mjs、tools/baselines.json、tools/check-all.mjs 与文档。未写正式库、未重启/结束进程、未发版或同步实装。
+
+- 根因与影响：buildProjectProfile 生成多行画像后，末段 `if (text.length > cap)` 以 `text.slice(0, Math.max(0, cap - 1))` 切原始 UTF-16 码元；若 cap 前一位正好是高代理，就留下孤立高代理再加省略号。多数项目有换行可回退到上一行，但首行标题包含任意长项目名，标题本身超过预算时 cut 中没有换行，at<=0 的兜底直接切半。外层 memory_project 的极端预算分支在 only 超 cap 时以 `profile.slice(0, room)` 给说明让位，有同样边界。只有只读显示派生文本损坏，数据库项目名、正文、索引与发布版本筛选都未变。
+
+- 修复：projectprofile.js 在 final cut 前读取 text.charCodeAt(end - 1)，若为高代理则 end -= 1；project.js 在 budget note 前同样检查 profile.charCodeAt(room - 1)，命中高代理则切片末端用 room - 1。仍是 UTF-16 上限与原换行回退/省略号语义；不把预算单位改成码点，不改长名本身，不新增依赖或公共 API。与 P675/P676 vendor 字素边界修复分层独立。
+
+- 红证：先在临时隔离探针 .analysis/p684-repro.mjs 实测，87 枚 emoji 长名在 180 预算下纯函数输出长度 180、含孤立 \ud83d；真实 memory_project 出口 88 枚长名、budget=180 在预算说明前含孤立 d83d，说明文字仍在。随后正式探针 P684a–d。旧实现 .analysis/p684-red.log exit1 发现 a/b 如预期，但 c 首次断言误把 ASCII 对照预期写为长度180；旧输出真实为上一版本线行边界收口、长度170。修正为逐字 old-output 正对照后 .analysis/p684-red-final.log exit1，仅 a、b 失败，c、d 均过。这是测试预期笔误，不是产品新缺陷。
+
+- 绿证与相邻：修复后 .analysis/p684-green1.log、p684-green2.log exit0 ALL PASS；a 输出长度179、尾为完整 \ude00 低代理+省略号；b 长度179、省略号后紧接预算说明，均无孤立代理。外部计时第一次27159ms、第二次20337ms，20337ms 入基线。相邻 alias 20、filter 18、pages 28、readonly 10、scope 13、search-versions 120、fusion 见 .analysis/p684-probe-fusion.log，全部 exit0。只跑局部、相邻与根验，没有全量。
+
+- 工程账：写前脚本实读基线233项，probe-project counts278/ms20600/budget64000，总counts10378/ms1230518；写后该支282/20337/64000，总counts10382/ms1230255。根 verify 自身 counts2039，公开计分含根自证+1，所以预期文档/实测均为10383（其它8343+根2039+1）。五份公开计数、EVAL当前健康行、CHANGELOG/INTERNAL/FIX、check-all描述和 skeleton 同步。vendor未改，无需重生 vendor 清单。最终根验读数与提交见交付回执。
+
 ## 发版后维护（2026-12-20，未发版）· P683 中文完成陈述误记到期（内部台账）
 
 - 边界与备份：HEAD e54dc5d8e2e6a3ada95135b2158f489b160f4768，version 0.78.0；备份 D:\备份\20261220-113822-p683-expiry-past\originals-head.zip，25,286,821 B，SHA-256 9f604c04ae722afd4297338373822e1246ce1303c405ba9d9ea277f345d229d6，.analysis/p683-backup-path.txt。只改 lib/macro/expiry.js、tools/probe-expiry.mjs、tools/baselines.json、tools/check-all.mjs 与文档。未写正式库、未重启/结束进程、未发版或同步实装。

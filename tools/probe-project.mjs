@@ -1875,5 +1875,51 @@ ok(partialAudit.includes('project_scan_failed') && !partialAudit.includes('这�
   try { rmSync(ws647d, { recursive: true, force: true }) } catch {}
 }
 
+// ── P684：画像预算收口不得把完整 emoji 切成孤立代理 ──
+{
+  const unpaired684 = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/
+  const glyph684 = '😀'
+  const longName684 = glyph684.repeat(87)
+  const overview684 = {
+    level: 'project',
+    row: { id: '0mproj684ov1', content: '长项目名截断检查。', subcategory: 'overview', status: 'active', updated_at: NOW },
+  }
+  const profile684 = PP.buildProjectProfile({ project: longName684, groups: new Map([['overview', [overview684]]]), maxChars: 180 })
+  const want684 = `【项目画像：${glyph684.repeat(86)}…`
+  ok(
+    profile684 === want684 && !unpaired684.test(profile684) && profile684.length <= 180,
+    'P684a 画像构造器的兜底截断保留完整 emoji，不为凑上限切半个代理对',
+    JSON.stringify({ length: profile684.length, tail: profile684.slice(-8), units: profile684.charCodeAt(profile684.length - 2).toString(16) }),
+  )
+
+  const toolName684 = glyph684.repeat(88)
+  insert('project', { id: '0mproj684ov2', project: toolName684, subcategory: 'overview', content: '长项目名的真实工具出口。' })
+  const tool684 = P.createProject({
+    flow: flow(`【${toolName684}】长项目名原文。`),
+    config: { projectMaxChars: P.PROJECT_MAX_CHARS },
+    meowDir: () => DIR,
+  })
+  const reply684 = String(await tool684.execute({ project: toolName684, budget: 180 }, exec))
+  ok(
+    !unpaired684.test(reply684) && reply684.includes('明细被预算收掉') && reply684.includes('…\n（明细被预算收掉') && reply684.length <= 180,
+    'P684b memory_project 拼预算说明前截画像时保留完整 emoji，说明仍在且回执不超预算',
+    JSON.stringify({ length: reply684.length, aroundCut: reply684.slice(reply684.indexOf('…') - 4, reply684.indexOf('…') + 8), units: reply684.charCodeAt(reply684.indexOf('…') - 1).toString(16) }),
+  )
+
+  const ascii684 = PP.buildProjectProfile({ project: 'a'.repeat(87), groups: new Map([['overview', [overview684]]]), maxChars: 180 })
+  const asciiWant684 = `【项目画像：${'a'.repeat(87)}】\n定位：长项目名截断检查。 [0mproj684ov1]\n已实现：还没记 structure / decisions 条目。\n版本线：还没记到版本号。…`
+  ok(
+    ascii684 === asciiWant684 && ascii684.length === 170 && ascii684.endsWith('…'),
+    'P684c 正对照：ASCII 长项目名仍按原边界收口并加省略号，输出逐字不变',
+    JSON.stringify({ length: ascii684.length, tail: ascii684.slice(-12) }),
+  )
+  const short684 = PP.buildProjectProfile({ project: '😀短项目', groups: new Map([['overview', [overview684]]]), maxChars: 180 })
+  ok(
+    short684.includes('【项目画像：😀短项目】') && short684.includes('长项目名截断检查。') && !short684.endsWith('…') && !unpaired684.test(short684),
+    'P684d 正对照：预算内的正常 emoji 项目名和正文保持原样，不出现省略号',
+    JSON.stringify({ length: short684.length, head: short684.slice(0, 18) }),
+  )
+}
+
 console.log(failures === 0 ? 'ALL PASS' : `FAILURES: ${failures}`)
 if (failures !== 0) process.exitCode = 1

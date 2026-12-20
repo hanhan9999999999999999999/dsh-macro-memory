@@ -1,3 +1,17 @@
+## 发版后维护（2026-12-20，未发版）· P684 项目画像与预算说明前保留完整 emoji
+
+- 起点 HEAD dd099cfc87228191c17dfd051967354f1d529fc6，版本仍 0.78.0。改前备份 D:\备份\20261220-114643-p684-project-profile-unicode\originals-head.zip（25,290,397 B，git archive HEAD），SHA-256 BF588ECE5BAE44BFC271325368B93874043BAF13D1E693F352CCFA9F75DF0D6E；.analysis/p684-backup-path.txt 记路径与还原办法。只改 lib/macro/projectprofile.js、lib/macro/defs/project.js、tools/probe-project.mjs、tools/baselines.json、tools/check-all.mjs 与文档，未操作正式库、运行中的进程或 vendor。
+
+- 缺陷：lib/macro/projectprofile.js 的 buildProjectProfile 在预算收口时直接 text.slice(0, cap - 1)，lib/macro/defs/project.js 拼「明细被预算收掉」说明前也直接 profile.slice(0, room)。项目名长到首行本身超预算且含 emoji 时，切点可能正落在一对 UTF-16 代理之间；画像和 memory_project 回执因此带孤立高代理，显示为破损字符或转义残片。只影响派生只读回执，不改库里正文、项目名或可见范围；ASCII 长名与预算内正常 Unicode 条目不受影响。
+
+- 最小修法：两处都以 UTF-16 预算为原有口径，只在切点前最后一个码元是高代理（0xD800–0xDBFF）时把末端后退一位，保留整枚 emoji；外层仍先截到 room，再拼原有省略号和预算说明。没有改 `clip.js` 的码点口径、画像字段/排序/发布会话筛选、工具选区或预算大小，也没有用正则重写既有正文。
+
+- 验证：probe-project 在 P683 后新增 P684a–d 四项，共 282 条。a 直接用 buildProjectProfile 处理 87 枚 😀 的长项目名，期望首行保留 86 枚完整 emoji 后加省略号；b 用临时真库与真实 memory_project 工厂、budget=180 走完整出口，期望画像仍有完整 emoji、保留预算说明且长度不超限；c ASCII 长名逐字保持原 170 字行边界收口；d 预算内的 emoji 项目名与正文保持原样、不加省略号。旧源码正式红 .analysis/p684-red-final.log exit1，仅 a、b 失败，实测长度 180，倒数第二码元为 d83d，b 的切点紧邻预算说明前；c、d 正对照通过。修后 .analysis/p684-green1.log、p684-green2.log 均 exit0 ALL PASS；两次外部直接计时 27159/20337ms，20337ms 入基线，budgetMs 64000 不变。
+
+- 相邻：.analysis/p684-probe-project-alias.log exit0 20 passed；p684-probe-project-filter.log exit0 18 passed/0 failed；p684-probe-project-pages.log exit0 28 passed/0 failed；p684-probe-project-readonly.log exit0 10 PASS/0 FAIL；p684-probe-project-scope.log exit0 13 passed；p684-probe-search-versions.log exit0 120 passed/0 failed；p684-probe-fusion.log exit0（融合层探针见日志）。仅局部、相邻与根验，未全量；探针临时库自建并回收，未读改正式数据。
+
+- 还原：解压 originals-head.zip 到隔离目录，只取上述两个生产文件、探针与旧基线覆盖还原位置，再重生文档骨架；或按该维护提交的父提交恢复相应文件。其它修复与历史记录保留。最终提交号见交付回执。
+
 ## 发版后维护（2026-12-20，未发版）· P683 中文完成陈述不再误记到期
 
 - 起点 HEAD e54dc5d8e2e6a3ada95135b2158f489b160f4768，版本仍 0.78.0。改前备份 D:\备份\20261220-113822-p683-expiry-past\originals-head.zip（25,286,821 B，git archive HEAD），SHA-256 9f604c04ae722afd4297338373822e1246ce1303c405ba9d9ea277f345d229d6；.analysis/p683-backup-path.txt 记路径。只改 lib/macro/expiry.js、tools/probe-expiry.mjs、tools/baselines.json、tools/check-all.mjs 与文档，未操作正式库、运行中的进程或 vendor。
