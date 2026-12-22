@@ -96,6 +96,16 @@
       },
       "versions": [
         {
+          "version": "0.80.0",
+          "publishTimestamp": 1797954027,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/hanhan9999999999999999999/dsh-macro-memory",
+            "commit": "8411431b58c2505362fd07c75acb044ef58735e8"
+          },
+          "commit": "8411431b58c2505362fd07c75acb044ef58735e8"
+        },
+        {
           "version": "0.79.1",
           "publishTimestamp": 1797776367,
           "source": {
@@ -2433,5 +2443,5 @@
       }
     }
   ],
-  "publishTimestamp": 1797684682
+  "publishTimestamp": 1797954027
 }
