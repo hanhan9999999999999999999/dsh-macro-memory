@@ -47,14 +47,15 @@ function claimedGuideLengths(text) {
   return out
 }
 
-/** 手册里提到的检索模式：`mode=graph|bridge`、`mode="similar"` 两种写法都认。 */
+/** 手册里 memory_search 提到的检索模式：只读它自己那一行，别把 memory_read 的 excerpt|full 算进来。 */
 function modeTokens(text) {
-  return [...String(text).matchAll(/mode\s*=\s*"?([a-z|]+)"?/g)].flatMap((m) => m[1].split('|').filter(Boolean))
+  const line = (String(text).match(/^[ \t]*memory_search[（(][^\n]*/m) ?? [''])[0]
+  return [...line.matchAll(/mode\s*=\s*"?([a-z|]+)"?/g)].flatMap((m) => m[1].split('|').filter(Boolean))
 }
 
-/** 手册 level 那一行里的名字：`level（每条都要）：soul=AI 自身 / user=…`。 */
+/** 手册 level 那一行里的名字：`level：soul=…` 与旧版 `level（每条都要）：…` 都认。 */
 function levelTokens(text) {
-  const line = (String(text).match(/level（每条都要）：([^。\n]+)/) ?? [])[1] ?? ''
+  const line = (String(text).match(/level(?:（每条都要）)?：[ \t]*([^。\n]+)/) ?? [])[1] ?? ''
   return [...line.matchAll(/(?:^|[/\s])([a-z]+)=/g)].map((m) => m[1])
 }
 
@@ -161,9 +162,11 @@ ok(navCount === names.length, '手册：导航里的「N 个 memory_*」= 实际
 // ── 五、阴性对照：证明上面这些判据真的会红（教训 59）─────────────────────────
 // 一个「永远 PASS」的判据等于注释。这里用合成的坏输入，看解析器会不会照单抓出来。
 const ctl = []
-ctl.push(['modeTokens 认得 graph|bridge 的连写', modeTokens('mode=graph|bridge 走关联').join(',') === 'graph,bridge'])
-ctl.push(['modeTokens 在没写模式时不出声', modeTokens('这里没有模式').length === 0])
-ctl.push(['levelTokens 只认 k=v 形式', levelTokens('level（每条都要）：soul=AI / fact=原子。').join(',') === 'soul,fact'])
+ctl.push(['modeTokens 认得 memory_search 的 graph|bridge 连写', modeTokens('memory_search(query)：mode=graph|bridge 走关联').join(',') === 'graph,bridge'])
+ctl.push(['modeTokens 在没写模式时不出声', modeTokens('memory_search(query)：这里没有模式').length === 0])
+ctl.push(['modeTokens 不把 memory_read 的 excerpt/full 当检索模式', modeTokens('memory_read(id,mode="excerpt"|"full")').length === 0])
+ctl.push(['levelTokens 认得紧凑写法的 k=v', levelTokens('level：soul=AI / fact=原子。').join(',') === 'soul,fact'])
+ctl.push(['levelTokens 也认旧版带说明的 k=v', levelTokens('level（每条都要）：soul=AI / fact=原子。').join(',') === 'soul,fact'])
 ctl.push(['字符数会说谎：1,086 会被当成声明值抓出来', claimedGuideLengths('常驻注入 1,086 字符').join(',') === '1086'])
 ctl.push(['融合前对照值 4,085 不算声明', claimedGuideLengths('4,085 字符（旧值）').length === 0])
 ctl.push(['死指针检测能认出旧名', ['nebula_'].some((k) => '先调 nebula_recall'.includes(k))])

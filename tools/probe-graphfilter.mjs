@@ -124,7 +124,7 @@ async function run(opts, args) {
   ]
   const text = await run(
     { graph, hits: [hit('a1', '甲项目条目')] },
-    { query: '项目过滤', project: 'alpha', status: 'active', days: 30 },
+    { query: '项目过滤', project: 'alpha', status: 'active', days: 30, expand: true },
   )
   check(
     'G1 project/status/days 过滤：同项目 + 全局 + 多值项目留下，别的项目/stale/超天数/查不到行全排除',
@@ -205,7 +205,7 @@ async function run(opts, args) {
   const graph = [{ id: 'a1', level: 'fact', project: 'alpha', title: '甲', preview: '星图里的甲' }]
   const text = await run(
     { graph, hits: [hit('a1', '本地甲')], workspace: emptyWs },
-    { query: '项目过滤', project: 'alpha' },
+    { query: '项目过滤', project: 'alpha', expand: true },
   )
   check(
     'G6 本地库不存在，无法核对：只给本地结果，不贴未过滤星图，且不为核对而建库',

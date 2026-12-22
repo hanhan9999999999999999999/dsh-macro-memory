@@ -170,7 +170,7 @@ check('E0b 拿到完整 id', idA.length >= 36, idA.slice(0, 12))
 
 const s1 = text(await run('memory_search', { query: KEY, k: 5 }))
 check('E1 孤立时印「证据 0」', evidenceOf(s1, idA.slice(0, 8)) === 0, lineOf(s1, idA.slice(0, 8)).slice(0, 90))
-check('E1b 印的是数不是空话', / · 证据 0 —/.test(s1), (s1.match(/ · 证据 \d+ —/) || [''])[0])
+check('E1b 印的是数字本身，不是空话或占位符', / · 证据 0(?=\s|—)/.test(s1), (s1.match(/ · 证据 \d+(?=\s|—)/) || [''])[0])
 
 // ── E4 一次检索只批量问一次星图 ───────────────────────────────
 // 调用次数只能在纯函数面量：子插件的 ctx.tools.register 被 bridge 直接收走、不进宿主工具表，
@@ -243,6 +243,9 @@ check('E3b 证据数与 memory_link(path) 说的是同一件事', pathOut.includ
 
 // ── E5/E6/E7 关掉开关：走生产的热更新路径（原地改配置 + 发 volatile 事件），不重开进程 ──
 {
+  // [cost-on-demand] 缺中文重排模型的安装提示同一目录只提醒一次；先预热掉这条
+  // 与证据开关无关的尾注，E6 才真的只在比较「开关前后证据数差异」。
+  await run('memory_search', { query: KEY, k: 5 })
   const onText = String(await run('memory_search', { query: KEY, k: 5 })).trim()
   CFG.evidenceCount = false
   listeners.get('loader/volatile-update')?.([{ path: ['evidenceCount'] }])

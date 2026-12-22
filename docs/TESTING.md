@@ -16,10 +16,10 @@
 | --- | --- | --- | --- |
 | 装配契约 | 插件形状、工具数、注入、客户端 bundle | `verify.mjs`、`probe-host`、`probe-fusion` | 入口装配错了，后面都不用看 |
 | 内核 | 无 DSH 时仍能读写、信任、版本门、MCP、CLI | `probe-core`、`probe-fence`、`probe-serve` | 独立运行能力坏了 |
-| 工具面 | 8 工具覆盖 17 原工具、参数不缩水、必填校验 | `coverage-audit`、`param-audit`、`probe-toolsize`、`probe-tools` | 模型会调错工具或缺参数 |
+| 工具面 | 10 工具覆盖 17 原工具、参数不缩水、必填校验 | `coverage-audit`、`param-audit`、`probe-toolsize`、`probe-tools` | 模型会调错工具或缺参数 |
 | 检索与排序 | 召回、融合、重排、分档、否定、上下文 | `probe-recall`、`probe-gold`、`probe-rrf`、`probe-rerank` | 记忆找不出来或排错 |
 | 写入与生命周期 | 合并、重复、取代、过期、删除、有效性 | `probe-merge`、`probe-dup`、`probe-supersede`、`probe-expiry` | 数据会被写坏或删不干净 |
-| 注入与成本 | L0、邻域、摘要、节奏、预算、账本 | `probe-inject`、`probe-neighbor`、`probe-abstract`、`probe-spend` | 每轮 token 失控或注入噪音 |
+| 注入与成本 | L0、常驻状态、邻域、原文摘录、按需读、节奏、预算、账本 | `probe-inject`、`probe-neighbor`、`probe-abstract`、`probe-spend`、`probe-cost-on-demand` | 每轮 token 失控或注入噪音 |
 | 安全与隔离 | 信任、脱敏、共享、导出、快照 | `probe-redact`、`probe-share`、`probe-export`、`probe-snapshot` | 私密内容会泄漏或无法迁移 |
 | 交付与平台 | serve/UI/MCP/双包/SEA/CI/Homebrew | `probe-ui`、`probe-mcp`、`probe-dual`、`probe-sea`、`check-market` | 发出去的东西跑不起来 |
 

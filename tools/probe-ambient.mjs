@@ -268,7 +268,11 @@ const row = (over = {}) => ({
     before.includes('只给 A 看') && !after.includes('只给 A 看'),
     `${before.split('\n')[0]} | ${after.split('\n')[0]}`
   )
-  check('隐藏后条数也减一（不是只删标题）', after.includes('共 1 条在用'), after.split('\n')[0])
+  check(
+    '隐藏后只剩可见规则，版本随显示内容改变',
+    after.includes('谁都能看') && !after.includes('只给 A 看') && before.split('\n')[0] !== after.split('\n')[0],
+    after.split('\n')[0]
+  )
   const throwing = createAmbient({
     enabled: true,
     dirOf: () => '.dsh-meow',
@@ -352,8 +356,8 @@ const row = (over = {}) => ({
 }
 {
   const eng = norm(readFileSync(join(root, 'lib', 'core', 'engine.js'), 'utf8'))
-  check('engine 引的是同一份 buildAmbient 与同一把尺', /import \{[^}]*buildAmbient[^}]*\} from '\.\.\/macro\/ambient\.js'/.test(eng) && /import \{[^}]*ambientCharsOf[^}]*\} from '\.\.\/macro\/ambient\.js'/.test(eng))
-  check('engine 的 ambient() 直接吐 buildAmbient 的结果，不自己再数一遍', /ambient\(\{ cwd[\s\S]{0,3200}buildAmbient\(Meow\.getDb/.test(eng) && !/ambient\(\{ cwd[\s\S]{0,3200}db\.list\(/.test(eng))
+  check('engine 引的是同一份 buildResident 与同一把尺', /import \{[^}]*buildResident[^}]*\} from '\.\.\/macro\/ambient\.js'/.test(eng) && /import \{[^}]*ambientCharsOf[^}]*\} from '\.\.\/macro\/ambient\.js'/.test(eng))
+  check('engine 的 ambient() 直接吐 buildResident 的结果，不自己再数一遍', /ambient\(\{ cwd[\s\S]{0,3200}buildResident\(Meow\.getDb/.test(eng) && !/ambient\(\{ cwd[\s\S]{0,3200}db\.list\(/.test(eng))
   check('库不在时先判存在、绝不新建', /ambient\(\{ cwd[\s\S]{0,900}fs\.existsSync\(file\)/.test(eng))
   const bin = norm(readFileSync(join(root, 'bin', 'macro-memory.mjs'), 'utf8'))
   check('CLI 有 ambient 命令，且帮助里写了它', /case 'ambient':/.test(bin) && /ambient\s+打印现状快照/.test(bin))

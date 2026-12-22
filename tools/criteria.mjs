@@ -671,7 +671,7 @@ export function contractChecklist({
     },
     {
       id: 'read-neighbors-param',
-      label: '读记忆的 neighbors 给错要说出口（不许悄悄变成「这条记忆没有邻居」），0 是文档写明的「不带」照办',
+      label: '读记忆的 neighbors 给错要说出口（不许悄悄变成「这条记忆没有邻居」），默认与显式 0 都照办不带',
       ok:
         /export function countParam\(name, raw, \{ min = 0, max = Number\.POSITIVE_INFINITY, def \} = \{\}\)/.test(sharedSrcN) &&
         sharedSrcN.includes("if (raw === undefined || raw === null) return { value: def, note: '' }") &&
@@ -680,7 +680,7 @@ export function contractChecklist({
         sharedSrcN.includes('if (n === 0) return { value: 0, note: \'\' }') &&
         sharedSrcN.includes('少掉的那半条不是你给的条件') &&
         sharedSrcN.includes('结果是被改过的条件算出来的') &&
-        readDefSrcN.includes("countParam('neighbors', args.neighbors, { min: 0, max: 40, def: 12 })") &&
+        readDefSrcN.includes("countParam('neighbors', args.neighbors, { min: 0, max: 40, def: 0 })") &&
         // [macro-fusion 0.2.112] 读也吃预算后，0 条那条提前返回要连 budget.note 一起带出来；
         // 「要几条」由阶梯的 count 决定，星图只看 count，不再看 nb.value。
         /if \(nb\.value <= 0\) return \[said, nb\.note, budget\.note\]/.test(readDefSrcN) &&
@@ -1135,7 +1135,7 @@ export function readAnswerKind(text) { return 'ok' }`,
         '这不是「这条记忆没有邻居」',
       ].join('\n'),
       'defs/read.js': [
-        "const nb = countParam('neighbors', args.neighbors, { min: 0, max: 40, def: 12 })",
+        "const nb = countParam('neighbors', args.neighbors, { min: 0, max: 40, def: 0 })",
         "if (nb.value <= 0) return [said, nb.note, budget.note].filter(Boolean).join('\\n\\n')",
         "if (count <= 0) return { text: said, section: '' }",
         '{ id: readId, neighbors: count }',

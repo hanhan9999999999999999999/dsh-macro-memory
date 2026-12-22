@@ -408,7 +408,7 @@ check('G2 拿到第一条的完整 id', typeof firstId === 'string' && firstId.l
 
 // G4: 边是可读的——读第一条能看到「连接到的记忆」和连线理由
 {
-  const out = text(await run('memory_read', { id: firstId }))
+  const out = text(await run('memory_read', { id: firstId, neighbors: 3 }))
   check('G4 读记忆带出邻居段', out.includes('连接到的记忆'), '')
   check('G4 邻居是第二条', out.includes('第二条'), '')
   check('G4 连线理由是写入时那条', out.includes('写入时顺手固化的关联'), '')

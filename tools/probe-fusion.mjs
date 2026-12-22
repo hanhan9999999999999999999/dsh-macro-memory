@@ -222,7 +222,7 @@ try {
   check('D2 search 命中', text(w2).includes('探针'), text(w2).split('\n')[0])
   if (process.env.PROBE_VERBOSE === '1') console.log(text(w2).slice(0, 1200))
 
-  const idLine = text(w2).match(/\[([\w-]{5,})\]/) ?? text(w2).match(/id=([\w-]{5,})/)
+  const idLine = text(w2).match(/\[(?:[a-z]+\s+)?([\w-]{5,})\]/) ?? text(w2).match(/id=([\w-]{5,})/)
   const id = idLine ? idLine[1] : undefined
   check('D2 抽出记忆 id', typeof id === 'string', String(id))
 
@@ -1607,29 +1607,30 @@ try {
   const readOne = readTool()
   const readRun = async (args) => String((await readOne.execute(args, {})) ?? '')
 
-  const readFree = await readRun({ id: 'x' })
+  // 0.91 起 memory_read 默认是原文摘录 + 不带邻居；预算裁邻居的旧契约用显式 full + neighbors 验证。
+  const readFree = await readRun({ id: 'x', mode: 'full', neighbors: 12 })
   check(
     'D71 读不给预算就是老样子：正文 + 邻居 + 成本尾注，不缩也不多说',
     readFree.includes('正文一句。') && readFree.includes('邻居11') && readFree.includes('成本 ≈'),
     readFree.slice(-110),
   )
   readStore.calls = []
-  const readSkel = await readRun({ id: 'x', budget: 800 })
+  const readSkel = await readRun({ id: 'x', mode: 'full', budget: 800 })
   check(
-    'D72 正文都装不下就只给骨架：一个字都不裁给你，而且不去问星图（正文放不下，邻居是白花钱）',
+    'D72 正文都装不下就只给骨架：不返回半截冒充全文，而且不去问星图（正文放不下，邻居是白花钱）',
     !readSkel.includes('正文一句。') &&
       readSkel.split('\n')[0] === '【fact】长记忆' &&
-      readSkel.includes('截一半你会把它当成全文') &&
+      readSkel.includes('这次没有裁出半截正文') &&
       readStore.calls.length === 0,
     `星图调用 ${readStore.calls.length} 次 · ${readSkel.slice(-150)}`,
   )
   check(
-    'D73 骨架要报缺口并指路：正文多少字、≥多少才看得全、或者先搜摘要挑一条',
-    readSkel.includes('正文共 ') && /把 budget 提到 ≥\d+/.test(readSkel) && readSkel.includes('memory_search 看摘要'),
+    'D73 骨架要报缺口并指路：正文多少字、≥多少才看得全、或者用 full 模式展开原文',
+    readSkel.includes('这份回执共 ') && /把 budget 提到 ≥\d+/.test(readSkel) && readSkel.includes('memory_read({ id, mode:"full" })'),
     readSkel.split('\n')[2]?.slice(0, 90),
   )
   readStore.calls = []
-  const readCut = await readRun({ id: 'x', budget: 2000 })
+  const readCut = await readRun({ id: 'x', mode: 'full', neighbors: 12, budget: 2000 })
   check(
     'D74 正文装得下、邻居装不下：逐级砍邻居并交代砍到几条（正文一个字节没动）',
     readCut.includes('正文一句。') &&
@@ -1639,7 +1640,7 @@ try {
     `调用 ${JSON.stringify(readStore.calls)} · ${readCut.slice(-110)}`,
   )
   readStore.calls = []
-  const readFit = await readRun({ id: 'x', budget: 4000 })
+  const readFit = await readRun({ id: 'x', mode: 'full', neighbors: 12, budget: 4000 })
   check(
     'D75 装得下就一条都不砍：只问一次星图，尾注只说装下，不编「收紧了」',
     readFit.includes('邻居11') && readStore.calls.length === 1 && !readFit.includes('砍到'),
@@ -3411,7 +3412,7 @@ try {
     level: 'fact',
   })
   const seeded = await run('memory_search', { query: '相似检索的基准' })
-  const seedId = (text(seeded).match(/\[([\w-]{5,})\]/) ?? [])[1]
+  const seedId = (text(seeded).match(/\[(?:[a-z]+\s+)?([\w-]{5,})\]/) ?? [])[1]
   check('AC2 基准记忆写进去了', Boolean(seedId), text(wroteAC).split('\n')[0])
   const saidAC = text(await run('memory_search', { mode: 'similar', id: seedId }))
   check(
@@ -3619,7 +3620,7 @@ try {
     level: 'fact',
   })
   const afHit = await run('memory_search', { query: 'AF 探针：改记忆的回执' })
-  const afId = (text(afHit).match(/\[([\w-]{5,})\]/) ?? [])[1]
+  const afId = (text(afHit).match(/\[(?:[a-z]+\s+)?([\w-]{5,})\]/) ?? [])[1]
   check('AF2 探针能取到刚写那条的 id', typeof afId === 'string' && afId.length >= 5, afId ?? '没取到')
 
   if (afId) {
@@ -4037,7 +4038,7 @@ try {
     aoLimit.slice(-140),
   )
   // 0.2.133 起扩散默认开：同一句 limit 的说法必须跟着默认值走，不能说成「没用上」
-  const aoLimitOn = String(await run('memory_search', { query: 'AG探针', limit: 20 }))
+  const aoLimitOn = String(await run('memory_search', { query: 'AG探针', limit: 20, expand: true }))
   check(
     'AO6b 默认扩散下给了 limit：星图有结果就说真的用了，空图就说没参与（不许说没用上）',
     !aoLimitOn.includes('这次没有扩散') &&
@@ -4224,7 +4225,7 @@ try {
     }),
   )
   const ajHit = String(await run('memory_search', { query: 'AJ 探针 0253', project: 'AJ探针项目0253' }))
-  const ajId = (ajHit.match(/\[([\w-]{8,})\]/) ?? [])[1] ?? ajWrote.match(/id=([\w-]{5,})/)?.[1] ?? ''
+  const ajId = (ajHit.match(/\[(?:[a-z]+\s+)?([\w-]{8,})\]/) ?? [])[1] ?? ajWrote.match(/id=([\w-]{5,})/)?.[1] ?? ''
   const ajOk = String(await run('memory_search', { mode: 'similar', id: ajId }))
   const ajOkKind = contractAJ.similarAnswerKind(ajOk)
   check(
@@ -4732,7 +4733,7 @@ const found = await run('memory_search', { query: '原文保真' })
 check('H2 search 的正文里仍是原文（nebula_recall / meow-memory 都在）', text(found).includes('nebula_recall') && text(found).includes('meow-memory'), text(found).slice(0, 80))
 check('H2 search 末尾带上「原文没被改」的说明', text(found).includes(brandMod.ORIGINAL_MARK))
 
-const foundId = (text(found).match(/\[([\w-]{5,})\]/) ?? [])[1]
+const foundId = (text(found).match(/\[(?:[a-z]+\s+)?([\w-]{5,})\]/) ?? [])[1]
 if (foundId) {
   const got = await run('memory_read', { id: foundId })
   const body = text(got).split('\n').filter((l) => l.includes('原文保真')).join(' ')
@@ -5383,18 +5384,18 @@ check(
   const nan = setupAS()
   const nanText = await nan.run({ neighbors: '十' })
   check(
-    'AS1 neighbors 不是数字：回默认 12 条，并把原值与原因写出来',
-    nanText.includes('neighbors 给的是「十」') && nanText.includes('不是数字') && nanText.includes('按默认 12 条算'),
+    'AS1 neighbors 不是数字：回默认 0 条，并把原值与原因写出来',
+    nanText.includes('neighbors 给的是「十」') && nanText.includes('不是数字') && nanText.includes('按默认 0 条算'),
     tailAS(nanText),
   )
-  check('AS2 非数字时邻居段照旧带出来（不再被读成「没有邻居」）', nanText.includes('## 连接到的记忆'))
-  check('AS3 非数字时交给星图的是默认 12', nan.seen.length === 1 && nan.seen[0] === 12, String(nan.seen[0]))
+  check('AS2 非数字时按默认不带邻居，也不伪造邻居段', !nanText.includes('## 连接到的记忆') && nanText.includes('按默认 0 条算'))
+  check('AS3 非数字时交星图 0 次', nan.seen.length === 0, String(nan.seen.length))
 
   const neg = setupAS()
   const negText = await neg.run({ neighbors: -3 })
   check(
-    'AS4 负数回默认 12 条，并说清「条数没有从后往前数」',
-    negText.includes('是负数') && negText.includes('按默认 12 条算') && neg.seen[0] === 12,
+    'AS4 负数回默认 0 条，并说清「条数没有从后往前数」',
+    negText.includes('是负数') && negText.includes('按默认 0 条算') && neg.seen.length === 0,
     tailAS(negText),
   )
 
@@ -5439,8 +5440,8 @@ check(
   const dflt = setupAS()
   const dfltText = await dflt.run({})
   check(
-    'AS10 不给 neighbors 走默认 12 条，也不加料',
-    !dfltText.includes('neighbors 给的是') && dflt.seen[0] === 12,
+    'AS10 不给 neighbors 走默认 0 条，也不加料',
+    !dfltText.includes('neighbors 给的是') && dflt.seen.length === 0,
     tailAS(dfltText),
   )
 }

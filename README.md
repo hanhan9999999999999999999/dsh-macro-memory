@@ -6,13 +6,13 @@
 
 宏记忆是给 coding agent 的本地优先长期记忆层：把值得留下的偏好、事实、决定和教训写进本地 SQLite，下一轮按需召回，再把每一次「为什么进来、为什么落选、花了多少字符、被谁改过」写进可查的账。
 
-**10 个统一 `memory_*` 工具 · 1,280 字符常驻手册 · 检索 p50 2.9 ms · 每个工作区一份本地库 · DSH / MCP / CLI 共用一套内核。**
+**10 个统一 `memory_*` 工具 · 1,279 字符常驻手册 · 检索 p50 2.9 ms · 每个工作区一份本地库 · DSH / MCP / CLI 共用一套内核。**
 
 ![version](https://img.shields.io/npm/v/dsh-macro-memory?color=3BAEF0) ![downloads](https://img.shields.io/npm/dm/dsh-macro-memory?color=3BAEF0) ![license](https://img.shields.io/npm/l/dsh-macro-memory?color=2BD9C3) ![node](https://img.shields.io/badge/node-%E2%89%A524-0B1B2B) ![mcp](https://img.shields.io/badge/MCP-2025--06--18-3BAEF0) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2BD9C3) [![awesome-dsh-plugin](https://img.shields.io/badge/awesome--dsh--plugin-listed-2BD9C3)](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin)
 
-当前版本 **0.79.1** · [变更记录](docs/CHANGELOG.md) · [评测口径](docs/EVAL-CLAIMS.md) · 一条命令试：`npx -y dsh-macro-memory mcp`
+当前版本 **0.80.0** · [变更记录](docs/CHANGELOG.md) · [评测口径](docs/EVAL-CLAIMS.md) · 一条命令试：`npx -y dsh-macro-memory mcp`
 
-| 版本 | 0.79.1 |
+| 版本 | 0.80.0 |
 | --- | --- |
 | 运行时 | Node.js ≥ 24（DSH 插件或独立 CLI / MCP） |
 | 许可 | MIT |
@@ -32,7 +32,7 @@
 模型不需要记十几个插件名，只认识一组 `memory_*`：
 
 - **写入**：`remember` 记住，`update` 修订；写正文、状态、范围、关键词和证据都走这两个入口。
-- **查与读**：`search` 按关键词、重要度与时间召回；`read` 看全文、来源和版本；`graph` 沿星图找邻居与证据链；`project` 一屏读项目决策、待办和进度。
+- **查与读**：`search` 先给命中卡片与原文摘录，证据不足才自动补星图；`read` 默认给摘录、指定章节或段落，需要精确原文时用 `mode:"full"` 展开；`graph` 沿星图找邻居与证据链；`project` 一屏读项目决策、待办和进度。
 - **组织**：`link` 连边、断错边、解释路径；`dream` 在你掌握的节奏里巩固、去重、封存。
 - **运维**：`admin` 查注入账、预算、体检、快照与恢复；`audit` 只读排查过期、可疑连接与隐私风险。
 
@@ -40,9 +40,9 @@
 
 ![取候选、过闸、注入、落账四步流程](docs/images/memory-flow.png)
 
-1. **取候选**：按关键词、重要度和时间打分，再补星图邻居；共现扩词只学你自己的 `keywords`。
+1. **取候选**：先按关键词、重要度和时间做本地打分；证据弱、全过期或零命中时再补星图邻居；共现扩词只学你自己的 `keywords`。
 2. **过闸**：`literal` 给原文命中加分，`floor` 挡掉分数不够的，同话题和 `margin` 再防噪声。
-3. **注入**：一段 1,280 字符常驻手册，加上按字符预算挑出的本轮条目；预算固定，不随库变大。
+3. **注入**：一段 1,279 字符常驻手册，加上按字符预算挑出的本轮条目；预算固定，不随库变大。
 4. **落账**：哪几条进来、各占多少字、谁被挡下、为什么——用 `memory_admin(action="inject")` 就能回查。
 
 本地检索不调用额外模型；召回快，也不把整座记忆库倒进上下文。
@@ -163,7 +163,7 @@ npx -y dsh-macro-memory trust "/你的/项目目录"
 | `memory_remember` | 新事实、偏好、教训、项目背景；支持纠正标记、文档来源、显式到期、项目与主题归属。 |
 | `memory_update` | 修订正文、追加、整段替换、改重要性或关键词、调整范围、设 `stale/archived/active`、回退旧版。 |
 | `memory_search` | 日常召回入口；支持列表浏览、时间切片 `as_of`、邻居上下文、预算和解释开关。 |
-| `memory_read` | 拿 id 读全文、相邻记忆、来源、版本沿革、取代链和蓝图位置。 |
+| `memory_read` | 默认按需给定位摘录或章节，可切 `mode:"full"` 展开全文；同时查相邻记忆、来源、版本沿革、取代链和蓝图位置。 |
 | `memory_graph` | 看焦点、树、邻居和证据链；给出可打开的星图深链。 |
 | `memory_project` | 一屏看项目画像、结构、决策、待办、进度与操作记录。 |
 | `memory_link` | 固化、断开、静音错误边，查两点的最短证据路径。 |
@@ -180,7 +180,7 @@ npx -y dsh-macro-memory trust "/你的/项目目录"
 - **显式到期**：`expires_hint` 可写日期或「已不适用，请在到期后复核」之类的说明；显式设置优先于从正文推断。到期提醒是帮助你复核，不会偷偷删掉旧记忆。
 - **证据可核对**：支持 `verified` / `disputed` 与 `ref`；自动证据随真实正文变化重新评估，显式证据可独立补充。敏感内容入库时记入旁路账，不把密钥抄进回执。
 - **出口可脱敏**：`redactMode` 提供 `off`（默认）、`mark`（标记命中）与 `mask`（遮蔽）三档，覆盖全部统一工具的最终文本和返回值；库内原文不改，规则命中仍可能有误报或漏报，密钥不应作为普通记忆主动写入。
-- **工具面有预算**：10 个统一工具经宿主投影后的 schema 合计 **21,020 B**，并有探针持续核对文档、市场说明与实测一致。
+- **工具面有预算**：10 个统一工具经宿主投影后的 schema 合计 **21,095 B**，并有探针持续核对文档、市场说明与实测一致。
 
 ## 项目脉络、星图与蓝图
 
@@ -236,7 +236,7 @@ Windows、macOS 与 Linux 使用同一套安装法：作为 DSH 插件装入 `pr
 
 | 项 | 实测读数 | 条件 |
 | --- | --- | --- |
-| 常驻注入 | **1,280 字符** | 每轮固定手册，不含按需召回条目 |
+| 常驻注入 | **1,279 字符** | 每轮固定手册，不含按需召回条目 |
 | 检索延迟 | **2.9 ms（p50）** | 1,200 条库，Windows 11 本机 |
 | 冷启动首问 | **3.2 s** | 真库 2,660 条，含建表约 0.4 s |
 | 批量写入 | **29 ms / 2,000 条** | 单事务；不适用于声称真实模型的端到端响应时延 |
@@ -244,11 +244,11 @@ Windows、macOS 与 Linux 使用同一套安装法：作为 DSH 插件装入 `pr
 
 | 自证项 | 当前读数 | 入口 |
 | --- | --- | --- |
-| 自证规模 | **236 支自检 / 10,607 条可执行断言** | `node tools/check-all.mjs` |
+| 自证规模 | **237 支自检 / 10,653 条可执行断言** | `node tools/check-all.mjs` |
 
-当前源码自检为 **236 支探针脚本、10,607 条可执行断言**（含根验证自身 1 条）。日常只跑受影响探针；全量入口留给里程碑，发版前按 [发布手册](docs/RELEASE.md) 验构建和发布面。
+当前源码自检为 **237 支探针脚本、10,653 条可执行断言**（含根验证自身 1 条）。日常只跑受影响探针；全量入口留给里程碑，发版前按 [发布手册](docs/RELEASE.md) 验构建和发布面。
 
-生成客户端 `lib/client.js` 当前为 **266,522 字节**，SHA-256 `7114ecb3460700da448247f3254ce0b5483bbf112f9a9a9b95b594e8b129f3e2`；由 vendor 源经 `node build.mjs` 生成，发布包包含同一份产物。
+生成客户端 `lib/client.js` 当前为 **266,626 字节**，SHA-256 `cb402309bd7628b69c3a2b0567e2d00ca26f6249ae3e4cfed9130d86d3b6b99d`；由 vendor 源经 `node build.mjs` 生成，发布包包含同一份产物。
 
 ## 可靠性从哪来
 

@@ -6,11 +6,11 @@
 
 Macro Memory is a local-first long-term memory layer for coding agents. It keeps durable preferences, facts, decisions and lessons in a local SQLite database, recalls only what this turn needs, and records why each entry was injected or skipped, how many characters it cost, and who changed it.
 
-**Ten unified `memory_*` tools · a 1,280-character resident guide · 2.9 ms median local retrieval · one database per workspace · one shared engine for DSH, MCP and CLI.**
+**Ten unified `memory_*` tools · a 1,279-character resident guide · 2.9 ms median local retrieval · one database per workspace · one shared engine for DSH, MCP and CLI.**
 
 ![version](https://img.shields.io/npm/v/dsh-macro-memory?color=3BAEF0) ![downloads](https://img.shields.io/npm/dm/dsh-macro-memory?color=3BAEF0) ![license](https://img.shields.io/npm/l/dsh-macro-memory?color=2BD9C3) ![node](https://img.shields.io/badge/node-%E2%89%A524-0B1B2B) ![mcp](https://img.shields.io/badge/MCP-2025--06--18-3BAEF0) ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2BD9C3)
 
-Current version **0.79.1** · [Changelog](docs/CHANGELOG.md) · [Evaluation claims](docs/EVAL-CLAIMS.md) · Try the MCP server: `npx -y dsh-macro-memory mcp`
+Current version **0.80.0** · [Changelog](docs/CHANGELOG.md) · [Evaluation claims](docs/EVAL-CLAIMS.md) · Try the MCP server: `npx -y dsh-macro-memory mcp`
 
 ![Macro Memory: remember well and explain why](docs/images/hero-en.png)
 
@@ -23,7 +23,7 @@ Five pictures explain the product: what you can call, what happens each turn, wh
 ![Ten memory functions grouped into write, recall, curate and operate](docs/images/tools-en.png)
 
 - **Write:** `remember` stores facts, preferences, decisions and lessons; `update` revises content, status, scope, keywords and evidence.
-- **Recall:** `search` ranks by keywords, salience and time; `read` returns full text, provenance and revisions; `graph` follows neighbors and evidence paths; `project` shows decisions, todo and progress in one view.
+- **Recall:** `search` gives hit cards with original excerpts, expanding to the graph only when local evidence is weak; `read` returns an excerpt, a selected section or paragraph by default, and `mode:"full"` opens the whole entry for exact wording; `graph` follows neighbors and evidence paths; `project` shows decisions, todo and progress in one view.
 - **Curate:** `link` connects, mutes a wrong edge or explains a path; `dream` consolidates, deduplicates and archives on your schedule.
 - **Operate:** `admin` exposes injection ledgers, budgets, health checks, snapshots and restore; `audit` is read-only diagnosis for stale facts, suspicious links and privacy risks.
 
@@ -31,9 +31,9 @@ Five pictures explain the product: what you can call, what happens each turn, wh
 
 ![Retrieve, filter, inject and record: four stages with inspectable numbers](docs/images/memory-flow-en.png)
 
-1. **Retrieve** candidates by keywords, salience and recency, then add graph neighbors within a strength floor.
+1. **Retrieve** candidates locally by keywords, salience and recency; add graph neighbors within a strength floor only when local evidence is weak, expired or missing.
 2. **Filter** with four gates: literal hits get a boost, the floor drops weak entries, and same-topic plus margin checks cut noise.
-3. **Inject** one compact 1,280-character field guide and the entries that fit this turn's fixed character budget.
+3. **Inject** one compact 1,279-character field guide and the entries that fit this turn's fixed character budget.
 4. **Record** what entered, its character cost, what was blocked and which gate stopped it.
 
 Core retrieval stays local and calls no extra language model. The library can grow without growing the fixed guide.
@@ -134,7 +134,7 @@ Defaults yield to explicit scope and ownership checks. Similar remembers can mer
 | `memory_remember` | Store facts, preferences, lessons and project context with optional provenance, expiry and correction flags. |
 | `memory_update` | Edit or append text, change salience/keywords/scope, set status, or restore a prior revision. |
 | `memory_search` | Daily recall, list browsing, `as_of` history, neighbor context, budgets and scoring explanations. |
-| `memory_read` | Read an id with neighbors, provenance, revision history, supersession chain and blueprint placement. |
+| `memory_read` | Read an excerpt or selected section by default; use `mode:"full"` for the whole entry, with neighbors, provenance, revision history, supersession chain and blueprint placement. |
 | `memory_graph` | Inspect a focus, tree, neighbors and evidence chain; get a deep link into the visual graph. |
 | `memory_project` | View a project's profile, structure, decisions, todo, progress and operations. |
 | `memory_link` | Create or remove edges, mute a wrong inferred edge, find the shortest evidence path. |
@@ -197,12 +197,12 @@ All figures come from a frozen workload on one machine, with only the system und
 
 | Metric | Measurement | Conditions |
 | --- | --- | --- |
-| Resident guide | **1,280 characters** | Fixed guide each turn, excluding selected entries |
+| Resident guide | **1,279 characters** | Fixed guide each turn, excluding selected entries |
 | Retrieval latency | **2.9 ms median** | 1,200-entry library on Windows 11 |
 | First cold query | **3.2 s** | 2,660-entry library, including about 0.4 s schema setup |
 | Batched insert | **29 ms for 2,000 rows** | One transaction; not an end-to-end generation benchmark |
 
-Current source checks contain **236 probe scripts and 10,607 executable assertions**. Run affected probes while developing; reserve the full suite for milestones and release validation. Recall benchmarks are retrieval measurements, not a claim about end-to-end task success.
+Current source checks contain **237 probe scripts and 10,653 executable assertions**. Run affected probes while developing; reserve the full suite for milestones and release validation. Recall benchmarks are retrieval measurements, not a claim about end-to-end task success.
 
 ## Reliability by design
 

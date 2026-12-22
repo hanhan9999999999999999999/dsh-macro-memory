@@ -4812,8 +4812,8 @@ const neutral = optLines.some((l) => l.includes('cwd: neutralCwd') || /cwd:\s*st
     'countParam',
   )
   check(
-    'nb: 读记忆走 countParam，不再用「不是有限数就 return」把三种情况压成一种',
-    readDefSrc62b.includes("countParam('neighbors', args.neighbors, { min: 0, max: 40, def: 12 })") &&
+    'nb: 读记忆走 countParam（默认 0 不带），不再用「不是有限数就 return」把三种情况压成一种',
+    readDefSrc62b.includes("countParam('neighbors', args.neighbors, { min: 0, max: 40, def: 0 })") &&
       // [macro-fusion 0.2.112] 0 条那条提前返回多了 budget.note；星图只看阶梯给的 count。
       /if \(nb\.value <= 0\) return \[said, nb\.note, budget\.note\]/.test(readDefSrc62b) &&
       /neighbors: count,? \}/.test(readDefSrc62b) &&
@@ -6767,7 +6767,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     '口径: 有阴性对照（谎报的字符数、认不出的模式都会被抓住）',
     wordsSrc.includes('function claimedGuideLengths(text)') &&
       wordsSrc.includes("claimedGuideLengths('常驻注入 1,086 字符')") &&
-      wordsSrc.includes("modeTokens('这里没有模式').length === 0"),
+      wordsSrc.includes("modeTokens('memory_search(query)：这里没有模式').length === 0"),
   )
   // 这一探针自己也得有归属与出口：失败必须置非零，否则 check-all 会把它当绿的。
   check(
@@ -8669,9 +8669,9 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   const prompt112 = await import(pathToFileURL(join(root, 'lib', 'macro', 'prompt.js')).href)
 
   check(
-    '读预算: schema 上真的多了 budget（描述里就说明只砍邻居、正文不截断）',
+    '读预算: schema 上真的多了 budget（说明优先缩邻居，装不下给骨架与展开入口）',
     readSrc112.includes('budget: {\n          type: \'integer\',') &&
-      readSrc112.includes('这一读最多花多少 token（估算）。不给=不限额；给了就先砍邻居条数，正文不截断。'),
+      readSrc112.includes('回执 token 上限；不给不限额；装不下给骨架与展开入口。'),
   )
   check(
     '读预算: 走统一出口 budgetOf（一种解析、四态分开），不限额那条路也要把他给的那个数说出来',
@@ -8689,12 +8689,12 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
       /import \{ (charCount, )?clipText \} from '\.\.\/clip\.js'/.test(readSrc112),
   )
   check(
-    '读预算: 正文装不下就只给骨架，并把缺口与三条出路写清（多少字、≥多少、先搜摘要）',
+    '读预算: 正文装不下就只给骨架，并把缺口与展开入口写清（多少字、预算门槛、full 模式）',
     readSrc112.includes('if (bodyEst > budget.value) {') &&
-      readSrc112.includes('正文共 ${charCount(said)} 字（≈${fmtTokens(bodyEst)} token），比你给的预算 ${budget} token 大') &&
-      readSrc112.includes('截一半你会把它当成全文') &&
+      readSrc112.includes('这份回执共 ${charCount(said)} 字（≈${fmtTokens(bodyEst)} token），比你给的预算 ${budget} token 大') &&
+      readSrc112.includes('这次没有裁出半截正文：摘录已标缺口，全文模式会更长') &&
       readSrc112.includes('把 budget 提到 ≥${bodyEst}') &&
-      readSrc112.includes('memory_search 看摘要挑一条'),
+      readSrc112.includes('memory_read({ id, mode:"full" })'),
   )
   check(
     '读预算: 骨架自己也可能超预算，那就把「连标题都超了」也说出来（不说就会被当成全文）',
@@ -8723,9 +8723,9 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     readSrc112.includes('if (picked === null) picked = { count: 0, text: said, est: bodyEst }'),
   )
   check(
-    '读预算: 手册跟着改口（read 也吃 budget、五路都听）且仍留足余量不被截',
-    prompt112.GUIDE_TEXT.includes('memory_read（id, neighbors=12, budget）连邻居一起读') &&
-      prompt112.GUIDE_TEXT.includes('正文不截') &&
+    '读预算: 手册跟着改口（read 按需展开也吃 budget、五路都听）且仍留足余量不被截',
+    prompt112.GUIDE_TEXT.includes('memory_read（id,mode="excerpt"|"full",section,query,neighbors=0,budget）') &&
+      prompt112.GUIDE_TEXT.includes('默认摘录+入口') &&
       prompt112.GUIDE_TEXT.includes('五路都吃（本地/星图/补邻居/相似/读）') &&
       prompt112.GUIDE_MAX_CHARS - prompt112.GUIDE_TEXT.length >= prompt112.GUIDE_MIN_HEADROOM,
   )
@@ -9421,7 +9421,10 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     meowSrc121.includes('truncated: { type: "boolean"') &&
       meowSrc121.includes('abstracted: { type: "boolean"') &&
       meowSrc121.includes('day: { type: "string"') &&
-      meowSrc121.includes('...useAbstract && abstractText.length > 0 ? { abstracted: true } : contentMax > 0 && h.content.length > contentMax ? { truncated: true } : {}') &&
+      meowSrc121.includes('...excerpt ? {') &&
+      meowSrc121.includes('abstracted: true') &&
+      meowSrc121.includes('} : !packedBlock && contentMax > 0 && h.content.length > contentMax ? { truncated: true } : {},') &&
+      meowSrc121.includes('content: packedBlock ? h.content : excerpt ? excerpt.text : contentMax > 0 ? safeCut(h.content, contentMax) : h.content,') &&
       meowSrc121.includes('day: dayOfKeywords(row?.keywords) || stampWhen(row?.updated_at),'),
   )
   check(
@@ -9956,7 +9959,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     const l0 = promptMod.GUIDE_TEXT
     check(
       'DZ 回答准则: L0 注入里也有一条（融合层吞掉子插件 section，模型只看得到这段）',
-      l0.includes('回执没写全≠没有') && l0.includes('三面都在：工具 / 命令') &&
+      l0.includes('回执不全不等于没有') && l0.includes('三面都在：工具 / 命令') &&
         promptMod.GUIDE_MAX_CHARS - l0.length >= promptMod.GUIDE_MIN_HEADROOM,
       `${l0.length}/${promptMod.GUIDE_MAX_CHARS} 字符`,
     )
@@ -10070,11 +10073,14 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
   )
   check('EY 三条补丁都能单独关掉回退', meowSrc133.includes('opts.coord === false') && meowSrc133.includes('opts.fieldBoost !== false') && meowSrc133.includes('opts.lengthOnBody === false'))
   check(
-    'EY 星图扩散: 普通查询默认扩散；版本查询默认只走本地，显式 expand:true 才扩散；expand:false、as_of 回溯或 docScope 单篇仍关闭；本地过滤交给节点核对',
-    searchSrc133.includes("const wantExpand = !asOfQuery && !docScopeOn && versionAllowsExpand(versionPlan, args) && boolArg('memory_search', 'expand', args.expand, true)") &&
+    'EY 星图扩散: 强/中本地证据够时不扩散，弱命中、过期、无命中或显式关系起点才自动升级；版本查询显式 expand:true 才扩散；expand:false、as_of 或 docScope 关闭；本地过滤交给节点核对',
+    searchSrc133.includes("if (args?.expand === true) return 'explicit'") &&
+      searchSrc133.includes("if (bands.some((b) => b === '强' || b === '中')) return ''") &&
+      searchSrc133.includes("if (bands.length > 0) return 'weak-hits-only'") &&
+      searchSrc133.includes('const autoReason = autoExpandReason(args, main.value, flags)') &&
+      searchSrc133.includes("const wantExpand = !asOfQuery && !docScopeOn && versionAllowsExpand(versionPlan, args) && autoReason !== ''") &&
       searchSrc133.includes('filterGraphNodes(rawNodes, { filters, rows: loaded.rows })') &&
       !searchSrc133.includes('args.expand === true || (args.expand !== false && hits === 0)') &&
-      searchSrc133.includes("boolArg('memory_search', 'expand', args.expand, true)") &&
       /words\.get\((?:full|raw)\.toLowerCase\(\)\)/.test(searchSrc133),
   )
 

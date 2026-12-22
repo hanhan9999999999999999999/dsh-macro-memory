@@ -102,9 +102,10 @@ check(
 //     等 `--update-baselines` 跑完自动转回严格态（缺支已由 check-all 自己报出来）。
 const base = JSON.parse(read('tools/baselines.json'))
 const baseTotal = Object.values(base.counts).reduce((a, n) => a + n, 0)
-// verify 的基线由 check-all 在最后一条自证前记账；对外总数含那条自检，恒多 1。
-const selfTail = typeof base.counts['verify.mjs'] === 'number' ? 1 : 0
-const documentedTotal = baseTotal + selfTail
+// verify 的最后一条自证本身就是一行 `PASS`，check-all 的实测和基线都已把它算进去。
+// 根验证内部算期望值时用「此前已通过数 + 这条自证本身」，与这里按输出行计数同账；
+// 不能再额外加 1，否则会把同一个 PASS 数两遍。
+const documentedTotal = baseTotal
 const baseSuites = Object.keys(base.counts).length
 const registered = Object.keys(base.counts)
 // 「正在记账」只看 check-all 真正跑的那些支：tools 下还有一堆只给人工跑的
@@ -124,7 +125,7 @@ const strict = absent.length === 0
 check(
   `M4 README 自证规模行与基线合计一致${strict ? '' : '（记账中：只要求不少于合计）'}`,
   strict ? rowSuites === baseSuites && rowTotal === documentedTotal : rowTotal >= documentedTotal && rowSuites >= baseSuites,
-  `README ${rowSuites} 支 / ${rowTotal} 条 · 基线 ${baseSuites} 支 / ${baseTotal} 条 + 自证 ${selfTail} 条${absent.length ? ` · 还没记账 ${absent.join(',')}` : ''}`,
+  `README ${rowSuites} 支 / ${rowTotal} 条 · 基线 ${baseSuites} 支 / ${baseTotal} 条（已含根验证末条自证）${absent.length ? ` · 还没记账 ${absent.join(',')}` : ''}`,
 )
 const claimsSrc = read('docs/EVAL-CLAIMS.md')
 const claimRow = (claimsSrc.match(/^\| 健康基线 \| (\d+) 支 suite \/ \*\*([\d,]+) 断言\*\*/m) ?? []).slice(1)

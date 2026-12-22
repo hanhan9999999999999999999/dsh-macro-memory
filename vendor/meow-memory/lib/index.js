@@ -1,4 +1,5 @@
 // src/index.ts
+import { excerptOriginal } from "./excerpt.js";
 import { boundContextSummary, createUserMessage as createUserMessage3 } from "../../../lib/core/compat/dsh-llm.js";
 import z from "../../../vendor/schemastery/lib/index.mjs";
 import { appendFileSync as appendFileSync2, existsSync as existsSync9, lstatSync as lstatSyncInjectBudget, mkdirSync as mkdirSync6, readFileSync as readFileSync8, renameSync as renameSync6, statSync as statSync3, unlinkSync, writeFileSync as writeFileSync5 } from "node:fs";
@@ -12348,7 +12349,7 @@ function searchTool(dir, view) {
                 title: { type: "string" },
                 content: { type: "string" },
                 truncated: { type: "boolean", description: T("memory_search.out.hits.truncated") },
-                abstracted: { type: "boolean", description: "本条是摘要，全文用 memory_read。" },
+                abstracted: { type: "boolean", description: "原文逐字摘录（非摘要），全文用 memory_read。" },
                 day: { type: "string", description: T("memory_search.out.hits.day") },
                 context: { type: "object", description: T("memory_search.out.hits.context") },
                 keywords: { type: "array", items: { type: "string" }, description: T("memory_search.out.hits.keywords") },
@@ -12438,7 +12439,7 @@ function searchTool(dir, view) {
             if (ln !== null) lines.push(ln);
           }
           const body = String(h.content ?? "");
-          const suffix = h.abstracted === true ? "\uFF08\u6458\u8981\uFF0C\u5168\u6587\u7528 memory_read\uFF09" : h.truncated === true ? `\uFF08\u5DF2\u622A\u65AD\u5230 ${cm} \u5B57\uFF0C\u5168\u6587\u7528 memory_read\uFF09` : "";
+          const suffix = h.abstracted === true ? "\uFF08\u539F\u6587\u6458\u5F55\uFF0C\u5168\u6587\u7528 memory_read\uFF09" : h.truncated === true ? `\uFF08\u5DF2\u622A\u65AD\u5230 ${cm} \u5B57\uFF0C\u5168\u6587\u7528 memory_read\uFF09` : "";
           if (body.length > 0) lines.push(`  ${body}${suffix}`);
           if (ctx !== null) for (const it of ctx.after ?? []) {
             const ln = ctxLine("\u2193", it);
@@ -13069,16 +13070,20 @@ const cmFrac = cmGiven && cmRaw !== void 0 && !Number.isInteger(cmRaw);
           // [macro-memory 0.19.0 · W5 F5] 命中词是渲染期现算的：同一份 write 不落库、不进排序，
           // 换一次查询就重算一次——旧条目也因此立刻能说清「凭什么被取到」，不需要迁移。
           const matchedWords = showHitWords ? hitWordsOf(searchQuery, row) : [];
-          // [0.50.0 · F13] 长条目给摘要，短条目逐字不动；摘要不冒充全文，
-          // 所以同一条不同时标 truncated——两者互斥，读的人不会看到「截断的摘要」。
-          const useAbstract = abstractOn && contentMax >= 100 && h.content.length > 400;
-          const abstractText = useAbstract ? indexOneLine(h.content, injectTermsOf(searchQuery)) : "";
+          // [cost-on-demand] pack=true 返回的是多轮合并后的整块正文，不能把整块再摘一次。
+          // 成员仍是原文、写序不变；普通命中继续按需摘录。整块本来就是显式打包要的完整上下文。
+          const packedBlock = Array.isArray(h.ids) && h.ids.length > 1;
+          const excerpt = !packedBlock && abstractOn && contentMax >= 100 && h.content.length > 100
+            ? excerptOriginal(h.content, injectTermsOf(searchQuery), { maxChars: 100 })
+            : null;
           const rec = {
             id: h.id,
             level: h.level,
             title: h.title ?? "",
-            content: useAbstract && abstractText.length > 0 ? abstractText : contentMax > 0 ? safeCut(h.content, contentMax) : h.content,
-            ...useAbstract && abstractText.length > 0 ? { abstracted: true } : contentMax > 0 && h.content.length > contentMax ? { truncated: true } : {},
+            content: packedBlock ? h.content : excerpt ? excerpt.text : contentMax > 0 ? safeCut(h.content, contentMax) : h.content,
+            ...excerpt ? {
+              abstracted: true
+            } : !packedBlock && contentMax > 0 && h.content.length > contentMax ? { truncated: true } : {},
             day: dayOfKeywords(row?.keywords) || stampWhen(row?.updated_at),
             ...ctxMap !== null && ctxMap.has(String(h.id)) ? { context: ctxMap.get(String(h.id)) } : {},
             keywords: row?.keywords ?? [],
@@ -13141,7 +13146,7 @@ const cmFrac = cmGiven && cmRaw !== void 0 && !Number.isInteger(cmRaw);
       // [0.50.0 · F13] 回执里出现摘要时明说一句，别让读者把 60–100 字当成全文。
       const abstractedCount = resp.hits.filter((h) => h.abstracted === true).length;
       if (abstractedCount > 0) {
-        resp.note = [resp.note, `其中 ${abstractedCount} 条长记忆按摘要给出，全文用 memory_read。`].filter((s) => s.length > 0).join("\n");
+        resp.note = [resp.note, `其中 ${abstractedCount} 条为原文摘录，全文用 memory_read。`].filter((s) => s.length > 0).join("\n");
       }
       // [macro-memory 0.9.2 · W1] 判定结果只给同模块的人看（探针 / render），不进 JSON 回执：
       // 它是「这一问属于哪一路空手」的记账，不是检索结果的一部分。可枚举会被序列化到

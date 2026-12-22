@@ -25383,3 +25383,27 @@ R14d 并发池每桶有超时墙（串行每支都有 `timeout: budget`，并发
 ### 四、规模
 
 全仓 151 支 / **7,071 条**（`probe-regress` 20 + `probe-update-guard` 归队 14）。
+
+### 4.29 成本按需化里程碑（0.80.0）
+
+**0.80.0 把「每次都倒全文、带满邻居、扩星图」改成按证据逐级展开。** 修改前备份在
+`D:\备份\20261221-224130-cost-on-demand`；实装同步前两棵 D:\dsh-home 目标树另存于
+`D:\备份\20261222-204950-release-0.80.0`，按相对路径拷回即可还原，不改运行时库。
+
+- **原文摘录，不改意。** `vendor/meow-memory/lib/excerpt.js` 只做原文切片，搜索出口沿用
+  `abstracted:true` 标事实，内容从二次拼接摘要改为原文逐字摘录（长条上限 100 个 UTF-16 码元），
+  带区间、命中密度选窗、代理对边界收口；融合榜保留「原文摘录／全文用 memory_read」提示。
+- **读取展开有梯子。** `memory_read` 默认长条给 320 码元内原文摘录与缺口，短条原样；
+  `section` 可定位 Markdown 标题、空行段落或 `pN`，`query` 围命中词摘录，找不到如实报缺口；
+  `mode:"full"` 与 `history:true` 保留完整正文。默认不带星图邻居，需关联才传 `neighbors`。
+- **星图按证据触发。** `autoExpandReason` 在显式 `expand:true/false`、给出 `memory_ids`、
+  本地零命中、全过期、仅弱档或无档且词面覆盖不足时决定扩散；强/中本地证据不付第二路成本。
+  缺中文重排模型的提示按模型目录每进程一次，就绪后清掉记录。
+- **常驻状态有版本、少漂移。** `buildResident`（`v1#hash8`）只投影规矩与未收尾待办，按重要度、
+  新旧、id 稳定排序，隐藏与过期过滤，展示段超预算按码点硬裁；普通记忆总数、近七天计数等
+  不再扰动注入。宿主 runtime-context 仍整包重发，版本号只标识展示内容，不声称增量传输。
+  `buildAmbient` 作为兼容诊断保留，默认上下文与 CLI ambient 走 `buildResident`。
+- **成本防线。** 新探针 `tools/probe-cost-on-demand.mjs` 覆盖原文逐字 slice、UTF-16 边界、
+  搜索/读取默认与 full/section/query、段落定位、紧预算骨架、星图三态、版本保护、重排提醒
+  去重、常驻版本/隐藏/过期/硬预算；已登记 `tools/check-all.mjs`。指南压缩到 1,279 字，
+  宿主投影 schema 21,095 B，旧能力的回归由原探针与 verify 的迁移判据继续守住。

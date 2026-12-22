@@ -131,8 +131,11 @@ const EXTRA = {
   // [0.52.0 · F21] sort / offset：条件列表的排序与分页，不是 vendor 检索口的参数；
   // list 只读快照、按条件硬过滤，这两个键由融合层自己消费，登记在这里才算「有出处」。
   'memory_search': ['mode', 'expand', 'id', 'memory_ids', 'limit', 'hops', 'chars', 'min_weight', 'budget', 'rrf', 'private_boost', 'sort', 'offset'],
-  // [macro-fusion 0.2.112] budget：读这一支也吃预算——不给=不限额，给了就先砍邻居条数，正文一字不截。
-  'memory_read': ['neighbors', 'budget'],
+  // [macro-fusion 0.2.112] budget：读这一支也吃预算——不给=不限额，给了就先砍邻居条数。
+  // [0.80.0] mode / section / query：融合层在完整取数后按需交付——默认原文摘录，
+  // mode:"full" 保留整条，section 按标题或段落定位，query 围绕命中词取逐字片段；
+  // vendor 的 memory_read 仍只认 id/history/as_of，这三个是宏层自己的阅读视图参数。
+  'memory_read': ['neighbors', 'budget', 'mode', 'section', 'query'],
   'memory_link': ['action', 'a', 'b', 'note', 'maxHops', 'pairs'],
   // [macro-fusion 0.2.105] since / until：按日期筛 dream 账本，是统一工具自己加的能力
   // （vendor 的 dream 读口原来只有 limit/offset/project），登记在这里才算「有出处」。

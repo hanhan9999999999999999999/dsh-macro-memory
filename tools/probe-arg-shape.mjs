@@ -994,7 +994,9 @@ const p234A = await call('memory_remember', { content: 'P234 甲：失败更新�
 const p234B = await call('memory_remember', { content: 'P234 乙：作为连线目标', project: 'shape149', importance: 2, keywords: ['p234'] })
 const p234Aid = /id=([0-9a-z-]+)/.exec(p234A.text)?.[1] ?? ''
 const p234Bid = /id=([0-9a-z-]+)/.exec(p234B.text)?.[1] ?? ''
-const p234Failed = await call('memory_update', { id: p234Aid, status: 'bogus', links: [p234Bid], expires_hint: '2026-12-22' })
+// [cost-on-demand] 用不会与读回执里的「当前时间」重合的日期；否则测试当天恰好
+// 等于这个日期时，带时间戳的正常回执也会被误判成写进了到期旁表。
+const p234Failed = await call('memory_update', { id: p234Aid, status: 'bogus', links: [p234Bid], expires_hint: '2099-12-22' })
 ok(
   p234Failed.text.includes('没生效的是这些：status') && p234Failed.text.includes('关联这次也没处理') && p234Failed.text.includes('到期提示这次也没记') && !p234Failed.text.includes('关联已排队') && !p234Failed.text.includes('记下到期时间') && !p234Failed.text.includes('只给了 id'),
   'P234a 更新失败时不排队连线、不记到期，并说明两样都没处理',
@@ -1002,7 +1004,7 @@ ok(
 )
 const p234Read = await call('memory_read', { id: p234Aid })
 ok(
-  !p234Read.text.includes('2026-12-22'),
+  !p234Read.text.includes('2099-12-22') && !p234Read.text.includes('⏳ 这条'),
   'P234b 失败的更新没有把到期时间写进旁表',
   p234Read.text.slice(0, 260),
 )
