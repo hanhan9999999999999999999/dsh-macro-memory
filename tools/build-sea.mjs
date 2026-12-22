@@ -176,6 +176,8 @@ function main() {
   note('复制宿主 node 二进制', true, `${(fs.statSync(binFile).size / 1048576).toFixed(1)} MB`)
 
   const isMacTarget = target.startsWith('mac-')
+  // 交叉注入只能在宿主上做静态校验；绝不能把「不能在本机执行」伪装成产物已经跑过。
+  const crossMac = target !== hostTarget() && isMacTarget && process.platform === 'darwin'
 
   if (isMacTarget && process.platform === 'darwin') {
     // 注入会破坏原有签名，必须先摘掉；摘不掉就别往下走（半成品产物比没有更坏）
@@ -216,17 +218,32 @@ function main() {
     if (!adhocOk) throw new Error('codesign --sign - 失败：macOS arm64 无法直接执行未签名产物')
   }
 
-  // 打完必须自己跑一遍：能自报版本才算产物成立。
-  // [0.51.4] Windows 上刚注入完的 88MB 产物偶尔会被杀毒/索引器短暂占用，
-  // 第一次 --version 可能直接非零退出；重试三次仍失败才算真坏，别把瞬时占用记成构建失败。
-  let ver = spawnSync(binFile, ['--version'], { encoding: 'utf8', timeout: 120000 })
-  let verText = String(ver.stdout ?? '').trim()
-  for (let attempt = 1; attempt <= 3 && !(ver.status === 0 && verText === pkg.version); attempt += 1) {
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, attempt * 250)
-    ver = spawnSync(binFile, ['--version'], { encoding: 'utf8', timeout: 120000 })
-    verText = String(ver.stdout ?? '').trim()
+  if (crossMac) {
+    // macOS 交叉打（例如 Intel 宿主 → arm64 SEA）：注入与签名可由目标平台的 node
+    // 二进制在宿主上完成，但产物不能在 Intel 上执行。这里验证架构、SEA 段和签名；
+    // 自报版本与 MCP 握手仍由目标架构的原生验收负责，不能用静态检查冒充运行时通过。
+    const arch = target.slice('mac-'.length)
+    const lipo = spawnSync('lipo', ['-archs', binFile], { encoding: 'utf8', timeout: 60000 })
+    const archText = String(lipo.stdout ?? '').trim()
+    note('交叉产物是目标架构（lipo -archs）', lipo.status === 0 && archText.split(/\s+/).includes(arch), archText || String(lipo.stderr ?? '').slice(-200))
+    const otool = spawnSync('otool', ['-l', binFile], { encoding: 'utf8', timeout: 60000 })
+    note('交叉产物含已注入的 NODE_SEA 段（otool -l）', otool.status === 0 && /\bNODE_SEA\b/.test(String(otool.stdout ?? '')), String(otool.stderr ?? '').slice(-200))
+    const sig = spawnSync('codesign', ['--verify', '--strict', '--verbose=2', binFile], { encoding: 'utf8', timeout: 60000 })
+    note('交叉产物签名自验（codesign --verify --strict）', sig.status === 0, sig.status === 0 ? '通过' : String(sig.stderr ?? '').slice(-200))
+    note('交叉产物不在宿主上执行；原生版本 / MCP 验收由目标架构机器负责', true, `${hostTarget()} 宿主，不冒充运行过 ${target}`)
+  } else {
+    // 打完必须自己跑一遍：能自报版本才算产物成立。
+    // [0.51.4] Windows 上刚注入完的 88MB 产物偶尔会被杀毒/索引器短暂占用，
+    // 第一次 --version 可能直接非零退出；重试三次仍失败才算真坏，别把瞬时占用记成构建失败。
+    let ver = spawnSync(binFile, ['--version'], { encoding: 'utf8', timeout: 120000 })
+    let verText = String(ver.stdout ?? '').trim()
+    for (let attempt = 1; attempt <= 3 && !(ver.status === 0 && verText === pkg.version); attempt += 1) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, attempt * 250)
+      ver = spawnSync(binFile, ['--version'], { encoding: 'utf8', timeout: 120000 })
+      verText = String(ver.stdout ?? '').trim()
+    }
+    note('产物能自报版本（macro-memory --version）', ver.status === 0 && verText === pkg.version, verText || String(ver.stderr ?? '').slice(-200))
   }
-  note('产物能自报版本（macro-memory --version）', ver.status === 0 && verText === pkg.version, verText || String(ver.stderr ?? '').slice(-200))
 
   const sums = sha256(binFile)
   const sumsFile = path.join(outDir, 'SHA256SUMS.txt')

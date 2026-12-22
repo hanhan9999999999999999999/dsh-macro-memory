@@ -42,9 +42,12 @@ jobs:
             target: linux-x64
           - os: ubuntu-24.04-arm
             target: linux-arm64
-          # Keep the arm64 SEA builder on an explicit Apple Silicon image.
-          - os: macos-15
+          # Arm64 SEA is cross-injected and ad-hoc signed on the macOS 15 Intel
+          # runner with official Node 24.23.0 darwin-arm64. Native arm64 smoke is
+          # recorded separately; build-sea validates Mach-O arch / NODE_SEA / signature.
+          - os: macos-15-intel
             target: mac-arm64
+            cross_node_version: 24.23.0
           - os: macos-15-intel
             target: mac-x64
     runs-on: ${{ matrix.os }}
@@ -57,11 +60,23 @@ jobs:
           # Node 24.24.0 注入后的 macOS x64 SEA 启动报 dyld unsupported thread-local；24.23.0 已实测可自报版本。
           node-version: '24.23.0'
 
-      - name: 打本平台的单文件二进制
+      - name: 打目标平台的单文件二进制
         shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          CROSS_NODE_VERSION: ${{ matrix.cross_node_version }}
         run: |
           set -euo pipefail
-          node tools/build-sea.mjs --apply --out "$RUNNER_TEMP/macro-memory-sea"
+          args=(--apply --out "$RUNNER_TEMP/macro-memory-sea" --target "$TARGET")
+          if [ -n "${CROSS_NODE_VERSION:-}" ]; then
+            dist="node-${CROSS_NODE_VERSION}-darwin-arm64"
+            curl -fsSL --retry 3 "https://nodejs.org/dist/v${CROSS_NODE_VERSION}/${dist}.tar.gz" -o "$RUNNER_TEMP/${dist}.tar.gz"
+            tar -xzf "$RUNNER_TEMP/${dist}.tar.gz" -C "$RUNNER_TEMP"
+            node_bin="$RUNNER_TEMP/${dist}/bin/node"
+            test -x "$node_bin"
+            args+=(--node-bin "$node_bin")
+          fi
+          node tools/build-sea.mjs "${args[@]}"
           ls -l "$RUNNER_TEMP/macro-memory-sea"
 
       # 只传二进制本体：每个平台各自那份 SHA256SUMS.txt 会在合并时互相覆盖，

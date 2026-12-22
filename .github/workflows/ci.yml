@@ -31,9 +31,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Pin the Apple Silicon test image: macos-latest now follows macOS 26
-        # and can sit unallocated; macos-15 is the explicit hosted arm64 label.
-        os: [windows-latest, macos-15, ubuntu-latest]
+        # GitHub's arm64 hosted queue can sit unallocated for >15 minutes and then
+        # cancel the job. Run the architecture-independent suite on the available
+        # macOS 15 Intel image; arm64 binary production is covered in release.yml.
+        os: [windows-latest, macos-15-intel, ubuntu-latest]
         node: ['24']
     steps:
       - uses: actions/checkout@v4
