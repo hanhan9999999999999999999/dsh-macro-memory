@@ -31,7 +31,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        # Pin the Apple Silicon test image: macos-latest can sit unallocated
+        # behind the moving label; macos-14 is an explicit hosted arm64 label.
+        os: [windows-latest, macos-14, ubuntu-latest]
         node: ['24']
     steps:
       - uses: actions/checkout@v4

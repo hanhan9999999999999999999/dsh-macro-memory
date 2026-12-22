@@ -42,7 +42,8 @@ jobs:
             target: linux-x64
           - os: ubuntu-24.04-arm
             target: linux-arm64
-          - os: macos-latest
+          # Keep the arm64 SEA builder on an explicit Apple Silicon image.
+          - os: macos-14
             target: mac-arm64
           - os: macos-15-intel
             target: mac-x64
