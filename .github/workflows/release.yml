@@ -43,8 +43,10 @@ jobs:
           - os: ubuntu-24.04-arm
             target: linux-arm64
           # Arm64 SEA is cross-injected and ad-hoc signed on the macOS 15 Intel
-          # runner with official Node 24.23.0 darwin-arm64. Native arm64 smoke is
-          # recorded separately; build-sea validates Mach-O arch / NODE_SEA / signature.
+          # runner with official Node 24.23.0 darwin-arm64, obtained through
+          # actions/setup-node (GitHub's mac runner got 404 from the dist CDN).
+          # build-sea validates Mach-O arch / NODE_SEA / signature; native runtime
+          # checks remain the job of a real arm64 machine.
           - os: macos-15-intel
             target: mac-arm64
             cross_node_version: 24.23.0
@@ -60,6 +62,37 @@ jobs:
           # Node 24.24.0 注入后的 macOS x64 SEA 启动报 dyld unsupported thread-local；24.23.0 已实测可自报版本。
           node-version: '24.23.0'
 
+      - name: 记下宿主 Node 的绝对路径（交叉构建时仍用它生成 blob 与注入）
+        shell: bash
+        run: |
+          set -euo pipefail
+          host_node="$(command -v node)"
+          echo "HOST_NODE=$host_node" >> "$GITHUB_ENV"
+          "$host_node" -p "process.version + ' ' + process.platform + '-' + process.arch"
+
+      - name: 取目标架构 Node（仅交叉构建）
+        if: matrix.cross_node_version != ''
+        uses: actions/setup-node@v4
+        with:
+          node-version: '${{ matrix.cross_node_version }}'
+          architecture: arm64
+
+      - name: 定位 arm64 Node，确认它不是宿主可执行文件的别名
+        if: matrix.cross_node_version != ''
+        shell: bash
+        env:
+          CROSS_NODE_VERSION: ${{ matrix.cross_node_version }}
+        run: |
+          set -euo pipefail
+          arm_node="$RUNNER_TOOL_CACHE/node/${CROSS_NODE_VERSION}/arm64/bin/node"
+          if [ ! -x "$arm_node" ]; then
+            arm_node="$(find "$RUNNER_TOOL_CACHE/node" -type f -path '*/arm64/bin/node' -print -quit)"
+          fi
+          test -x "$arm_node"
+          lipo -archs "$arm_node" | grep -qw arm64
+          echo "CROSS_NODE_BIN=$arm_node" >> "$GITHUB_ENV"
+          ls -lh "$arm_node"
+
       - name: 打目标平台的单文件二进制
         shell: bash
         env:
@@ -67,16 +100,17 @@ jobs:
           CROSS_NODE_VERSION: ${{ matrix.cross_node_version }}
         run: |
           set -euo pipefail
+          host_node="${HOST_NODE:?宿主 Node 路径未记录}"
+          # setup-node(arm64) 会把 PATH 指向不能在本机执行的二进制。构建脚本
+          # 及它派生的 npx 必须用 x64 宿主；目标架构只由 --node-bin 指向。
+          export PATH="$(dirname "$host_node"):$PATH"
           args=(--apply --out "$RUNNER_TEMP/macro-memory-sea" --target "$TARGET")
           if [ -n "${CROSS_NODE_VERSION:-}" ]; then
-            dist="node-${CROSS_NODE_VERSION}-darwin-arm64"
-            curl -fsSL --retry 3 "https://nodejs.org/dist/v${CROSS_NODE_VERSION}/${dist}.tar.gz" -o "$RUNNER_TEMP/${dist}.tar.gz"
-            tar -xzf "$RUNNER_TEMP/${dist}.tar.gz" -C "$RUNNER_TEMP"
-            node_bin="$RUNNER_TEMP/${dist}/bin/node"
-            test -x "$node_bin"
+            node_bin="${CROSS_NODE_BIN:?arm64 Node 路径未定位}"
+            lipo -archs "$node_bin" | grep -qw arm64
             args+=(--node-bin "$node_bin")
           fi
-          node tools/build-sea.mjs "${args[@]}"
+          "$host_node" tools/build-sea.mjs "${args[@]}"
           ls -l "$RUNNER_TEMP/macro-memory-sea"
 
       # 只传二进制本体：每个平台各自那份 SHA256SUMS.txt 会在合并时互相覆盖，
