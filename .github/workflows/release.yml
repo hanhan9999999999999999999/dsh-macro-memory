@@ -70,24 +70,62 @@ jobs:
           echo "HOST_NODE=$host_node" >> "$GITHUB_ENV"
           "$host_node" -p "process.version + ' ' + process.platform + '-' + process.arch"
 
-      - name: 取目标架构 Node（仅交叉构建）
-        if: matrix.cross_node_version != ''
-        uses: actions/setup-node@v4
-        with:
-          node-version: '${{ matrix.cross_node_version }}'
-          architecture: arm64
-
-      - name: 定位 arm64 Node，确认它不是宿主可执行文件的别名
+      - name: 取目标架构 Node 并校验官方 SHA-256（仅交叉构建）
         if: matrix.cross_node_version != ''
         shell: bash
         env:
           CROSS_NODE_VERSION: ${{ matrix.cross_node_version }}
         run: |
           set -euo pipefail
-          arm_node="$RUNNER_TOOL_CACHE/node/${CROSS_NODE_VERSION}/arm64/bin/node"
-          if [ ! -x "$arm_node" ]; then
-            arm_node="$(find "$RUNNER_TOOL_CACHE/node" -type f -path '*/arm64/bin/node' -print -quit)"
-          fi
+          # setup-node 的 arm64 分支会在 Intel 宿主上执行下载的 Node 做版本
+          # 自检（spawn errno -86）。这里只用独立 x64 宿主取归档，绝不执行
+          # arm64 Node；目标文件仅交给 build-sea --node-bin 作交叉注入。
+          "$HOST_NODE" - "$CROSS_NODE_VERSION" "$RUNNER_TEMP" <<'NODE'
+          const https = require('node:https');
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const crypto = require('node:crypto');
+          const [version, tmp] = process.argv.slice(2);
+          const dist = `node-v${version}-darwin-arm64`;
+          const base = `https://nodejs.org/dist/v${version}`;
+          function get(url, dest, hops = 0) {
+            return new Promise((resolve, reject) => {
+              if (hops > 5) return reject(new Error(`too many redirects: ${url}`));
+              const req = https.get(url, { headers: { 'User-Agent': 'dsh-macro-memory-ci' } }, (res) => {
+                if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+                  res.resume();
+                  return resolve(get(new URL(res.headers.location, url).toString(), dest, hops + 1));
+                }
+                if (res.statusCode !== 200) {
+                  res.resume();
+                  return reject(new Error(`HTTP ${res.statusCode}: ${url}`));
+                }
+                const out = fs.createWriteStream(dest);
+                res.pipe(out);
+                out.on('finish', () => out.close(() => resolve(dest)));
+                out.on('error', reject);
+                res.on('error', reject);
+              });
+              req.setTimeout(90000, () => req.destroy(new Error(`download timeout: ${url}`)));
+              req.on('error', reject);
+            });
+          }
+          (async () => {
+            const sums = path.join(tmp, `${dist}.SHASUMS256.txt`);
+            await get(`${base}/SHASUMS256.txt`, sums);
+            const line = fs.readFileSync(sums, 'utf8').split(/\r?\n/)
+              .find((row) => row.trim().endsWith(`  ${dist}.tar.gz`));
+            const expected = line?.trim().split(/\s+/)[0];
+            if (!/^[a-f0-9]{64}$/i.test(expected ?? '')) throw new Error('official SHA-256 entry missing');
+            const archive = path.join(tmp, `${dist}.tar.gz`);
+            await get(`${base}/${dist}.tar.gz`, archive);
+            const actual = crypto.createHash('sha256').update(fs.readFileSync(archive)).digest('hex');
+            if (actual !== expected.toLowerCase()) throw new Error(`SHA-256 mismatch: ${actual}`);
+            console.log(`${dist}.tar.gz verified: SHA-256 ${actual}, ${fs.statSync(archive).size} bytes`);
+          })().catch((error) => { console.error(error.stack || error); process.exit(1); });
+          NODE
+          tar -xzf "$RUNNER_TEMP/node-v${CROSS_NODE_VERSION}-darwin-arm64.tar.gz" -C "$RUNNER_TEMP"
+          arm_node="$RUNNER_TEMP/node-v${CROSS_NODE_VERSION}-darwin-arm64/bin/node"
           test -x "$arm_node"
           lipo -archs "$arm_node" | grep -qw arm64
           echo "CROSS_NODE_BIN=$arm_node" >> "$GITHUB_ENV"
