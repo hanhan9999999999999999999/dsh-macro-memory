@@ -311,7 +311,8 @@ try {
 
   const ssNew = text(await ssRun('memory_remember', { ...ssB, content: '取代探针甲：改成分支合并即发布，周一这条取消。', supersedes: [ssOldId] }))
   check('SS2 回执报出取代段', ssNew.includes('取代（新写的') && ssNew.includes('已标 stale'), ssNew.split('\n').slice(-1)[0])
-  check('SS2 回执点明不删、可反悔', ssNew.includes('旧条目一条都没删') && ssNew.includes('反悔办法'), '')
+  check('SS2 回执点明不删，恢复走追加新条而不是原地复活', ssNew.includes('旧条目一条都没删') && ssNew.includes('反悔办法')
+    && ssNew.includes('不原地改回 active') && ssNew.includes('supersedes'), '')
 
   const ssOldRead = text(await ssRun('memory_read', { id: ssOldId, neighbors: 0 }))
   check('SS3 旧条目正文留下取代句', ssOldRead.includes('（已被取代：') && ssOldRead.includes('每周一'), ssOldRead.split('\n')[0])
@@ -7421,8 +7422,11 @@ check(
   check('RM4 读新条：旧条的状态一起说清楚（stale，只作史证）', rmReadNew.includes('stale') && rmReadNew.includes('史证'))
 
   const rmUpdOld = rmText(await rmRun('memory_update', { id: rmOldId, content: '取代链探针：0.2.136 交付态，改了一条早就退位的话。', allowShrink: true }))
-  check('RM5 改旧条：回执既说「已更新」也当场说「这是退位的那条」（两条都是真的）', rmUpdOld.includes('已更新') && rmUpdOld.includes('⛓ 这条已被人接手'))
-  check('RM6 改旧条：告诉人正确做法是改接手的那条', rmUpdOld.includes('就去改那条') || rmUpdOld.includes('supersedes'))
+  const rmReadOldAfter = rmText(await rmRun('memory_read', { id: rmOldId, neighbors: 0 }))
+  check('RM5 改退位旧条：P801 起擦掉谱系句的正文重写被拒，不再默默洗掉链', rmUpdOld.startsWith('这次没改：')
+    && rmReadOldAfter.includes('0.2.136 交付态，冲突雷达只装在写入侧') && rmReadOldAfter.includes('（已被取代：'))
+  check('RM6 改退位旧条：回执给追加新条并 supersedes 当前继任者的正路', rmUpdOld.includes('memory_remember')
+    && rmUpdOld.includes('supersedes') && rmUpdOld.includes(rmNewShort))
 
   await rmRun('memory_remember', {
     content: '取代链探针丙：一条没有谱系的独苗，回执里不该多出链。',
@@ -7444,7 +7448,7 @@ check(
   // RM10-RM13（0.2.139）：链是 8 位前缀近似出来的，近似就得说清楚。
   // ① 接手它的那条可能已经不在库里（删了/搬走了）——只念 id 会让人以为还能改到它；
   // ② 同秒写入的条目前缀会撞——念一个 id 会让人以为那是唯一一条。
-  // 重新造一对：RM4 改过旧条正文，那句「已被取代」已经跟着正文一起换掉了（这正是 0.2.138 要「改之前读」的原因）。
+  // 另造一对验证前缀消歧；P801 起退位旧条的谱系句不能再被正文重写擦掉，链的证据始终留在原文里。
   await rmRun('memory_remember', {
     content: '链诚实探针甲：0.2.139 之前，链只念前缀不管在不在。',
     project: '探针取代链',

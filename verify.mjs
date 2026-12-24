@@ -4242,7 +4242,7 @@ const neutral = optLines.some((l) => l.includes('cwd: neutralCwd') || /cwd:\s*st
     'empty',
   )
   check(
-    'as: 建议抬头明说「只建议、一个字没动库」并给出可照抄的 supersedes 写法；apply 抬头明说可反悔',
+    'as: 建议抬头明说「只建议、一个字没动库」并给出可照抄的 supersedes 写法；apply 抬头说明恢复靠追加新条，不把退位旧条原地改回 active',
     (() => {
       const s = sp.supersedeSuggestNote(candAs)
       const a = sp.supersedeApplyLead(candAs)
@@ -4251,7 +4251,9 @@ const neutral = optLines.some((l) => l.includes('cwd: neutralCwd') || /cwd:\s*st
         s.includes('一个字没动库') &&
         s.includes("supersedes: ['aaaaaaaa'") &&
         a.includes('apply') &&
-        a.includes('反悔')
+        a.includes('memory_remember 追加新条') &&
+        a.includes('supersedes 当前继任者') &&
+        a.includes('不把退位旧条原地改回 active')
       )
     })(),
     'banner',
@@ -4273,12 +4275,14 @@ const neutral = optLines.some((l) => l.includes('cwd: neutralCwd') || /cwd:\s*st
     'same-regex',
   )
   check(
-    'as: 写入路径真的接上了：off 连检索都不打、suggest 只加字、apply 才走 markSuperseded（合并拒换时跳过取代）',
+    'as: 写入路径真的接上了：off 连检索都不打、suggest 只加字、apply 先过方向闸再走 markSuperseded（合并拒换时跳过取代）',
     remSrcAs.includes('const autoMode = supersedeMode(config)') &&
       remSrcAs.includes("if (autoMode !== 'off' && newId && !contentKept)") &&
       remSrcAs.includes('else if (contentKept)') &&
       remSrcAs.includes('skipIds: [...sup.ids, ...sup.extra]') &&
-      remSrcAs.includes('lead: supersedeApplyLead(cands)') &&
+      remSrcAs.includes('const { apply: fresh, held } = partitionAutoSupersede(args.content, cands)') &&
+      remSrcAs.includes('lead: supersedeApplyLead(fresh)') &&
+      remSrcAs.includes('const holdNote = supersedeHoldNote(held)') &&
       supSrcAs.includes('internal: true'),
     'wired',
   )
@@ -9171,11 +9175,11 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
       !remSrc117.includes("name: 'memory_forget',"),
   )
   check(
-    '取代: schema 里是 supersedes（数组、最多 5 条），描述就把「不删除 / 可读 / 可反悔」写在门口',
+    '取代: schema 里是 supersedes（数组、最多 5 条），描述说明旧条不删、追加新条取代继任者才能恢复',
     remSrc117.includes('supersedes: {') &&
       remSrc117.includes("type: 'array',") &&
-      remSrc117.includes('这次写入顶掉的旧条目 id（最多 5 条，短 id 前 8 位也行）') &&
-      remSrc117.includes('不删除、可 memory_read、可反悔。'),
+      remSrc117.includes('被新条顶掉的旧 id（最多 5 条，可短 id）') &&
+      remSrc117.includes('旧条标 stale 并追加取代句，不删除；恢复请写新条并取代继任者。'),
   )
   check(
     '取代: 参数审计认这个参数（不给白名单就等于默默拒绝，调用方永远不知道它被丢了）',
@@ -9234,10 +9238,10 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
       remSrc117.includes("{ id: v.id, content: next, status: 'stale', rewrite: true, __macroAppendOnly: true }"),
   )
   check(
-    '取代: 抬头就把「一条都没删」说清，尾注给反悔办法，超上限的单独一行交代',
+    '取代: 抬头就把「一条都没删」说清，尾注给不原地复活的恢复办法，超上限的单独一行交代',
     remSrc117.includes('接管这些条目的位置；旧条目一条都没删，只是不再算「在用」') &&
       remSrc117.includes('超出 ${SUPERSEDE_MAX} 条上限的 ${extra.length} 条这次没有处理') &&
-      remSrc117.includes('反悔办法：旧条目都还在库里，memory_update 把 status 改回 active、再删掉那句取代话就恢复原样。'),
+      remSrc117.includes('反悔办法：旧条目保留作历史，不原地改回 active；用 memory_remember 写一条恢复后的当前说法，把还在用的继任者列进 supersedes，让它正常退位、新条接管。'),
   )
   check(
     '取代: 新条目没写进去（回执空 / 没 id）时，取代一条都不做——不能把旧的指向不存在的新条目',
@@ -9249,7 +9253,7 @@ check('client: sub-plugin inject carried over', JSON.stringify(clientPlugins[1]?
     '取代: dream 的催办不再只劝，还给出一行能照抄的调用样子（劝办要给得起的动作）',
     ledgerSrc117.includes('一次做完：${supersedeCommandOf(worst.p.a)}') &&
       ledgerSrc117.includes('supersedes: ["${String(id ?? \'\')}"]') &&
-      ledgerSrc117.includes('旧条目不会消失，反悔可改回 active。') &&
+      ledgerSrc117.includes('旧条目不会消失，要恢复旧说法就再追加一条当前记忆并取代现任条目，不把退位旧条原地改回 active。') &&
       ledgerSrc117.includes('同一对不会因为多报几次变得清楚'),
   )
   check(

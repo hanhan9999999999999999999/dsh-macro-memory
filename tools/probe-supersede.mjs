@@ -376,7 +376,8 @@ const searchesOf = (flow) => flow.calls.filter((c) => c.name === 'memory_search'
 
 // ── S13：apply 的上限 ───────────────
 {
-  const many = Array.from({ length: 5 }, (_, i) => hit(`many0000-${i}`, 'fact', `当前 0.4.${i}，判据全绿`, 0.9 - i * 0.05, 0.9))
+  // 五条都得真的比新写的 0.4.1 旧：P800 的方向闸会拦下“新版本反而更低”的候选。
+  const many = Array.from({ length: 5 }, (_, i) => hit(`many0000-${i}`, 'fact', `当前 0.3.${i}，判据全绿`, 0.9 - i * 0.05, 0.9))
   const readRows = {}
   for (const one of many) readRows[one.id] = rowOf(one.id, one.content)
   const capped = await run({ config: { autoSupersede: 'apply' }, hits: many, readRows })
@@ -389,7 +390,7 @@ const searchesOf = (flow) => flow.calls.filter((c) => c.name === 'memory_search'
 
 // ── P305：自动取代/建议只列前 3 条时必须说明还有多少同类候选没列 ───────────────
 {
-  const many = [0, 2, 3, 4, 5].map((v, i) => hit(`p305${String(i).padStart(4, '0')}-x`, 'fact', `当前 0.4.${v}，判据全绿`, 0.9 - i * 0.05, 0.9))
+  const many = [0, 2, 3, 4, 5].map((v, i) => hit(`p305${String(i).padStart(4, '0')}-x`, 'fact', `当前 0.3.${v}，判据全绿`, 0.9 - i * 0.05, 0.9))
   const sug = await run({ config: { autoSupersede: 'suggest' }, hits: many })
   check(
     'P305a suggest 只列 3 条冲突时说明总共 5 条、还有 2 条没列',
@@ -422,7 +423,7 @@ const searchesOf = (flow) => flow.calls.filter((c) => c.name === 'memory_search'
   )
   const mixNew = '当前 0.4.1，判据全绿，版本记录已复核'
   const mix = [
-    ...[0, 2, 3, 4].map((v, i) => hit(`mc${String(i).padStart(6, '0')}-x`, 'fact', `当前 0.4.${v}，判据全绿，版本记录已复核`, 0.92 - i * 0.03, 0.9)),
+    ...[0, 2, 3, 4].map((v, i) => hit(`mc${String(i).padStart(6, '0')}-x`, 'fact', `当前 0.3.${v}，判据全绿，版本记录已复核`, 0.92 - i * 0.03, 0.9)),
     ...Array.from({ length: 4 }, (_, i) => hit(`md${String(i).padStart(6, '0')}-x`, 'fact', mixNew, 0.8 - i * 0.02, 0.9)),
   ]
   const mixed = await run({ config: { autoSupersede: 'suggest' }, hits: mix, args: { content: mixNew } })
@@ -789,6 +790,146 @@ const searchesOf = (flow) => flow.calls.filter((c) => c.name === 'memory_search'
     'P366d 自动取代 apply 也要挡住 private 新条去动公开旧条',
     fD.updates.length === 0 && textD.includes('没有动它'),
     `updates=${fD.updates.length} text=${textD.slice(-300)}`,
+  )
+}
+
+// ── P800：apply 必须有方向感；拿不准“新的更权威”就降回建议，不拿旧条试刀 ──────────────
+// suggest 可以宽松，因为只多印一段话；apply 会真的把在用的结论标成 stale。
+// 新写的可能是历史摘录、旧版本回归说明或信息更少的近似复述，单凭“后写入”不等于“取代”。
+{
+  const auto = async ({ content, oldContent, oldId = 'eeeeeeee-1', level = 'fact', sim = 0.9, repeat = 0.9 }) => {
+    const hits = [hit(oldId, level, oldContent, sim, repeat)]
+    const readRows = readMap([rowOf(oldId, oldContent, level)])
+    return run({ config: { autoSupersede: 'apply' }, args: { content, project: 'p800', keywords: ['p800', '方向'] }, hits, readRows })
+  }
+
+  const history = await auto({
+    content: '历史记录：0.4.0 时判据全绿（旧版本，仅供追查）',
+    oldContent: '当前 0.4.1，判据全绿',
+  })
+  check(
+    'P800a 新写历史版本不能自动把当前版本标 stale，只留建议且旧条不动',
+    history.flow.updates.length === 0 && history.text.includes('不会自动取代') && history.text.includes('eeeeeeee'),
+    `updates=${history.flow.updates.length}`,
+  )
+
+  const downgrade = await auto({
+    content: '当前 0.4.0，判据全绿',
+    oldContent: '当前 0.4.1，判据全绿',
+  })
+  check(
+    'P800b 没写回退、却拿更低版本声明“当前”：方向不明，不能自动取代更高版本',
+    downgrade.flow.updates.length === 0 && downgrade.text.includes('不会自动取代'),
+    `updates=${downgrade.flow.updates.length}`
+  )
+
+  const newer = await auto({
+    content: '当前 0.4.2，判据全绿',
+    oldContent: '当前 0.4.1，判据全绿',
+  })
+  const rollback = await auto({
+    content: '已回滚到 0.4.0，判据全绿',
+    oldContent: '当前 0.4.1，判据全绿',
+  })
+  const rollbackOldWord = await auto({
+    content: '已回滚到旧版本 0.4.0，判据全绿',
+    oldContent: '当前 0.4.1，判据全绿',
+  })
+  check(
+    'P800c 正对照：更高版本或明说已回滚（哪怕写“旧版本”），仍由 apply 自动完成取代',
+    newer.flow.updates.length === 1 && newer.flow.updates[0].status === 'stale' &&
+      rollback.flow.updates.length === 1 && rollback.flow.updates[0].status === 'stale' &&
+      rollbackOldWord.flow.updates.length === 1 && rollbackOldWord.flow.updates[0].status === 'stale',
+    `newer=${newer.flow.updates.length} rollback=${rollback.flow.updates.length} oldword=${rollbackOldWord.flow.updates.length}`,
+  )
+
+  const oldDate = await auto({
+    content: '插件发布日期 2026-11-22，判据已复核',
+    oldContent: '插件发布日期 2026-11-23，判据已复核',
+  })
+  const newDate = await auto({
+    content: '插件发布日期 2026-11-24，判据已复核',
+    oldContent: '插件发布日期 2026-11-23，判据已复核',
+  })
+  check(
+    'P800d 日期：更早的一天只作更正建议，不自动回退；更晚的一天照常自动取代',
+    oldDate.flow.updates.length === 0 && oldDate.text.includes('不会自动取代') &&
+      newDate.flow.updates.length === 1 && newDate.flow.updates[0].status === 'stale',
+    `older=${oldDate.flow.updates.length} newer=${newDate.flow.updates.length}`,
+  )
+
+  const regress = await auto({
+    content: 'P3 未开始，判据全红',
+    oldContent: 'P3 已落地，判据全绿',
+    repeat: 0.8,
+  })
+  const regressTold = await auto({
+    content: 'P3 未开始，已回退，判据全红',
+    oldContent: 'P3 已落地，判据全绿',
+    repeat: 0.8,
+  })
+  const progress = await auto({
+    content: 'P3 已完成，判据全绿',
+    oldContent: 'P3 未开始，判据全红',
+    repeat: 0.8,
+  })
+  check(
+    'P800e 状态：只说“未开始”可能是旧笔记，须明说已回退才自动降级；从待办到完成仍自动推进',
+    regress.flow.updates.length === 0 && regress.text.includes('不会自动取代') &&
+      regressTold.flow.updates.length === 1 && regressTold.flow.updates[0].status === 'stale' &&
+      progress.flow.updates.length === 1 && progress.flow.updates[0].status === 'stale',
+    `regress=${regress.flow.updates.length} told=${regressTold.flow.updates.length} progress=${progress.flow.updates.length}`,
+  )
+
+  const countPlain = await auto({
+    content: '共 27 支 suite，判据全绿',
+    oldContent: '共 26 支 suite，判据全绿',
+    sim: 0.8,
+  })
+  const countChanged = await auto({
+    content: '现在已改为 27 支 suite，判据全绿',
+    oldContent: '现在 26 支 suite，判据全绿',
+    sim: 0.8,
+  })
+  check(
+    'P800f 数值：只报一个新数字不自动取代旧计数；明说现在已改为新数字才自动落库',
+    countPlain.flow.updates.length === 0 && countPlain.text.includes('不会自动取代') &&
+      countChanged.flow.updates.length === 1 && countChanged.flow.updates[0].status === 'stale',
+    `plain=${countPlain.flow.updates.length} changed=${countChanged.flow.updates.length}`,
+  )
+
+  const pathPlain = await auto({
+    content: '落点在 tools/probe-p3.mjs，判据全绿',
+    oldContent: '落点在 lib/probe-p3.mjs，判据全绿',
+    repeat: 0.8,
+  })
+  const pathHistory = await auto({
+    content: '以前落点在 lib/probe-p3.mjs，判据全绿',
+    oldContent: '落点在 tools/probe-p3.mjs，判据全绿',
+    repeat: 0.8,
+  })
+  const pathBack = await auto({
+    content: '已迁回旧路径 lib/probe-p3.mjs，判据全绿',
+    oldContent: '落点在 tools/probe-p3.mjs，判据全绿',
+    repeat: 0.8,
+  })
+  check(
+    'P800g 路径：直接写新落点或明确迁回旧路径可自动取代；只带“以前”的旧路径留作资料',
+    pathPlain.flow.updates.length === 1 && pathPlain.flow.updates[0].status === 'stale' &&
+      pathHistory.flow.updates.length === 0 && pathHistory.text.includes('不会自动取代') &&
+      pathBack.flow.updates.length === 1 && pathBack.flow.updates[0].status === 'stale',
+    `plain=${pathPlain.flow.updates.length} history=${pathHistory.flow.updates.length} back=${pathBack.flow.updates.length}`,
+  )
+
+  const nearDup = await auto({
+    content: '这条设计决定一直保持不变，用来说明自动取代不应该只看相似度。',
+    oldContent: '这条设计决定一直保持不变，用来说明自动取代不应该只看相似度而要让旧条退位。',
+    sim: 0.8,
+  })
+  check(
+    'P800h 近似重复只建议人工合并，不凭开头相同就把更长、更完整的旧条标 stale',
+    nearDup.flow.updates.length === 0 && nearDup.text.includes('不会自动取代') && nearDup.text.includes('eeeeeeee'),
+    `updates=${nearDup.flow.updates.length}`,
   )
 }
 

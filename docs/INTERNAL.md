@@ -25407,3 +25407,13 @@ R14d 并发池每桶有超时墙（串行每支都有 `timeout: budget`，并发
   搜索/读取默认与 full/section/query、段落定位、紧预算骨架、星图三态、版本保护、重排提醒
   去重、常驻版本/隐藏/过期/硬预算；已登记 `tools/check-all.mjs`。指南压缩到 1,279 字，
   宿主投影 schema 21,095 B，旧能力的回归由原探针与 verify 的迁移判据继续守住。
+
+### 4.30 退位谱系与产品展示（0.81.1）
+
+**0.81.1 收住「旧条被取代后又原地复活」的生命周期漏洞，并把首页与市场介绍改成用户先看懂、工程证据留在文档里的展示。** 发布包含 0.80.0 之后的 P800/P801 写入链加固；不删自动 dream、不启子代理，不改运行时数据库。
+
+- **自动取代先看方向。** `lib/macro/supersede.js` 的 `partitionAutoSupersede` 对候选再过一道方向闸：历史叙述、版本倒退、含混状态变化与近似重复不自动动旧条；新条更高版本、更晚日期、明确完成或恢复等证据才退位旧条。旧条只标 stale 并追加谱系句，仍可检索回查；显式 `supersedes` 不改语义。`tools/probe-supersede.mjs` 扩到 56 条，旧实现 7 条败，修后全部通过。
+- **退位的旧条不原地复活。** `lib/macro/defs/update.js` 拒绝把带取代标记的旧条 `status` 改回 active，也拒绝通过重写正文擦掉谱系句；保留标记的历史注记与元数据编辑仍允许。恢复旧说法用 `memory_remember` 追加当前说法，并 `supersedes` 仍在用的继任者，让它正常退位；普通未退位条目的 stale/archived → active 保留。`lib/macro/defs/link.js` 与 `lib/macro/linkflow.js` 对归档退位旧条同样只给追加恢复路线。
+- **新探针入账。** `tools/probe-stale-reactivate.mjs` 用隔离临时库覆盖拒绝激活、拒绝擦标记、允许历史注记、追加恢复后唯一当前说法、归档旧条仍保留谱系、普通归档恢复等 19 条；登记到 `tools/check-all.mjs` 的写组。相邻 fusion、arg-shape、delete 等探针同步更新到新契约。
+- **展示不再写成工程报告。** 根 `README.md`、`README.en.md` 改为用户向：定位、两张暗色星图实机离线示例、四项能力、边界、快速上手、实测口径与开发入口；截图存于 `docs/images/showcase/`，仅用星图内置合成示例，不包含个人工作区、会话或账户信息。`plugin-market/index.json`、`index.cn.json` 的插件描述与 `package.json` 改成同步的短文案。
+- **工程读数继续有门禁。** `tools/doctor.mjs` 认原生 `<img>` 与 Markdown 图并检查文件存在，不再要求产品首页抄录 client bundle 哈希；`tools/probe-host.mjs` 守 schema 预算并把内部字节读数指向架构文档，精简 `remember` 的 schema 描述后实测 21,050 B。`tools/probe-rhythm.mjs` 的 R7 夹具缩到只容一条摘要的预算 210，继续守住被挤掉条目不标已注入、下轮额度放开能恢复。全量回归、发布、实装同步的最终读数见 `docs/EVAL-CLAIMS.md` 与发布回执。

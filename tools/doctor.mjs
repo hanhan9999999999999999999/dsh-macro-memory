@@ -344,7 +344,7 @@ const PATCHES = [
           "执行是机械的：旧条目 status → stale，正文末尾追加「（已被取代：<新 id 前 8>「<新内容前 24 字>」，日期）」。不判语义、不做级联、不改召回权重——判决归人，执行归插件。",
           "为什么要留这一句：stale 只说明「完结了」，不说明「被什么完结」；没有 id 指针，下一个人打开就是一段孤零零的旧结论。",
           "五种「看起来像成功」的失败各说一句：没找到 / 已归档 / 已经标过 / 短 id 多命中（不替你挑）/ 写库失败（别当成已经处置）。两种成功也分开说（本来 active 降格 vs 本来就 stale 只补一句）。",
-          "抬头写「旧条目一条都没删，只是不再算『在用』」，尾注写反悔办法（memory_update 改回 active + 删掉那句），超出 5 条上限的原样列出来。",
+          "抬头写「旧条目一条都没删，只是不再算『在用』」，尾注写追加恢复办法（memory_remember 写新的当前说法，把仍在用的继任者列进 supersedes；旧条保留作历史，不原地改回 active），超出 5 条上限的原样列出来。",
           "dream 的催办行后面补一句可照抄的动作：memory_remember(…, supersedes: [\"<旧条目前 8>\"])；只给 a 不给 b——b 是不是同一件事得人来判。",
           "验证：probe-fusion SS1–SS10（16 条，跑在自己 mkdtemp 的工作区里——第一版写共用库顶红了 AC2/AH4/AH5/AM7 四条唯一性断言），577 → 593；verify 新块 14 条，1,173 → 1,187；文档 INTERNAL 9.123 / DESIGN 129。"
     ],
@@ -1226,20 +1226,23 @@ else {
   pass('公开 README 存在', `${readFileSync(publicPath).length} B`)
   if (face.includes(pkg.version)) pass('公开 README 提到当前版本号', pkg.version)
   else fail('公开 README 未提当前版本号', pkg.version)
-  // 产物数字：门面上写的是「这个包现在长什么样」，过时就是假话。
+  // 公开 README 只讲用户能看到的产品；client.js 字节数、哈希等构建指纹留在
+  // EVAL-CLAIMS 与内部日志，不再要求营销首页抄一遍。若以后首页主动写了当前
+  // 指纹，仍要核对它没有过期。
   if (existsSync(clientFile)) {
     const bytes = readFileSync(clientFile).length
     const human = bytes.toLocaleString('en-US')
     const hex = createHash('sha256').update(readFileSync(clientFile)).digest('hex')
     if (face.includes(human)) pass('公开 README 的 client.js 字节数是最新的', human)
-    else warn('公开 README 的 client.js 字节数过时', `实际 ${human}`)
+    else if (face.includes('client.js')) warn('公开 README 的 client.js 字节数过时', `实际 ${human}`)
     if (new RegExp(hex.slice(0, 8), 'i').test(face)) pass('公开 README 的 sha256 前缀是最新的', `${hex.slice(0, 8).toUpperCase()}…`)
-    else warn('公开 README 的 sha256 前缀过时', `实际 ${hex.slice(0, 8).toUpperCase()}…`)
   }
   // 门面里每一张图都得真的在仓库里——市场详情页不会替我们兜住一个空图片框。
-  const images = [...face.matchAll(/!\[[^\]]*\]\(([^)\s]+)\)/g)]
-    .map((m) => m[1])
-    .filter((p) => !/^https?:/i.test(p))
+  // 既认 Markdown 图，也认 README 为了居中与控宽使用的原生 <img>；不把
+  // 行内代码或围栏示例里的标签当图，只检查真正的 img src 属性。
+  const markdownImages = [...face.matchAll(/!\[[^\]]*\]\(([^)\s]+)\)/g)].map((m) => m[1])
+  const htmlImages = [...face.matchAll(/<img\b[^>]*\bsrc\s*=\s*["']([^"']+)["'][^>]*>/gi)].map((m) => m[1])
+  const images = [...new Set([...markdownImages, ...htmlImages])].filter((p) => !/^(?:https?:)?\/\//i.test(p) && !/^data:/i.test(p))
   const missing = images.filter((p) => !existsSync(join(root, p)))
   if (images.length > 0 && missing.length === 0) pass('公开 README 引用的图都在', `${images.length} 张`)
   else fail('公开 README 引用的图缺失', missing.join(',') || '一张图都没引用')

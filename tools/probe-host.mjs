@@ -210,12 +210,12 @@ check('D1 10 个工具全部通过 projectToolSchema + assertSupportedJsonSchema
 // [local-patch 2026-12-18 P560] 复测：P559 的可选证据参数让宿主投影到 20,896 B；粗胖线按实测留余量抬到 21,100。
 check('D2 schema 合计 < 21100 B', schemaBytes < 21100, `${schemaBytes} B`)
 
-// D3：对外文案写的体积必须等于实测（0.2.121 曾漂了 2,889 B，一路没人发现）
+// D3：技术文档写的体积必须等于实测（0.2.121 曾漂了 2,889 B，一路没人发现）。
+// 公开 README 与市场文案改用用户视角后不再复述工具 schema 字节数；
+// 这项工程读数统一记在 docs/ARCHITECTURE.md，探针直接盯这处技术参考。
 const fmtB = (n) => n.toLocaleString('en-US')
 for (const [rel, label] of [
-  ['README.md', 'README'],
-  ['plugin-market/index.json', '市场主索引'],
-  ['plugin-market/index.cn.json', '市场镜像'],
+  ['docs/ARCHITECTURE.md', '架构文档'],
 ]) {
   let text = ''
   try {

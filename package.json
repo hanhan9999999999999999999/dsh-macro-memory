@@ -1,8 +1,8 @@
 {
   "name": "dsh-macro-memory",
-  "version": "0.80.0",
+  "version": "0.81.1",
   "private": false,
-  "description": "DSH 与任意 MCP agent 共用的本地优先长期记忆系统：七层 SQLite 主库、十个统一 memory_* 工具、按需召回与最小常驻注入。记得住事实与经验，也守得住私密边界，查得清每条来源。Local-first, auditable long-term memory for DSH, CLI, and MCP agents.",
+  "description": "给 coding agent 的本地长期记忆：记住偏好、决定与教训，下次自动找回，来源与取舍都可查。Local-first, auditable long-term memory for DSH, CLI, and MCP agents.",
   "type": "module",
   "repository": {
     "type": "git",
