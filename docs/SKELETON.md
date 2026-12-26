@@ -3,9 +3,9 @@
 > 本文件由 `node tools/skeleton.mjs` 从源码扫描生成，**不要手改**。
 > 校验：`node tools/skeleton.mjs --check`（代码与文档不同步时 exit 1）。
 
-- 包名 / 版本：`dsh-macro-memory` @ `0.81.1`
+- 包名 / 版本：`dsh-macro-memory` @ `0.81.2`
 - 入口：`lib/index.js`
-- 规模：lib 96 个 JS 文件 · vendor 54 个 · docs 25 份 · 探针 235 支
+- 规模：lib 96 个 JS 文件 · vendor 54 个 · docs 25 份 · 探针 236 支
 
 ## 1. 发布面
 
@@ -29,7 +29,7 @@
 | `lib/ui` | 2 | 32.3 KB |
 | `vendor/cosmokit` | 1 | 16.8 KB |
 | `vendor/dsh-memory-nebula` | 48 | 1337.7 KB |
-| `vendor/meow-memory` | 3 | 1262.8 KB |
+| `vendor/meow-memory` | 3 | 1266.1 KB |
 | `vendor/schemastery` | 2 | 45.9 KB |
 
 ## 3. 模块清单（lib/**，导出名:行号）
@@ -199,7 +199,7 @@
 
 ## 8. 验证面
 
-- 探针：`tools/probe-*.mjs` 共 235 支；全量入口 `node tools/check-all.mjs`，判据源 `tools/criteria.mjs`。
+- 探针：`tools/probe-*.mjs` 共 236 支；全量入口 `node tools/check-all.mjs`，判据源 `tools/criteria.mjs`。
 - 构建：`node build.mjs` 生成 `lib/client.js`；`node tools/build-dual.mjs`、`node tools/build-sea.mjs` 负责发行包。
 - 同步：`node tools/sync-trees.mjs`（工作树 ↔ 实装目录，`--apply` 才写）。
 
@@ -207,17 +207,17 @@
 
 | 文档 | KB |
 | --- | --- |
-| `docs/ARCHITECTURE.md` | 28.6 |
+| `docs/ARCHITECTURE.md` | 29.4 |
 | `docs/BENCH-ZH.md` | 19.8 |
 | `docs/BLUEPRINT.md` | 14.3 |
-| `docs/CHANGELOG.md` | 1462.0 |
+| `docs/CHANGELOG.md` | 1463.4 |
 | `docs/CLAIMS-MATRIX.md` | 8.1 |
 | `docs/CONTRIBUTING.md` | 7.1 |
-| `docs/DECISIONS.md` | 23.5 |
+| `docs/DECISIONS.md` | 25.0 |
 | `docs/DEVELOPMENT.md` | 14.0 |
-| `docs/EVAL-CLAIMS.md` | 518.5 |
+| `docs/EVAL-CLAIMS.md` | 518.4 |
 | `docs/GLOSSARY.md` | 16.7 |
-| `docs/INTERNAL.md` | 3214.0 |
+| `docs/INTERNAL.md` | 3215.8 |
 | `docs/INTRO.md` | 9.7 |
 | `docs/LIFECYCLE.md` | 2.3 |
 | `docs/MAC.md` | 12.2 |

@@ -1,6 +1,6 @@
 {
   "name": "dsh-macro-memory",
-  "version": "0.81.1",
+  "version": "0.81.2",
   "private": false,
   "description": "给 coding agent 的本地长期记忆：记住偏好、决定与教训，下次自动找回，来源与取舍都可查。Local-first, auditable long-term memory for DSH, CLI, and MCP agents.",
   "type": "module",

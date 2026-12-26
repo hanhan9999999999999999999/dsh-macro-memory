@@ -419,6 +419,10 @@ ctx.systemPrompt.context({ name: 'macro-memory:ambient', order: 940, text })
 
 探测超时 300 ms，调用超时 30 s，去重窗口 5,000 ms。这些数字不是随手写的：探测太慢会拖启动，太快会误判；调用超时太短会把大库的 dream 打断。
 
+### 9.1 自动维护与宿主任务的让路规则
+
+自动 dream 与反思复用原会话的 agent，不另起 worker。在发起自动维护、恢复旧任务或经 turn-stopping 追加维护轮之前，先看宿主要不要继续干活：`goals` 中该 agent 有 `active + armed` 的目标，或 `inbox.nextTurn` / `inbox.nextStep` 还有待处理输入，就把这次维护暂存为 `waiting`，不抢占本轮模型调用。已经开始的维护在用户插话或出错时仍按原租约与持久化报文保留，收尾时同样重新验闸；条件未解除就留在 `waiting`，不能直接续做。让路只推迟，不丢弃教训、报告或目标。条件解除后的普通轮末会继续原任务；手动 `memory_dream` 是用户明确发起，照常执行。旧宿主没有目标或 inbox 字段时沿用原有行为。
+
 ## 10. 对外面
 
 ### 10.1 工具面

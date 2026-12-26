@@ -25417,3 +25417,11 @@ R14d 并发池每桶有超时墙（串行每支都有 `timeout: budget`，并发
 - **新探针入账。** `tools/probe-stale-reactivate.mjs` 用隔离临时库覆盖拒绝激活、拒绝擦标记、允许历史注记、追加恢复后唯一当前说法、归档旧条仍保留谱系、普通归档恢复等 19 条；登记到 `tools/check-all.mjs` 的写组。相邻 fusion、arg-shape、delete 等探针同步更新到新契约。
 - **展示不再写成工程报告。** 根 `README.md`、`README.en.md` 改为用户向：定位、两张暗色星图实机离线示例、四项能力、边界、快速上手、实测口径与开发入口；截图存于 `docs/images/showcase/`，仅用星图内置合成示例，不包含个人工作区、会话或账户信息。`plugin-market/index.json`、`index.cn.json` 的插件描述与 `package.json` 改成同步的短文案。
 - **工程读数继续有门禁。** `tools/doctor.mjs` 认原生 `<img>` 与 Markdown 图并检查文件存在，不再要求产品首页抄录 client bundle 哈希；`tools/probe-host.mjs` 守 schema 预算并把内部字节读数指向架构文档，精简 `remember` 的 schema 描述后实测 21,050 B。`tools/probe-rhythm.mjs` 的 R7 夹具缩到只容一条摘要的预算 210，继续守住被挤掉条目不标已注入、下轮额度放开能恢复。全量回归、发布、实装同步的最终读数见 `docs/EVAL-CLAIMS.md` 与发布回执。
+
+### 4.31 goal 与后台任务运行时，自动记忆维护让路（0.81.2）
+
+**0.81.2 修复 issue #6 的抢前台问题：自动 dream、自动反思只在宿主执行权空闲时启动、恢复、续排或收尾续做；保留自动维护与全部手动入口，不砍功能、不新起会话、不改工具面。**
+
+- **判断的是宿主信号，不是「有没有在说话」。** 自动路径共用 `backgroundMaintenanceYield`：`agent/turn-stopping` 读该会话的执行占用，active 且 armed 的 goal、待处理 inbox 入口、运行中的后台任务都会让本次维护停机留下待办；缺字段的旧宿主保持原行为。自动启动、旧会话恢复、续期唤醒、waiting 续排、turn-stopping 注入与异步恢复返回后的检查按同一口径处理，短暂让路不注销 waiting 租约、不清已排队报文；手动 `memory_dream` 与用户主动恢复不受该自动门限制。
+- **长线复核补上一条漏网边。** 被用户插话而暂停的 dream，在自己的轮收尾分支原本会直接续做，绕过启动前的新门；现在先暂停、判断让路条件，有人占用就不发，无人占用才带原报文续做。沿自动发送和恢复的全部边逐一检查，而不是只守入口。
+- **探针与读数。** `tools/probe-goal-yield.mjs` 在隔离环境覆盖六类执行占用、旧宿主、手动入口及插话收尾续做共 19 条；旧实现对最后两条红灯，修为 19/19。相邻 `probe-memory-resume` 67/67、`probe-dream-unsent`、`probe-reflect-settle`、`probe-rhythm`、`probe-maintenance-unicode` 与根 `verify.mjs` 通过，最终基线合计 239 支 / 10,695 条。真实宿主是否持续满足调度节奏仍需长期观察；本次只验证代码路径、局部相邻回归与发布检查，不把释放执行权写成绝对零抢占保证。实现与回滚见 D-25，发布验收见 `docs/EVAL-CLAIMS.md`。

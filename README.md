@@ -10,9 +10,9 @@
 
 ![version](https://img.shields.io/npm/v/dsh-macro-memory?color=3BAEF0) ![downloads](https://img.shields.io/npm/dm/dsh-macro-memory?color=3BAEF0) ![license](https://img.shields.io/npm/l/dsh-macro-memory?color=2BD9C3) ![node](https://img.shields.io/node/v/dsh-macro-memory?color=2BD9C3)
 
-当前版本 **0.81.1** · [变更记录](docs/CHANGELOG.md) · [评测口径](docs/EVAL-CLAIMS.md)
+当前版本 **0.81.2** · [变更记录](docs/CHANGELOG.md) · [评测口径](docs/EVAL-CLAIMS.md)
 
-| 版本 | 0.81.1 |
+| 版本 | 0.81.2 |
 | --- | --- |
 | 运行时 | Node.js ≥ 24（DSH 插件或独立 CLI / MCP） |
 | 平台 | Windows · macOS · Linux |
@@ -117,9 +117,9 @@ Windows、macOS 与 Linux 使用同一套 DSH 安装法：装入 `profiles/<配�
 | --- | --- | --- |
 | 常驻导航 | **1,279 字符** | 每轮固定手册，不含按需召回条目 |
 | 本地检索 | **p50 2.9 ms** | 1,200 条规模，冻结语料 |
-| 自证规模 | **238 支自检 / 10,676 条可执行断言** | `node tools/check-all.mjs` |
+| 自证规模 | **239 支自检 / 10,695 条可执行断言** | `node tools/check-all.mjs` |
 
-当前源码自检覆盖 238 支探针脚本、10,676 条可执行断言（含根验证自身 1 条）。日常只跑受影响探针，全量入口留给里程碑；发版按[发布手册](docs/RELEASE.md)校验。历史版本成绩留在[变更记录](docs/CHANGELOG.md)，不拿来充当当前读数。
+当前源码自检覆盖 239 支探针脚本、10,695 条可执行断言（含根验证自身 1 条）。日常只跑受影响探针，全量入口留给里程碑；发版按[发布手册](docs/RELEASE.md)校验。历史版本成绩留在[变更记录](docs/CHANGELOG.md)，不拿来充当当前读数。
 
 ## 继续了解
 

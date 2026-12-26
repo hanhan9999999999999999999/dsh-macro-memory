@@ -10,7 +10,7 @@ Macro Memory is a local-first long-term memory layer for coding agents. It keeps
 
 ![version](https://img.shields.io/npm/v/dsh-macro-memory?color=3BAEF0) ![downloads](https://img.shields.io/npm/dm/dsh-macro-memory?color=3BAEF0) ![license](https://img.shields.io/npm/l/dsh-macro-memory?color=2BD9C3) ![node](https://img.shields.io/node/v/dsh-macro-memory?color=2BD9C3)
 
-Current version **0.81.1** · [Changelog](docs/CHANGELOG.md) · [Evaluation claims](docs/EVAL-CLAIMS.md)
+Current version **0.81.2** · [Changelog](docs/CHANGELOG.md) · [Evaluation claims](docs/EVAL-CLAIMS.md)
 
 | Version | 0.81.1 |
 | --- | --- |
@@ -117,9 +117,9 @@ Same machine, same frozen corpus, only the subject under test changes. Definitio
 | --- | --- | --- |
 | Resident guide | **1,279 characters** | Fixed guide each turn; excludes recalled entries |
 | Local retrieval | **p50 2.9 ms** | 1,200-entry store, frozen corpus |
-| Self-verification | **238 self-test probes / 10,676 executable assertions** | Run with `node tools/check-all.mjs` |
+| Self-verification | **239 self-test probes / 10,695 executable assertions** | Run with `node tools/check-all.mjs` |
 
-The source tree currently covers 238 probe scripts and 10,676 executable assertions (including one assertion from the root verifier). Run affected probes during daily work; reserve the full suite for milestones and the [release guide](docs/RELEASE.md) for publishing. Historical scores stay in the [changelog](docs/CHANGELOG.md) and do not replace current readings.
+The source tree currently covers 239 probe scripts and 10,695 executable assertions (including one assertion from the root verifier). Run affected probes during daily work; reserve the full suite for milestones and the [release guide](docs/RELEASE.md) for publishing. Historical scores stay in the [changelog](docs/CHANGELOG.md) and do not replace current readings.
 
 ## Learn more
 

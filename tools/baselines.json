@@ -1,7 +1,7 @@
 {
   "note": "断言数与耗时基线：counts=每支自检脚本的 PASS 条数，ms=上次实测耗时，budgetMs=超时就杀的上限（约 4×ms，最低 30s），实际耗时超过 ms 的 1.5 倍只提醒不判红。故意增减断言、或确认某支本来就该这么慢之后，跑 node tools/check-all.mjs --update-baselines 重记。",
   "generatedBy": "tools/check-all.mjs --update-baselines",
-  "version": "0.81.1",
+  "version": "0.81.2",
   "counts": {
     "tools/check-client-bundle.mjs": 16,
     "tools/check-market.mjs": 55,
@@ -240,7 +240,8 @@
     "tools/probe-nebula-link-unicode.mjs": 19,
     "tools/probe-nebula-adapter-labels.mjs": 9,
     "tools/probe-cost-on-demand.mjs": 46,
-    "tools/probe-stale-reactivate.mjs": 19
+    "tools/probe-stale-reactivate.mjs": 19,
+    "tools/probe-goal-yield.mjs": 19
   },
   "ms": {
     "tools/check-client-bundle.mjs": 76,
@@ -480,7 +481,8 @@
     "tools/probe-nebula-link-unicode.mjs": 802,
     "tools/probe-nebula-adapter-labels.mjs": 461,
     "tools/probe-cost-on-demand.mjs": 1062,
-    "tools/probe-stale-reactivate.mjs": 5290
+    "tools/probe-stale-reactivate.mjs": 5290,
+    "tools/probe-goal-yield.mjs": 3452
   },
   "budgetMs": {
     "tools/check-client-bundle.mjs": 30000,
@@ -720,6 +722,7 @@
     "tools/probe-nebula-link-unicode.mjs": 30000,
     "tools/probe-nebula-adapter-labels.mjs": 30000,
     "tools/probe-cost-on-demand.mjs": 30000,
-    "tools/probe-stale-reactivate.mjs": 30000
+    "tools/probe-stale-reactivate.mjs": 30000,
+    "tools/probe-goal-yield.mjs": 30000
   }
 }

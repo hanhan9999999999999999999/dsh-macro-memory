@@ -15559,6 +15559,22 @@ function isSubagentAgent(agent) {
   if (header.origin === "subagent") return true;
   return typeof header.delegationDepth === "number" && header.delegationDepth > 0;
 }
+// [local-patch 2026-12-26 issue #6] 自动记忆维护不是普通用户输入。宿主的 active+armed 目标还握着下一轮，
+// 或 inbox 里已经有待处理的唤醒/用户消息时，followup 会竞争宿主轮次。自动调度只让路，不改目标、不吞输入；
+// 人工 memory_dream 不走这些门。goals 查询失败、旧宿主没有 status/inbox 时保持旧行为，避免升级后停摆。
+function backgroundMaintenanceYield(ctx, agent, opts = {}) {
+  const inbox = agent?.inbox;
+  if (Array.isArray(inbox?.nextTurn) && inbox.nextTurn.length > 0 || Array.isArray(inbox?.nextStep) && inbox.nextStep.length > 0) return "inbox";
+  let goal;
+  try {
+    const goals = typeof ctx?.get === "function" ? ctx.get("goals") : void 0;
+    goal = typeof goals?.get === "function" ? goals.get(agent) : void 0;
+  } catch {
+  }
+  if (goal?.phase === "active" && goal.activation === "armed") return "goal";
+  if (opts.requireIdle === true && agent?.status === "running") return "busy";
+  return "";
+}
 var autoDreamSkipWindows = /* @__PURE__ */ new Set();
 var resumeShapeWarned = /* @__PURE__ */ new Set();
 async function resumeAndDream(ctx, sessionId, workspace, dir, onDreamState, cfg) {
@@ -15609,6 +15625,12 @@ async function resumeAndDream(ctx, sessionId, workspace, dir, onDreamState, cfg)
     if (isSubagentAgent(agent)) {
       autoDreamSkipWindows.add(sessionId);
       log(`check resume skip-subagent sid=${sid}`);
+      return;
+    }
+    // 恢复会话是异步的；宿主状态以 resolve/resume 完成后的这份 agent 为准，不能沿用巡检开始时的快照。
+    const yieldReason = backgroundMaintenanceYield(ctx, agent, { requireIdle: true });
+    if (yieldReason) {
+      log(`check deferred-${yieldReason} sid=${sid} (resume recheck)`);
       return;
     }
     const db = getDb(workspace, dir);
@@ -15663,6 +15685,11 @@ function dreamSweepOnce(ctx, cfg, dir, windowIndex2, onDreamState, workspaceDisa
     if (isSubagentAgent(agent)) {
       autoDreamSkipWindows.add(sessionId);
       dreamLog(workspace, dir, `check skip-subagent sid=${shortSessionId(sessionId)}`);
+      continue;
+    }
+    const yieldReason = backgroundMaintenanceYield(ctx, agent, { requireIdle: true });
+    if (yieldReason) {
+      dreamLog(workspace, dir, `check deferred-${yieldReason} sid=${shortSessionId(sessionId)}`);
       continue;
     }
     const started = startWindowDream(ctx, agent, workspace, dir, onDreamState, cfg.rulesReviewDays);
@@ -18139,6 +18166,7 @@ ${e.stack ?? ""}` : String(e)}
   const resumeReflectAfterDream = (agent, wsTs, sidTs) => {
     if (!resolved.reflect || !wsTs || !sidTs) return false;
     try {
+      if (backgroundMaintenanceYield(ctx, agent)) return false;
       if (isUntrustedMemoryWorkspace(wsTs) || workspaceDisabled(wsTs)) return false;
       const db = getDb(wsTs, resolved.projectDir);
       if (db.getDreamLease(sidTs) !== null || db.getMemoryScope(sidTs).dream) return false;
@@ -18195,10 +18223,30 @@ ${e.stack ?? ""}` : String(e)}
         const job = wsTs && sidTs ? readBackgroundJob(getDb(wsTs, resolved.projectDir), "dreamresume", sidTs) : void 0;
         if (job !== void 0 && (job.interruptedByUser === true || job.status === "waiting")) {
           pauseBackgroundTurn(agent, resolved.projectDir);
+          const heldAfterInterruption = backgroundMaintenanceYield(ctx, agent);
+          if (heldAfterInterruption) {
+            try {
+              if (wsTs) appendDreamLog(wsTs, resolved.projectDir, `[${(/* @__PURE__ */ new Date()).toISOString()}] dream turn-end deferred-${heldAfterInterruption} sid=${shortSessionId(sidTs)} (after interruption)
+`);
+            } catch {
+            }
+            return;
+          }
           resumePausedDream(agent, resolved.projectDir, signalDreamState);
           return;
         }
       } catch {
+      }
+      const heldFor = backgroundMaintenanceYield(ctx, agent);
+      if (heldFor) {
+        // 本组已正常收尾，但宿主还握着下一轮：只保存进度，不 steer 下一组。后续由普通轮收尾续做同一组。
+        pauseBackgroundTurn(agent, resolved.projectDir);
+        try {
+          if (wsTs) appendDreamLog(wsTs, resolved.projectDir, `[${(/* @__PURE__ */ new Date()).toISOString()}] dream turn-end deferred-${heldFor} sid=${shortSessionId(sidTs)}
+`);
+        } catch {
+        }
+        return;
       }
       advanceDream(agent, resolved.projectDir, signalDreamState, resolved.dream.rulesReviewDays);
       resumeReflectAfterDream(agent, wsTs, sidTs);
@@ -18211,6 +18259,7 @@ ${e.stack ?? ""}` : String(e)}
       }
       try {
         if (wsTs && sidTs && readBackgroundJob(getDb(wsTs, resolved.projectDir), "dreamresume", sidTs)?.status === "waiting") {
+          if (backgroundMaintenanceYield(ctx, agent)) return;
           resumePausedDream(agent, resolved.projectDir, signalDreamState);
           return;
         }
@@ -18234,6 +18283,7 @@ ${e.stack ?? ""}` : String(e)}
       } catch {
       }
       if (reflectJob !== void 0 && (reflectJob.interruptedByUser === true || reflectJob.status === "waiting")) {
+        if (backgroundMaintenanceYield(ctx, agent)) return;
         pauseBackgroundTurn(agent, resolved.projectDir);
         try {
           resumePausedReflect(agent, resolved.projectDir);
@@ -18262,6 +18312,7 @@ ${e.stack ?? ""}` : String(e)}
     if (turn !== void 0 && reflectQueuedTurn.get(sidTs) === turn) return;
     try {
       if (wsTs && readBackgroundJob(getDb(wsTs, resolved.projectDir), "reflectresume", sidTs)?.status === "waiting") {
+        if (backgroundMaintenanceYield(ctx, agent)) return;
         resumePausedReflect(agent, resolved.projectDir);
         return;
       }
@@ -18303,7 +18354,19 @@ ${e.stack ?? ""}` : String(e)}
       reflectJob = queueReflectBackground(getDb(ws, resolved.projectDir), sidTs, message);
     } catch {
     }
-    if (sendMemoryTurn(agent, message, ws, resolved.projectDir, `reflect sid=${shortSessionId(sidTs)}`)) {
+    const reflectDeferred = backgroundMaintenanceYield(ctx, agent);
+    if (reflectDeferred) {
+      if (reflectJob !== void 0) {
+        reflectJob.status = "waiting";
+        writeBackgroundJob(getDb(ws, resolved.projectDir), "reflectresume", reflectJob);
+      }
+      try {
+        appendDreamLog(ws, resolved.projectDir, `[${(/* @__PURE__ */ new Date()).toISOString()}] reflect deferred-${reflectDeferred} sid=${shortSessionId(sidTs)}
+`);
+      } catch {
+      }
+      ctx.logger.info(`meow-memory: reflect deferred (${reflectDeferred}) until the current continuation/inbox is clear`);
+    } else if (sendMemoryTurn(agent, message, ws, resolved.projectDir, `reflect sid=${shortSessionId(sidTs)}`)) {
       if (turn !== void 0) {
         reflectQueuedTurn.set(sidTs, turn);
         while (reflectQueuedTurn.size > MAX_REFLECT_TRACKED) {
