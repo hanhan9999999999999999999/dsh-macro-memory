@@ -20,24 +20,24 @@ class MacroMemory < Formula
   on_macos do
     on_arm do
       url "https://github.com/hanhan9999999999999999999/dsh-macro-memory/releases/download/v#{version}/macro-memory-mac-arm64"
-      sha256 "be9c6d88289cecab88c6b272d7ad7db6e1b61fb48e18c216eae9675211089a5b"
+      sha256 "d03172131cf0990a5fc82015cc9ab373ba47c73580f41d6b9687b584acccb8ba"
     end
 
     on_intel do
       url "https://github.com/hanhan9999999999999999999/dsh-macro-memory/releases/download/v#{version}/macro-memory-mac-x64"
-      sha256 "52939ca84b9bc2ace6eeddcef601e8ee3925ae1efb190be1662769f317ba635d"
+      sha256 "8f30ab36999959589ec6c94be4de57ba1982587be885c6ed84a8bb509a97afb0"
     end
   end
 
   on_linux do
     on_arm do
       url "https://github.com/hanhan9999999999999999999/dsh-macro-memory/releases/download/v#{version}/macro-memory-linux-arm64"
-      sha256 "fd8eefb79ffa232b94737c06da6ab7484d5ac53331f030f58426337c506607fe"
+      sha256 "d7a431ad621c1af28c5764253bfe0ebe106b45741771ed476cf136bba196be29"
     end
 
     on_intel do
       url "https://github.com/hanhan9999999999999999999/dsh-macro-memory/releases/download/v#{version}/macro-memory-linux-x64"
-      sha256 "6f515de87e47f0a2f830a6b1a68c2a7f4bbfbcdad764932e82b47c771c2cbf8b"
+      sha256 "22f35e307043793c80bbc373aa8d3ede41b2a8c4e31277c8076c78e1c4fda303"
     end
   end
 
